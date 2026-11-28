@@ -25,7 +25,7 @@ decoder recomputes every nested result CID and the outer result CID.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
 
 from ipfs_datasets_py.logic.legal_ir.canonical_compiler import (
@@ -159,6 +159,22 @@ def _error_from_stage(
     return stage_result.error
 
 
+def _bound_t1_trace(result: DecompilerResult, ir_cid: str) -> bool:
+    return (
+        (result.status is not OperationStatus.SUCCESS or bool(result.component_trace))
+        and all(trace.input_cid == ir_cid for trace in result.component_trace)
+    )
+
+
+def _t1_failure_error(result: DecompilerResult, ir_cid: str) -> CanonicalError:
+    error = _error_from_stage(result)
+    if result.component_trace:
+        return error
+    # Preserve the component receipt. A refusal has no output trace, so the
+    # outer error retains the selected input IR's identity.
+    return replace(error, details={**error.details, "canonical_ir_cid": ir_cid})
+
+
 @dataclass(frozen=True, slots=True)
 class CanonicalSemanticRoundTripResult:
     """CID-bound terminal result that deliberately excludes original text."""
@@ -253,11 +269,18 @@ class CanonicalSemanticRoundTripResult:
                 or self.l1_result.canonical_ir is None
             ):
                 raise CanonicalContractError("T1 result requires a successful nonempty L1")
-            if not self.t1_result.component_trace or any(
-                trace.input_cid != self.l1_result.canonical_ir.ir_cid
-                for trace in self.t1_result.component_trace
-            ):
+            t1 = self.t1_result
+            ir_cid = self.l1_result.canonical_ir.ir_cid
+            if not _bound_t1_trace(t1, ir_cid):
                 raise CanonicalContractError("T1 trace is not bound only to the L1 canonical IR")
+            if t1.status is not OperationStatus.SUCCESS and (
+                status is not t1.status
+                or self.terminal_stage != "t1_decompile"
+                or completed != ("l1_compile",)
+                or self.l2_result is not None
+                or self.error != _t1_failure_error(t1, ir_cid)
+            ):
+                raise CanonicalContractError("T1 failure is not bound to the L1 canonical IR and terminal stage")
         if self.l2_result is not None:
             if (
                 self.t1_result is None
@@ -608,12 +631,28 @@ class CanonicalSemanticRoundTrip:
             config=dict(SOURCE_WITHHELD_DECOMPILER_CONFIG),
         )
         t1_result = self._decompiler.decompile(decompiler_request)
+        if (
+            t1_result.request_cid != decompiler_request.request_cid
+            or not _bound_t1_trace(t1_result, l1_result.canonical_ir.ir_cid)
+        ):
+            return self._failure(
+                request,
+                terminal_stage="t1_decompile",
+                completed_stages=("l1_compile",),
+                error=CanonicalError(
+                    code=CanonicalErrorCode.COMPONENT_FAILED,
+                    message="decompiler result did not bind the selected request and canonical IR",
+                    retryable=False,
+                    details={},
+                ),
+                l1_result=l1_result,
+            )
         if t1_result.status is not OperationStatus.SUCCESS:
             return self._failure(
                 request,
                 terminal_stage="t1_decompile",
                 completed_stages=("l1_compile",),
-                error=_error_from_stage(t1_result),
+                error=_t1_failure_error(t1_result, l1_result.canonical_ir.ir_cid),
                 status=t1_result.status,
                 l1_result=l1_result,
                 t1_result=t1_result,

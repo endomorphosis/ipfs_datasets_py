@@ -3,6 +3,7 @@ import copy
 from dataclasses import replace
 import importlib
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -209,3 +210,32 @@ def test_explicit_full_observation_documents_are_retained(setup, monkeypatch):
     assert row["observation_documents_omitted"] == []
     for key, value in documents.items():
         assert row["observation"][key] == value
+
+
+
+def test_canonical_observation_abstains_for_opaque_temporal_rule():
+    sample = SimpleNamespace(
+        sample_id="opaque-temporal-observation",
+        text="The controller must delete the records after 30 days.",
+    )
+    observation = module._canonical_observation(sample)
+    assert observation["status"] == "abstained"
+    assert observation["formal_outputs"] == []
+    assert observation["admitted"] is False
+    assert observation["receipt"]["status"] == "success"
+    refused = observation["decompilation"]
+    assert refused["status"] == "abstained"
+    assert refused["error"]["details"] == {"facet": "object", "delimiter": "after"}
+
+
+def test_canonical_observation_preserves_renderable_temporal_rule():
+    sample = SimpleNamespace(
+        sample_id="typed-window-observation",
+        text="Company A shall submit backup report within 10 days unless emergency.",
+    )
+    observation = module._canonical_observation(sample)
+    assert observation["status"] == "success"
+    assert observation["admitted"] is False
+    output, = observation["formal_outputs"]
+    assert output["payload"]["temporal"] == ["within 10 days"]
+    assert output["decompiled_text"] == "Company A must submit backup report within 10 days unless emergency."

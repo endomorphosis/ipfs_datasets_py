@@ -1035,11 +1035,15 @@ def _project_repeal(text: str, span_id: str, fields: list[str]) -> dict[str, Any
 
 
 def vocabulary_from_clause(text: str) -> dict[str, list[str]] | None:
-    """Atoms the deontic parser already emitted. Not a constitution table and not a compiler change."""
+    """Collect canonical vocabulary surfaces grounded in the parsed clause."""
 
     try:
         from ipfs_datasets_py.logic.deontic import DeonticConverter
         from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+        from ipfs_datasets_py.logic.legal_ir.canonical_compiler import (
+            _is_minimum_duration,
+            _minimum_duration_action,
+        )
     except ImportError:
         return None
     try:
@@ -1064,11 +1068,26 @@ def vocabulary_from_clause(text: str) -> dict[str, list[str]] | None:
             norm = LegalNormIR.from_parser_element(element)
         except (TypeError, ValueError):
             continue
+        action = norm.action
+        object_atom = norm.action_object
+        minimum_durations = [item for item in norm.temporal_constraints if _is_minimum_duration(item)]
+        minimum = (
+            _minimum_duration_action(norm.to_dict(), minimum_durations[0])
+            if len(minimum_durations) == 1
+            else None
+        )
+        if minimum is not None:
+            action, object_atom, duration = minimum
         actors.extend(_strings(getattr(norm, "actor", "")))
-        actions.extend(_strings(getattr(norm, "action_verb", "") or getattr(norm, "action", "")))
-        objects.extend(_strings(getattr(norm, "action_object", "")))
-        for field in ("conditions", "exceptions", "temporal_constraints"):
+        actions.extend(_strings(norm.action_verb or action))
+        objects.extend(_strings(object_atom))
+        for field in ("conditions", "exceptions"):
             qualifiers.extend(_qualifier_surfaces(getattr(norm, field, ())))
+        if minimum is not None:
+            qualifiers.append(duration)
+        qualifiers.extend(_qualifier_surfaces(
+            [item for item in norm.temporal_constraints if not _is_minimum_duration(item)]
+        ))
     actors, actions, objects, qualifiers = _unique(actors), _unique(actions), _unique(objects), _unique(qualifiers)
     if not actors or not actions:
         return None

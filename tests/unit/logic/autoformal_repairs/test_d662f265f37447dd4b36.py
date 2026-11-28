@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
 from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_from_ir
 from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
 from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
 from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
-from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRule
+from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError, CanonicalRule
 
 
 _SUNSET_CASES = (
@@ -157,8 +159,8 @@ def test_canonical_decompiler_renders_on_date_temporal_atom() -> None:
 
 
 def test_canonical_decompiler_does_not_repeat_date_already_in_action() -> None:
-    sentence = decompile_rule(
-        CanonicalRule(
+    with pytest.raises(CanonicalContractError, match="typed temporal facet overlaps an opaque action or object"):
+        decompile_rule(CanonicalRule(
             modality="O",
             actor="duty_to_file_report",
             action="terminate on july 8, 2036",
@@ -166,10 +168,4 @@ def test_canonical_decompiler_does_not_repeat_date_already_in_action() -> None:
             conditions=(),
             exceptions=(),
             temporal=("on july 8, 2036",),
-        )
-    ).lower()
-    assert "duty" in sentence
-    assert "terminate" in sentence
-    assert "july" in sentence
-    assert sentence.count("2036") == 1
-    assert "on july 8, 2036 on july 8, 2036" not in sentence
+        ))

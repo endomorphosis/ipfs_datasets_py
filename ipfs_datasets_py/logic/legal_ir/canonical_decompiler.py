@@ -7,6 +7,9 @@ benchmark package.  The implementation is deliberately stateless: its only
 semantic input is :class:`CanonicalRoundTripIR`, and it never resolves,
 recovers, or infers originating source text.
 
+Opaque predicate text cannot stand in for a typed qualifier. Ambiguous
+temporal clause surfaces abstain instead of silently erasing a facet.
+
 The selected profile uses no model.  A successful result therefore contains
 one deterministic component trace with no model receipt.  Any future learned
 realizer must use a new reviewed interface/configuration and expose its model
@@ -15,6 +18,7 @@ receipt rather than silently replacing this path.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
@@ -129,6 +133,8 @@ def _require_unambiguous_qualifier_surface(
     )
     if conjunction is not None:
         delimiters = (conjunction, *delimiters)
+    if facet in {"action", "object"}:
+        delimiters = (*delimiters, "within", "before", "after", "during", "until")
     words = surface.casefold().split()
     for delimiter in delimiters:
         if delimiter in words:
@@ -157,10 +163,10 @@ def _phrase_in_text(text: str, phrase: str) -> bool:
 
 
 def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
-    """Drop a temporal atom whose surface is already in the action or object.
+    """Refuse a typed temporal facet hidden in an opaque predicate surface.
 
-    This does not add a numeral. An atom that is not already in the action
-    or object is still rendered.
+    Matching words in an action or object do not supply the separate typed
+    qualifier. Silently suppressing that qualifier loses round-trip structure.
     """
 
     rendered_prior = " ".join(
@@ -168,12 +174,23 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
         for part in (_readable_atom(rule.action), _readable_atom(rule.object))
         if part
     )
-    pending: list[str] = []
     for atom in rule.temporal:
         if _phrase_in_text(rendered_prior, _readable_atom(atom)):
-            continue
-        pending.append(atom)
-    return tuple(pending)
+            raise _UnsupportedQualifierSurface(
+                "temporal", "opaque_predicate_overlap",
+                message="typed temporal facet overlaps an opaque action or object",
+            )
+    if re.search(
+        r"\b(?:at least|(?:a )?minimum of) \d+ (?:(?:business|calendar) )?"
+        r"(?:days?|weeks?|months?|years?)\b",
+        rendered_prior,
+        flags=re.IGNORECASE,
+    ):
+        raise _UnsupportedQualifierSurface(
+            "temporal", "opaque_minimum_duration",
+            message="opaque minimum duration requires a separate typed temporal facet",
+        )
+    return rule.temporal
 
 
 def decompile_rule(rule: CanonicalRule) -> str:

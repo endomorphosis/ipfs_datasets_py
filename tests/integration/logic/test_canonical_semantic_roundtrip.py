@@ -215,7 +215,11 @@ def test_checked_in_parity_snapshot_preserves_historical_integrity() -> None:
     assert snapshot["selected_arm_id"] == SELECTED_ARM
     assert snapshot["comparison"]["within_tolerance"] is True
     assert snapshot["comparison"]["estimate"] == 0.0
-    assert snapshot["lineage"]["configuration_cids"] == [CANONICAL_SEMANTIC_ROUNDTRIP_CONFIG_CID]
+    # This archived benchmark retains the configuration identity actually used
+    # by its measured run. The current configuration has a separate check.
+    assert snapshot["lineage"]["configuration_cids"] == [
+        "baguqeeral25gulrpifchfnppoyodos44kvasvqxsnr3axihwta6y7zh3bona",
+    ]
     assert snapshot["lineage"]["implementation_raw_cids"] == HISTORICAL_IMPLEMENTATION_RAW_CIDS
     payload = dict(snapshot)
     report_cid = payload.pop("report_cid")
@@ -227,3 +231,57 @@ def test_checked_in_parity_snapshot_preserves_historical_integrity() -> None:
         assert case["polarity_hard_failure"] is False
         assert case["source_copy_violation"] is False
         assert case["canonical_minus_selected"] == 0.0
+
+
+def test_roundtrip_retains_a_source_bound_temporal_rendering_refusal() -> None:
+    from dataclasses import replace
+
+    import pytest
+
+    from ipfs_datasets_py.logic.autoformal import vocabulary_from_clause
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+    from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTripResult
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
+        CanonicalAtomVocabulary,
+        CanonicalContractError,
+        CanonicalErrorCode,
+        CompilerRequest,
+        OperationStatus,
+    )
+
+    source = "The controller must delete the records after 30 days."
+    request = CompilerRequest(
+        source, "authored-temporal-refusal",
+        CanonicalAtomVocabulary(**(vocabulary_from_clause(source) or {})),
+    )
+    result = CanonicalSemanticRoundTrip().run(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.terminal_stage == "t1_decompile"
+    assert result.completed_stages == ("l1_compile",)
+    assert result.l1_result is not None and result.l1_result.canonical_ir is not None
+    assert result.t1_result is not None and result.t1_result.error is not None
+    assert result.t1_result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert not result.t1_result.component_trace and result.t1_result.text is None
+    assert result.l2_result is None
+    ir_cid = result.l1_result.canonical_ir.ir_cid
+    assert result.error == replace(result.t1_result.error, details={
+        **result.t1_result.error.details, "canonical_ir_cid": ir_cid,
+    })
+    payload = result.to_dict()
+    assert CanonicalSemanticRoundTripResult.from_dict(payload).to_dict() == payload
+    assert source not in json.dumps(payload, ensure_ascii=False)
+
+    error = replace(result.error, details={
+        **result.error.details, "canonical_ir_cid": request.request_cid,
+    })
+    with pytest.raises(CanonicalContractError, match="T1 failure"):
+        replace(result, error=error)
+
+    class ForeignReplyDecompiler(SourceWithheldCanonicalDecompiler):
+        def decompile(self, selected):
+            return replace(super().decompile(selected), request_cid=request.request_cid)
+
+    mismatched = CanonicalSemanticRoundTrip(decompiler=ForeignReplyDecompiler()).run(request)
+    assert mismatched.status is OperationStatus.FAILED
+    assert mismatched.error.code is CanonicalErrorCode.COMPONENT_FAILED
+    assert mismatched.t1_result is None and mismatched.l2_result is None

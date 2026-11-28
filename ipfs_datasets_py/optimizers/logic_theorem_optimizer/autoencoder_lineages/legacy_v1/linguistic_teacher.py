@@ -150,8 +150,10 @@ class LegacyLinguisticTeacher:
     def _prepare(self, sample, corpus):
         from ipfs_datasets_py.logic.autoformal import vocabulary_from_clause, _temporal_records
         from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
-        from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalAtomVocabulary, CompilerRequest, OperationStatus
-        from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
+        from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
+            CanonicalAtomVocabulary, CompilerRequest, DecompilerRequest, OperationStatus,
+        )
+        from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
 
         text = sample.text
         reasons, direct = _source_reasons(text, corpus)
@@ -179,7 +181,6 @@ class LegacyLinguisticTeacher:
             return {"compiler": result, "reasons": ["canonical_compiler_abstained_or_partial"], "candidate": False}
         rules = [rule.to_dict() for rule in compiled.canonical_ir.rules]
         result["rules"] = rules
-        result["decompiled_texts"] = [decompile_rule(rule) for rule in compiled.canonical_ir.rules]
         if len(rules) != 1:
             return {"compiler": result, "reasons": ["requires_one_compiled_rule"], "candidate": False}
         rule = rules[0]
@@ -216,7 +217,15 @@ class LegacyLinguisticTeacher:
         # This exact cycle is necessary target preservation, never a source-law proof.
         if not reasons:
             started = time.perf_counter()
-            decompiled = result["decompiled_texts"][0]
+            realized = SourceWithheldCanonicalDecompiler().decompile(
+                DecompilerRequest(compiled.canonical_ir, sample.sample_id)
+            )
+            if realized.status is not OperationStatus.SUCCESS:
+                result["decompilation"] = realized.to_dict()
+                return {"compiler": result, "reasons": ["canonical_decompiler_abstained_or_failed"],
+                        "candidate": False}
+            decompiled = realized.text
+            result["decompiled_texts"] = [decompiled]
             # Preserve the source parser's closed atom vocabulary across the
             # cycle. Regenerating it from sentence-capitalized rendering would
             # turn e.g. agency into Agency and measure a different IR identity.

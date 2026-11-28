@@ -58,8 +58,10 @@ def _canonical_observation(sample):
     """Strict compiler with parser-owned vocabulary; no partial or repair path."""
     from ...logic.autoformal import vocabulary_from_clause
     from ...logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
-    from ...logic.legal_ir.canonical_contracts import CanonicalAtomVocabulary, CompilerRequest
-    from ...logic.legal_ir.canonical_decompiler import decompile_rule
+    from ...logic.legal_ir.canonical_contracts import (
+        CanonicalAtomVocabulary, CanonicalRoundTripIR, CompilerRequest, DecompilerRequest, OperationStatus,
+    )
+    from ...logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
     started = time.perf_counter()
     vocabulary = vocabulary_from_clause(sample.text)
     result = TypedDeonticCanonicalCompiler().compile(CompilerRequest(
@@ -67,7 +69,16 @@ def _canonical_observation(sample):
         atom_vocabulary=CanonicalAtomVocabulary(**(vocabulary or {})),
         allow_explicit_partial=False))
     outputs = []
+    decompilation_failure = None
+    decompiler = SourceWithheldCanonicalDecompiler()
     for rule in result.canonical_ir.rules if result.canonical_ir is not None else ():
+        realized = decompiler.decompile(
+            DecompilerRequest(CanonicalRoundTripIR((rule,)), sample.sample_id)
+        )
+        if realized.status is not OperationStatus.SUCCESS:
+            decompilation_failure = realized
+            outputs.clear()
+            break
         payload = rule.to_dict()
         scope = {key: payload[key] for key in ("conditions", "exceptions", "temporal") if payload[key]}
         display = (rule.modality + "(" + _name(rule.action) + "(" + _name(rule.actor)
@@ -78,11 +89,15 @@ def _canonical_observation(sample):
                         "formula_text_role": "display_only_full_ast_is_authoritative",
                         "origin": "canonical_compiler", "independent": False,
                         "target_conditioned": False, "syntax_status": "compiler_accepted",
-                        "decompiled_text": decompile_rule(rule)})
-    return {"origin": "canonical_compiler", "vocabulary_source": "deontic_parser_string_atoms",
-            "vocabulary": vocabulary, "status": result.status.value,
-            "formal_outputs": outputs, "receipt": result.to_dict(),
-            "elapsed_seconds": time.perf_counter() - started, **FALSE}
+                        "decompiled_text": realized.text})
+    observation = {"origin": "canonical_compiler", "vocabulary_source": "deontic_parser_string_atoms",
+                   "vocabulary": vocabulary, "status": result.status.value,
+                   "formal_outputs": outputs, "receipt": result.to_dict(),
+                   "elapsed_seconds": time.perf_counter() - started, **FALSE}
+    if decompilation_failure is not None:
+        observation["status"] = decompilation_failure.status.value
+        observation["decompilation"] = decompilation_failure.to_dict()
+    return observation
 
 
 def _scope_text(value):

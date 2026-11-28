@@ -39,6 +39,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import (
     SourceWithheldCanonicalDecompiler,
+    _UnsupportedQualifierSurface,
     decompile_rule,
 )
 from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
@@ -50,6 +51,7 @@ CANONICAL_STRUCTURAL_REVIEW_SCHEMA: Final = "ipfs-datasets.canonical-structural-
 CANONICAL_CONTROLLED_RECONSTRUCTION_INTERFACE: Final = "CanonicalControlledReconstruction@1"
 DOMAIN_NEUTRAL_DECOMPILER_INTERFACE: Final = "DomainNeutralCanonicalDecompiler@1"
 
+_UNSUPPORTED_FROZEN_SURFACE_REASON = "unsupported_frozen_surface"
 
 def decompiler_identity_payload() -> dict[str, object]:
     """Return the frozen PGIR-022 decompiler identity without runtime state."""
@@ -260,7 +262,19 @@ def detect_surface_semantic_differences(
     if not isinstance(text, str):
         raise CanonicalContractError("semantic difference text must be a string")
     normalized = _normalized_surface(text)
-    rendered = tuple(_normalized_surface(decompile_rule(rule)) for rule in canonical_ir.rules)
+    rendered = []
+    for rule in canonical_ir.rules:
+        try:
+            rendered.append(_normalized_surface(decompile_rule(rule)))
+        except _UnsupportedQualifierSurface as exc:
+            return ({
+                "kind": "unresolved_rule_association",
+                "reason": _UNSUPPORTED_FROZEN_SURFACE_REASON,
+                "rule_cid": rule.rule_cid,
+                "facet": exc.facet,
+                "delimiter": exc.delimiter,
+                "scope": "frozen_surface_heuristic",
+            },)
     if normalized == " ".join(rendered):
         return ()
     if any("." in unit[:-1] for unit in rendered):

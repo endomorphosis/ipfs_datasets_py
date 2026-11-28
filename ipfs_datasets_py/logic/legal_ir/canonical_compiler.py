@@ -22,7 +22,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final
+from typing import Final, TypeGuard
 
 from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     CANONICAL_STRUCTURED_TEXT_COMPILER_INTERFACE,
@@ -391,6 +391,64 @@ def _norm_data(norm: object) -> Mapping[str, object]:
     return data
 
 
+def _is_minimum_duration(item: object) -> TypeGuard[Mapping[str, object]]:
+    return isinstance(item, Mapping) and item.get("temporal_kind") == "minimum_duration"
+
+
+def _minimum_duration_action(
+    data: Mapping[str, object], duration: Mapping[str, object]
+) -> tuple[str, str, str] | None:
+    """Separate a sentence-local, source-bound minimum from the operative action."""
+
+    spans = data.get("field_spans")
+    action_span = spans.get("action") if isinstance(spans, Mapping) else None
+    duration_span = duration.get("span")
+    source = data.get("source_text")
+    if not isinstance(source, str) or any(
+        not isinstance(span, (list, tuple))
+        or len(span) != 2
+        or any(type(offset) is not int for offset in span)
+        for span in (action_span, duration_span)
+    ):
+        return None
+    action_start, action_end = action_span
+    duration_start, duration_end = duration_span
+    if (
+        not 0 <= action_start < duration_start < duration_end == action_end <= len(source)
+        or source[duration_start:duration_end] != duration.get("raw_text")
+        or _clean_text(source[action_start:action_end]) != _clean_text(data.get("action"))
+    ):
+        return None
+
+    # The parser's minimum span starts at its comparator. Keep an adjacent
+    # preposition with the duration when the source actually contains it.
+    prefix = source[action_start:duration_start]
+    preposition = re.search(r"(?<!\S)for\s+$", prefix, re.IGNORECASE)
+    if preposition:
+        duration_start = action_start + preposition.start()
+    action = _clean_text(source[action_start:duration_start])
+    if not action:
+        return None
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _action_object
+
+    return action, _action_object(action), _clean_text(source[duration_start:duration_end])
+
+
+def _readable_atom_key(atom: str) -> str:
+    return _clean_text(atom.replace("_", " ")).casefold()
+
+
+def _has_opaque_minimum_duration(atom: str) -> bool:
+    surface = _readable_atom_key(atom)
+    if "at least" not in surface and "minimum of" not in surface:
+        return False
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        extract_temporal_constraint_details,
+    )
+
+    return any(_is_minimum_duration(item) for item in extract_temporal_constraint_details(surface))
+
+
 def _rule_sort_key(rule: CanonicalRule) -> tuple[object, ...]:
     return (
         rule.modality,
@@ -465,14 +523,47 @@ def _project_legal_norms(
             )
             continue
 
+        action_text = data.get("action")
+        object_text = data.get("action_object")
+        action_atoms = vocabulary.actions
+        object_atoms = vocabulary.objects
+        temporal = _many_values(data.get("temporal_constraints") or ())
+        minimum_durations = [item for item in temporal if _is_minimum_duration(item)]
+        minimum_atom = ""
+        if minimum_durations:
+            temporal = [item for item in temporal if not _is_minimum_duration(item)]
+            minimum = (
+                _minimum_duration_action(data, minimum_durations[0])
+                if len(minimum_durations) == 1
+                else None
+            )
+            if minimum is not None:
+                action_text, object_text, minimum_surface = minimum
+                key = _readable_atom_key(minimum_surface)
+                minimum_atom = min(
+                    (atom for atom in vocabulary.qualifiers if _readable_atom_key(atom) == key),
+                    key=lambda atom: (atom != minimum_surface, atom),
+                    default="",
+                )
+                # Lexical projection cannot reintroduce a parsed minimum
+                # duration in an opaque action or object.
+                action_atoms = tuple(
+                    atom for atom in action_atoms
+                    if not _has_opaque_minimum_duration(atom)
+                )
+                object_atoms = tuple(
+                    atom for atom in object_atoms
+                    if not _has_opaque_minimum_duration(atom)
+                )
+
         actor = _best_atom(data.get("actor"), vocabulary.actors)
         action = _best_atom(
-            [data.get("action"), data.get("action_verb")],
-            vocabulary.actions,
+            [action_text, data.get("action_verb")],
+            action_atoms,
         )
         object_atom = _best_atom(
-            data.get("action_object"),
-            vocabulary.objects,
+            object_text,
+            object_atoms,
             allow_empty=True,
         )
         if not actor or not action:
@@ -493,7 +584,7 @@ def _project_legal_norms(
             )
             continue
 
-        if _clean_text(" ".join(_flatten_strings(data.get("action_object")))) and not object_atom:
+        if _clean_text(" ".join(_flatten_strings(object_text))) and not object_atom:
             unsupported.append(
                 _UnsupportedProjection(
                     code="typed_deontic.unmapped_object",
@@ -509,13 +600,15 @@ def _project_legal_norms(
         qualifier_inputs = {
             "condition": data.get("conditions") or (),
             "exception": data.get("exceptions") or (),
-            "temporal": data.get("temporal_constraints") or (),
+            "temporal": temporal,
         }
         for facet, values in qualifier_inputs.items():
             unmapped_count = _unmapped_qualifier_count(
                 values,
                 vocabulary.qualifiers,
             )
+            if facet == "temporal" and not minimum_atom:
+                unmapped_count += len(minimum_durations)
             if not unmapped_count:
                 continue
             unsupported.append(
@@ -546,10 +639,10 @@ def _project_legal_norms(
                         data.get("exceptions") or (),
                         vocabulary.qualifiers,
                     ),
-                    temporal=_map_many(
-                        data.get("temporal_constraints") or (),
-                        vocabulary.qualifiers,
-                    ),
+                    temporal=tuple(sorted(
+                        set(_map_many(temporal, vocabulary.qualifiers))
+                        | ({minimum_atom} if minimum_atom else set())
+                    )),
                 ),
                 norm=norm,
                 norm_index=norm_index,

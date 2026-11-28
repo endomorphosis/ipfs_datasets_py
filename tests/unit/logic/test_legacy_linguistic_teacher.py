@@ -1,6 +1,7 @@
 """Compiler-supervised teacher targets must not hide historical failures."""
 from copy import deepcopy
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -130,3 +131,56 @@ def test_same_source_with_forged_ir_is_not_a_feature_teacher_target(model):
     forged = replace(row, modal_ir=forged_ir)
     with pytest.raises(ValueError, match="source-derived sample"):
         teacher.observe(forged, corpus="authored_fixture")
+
+
+
+@pytest.mark.parametrize(
+    "text,object_text,reason,delimiter",
+    [
+        (
+            "The controller must delete the records after 30 days.",
+            "the records after 30 days",
+            "temporal_semantics_not_explicit",
+            None,
+        ),
+        (
+            "The agency shall retain records during the audit.",
+            "records during the audit",
+            "canonical_decompiler_abstained_or_failed",
+            "during",
+        ),
+    ],
+)
+def test_prepare_refuses_opaque_temporal_model_targets(text, object_text, reason, delimiter):
+    sample = SimpleNamespace(sample_id="opaque-temporal-target", text=text)
+    result = LegacyLinguisticTeacher._prepare(None, sample, "authored_fixture")
+
+    assert result["candidate"] is False
+    assert result["reasons"] == [reason]
+    compiled = result["compiler"]
+    assert compiled["status"] == compiled["receipt"]["status"] == "success"
+    assert compiled["rules"][0]["object"] == object_text
+    assert compiled["rules"][0]["temporal"] == []
+    assert compiled["decompiled_texts"] == []
+    assert compiled["cycle_equal"] is False
+    if delimiter is None:
+        assert "decompilation" not in compiled
+    else:
+        refused = compiled["decompilation"]
+        assert refused["status"] == "abstained"
+        assert refused["error"]["details"] == {"facet": "object", "delimiter": delimiter}
+
+
+def test_prepare_preserves_a_renderable_typed_window_without_model():
+    sample = SimpleNamespace(
+        sample_id="typed-window-target",
+        text="Company A shall submit backup report within 10 days unless emergency.",
+    )
+    result = LegacyLinguisticTeacher._prepare(None, sample, "authored_fixture")
+    assert result["candidate"] is True
+    assert result["reasons"] == []
+    assert result["compiler"]["cycle_equal"] is True
+    assert result["compiler"]["rules"][0]["temporal"] == ["within 10 days"]
+    assert result["compiler"]["decompiled_texts"] == [
+        "Company A must submit backup report within 10 days unless emergency."
+    ]

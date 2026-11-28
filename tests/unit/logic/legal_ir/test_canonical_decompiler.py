@@ -104,16 +104,16 @@ def test_all_frozen_t1_outputs_match_selected_benchmark_adapter() -> None:
 
 
 def test_temporal_phrase_already_in_the_object_is_not_repeated() -> None:
-    rendered = decompile_rule(
-        CanonicalRule(
-            modality="O",
-            actor="officer",
-            action="retain",
-            object="the file for at least 20 days",
-            temporal=("20 days",),
-        )
-    )
-    assert rendered == "Officer must retain the file for at least 20 days."
+    explicit = CanonicalRule("O", "officer", "retain", "the file", temporal=("for at least 20 days",))
+    assert decompile_rule(explicit) == "Officer must retain the file for at least 20 days."
+    ambiguous = CanonicalRule("O", "officer", "retain", "the file for at least 20 days", temporal=("20 days",))
+    with pytest.raises(CanonicalContractError, match="typed temporal"):
+        decompile_rule(ambiguous)
+    refused = SourceWithheldCanonicalDecompiler().decompile(_request(ambiguous))
+    assert refused.status is OperationStatus.ABSTAINED
+    assert refused.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert refused.text is None and refused.text_cid is None
+    assert refused.component_trace == ()
     separate = decompile_rule(
         CanonicalRule(
             modality="O",
@@ -552,3 +552,85 @@ def test_nonblank_atoms_cannot_disappear_during_frozen_surface_normalization(fac
     assert accepted.text == "Agency must file report within 10 days if approved unless emergency."
     assert accepted.request_cid == positive.request_cid
     assert accepted.text_cid == cid_for_bytes(accepted.text.encode("utf-8"))
+
+
+@pytest.mark.parametrize("facet", ["action", "object"])
+@pytest.mark.parametrize("modality", ["O", "P", "F"])
+@pytest.mark.parametrize("temporal", [
+    "within_30_days", "before_cutoff", "after_approval", "during_audit", "until_retirement",
+])
+def test_opaque_temporal_clause_does_not_hide_or_replace_a_typed_facet(facet, modality, temporal):
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalAtomVocabulary, CompilerRequest
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import ExplicitQualifierCanonicalCompiler
+
+    owner = SourceWithheldCanonicalDecompiler()
+    explicit = CanonicalRule(modality, "agency", "file", "report", temporal=(temporal,))
+    positive = owner.decompile(_request(explicit))
+    assert positive.status is OperationStatus.SUCCESS
+    vocabulary = CanonicalAtomVocabulary(actors=("agency",), actions=("file",),
+        objects=("report",), qualifiers=(temporal,))
+    parsed = ExplicitQualifierCanonicalCompiler().compile(
+        CompilerRequest(positive.text, "explicit-temporal-positive", vocabulary))
+    assert parsed.status is OperationStatus.SUCCESS
+    assert parsed.canonical_ir.rules == (explicit,)
+
+    action = "file_" + temporal if facet == "action" else "file"
+    object_atom = "report_" + temporal if facet == "object" else "report"
+    for extra in ((), (temporal,)):
+        opaque = CanonicalRule(modality, "agency", action, object_atom, temporal=extra)
+        assert opaque.rule_cid != explicit.rule_cid
+        requested = _request(opaque)
+        result = owner.decompile(requested)
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.request_cid == requested.request_cid
+        assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+        assert result.error.details == {"facet": facet, "delimiter": temporal.split("_", 1)[0]}
+        assert result.text is None and result.text_cid is None
+        assert result.component_trace == ()
+
+
+@pytest.mark.parametrize("modality", ["O", "P", "F"])
+def test_distinct_non_delimiter_words_keep_every_typed_facet(modality):
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalAtomVocabulary, CompilerRequest
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import ExplicitQualifierCanonicalCompiler
+
+    rule = CanonicalRule(modality, "aftercare_office", "file", "report_within300_days", temporal=("within_30_days",))
+    requested = _request(rule)
+    result = SourceWithheldCanonicalDecompiler().decompile(requested)
+    assert result.status is OperationStatus.SUCCESS
+    assert "report within300 days within 30 days" in result.text
+    assert result.request_cid == requested.request_cid
+    vocabulary = CanonicalAtomVocabulary(actors=("aftercare_office",), actions=("file",),
+        objects=("report_within300_days",), qualifiers=("within_30_days",))
+    parsed = ExplicitQualifierCanonicalCompiler().compile(
+        CompilerRequest(result.text, "non-delimiter-word-positive", vocabulary))
+    assert parsed.status is OperationStatus.SUCCESS
+    assert parsed.canonical_ir.rules == (rule,)
+
+
+@pytest.mark.parametrize("modality", ["O", "P", "F"])
+def test_temporal_words_spanning_opaque_roles_do_not_silently_drop_the_facet(modality):
+    requested = _request(CanonicalRule(modality, "agency", "file_within_30", "days", temporal=("within_30_days",)))
+    result = SourceWithheldCanonicalDecompiler().decompile(requested)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "action", "delimiter": "within"}
+    assert result.text is None and result.text_cid is None
+    assert result.component_trace == ()
+
+
+@pytest.mark.parametrize(("action", "object_atom"), [
+    ("retain", "the file for at least 20 days"),
+    ("retain for a minimum of 21 calendar days", "the file"),
+    ("retain at", "least 10 business days"),
+])
+def test_opaque_minimum_duration_requires_the_typed_temporal_facet(action, object_atom):
+    rule = CanonicalRule("O", "officer", action, object_atom)
+    request = _request(rule)
+    result = SourceWithheldCanonicalDecompiler().decompile(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.request_cid == request.request_cid
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "temporal", "delimiter": "opaque_minimum_duration"}
+    assert result.text is None and result.text_cid is None
+    assert result.component_trace == ()

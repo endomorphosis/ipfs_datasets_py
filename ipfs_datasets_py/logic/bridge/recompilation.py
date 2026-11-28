@@ -15,6 +15,7 @@ from typing import Final
 
 from ipfs_datasets_py.logic.bridge.decompiler import (
     CANONICAL_DECOMPILER_IDENTITY_CID,
+    _UNSUPPORTED_FROZEN_SURFACE_REASON,
     detect_surface_semantic_differences,
     paraphrase_translation_receipt,
 )
@@ -300,6 +301,50 @@ class SemanticRecompilationGateResult:
         }
 
 
+def _unadmitted_recompilation_gate(
+    roundtrip: CanonicalSemanticRoundTripResult,
+    *,
+    status: OperationStatus,
+    reconstruction_mode: ReconstructionMode,
+    preservation_class: TranslationPreservationClass,
+    differences: tuple[dict[str, object], ...],
+    loss: tuple[str, ...],
+) -> SemanticRecompilationGateResult:
+    l1 = None if roundtrip.l1_result is None else roundtrip.l1_result.canonical_ir
+    l2 = None if roundtrip.l2_result is None else roundtrip.l2_result.canonical_ir
+    t1 = roundtrip.t1_result
+    l1_cid = l1.ir_cid if l1 is not None else roundtrip.request_cid
+    l2_cid = None if l2 is None else l2.ir_cid
+    t1_cid = None if t1 is None else t1.text_cid
+    comparison_cid = cid_for_dag_json(_gate_payload(
+        admitted=False,
+        reconstruction_mode=reconstruction_mode,
+        preservation_class=preservation_class,
+        fidelity_claim=FidelityClaim.NONE,
+        differences=differences,
+        l1_ir_cid=l1_cid,
+        l2_ir_cid=l2_cid,
+        t1_text_cid=t1_cid,
+        declared_loss=loss,
+    ))
+    return SemanticRecompilationGateResult(
+        status=status,
+        admitted=False,
+        reconstruction_mode=reconstruction_mode,
+        preservation_class=preservation_class,
+        fidelity_claim=FidelityClaim.NONE,
+        equality_criteria=(EqualityCriterion.SEMANTIC_RECOMPILE,),
+        differences=differences,
+        declared_loss=loss,
+        l1_ir_cid=l1_cid,
+        l2_ir_cid=l2_cid,
+        t1_text_cid=t1_cid,
+        comparison_cid=comparison_cid,
+        receipt=None,
+        roundtrip=roundtrip,
+    )
+
+
 def evaluate_semantic_recompilation_gate(
     roundtrip: CanonicalSemanticRoundTripResult,
     *,
@@ -323,53 +368,34 @@ def evaluate_semantic_recompilation_gate(
         or t1.text is None
         or t1.text_cid is None
     ):
-        loss = (
-            "incomplete_recompilation",
-            "no_semantic_admission_without_l1_t1_l2",
-        )
-        differences: tuple[dict[str, object], ...] = (
-            {
+        return _unadmitted_recompilation_gate(
+            roundtrip,
+            status=roundtrip.status,
+            reconstruction_mode=resolved,
+            preservation_class=(
+                TranslationPreservationClass.UNSUPPORTED
+                if roundtrip.status is OperationStatus.FAILED
+                else TranslationPreservationClass.HEURISTIC
+            ),
+            differences=({
                 "kind": "incomplete_cycle",
                 "terminal_stage": roundtrip.terminal_stage,
-            },
+            },),
+            loss=("incomplete_recompilation", "no_semantic_admission_without_l1_t1_l2"),
         )
-        preservation = (
-            TranslationPreservationClass.UNSUPPORTED
-            if roundtrip.status is OperationStatus.FAILED
-            else TranslationPreservationClass.HEURISTIC
-        )
-        comparison_cid = cid_for_dag_json(
-            _gate_payload(
-                admitted=False,
-                reconstruction_mode=resolved,
-                preservation_class=preservation,
-                fidelity_claim=FidelityClaim.NONE,
-                differences=differences,
-                l1_ir_cid=l1.ir_cid if l1 is not None else roundtrip.request_cid,
-                l2_ir_cid=None if l2 is None else l2.ir_cid,
-                t1_text_cid=None if t1 is None else t1.text_cid,
-                declared_loss=loss,
-            )
-        )
-        return SemanticRecompilationGateResult(
-            status=roundtrip.status,
-            admitted=False,
+
+    surface_differences = detect_surface_semantic_differences(l1, t1.text)
+    if any(item.get("reason") == _UNSUPPORTED_FROZEN_SURFACE_REASON for item in surface_differences):
+        return _unadmitted_recompilation_gate(
+            roundtrip,
+            status=OperationStatus.ABSTAINED,
             reconstruction_mode=resolved,
-            preservation_class=preservation,
-            fidelity_claim=FidelityClaim.NONE,
-            equality_criteria=(EqualityCriterion.SEMANTIC_RECOMPILE,),
-            differences=differences,
-            declared_loss=loss,
-            l1_ir_cid=l1.ir_cid if l1 is not None else roundtrip.request_cid,
-            l2_ir_cid=None if l2 is None else l2.ir_cid,
-            t1_text_cid=None if t1 is None else t1.text_cid,
-            comparison_cid=comparison_cid,
-            receipt=None,
-            roundtrip=roundtrip,
+            preservation_class=TranslationPreservationClass.UNSUPPORTED,
+            differences=surface_differences,
+            loss=(_UNSUPPORTED_FROZEN_SURFACE_REASON,),
         )
 
     ir_differences = compare_canonical_semantics(l1, l2)
-    surface_differences = detect_surface_semantic_differences(l1, t1.text)
     preservation, declared_loss = classify_ir_preservation(l1, l2)
     admitted = (
         not ir_differences

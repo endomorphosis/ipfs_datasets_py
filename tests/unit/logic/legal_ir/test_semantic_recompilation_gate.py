@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ipfs_datasets_py.logic.bridge.translation import (
     EqualityCriterion,
     FidelityClaim,
@@ -353,4 +355,77 @@ def test_successful_gate_comparison_cid_matches_receipt_and_payload() -> None:
     ))
     assert gate.status is OperationStatus.SUCCESS and gate.admitted
     assert gate.receipt is not None and gate.receipt.semantic_comparison_cid == gate.comparison_cid
+    _assert_comparison_cid_matches_public_payload(gate)
+
+
+
+def test_surface_detector_reports_current_frozen_renderer_refusal() -> None:
+    from ipfs_datasets_py.logic.bridge.decompiler import detect_surface_semantic_differences
+
+    rule = CanonicalRule(
+        modality="O", actor="officer", action="retain",
+        object="the file for at least 20 days", temporal=("20 days",),
+    )
+    ir = CanonicalRoundTripIR((rule,))
+    rendering = SourceWithheldCanonicalDecompiler().decompile(DecompilerRequest(canonical_ir=ir, request_id="gate-current-renderer-refusal"))
+    assert rendering.status is OperationStatus.ABSTAINED
+    assert rendering.error is not None
+    assert rendering.error.details == {"facet": "temporal", "delimiter": "opaque_predicate_overlap"}
+    differences = detect_surface_semantic_differences(
+        ir, "Officer must retain the file for at least 20 days.",
+    )
+    assert differences == ({
+        "kind": "unresolved_rule_association",
+        "reason": "unsupported_frozen_surface",
+        "rule_cid": rule.rule_cid,
+        "facet": "temporal",
+        "delimiter": "opaque_predicate_overlap",
+        "scope": "frozen_surface_heuristic",
+    },)
+
+
+@pytest.mark.parametrize("reconstruction_mode", tuple(ReconstructionMode))
+def test_gate_refuses_current_frozen_refusal_on_a_saved_equal_ir_cycle(monkeypatch, reconstruction_mode) -> None:
+    from ipfs_datasets_py.logic.bridge import decompiler
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import _UnsupportedQualifierSurface
+
+    original = CanonicalSemanticRoundTrip().run(measured_parity_compiler_request(
+        "Agency shall publish notice.", request_id="gate-archived-cycle", atom_vocabulary=_vocabulary(),
+    ))
+    assert original.status is OperationStatus.SUCCESS
+    wire = original.to_dict()
+    saved = CanonicalSemanticRoundTripResult.from_dict(wire)
+    assert saved.l1_result.canonical_ir.ir_cid == saved.l2_result.canonical_ir.ir_cid
+
+    # Observe a stricter renderer after this real cycle has been stored.
+    def refuse_rendering(rule):
+        assert rule.rule_cid == saved.l1_result.canonical_ir.rules[0].rule_cid
+        raise _UnsupportedQualifierSurface("temporal", "opaque_predicate_overlap")
+
+    monkeypatch.setattr(decompiler, "decompile_rule", refuse_rendering)
+    gate = evaluate_semantic_recompilation_gate(saved, reconstruction_mode=reconstruction_mode)
+    assert gate.status is OperationStatus.ABSTAINED
+    assert gate.preservation_class is TranslationPreservationClass.UNSUPPORTED
+    assert gate.fidelity_claim is FidelityClaim.NONE
+    assert not gate.admitted and gate.receipt is None
+    assert gate.roundtrip is saved and saved.to_dict() == wire
+    assert gate.to_dict()["roundtrip_result_cid"] == wire["result_cid"]
+    assert gate.declared_loss == ("unsupported_frozen_surface",)
+    assert gate.differences[0]["reason"] == "unsupported_frozen_surface"
+    _assert_comparison_cid_matches_public_payload(gate)
+
+
+def test_heuristic_surface_differences_preserve_existing_equal_ir_admission(monkeypatch) -> None:
+    from ipfs_datasets_py.logic.bridge import decompiler
+
+    original = CanonicalSemanticRoundTrip().run(measured_parity_compiler_request(
+        "Agency shall publish notice.", request_id="gate-heuristic-control", atom_vocabulary=_vocabulary(),
+    ))
+    assert original.status is OperationStatus.SUCCESS
+    monkeypatch.setattr(decompiler, "decompile_rule", lambda rule: "Agency may publish notice.")
+    gate = evaluate_semantic_recompilation_gate(original)
+    assert gate.admitted and gate.preservation_class is TranslationPreservationClass.LOSSLESS
+    assert gate.receipt is not None and gate.fidelity_claim is FidelityClaim.SEMANTIC
+    differences = gate.receipt.to_dict()["details"]["surface_differences"]
+    assert differences[0]["reason"] == "frozen_surface_units_do_not_match"
     _assert_comparison_cid_matches_public_payload(gate)

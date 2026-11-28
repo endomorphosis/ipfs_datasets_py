@@ -590,3 +590,103 @@ def test_projection_rejects_unrelated_mixed_unicode_atoms_in_every_facet(
 
     with pytest.raises(CanonicalContractError, match="unsupported semantics"):
         project_legal_norms((_Norm(data),), vocabulary)
+
+
+@pytest.mark.parametrize(
+    ("operative_text", "action", "object_atom", "temporal", "exception"),
+    [
+        ("retain the file for at least 20 days", "retain", "the file", "for at least 20 days", ""),
+        ("retain the file at least 20 business days", "retain", "the file", "at least 20 business days", ""),
+        (
+            "retain the file for a minimum of 20 calendar days unless emergency",
+            "retain", "the file", "for a minimum of 20 calendar days", "emergency",
+        ),
+        ("wait for at least 2 weeks", "wait", "", "for at least 2 weeks", ""),
+        ("retain the file For At Least 20 Days", "retain", "the file", "For At Least 20 Days", ""),
+    ],
+)
+def test_standalone_minimum_duration_round_trips_from_typed_source(
+    operative_text: str,
+    action: str,
+    object_atom: str,
+    temporal: str,
+    exception: str,
+) -> None:
+    from ipfs_datasets_py.logic.autoformal import vocabulary_from_clause
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
+
+    source = f"The officer shall {operative_text}."
+    raw_vocabulary = vocabulary_from_clause(source)
+    assert raw_vocabulary is not None
+    assert raw_vocabulary["objects"] == ([object_atom] if object_atom else [])
+    assert set(raw_vocabulary["qualifiers"]) == ({temporal, exception} - {""})
+    vocabulary = CanonicalAtomVocabulary.from_dict(raw_vocabulary)
+    compiler = TypedDeonticCanonicalCompiler()
+    result = compiler.compile(_request(source, vocabulary=vocabulary))
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    [rule] = result.canonical_ir.rules
+    assert (rule.action, rule.object, rule.temporal) == (action, object_atom, (temporal,))
+    assert rule.exceptions == ((exception,) if exception else ())
+    rendered = decompile_rule(rule)
+    assert rendered.count(temporal) == 1
+    recompiled = compiler.compile(_request(rendered, vocabulary=vocabulary))
+    assert recompiled.status is OperationStatus.SUCCESS
+    assert recompiled.canonical_ir is not None
+    assert recompiled.canonical_ir.to_dict() == result.canonical_ir.to_dict()
+
+
+@pytest.mark.parametrize(
+    ("action_atoms", "object_atoms", "qualifiers", "diagnostic"),
+    [
+        (("retain",), ("the file",), ("20 days",), "unmapped_temporal"),
+        (
+            ("retain",), ("the file for at least 20 days",),
+            ("for at least 20 days",), "unmapped_object",
+        ),
+        (
+            ("retain",), ("the file for at least 21 days",),
+            ("for at least 20 days",), "unmapped_object",
+        ),
+        (
+            ("retain",), ("the_file_for_a_minimum_of_20_days",),
+            ("for at least 20 days",), "unmapped_object",
+        ),
+        (
+            ("retain the file for at least 21 days",), ("the file",),
+            ("for at least 20 days",), "unmapped_required_atom",
+        ),
+    ],
+)
+def test_minimum_duration_projection_refuses_vocabulary_that_loses_the_boundary(
+    action_atoms: tuple[str, ...], object_atoms: tuple[str, ...],
+    qualifiers: tuple[str, ...], diagnostic: str,
+) -> None:
+    vocabulary = _vocabulary(
+        actors=("officer",), actions=action_atoms, objects=object_atoms, qualifiers=qualifiers,
+    )
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request("The officer shall retain the file for at least 20 days.", vocabulary=vocabulary)
+    )
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert any(item.code == f"typed_deontic.{diagnostic}" for item in result.diagnostics)
+
+
+def test_minimum_duration_inside_condition_stays_in_condition() -> None:
+    from ipfs_datasets_py.logic.autoformal import vocabulary_from_clause
+
+    source = "The officer shall retain the file if the hold continues for at least 20 days."
+    raw_vocabulary = vocabulary_from_clause(source)
+    assert raw_vocabulary is not None
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=CanonicalAtomVocabulary.from_dict(raw_vocabulary))
+    )
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    [rule] = result.canonical_ir.rules
+    assert rule.object == "the file"
+    assert rule.conditions == ("the hold continues for at least 20 days",)
+    assert rule.temporal == ()
