@@ -982,7 +982,7 @@ def _assert_installed_lean_preservation(receipt, preparation, executable, binari
     assert observed["compiled_modules"] == manifest["expected_modules"]
     assert len(observed["artifact_sha256"]) == 4 and all(observed["artifact_bytes"].values())
     assert len(observed["executed_project_sha256"]) == 7
-    assert len(manifest["theorems"]) == (3 if profile == native.PROFILE else 8 if profile == native.QUANTITY_PROFILE else 5)
+    assert len(manifest["theorems"]) == (3 if profile == native.PROFILE else 8 if profile == native.QUANTITY_PROFILE else 4 if profile == native.THRESHOLD_PROFILE else 5)
     assert observed["theorem_axiom_dependencies"] == {name: [] for name in manifest["theorems"]}
     assert observed["axiom_observations_passed"] is True
     assert observed["axiom_observation_errors"] == []
@@ -1874,5 +1874,311 @@ def test_installed_lean_quantity_preservation(quantity, threshold, tmp_path):
         assert receipt[field] == document[field], field
     assert document["theorems"] == [document["expected_modules"][2] + "." + suffix
         for suffix in QUANTITY_NATIVE_THEOREM_SUFFIXES]
+    assert receipt["native_observations"]["theorem_axiom_dependencies"] == {
+        name: [] for name in document["theorems"]}
+
+
+# Threshold-v3 adapter software controls; compiler observations here stay fictional.
+THRESHOLD_NATIVE_CAPACITY_PROFILE = "counted-nat-expanded-capacity/v1"
+THRESHOLD_NATIVE_SUBJECT_FIELDS = (
+    "maximum", "counted_report_sha256", "original_request_sha256",
+    "typed_expression_sha256", "typed_expression_content_digest",
+    "lean_body_sha256", "typed_ast_node_count",
+)
+THRESHOLD_NATIVE_THEOREM_SUFFIXES = (
+    "threshold_value_exact", "threshold_ast_closed",
+    "threshold_denotation_matches_lowering", "threshold_collision_equivalence",
+)
+THRESHOLD_NATIVE_PROOF_FIELDS = (
+    "typed_ast_value_preservation_proved", "threshold_ast_denotation_preservation_proved",
+    "threshold_collision_equivalence_proved",
+)
+
+
+def threshold_native_capture(maximum=2, capacity_profile=None):
+    from ipfs_datasets_py.logic.autoformal import legal_counted_frame_threshold_v2 as counted
+    request = counted.authored_counted_threshold_request_v3(maximum, capacity_profile=capacity_profile)
+    raw = canonical(request)
+    report = counted.prepare_counted_threshold_v3(raw, expected_request_sha256=sha(raw))
+    preparation = preparer.prepare_counted_threshold_ast_preservation(report, raw,
+        expected_report_sha256=sha(canonical(report)), expected_request_sha256=sha(raw),
+        toolchain=TOOLCHAIN)
+    return (report, raw), preparation
+
+
+def validate_threshold_native(captured, preparation, **overrides):
+    report, raw = captured
+    return native.validate_counted_threshold_ast_preservation(
+        preparation, report, raw,
+        **(mixed_native_arguments(captured, preparation) | overrides))
+
+
+def build_threshold_native(captured, preparation, executable, output, **overrides):
+    report, raw = captured
+    return native.build_counted_threshold_ast_preservation(
+        preparation, report, raw,
+        **(mixed_native_arguments(captured, preparation) | dict(
+            lake_executable=str(executable), output_directory=output,
+            timeout_seconds=12) | overrides))
+
+
+def assert_threshold_native_scope(receipt, *, passed):
+    assert receipt["profile"] == native.THRESHOLD_PROFILE
+    assert receipt["build_passed"] is receipt["kernel_proofs_checked"] is passed
+    for field in THRESHOLD_NATIVE_PROOF_FIELDS:
+        assert receipt[field] is passed, field
+    assert receipt["native_ast"] is None
+    assert receipt["native_TDFOL_route_used"] is False
+    assert receipt["native_parser_roundtrip"] is False
+    assert receipt["native_ast_value_preservation_proved"] is False
+    assert_no_authority(receipt)
+
+
+@pytest.fixture(scope="module")
+def threshold_native_base():
+    return threshold_native_capture()
+
+
+@pytest.mark.parametrize("maximum,capacity_profile", [
+    (0, None), (5, None),
+    (10, THRESHOLD_NATIVE_CAPACITY_PROFILE), (13, THRESHOLD_NATIVE_CAPACITY_PROFILE),
+])
+def test_threshold_native_dispatch_replays_complete_capacity_domain_and_retains_obligations(
+        maximum, capacity_profile, synthetic_compiler, monkeypatch, tmp_path):
+    captured, preparation = threshold_native_capture(maximum, capacity_profile)
+    before = deepcopy(captured)
+    original_manifest = preparation.manifest_json
+    original = preparer.validate_counted_threshold_ast_preservation
+    replayed = []
+    def observe(*args, **kwargs):
+        replayed.append((sha(canonical(args[1])), sha(args[2]), dict(kwargs)))
+        return original(*args, **kwargs)
+    monkeypatch.setattr(preparer, "validate_counted_threshold_ast_preservation", observe)
+    executable, calls = synthetic_compiler(preparation)
+    output = tmp_path / "synthetic-threshold-native"
+    receipt = build_threshold_native(captured, preparation, executable, output)
+    observed, document = receipt["native_observations"], meta(preparation)
+    assert len(calls) == 1 and len(replayed) == 2 and replayed[0] == replayed[1]
+    assert receipt["profile"] == "replayed-typed-many-sorted-parametric-counted-preservation/v3"
+    assert document["profile"] == "typed-many-sorted-parametric-counted-preservation/v3"
+    assert receipt["maximum"] == maximum
+    assert ("capacity_profile" in receipt) == ("capacity_profile" in document)
+    assert receipt.get("capacity_profile") == document.get("capacity_profile") == capacity_profile
+    assert document["theorems"] == [document["expected_modules"][2] + "." + suffix
+        for suffix in THRESHOLD_NATIVE_THEOREM_SUFFIXES]
+    assert observed["theorem_axiom_dependencies"] == {name: [] for name in document["theorems"]}
+    assert len(observed["theorem_axiom_dependencies"]) == 4
+    for field in THRESHOLD_NATIVE_SUBJECT_FIELDS:
+        assert receipt[field] == document[field], field
+    assert len(preparation.files) == len(observed["executed_project_sha256"]) == 7
+    assert len(document["expected_modules"]) == len(observed["compiled_modules"]) == 4
+    original_state = receipt["original_preparation_state"]
+    assert "trust_boundary" not in document
+    assert original_state["trust_boundary"] is None and original_state["trust_boundary_present"] is False
+    assert observed["cleanup_confirmed"] is observed["observed_process_scope_passed"] is True
+    assert observed["post_run_validation_passed"] is observed["binaries_unchanged"] is True
+    assert_threshold_native_scope(receipt, passed=True)
+    for name, text in preparation.files:
+        assert (output / "project" / name).read_bytes() == text.encode()
+        assert (output / "executed-inputs" / name).read_bytes() == text.encode()
+    for name, path in observed["artifact_files"].items():
+        assert sha((output / path).read_bytes()) == observed["artifact_sha256"][name]
+    assert (output / "project/corpus-manifest.json").read_bytes() == original_manifest.encode()
+    assert json.loads((output / "build-receipt.json").read_bytes()) == receipt
+    assert captured == before and preparation.manifest_json == original_manifest
+
+
+@pytest.mark.parametrize("field", [
+    "expected_preparation_sha256", "expected_report_sha256", "expected_request_sha256",
+])
+def test_threshold_native_independent_pins_refuse_before_operation_owners(
+        threshold_native_base, monkeypatch, field):
+    captured, preparation = threshold_native_base
+    monkeypatch.setattr(native, "_owners", lambda: pytest.fail("invalid threshold pin reached owners"))
+    with pytest.raises(ValueError):
+        validate_threshold_native(captured, preparation, **{field: "0" * 64})
+
+
+@pytest.mark.parametrize("index", range(4))
+def test_threshold_native_every_obligation_requires_its_own_axiom_report(
+        threshold_native_base, synthetic_compiler, tmp_path, index):
+    captured, preparation = threshold_native_base
+    lines = axiom_stdout(preparation).splitlines()
+    executable, calls = synthetic_compiler(preparation,
+        stdout="\n".join(lines[:index] + lines[index + 1:]) + "\n")
+    receipt = build_threshold_native(captured, preparation, executable,
+        tmp_path / "missing-threshold-axiom-report")
+    assert len(calls) == 1
+    assert receipt["native_observations"]["axiom_observations_passed"] is False
+    assert meta(preparation)["theorems"][index] not in receipt["native_observations"]["theorem_axiom_dependencies"]
+    assert_threshold_native_scope(receipt, passed=False)
+
+
+def test_threshold_native_foreign_axiom_report_cannot_promote_proofs(
+        threshold_native_base, synthetic_compiler, tmp_path):
+    captured, preparation = threshold_native_base
+    lines = axiom_stdout(preparation).splitlines()
+    lines[-1] = "'Unrelated.threshold_collision_equivalence' does not depend on any axioms"
+    executable, _ = synthetic_compiler(preparation, stdout="\n".join(lines) + "\n")
+    receipt = build_threshold_native(captured, preparation, executable, tmp_path / "foreign-threshold-proof")
+    assert receipt["native_observations"]["axiom_observations_passed"] is False
+    assert_threshold_native_scope(receipt, passed=False)
+
+
+def test_threshold_native_profile_cannot_alias_quantity_preparation(threshold_native_base, monkeypatch):
+    captured, preparation = threshold_native_base
+    document = meta(preparation)
+    document["profile"] = preparer.QUANTITY_COUNTED_PROFILE
+    changed = reseal_manifest(preparation, document)
+    monkeypatch.setattr(native, "_owners", lambda: pytest.fail("aliased threshold profile reached owners"))
+    with pytest.raises(ValueError):
+        validate_threshold_native(captured, changed)
+
+
+@pytest.mark.parametrize("capacity", [None, "unknown-expanded-profile"])
+def test_threshold_native_invalid_capacity_cannot_escalate_before_owners(
+        threshold_native_base, monkeypatch, capacity):
+    captured, preparation = threshold_native_base
+    report, raw = deepcopy(captured)
+    report["capacity_profile"] = capacity
+    request = json.loads(raw)
+    request["capacity_profile"] = capacity
+    raw = canonical(request)
+    document = meta(preparation)
+    document["capacity_profile"] = capacity
+    changed = reseal_manifest(preparation, document)
+    monkeypatch.setattr(native, "_owners", lambda: pytest.fail("invalid threshold capacity reached owners"))
+    with pytest.raises(ValueError):
+        validate_threshold_native((report, raw), changed)
+
+
+@pytest.mark.parametrize("damage", ["maximum", "project_file", "theorem_name"])
+def test_threshold_native_resealed_subject_and_project_refuse_before_compiler(
+        threshold_native_base, monkeypatch, tmp_path, damage):
+    captured, preparation = threshold_native_base
+    report, raw = deepcopy(captured)
+    if damage == "maximum":
+        report["maximum"] = 3
+    else:
+        document = meta(preparation)
+        files = dict(preparation.files)
+        if damage == "project_file":
+            name = next(name for name in files if name.endswith("/Semantics.lean"))
+            files[name] += "\n-- foreign threshold semantics\n"
+        else:
+            document["theorems"][-1] = document["expected_modules"][2] + ".unrelated_threshold_proof"
+        preparation = reseal_manifest(preparation, document, files)
+    monkeypatch.setattr(native, "_installed_toolchain", lambda *a, **k: pytest.fail("probe reached before threshold replay"))
+    monkeypatch.setattr(process.BoundedToolRunner, "run", lambda *a, **k: pytest.fail("runner reached before threshold replay"))
+    output = tmp_path / "threshold-must-not-export"
+    with pytest.raises(ValueError):
+        build_threshold_native((report, raw), preparation, tmp_path / "not-executed", output)
+    assert not output.exists()
+
+
+def test_threshold_native_post_run_substitution_cannot_promote_proofs(
+        threshold_native_base, synthetic_compiler, tmp_path):
+    original, preparation = threshold_native_base
+    captured = deepcopy(original)
+    def substitute():
+        captured[0]["maximum"] = 3
+    executable, calls = synthetic_compiler(preparation, after=substitute)
+    output = tmp_path / "post-run-threshold-substitution"
+    receipt = build_threshold_native(captured, preparation, executable, output)
+    assert len(calls) == 1
+    assert receipt["native_observations"]["post_run_validation_passed"] is False
+    for field in THRESHOLD_NATIVE_SUBJECT_FIELDS:
+        assert receipt[field] == meta(preparation)[field]
+    assert_threshold_native_scope(receipt, passed=False)
+    assert (output / "project/corpus-manifest.json").read_bytes() == preparation.manifest_json.encode()
+
+
+@pytest.mark.parametrize("field,value", [("returncode", 7), ("workspace_cleaned", False)])
+def test_threshold_native_failed_result_cannot_promote_proofs(
+        threshold_native_base, synthetic_compiler, tmp_path, field, value):
+    captured, preparation = threshold_native_base
+    executable, _ = synthetic_compiler(preparation, result_changes={field: value})
+    receipt = build_threshold_native(captured, preparation, executable, tmp_path / "failed-threshold-result")
+    assert_threshold_native_scope(receipt, passed=False)
+
+
+def test_threshold_native_cleanup_exception_keeps_original_handle_and_subject(
+        threshold_native_base, synthetic_compiler, monkeypatch, tmp_path):
+    captured, preparation = threshold_native_base
+    executable, _ = synthetic_compiler(preparation)
+    handle = object()
+    original = process.OwnedToolCleanupError(handle, "synthetic unresolved threshold cleanup")
+    def fail(self, request, *, cancellation=None):
+        assert request.owned_process_observation is True
+        raise original
+    monkeypatch.setattr(process.BoundedToolRunner, "run", fail)
+    output = tmp_path / "retained-threshold-cleanup"
+    with pytest.raises(process.OwnedToolCleanupError) as caught:
+        build_threshold_native(captured, preparation, executable, output)
+    assert caught.value is original and caught.value.cleanup_handle is handle
+    receipt = json.loads((output / "build-receipt.json").read_bytes())
+    assert receipt["status"] == "owned_native_cleanup_unresolved"
+    assert receipt["native_observations"]["cleanup_owner_retained_on_exception"] is True
+    assert receipt["native_observations"]["cleanup_confirmed"] is False
+    for field in THRESHOLD_NATIVE_SUBJECT_FIELDS:
+        assert receipt[field] == meta(preparation)[field]
+    assert_threshold_native_scope(receipt, passed=False)
+    for name, text in preparation.files:
+        assert (output / "project" / name).read_bytes() == text.encode()
+
+
+def threshold_native_nested_wire(depth):
+    value = 0
+    for _ in range(depth):
+        value = {"child": value}
+    return value
+
+
+def test_threshold_native_old_global_serializer_keeps_its_depth64_default():
+    value = threshold_native_nested_wire(80)
+    with pytest.raises(ValueError):
+        native._wire(value, native.MAX_RECORD_BYTES)
+
+
+@pytest.mark.parametrize("capacity,expected_depth,payload_depth", [
+    (None, 96, 80), (THRESHOLD_NATIVE_CAPACITY_PROFILE, 256, 120),
+])
+def test_threshold_native_selected_report_serializer_uses_only_declared_depth(
+        capacity, expected_depth, payload_depth):
+    policy_report = {} if capacity is None else {"capacity_profile": capacity}
+    selected_depth = native._threshold_report_depth(policy_report)
+    assert selected_depth == expected_depth
+    value = threshold_native_nested_wire(payload_depth)
+    assert native._wire(value, native.MAX_RECORD_BYTES, max_depth=selected_depth) == canonical(value)
+    with pytest.raises(ValueError):
+        native._wire(value, native.MAX_RECORD_BYTES)
+    if capacity is None:
+        with pytest.raises(ValueError):
+            native._wire(threshold_native_nested_wire(120), native.MAX_RECORD_BYTES, max_depth=selected_depth)
+
+
+@pytest.mark.parametrize("maximum,capacity_profile", [
+    (0, None), (5, None),
+    (10, THRESHOLD_NATIVE_CAPACITY_PROFILE), (13, THRESHOLD_NATIVE_CAPACITY_PROFILE),
+])
+def test_installed_lean_threshold_preservation(maximum, capacity_profile, tmp_path):
+    """Opt-in actual four-obligation route; authored preparation grants no proof."""
+    executable, binaries = _installed_lean_campaign_binaries()
+    captured, preparation = threshold_native_capture(maximum, capacity_profile)
+    output = tmp_path / ("installed-threshold-" + str(maximum))
+    receipt = build_threshold_native(captured, preparation, executable, output, timeout_seconds=45)
+    _assert_installed_lean_preservation(
+        receipt, preparation, executable, binaries, native.THRESHOLD_PROFILE)
+    assert_threshold_native_scope(receipt, passed=True)
+    report, raw = captured
+    document = meta(preparation)
+    assert receipt["maximum"] == maximum
+    assert receipt.get("capacity_profile") == capacity_profile
+    assert receipt["counted_report_sha256"] == sha(canonical(report))
+    assert receipt["original_request_sha256"] == sha(raw)
+    for field in THRESHOLD_NATIVE_SUBJECT_FIELDS:
+        assert receipt[field] == document[field], field
+    assert document["theorems"] == [document["expected_modules"][2] + "." + suffix
+        for suffix in THRESHOLD_NATIVE_THEOREM_SUFFIXES]
     assert receipt["native_observations"]["theorem_axiom_dependencies"] == {
         name: [] for name in document["theorems"]}

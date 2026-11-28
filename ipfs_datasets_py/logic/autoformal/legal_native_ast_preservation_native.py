@@ -26,11 +26,14 @@ RELATIONAL_PROFILE = "replayed-typed-relational-deontic-native-ast-concrete-pres
 COUNTED_PROFILE = "replayed-typed-many-sorted-fixed-three-counted-preservation/v1"
 MIXED_PROFILE = "replayed-typed-many-sorted-relational-deontic-renderer-preservation/v1"
 QUANTITY_PROFILE = "replayed-typed-many-sorted-positive-quantity-preservation/v4"
+THRESHOLD_PROFILE = "replayed-typed-many-sorted-parametric-counted-preservation/v3"
 _PREPARATION_PROFILE = "native-unary-boolean-fol-json-value-preservation/v1"
 _RELATIONAL_PREPARATION_PROFILE = "typed-relational-deontic-native-preservation/v1"
 _COUNTED_PREPARATION_PROFILE = "typed-many-sorted-fixed-three-counted-preservation/v1"
 _MIXED_PREPARATION_PROFILE = "typed-many-sorted-relational-deontic-renderer-preservation/v1"
 _QUANTITY_PREPARATION_PROFILE = "typed-many-sorted-positive-quantity-preservation/v4"
+_THRESHOLD_PREPARATION_PROFILE = "typed-many-sorted-parametric-counted-preservation/v3"
+_THRESHOLD_EXPANDED_CAPACITY = "counted-nat-expanded-capacity/v1"
 _THEOREM_SUFFIXES = (
     "native_value_exact", "native_ast_closed", "denotation_matches_native",
 )
@@ -48,6 +51,10 @@ _MIXED_THEOREM_SUFFIXES = (
 _QUANTITY_THEOREM_SUFFIXES = _MIXED_THEOREM_SUFFIXES + (
     "quantity_lowering_matches_expansion", "quantity_finite_equivalence",
     "quantity_denotation_matches_finite",
+)
+_THRESHOLD_THEOREM_SUFFIXES = (
+    "threshold_value_exact", "threshold_ast_closed",
+    "threshold_denotation_matches_lowering", "threshold_collision_equivalence",
 )
 MAX_RECORD_BYTES = 1024 * 1024
 MAX_FRAGMENT_BYTES = MAX_RECORD_BYTES
@@ -106,14 +113,16 @@ def _pin(value, label):
           "independent lowercase SHA256 required: " + label)
 
 
-def _bound_tree(value, maximum):
+def _bound_tree(value, maximum, *, max_depth=64):
     """Bound complete ordinary finite JSON before importing operation owners."""
+    _need(type(max_depth) is int and max_depth in (64, 96, 256),
+          "closed native preservation JSON depth policy required")
     remaining, nodes = maximum, 2_000_000
 
     def visit(item, depth):
         nonlocal remaining, nodes
         nodes -= 1
-        _need(nodes >= 0 and depth <= 64, "native preservation JSON node/depth bound exceeded")
+        _need(nodes >= 0 and depth <= max_depth, "native preservation JSON node/depth bound exceeded")
         if type(item) is dict:
             remaining -= 2 + 2 * len(item)
             for key, child in item.items():
@@ -146,8 +155,8 @@ def _bound_tree(value, maximum):
     visit(value, 0)
 
 
-def _wire(value, maximum):
-    _bound_tree(value, maximum)
+def _wire(value, maximum, *, max_depth=64):
+    _bound_tree(value, maximum, max_depth=max_depth)
     try:
         raw = json.dumps(value, sort_keys=True, separators=(",", ":"),
                          ensure_ascii=False, allow_nan=False).encode("utf-8")
@@ -260,12 +269,12 @@ def _relational_preflight(preparation, report, request_raw,
 def _report_preflight(preparation, report, request_raw,
                       expected_preparation_sha256, expected_report_sha256,
                       expected_request_sha256, toolchain, profile,
-                      report_limit, request_limit):
+                      report_limit, request_limit, *, max_report_depth=64):
     _preparation_preflight(preparation, expected_preparation_sha256, toolchain, profile)
     _pin(expected_report_sha256, "complete semantic report")
     _pin(expected_request_sha256, "original semantic request")
     _need(type(report) is dict, "ordinary semantic report required")
-    report_raw = _wire(report, report_limit)
+    report_raw = _wire(report, report_limit, max_depth=max_report_depth)
     _need(_sha(report_raw) == expected_report_sha256,
           "independent complete semantic report pin differs")
     _parse(request_raw, request_limit)
@@ -275,20 +284,24 @@ def _report_preflight(preparation, report, request_raw,
 
 def _profile(manifest):
     # These are closed proof domains, never caller-configurable route labels.
-    _need((PROFILE, RELATIONAL_PROFILE, COUNTED_PROFILE, MIXED_PROFILE, QUANTITY_PROFILE,
+    _need((PROFILE, RELATIONAL_PROFILE, COUNTED_PROFILE, MIXED_PROFILE, QUANTITY_PROFILE, THRESHOLD_PROFILE,
            _PREPARATION_PROFILE, _RELATIONAL_PREPARATION_PROFILE,
            _COUNTED_PREPARATION_PROFILE, _MIXED_PREPARATION_PROFILE,
-           _QUANTITY_PREPARATION_PROFILE) == (
+           _QUANTITY_PREPARATION_PROFILE, _THRESHOLD_PREPARATION_PROFILE,
+           _THRESHOLD_EXPANDED_CAPACITY) == (
         "replayed-unary-definition-native-ast-concrete-preservation/v1",
         "replayed-typed-relational-deontic-native-ast-concrete-preservation/v1",
         "replayed-typed-many-sorted-fixed-three-counted-preservation/v1",
         "replayed-typed-many-sorted-relational-deontic-renderer-preservation/v1",
         "replayed-typed-many-sorted-positive-quantity-preservation/v4",
+        "replayed-typed-many-sorted-parametric-counted-preservation/v3",
         "native-unary-boolean-fol-json-value-preservation/v1",
         "typed-relational-deontic-native-preservation/v1",
         "typed-many-sorted-fixed-three-counted-preservation/v1",
         "typed-many-sorted-relational-deontic-renderer-preservation/v1",
-        "typed-many-sorted-positive-quantity-preservation/v4"),
+        "typed-many-sorted-positive-quantity-preservation/v4",
+        "typed-many-sorted-parametric-counted-preservation/v3",
+        "counted-nat-expanded-capacity/v1"),
         "native preservation proof-domain policy changed")
     _need(_QUANTITY_THEOREM_SUFFIXES == (
         "mixed_typed_value_exact", "mixed_renderer_value_exact", "mixed_ast_closed",
@@ -296,6 +309,10 @@ def _profile(manifest):
         "quantity_lowering_matches_expansion", "quantity_finite_equivalence",
         "quantity_denotation_matches_finite"),
         "quantity preservation theorem policy changed")
+    _need(_THRESHOLD_THEOREM_SUFFIXES == (
+        "threshold_value_exact", "threshold_ast_closed",
+        "threshold_denotation_matches_lowering", "threshold_collision_equivalence"),
+        "threshold preservation theorem policy changed")
     selected = manifest.get("profile")
     if selected == _PREPARATION_PROFILE:
         return PROFILE, _THEOREM_SUFFIXES
@@ -305,6 +322,8 @@ def _profile(manifest):
         return MIXED_PROFILE, _MIXED_THEOREM_SUFFIXES
     if selected == _QUANTITY_PREPARATION_PROFILE:
         return QUANTITY_PROFILE, _QUANTITY_THEOREM_SUFFIXES
+    if selected == _THRESHOLD_PREPARATION_PROFILE:
+        return THRESHOLD_PROFILE, _THRESHOLD_THEOREM_SUFFIXES
     _need(selected == _COUNTED_PREPARATION_PROFILE,
           "unsupported native AST preservation preparation profile")
     return COUNTED_PROFILE, _COUNTED_THEOREM_SUFFIXES
@@ -327,7 +346,7 @@ def _pins(owners, manifest):
     if manifest["profile"] == _QUANTITY_PREPARATION_PROFILE:
         pins.update(manifest["counted_producer_pins"])
         pins.update(manifest["genuine_mixed_manifest"]["mixed_producer_pins"])
-    elif manifest["profile"] == _COUNTED_PREPARATION_PROFILE:
+    elif manifest["profile"] in (_COUNTED_PREPARATION_PROFILE, _THRESHOLD_PREPARATION_PROFILE):
         pins.update(manifest["counted_producer_pins"])
     elif manifest["profile"] == _MIXED_PREPARATION_PROFILE:
         pins.update(manifest["mixed_producer_pins"])
@@ -443,6 +462,39 @@ def validate_counted_quantity_ast_preservation(preparation, report, request_raw,
     _need(type(preparation) is preparer.NativeAstPreservationPreparation,
           "exact existing native AST preservation preparation type required")
     checked = preparer.validate_counted_quantity_ast_preservation(
+        preparation, report, request_raw,
+        expected_preparation_sha256=expected_preparation_sha256,
+        expected_report_sha256=expected_report_sha256,
+        expected_request_sha256=expected_request_sha256,
+        toolchain=toolchain)
+    _pins(owners, checked.to_dict())
+    return checked
+
+
+def _threshold_report_depth(report):
+    """Only the already declared v3 report capacity selects deeper JSON."""
+    _need(type(report) is dict, "ordinary threshold report required")
+    if "capacity_profile" not in report:
+        return 96
+    capacity = report["capacity_profile"]
+    _need(type(capacity) is str and capacity == _THRESHOLD_EXPANDED_CAPACITY,
+          "explicit recognized threshold report capacity required")
+    return 256
+
+
+def validate_counted_threshold_ast_preservation(preparation, report, request_raw, *,
+        expected_preparation_sha256, expected_report_sha256,
+        expected_request_sha256, toolchain):
+    """Replay the complete v3 threshold and selected finite capacity profile."""
+    _report_preflight(preparation, report, request_raw,
+        expected_preparation_sha256, expected_report_sha256, expected_request_sha256,
+        toolchain, _THRESHOLD_PREPARATION_PROFILE, MAX_RECORD_BYTES, MAX_RECORD_BYTES // 8,
+        max_report_depth=_threshold_report_depth(report))
+    owners = _owners()
+    preparer = owners[0]
+    _need(type(preparation) is preparer.NativeAstPreservationPreparation,
+          "exact existing native AST preservation preparation type required")
+    checked = preparer.validate_counted_threshold_ast_preservation(
         preparation, report, request_raw,
         expected_preparation_sha256=expected_preparation_sha256,
         expected_report_sha256=expected_report_sha256,
@@ -583,17 +635,19 @@ def _persist_build(checked, output, owners, artifacts, executed_sources, logs, r
 def _original_preparation_state(manifest):
     """Retain preparation claims under their explicit original namespace."""
     quantity_domain = manifest["profile"] == _QUANTITY_PREPARATION_PROFILE
+    threshold_domain = manifest["profile"] == _THRESHOLD_PREPARATION_PROFILE
     result = {
         "preparation_only": manifest["preparation_only"],
         "reported_flags": {key: value for key, value in manifest.items() if type(value) is bool},
         "authority": dict(manifest["authority"]),
         "source_custody": manifest["source_custody"],
-        "trust_boundary": manifest.get("trust_boundary") if quantity_domain else manifest["trust_boundary"],
+        "trust_boundary": manifest.get("trust_boundary") if quantity_domain or threshold_domain else manifest["trust_boundary"],
         "support_profile": manifest["support_profile"],
         "theorem_assumptions": manifest["theorem_assumptions"],
     }
-    if quantity_domain:
+    if quantity_domain or threshold_domain:
         result["trust_boundary_present"] = "trust_boundary" in manifest
+    if quantity_domain:
         result["genuine_mixed_preparation_sha256"] = manifest["genuine_mixed_preparation_sha256"]
     return result
 
@@ -688,9 +742,23 @@ def _build_ast_preservation(preparation, replay, *,
     counted_domain = preparation_domain == _COUNTED_PREPARATION_PROFILE
     mixed_domain = preparation_domain == _MIXED_PREPARATION_PROFILE
     quantity_domain = preparation_domain == _QUANTITY_PREPARATION_PROFILE
+    threshold_domain = preparation_domain == _THRESHOLD_PREPARATION_PROFILE
     native_ast_domain = preparation_domain in (
         _PREPARATION_PROFILE, _RELATIONAL_PREPARATION_PROFILE)
-    if quantity_domain:
+    if threshold_domain:
+        source_bindings = {name: manifest[name] for name in (
+            "counted_report_sha256", "original_request_sha256", "typed_expression_sha256",
+            "typed_expression_content_digest", "lean_body_sha256", "typed_ast_node_count", "maximum",
+        )}
+        if "capacity_profile" in manifest:
+            source_bindings["capacity_profile"] = manifest["capacity_profile"]
+        refusal_bindings = dict(source_bindings)
+        profile_flags = {"typed_ast_value_preservation_proved": False,
+                         "threshold_ast_denotation_preservation_proved": False,
+                         "threshold_collision_equivalence_proved": False,
+                         "native_ast": None, "native_TDFOL_route_used": False,
+                         "native_parser_roundtrip": False}
+    elif quantity_domain:
         source_bindings = {name: manifest[name] for name in (
             "quantity_report_sha256", "original_request_sha256", "typed_expression_sha256",
             "typed_expression_content_digest", "genuine_mixed_preparation_sha256",
@@ -889,6 +957,8 @@ def _build_ast_preservation(preparation, replay, *,
         "status": "concrete_native_preservation_checks_passed" if passed else "concrete_native_preservation_checks_failed",
         "authority": dict(AUTHORITY), "training_mask": 0, "evaluation_gold_mask": 0,
         "proof_scope": (
+            "Four exact concrete typed-threshold checks: complete serialized typed-expression value, sorted AST closedness, independent threshold AST denotation versus the unchanged lowering, and equivalence to the independently defined positive Fin(maximum+1) collision contract. Maximum, original request/report and explicit expanded capacity (when selected) are regenerated under the existing finite representation bounds. No fixed-three boundary counterexamples, native TDFOL/parser roundtrip, universal compiler theorem, statutory meaning, source review or model equivalence is established."
+            if threshold_domain else
             "Eight exact concrete positive-quantity checks: the five mixed sorted-AST/renderer/denotation/ordered-role obligations plus exact lowering to the quantity expansion, constructive equivalence to the independent injective Fin witness or enumeration contract, and source denotation versus that finite contract. Original at_least/exactly declaration, threshold, request and seven-file preparation are regenerated. No native TDFOL/parser roundtrip, universal compiler theorem, legal meaning, source review or model equivalence is established."
             if quantity_domain else
             "Five exact concrete mixed-sort checks: complete serialized typed-expression and ordered-role values, complete renderer-record value, source closedness and sorting, independent source AST denotation versus the unchanged sorted formula, and ordered-role denotation versus that same formula. Arbitrary including empty Object/EventFrame/TimeFrame carriers are retained. No native TDFOL/parser roundtrip, JSON hashing/parser proof, general compiler theorem, legal meaning or model equivalence is established."
@@ -905,6 +975,10 @@ def _build_ast_preservation(preparation, replay, *,
             "native_ast_value_preservation_proved": passed and native_ast_domain,
         }),
         **(dict(profile_flags, typed_ast_value_preservation_proved=passed,
+                threshold_ast_denotation_preservation_proved=passed,
+                threshold_collision_equivalence_proved=passed)
+           if threshold_domain else
+           dict(profile_flags, typed_ast_value_preservation_proved=passed,
                 renderer_ast_value_preservation_proved=passed,
                 mixed_ast_denotation_preservation_proved=passed,
                 ordered_role_denotation_preservation_proved=passed,
@@ -986,3 +1060,32 @@ def build_counted_quantity_ast_preservation(preparation, report, request_raw, *,
 
 __all__ += ["QUANTITY_PROFILE", "validate_counted_quantity_ast_preservation",
             "build_counted_quantity_ast_preservation"]
+
+
+
+def build_counted_threshold_ast_preservation(preparation, report, request_raw, *,
+        expected_preparation_sha256, expected_report_sha256,
+        expected_request_sha256, toolchain, lake_executable, output_directory,
+        timeout_seconds=60, cancellation=None):
+    """Use the existing runner for the four exact v3 threshold obligations.
+
+    Selected input capacity changes no compiler timeout, memory, workspace,
+    admission or custody policy. Execution needs the caller's existing owner.
+    """
+    def replay():
+        return validate_counted_threshold_ast_preservation(
+            preparation, report, request_raw,
+            expected_preparation_sha256=expected_preparation_sha256,
+            expected_report_sha256=expected_report_sha256,
+            expected_request_sha256=expected_request_sha256,
+            toolchain=toolchain)
+    return _build_ast_preservation(
+        preparation, replay,
+        expected_preparation_sha256=expected_preparation_sha256,
+        toolchain=toolchain, lake_executable=lake_executable,
+        output_directory=output_directory, timeout_seconds=timeout_seconds,
+        cancellation=cancellation)
+
+
+__all__ += ["THRESHOLD_PROFILE", "validate_counted_threshold_ast_preservation",
+            "build_counted_threshold_ast_preservation"]
