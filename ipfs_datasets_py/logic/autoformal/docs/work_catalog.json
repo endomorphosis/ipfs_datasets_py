@@ -40648,6 +40648,30 @@
       "root": "artifact_workspace",
       "scope": "The existing counted-threshold AST preservation and native replay profiles, exercised with exact selected synthetic instances at maxima 0, 5, 10 and 13.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/reject_nonfinite_persisted_proof_cache_values_20261128",
+      "evidence_ordinal": 666,
+      "id": "reject-nonfinite-persisted-proof-cache-values-20261128",
+      "observed_bytes": 1727,
+      "observed_sha256": "f489b3e8eeb49025ae2b9fec3ffc9eca7cac4f5a62782ba0475a54468f99e0a7",
+      "path": "/tmp/Guide665-proof-cache-and-source-use-integration-JnirbCEf/actual-composed-qualification-Evidence666.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Existing proof cache disk reader and offline fixture loader.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/deduplicate_reviewed_source_coordinates_across_document_labels_20261128",
+      "evidence_ordinal": 667,
+      "id": "deduplicate-reviewed-source-coordinates-across-document-labels-20261128",
+      "observed_bytes": 1553,
+      "observed_sha256": "96e163c36a6b39075cc53d31c6f81d27940abf6bef29fe739aeb3a7e6c80aef7",
+      "path": "/tmp/Guide665-proof-cache-and-source-use-integration-JnirbCEf/actual-composed-qualification-Evidence667.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "The shared reviewed V2 and V3 admission source tracker, exercised with complete fictional source and review fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

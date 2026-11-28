@@ -4659,3 +4659,13 @@ Fingerprint replay uses shared token prefixes to skip pairs that cannot meet the
 ## Evidence665 — Kernel-check expanded counted threshold preservation
 
 The expanded threshold profile shares closed typed values and represents collisions with a finite table of ordered index pairs. Explicit finite-index proofs and noncomputable internal checkers retain constructive kernel reduction. The canonical lowering and all four proof obligations remain exact. The default profile continues to emit its previous source. [Exact qualification evidence](/tmp/Guide664-threshold-preservation-integration-HHaBJqeR/actual-composed-qualification-Evidence665.json)
+
+
+## Evidence666 — Validate finite values in persisted proof-cache JSON
+
+Persisted proof-cache documents reject non-finite numbers during decoding, including finite-looking exponent tokens that overflow. Excessive nesting becomes the cache reader's existing typed failure. Finite values and existing proof identities retain their interpretation. [Exact qualification evidence](/tmp/Guide665-proof-cache-and-source-use-integration-JnirbCEf/actual-composed-qualification-Evidence666.json)
+
+
+## Evidence667 — Require distinct statutory uses across source labels
+
+The admission tracker compares intervals within the same legal release, edition, provision and exact extracted view. Different agent-supplied source IDs and document revisions cannot make duplicate or overlapping passages count as two uses. The original source records stay attached, and disjoint intervals and genuinely different declared legal scopes retain their existing paths. [Exact qualification evidence](/tmp/Guide665-proof-cache-and-source-use-integration-JnirbCEf/actual-composed-qualification-Evidence667.json)

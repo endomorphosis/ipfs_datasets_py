@@ -3799,3 +3799,13 @@ The 186 tests and 58 subtests passed, including seven brute-force reference comp
 ## Evidence665 — Kernel-check expanded counted threshold preservation
 
 The 585 software tests passed on the threshold component. Installed Lean 4.34.1 checked all four obligations at each of the four selected maxima, each with an empty axiom dependency list. The expanded instance artifacts measured 639,352 bytes at maximum 10 and 898,400 bytes at maximum 13. The receipts preserve the prior resource, artifact and Lean failures as distinct attempts. The qualification covers synthetic compiler fixtures and carries zero legal training or evaluation eligibility. [Exact qualification evidence](/tmp/Guide664-threshold-preservation-integration-HHaBJqeR/actual-composed-qualification-Evidence665.json)
+
+
+## Evidence666 — Validate finite values in persisted proof-cache JSON
+
+Ten of twelve focused controls reproduced accepting invalid numbers or leaking a decoder exception. All twelve and 651 retained cases passed together. Installed Lean 4.34.1 separately passed the exact disk round-trip case with two compiles and zero calls during reuse. [Exact qualification evidence](/tmp/Guide665-proof-cache-and-source-use-integration-JnirbCEf/actual-composed-qualification-Evidence666.json)
+
+
+## Evidence667 — Require distinct statutory uses across source labels
+
+The original owner accepted all four combined raw-repackaging and source-label controls. After correction, 279 V2-owning and 60 V3-owning cases passed, including all four refusals and positive disjoint-use controls. An earlier sparse fixture setup failure is retained. The qualification covers fictional fixtures and leaves real statutory review pending. [Exact qualification evidence](/tmp/Guide665-proof-cache-and-source-use-integration-JnirbCEf/actual-composed-qualification-Evidence667.json)
