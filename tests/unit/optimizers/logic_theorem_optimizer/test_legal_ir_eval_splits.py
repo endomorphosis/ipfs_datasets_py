@@ -986,3 +986,75 @@ def test_current_clean_split_respects_existing_compact_guard(stored_refusal: boo
     for payload in (compact, {**compact, "legal_ir_split_manifest": clean}):
         assert split_guard_blocks_operation(payload, REPRESENTATION_PROMOTION_OPERATION) is stored_refusal
         assert compiler_guidance_promotion_gate(payload)["promotion_allowed"] is (not stored_refusal)
+
+
+@pytest.mark.parametrize(
+    "profile",
+    ["generic", None, "dependency-grouped-campaign-split/v1", "unicode-campaign-split/v1"],
+    ids=["generic", "lineage", "dependency-grouped", "unicode"],
+)
+@pytest.mark.parametrize("parent_id", ["src:notice", "条文:通知A"], ids=["opaque-ascii", "original-script"])
+def test_split_builders_keep_explicit_parent_and_all_derivatives_together(profile, parent_id) -> None:
+    samples = [
+        {"id": parent_id, "text": "港湾条約の注意事項", "lineage_group_id": "source", "source_label": "external"},
+        {"id": "first-derivative", "text": "harbor notice vector", "lineage_group_id": "first",
+         "parent_record_id": parent_id},
+        {"id": "second-derivative", "text": "bound indexed witnesses", "lineage_group_id": "second",
+         "parent_record_ids": [parent_id, "unavailable-source"]},
+        {"id": "paraphrase", "text": "regulation applies", "lineage_group_id": "paraphrased",
+         "paraphrase_of": parent_id},
+        {"id": "independent", "text": "independent timber licenses", "lineage_group_id": "separate",
+         "theorem_id": parent_id},
+    ]
+    config = _citation_split_config()
+    manifest = (
+        build_legal_ir_eval_splits(samples, config)
+        if profile == "generic"
+        else build_ir_campaign_splits(samples, config, split_profile=profile)
+    )
+    assert manifest.assignments == {
+        parent_id: EXTERNAL_TEST_SPLIT,
+        "first-derivative": EXTERNAL_TEST_SPLIT,
+        "second-derivative": EXTERNAL_TEST_SPLIT,
+        "paraphrase": EXTERNAL_TEST_SPLIT,
+        "independent": TRAIN_SPLIT,
+    }
+    stored = LegalIRSplitManifest.from_mapping(manifest.to_dict())
+    assert stored.digest == manifest.digest and stored.guard_result().passed
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "reference"),
+    [
+        ("parent_record_id", "source", "parent_record_id:source"),
+        ("parent_record_ids", ["source"], "parent_record_id:source"),
+        ("paraphrase_of", "source", "paraphrase_of:source"),
+    ],
+    ids=["parent", "parents", "paraphrase"],
+)
+def test_saved_split_validation_reports_cross_partition_parent(field, value, reference) -> None:
+    manifest = LegalIRSplitManifest(
+        examples=(
+            LegalIRSplitExample.from_sample({"id": "source", "text": "An obligation to retain forms."}),
+            LegalIRSplitExample.from_sample({"id": "derivative", "text": "Independent encoding.", field: value}),
+        ),
+        assignments={"source": HOLDOUT_SPLIT, "derivative": TRAIN_SPLIT},
+        config_digest="paired-source-holdout",
+    )
+    result = validate_legal_ir_eval_splits(manifest.to_dict())
+    assert not result.passed
+    violation, = (v for v in result.violations if v.key == reference)
+    assert violation.sample_ids_by_split == {HOLDOUT_SPLIT: ("source",), TRAIN_SPLIT: ("derivative",)}
+    with pytest.raises(LegalIRSplitLeakageError):
+        require_training_split(manifest, [{"sample_id": "derivative"}])
+
+
+def test_absent_parent_keeps_existing_shared_reference_grouping() -> None:
+    samples = [
+        {"id": "a", "text": "distinct original feature", "lineage_group_id": "a", "source_label": "external",
+         "parent_record_id": "absent-parent"},
+        {"id": "b", "text": "numeric output", "lineage_group_id": "b", "parent_record_id": "absent-parent"},
+    ]
+    manifest = build_ir_campaign_splits(samples, _citation_split_config())
+    assert manifest.assignments == {"a": EXTERNAL_TEST_SPLIT, "b": EXTERNAL_TEST_SPLIT}
+    assert manifest.guard_result().passed
