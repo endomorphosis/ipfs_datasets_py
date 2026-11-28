@@ -1312,11 +1312,17 @@ class LegalProofCache:
     def export_index_json_compat(self, path: Path | str | None = None) -> dict[str, Any]:
         """Explicit legacy index.json export (DQK-067 compatibility only)."""
 
-        target = Path(path) if path is not None else self._index_path()
+        index_path = self._index_path()
+        target = Path(path) if path is not None else index_path
         if target is None:
             raise LegalProofCacheError(
                 "export_index_json_compat requires a path or cache root"
             )
+        writes_durable_index = (
+            index_path is not None
+            and target.name == index_path.name
+            and target.parent.resolve() == index_path.parent.resolve()
+        )
         with self._lock:
             if self._disk_selectors_need_reload:
                 self.reload()
@@ -1339,7 +1345,11 @@ class LegalProofCache:
                 "legacy_file_authoritative": False,
                 "owner_task_id": "DQK-067",
             }
-        _atomic_write_json(Path(target), payload)
+            if writes_durable_index:
+                # Keep the snapshot and replacement ordered with put().
+                _atomic_write_json(target, payload)
+        if not writes_durable_index:
+            _atomic_write_json(target, payload)
         return {
             "path": str(target),
             "operation": "export_index_json_compat",

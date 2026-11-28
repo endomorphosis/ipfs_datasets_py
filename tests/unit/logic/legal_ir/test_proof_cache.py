@@ -2388,3 +2388,112 @@ def test_disk_put_after_clear_preserves_durable_selectors(
         assert cache.get_by_profile(candidate.profile).content_cid == candidate.content_cid
     assert cache.get_by_profile(current.profile).content_cid == current.content_cid
     assert _load_json(index_path)["profiles"][current.profile] == current.content_cid
+
+
+@pytest.mark.parametrize(
+    ("path_kind", "fail_export"),
+    [
+        ("default", False),
+        ("explicit", False),
+        ("directory-alias", False),
+        ("default", True),
+    ],
+    ids=["default", "explicit", "directory-alias", "failed-replace"],
+)
+def test_durable_index_export_serializes_with_newer_put(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path_kind: str, fail_export: bool
+) -> None:
+    import os
+    import threading
+
+    cache = LegalProofCache(root=tmp_path / "cache")
+    artifact = _legal_artifact()
+    previous = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-previous")
+    replacement = LegalProofRecord.build(
+        artifact, profile=previous.profile, jurisdiction="fictional-replacement"
+    )
+    assert replacement.content_cid != previous.content_cid
+    assert replacement.source_digest == previous.source_digest
+    index_path = cache.root / "index.json"
+    target = None
+    if path_kind == "explicit":
+        target = index_path
+    elif path_kind == "directory-alias":
+        alias = tmp_path / "alias"
+        alias.symlink_to(cache.root, target_is_directory=True)
+        target = alias / index_path.name
+
+    export_at_replace = threading.Event()
+    finish_export = threading.Event()
+    writer_ready = threading.Event()
+    receipts = []
+    export_errors = []
+    put_errors = []
+    replace_file = os.replace
+
+    def pause_export_replace(source, destination, **kwargs):
+        if threading.current_thread() is exporter:
+            assert Path(destination).resolve() == index_path
+            assert _load_json(Path(source))["profiles"][previous.profile] == previous.content_cid
+            export_at_replace.set()
+            assert finish_export.wait(10), "compatibility export was not released"
+            if fail_export:
+                raise OSError("compatibility export replace failed")
+        return replace_file(source, destination, **kwargs)
+
+    def export():
+        try:
+            receipts.append(cache.export_index_json_compat(target))
+        except BaseException as exc:
+            export_errors.append(exc)
+
+    def put():
+        # An unlocked exporter permits a complete put before its replacement.
+        # If the exporter owns the lock, release it so the waiting put can run.
+        acquired = cache._lock.acquire(blocking=False)
+        if not acquired:
+            writer_ready.set()
+        try:
+            cache.put(replacement)
+        except BaseException as exc:
+            put_errors.append(exc)
+        finally:
+            if acquired:
+                cache._lock.release()
+            writer_ready.set()
+
+    monkeypatch.setattr(os, "replace", pause_export_replace)
+    exporter = threading.Thread(target=export, name="durable-proof-index-export")
+    writer = threading.Thread(target=put, name="newer-proof-index-put")
+    try:
+        exporter.start()
+        assert export_at_replace.wait(10), "compatibility export did not reach replacement"
+        writer.start()
+        assert writer_ready.wait(10), "put did not complete or contend for the export lock"
+    finally:
+        finish_export.set()
+        if writer.ident is not None:
+            writer.join(timeout=10)
+        if exporter.ident is not None:
+            exporter.join(timeout=10)
+
+    assert not exporter.is_alive() and not writer.is_alive()
+    assert not put_errors
+    if fail_export:
+        assert not receipts
+        error, = export_errors
+        assert isinstance(error, OSError) and str(error) == "compatibility export replace failed"
+    else:
+        assert not export_errors
+        receipt, = receipts
+        assert receipt["record_count"] == 1 and receipt["legacy_file_authoritative"] is False
+    assert not list(cache.root.glob(".index.json.*.tmp"))
+
+    reopened = LegalProofCache(root=cache.root)
+    assert set(reopened.cids()) == {previous.content_cid, replacement.content_cid}
+    assert reopened.get(previous.content_cid).to_dict() == previous.to_dict()
+    assert reopened.get_by_profile(previous.profile).content_cid == replacement.content_cid
+    assert reopened.get_by_source_digest(previous.source_digest).content_cid == replacement.content_cid
+    assert reopened.get_by_source_digest(
+        previous.source_digest, profile=previous.profile
+    ).content_cid == replacement.content_cid
