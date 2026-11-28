@@ -21,6 +21,7 @@ from typing import Any, Final
 
 
 LEGAL_IR_EVAL_SPLIT_SCHEMA_VERSION: Final = "legal-ir-eval-splits-v1"
+_PARENT_REFERENCE_FIELDS = frozenset(("paraphrase_of", "parent_record_id"))
 
 TRAIN_SPLIT: Final = "train"
 VALIDATION_SPLIT: Final = "validation"
@@ -543,9 +544,10 @@ class LegalIRSplitExample:
         ):
             value = _string(_get(sample, field_name, default=""))
             if value:
-                siblings = (*siblings, f"{field_name}:{_safe_key(value)}")
+                key = value if field_name in _PARENT_REFERENCE_FIELDS else _safe_key(value)
+                siblings = (*siblings, f"{field_name}:{key}")
         for parent in _sequence_strings(_get(sample, "parent_record_ids", default=None)):
-            siblings = (*siblings, f"parent_record_id:{_safe_key(parent)}")
+            siblings = (*siblings, f"parent_record_id:{parent}")
         return cls(
             sample_id=sample_id,
             content_hash=content_hash,
@@ -858,10 +860,7 @@ def _build_eval_splits(
     _union_by_key(uf, examples, lambda item: item.amendment_key)
     _union_by_key(uf, examples, lambda item: item.source_span_key)
     _union_by_key(uf, examples, lambda item: item.lineage_group_id)
-    for sibling in sorted({key for item in examples for key in item.sibling_keys}):
-        members = [item.sample_id for item in examples if sibling in item.sibling_keys]
-        for member in members[1:]:
-            uf.union(members[0], member)
+    _union_sibling_groups(uf, examples)
     _union_citation_clusters(uf, examples)
     _union_overlapping_source_spans(uf, examples)
 
@@ -884,6 +883,26 @@ def _build_eval_splits(
             "near_duplicate_jaccard_threshold": cfg.near_duplicate_jaccard_threshold,
         },
     )
+
+
+def _sibling_groups(examples: Sequence[LegalIRSplitExample]) -> dict[str, list[str]]:
+    groups: dict[str, list[str]] = defaultdict(list)
+    sample_ids = {example.sample_id for example in examples}
+    for example in examples:
+        for sibling in dict.fromkeys(example.sibling_keys):
+            groups[sibling].append(example.sample_id)
+    for sibling, members in groups.items():
+        role, _, parent = sibling.partition(":")
+        # Explicit dependencies name an enrolled sample by its exact ID.
+        if role in _PARENT_REFERENCE_FIELDS and parent in sample_ids and parent not in members:
+            members.append(parent)
+    return groups
+
+
+def _union_sibling_groups(uf: _UnionFind, examples: Sequence[LegalIRSplitExample]) -> None:
+    for _, members in sorted(_sibling_groups(examples).items()):
+        for member in members[1:]:
+            uf.union(members[0], member)
 
 
 def _union_citation_clusters(uf: _UnionFind, examples: Sequence[LegalIRSplitExample]) -> None:
@@ -1089,15 +1108,12 @@ def validate_legal_ir_eval_splits(
             add_map[("derivative", f"{item.lineage_group_id}:{item.derivation_kind}")].append(
                 item.sample_id
             )
-        for sibling in item.sibling_keys:
-            kind = "paraphrase" if sibling.startswith("paraphrase_of:") else (
-                "theorem" if sibling.startswith("theorem_id:") else (
-                    "notation" if sibling.startswith("notation_id:") else "lineage_group"
-                )
-            )
-            add_map[(kind, sibling)].append(item.sample_id)
         for cluster in item.citation_clusters:
             add_map[("citation_cluster", cluster)].append(item.sample_id)
+    sibling_kinds = {"paraphrase_of": "paraphrase", "theorem_id": "theorem", "notation_id": "notation"}
+    for sibling, members in _sibling_groups(examples).items():
+        role = sibling.partition(":")[0]
+        add_map[(sibling_kinds.get(role, "lineage_group"), sibling)].extend(members)
     for (kind, key), sample_ids in sorted(add_map.items()):
         add(kind, key, sample_ids)
     for violation in _source_overlap_violations(examples, assignments, protected):
@@ -1475,10 +1491,7 @@ def _build_lineage_campaign_splits(
     if examples and all(item.lineage_group_id for item in examples):
         uf = _UnionFind(tuple(item.sample_id for item in examples))
         _union_by_key(uf, examples, lambda item: item.lineage_group_id)
-        for sibling in sorted({key for item in examples for key in item.sibling_keys}):
-            members = [item.sample_id for item in examples if sibling in item.sibling_keys]
-            for member in members[1:]:
-                uf.union(members[0], member)
+        _union_sibling_groups(uf, examples)
         if cfg.citation_grouping_policy is not None:
             _union_citation_clusters(uf, examples)
         groups: dict[str, list[LegalIRSplitExample]] = defaultdict(list)
