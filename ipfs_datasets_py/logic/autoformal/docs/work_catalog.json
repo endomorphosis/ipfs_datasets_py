@@ -40552,6 +40552,18 @@
       "root": "artifact_workspace",
       "scope": "Existing trainer and state transactions on synthetic updates. No model fitting or pretrained checkpoint load.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/canonical_temporal_surface_fidelity_20261128",
+      "evidence_ordinal": 658,
+      "id": "canonical-temporal-surface-fidelity-20261128",
+      "observed_bytes": 4698,
+      "observed_sha256": "41c4b9a68e983a90d0ff314ea4b9c0bf84609f5c5ff48bc87939d598da834e4d",
+      "path": "/tmp/Guide657-complete-temporal-fidelity-kBKd74Xc/actual-composed-qualification-Evidence658.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Authored LegalIR fixtures, canonical semantic round trips, historical fidelity replay, and model-free teacher and decoder entry points.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

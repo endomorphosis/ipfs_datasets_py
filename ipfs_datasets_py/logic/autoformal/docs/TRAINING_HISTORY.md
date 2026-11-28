@@ -3759,3 +3759,8 @@ Four of eight focused cases reproduced wrong-scope resolution or ambiguity befor
 ## Evidence657 — Stop trusted feedback when state restoration fails
 
 Four affected cases reproduced the original trainer failures, and three additional cases showed that the first patch swallowed restoration errors. All seven passed on the final source along with 29 retention cases. The initial missing-fixture attempt remains recorded separately. [Exact qualification evidence](/tmp/Guide655-admission-feedback-integration-8ySmild7/actual-composed-qualification-Evidence657.json)
+
+
+## Evidence658 — Preserve typed temporal qualifiers through canonical prose and replay
+
+The composed code passed 361 selected tests in matching collection, execution and JUnit order. The roster includes five model-free teacher and decoder cases. Separate caller probes preserved the full minimum duration and refused unsupported timing. Earlier reproductions remain recorded with their original scope. The historical receipt comparison uses the original frozen configuration identity. [Exact qualification evidence](/tmp/Guide657-complete-temporal-fidelity-kBKd74Xc/actual-composed-qualification-Evidence658.json)

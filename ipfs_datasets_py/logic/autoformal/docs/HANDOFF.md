@@ -4619,3 +4619,8 @@ An external alias by name now searches only its explicitly declared target scope
 ## Evidence657 — Stop trusted feedback when state restoration fails
 
 An update uses the existing state-writer transaction and restores its journal when it fails. If restoration fails, the error escapes the trainer and stops the batch before it can process the next receipt. [Exact qualification evidence](/tmp/Guide655-admission-feedback-integration-8ySmild7/actual-composed-qualification-Evidence657.json)
+
+
+## Evidence658 — Preserve typed temporal qualifiers through canonical prose and replay
+
+A supported minimum duration retains its comparator and quantity as a separate temporal facet. Canonical rendering abstains on ambiguous opaque temporal words. The round-trip, fidelity, teacher and decoder paths carry that refusal. Stored round-trip receipts retain their original bytes and identities. [Exact qualification evidence](/tmp/Guide657-complete-temporal-fidelity-kBKd74Xc/actual-composed-qualification-Evidence658.json)
