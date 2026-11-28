@@ -2604,3 +2604,59 @@ def test_lean_outcome_binds_observed_backend_version(accepted):
     assert result.backend_version != identity.actual_version
     with pytest.raises(LeanKernelError, match="observed native version"):
         replace(outcome, result=result)
+
+
+@pytest.mark.parametrize(
+    ("cancelled", "observation_reaches_deadline"),
+    [(False, False), (True, False), (False, True), (True, True)],
+    ids=["uninterrupted", "cancelled", "deadline-during-observation", "deadline-with-cancellation"],
+)
+def test_lean_final_evidence_respects_cancellation(monkeypatch, cancelled, observation_reaches_deadline):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(lean, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    accepted_constructions = []
+    original = lean.LeanKernelOutcome.__post_init__
+
+    def finish_outcome(outcome):
+        original(outcome)
+        if outcome.receipt.accepted:
+            accepted_constructions.append(outcome.result.status)
+
+    def is_cancelled():
+        if not accepted_constructions:
+            return False
+        if observation_reaches_deadline:
+            clock.now = 0.25
+        return cancelled
+
+    monkeypatch.setattr(lean.LeanKernelOutcome, "__post_init__", finish_outcome)
+    runner, calls = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    backend = LeanKernelBackend(
+        native_identity_probe=_fictional_native_identity,
+        runner=runner,
+        native_probe=lambda: _available_native("lean", "fixture-not-an-executed-compiler"),
+    )
+    request = _request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True",
+    )
+    outcome = backend.run(request, cancellation=SimpleNamespace(is_cancelled=is_cancelled))
+    assert accepted_constructions == [ResultStatus.PROVED]
+    assert len(calls) == 1 and not calls[0].cwd.exists()
+    if observation_reaches_deadline:
+        assert outcome.result.status is ResultStatus.TIMEOUT
+        assert outcome.receipt.accepted is False
+        assert outcome.result.usage.elapsed_ms >= request.bounds.timeout_ms
+        assert "deadline" in outcome.result.reason
+    elif cancelled:
+        assert outcome.result.status is ResultStatus.ERROR
+        assert outcome.receipt.accepted is False
+        assert outcome.result.translation_ceiling.value == "bounded"
+        assert "cancelled during final evidence validation" in outcome.result.reason
+    else:
+        assert outcome.result.status is ResultStatus.PROVED
+        assert outcome.receipt.accepted is True

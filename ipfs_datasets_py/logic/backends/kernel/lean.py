@@ -2082,27 +2082,36 @@ class LeanKernelBackend:
             receipt=receipt,
             capability=capability,
         )
-        # Final receipt/result/outcome validation belongs to the same request
-        # deadline as identity observation and compilation. Retain the checked
-        # evidence, but never publish proof authority after that deadline.
-        if outcome.receipt.accepted and time.monotonic() >= request_deadline:
+        # Receipt, result and outcome validation all precede proof publication.
+        if not outcome.receipt.accepted:
+            return outcome
+        deadline_expired = time.monotonic() >= request_deadline
+        cancelled = False
+        if not deadline_expired and cancellation is not None:
+            cancelled = _tool_is_cancelled(cancellation)
+            deadline_expired = time.monotonic() >= request_deadline
+        if deadline_expired:
+            status = ResultStatus.TIMEOUT
             reason = "backend request deadline exhausted during final evidence validation"
-            diagnostics.append(reason)
-            receipt = replace(
-                receipt, accepted=False, diagnostics=bound_diagnostics(diagnostics)
+        elif cancelled:
+            status = ResultStatus.ERROR
+            reason = "backend request cancelled during final evidence validation"
+        else:
+            return outcome
+
+        diagnostics.append(reason)
+        receipt = replace(receipt, accepted=False, diagnostics=bound_diagnostics(diagnostics))
+        usage = replace(
+            usage, elapsed_ms=max(
+                usage.elapsed_ms, round((time.monotonic() - execution_started) * 1000)
             )
-            usage = replace(
-                usage, elapsed_ms=max(
-                    usage.elapsed_ms, round((time.monotonic() - execution_started) * 1000)
-                )
-            )
-            result = self._build_result(
-                request=request, binding=binding, status=ResultStatus.TIMEOUT,
-                usage=usage, receipt=receipt, capability=capability,
-                reason=reason, diagnostics=receipt.diagnostics,
-            )
-            outcome = replace(outcome, result=result, receipt=receipt)
-        return outcome
+        )
+        result = self._build_result(
+            request=request, binding=binding, status=status,
+            usage=usage, receipt=receipt, capability=capability,
+            reason=reason, diagnostics=receipt.diagnostics,
+        )
+        return replace(outcome, result=result, receipt=receipt)
 
 
 __all__ = [
