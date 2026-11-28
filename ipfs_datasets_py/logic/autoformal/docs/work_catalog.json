@@ -40504,6 +40504,18 @@
       "root": "artifact_workspace",
       "scope": "Existing cache writer and compatibility export from the same cache instance. Includes a separate local Lean 4.34.1 cache replay check.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/lean_final_evidence_cancellation_and_deadline_20261128",
+      "evidence_ordinal": 654,
+      "id": "lean-final-evidence-cancellation-and-deadline-20261128",
+      "observed_bytes": 2052,
+      "observed_sha256": "145315dcf5594cdbbe0b1449bb4ac4400dfecd436ffd4d2ef4d1f559dc0d1125",
+      "path": "/tmp/Guide653-final-lean-publication-boundary-ix4dKCqM/integration/actual-composed-qualification-Evidence654.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Existing Lean backend final result publication. A separate local Lean 4.34.1 fixture checks uninterrupted proof outcomes.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

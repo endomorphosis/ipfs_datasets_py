@@ -4599,3 +4599,8 @@ An enrolled source record and its derivatives stay in one partition when an expl
 ## Evidence653 — Order durable proof-cache index exports with cache writes
 
 An export targeting the live index holds the cache lock through atomic replacement so it cannot publish selectors older than a completed write from the same cache instance. Detached exports keep their snapshot behavior. [Exact qualification evidence](/tmp/Guide652-durable-proof-cache-index-integration-bYcc1ZAn/actual-composed-qualification-Evidence653.json)
+
+
+## Evidence654 — Honor cancellation and deadline through final Lean evidence validation
+
+The Lean backend observes cancellation before releasing a proved result and checks the deadline again after the cancellation observation. Expired requests return timeout and cancelled requests within the deadline return an error. Both retain checked evidence with acceptance withdrawn. [Exact qualification evidence](/tmp/Guide653-final-lean-publication-boundary-ix4dKCqM/integration/actual-composed-qualification-Evidence654.json)

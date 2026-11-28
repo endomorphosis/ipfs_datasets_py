@@ -5883,6 +5883,16 @@
       },
       "record_id": "durable-proof-cache-index-export-writer-order-20261128",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "lean_final_evidence_cancellation_and_deadline_20261128": {
+      "evidence_ordinal": 654,
+      "facts": {
+        "bytes": 2052,
+        "path": "/tmp/Guide653-final-lean-publication-boundary-ix4dKCqM/integration/actual-composed-qualification-Evidence654.json",
+        "sha256": "145315dcf5594cdbbe0b1449bb4ac4400dfecd436ffd4d2ef4d1f559dc0d1125"
+      },
+      "record_id": "lean-final-evidence-cancellation-and-deadline-20261128",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

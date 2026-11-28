@@ -3739,3 +3739,8 @@ The 12-case reproduction exposed 11 failures across the four split profiles and 
 ## Evidence653 — Order durable proof-cache index exports with cache writes
 
 Three durable export targets reproduced stale selectors after a concurrent write. All four concurrency and failed-write cases passed after correction within 205 ordinary tests. One separate local Lean 4.34.1 check passed with two compiles and no new native calls during exact cache reuse or mismatch checks. [Exact qualification evidence](/tmp/Guide652-durable-proof-cache-index-integration-bYcc1ZAn/actual-composed-qualification-Evidence653.json)
+
+
+## Evidence654 — Honor cancellation and deadline through final Lean evidence validation
+
+The original backend returned proved when cancellation arrived during final outcome validation. A provisional correction still returned proved or error when the cancellation observation itself reached the deadline. Both deadline cases and the other nine ordinary tests passed on the final source. A separate local Lean 4.34.1 check accepted the root theorem and rejected the namespaced declaration for a type mismatch. [Exact qualification evidence](/tmp/Guide653-final-lean-publication-boundary-ix4dKCqM/integration/actual-composed-qualification-Evidence654.json)
