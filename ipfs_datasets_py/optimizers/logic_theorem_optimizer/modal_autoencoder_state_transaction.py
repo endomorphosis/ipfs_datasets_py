@@ -178,9 +178,27 @@ class ModalAutoencoderStateTransaction:
         if not self._active:
             return False
         if exc_type is None:
-            self.commit()
+            try:
+                self.commit()
+            except BaseException:
+                # Postimage capture may fail before commit releases ownership.
+                # Discard restores the journal without copying that postimage.
+                if self._active:
+                    self.discard()
+                raise
         else:
-            self.rollback()
+            try:
+                self.rollback()
+            except BaseException as rollback_error:
+                if not self._active:
+                    # Restoration itself failed after releasing the writer.
+                    raise
+                self.discard()
+                if exc is not None:
+                    # Keep the body exception primary and retain the actual
+                    # postimage failure as its explicit cause.
+                    raise exc from rollback_error
+                raise
         return False
 
     def begin(self) -> "ModalAutoencoderStateTransaction":

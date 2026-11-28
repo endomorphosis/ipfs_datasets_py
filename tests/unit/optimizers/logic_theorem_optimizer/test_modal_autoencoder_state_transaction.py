@@ -207,3 +207,78 @@ def test_rejected_projection_uses_no_whole_state_copy_and_keeps_identity(
         for candidate in report["epoch_reports"][0]["candidate_reports"]
         for attempt in candidate["attempt_reports"]
     )
+
+
+@pytest.mark.parametrize("exceptional_body", [False, True], ids=["commit", "rollback"])
+def test_context_postimage_capture_failure_restores_state_and_primary_error(
+    monkeypatch: pytest.MonkeyPatch, exceptional_body: bool
+) -> None:
+    state = _state()
+    identity_before = state.state_identity_record()
+    table_id = id(state.feature_embedding_weights)
+    untouched_id = id(state.feature_embedding_weights["keep"])
+    body_error = RuntimeError("fictional transaction body failure")
+    capture_error = RuntimeError("fictional postimage capture failure")
+    transaction = None
+
+    def failed_capture():
+        raise capture_error
+
+    try:
+        with pytest.raises(RuntimeError) as caught:
+            with state.transaction(label="capture-failure") as transaction:
+                state.feature_embedding_weights["update"][0] = 77.0
+                state.applied_todo_ids.append("uncommitted-candidate")
+                monkeypatch.setattr(transaction, "capture_patch", failed_capture)
+                if exceptional_body:
+                    raise body_error
+        assert caught.value is (body_error if exceptional_body else capture_error)
+        if exceptional_body:
+            assert caught.value.__cause__ is capture_error
+        assert transaction is not None and not transaction.active
+        assert id(state.feature_embedding_weights) == table_id
+        assert id(state.feature_embedding_weights["keep"]) == untouched_id
+        assert state.feature_embedding_weights["update"] == [1.0, 2.0]
+        assert state.applied_todo_ids == ["todo-before"]
+        assert state.state_identity_record() == identity_before
+        with state.transaction(label="after-postimage-failure"):
+            pass
+    finally:
+        # Baseline failure must not leave this owned fixture's writer live.
+        if transaction is not None and transaction.active:
+            type(transaction).discard(transaction)
+
+
+@pytest.mark.parametrize("exceptional_body", [False, True], ids=["commit", "rollback"])
+def test_context_postimage_failure_does_not_hide_restoration_failure(
+    monkeypatch: pytest.MonkeyPatch, exceptional_body: bool
+) -> None:
+    state = _state()
+    identity_before = state.state_identity_record()
+    capture_error = RuntimeError("fictional postimage capture failure")
+    restore_error = OSError("fictional journal restoration failure")
+    transaction = None
+
+    def failed_capture():
+        raise capture_error
+
+    def failed_restore():
+        raise restore_error
+
+    try:
+        with pytest.raises(OSError) as caught:
+            with state.transaction(label="capture-and-restoration-failure") as transaction:
+                state.feature_embedding_weights["update"][0] = 77.0
+                monkeypatch.setattr(transaction, "capture_patch", failed_capture)
+                monkeypatch.setattr(transaction, "discard", failed_restore)
+                if exceptional_body:
+                    raise RuntimeError("fictional transaction body failure")
+        assert caught.value is restore_error
+        assert transaction is not None and transaction.active
+        # A failed restoration is explicit; it must not claim rollback/closure.
+        assert state.feature_embedding_weights["update"] == [77.0, 2.0]
+    finally:
+        if transaction is not None and transaction.active:
+            type(transaction).discard(transaction)
+    assert state.feature_embedding_weights["update"] == [1.0, 2.0]
+    assert state.state_identity_record() == identity_before
