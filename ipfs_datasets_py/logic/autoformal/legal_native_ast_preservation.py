@@ -2725,9 +2725,14 @@ def _parametric_counted_pins(owners, counted, checked):
 
 
 def _compact_parametric_counted_collision_proof(maximum, pairs, offered, premise,
-                                                variables, object_function, members_function):
+                                                variables, object_function, members_function, index_terms):
     """Use the original ordered disjunction with a shared constructive proof."""
     size = maximum + 1
+    # The direct constructors avoid the nonzero proof imported by Fin numerals.
+    index_definitions = "\n".join(
+        f"private def thresholdIndex{index} : Fin {size} := {term}"
+        for index, term in enumerate(index_terms))
+    ordered_pairs = ", ".join(f"(thresholdIndex{i}, thresholdIndex{j})" for i, j in pairs)
     return r'''
 private theorem thresholdFoldlOrIff {Pair : Type} (equal : Pair → Prop)
     (pairs : List Pair) (seed : Prop) :
@@ -2784,9 +2789,11 @@ private theorem thresholdCollisionDisjunctionIff {Pair : Type} (equal : Pair →
       | head => exact Or.inl entryEqual
       | tail _ inRest => exact Or.inr ⟨entry, inRest, entryEqual⟩
 ''' + f'''
-private def thresholdOrderedPairs : List (Fin {size} × Fin {size}) := {pairs!r}
+{index_definitions}
 
-private def thresholdTableMembership {{Pair : Type}} [DecidableEq Pair]
+private def thresholdOrderedPairs : List (Fin {size} × Fin {size}) := [{ordered_pairs}]
+
+private noncomputable def thresholdTableMembership {{Pair : Type}} [DecidableEq Pair]
     (entry : Pair) (table : List Pair) : Decidable (entry ∈ table) :=
   List.rec (motive := fun entries => Decidable (entry ∈ entries))
     (.isFalse (fun present => nomatch present))
@@ -2802,7 +2809,7 @@ private def thresholdTableMembership {{Pair : Type}} [DecidableEq Pair]
             | tail _ inRest => exact missing inRest))
     table
 
-private def thresholdFinForallDecision (size : Nat) :
+private noncomputable def thresholdFinForallDecision (size : Nat) :
     (claim : Fin size → Prop) → (∀ i, Decidable (claim i)) → Decidable (∀ i, claim i) :=
   Nat.rec
     (motive := fun n =>
@@ -2931,7 +2938,8 @@ def _parametric_counted_collision_proof(maximum, *, capacity_profile=None):
         "memberIndex", lambda index: "member (objects (" + index + ")) event time")
     if capacity_profile is not None:
         return _compact_parametric_counted_collision_proof(
-            maximum, pairs, offered, premise, variables, object_function, members_function)
+            maximum, pairs, offered, premise, variables, object_function, members_function,
+            [fin(i) for i in range(size)])
     forward = ("(fun h event time objects members => " +
         ("False.elim (" + offered + " (" + premise + "))" if maximum == 0 else
          eliminate(offered + " (" + premise + ")", len(pairs))) + ")")

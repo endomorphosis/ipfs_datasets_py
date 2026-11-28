@@ -2028,7 +2028,6 @@ def test_expanded_counted_nat_public_project_selects_bounded_native_recursion_on
 
 @pytest.mark.parametrize("maximum", [10, 13])
 def test_expanded_threshold_collision_proof_compacts_exact_ordered_pairs(maximum):
-    from ast import literal_eval
     from itertools import combinations
     from ipfs_datasets_py.logic.autoformal import legal_counted_frame_threshold_v2 as counted
 
@@ -2051,7 +2050,18 @@ def test_expanded_threshold_collision_proof_compacts_exact_ordered_pairs(maximum
     table_line = next(line for line in proof.splitlines()
                       if line.startswith("private def thresholdOrderedPairs "))
     table = table_line.partition(" := ")[2]
-    assert literal_eval(table) == list(combinations(range(maximum + 1), 2))
+    lines = proof.splitlines()
+    for index in range(maximum + 1):
+        prefix = f"private def thresholdIndex{index} : Fin {maximum + 1} := (⟨{index}, "
+        declaration = next((line for line in lines if line.startswith(prefix)), None)
+        assert declaration is not None, "expected explicit Fin constructor instead of a Fin numeral"
+        assert declaration.count("Nat.le.step") == maximum - index
+        assert "Nat.le.refl" in declaration
+    expected_pairs = ", ".join(f"(thresholdIndex{i}, thresholdIndex{j})"
+                               for i, j in combinations(range(maximum + 1), 2))
+    assert table == "[" + expected_pairs + "]"
+    assert "private noncomputable def thresholdTableMembership " in proof
+    assert "private noncomputable def thresholdFinForallDecision " in proof
     assert "let conclude" not in proof
     assert "Fin.cases" not in proof
     assert "Classical." not in proof and "native_decide" not in proof
