@@ -40564,6 +40564,18 @@
       "root": "artifact_workspace",
       "scope": "Authored LegalIR fixtures, canonical semantic round trips, historical fidelity replay, and model-free teacher and decoder entry points.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/checked_positive_quantity_lean_preservation_20261128",
+      "evidence_ordinal": 659,
+      "id": "checked-positive-quantity-lean-preservation-20261128",
+      "observed_bytes": 2050,
+      "observed_sha256": "fc4048898d112ed2d59571643eb92d9b53cbd024eb4bdc4ce75bb31e59b12a65",
+      "path": "/tmp/Guide658-P3-counted-quantity-current-5zVhWG9l/actual-composed-qualification-Evidence659.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Exact current relational-preparer binding and authored positive-quantity fixtures for at least and exactly. Installed Lean/Lake checks cover quantities zero and two.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

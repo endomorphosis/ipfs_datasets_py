@@ -5933,6 +5933,16 @@
       },
       "record_id": "canonical-temporal-surface-fidelity-20261128",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "checked_positive_quantity_lean_preservation_20261128": {
+      "evidence_ordinal": 659,
+      "facts": {
+        "bytes": 2050,
+        "path": "/tmp/Guide658-P3-counted-quantity-current-5zVhWG9l/actual-composed-qualification-Evidence659.json",
+        "sha256": "fc4048898d112ed2d59571643eb92d9b53cbd024eb4bdc4ce75bb31e59b12a65"
+      },
+      "record_id": "checked-positive-quantity-lean-preservation-20261128",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

@@ -4624,3 +4624,8 @@ An update uses the existing state-writer transaction and restores its journal wh
 ## Evidence658 — Preserve typed temporal qualifiers through canonical prose and replay
 
 A supported minimum duration retains its comparator and quantity as a separate temporal facet. Canonical rendering abstains on ambiguous opaque temporal words. The round-trip, fidelity, teacher and decoder paths carry that refusal. Stored round-trip receipts retain their original bytes and identities. [Exact qualification evidence](/tmp/Guide657-complete-temporal-fidelity-kBKd74Xc/actual-composed-qualification-Evidence658.json)
+
+
+## Evidence659 — Check finite counted quantity preservation in installed Lean
+
+The counted preparer pins the current relational owner. The existing native preservation adapter replays the exact typed quantity declaration, bound request and complete generated Lean project. Each selected installed run checks eight concrete obligations and empty axiom dependencies. The separate symbolic counted-threshold profile remains unsupported by this Native route. [Exact qualification evidence](/tmp/Guide658-P3-counted-quantity-current-5zVhWG9l/actual-composed-qualification-Evidence659.json)

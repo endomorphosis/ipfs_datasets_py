@@ -3764,3 +3764,8 @@ Four affected cases reproduced the original trainer failures, and three addition
 ## Evidence658 — Preserve typed temporal qualifiers through canonical prose and replay
 
 The composed code passed 361 selected tests in matching collection, execution and JUnit order. The roster includes five model-free teacher and decoder cases. Separate caller probes preserved the full minimum duration and refused unsupported timing. Earlier reproductions remain recorded with their original scope. The historical receipt comparison uses the original frozen configuration identity. [Exact qualification evidence](/tmp/Guide657-complete-temporal-fidelity-kBKd74Xc/actual-composed-qualification-Evidence658.json)
+
+
+## Evidence659 — Check finite counted quantity preservation in installed Lean
+
+The two owning modules passed 354 software tests. Four separately selected installed Lean 4.34.1 tests passed through the existing resource owner. Each checked eight obligations for its concrete fixture and retained the exact artifacts. Earlier private reproductions remain linked with their observed scope. Evidence remains limited to fixture-level engineering and does not change corpus, model or legal task status. [Exact qualification evidence](/tmp/Guide658-P3-counted-quantity-current-5zVhWG9l/actual-composed-qualification-Evidence659.json)
