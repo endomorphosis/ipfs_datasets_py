@@ -40528,6 +40528,30 @@
       "root": "artifact_workspace",
       "scope": "Existing modal autoencoder state transaction context exit on metadata fixtures.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/external_named_alias_honors_target_scope_20261128",
+      "evidence_ordinal": 656,
+      "id": "external-named-alias-honors-target-scope-20261128",
+      "observed_bytes": 1759,
+      "observed_sha256": "5f65da2c98fc815e60920aeabe8d5c40e9b2a0847a930df2492858bb1f3fadb0",
+      "path": "/tmp/Guide655-admission-feedback-integration-8ySmild7/actual-composed-qualification-Evidence656.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Direct symbol resolution and the pinned scoped-definition route on authored source partitions.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/feedback_trainer_propagates_state_restoration_failure_20261128",
+      "evidence_ordinal": 657,
+      "id": "feedback-trainer-propagates-state-restoration-failure-20261128",
+      "observed_bytes": 1550,
+      "observed_sha256": "9149394323e07974af637c8a7e6e28b96958b3e8492916126a9f5056c81151c5",
+      "path": "/tmp/Guide655-admission-feedback-integration-8ySmild7/actual-composed-qualification-Evidence657.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Existing trainer and state transactions on synthetic updates. No model fitting or pretrained checkpoint load.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

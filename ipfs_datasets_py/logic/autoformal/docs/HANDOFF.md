@@ -4609,3 +4609,13 @@ The Lean backend observes cancellation before releasing a proved result and chec
 ## Evidence655 — Restore the feedback transaction when exit capture fails
 
 If postimage capture fails during context exit, the transaction restores its journal and releases the writer. A rollback capture failure preserves the body exception when restoration succeeds. Restoration failures still propagate. [Exact qualification evidence](/tmp/Guide654-transaction-exit-integration-ZWtk0vH4/actual-composed-qualification-Evidence655.json)
+
+
+## Evidence656 — Honor the declared scope of an external named definition alias
+
+An external alias by name now searches only its explicitly declared target scope when supplied. An out-of-scope same-name definition cannot satisfy the alias or make the in-scope answer ambiguous. Omitted scopes retain the existing search behavior. [Exact qualification evidence](/tmp/Guide655-admission-feedback-integration-8ySmild7/actual-composed-qualification-Evidence656.json)
+
+
+## Evidence657 — Stop trusted feedback when state restoration fails
+
+An update uses the existing state-writer transaction and restores its journal when it fails. If restoration fails, the error escapes the trainer and stops the batch before it can process the next receipt. [Exact qualification evidence](/tmp/Guide655-admission-feedback-integration-8ySmild7/actual-composed-qualification-Evidence657.json)

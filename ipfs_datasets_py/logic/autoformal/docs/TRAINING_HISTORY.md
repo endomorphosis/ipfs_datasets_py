@@ -3749,3 +3749,13 @@ The original backend returned proved when cancellation arrived during final outc
 ## Evidence655 — Restore the feedback transaction when exit capture fails
 
 Four metadata cases reproduced a capture failure that left a writer active or masked the body exception. All ten selected ordinary cases passed after correction. The projection-training case remains unrun. The tested transaction and test bytes and their recorded support inputs were verified on the Guide 654 composition. [Exact qualification evidence](/tmp/Guide654-transaction-exit-integration-ZWtk0vH4/actual-composed-qualification-Evidence655.json)
+
+
+## Evidence656 — Honor the declared scope of an external named definition alias
+
+Four of eight focused cases reproduced wrong-scope resolution or ambiguity before the fix. All eight passed after correction within 101 selected tests, including 12 existing ID-alias controls. [Exact qualification evidence](/tmp/Guide655-admission-feedback-integration-8ySmild7/actual-composed-qualification-Evidence656.json)
+
+
+## Evidence657 — Stop trusted feedback when state restoration fails
+
+Four affected cases reproduced the original trainer failures, and three additional cases showed that the first patch swallowed restoration errors. All seven passed on the final source along with 29 retention cases. The initial missing-fixture attempt remains recorded separately. [Exact qualification evidence](/tmp/Guide655-admission-feedback-integration-8ySmild7/actual-composed-qualification-Evidence657.json)
