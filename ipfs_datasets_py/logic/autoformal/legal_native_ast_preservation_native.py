@@ -25,10 +25,12 @@ PROFILE = "replayed-unary-definition-native-ast-concrete-preservation/v1"
 RELATIONAL_PROFILE = "replayed-typed-relational-deontic-native-ast-concrete-preservation/v1"
 COUNTED_PROFILE = "replayed-typed-many-sorted-fixed-three-counted-preservation/v1"
 MIXED_PROFILE = "replayed-typed-many-sorted-relational-deontic-renderer-preservation/v1"
+QUANTITY_PROFILE = "replayed-typed-many-sorted-positive-quantity-preservation/v4"
 _PREPARATION_PROFILE = "native-unary-boolean-fol-json-value-preservation/v1"
 _RELATIONAL_PREPARATION_PROFILE = "typed-relational-deontic-native-preservation/v1"
 _COUNTED_PREPARATION_PROFILE = "typed-many-sorted-fixed-three-counted-preservation/v1"
 _MIXED_PREPARATION_PROFILE = "typed-many-sorted-relational-deontic-renderer-preservation/v1"
+_QUANTITY_PREPARATION_PROFILE = "typed-many-sorted-positive-quantity-preservation/v4"
 _THEOREM_SUFFIXES = (
     "native_value_exact", "native_ast_closed", "denotation_matches_native",
 )
@@ -42,6 +44,10 @@ _COUNTED_THEOREM_SUFFIXES = (
 _MIXED_THEOREM_SUFFIXES = (
     "mixed_typed_value_exact", "mixed_renderer_value_exact", "mixed_ast_closed",
     "mixed_denotation_matches_lowering", "mixed_role_denotation_matches_lowering",
+)
+_QUANTITY_THEOREM_SUFFIXES = _MIXED_THEOREM_SUFFIXES + (
+    "quantity_lowering_matches_expansion", "quantity_finite_equivalence",
+    "quantity_denotation_matches_finite",
 )
 MAX_RECORD_BYTES = 1024 * 1024
 MAX_FRAGMENT_BYTES = MAX_RECORD_BYTES
@@ -269,18 +275,27 @@ def _report_preflight(preparation, report, request_raw,
 
 def _profile(manifest):
     # These are closed proof domains, never caller-configurable route labels.
-    _need((PROFILE, RELATIONAL_PROFILE, COUNTED_PROFILE, MIXED_PROFILE,
+    _need((PROFILE, RELATIONAL_PROFILE, COUNTED_PROFILE, MIXED_PROFILE, QUANTITY_PROFILE,
            _PREPARATION_PROFILE, _RELATIONAL_PREPARATION_PROFILE,
-           _COUNTED_PREPARATION_PROFILE, _MIXED_PREPARATION_PROFILE) == (
+           _COUNTED_PREPARATION_PROFILE, _MIXED_PREPARATION_PROFILE,
+           _QUANTITY_PREPARATION_PROFILE) == (
         "replayed-unary-definition-native-ast-concrete-preservation/v1",
         "replayed-typed-relational-deontic-native-ast-concrete-preservation/v1",
         "replayed-typed-many-sorted-fixed-three-counted-preservation/v1",
         "replayed-typed-many-sorted-relational-deontic-renderer-preservation/v1",
+        "replayed-typed-many-sorted-positive-quantity-preservation/v4",
         "native-unary-boolean-fol-json-value-preservation/v1",
         "typed-relational-deontic-native-preservation/v1",
         "typed-many-sorted-fixed-three-counted-preservation/v1",
-        "typed-many-sorted-relational-deontic-renderer-preservation/v1"),
+        "typed-many-sorted-relational-deontic-renderer-preservation/v1",
+        "typed-many-sorted-positive-quantity-preservation/v4"),
         "native preservation proof-domain policy changed")
+    _need(_QUANTITY_THEOREM_SUFFIXES == (
+        "mixed_typed_value_exact", "mixed_renderer_value_exact", "mixed_ast_closed",
+        "mixed_denotation_matches_lowering", "mixed_role_denotation_matches_lowering",
+        "quantity_lowering_matches_expansion", "quantity_finite_equivalence",
+        "quantity_denotation_matches_finite"),
+        "quantity preservation theorem policy changed")
     selected = manifest.get("profile")
     if selected == _PREPARATION_PROFILE:
         return PROFILE, _THEOREM_SUFFIXES
@@ -288,6 +303,8 @@ def _profile(manifest):
         return RELATIONAL_PROFILE, _RELATIONAL_THEOREM_SUFFIXES
     if selected == _MIXED_PREPARATION_PROFILE:
         return MIXED_PROFILE, _MIXED_THEOREM_SUFFIXES
+    if selected == _QUANTITY_PREPARATION_PROFILE:
+        return QUANTITY_PROFILE, _QUANTITY_THEOREM_SUFFIXES
     _need(selected == _COUNTED_PREPARATION_PROFILE,
           "unsupported native AST preservation preparation profile")
     return COUNTED_PROFILE, _COUNTED_THEOREM_SUFFIXES
@@ -307,7 +324,10 @@ def _pins(owners, manifest):
           "native AST preservation executor changed since import")
     _profile(manifest)
     pins = dict(manifest["producer_pins"])
-    if manifest["profile"] == _COUNTED_PREPARATION_PROFILE:
+    if manifest["profile"] == _QUANTITY_PREPARATION_PROFILE:
+        pins.update(manifest["counted_producer_pins"])
+        pins.update(manifest["genuine_mixed_manifest"]["mixed_producer_pins"])
+    elif manifest["profile"] == _COUNTED_PREPARATION_PROFILE:
         pins.update(manifest["counted_producer_pins"])
     elif manifest["profile"] == _MIXED_PREPARATION_PROFILE:
         pins.update(manifest["mixed_producer_pins"])
@@ -402,6 +422,27 @@ def validate_mixed_relational_ast_preservation(preparation, report, request_raw,
     _need(type(preparation) is preparer.NativeAstPreservationPreparation,
           "exact existing native AST preservation preparation type required")
     checked = preparer.validate_mixed_relational_ast_preservation(
+        preparation, report, request_raw,
+        expected_preparation_sha256=expected_preparation_sha256,
+        expected_report_sha256=expected_report_sha256,
+        expected_request_sha256=expected_request_sha256,
+        toolchain=toolchain)
+    _pins(owners, checked.to_dict())
+    return checked
+
+
+def validate_counted_quantity_ast_preservation(preparation, report, request_raw, *,
+        expected_preparation_sha256, expected_report_sha256,
+        expected_request_sha256, toolchain):
+    """Replay the full positive-quantity declaration and its finite contracts."""
+    _report_preflight(preparation, report, request_raw,
+        expected_preparation_sha256, expected_report_sha256, expected_request_sha256,
+        toolchain, _QUANTITY_PREPARATION_PROFILE, MAX_RECORD_BYTES, MAX_RECORD_BYTES // 8)
+    owners = _owners()
+    preparer = owners[0]
+    _need(type(preparation) is preparer.NativeAstPreservationPreparation,
+          "exact existing native AST preservation preparation type required")
+    checked = preparer.validate_counted_quantity_ast_preservation(
         preparation, report, request_raw,
         expected_preparation_sha256=expected_preparation_sha256,
         expected_report_sha256=expected_report_sha256,
@@ -541,15 +582,20 @@ def _persist_build(checked, output, owners, artifacts, executed_sources, logs, r
 
 def _original_preparation_state(manifest):
     """Retain preparation claims under their explicit original namespace."""
-    return {
+    quantity_domain = manifest["profile"] == _QUANTITY_PREPARATION_PROFILE
+    result = {
         "preparation_only": manifest["preparation_only"],
         "reported_flags": {key: value for key, value in manifest.items() if type(value) is bool},
         "authority": dict(manifest["authority"]),
         "source_custody": manifest["source_custody"],
-        "trust_boundary": manifest["trust_boundary"],
+        "trust_boundary": manifest.get("trust_boundary") if quantity_domain else manifest["trust_boundary"],
         "support_profile": manifest["support_profile"],
         "theorem_assumptions": manifest["theorem_assumptions"],
     }
+    if quantity_domain:
+        result["trust_boundary_present"] = "trust_boundary" in manifest
+        result["genuine_mixed_preparation_sha256"] = manifest["genuine_mixed_preparation_sha256"]
+    return result
 
 
 def build_native_ast_preservation(preparation, fragment_raw, *,
@@ -641,9 +687,24 @@ def _build_ast_preservation(preparation, replay, *,
     preparation_domain = manifest["profile"]
     counted_domain = preparation_domain == _COUNTED_PREPARATION_PROFILE
     mixed_domain = preparation_domain == _MIXED_PREPARATION_PROFILE
+    quantity_domain = preparation_domain == _QUANTITY_PREPARATION_PROFILE
     native_ast_domain = preparation_domain in (
         _PREPARATION_PROFILE, _RELATIONAL_PREPARATION_PROFILE)
-    if counted_domain:
+    if quantity_domain:
+        source_bindings = {name: manifest[name] for name in (
+            "quantity_report_sha256", "original_request_sha256", "typed_expression_sha256",
+            "typed_expression_content_digest", "genuine_mixed_preparation_sha256",
+            "quantity", "threshold",
+        )}
+        refusal_bindings = dict(source_bindings)
+        profile_flags = {"typed_ast_value_preservation_proved": False,
+                         "renderer_ast_value_preservation_proved": False,
+                         "mixed_ast_denotation_preservation_proved": False,
+                         "ordered_role_denotation_preservation_proved": False,
+                         "quantity_cardinality_proved": False,
+                         "native_ast": None, "native_TDFOL_route_used": False,
+                         "native_parser_roundtrip": False}
+    elif counted_domain:
         source_bindings = {name: manifest[name] for name in (
             "counted_report_sha256", "original_request_sha256", "typed_expression_sha256",
             "typed_expression_content_digest", "lean_body_sha256", "typed_ast_node_count",
@@ -828,6 +889,8 @@ def _build_ast_preservation(preparation, replay, *,
         "status": "concrete_native_preservation_checks_passed" if passed else "concrete_native_preservation_checks_failed",
         "authority": dict(AUTHORITY), "training_mask": 0, "evaluation_gold_mask": 0,
         "proof_scope": (
+            "Eight exact concrete positive-quantity checks: the five mixed sorted-AST/renderer/denotation/ordered-role obligations plus exact lowering to the quantity expansion, constructive equivalence to the independent injective Fin witness or enumeration contract, and source denotation versus that finite contract. Original at_least/exactly declaration, threshold, request and seven-file preparation are regenerated. No native TDFOL/parser roundtrip, universal compiler theorem, legal meaning, source review or model equivalence is established."
+            if quantity_domain else
             "Five exact concrete mixed-sort checks: complete serialized typed-expression and ordered-role values, complete renderer-record value, source closedness and sorting, independent source AST denotation versus the unchanged sorted formula, and ordered-role denotation versus that same formula. Arbitrary including empty Object/EventFrame/TimeFrame carriers are retained. No native TDFOL/parser roundtrip, JSON hashing/parser proof, general compiler theorem, legal meaning or model equivalence is established."
             if mixed_domain else
             "Five exact concrete typed counted checks: complete serialized typed-expression value, sorted AST closedness, independent counted AST denotation versus the unchanged fixed-three lowering, and genuine finite cap-two/cap-four counterexamples. No native TDFOL fragment, universal compiler correctness or statutory counting interpretation is established."
@@ -842,6 +905,12 @@ def _build_ast_preservation(preparation, replay, *,
             "native_ast_value_preservation_proved": passed and native_ast_domain,
         }),
         **(dict(profile_flags, typed_ast_value_preservation_proved=passed,
+                renderer_ast_value_preservation_proved=passed,
+                mixed_ast_denotation_preservation_proved=passed,
+                ordered_role_denotation_preservation_proved=passed,
+                quantity_cardinality_proved=passed)
+           if quantity_domain else
+           dict(profile_flags, typed_ast_value_preservation_proved=passed,
                 counted_ast_denotation_preservation_proved=passed,
                 counted_boundary_counterexamples_checked=passed)
            if counted_domain else
@@ -888,3 +957,32 @@ def build_mixed_relational_ast_preservation(preparation, report, request_raw, *,
 
 __all__ += ["MIXED_PROFILE", "validate_mixed_relational_ast_preservation",
             "build_mixed_relational_ast_preservation"]
+
+
+
+def build_counted_quantity_ast_preservation(preparation, report, request_raw, *,
+        expected_preparation_sha256, expected_report_sha256,
+        expected_request_sha256, toolchain, lake_executable, output_directory,
+        timeout_seconds=60, cancellation=None):
+    """Use the existing bounded lifecycle for all eight quantity obligations.
+
+    Complete current declaration/project replay and exact empty-axiom reports
+    remain required. Native execution still needs the caller's resource owner.
+    """
+    def replay():
+        return validate_counted_quantity_ast_preservation(
+            preparation, report, request_raw,
+            expected_preparation_sha256=expected_preparation_sha256,
+            expected_report_sha256=expected_report_sha256,
+            expected_request_sha256=expected_request_sha256,
+            toolchain=toolchain)
+    return _build_ast_preservation(
+        preparation, replay,
+        expected_preparation_sha256=expected_preparation_sha256,
+        toolchain=toolchain, lake_executable=lake_executable,
+        output_directory=output_directory, timeout_seconds=timeout_seconds,
+        cancellation=cancellation)
+
+
+__all__ += ["QUANTITY_PROFILE", "validate_counted_quantity_ast_preservation",
+            "build_counted_quantity_ast_preservation"]

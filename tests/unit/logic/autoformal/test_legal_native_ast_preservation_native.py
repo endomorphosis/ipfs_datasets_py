@@ -982,7 +982,7 @@ def _assert_installed_lean_preservation(receipt, preparation, executable, binari
     assert observed["compiled_modules"] == manifest["expected_modules"]
     assert len(observed["artifact_sha256"]) == 4 and all(observed["artifact_bytes"].values())
     assert len(observed["executed_project_sha256"]) == 7
-    assert len(manifest["theorems"]) == (3 if profile == native.PROFILE else 5)
+    assert len(manifest["theorems"]) == (3 if profile == native.PROFILE else 8 if profile == native.QUANTITY_PROFILE else 5)
     assert observed["theorem_axiom_dependencies"] == {name: [] for name in manifest["theorems"]}
     assert observed["axiom_observations_passed"] is True
     assert observed["axiom_observation_errors"] == []
@@ -1580,3 +1580,299 @@ def test_mixed_native_closed_policy_rejects_aliases_before_compiler_dispatch(
     with pytest.raises(ValueError):
         build_mixed_native(captured, preparation, tmp_path / "not-executed", output)
     assert not output.exists()
+
+
+# Quantity-v4 wrapper controls. Compiler observations below are synthetic;
+# they qualify replay/custody/refusal software, not actual Lean theorem proofs.
+QUANTITY_NATIVE_SUBJECT_FIELDS = (
+    "quantity", "threshold", "quantity_report_sha256", "original_request_sha256",
+    "typed_expression_sha256", "typed_expression_content_digest",
+    "genuine_mixed_preparation_sha256",
+)
+QUANTITY_NATIVE_THEOREM_SUFFIXES = MIXED_NATIVE_THEOREM_SUFFIXES + (
+    "quantity_lowering_matches_expansion", "quantity_finite_equivalence",
+    "quantity_denotation_matches_finite",
+)
+
+
+def quantity_native_capture(quantity="exactly", threshold=2):
+    captured = _FIXTURE._positive_quantity_preservation_capture(quantity, threshold)
+    return captured, _FIXTURE._positive_quantity_prepare(captured)
+
+
+def quantity_native_arguments(captured, preparation):
+    report, raw = captured
+    return dict(expected_preparation_sha256=preparer.preparation_sha256(preparation),
+        expected_report_sha256=sha(canonical(report)),
+        expected_request_sha256=sha(raw), toolchain=TOOLCHAIN)
+
+
+def validate_quantity_native(captured, preparation, **overrides):
+    report, raw = captured
+    return native.validate_counted_quantity_ast_preservation(
+        preparation, report, raw,
+        **(quantity_native_arguments(captured, preparation) | overrides))
+
+
+def build_quantity_native(captured, preparation, executable, output, **overrides):
+    report, raw = captured
+    return native.build_counted_quantity_ast_preservation(
+        preparation, report, raw,
+        **(quantity_native_arguments(captured, preparation) | dict(
+            lake_executable=str(executable), output_directory=output,
+            timeout_seconds=12) | overrides))
+
+
+def assert_quantity_native_scope(receipt, *, passed):
+    assert receipt["profile"] == native.QUANTITY_PROFILE
+    assert receipt["build_passed"] is receipt["kernel_proofs_checked"] is passed
+    for field in MIXED_NATIVE_PROOF_FIELDS:
+        assert receipt[field] is passed, field
+    assert receipt["quantity_cardinality_proved"] is passed
+    assert receipt["native_ast"] is None
+    assert receipt["native_TDFOL_route_used"] is False
+    assert receipt["native_parser_roundtrip"] is False
+    assert receipt["native_ast_value_preservation_proved"] is False
+    assert_no_authority(receipt)
+
+
+@pytest.fixture(scope="module")
+def quantity_native_base():
+    return quantity_native_capture()
+
+
+@pytest.mark.parametrize("quantity,threshold", [
+    ("at_least", 0), ("at_least", 2), ("exactly", 0), ("exactly", 2),
+])
+def test_quantity_native_dispatch_replays_and_retains_all_eight_obligations(
+        quantity, threshold, synthetic_compiler, monkeypatch, tmp_path):
+    captured, preparation = quantity_native_capture(quantity, threshold)
+    before = deepcopy(captured)
+    original_manifest = preparation.manifest_json
+    original = preparer.validate_counted_quantity_ast_preservation
+    replayed = []
+    def observe(*args, **kwargs):
+        replayed.append((sha(canonical(args[1])), sha(args[2]), dict(kwargs)))
+        return original(*args, **kwargs)
+    monkeypatch.setattr(preparer, "validate_counted_quantity_ast_preservation", observe)
+    executable, calls = synthetic_compiler(preparation)
+    output = tmp_path / "synthetic-quantity-native"
+    receipt = build_quantity_native(captured, preparation, executable, output)
+    observed, manifest = receipt["native_observations"], meta(preparation)
+    assert len(calls) == 1 and len(replayed) == 2 and replayed[0] == replayed[1]
+    assert receipt["profile"] == "replayed-typed-many-sorted-positive-quantity-preservation/v4"
+    assert manifest["profile"] == "typed-many-sorted-positive-quantity-preservation/v4"
+    assert [name.rsplit(".", 1)[1] for name in manifest["theorems"]] == list(QUANTITY_NATIVE_THEOREM_SUFFIXES)
+    assert len(manifest["theorems"]) == len(observed["theorem_axiom_dependencies"]) == 8
+    assert observed["theorem_axiom_dependencies"] == {name: [] for name in manifest["theorems"]}
+    assert len(preparation.files) == len(observed["executed_project_sha256"]) == 7
+    assert len(manifest["expected_modules"]) == len(observed["compiled_modules"]) == 4
+    for field in QUANTITY_NATIVE_SUBJECT_FIELDS:
+        assert receipt[field] == manifest[field], field
+    original_state = receipt["original_preparation_state"]
+    assert "trust_boundary" not in manifest
+    assert original_state["trust_boundary"] is None
+    assert original_state["trust_boundary_present"] is False
+    assert original_state["preparation_only"] is True
+    assert observed["cleanup_confirmed"] is observed["observed_process_scope_passed"] is True
+    assert observed["post_run_validation_passed"] is observed["binaries_unchanged"] is True
+    assert_quantity_native_scope(receipt, passed=True)
+    for name, text in preparation.files:
+        assert (output / "project" / name).read_bytes() == text.encode()
+        assert (output / "executed-inputs" / name).read_bytes() == text.encode()
+    for name, path in observed["artifact_files"].items():
+        assert sha((output / path).read_bytes()) == observed["artifact_sha256"][name]
+    assert (output / "project/corpus-manifest.json").read_bytes() == original_manifest.encode()
+    assert json.loads((output / "build-receipt.json").read_bytes()) == receipt
+    assert captured == before and preparation.manifest_json == original_manifest
+
+
+@pytest.mark.parametrize("field", [
+    "expected_preparation_sha256", "expected_report_sha256", "expected_request_sha256",
+])
+def test_quantity_native_independent_pins_refuse_before_operation_owners(
+        quantity_native_base, monkeypatch, field):
+    captured, preparation = quantity_native_base
+    monkeypatch.setattr(native, "_owners", lambda: pytest.fail("invalid pin reached operation owners"))
+    with pytest.raises(ValueError):
+        validate_quantity_native(captured, preparation, **{field: "0" * 64})
+
+
+@pytest.mark.parametrize("damage", ["quantity", "threshold", "request", "project_file", "theorem_name"])
+def test_quantity_native_resealed_subject_and_project_refuse_before_compiler(
+        quantity_native_base, monkeypatch, tmp_path, damage):
+    original, preparation = quantity_native_base
+    report, raw = deepcopy(original)
+    if damage == "quantity":
+        report["quantity"] = "at_least"
+    elif damage == "threshold":
+        report["threshold"] = 3
+    elif damage == "request":
+        request = json.loads(raw)
+        request["threshold"] = 3
+        raw = canonical(request)
+    else:
+        document = meta(preparation)
+        files = dict(preparation.files)
+        if damage == "project_file":
+            name = next(name for name in files if name.endswith("/Semantics.lean"))
+            files[name] += "\n-- foreign quantity semantics\n"
+        else:
+            document["theorems"][-1] = document["expected_modules"][2] + ".unrelated_quantity_proof"
+        preparation = reseal_manifest(preparation, document, files)
+    monkeypatch.setattr(native, "_installed_toolchain", lambda *a, **k: pytest.fail("probe reached before replay"))
+    monkeypatch.setattr(process.BoundedToolRunner, "run", lambda *a, **k: pytest.fail("runner reached before replay"))
+    output = tmp_path / "quantity-must-not-export"
+    with pytest.raises(ValueError):
+        build_quantity_native((report, raw), preparation, tmp_path / "not-executed", output)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("index", range(8))
+def test_quantity_native_every_obligation_needs_its_own_axiom_report(
+        quantity_native_base, synthetic_compiler, tmp_path, index):
+    captured, preparation = quantity_native_base
+    lines = axiom_stdout(preparation).splitlines()
+    executable, calls = synthetic_compiler(preparation,
+        stdout="\n".join(lines[:index] + lines[index + 1:]) + "\n")
+    receipt = build_quantity_native(captured, preparation, executable,
+        tmp_path / "missing-quantity-report")
+    assert len(calls) == 1
+    assert receipt["native_observations"]["axiom_observations_passed"] is False
+    assert meta(preparation)["theorems"][index] not in receipt["native_observations"]["theorem_axiom_dependencies"]
+    assert_quantity_native_scope(receipt, passed=False)
+
+
+@pytest.mark.parametrize("damage", ["duplicate", "foreign", "nonempty"])
+def test_quantity_native_forged_axiom_observations_never_promote_proofs(
+        quantity_native_base, synthetic_compiler, tmp_path, damage):
+    captured, preparation = quantity_native_base
+    lines = axiom_stdout(preparation).splitlines()
+    if damage == "duplicate":
+        lines.append(lines[-1])
+    elif damage == "foreign":
+        lines[-1] = "'Unrelated.quantity_denotation_matches_finite' does not depend on any axioms"
+    else:
+        theorem = meta(preparation)["theorems"][-1]
+        lines[-1] = "'" + theorem + "' depends on axioms: [sorryAx]"
+    executable, _ = synthetic_compiler(preparation, stdout="\n".join(lines) + "\n")
+    receipt = build_quantity_native(captured, preparation, executable, tmp_path / "forged-quantity-report")
+    assert receipt["native_observations"]["axiom_observations_passed"] is False
+    assert_quantity_native_scope(receipt, passed=False)
+
+
+def test_quantity_native_post_run_report_substitution_cannot_promote_proofs(
+        quantity_native_base, synthetic_compiler, tmp_path):
+    original, preparation = quantity_native_base
+    captured = deepcopy(original)
+    def substitute():
+        captured[0]["quantity"] = "at_least"
+    executable, calls = synthetic_compiler(preparation, after=substitute)
+    output = tmp_path / "post-run-quantity-substitution"
+    receipt = build_quantity_native(captured, preparation, executable, output)
+    assert len(calls) == 1
+    assert receipt["native_observations"]["post_run_validation_passed"] is False
+    for field in QUANTITY_NATIVE_SUBJECT_FIELDS:
+        assert receipt[field] == meta(preparation)[field]
+    assert_quantity_native_scope(receipt, passed=False)
+    assert (output / "project/corpus-manifest.json").read_bytes() == preparation.manifest_json.encode()
+    for name, text in preparation.files:
+        assert (output / "executed-inputs" / name).read_bytes() == text.encode()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("returncode", 7), ("output_truncated", True),
+    ("workspace_cleaned", False), ("resource_exhausted", True),
+])
+def test_quantity_native_process_or_capture_failure_cannot_promote_proofs(
+        quantity_native_base, synthetic_compiler, tmp_path, field, value):
+    captured, preparation = quantity_native_base
+    executable, _ = synthetic_compiler(preparation, result_changes={field: value})
+    receipt = build_quantity_native(captured, preparation, executable, tmp_path / "failed-quantity-process")
+    assert_quantity_native_scope(receipt, passed=False)
+
+
+def test_quantity_native_cleanup_exception_keeps_original_handle_and_subject(
+        quantity_native_base, synthetic_compiler, monkeypatch, tmp_path):
+    captured, preparation = quantity_native_base
+    executable, _ = synthetic_compiler(preparation)
+    handle = object()
+    original = process.OwnedToolCleanupError(handle, "synthetic unresolved quantity cleanup")
+    def fail(self, request, *, cancellation=None):
+        assert request.owned_process_observation is True
+        raise original
+    monkeypatch.setattr(process.BoundedToolRunner, "run", fail)
+    output = tmp_path / "retained-quantity-cleanup"
+    with pytest.raises(process.OwnedToolCleanupError) as caught:
+        build_quantity_native(captured, preparation, executable, output)
+    assert caught.value is original and caught.value.cleanup_handle is handle
+    receipt = json.loads((output / "build-receipt.json").read_bytes())
+    assert receipt["status"] == "owned_native_cleanup_unresolved"
+    assert receipt["native_observations"]["cleanup_owner_retained_on_exception"] is True
+    assert receipt["native_observations"]["cleanup_confirmed"] is False
+    for field in QUANTITY_NATIVE_SUBJECT_FIELDS:
+        assert receipt[field] == meta(preparation)[field]
+    assert_quantity_native_scope(receipt, passed=False)
+    for name, text in preparation.files:
+        assert (output / "project" / name).read_bytes() == text.encode()
+
+
+def test_quantity_native_profile_cannot_alias_mixed_preparation(quantity_native_base, monkeypatch):
+    captured, preparation = quantity_native_base
+    document = meta(preparation)
+    document["profile"] = preparer.MIXED_PROFILE
+    changed = reseal_manifest(preparation, document)
+    monkeypatch.setattr(native, "_owners", lambda: pytest.fail("aliased profile reached owners"))
+    with pytest.raises(ValueError):
+        validate_quantity_native(captured, changed)
+
+
+def test_quantity_native_operation_pin_cache_stays_separate_from_mixed(
+        quantity_native_base, mixed_native_base, monkeypatch):
+    mixed_data, mixed = mixed_native_base
+    captured, preparation = quantity_native_base
+    monkeypatch.setattr(native, "_OPERATION_PINS", {})
+    assert validate_mixed_native(mixed_data, mixed) == mixed
+    prior = deepcopy(native._OPERATION_PINS)
+    assert validate_quantity_native(captured, preparation) == preparation
+    assert set(native._OPERATION_PINS) == {preparer.MIXED_PROFILE, preparer.QUANTITY_COUNTED_PROFILE}
+    assert native._OPERATION_PINS[preparer.MIXED_PROFILE] == prior[preparer.MIXED_PROFILE]
+    assert validate_quantity_native(captured, preparation) == preparation
+
+
+@pytest.mark.parametrize("quantity,threshold", [("at_least", 6), ("exactly", 5)])
+def test_quantity_native_validation_preserves_maximum_declared_quantity_budget(quantity, threshold):
+    """The complete admitted software domain must replay, beyond small fixtures."""
+    captured, preparation = quantity_native_capture(quantity, threshold)
+    checked = validate_quantity_native(captured, preparation)
+    assert checked == preparation
+    document = meta(checked)
+    assert document["quantity"] == quantity and document["threshold"] == threshold
+    assert document["preparation_only"] is True
+    assert document["quantity_cardinality_proved"] is False
+    assert all(value is False for value in document["authority"].values())
+
+
+@pytest.mark.parametrize("quantity,threshold", [
+    ("at_least", 0), ("at_least", 2), ("exactly", 0), ("exactly", 2),
+])
+def test_installed_lean_quantity_preservation(quantity, threshold, tmp_path):
+    """Opt-in actual eight-obligation checks; source preparation alone grants nothing."""
+    executable, binaries = _installed_lean_campaign_binaries()
+    captured, preparation = quantity_native_capture(quantity, threshold)
+    output = tmp_path / ("installed-quantity-" + quantity + "-" + str(threshold))
+    receipt = build_quantity_native(captured, preparation, executable, output, timeout_seconds=45)
+    _assert_installed_lean_preservation(
+        receipt, preparation, executable, binaries, native.QUANTITY_PROFILE)
+    assert_quantity_native_scope(receipt, passed=True)
+    report, raw = captured
+    document = meta(preparation)
+    assert receipt["quantity"] == quantity and receipt["threshold"] == threshold
+    assert receipt["quantity_report_sha256"] == sha(canonical(report))
+    assert receipt["original_request_sha256"] == sha(raw)
+    for field in QUANTITY_NATIVE_SUBJECT_FIELDS:
+        assert receipt[field] == document[field], field
+    assert document["theorems"] == [document["expected_modules"][2] + "." + suffix
+        for suffix in QUANTITY_NATIVE_THEOREM_SUFFIXES]
+    assert receipt["native_observations"]["theorem_axiom_dependencies"] == {
+        name: [] for name in document["theorems"]}

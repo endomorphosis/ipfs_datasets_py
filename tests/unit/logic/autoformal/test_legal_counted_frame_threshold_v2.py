@@ -855,3 +855,20 @@ def test_expanded_capacity_private_numeric_overrides_remain_plain_integers():
     profile = subject.PARAMETRIC_EXPANDED_CAPACITY_PROFILE
     for key,value in (("max_nodes",4096.0),("max_depth",32.0),("max_bytes",131072.0),("max_json_depth",64.0),("max_json_items",20000.0)):
         with pytest.raises(ValueError):subject._parametric_budget(10,capacity_profile=profile,**{key:value})
+
+
+@pytest.mark.parametrize("change", [b"\n# changed peer bytes\n", b"\nUNSELECTED_PEER_CHANGE = True\n"])
+def test_quantity_current_peer_binding_still_refuses_changed_owner_bytes_before_lowering(monkeypatch, change):
+    """A current peer rebind must keep its byte guard before any mixed lowering."""
+    from ipfs_datasets_py.logic.autoformal import legal_relational_norm_v1 as relational
+    peer = Path(relational.__file__).absolute()
+    read_bytes = Path.read_bytes
+    original = read_bytes(peer)
+    request = subject.authored_counted_quantity_request_v4("exactly", 2)
+    raw = wire(request)
+    monkeypatch.setattr(Path, "read_bytes", lambda path: original + change
+        if path.absolute() == peer else read_bytes(path))
+    monkeypatch.setattr(relational, "_mixed_owners", lambda: pytest.fail(
+        "changed peer reached mixed lowering owners"))
+    with pytest.raises(ValueError, match="exact existing mixed relational operation owner required"):
+        subject.prepare_counted_quantity_v4(raw, expected_request_sha256=sha(raw))
