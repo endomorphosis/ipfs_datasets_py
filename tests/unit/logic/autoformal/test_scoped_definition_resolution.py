@@ -883,3 +883,60 @@ def test_alias_target_id_respects_its_own_declaration_across_pinned_partitions(o
                    for row in result["owner_resolution"]["diagnostics"])
     assert all(result[key] is False for key in owner.FALSE_FLAGS)
     assert owner.validate_definition_lookup(result, value, wire(request), sha(wire(request))) == result
+
+
+
+@pytest.mark.parametrize(
+    ("scope_kind", "include_scoped_definition", "include_parent_definition", "selected"),
+    [
+        ("explicit", True, False, "term:section-member"),
+        ("explicit", False, True, None),
+        ("explicit", True, True, "term:section-member"),
+        ("unspecified", False, True, "term:document-member"),
+    ],
+    ids=["matching", "wrong-scope-only", "same-name-decoy", "unspecified"],
+)
+def test_named_alias_scope_survives_pinned_external_lookup(
+    owner, scope_kind, include_scoped_definition, include_parent_definition, selected
+):
+    kind = symbols.LegalIRSymbolKind.DEFINED_TERM
+    target = symbols.LegalIRSymbolTableBuilder(symbol_table_id="scoped-named-alias-donor")
+    document = target.add_document_scope("doc-B")
+    section = target.add_scope(
+        "section:doc-B:registry", symbols.LegalIRScopeKind.SECTION,
+        parent_scope_id=document.scope_id, document_id="doc-B",
+    )
+    if include_scoped_definition:
+        target.add_definition("registered member", kind, symbol_id="term:section-member",
+                              scope_id=section.scope_id, document_id="doc-B")
+    if include_parent_definition:
+        target.add_definition("registered member", kind, symbol_id="term:document-member",
+                              scope_id=document.scope_id, document_id="doc-B")
+    donor = partition("donor", "doc-B")
+    donor["table_raw"] = wire(target.to_symbol_table().to_dict())
+
+    source = symbols.LegalIRSymbolTableBuilder(symbol_table_id="scoped-named-alias-local")
+    local_scope = source.add_document_scope("doc-A")
+    source.add_alias(
+        "covered filer", alias_id="alias:covered-filer", target_name="registered member",
+        target_document_id="doc-B", target_scope_id=section.scope_id if scope_kind == "explicit" else "",
+        symbol_kind=kind, scope_id=local_scope.scope_id, document_id="doc-A",
+    )
+    local = partition("local")
+    local["table_raw"] = wire(source.to_symbol_table().to_dict())
+    value = registry(owner, local, donor)
+    request = query(["local", "donor"])
+    assert not request["reference"]["explicit_scope_id"] and not request["reference"]["explicit_target_document_id"]
+    result = lookup(owner, value, request)
+    assert result["selected_symbol_id"] == selected
+    if selected is None:
+        assert result["status"] == "unresolved"
+        assert any(
+            issue["code"] == "alias_target_unresolved" and issue["alias_ids"] == ["alias:covered-filer"]
+            for issue in result["owner_resolution"]["diagnostics"]
+        )
+    else:
+        assert result["status"] == "resolved"
+        assert result["owner_resolution"]["alias_ids"] == ["alias:covered-filer"]
+    assert all(result[key] is False for key in owner.FALSE_FLAGS)
+    assert owner.validate_definition_lookup(result, value, wire(request), sha(wire(request))) == result

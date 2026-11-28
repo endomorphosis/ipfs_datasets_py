@@ -467,3 +467,64 @@ def test_external_target_id_alias_validation_matches_resolution(supply_external,
         assert validation.resolved_count == 0
         assert any(issue.diagnostic_type is LegalIRSymbolDiagnosticType.ALIAS_TARGET_UNRESOLVED
             and issue.alias_ids == ("alias:external-officer",) for issue in validation.diagnostics)
+
+
+
+@pytest.mark.parametrize(
+    ("scope_kind", "include_scoped_definition", "include_parent_definition", "selected"),
+    [
+        ("explicit", True, False, "authority:section-officer"),
+        ("explicit", False, True, None),
+        ("explicit", True, True, "authority:section-officer"),
+        ("unspecified", False, True, "authority:document-officer"),
+    ],
+    ids=["matching", "wrong-scope-only", "same-name-decoy", "unspecified"],
+)
+def test_external_named_alias_keeps_declared_target_scope(
+    scope_kind, include_scoped_definition, include_parent_definition, selected
+):
+    kind = LegalIRSymbolKind.AUTHORITY
+    donor = LegalIRSymbolTableBuilder(symbol_table_id="external-named-alias-donor")
+    document = donor.add_document_scope("doc-b")
+    section = donor.add_scope(
+        "section:doc-b:records", LegalIRScopeKind.SECTION,
+        parent_scope_id=document.scope_id, document_id="doc-b",
+    )
+    if include_scoped_definition:
+        donor.add_definition("records officer", kind, symbol_id="authority:section-officer",
+                             scope_id=section.scope_id, document_id="doc-b")
+    if include_parent_definition:
+        donor.add_definition("records officer", kind, symbol_id="authority:document-officer",
+                             scope_id=document.scope_id, document_id="doc-b")
+    external = (donor.to_symbol_table(),)
+
+    local = LegalIRSymbolTableBuilder(symbol_table_id="external-named-alias-local")
+    source = local.add_document_scope("doc-a")
+    local.add_alias(
+        "external officer", alias_id="alias:external-officer", target_name="records officer",
+        target_document_id="doc-b", target_scope_id=section.scope_id if scope_kind == "explicit" else "",
+        symbol_kind=kind, scope_id=source.scope_id, document_id="doc-a",
+    )
+    reference = local.add_reference(
+        "external officer", kind, reference_id="ref:external-officer",
+        scope_id=source.scope_id, document_id="doc-a",
+    )
+    assert not reference.explicit_scope_id and not reference.explicit_target_document_id
+    table = local.to_symbol_table(external_symbol_tables=external)
+    result = resolve_legal_ir_symbol(table, reference, external_symbol_tables=external)
+    assert table.resolution_by_reference_id[reference.reference_id] == result
+    validation = validate_legal_ir_symbol_table(table, external_symbol_tables=external)
+    if selected is None:
+        assert result.status is LegalIRResolutionStatus.UNRESOLVED
+        assert result.symbol_ids == ()
+        assert not validation.valid
+        assert any(
+            issue.diagnostic_type is LegalIRSymbolDiagnosticType.ALIAS_TARGET_UNRESOLVED
+            and issue.alias_ids == ("alias:external-officer",)
+            for issue in result.diagnostics
+        )
+    else:
+        assert result.status is LegalIRResolutionStatus.RESOLVED
+        assert result.symbol_ids == (selected,)
+        assert result.alias_ids == ("alias:external-officer",)
+        assert validation.valid, validation.to_dict()

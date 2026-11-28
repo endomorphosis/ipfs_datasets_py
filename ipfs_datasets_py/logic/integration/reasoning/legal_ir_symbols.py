@@ -1506,6 +1506,7 @@ def _resolve_alias(
                 if _matches_definition(
                     definition, target, kind, document_id=alias.target_document_id
                 )
+                and (not alias.target_scope_id or definition.scope_id == alias.target_scope_id)
             )
     if not candidates:
         diagnostics.append(
