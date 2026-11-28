@@ -1092,6 +1092,26 @@ def validate_legal_ir_eval_splits(
                 )
             )
 
+    # The stored key is a derived grouping label. When a manifest retains
+    # the threshold and fingerprints, missing or stale labels cannot erase
+    # the builder's content-based grouping at a protected split boundary.
+    replayed_near_keys: dict[str, str] = {}
+    metadata = resolved.metadata
+    campaign = metadata.get("ir_split_schema") == IR_SPLIT_MANIFEST_SCHEMA
+    # Nonempty content-grouped builder output always carries the threshold.
+    # Legacy lineage-only campaigns and metadata-free projections did not.
+    grouped = (
+        "campaign_split_profile" in metadata or any(not item.lineage_group_id for item in examples)
+        if campaign else "seed" in metadata
+    )
+    if "near_duplicate_jaccard_threshold" in metadata or (examples and grouped):
+        threshold = metadata.get("near_duplicate_jaccard_threshold")
+        if type(threshold) not in (int, float) or not 0 < threshold <= 1:
+            raise ValueError("near_duplicate_jaccard_threshold must be a finite number in (0, 1]")
+        fingerprint_splits = {assignments[item.sample_id] for item in examples if item.token_fingerprint}
+        if len(fingerprint_splits) > 1 and fingerprint_splits & protected:
+            replayed_near_keys = _near_duplicate_clusters(examples, threshold)
+
     add_map: dict[tuple[str, str], list[str]] = defaultdict(list)
     for item in examples:
         add_map[("example", item.sample_id)].append(item.sample_id)
@@ -1102,6 +1122,9 @@ def validate_legal_ir_eval_splits(
             add_map[("amendment", item.amendment_key)].append(item.sample_id)
         if item.near_duplicate_key:
             add_map[("near_duplicate", item.near_duplicate_key)].append(item.sample_id)
+        replayed_key = replayed_near_keys.get(item.sample_id)
+        if replayed_key and replayed_key != item.near_duplicate_key:
+            add_map[("near_duplicate", replayed_key)].append(item.sample_id)
         if item.lineage_group_id:
             add_map[("lineage_group", item.lineage_group_id)].append(item.sample_id)
         if item.derivation_kind and item.lineage_group_id:

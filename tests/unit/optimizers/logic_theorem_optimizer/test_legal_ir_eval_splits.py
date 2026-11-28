@@ -1058,3 +1058,95 @@ def test_absent_parent_keeps_existing_shared_reference_grouping() -> None:
     manifest = build_ir_campaign_splits(samples, _citation_split_config())
     assert manifest.assignments == {"a": EXTERNAL_TEST_SPLIT, "b": EXTERNAL_TEST_SPLIT}
     assert manifest.guard_result().passed
+
+
+@pytest.mark.parametrize("saved_keys", ["canonical", "omitted", "separated"])
+def test_split_guard_replays_saved_near_duplicate_fingerprints(saved_keys: str) -> None:
+    samples = [
+        _sample(
+            "canary-near",
+            citation="8 U.S.C. 1",
+            text="The Secretary shall publish public notice within 30 days.",
+            start=200,
+            end=260,
+        ),
+        _sample(
+            "train-near",
+            citation="9 U.S.C. 1",
+            text="The Secretary shall publish a public notice within thirty days.",
+            start=300,
+            end=360,
+        ),
+    ]
+    manifest = build_legal_ir_eval_splits(
+        samples,
+        LegalIREvalSplitConfig(
+            train_ratio=1.0,
+            validation_ratio=0.0,
+            canary_ratio=0.0,
+            holdout_ratio=0.0,
+            statute_family_ratio=0.0,
+            jurisdiction_ratio=0.0,
+            temporal_ratio=0.0,
+            near_duplicate_jaccard_threshold=0.70,
+        ),
+    )
+    first, second = manifest.examples
+    assert first.content_hash != second.content_hash
+    assert first.citation_clusters != second.citation_clusters
+    assert first.near_duplicate_key == second.near_duplicate_key
+    payload = manifest.to_dict(include_digest=False)
+    if saved_keys != "canonical":
+        for example in payload["examples"]:
+            if saved_keys == "omitted":
+                del example["near_duplicate_key"]
+            else:
+                example["near_duplicate_key"] = "saved:" + example["sample_id"]
+
+    assert validate_legal_ir_eval_splits(payload).passed
+    payload["assignments"]["canary-near"] = CANARY_SPLIT
+    guard = validate_legal_ir_eval_splits(payload)
+    assert not guard.passed
+    assert [violation.kind for violation in guard.violations] == ["near_duplicate"]
+    assert guard.violations[0].sample_ids_by_split == {
+        CANARY_SPLIT: ("canary-near",),
+        TRAIN_SPLIT: ("train-near",),
+    }
+    with pytest.raises(LegalIRSplitLeakageError):
+        require_training_split(payload, items=[{"sample_id": "train-near"}])
+
+
+@pytest.mark.parametrize("profile", [
+    "generic", "campaign-fallback", "dependency-grouped-campaign-split/v1", "unicode-campaign-split/v1",
+])
+@pytest.mark.parametrize("policy", ["omitted", "invalid"])
+def test_grouped_builder_split_guard_requires_retained_near_threshold(profile: str, policy: str) -> None:
+    text = "Owners shall mark every covered vehicle clearly within the stated local period using ink."
+    samples = [
+        {"sample_id": "first", "text": text + " Use blue."},
+        {"sample_id": "second", "text": text + " Use black."},
+    ]
+    config = LegalIREvalSplitConfig(
+        train_ratio=1.0, validation_ratio=0.0, canary_ratio=0.0, holdout_ratio=0.0,
+        statute_family_ratio=0.0, jurisdiction_ratio=0.0, temporal_ratio=0.0,
+        near_duplicate_jaccard_threshold=0.70,
+    )
+    if profile == "generic":
+        manifest = build_legal_ir_eval_splits(samples, config)
+    else:
+        manifest = build_ir_campaign_splits(
+            samples, config, split_profile=None if profile == "campaign-fallback" else profile,
+        )
+    assert len({example.content_hash for example in manifest.examples}) == 2
+    assert len({example.near_duplicate_key for example in manifest.examples}) == 1
+    payload = manifest.to_dict(include_digest=False)
+    payload["assignments"]["first"] = HOLDOUT_SPLIT
+    for example in payload["examples"]:
+        del example["near_duplicate_key"]
+    if policy == "omitted":
+        del payload["metadata"]["near_duplicate_jaccard_threshold"]
+    else:
+        payload["metadata"]["near_duplicate_jaccard_threshold"] = None
+
+    with pytest.raises(ValueError, match="near_duplicate_jaccard_threshold"):
+        validate_legal_ir_eval_splits(payload)
