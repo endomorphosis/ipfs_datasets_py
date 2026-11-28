@@ -667,6 +667,11 @@ class LeanKernelOutcome:
             or self.result.bounds != self.request.bounds
         ):
             raise LeanKernelError("outcome result fields do not match its backend request")
+        identity = self.receipt.native_identity
+        if identity is not None and self.result.backend_version != identity.actual_version:
+            raise LeanKernelError(
+                "outcome result backend version does not match its observed native version"
+            )
         if (self.result.status is ResultStatus.PROVED) != self.receipt.accepted:
             raise LeanKernelError("outcome status does not match receipt acceptance")
         metadata = self.result.metadata.to_dict()

@@ -2586,3 +2586,21 @@ def test_lean_deadline_during_final_evidence_construction_never_grants_proof(mon
     assert outcome.result.usage.elapsed_ms >= request.bounds.timeout_ms
     assert "deadline" in outcome.result.reason.lower()
     assert all(not call.cwd.exists() for call in calls)
+
+
+@pytest.mark.parametrize("accepted", [True, False], ids=["proved", "rejected"])
+def test_lean_outcome_binds_observed_backend_version(accepted):
+    from dataclasses import replace
+
+    stdout = None if accepted else _axiom_message("'wanted' depends on axioms: [unapproved_axiom]")
+    outcome, calls, _ = _bound_lean_outcome(stdout=stdout)
+    assert calls and outcome.receipt.accepted is accepted
+    identity = outcome.receipt.native_identity
+    assert identity is not None
+    assert outcome.result.backend_version == identity.actual_version
+    assert replace(outcome).to_dict() == outcome.to_dict()
+
+    result = replace(outcome.result, backend_version="unobserved-fixture-version")
+    assert result.backend_version != identity.actual_version
+    with pytest.raises(LeanKernelError, match="observed native version"):
+        replace(outcome, result=result)
