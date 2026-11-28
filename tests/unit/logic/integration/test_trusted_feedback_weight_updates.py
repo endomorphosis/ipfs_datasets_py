@@ -1470,3 +1470,242 @@ def test_real_boolean_production_selectors_keep_empty_batch_behavior(configured,
     assert report.write_to_autoencoder_weights is False
     assert report.candidate_count == report.applied_count == report.accounted_count == 0
     assert trainer.autoencoder.state.applied_leanstral_guidance_ids == []
+
+
+@pytest.mark.parametrize("failed_update", ["raises", "no_target"])
+def test_independent_feedback_trainers_preserve_committed_receipt_on_rollback(
+    samples, monkeypatch, failed_update
+):
+    import threading
+
+    train, holdout = samples
+    versions = _versions()
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    original_state = encoder.state
+    config = TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True)
+    first = TrustedFeedbackTrainer(encoder, expected_versions=versions, config=config)
+    second = TrustedFeedbackTrainer(encoder, expected_versions=versions, config=config)
+    first_id, second_id = "rollback-failing-receipt", "rollback-committed-receipt"
+    entered, release = threading.Event(), threading.Event()
+    reports, errors = {}, []
+    update_calls = []
+
+    def numerical_update(model, item, sample, *, feedback_id, learning_rate):
+        # Real feedback normalization/version/partition/ablation checks run.
+        # Only the numerical update is fictional in this concurrency fixture.
+        update_calls.append(feedback_id)
+        if feedback_id == first_id:
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("owned concurrency fixture was not released")
+            if failed_update == "raises":
+                raise RuntimeError("fictional numerical update failed")
+            model.state.legal_ir_view_logits["deontic.ir"] = -0.25
+            model.state.applied_leanstral_guidance_ids.append("failed-partial-update")
+            return False
+        assert feedback_id == second_id
+        model.state.legal_ir_view_logits["deontic.ir"] = 0.125
+        model.state.applied_leanstral_guidance_ids.append(feedback_id)
+        return True
+
+    monkeypatch.setitem(first.train.__globals__, "_apply_bounded_sample_update", numerical_update)
+
+    def apply(trainer, feedback_id):
+        return trainer.train(
+            [_hammer(train.sample_id, feedback_id, versions)],
+            {train.sample_id: train},
+            ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+        )
+
+    def failing_writer():
+        try:
+            reports["first"] = apply(first, first_id)
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=failing_writer, name="owned-feedback-rollback-fixture")
+    worker.start()
+    try:
+        assert entered.wait(5)
+        reports["second"] = apply(second, second_id)
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert errors == []
+    assert reports["first"].applied_count == 0
+    assert reports["first"].block_reasons == {
+        "transactional_update_failed" if failed_update == "raises"
+        else "no_bounded_learning_target": 1
+    }
+    # A competing writer may be refused before mutation. Retry only that
+    # explicitly non-applied receipt after the first writer has terminated.
+    if reports["second"].applied_count == 0:
+        assert reports["second"].block_reasons == {"transactional_update_failed": 1}
+        reports["second"] = apply(second, second_id)
+    assert reports["second"].applied_count == 1
+    assert encoder.state is original_state
+    assert encoder.state.legal_ir_view_logits["deontic.ir"] == 0.125
+    assert encoder.state.applied_leanstral_guidance_ids == [second_id]
+    assert update_calls.count(second_id) == 1
+    duplicate = apply(second, second_id)
+    assert duplicate.applied_count == 0
+    assert duplicate.block_reasons == {"duplicate_feedback": 1}
+
+
+def test_feedback_trainer_cannot_replace_or_mutate_another_state_writer(samples, monkeypatch):
+    import threading
+
+    train, holdout = samples
+    versions = _versions()
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    original_state = encoder.state
+    before = original_state.to_dict()
+    trainer = TrustedFeedbackTrainer(
+        encoder,
+        expected_versions=versions,
+        config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+    )
+    calls, reports, errors = [], [], []
+
+    def numerical_update(model, item, sample, *, feedback_id, learning_rate):
+        calls.append(feedback_id)
+        model.state.legal_ir_view_logits["deontic.ir"] = 0.125
+        model.state.applied_leanstral_guidance_ids.append(feedback_id)
+        return True
+
+    monkeypatch.setitem(trainer.train.__globals__, "_apply_bounded_sample_update", numerical_update)
+
+    def competing_writer():
+        try:
+            reports.append(trainer.train(
+                [_hammer(train.sample_id, "held-state-writer", versions)],
+                {train.sample_id: train},
+                ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+            ))
+        except BaseException as exc:
+            errors.append(exc)
+
+    with original_state.transaction(label="fictional-already-active-owner"):
+        worker = threading.Thread(target=competing_writer, name="owned-feedback-conflict-fixture")
+        worker.start()
+        worker.join(5)
+        assert not worker.is_alive()
+        assert errors == []
+        assert len(reports) == 1
+        assert reports[0].applied_count == 0
+        assert reports[0].block_reasons == {"transactional_update_failed": 1}
+        assert encoder.state is original_state
+        assert calls == []
+        assert original_state.to_dict() == before
+    assert original_state.to_dict() == before
+
+
+
+def test_feedback_commit_capture_failure_restores_state_and_releases_writer(samples, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder_state_transaction import (
+        ModalAutoencoderStateTransaction,
+    )
+
+    train, holdout = samples
+    versions = _versions()
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    original_state = encoder.state
+    before = original_state.to_dict()
+    trainer = TrustedFeedbackTrainer(
+        encoder,
+        expected_versions=versions,
+        config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+    )
+    captures = []
+
+    def numerical_update(model, item, sample, *, feedback_id, learning_rate):
+        model.state.legal_ir_view_logits["deontic.ir"] = 0.125
+        model.state.applied_leanstral_guidance_ids.append(feedback_id)
+        return True
+
+    def failed_postimage_capture(transaction):
+        captures.append(transaction)
+        raise RuntimeError("fictional commit postimage capture failure")
+
+    monkeypatch.setitem(trainer.train.__globals__, "_apply_bounded_sample_update", numerical_update)
+    monkeypatch.setattr(ModalAutoencoderStateTransaction, "capture_patch", failed_postimage_capture)
+    report = trainer.train(
+        [_hammer(train.sample_id, "failed-commit-capture", versions)],
+        {train.sample_id: train},
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    assert len(captures) == 1
+    assert report.applied_count == 0
+    assert report.write_to_autoencoder_weights is False
+    assert report.block_reasons == {"transactional_update_failed": 1}
+    assert encoder.state is original_state
+    assert original_state.to_dict() == before
+    # A new genuine owner must be obtainable even while postimage capture
+    # remains faulty. Discard uses the existing restoration-only API.
+    with original_state.transaction(label="after-failed-feedback-commit") as fresh:
+        assert fresh.active
+        fresh.discard()
+    assert original_state.to_dict() == before
+
+
+@pytest.mark.parametrize(
+    "failure_site", ["rejected_update", "update_exception", "commit_capture"]
+)
+def test_feedback_trainer_propagates_failed_state_restoration(samples, monkeypatch, failure_site):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder_state_transaction import (
+        ModalAutoencoderStateTransaction,
+    )
+
+    train, holdout = samples
+    versions = _versions()
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    state = encoder.state
+    tracker = state._state_identity_tracker
+    trainer = TrustedFeedbackTrainer(
+        encoder,
+        expected_versions=versions,
+        config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+    )
+    restoration_error = OSError("fictional identity checkpoint restoration failure")
+    restore_checkpoint = type(tracker).restore_transaction_checkpoint
+    attempted = []
+    restoration_attempts = []
+
+    def fail_restore(identity, checkpoint):
+        if identity is tracker:
+            restoration_attempts.append(identity)
+            raise restoration_error
+        return restore_checkpoint(identity, checkpoint)
+
+    def numerical_update(model, item, sample, *, feedback_id, learning_rate):
+        attempted.append(feedback_id)
+        if feedback_id != "restoration-fails":
+            return False
+        model.state.legal_ir_view_logits["deontic.ir"] = 0.125
+        if failure_site == "update_exception":
+            raise RuntimeError("fictional update failure before restoration")
+        return failure_site == "commit_capture"
+
+    def fail_capture(transaction):
+        raise RuntimeError("fictional postimage capture failure before restoration")
+
+    monkeypatch.setattr(type(tracker), "restore_transaction_checkpoint", fail_restore)
+    monkeypatch.setitem(trainer.train.__globals__, "_apply_bounded_sample_update", numerical_update)
+    if failure_site == "commit_capture":
+        monkeypatch.setattr(ModalAutoencoderStateTransaction, "capture_patch", fail_capture)
+
+    with pytest.raises(OSError) as caught:
+        trainer.train(
+            [_hammer(train.sample_id, tag, versions) for tag in ("restoration-fails", "next-receipt")],
+            {train.sample_id: train},
+            ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+        )
+
+    assert caught.value is restoration_error
+    assert restoration_attempts == [tracker]
+    assert attempted == ["restoration-fails"]
+    assert encoder.state is state
+    # The real transaction owner closes in its finally block even when restoring
+    # the identity checkpoint fails. Its inactive flag cannot justify continuation.
+    assert state._active_state_transaction is None

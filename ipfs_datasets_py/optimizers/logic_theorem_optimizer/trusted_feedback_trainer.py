@@ -353,8 +353,17 @@ class TrustedFeedbackTrainer:
                     block("guardrail_blocked_count", "learning_rate_disabled")
                     continue
 
-                snapshot = self.autoencoder.state.copy()
+                transaction = None
                 try:
+                    transaction = self.autoencoder.state.transaction(
+                        label="trusted-feedback-receipt"
+                    ).begin()
+                    # A different trainer can have committed since this
+                    # instance collected its batch-local receipt IDs.
+                    if feedback_id in self.autoencoder.state.applied_leanstral_guidance_ids:
+                        block("duplicate_count", "duplicate_feedback")
+                        continue
+                    snapshot = self.autoencoder.state.copy()
                     sample = samples_by_id[sample_id]
                     if proof_record is not None:
                         bound_sample_id = (target.sample_id if type(target) is ProofFeedbackTrainingTarget
@@ -379,7 +388,6 @@ class TrustedFeedbackTrainer:
                         learning_rate=step,
                     )
                     if not updated:
-                        self.autoencoder.state = snapshot
                         block("guardrail_blocked_count", "no_bounded_learning_target")
                         continue
                     if proof_record is not None and hasattr(
@@ -393,22 +401,27 @@ class TrustedFeedbackTrainer:
                             learning_rate=step,
                         )
                         if int(proof_update.get("applied_count", 0) or 0) != 1:
-                            self.autoencoder.state = snapshot
                             block("guardrail_blocked_count", "proof_head_update_rejected")
                             continue
-                    update_norm_reports.append(
-                        legal_ir_trainable_head_delta_norm_report(
-                            snapshot,
-                            self.autoencoder.state,
-                            learning_rate=step,
-                        )
+                    update_norm_report = legal_ir_trainable_head_delta_norm_report(
+                        snapshot,
+                        self.autoencoder.state,
+                        learning_rate=step,
                     )
+                    transaction.commit()
                 except Exception:
-                    # The snapshot makes each receipt atomic even when a
-                    # custom autoencoder implementation raises unexpectedly.
-                    self.autoencoder.state = snapshot
+                    if transaction is not None and not transaction.active:
+                        # A closing error after ownership was released cannot
+                        # be reported as a safely rolled-back receipt.
+                        raise
                     block("guardrail_blocked_count", "transactional_update_failed")
                     continue
+                finally:
+                    # A rejected update needs no postimage. Cleanup outside the
+                    # failure handler makes any restoration error abort the batch.
+                    if transaction is not None and transaction.active:
+                        transaction.discard()
+                update_norm_reports.append(update_norm_report)
                 state_ids.add(feedback_id)
                 applied.append(feedback_id)
                 counts["applied_count"] += 1
