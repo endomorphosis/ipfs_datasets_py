@@ -13,7 +13,7 @@ import json
 import math
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
@@ -935,20 +935,36 @@ def _near_duplicate_clusters(
     threshold: float,
 ) -> dict[str, str]:
     uf = _UnionFind(tuple(item.sample_id for item in examples))
-    for index, left in enumerate(examples):
-        left_tokens = frozenset(left.token_fingerprint)
-        if not left_tokens:
-            continue
-        for right in examples[index + 1 :]:
-            right_tokens = frozenset(right.token_fingerprint)
-            if not right_tokens:
+    representatives: dict[frozenset[str], str] = {}
+    for item in examples:
+        tokens = frozenset(item.token_fingerprint)
+        if tokens:
+            first = representatives.setdefault(tokens, item.sample_id)
+            if first != item.sample_id:
+                uf.union(first, item.sample_id)
+    frequency = Counter(token for tokens in representatives for token in tokens)
+    postings: dict[str, list[frozenset[str]]] = defaultdict(list)
+
+    # A passing pair has overlap / size >= the threshold for both sizes.
+    # Use its floating-point predecessor as a conservative bound because the
+    # final comparison rounds overlap / union. The first shared token must
+    # occur in both prefixes under the same global order.
+    numerator, denominator = math.nextafter(threshold, 0.0).as_integer_ratio()
+    for tokens, sample_id in representatives.items():
+        size = len(tokens)
+        max_missing = (denominator - numerator) * size // denominator
+        prefix = sorted(tokens, key=lambda token: (frequency[token], token))[:max_missing + 1]
+        candidates: set[frozenset[str]] = set()
+        for token in prefix:
+            candidates.update(postings[token])
+            postings[token].append(tokens)
+        for candidate in candidates:
+            other_size = len(candidate)
+            if min(size, other_size) / max(size, other_size) < threshold:
                 continue
-            union = len(left_tokens | right_tokens)
-            if union <= 0:
-                continue
-            similarity = len(left_tokens & right_tokens) / union
-            if similarity >= threshold:
-                uf.union(left.sample_id, right.sample_id)
+            overlap = len(tokens & candidate)
+            if overlap / (size + other_size - overlap) >= threshold:
+                uf.union(sample_id, representatives[candidate])
     clusters: dict[str, list[str]] = defaultdict(list)
     for item in examples:
         clusters[uf.find(item.sample_id)].append(item.sample_id)

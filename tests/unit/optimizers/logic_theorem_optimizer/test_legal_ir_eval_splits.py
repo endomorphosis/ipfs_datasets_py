@@ -1150,3 +1150,45 @@ def test_grouped_builder_split_guard_requires_retained_near_threshold(profile: s
 
     with pytest.raises(ValueError, match="near_duplicate_jaccard_threshold"):
         validate_legal_ir_eval_splits(payload)
+
+
+@pytest.mark.parametrize("threshold", [
+    5e-324, 1 / 3, 2 / 3, 0.6666666666666667, 5 / 7, 0.82, 1.0,
+])
+def test_near_duplicate_candidate_pruning_preserves_exact_components(threshold: float) -> None:
+    from itertools import combinations
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    fingerprints = [
+        ("u", "v"), ("u", "v", "w"), ("v", "w"), ("v", "u", "u"),
+        (), (), ("standalone",), ("猫", "紅"), ("猫", "红"),
+    ]
+    fingerprints.extend(
+        selected for size in range(1, 6) for selected in combinations("abcde", size)
+    )
+    items = [LegalIRSplitExample(sample_id=f"case-{i:02}", content_hash="unused",
+                                 token_fingerprint=words)
+             for i, words in enumerate(fingerprints)]
+    tokens = {item.sample_id: set(item.token_fingerprint) for item in items}
+    neighbors = {name: set() for name in tokens}
+    for left, right in combinations(tokens, 2):
+        a, b = tokens[left], tokens[right]
+        if a and b and len(a & b) / len(a | b) >= threshold:
+            neighbors[left].add(right)
+            neighbors[right].add(left)
+    expected = {}
+    remaining = set(tokens)
+    while remaining:
+        pending = [remaining.pop()]
+        component = set(pending)
+        while pending:
+            found = neighbors[pending.pop()] - component
+            pending.extend(found)
+            component.update(found)
+        key = "near:" + splits._digest(sorted(component))[:16]
+        for name in component:
+            expected[name] = key
+        remaining.difference_update(component)
+
+    assert splits._near_duplicate_clusters(items, threshold) == expected
+    assert splits._near_duplicate_clusters(list(reversed(items)), threshold) == expected
