@@ -40468,6 +40468,30 @@
       "root": "artifact_workspace",
       "scope": "Trainer configuration and per-call override with metadata-only batches.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/observed_lean_outcome_backend_version_20261128",
+      "evidence_ordinal": 651,
+      "id": "observed-lean-outcome-backend-version-20261128",
+      "observed_bytes": 1756,
+      "observed_sha256": "991d8022b44bd301e4dcf5c68dfcde1f15383a7e0e6edf031238390bb3ded46a",
+      "path": "/tmp/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence651.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Lean kernel result validation and one actual local Lean 4.34.1 namespaced-declaration fixture.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/explicit_source_dependency_holdout_grouping_20261128",
+      "evidence_ordinal": 652,
+      "id": "explicit-source-dependency-holdout-grouping-20261128",
+      "observed_bytes": 1540,
+      "observed_sha256": "ccb362827f212092e89a57e6c89d80a62ba5fadd37266171638bf0d1182f34f8",
+      "path": "/tmp/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence652.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LegalIR split builders and stored manifest validation on engineering fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

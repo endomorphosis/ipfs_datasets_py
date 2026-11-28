@@ -4584,3 +4584,13 @@ Failed recompilation uses the same unsupported preservation class in its compari
 ## Evidence650 — Require a Boolean at the trusted feedback production selector
 
 Trusted feedback treats real Booleans as explicit production choices and uses the configured Boolean when the override is None. Non-Boolean selectors are rejected before feedback processing. [Exact qualification evidence](/tmp/Guide647-fidelity-and-feedback-integration-Ydg3Ifm6/actual-composed-qualification-Evidence650.json)
+
+
+## Evidence651 — Bind Lean results to the version observed in the receipt
+
+A proved or rejected Lean result must report the version in its receipt when the receipt contains an observed native identity. Receipts without an observed identity retain their existing behavior. [Exact qualification evidence](/tmp/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence651.json)
+
+
+## Evidence652 — Keep explicitly linked source and derivative records in one split
+
+An enrolled source record and its derivatives stay in one partition when an explicit parent identifier links them. Builders and validation use the same exact parent relation, including case and original script. [Exact qualification evidence](/tmp/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence652.json)

@@ -5853,6 +5853,26 @@
       },
       "record_id": "trusted-feedback-require-explicit-production-boolean-20261128",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "explicit_source_dependency_holdout_grouping_20261128": {
+      "evidence_ordinal": 652,
+      "facts": {
+        "bytes": 1540,
+        "path": "/tmp/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence652.json",
+        "sha256": "ccb362827f212092e89a57e6c89d80a62ba5fadd37266171638bf0d1182f34f8"
+      },
+      "record_id": "explicit-source-dependency-holdout-grouping-20261128",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "observed_lean_outcome_backend_version_20261128": {
+      "evidence_ordinal": 651,
+      "facts": {
+        "bytes": 1756,
+        "path": "/tmp/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence651.json",
+        "sha256": "991d8022b44bd301e4dcf5c68dfcde1f15383a7e0e6edf031238390bb3ded46a"
+      },
+      "record_id": "observed-lean-outcome-backend-version-20261128",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

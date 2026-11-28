@@ -3724,3 +3724,13 @@ Independent hashing of the serialized comparison failed on the compiler-refusal 
 ## Evidence650 — Require a Boolean at the trusted feedback production selector
 
 Private reproduction failed 13 of 17 cases on the preimage. All 17 passed with the correction in an independent ordinary pytest run. The selected cases exercised metadata-only batches without model construction or fitting. [Exact qualification evidence](/tmp/Guide647-fidelity-and-feedback-integration-Ydg3Ifm6/actual-composed-qualification-Evidence650.json)
+
+
+## Evidence651 — Bind Lean results to the version observed in the receipt
+
+Both reproduced version mismatches now refuse, and 60 selected ordinary tests passed. On the same qualified component, one separate local Lean 4.34.1 test accepted the root theorem, rejected the namespaced theorem for its wrong type, and reported the observed version on both results. [Exact qualification evidence](/tmp/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence651.json)
+
+
+## Evidence652 — Keep explicitly linked source and derivative records in one split
+
+The 12-case reproduction exposed 11 failures across the four split profiles and the stored manifest validator. After correction, all 12 passed within 168 ordinary tests and 58 subtests. This check exercised split isolation without reviewing or admitting corpus records. [Exact qualification evidence](/tmp/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence652.json)
