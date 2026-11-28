@@ -4654,3 +4654,8 @@ The split guard replays retained fingerprints at the declared threshold across m
 ## Evidence664 — Prune impossible comparisons during exact fingerprint replay
 
 Fingerprint replay uses shared token prefixes to skip pairs that cannot meet the declared Jaccard threshold. The final comparison and transitive group identifiers remain exact. Empty fingerprints retain separate singleton keys. [Exact qualification evidence](/tmp/Guide663-P8-exact-fingerprint-pruning-906LFYmv/actual-composed-qualification-Evidence664.json)
+
+
+## Evidence665 — Kernel-check expanded counted threshold preservation
+
+The expanded threshold profile shares closed typed values and represents collisions with a finite table of ordered index pairs. Explicit finite-index proofs and noncomputable internal checkers retain constructive kernel reduction. The canonical lowering and all four proof obligations remain exact. The default profile continues to emit its previous source. [Exact qualification evidence](/tmp/Guide664-threshold-preservation-integration-HHaBJqeR/actual-composed-qualification-Evidence665.json)

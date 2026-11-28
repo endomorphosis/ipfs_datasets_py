@@ -5993,6 +5993,16 @@
       },
       "record_id": "exact-prefix-pruning-for-fingerprint-replay-20261128",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "expanded_counted_threshold_native_preservation_20261128": {
+      "evidence_ordinal": 665,
+      "facts": {
+        "bytes": 10727,
+        "path": "/tmp/Guide664-threshold-preservation-integration-HHaBJqeR/actual-composed-qualification-Evidence665.json",
+        "sha256": "8ee472bcc893c60951c9f9867b1c08cf4f839ea02921a2d53e232bae340c461a"
+      },
+      "record_id": "expanded-counted-threshold-native-preservation-20261128",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

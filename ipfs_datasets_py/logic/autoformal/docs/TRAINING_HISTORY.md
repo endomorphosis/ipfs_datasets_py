@@ -3794,3 +3794,8 @@ Ten of eleven controls reproduced incorrect acceptance. All eleven passed among 
 ## Evidence664 — Prune impossible comparisons during exact fingerprint replay
 
 The 186 tests and 58 subtests passed, including seven brute-force reference comparisons at exact and adjacent thresholds. In the 1024-row mixed-partition fixture, median replay CPU time fell from 1.413 seconds to 0.032 seconds. Dense overlapping prefixes can still require quadratic work. Production corpus cost remains unmeasured. [Exact qualification evidence](/tmp/Guide663-P8-exact-fingerprint-pruning-906LFYmv/actual-composed-qualification-Evidence664.json)
+
+
+## Evidence665 — Kernel-check expanded counted threshold preservation
+
+The 585 software tests passed on the threshold component. Installed Lean 4.34.1 checked all four obligations at each of the four selected maxima, each with an empty axiom dependency list. The expanded instance artifacts measured 639,352 bytes at maximum 10 and 898,400 bytes at maximum 13. The receipts preserve the prior resource, artifact and Lean failures as distinct attempts. The qualification covers synthetic compiler fixtures and carries zero legal training or evaluation eligibility. [Exact qualification evidence](/tmp/Guide664-threshold-preservation-integration-HHaBJqeR/actual-composed-qualification-Evidence665.json)
