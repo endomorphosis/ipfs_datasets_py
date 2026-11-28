@@ -4594,3 +4594,8 @@ A proved or rejected Lean result must report the version in its receipt when the
 ## Evidence652 — Keep explicitly linked source and derivative records in one split
 
 An enrolled source record and its derivatives stay in one partition when an explicit parent identifier links them. Builders and validation use the same exact parent relation, including case and original script. [Exact qualification evidence](/tmp/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence652.json)
+
+
+## Evidence653 — Order durable proof-cache index exports with cache writes
+
+An export targeting the live index holds the cache lock through atomic replacement so it cannot publish selectors older than a completed write from the same cache instance. Detached exports keep their snapshot behavior. [Exact qualification evidence](/tmp/Guide652-durable-proof-cache-index-integration-bYcc1ZAn/actual-composed-qualification-Evidence653.json)

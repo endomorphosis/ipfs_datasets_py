@@ -5873,6 +5873,16 @@
       },
       "record_id": "observed-lean-outcome-backend-version-20261128",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "durable_proof_cache_index_export_writer_order_20261128": {
+      "evidence_ordinal": 653,
+      "facts": {
+        "bytes": 1981,
+        "path": "/tmp/Guide652-durable-proof-cache-index-integration-bYcc1ZAn/actual-composed-qualification-Evidence653.json",
+        "sha256": "697c1d69a406aaab5aa488de3e30af8fedb816d4249416cfca3c9bd9ed38511b"
+      },
+      "record_id": "durable-proof-cache-index-export-writer-order-20261128",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

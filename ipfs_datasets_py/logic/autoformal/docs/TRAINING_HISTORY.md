@@ -3734,3 +3734,8 @@ Both reproduced version mismatches now refuse, and 60 selected ordinary tests pa
 ## Evidence652 — Keep explicitly linked source and derivative records in one split
 
 The 12-case reproduction exposed 11 failures across the four split profiles and the stored manifest validator. After correction, all 12 passed within 168 ordinary tests and 58 subtests. This check exercised split isolation without reviewing or admitting corpus records. [Exact qualification evidence](/tmp/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence652.json)
+
+
+## Evidence653 — Order durable proof-cache index exports with cache writes
+
+Three durable export targets reproduced stale selectors after a concurrent write. All four concurrency and failed-write cases passed after correction within 205 ordinary tests. One separate local Lean 4.34.1 check passed with two compiles and no new native calls during exact cache reuse or mismatch checks. [Exact qualification evidence](/tmp/Guide652-durable-proof-cache-index-integration-bYcc1ZAn/actual-composed-qualification-Evidence653.json)
