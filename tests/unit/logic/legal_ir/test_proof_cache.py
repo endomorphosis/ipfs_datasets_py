@@ -2555,3 +2555,68 @@ def test_offline_proof_cache_rebuild_refuses_duplicate_json_keys(tmp_path, locat
 
     with pytest.raises(LegalProofCacheError, match="duplicate proof cache JSON key"):
         rebuild_offline_from_fixture_dir(tmp_path)
+
+
+_DISK_JSON_VALUE_CASES = [
+    pytest.param("NaN", "non-finite number", id="nan"),
+    pytest.param("Infinity", "non-finite number", id="positive-infinity"),
+    pytest.param("-Infinity", "non-finite number", id="negative-infinity"),
+    pytest.param("1e400", "non-finite number", id="overflowing-exponent"),
+    pytest.param(None, "excessive proof cache JSON nesting", id="decoder-depth"),
+    pytest.param("[-0.0, 1.25e2, 1e300]", None, id="finite-floats"),
+]
+
+
+def _with_proof_cache_metadata(document: str, value: str | None) -> str:
+    if value is None:
+        import sys
+
+        depth = max(20_000, sys.getrecursionlimit() + 1)
+        value = "[" * depth + "0" + "]" * depth
+    return '{"additional_metadata": ' + value + ', ' + document[1:]
+
+
+@pytest.mark.parametrize("value,error", _DISK_JSON_VALUE_CASES)
+def test_persisted_cache_json_value_validation(tmp_path, value, error):
+    record, _, receipt, _, context = _bound_record()
+    cache = LegalProofCache(root=tmp_path)
+    cache.put(record)
+    cache.export_index_json_compat()
+    path = tmp_path / "index.json"
+    document = _with_proof_cache_metadata(path.read_text(encoding="utf-8"), value)
+    path.write_text(document, encoding="utf-8")
+
+    if error is None:
+        assert cache.reload() == 1
+    else:
+        before = cache.stats()
+        with pytest.raises(LegalProofIntegrityError, match=error):
+            cache.reload()
+        assert cache.stats() == before
+
+    assert cache.get_by_profile(record.profile).theorem_receipt_results(
+        expected_context=context
+    ) == (receipt,)
+    assert path.read_text(encoding="utf-8") == document
+
+
+@pytest.mark.parametrize("value,error", _DISK_JSON_VALUE_CASES)
+def test_fixture_manifest_json_value_validation(tmp_path, value, error):
+    record, _, receipt, _, context = _bound_record()
+    manifest = json.dumps({
+        "interface": LEGAL_PROOF_CACHE_INTERFACE,
+        "samples": {"fictional": {"record_path": "record.json"}},
+    })
+    (tmp_path / "manifest.json").write_text(
+        _with_proof_cache_metadata(manifest, value), encoding="utf-8"
+    )
+    (tmp_path / "record.json").write_text(json.dumps(record.to_dict()), encoding="utf-8")
+
+    if error is None:
+        rebuilt = rebuild_offline_from_fixture_dir(tmp_path)
+        assert rebuilt.get(record.content_cid).theorem_receipt_results(
+            expected_context=context
+        ) == (receipt,)
+    else:
+        with pytest.raises(LegalProofCacheError, match=error):
+            rebuild_offline_from_fixture_dir(tmp_path)

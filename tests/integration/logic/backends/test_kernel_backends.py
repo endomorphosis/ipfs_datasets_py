@@ -1187,7 +1187,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Current reviewed constructors explicitly bind the current verifier profile;
 # negative cache controls changed the complete owner. This pin never follows edits itself.
 # The two fixture constructors used below retain their exact previous ASTs.
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "4a9a033f274e1644a5f4beadbbc755f16900b9bb007d610397f7484d29a59f53"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "ea5e904ed8fc2369c63a487eb1fcd7098e7ffc781795d4522badbbed1b66db0f"
 
 
 def _load_native_proof_cache_fixture_owner():
