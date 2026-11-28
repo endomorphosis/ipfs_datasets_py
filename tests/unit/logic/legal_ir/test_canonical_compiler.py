@@ -690,3 +690,63 @@ def test_minimum_duration_inside_condition_stays_in_condition() -> None:
     assert rule.object == "the file"
     assert rule.conditions == ("the hold continues for at least 20 days",)
     assert rule.temporal == ()
+
+
+@pytest.mark.parametrize(("source_window", "substitute"), [
+    pytest.param("within 10 days", "within_30_days", id="quantity"),
+    pytest.param("within 10 business days", "within_10_calendar_days", id="calendar"),
+    pytest.param("within 10 business days", "within_10_days", id="omitted-calendar"),
+    pytest.param("within 48 hours", "within_48_days", id="unit"),
+    pytest.param("within 10 days after sunrise", "within_10_days_after_sunset", id="anchor"),
+    pytest.param("within 10 days after sunrise", "within_10_days", id="omitted-anchor"),
+    pytest.param("within 10 days", "after_10_days", id="relation"),
+])
+def test_typed_temporal_window_refuses_similar_wrong_qualifier(source_window, substitute):
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import (
+        ExplicitQualifierCanonicalCompiler,
+    )
+
+    source = f"Company A shall submit backup report {source_window} unless emergency."
+    reference_atom = source_window.replace(" ", "_")
+    independent_compiler = ExplicitQualifierCanonicalCompiler()
+    reference = independent_compiler.compile(
+        _request(source, vocabulary=_vocabulary(qualifiers=("emergency", reference_atom)))
+    )
+    assert reference.status is OperationStatus.SUCCESS
+    assert reference.canonical_ir is not None
+    assert reference.canonical_ir.rules[0].temporal == (reference_atom,)
+
+    request = _request(source, vocabulary=_vocabulary(qualifiers=("emergency", substitute)))
+    assert independent_compiler.compile(request).status is OperationStatus.ABSTAINED
+    result = TypedDeonticCanonicalCompiler().compile(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert any(item.code == "typed_deontic.unmapped_temporal" for item in result.diagnostics)
+
+
+@pytest.mark.parametrize("source_window", [
+    "within 10 days", "within 10 business days", "within 10 calendar days",
+    "within 48 hours", "within 10 days after sunrise",
+])
+def test_typed_temporal_window_preserves_independent_round_trip(source_window):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import (
+        ExplicitQualifierCanonicalCompiler,
+    )
+
+    atom = source_window.replace(" ", "_")
+    vocabulary = _vocabulary(qualifiers=("emergency", atom))
+    request = _request(
+        f"Company A shall submit backup report {source_window} unless emergency.",
+        vocabulary=vocabulary,
+    )
+    result = TypedDeonticCanonicalCompiler().compile(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    [rule] = result.canonical_ir.rules
+    assert rule.temporal == (atom,)
+    independent = ExplicitQualifierCanonicalCompiler().compile(
+        _request(decompile_rule(rule), vocabulary=vocabulary)
+    )
+    assert independent.status is OperationStatus.SUCCESS
+    assert independent.canonical_ir == result.canonical_ir
