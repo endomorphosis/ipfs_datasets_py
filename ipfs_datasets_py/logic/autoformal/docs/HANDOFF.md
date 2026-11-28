@@ -4649,3 +4649,8 @@ An explicit temporal window must match the complete projected source qualifier. 
 ## Evidence663 — Replay near-duplicate grouping across protected split boundaries
 
 The split guard replays retained fingerprints at the declared threshold across mixed protected partitions. Omitted or inconsistent grouping labels cannot erase the detected overlap. Grouped builders require the retained policy. Legacy lineage-only campaigns and compact metadata-free projections keep their existing scope. [Exact qualification evidence](/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence663.json)
+
+
+## Evidence664 — Prune impossible comparisons during exact fingerprint replay
+
+Fingerprint replay uses shared token prefixes to skip pairs that cannot meet the declared Jaccard threshold. The final comparison and transitive group identifiers remain exact. Empty fingerprints retain separate singleton keys. [Exact qualification evidence](/tmp/Guide663-P8-exact-fingerprint-pruning-906LFYmv/actual-composed-qualification-Evidence664.json)

@@ -3789,3 +3789,8 @@ Seven deadline substitutions reproduced on the predecessor. The final 373-case r
 ## Evidence663 — Replay near-duplicate grouping across protected split boundaries
 
 Ten of eleven controls reproduced incorrect acceptance. All eleven passed among 179 tests and 58 subtests. A local 1024-row fixture took about 1.38 CPU seconds with mixed partitions after replay; the same-partition control took about 0.006 seconds. Corpus-scale cost is unmeasured. [Exact qualification evidence](/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence663.json)
+
+
+## Evidence664 — Prune impossible comparisons during exact fingerprint replay
+
+The 186 tests and 58 subtests passed, including seven brute-force reference comparisons at exact and adjacent thresholds. In the 1024-row mixed-partition fixture, median replay CPU time fell from 1.413 seconds to 0.032 seconds. Dense overlapping prefixes can still require quadratic work. Production corpus cost remains unmeasured. [Exact qualification evidence](/tmp/Guide663-P8-exact-fingerprint-pruning-906LFYmv/actual-composed-qualification-Evidence664.json)

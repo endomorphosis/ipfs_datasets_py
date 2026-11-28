@@ -40624,6 +40624,18 @@
       "root": "artifact_workspace",
       "scope": "Content-grouped split manifests, retained fingerprints, and explicit builder thresholds.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/exact_prefix_pruning_for_fingerprint_replay_20261128",
+      "evidence_ordinal": 664,
+      "id": "exact-prefix-pruning-for-fingerprint-replay-20261128",
+      "observed_bytes": 1297,
+      "observed_sha256": "bd88544fb34c91b44ef47d447de2a1f20a74c83e0b6d5cd61c5fb818b856de5d",
+      "path": "/tmp/Guide663-P8-exact-fingerprint-pruning-906LFYmv/actual-composed-qualification-Evidence664.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Existing LegalIR split construction and near-duplicate replay, with exact brute-force component comparisons and a local mixed-partition measurement.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
