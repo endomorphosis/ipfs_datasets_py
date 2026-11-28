@@ -1241,6 +1241,58 @@ def _counted_json_value(value):
     raise ValueError("unsupported value in exact counted TypedExpression witness")
 
 
+def _shared_counted_json_value(value):
+    """Share repeated syntax without changing the complete raw-value witness."""
+    uses = {}
+    key_uses = {}
+
+    def freeze(item):
+        if item is None or type(item) is str:
+            node = item
+        elif type(item) is list:
+            node = ("array", tuple(freeze(child) for child in item))
+        elif type(item) is dict:
+            fields = []
+            for key in sorted(item):
+                key_uses[key] = key_uses.get(key, 0) + 1
+                fields.append((key, freeze(item[key])))
+            node = ("object", tuple(fields))
+        else:
+            raise ValueError("unsupported value in exact counted TypedExpression witness")
+        uses[node] = uses.get(node, 0) + 1
+        return node
+
+    root = freeze(value)
+    keys = {key: f"_k{index}" for index, key in enumerate(sorted(key_uses))
+            if key_uses[key] > 1}
+    bindings = [f"let {name} : String := {_counted_string(key)}" for key, name in keys.items()]
+    aliases = {}
+
+    def render(node):
+        if node in aliases:
+            return aliases[node]
+        if node is None or type(node) is str:
+            expression = _counted_json_value(node)
+        elif node[0] == "array":
+            expression = "(.array [" + ", ".join(render(child) for child in node[1]) + "])"
+        else:
+            fields = [f"({keys[key] if key in keys else _counted_string(key)}, {render(child)})"
+                      for key, child in node[1]]
+            expression = "(.object [" + ", ".join(fields) + "])"
+        name = f"_v{len(aliases)}"
+        declaration = f"let {name} : NativeValue := {expression}"
+        if uses[node] * (len(expression) - len(name)) > len(declaration) + 3:
+            aliases[node] = name
+            bindings.append(declaration)
+            return name
+        return expression
+
+    body = render(root)
+    if not bindings:
+        return body
+    return "\n  " + "\n  ".join([*bindings, body])
+
+
 def _counted_source_syntax(root):
     """Interpret actual typed constructors; never replace them with cap3 text."""
     count, identifiers = 0, set()
@@ -2672,12 +2724,152 @@ def _parametric_counted_pins(owners, counted, checked):
     return pins
 
 
+def _compact_parametric_counted_collision_proof(maximum, pairs, offered, premise,
+                                                variables, object_function, members_function, index_terms):
+    """Use the original ordered disjunction with a shared constructive proof."""
+    size = maximum + 1
+    # The direct constructors avoid the nonzero proof imported by Fin numerals.
+    index_definitions = "\n".join(
+        f"private def thresholdIndex{index} : Fin {size} := {term}"
+        for index, term in enumerate(index_terms))
+    ordered_pairs = ", ".join(f"(thresholdIndex{i}, thresholdIndex{j})" for i, j in pairs)
+    return r'''
+private theorem thresholdFoldlOrIff {Pair : Type} (equal : Pair → Prop)
+    (pairs : List Pair) (seed : Prop) :
+    pairs.foldl (fun prior entry => prior ∨ equal entry) seed ↔
+      seed ∨ (∃ entry, entry ∈ pairs ∧ equal entry) := by
+  induction pairs generalizing seed with
+  | nil =>
+    constructor
+    · exact Or.inl
+    · intro result
+      rcases result with held | ⟨entry, present, _⟩
+      · exact held
+      · cases present
+  | cons first rest ih =>
+    constructor
+    · intro folded
+      rcases (ih (seed ∨ equal first)).mp folded with (held | firstEqual) | ⟨entry, present, entryEqual⟩
+      · exact Or.inl held
+      · exact Or.inr ⟨first, List.Mem.head rest, firstEqual⟩
+      · exact Or.inr ⟨entry, List.Mem.tail first present, entryEqual⟩
+    · intro result
+      apply (ih (seed ∨ equal first)).mpr
+      rcases result with held | ⟨entry, present, entryEqual⟩
+      · exact Or.inl (Or.inl held)
+      · cases present with
+        | head => exact Or.inl (Or.inr entryEqual)
+        | tail _ inRest => exact Or.inr ⟨entry, inRest, entryEqual⟩
+
+private def thresholdCollisionDisjunction {Pair : Type} (equal : Pair → Prop) : List Pair → Prop
+  | [] => False
+  | first :: rest => rest.foldl (fun prior entry => prior ∨ equal entry) (equal first)
+
+private theorem thresholdCollisionDisjunctionIff {Pair : Type} (equal : Pair → Prop)
+    (pairs : List Pair) :
+    thresholdCollisionDisjunction equal pairs ↔ (∃ entry, entry ∈ pairs ∧ equal entry) := by
+  cases pairs with
+  | nil =>
+    constructor
+    · intro impossible
+      exact False.elim impossible
+    · intro result
+      obtain ⟨entry, present, _⟩ := result
+      cases present
+  | cons first rest =>
+    constructor
+    · intro folded
+      rcases (thresholdFoldlOrIff equal rest (equal first)).mp folded with firstEqual | ⟨entry, present, entryEqual⟩
+      · exact ⟨first, List.Mem.head rest, firstEqual⟩
+      · exact ⟨entry, List.Mem.tail first present, entryEqual⟩
+    · intro result
+      apply (thresholdFoldlOrIff equal rest (equal first)).mpr
+      obtain ⟨entry, present, entryEqual⟩ := result
+      cases present with
+      | head => exact Or.inl entryEqual
+      | tail _ inRest => exact Or.inr ⟨entry, inRest, entryEqual⟩
+''' + f'''
+{index_definitions}
+
+private def thresholdOrderedPairs : List (Fin {size} × Fin {size}) := [{ordered_pairs}]
+
+private noncomputable def thresholdTableMembership {{Pair : Type}} [DecidableEq Pair]
+    (entry : Pair) (table : List Pair) : Decidable (entry ∈ table) :=
+  List.rec (motive := fun entries => Decidable (entry ∈ entries))
+    (.isFalse (fun present => nomatch present))
+    (fun first rest decideRest =>
+      match decEq entry first with
+      | .isTrue same => .isTrue (by cases same; exact List.Mem.head rest)
+      | .isFalse different =>
+        match decideRest with
+        | .isTrue present => .isTrue (List.Mem.tail first present)
+        | .isFalse missing => .isFalse (fun present => by
+            cases present with
+            | head => exact different rfl
+            | tail _ inRest => exact missing inRest))
+    table
+
+private noncomputable def thresholdFinForallDecision (size : Nat) :
+    (claim : Fin size → Prop) → (∀ i, Decidable (claim i)) → Decidable (∀ i, claim i) :=
+  Nat.rec
+    (motive := fun n =>
+      (claim : Fin n → Prop) → (∀ i, Decidable (claim i)) → Decidable (∀ i, claim i))
+    (fun _ _ => .isTrue (fun impossible => Fin.elim0 impossible))
+    (fun n decideTail claim check =>
+      let zero : Fin (n + 1) := ⟨0, Nat.zero_lt_succ n⟩
+      let liftIndex (i : Fin n) : Fin (n + 1) := ⟨i.val + 1, Nat.succ_lt_succ i.isLt⟩
+      match check zero with
+      | .isFalse missing => .isFalse (fun all => missing (all zero))
+      | .isTrue first =>
+        match decideTail (fun i => claim (liftIndex i)) (fun i => check (liftIndex i)) with
+        | .isFalse missing => .isFalse (fun all => missing (fun i => all (liftIndex i)))
+        | .isTrue rest => .isTrue (thresholdFinCases (motive := claim) first rest))
+    size
+
+private theorem thresholdOrderedPairsExact :
+    ∀ i j : Fin {size}, (i, j) ∈ thresholdOrderedPairs ↔ i.val < j.val := by
+  let claim := fun i j : Fin {size} => (i, j) ∈ thresholdOrderedPairs ↔ i.val < j.val
+  let decision : Decidable (∀ i j, claim i j) :=
+    thresholdFinForallDecision {size} _ (fun i =>
+      thresholdFinForallDecision {size} _ (fun j => by
+        letI : Decidable ((i, j) ∈ thresholdOrderedPairs) :=
+          thresholdTableMembership (i, j) thresholdOrderedPairs
+        exact inferInstanceAs (Decidable (((i, j) ∈ thresholdOrderedPairs) ↔ i.val < j.val))))
+  exact @of_decide_eq_true _ decision rfl
+
+theorem threshold_collision_equivalence {{Object EventFrame TimeFrame : Type}}
+    (member : Object → EventFrame → TimeFrame → Prop) :
+    countedAtMostThreshold member ↔ thresholdCollisionBound {maximum} member := by
+  constructor
+  · intro h event time objects members
+    let equal := fun entry : Fin {size} × Fin {size} => objects entry.1 = objects entry.2
+    have folded : thresholdCollisionDisjunction equal thresholdOrderedPairs := {offered} ({premise})
+    obtain ⟨entry, present, equality⟩ := (thresholdCollisionDisjunctionIff equal thresholdOrderedPairs).mp folded
+    have ordered := (thresholdOrderedPairsExact entry.1 entry.2).mp present
+    have distinct : entry.1 ≠ entry.2 :=
+      fun same => Nat.ne_of_lt ordered (congrArg (fun index : Fin {size} => index.val) same)
+    exact ⟨entry.1, entry.2, distinct, equality⟩
+  · intro h event time {" ".join(variables)} membership
+    let objects : Fin {size} → Object := {object_function}
+    let members : ∀ i : Fin {size}, member (objects i) event time := {members_function}
+    obtain ⟨i, j, distinct, equality⟩ := h event time objects members
+    let equal := fun entry : Fin {size} × Fin {size} => objects entry.1 = objects entry.2
+    change thresholdCollisionDisjunction equal thresholdOrderedPairs
+    apply (thresholdCollisionDisjunctionIff equal thresholdOrderedPairs).mpr
+    rcases Nat.lt_trichotomy i.val j.val with before | same | after
+    · exact ⟨(i, j), (thresholdOrderedPairsExact i j).mpr before, equality⟩
+    · exact False.elim (distinct (Fin.ext same))
+    · exact ⟨(j, i), (thresholdOrderedPairsExact j i).mpr after, equality.symm⟩
+#print axioms threshold_collision_equivalence
+'''
+
+
 def _parametric_counted_collision_proof(maximum, *, capacity_profile=None):
     """Generate an unexecuted constructive, per-instance Fin proof candidate.
 
-    Direct constructor elimination enumerates finite indices; Object remains an
-    arbitrary type. The only decide terms compare closed finite indices.
-    No proposition asserting a cardinality or equivalence is supplied as input.
+    The default proof retains its direct finite-index constructor elimination.
+    Expanded proofs share the disjunction elimination; only the closed index
+    table is decided. Object remains arbitrary and no equivalence is assumed.
     """
     _parametric_counted_dimensions(maximum, capacity_profile=capacity_profile)
     size = maximum + 1
@@ -2741,6 +2933,13 @@ def _parametric_counted_collision_proof(maximum, *, capacity_profile=None):
 
     offered = "h event time " + " ".join("(objects " + fin(i) + ")" for i in range(size))
     premise = fold_and(["members " + fin(i) for i in range(size)])
+    object_function = cases(variables)
+    members_function = cases([and_projection("membership", i, size) for i in range(size)],
+        "memberIndex", lambda index: "member (objects (" + index + ")) event time")
+    if capacity_profile is not None:
+        return _compact_parametric_counted_collision_proof(
+            maximum, pairs, offered, premise, variables, object_function, members_function,
+            [fin(i) for i in range(size)])
     forward = ("(fun h event time objects members => " +
         ("False.elim (" + offered + " (" + premise + "))" if maximum == 0 else
          eliminate(offered + " (" + premise + ")", len(pairs))) + ")")
@@ -2753,9 +2952,6 @@ def _parametric_counted_collision_proof(maximum, *, capacity_profile=None):
         return "((" + left + ") ≠ (" + right + ") ∧ objects (" + left + ") = objects (" + (
             right + ")) → " + conclusion)
 
-    object_function = cases(variables)
-    members_function = cases([and_projection("membership", i, size) for i in range(size)],
-        "memberIndex", lambda index: "member (objects (" + index + ")) event time")
     branches = []
     for i in range(size):
         row = []
@@ -2820,7 +3016,15 @@ def prepare_counted_threshold_ast_preservation(report, request_raw: bytes, *,
     producers = _parametric_counted_pins(owners, counted, checked)
     expression = checked["typed_expression"]
     typed, count = _parametric_counted_source_syntax(expression["root"], maximum, capacity_profile=capacity_profile)
-    actual, semantics = _counted_json_value(expression), PARAMETRIC_COUNTED_SEMANTICS
+    semantics = PARAMETRIC_COUNTED_SEMANTICS
+    if capacity_profile is None:
+        actual = _counted_json_value(expression)
+        data_modifier = ""
+    else:
+        actual = _shared_counted_json_value(expression)
+        # Expanded data remain reducible to the kernel. No executable objects
+        # are required for these three proof witnesses.
+        data_modifier = "noncomputable "
     instance = COUNTED_PROJECT_ROOT + ".Instance" + _sha(wire({
         "profile": PARAMETRIC_COUNTED_PROFILE, "report_sha256": expected_report_sha256,
         "request_sha256": expected_request_sha256, "semantics_sha256": _sha(semantics.encode()),
@@ -2832,9 +3036,9 @@ def prepare_counted_threshold_ast_preservation(report, request_raw: bytes, *,
         + _counted_string(expression["content_digest"]) + " typedCountedThresholdAst")
     names = ["threshold_value_exact", "threshold_ast_closed", "threshold_denotation_matches_lowering",
              "threshold_collision_equivalence"]
-    body = (checked["lean_body"] + "\n\ndef actualTypedValue : NativeValue := " + actual
-        + "\ndef typedCountedThresholdAst : CountedThresholdFormula := " + typed
-        + "\ndef reconstructedTypedValue : NativeValue := " + reconstructed
+    body = (checked["lean_body"] + f"\n\n{data_modifier}def actualTypedValue : NativeValue := " + actual
+        + f"\n{data_modifier}def typedCountedThresholdAst : CountedThresholdFormula := " + typed
+        + f"\n{data_modifier}def reconstructedTypedValue : NativeValue := " + reconstructed
         + "\ntheorem threshold_value_exact : reconstructedTypedValue = actualTypedValue := by\n  rfl\n"
         + "#print axioms threshold_value_exact\n"
         + "theorem threshold_ast_closed : thresholdClosed [] typedCountedThresholdAst = true := by\n  decide\n"

@@ -2024,3 +2024,93 @@ def test_expanded_counted_nat_public_project_selects_bounded_native_recursion_on
     for maximum in (0, 4):
         default = _prepare_parametric_counted(_parametric_counted_capture(maximum))
         assert all(option not in body for name, body in default.files if name.endswith(".lean"))
+
+
+@pytest.mark.parametrize("maximum", [10, 13])
+def test_expanded_threshold_collision_proof_compacts_exact_ordered_pairs(maximum):
+    from itertools import combinations
+    from ipfs_datasets_py.logic.autoformal import legal_counted_frame_threshold_v2 as counted
+
+    profile = counted.PARAMETRIC_EXPANDED_CAPACITY_PROFILE
+    request = counted.authored_counted_threshold_request_v3(maximum, capacity_profile=profile)
+    raw = canonical(request)
+    report = counted.prepare_counted_threshold_v3(raw, expected_request_sha256=sha(raw))
+    prepared = _prepare_parametric_counted((report, raw))
+    declaration = manifest(prepared)
+    assert declaration["capacity_profile"] == profile
+    assert len(declaration["theorems"]) == 4
+    assert declaration["theorems"][-1].endswith(".threshold_collision_equivalence")
+    source = dict(prepared.files)[declaration["expected_modules"][2].replace(".", "/") + ".lean"]
+    assert report["lean_body"] in source
+    proof = owner._parametric_counted_collision_proof(maximum, capacity_profile=profile)
+    assert proof in source
+    # The old reverse elimination repeats the expanded disjunction in every
+    # Fin motive. This bound covers only generated proof text, not runtime.
+    assert len(proof.encode("utf-8")) < 32768
+    table_line = next(line for line in proof.splitlines()
+                      if line.startswith("private def thresholdOrderedPairs "))
+    table = table_line.partition(" := ")[2]
+    lines = proof.splitlines()
+    for index in range(maximum + 1):
+        prefix = f"private def thresholdIndex{index} : Fin {maximum + 1} := (⟨{index}, "
+        declaration = next((line for line in lines if line.startswith(prefix)), None)
+        assert declaration is not None, "expected explicit Fin constructor instead of a Fin numeral"
+        assert declaration.count("Nat.le.step") == maximum - index
+        assert "Nat.le.refl" in declaration
+    expected_pairs = ", ".join(f"(thresholdIndex{i}, thresholdIndex{j})"
+                               for i, j in combinations(range(maximum + 1), 2))
+    assert table == "[" + expected_pairs + "]"
+    assert "private noncomputable def thresholdTableMembership " in proof
+    assert "private noncomputable def thresholdFinForallDecision " in proof
+    assert "let conclude" not in proof
+    assert "Fin.cases" not in proof
+    assert "Classical." not in proof and "native_decide" not in proof
+    assert proof.count("#print axioms threshold_collision_equivalence") == 1
+
+
+@pytest.mark.parametrize("maximum", [10, 13])
+def test_expanded_threshold_shares_exact_independent_value_and_constructs_table_witness(maximum):
+    import re
+    from ipfs_datasets_py.logic.autoformal import legal_counted_frame_threshold_v2 as counted
+
+    profile = counted.PARAMETRIC_EXPANDED_CAPACITY_PROFILE
+    raw = canonical(counted.authored_counted_threshold_request_v3(maximum, capacity_profile=profile))
+    report = counted.prepare_counted_threshold_v3(raw, expected_request_sha256=sha(raw))
+    candidate = _prepare_parametric_counted((report, raw))
+    declaration = manifest(candidate)
+    files = dict(candidate.files)
+    source = files[declaration["expected_modules"][2].replace(".", "/") + ".lean"]
+    assert "noncomputable def actualTypedValue : NativeValue := " in source
+    actual, end, _ = source.split("noncomputable def actualTypedValue : NativeValue := ", 1)[1].partition(
+        "\nnoncomputable def typedCountedThresholdAst")
+    assert end
+    assert "noncomputable def reconstructedTypedValue : NativeValue := " in source
+    assert declaration["actual_typed_lean_value_sha256"] == sha(actual.encode())
+    assert len(actual.encode()) < len(owner._counted_json_value(report["typed_expression"]).encode())
+
+    # Undo only the finite alias syntax, preserving exact Lean strings and
+    # parentheses. Compare to independent raw-value serialization.
+    aliases = {}
+    token = re.compile(r'"(?:\\.|[^"\\])*"|\b_(?:k|v)\d+\b')
+
+    def inline(text):
+        return token.sub(lambda match: aliases[match[0]] if match[0].startswith("_") else match[0], text)
+
+    *bindings, expression = actual.strip().splitlines()
+    assert bindings
+    for binding in bindings:
+        label, sep, value = binding.strip().partition(" := ")
+        assert sep and label.startswith("let ")
+        name = label.split()[1]
+        assert name not in aliases
+        aliases[name] = inline(value)
+    assert inline(expression.strip()) == owner._counted_json_value(report["typed_expression"])
+    assert report["lean_body"] in source
+    assert json.loads(files["preservation-inputs.json"])["counted_report"] == report
+
+    proof = owner._parametric_counted_collision_proof(maximum, capacity_profile=profile)
+    assert "List.mem_cons" not in proof
+    assert "thresholdTableMembership (i, j) thresholdOrderedPairs" in proof
+    assert "thresholdFinForallDecision" in proof and "@of_decide_eq_true" in proof
+    assert proof.count("#print axioms threshold_collision_equivalence") == 1
+    assert _validate_parametric_counted((report, raw), candidate) == candidate
