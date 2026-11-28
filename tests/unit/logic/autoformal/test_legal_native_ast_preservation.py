@@ -2056,3 +2056,51 @@ def test_expanded_threshold_collision_proof_compacts_exact_ordered_pairs(maximum
     assert "Fin.cases" not in proof
     assert "Classical." not in proof and "native_decide" not in proof
     assert proof.count("#print axioms threshold_collision_equivalence") == 1
+
+
+@pytest.mark.parametrize("maximum", [10, 13])
+def test_expanded_threshold_shares_exact_independent_value_and_constructs_table_witness(maximum):
+    import re
+    from ipfs_datasets_py.logic.autoformal import legal_counted_frame_threshold_v2 as counted
+
+    profile = counted.PARAMETRIC_EXPANDED_CAPACITY_PROFILE
+    raw = canonical(counted.authored_counted_threshold_request_v3(maximum, capacity_profile=profile))
+    report = counted.prepare_counted_threshold_v3(raw, expected_request_sha256=sha(raw))
+    candidate = _prepare_parametric_counted((report, raw))
+    declaration = manifest(candidate)
+    files = dict(candidate.files)
+    source = files[declaration["expected_modules"][2].replace(".", "/") + ".lean"]
+    assert "noncomputable def actualTypedValue : NativeValue := " in source
+    actual, end, _ = source.split("noncomputable def actualTypedValue : NativeValue := ", 1)[1].partition(
+        "\nnoncomputable def typedCountedThresholdAst")
+    assert end
+    assert "noncomputable def reconstructedTypedValue : NativeValue := " in source
+    assert declaration["actual_typed_lean_value_sha256"] == sha(actual.encode())
+    assert len(actual.encode()) < len(owner._counted_json_value(report["typed_expression"]).encode())
+
+    # Undo only the finite alias syntax, preserving exact Lean strings and
+    # parentheses. Compare to independent raw-value serialization.
+    aliases = {}
+    token = re.compile(r'"(?:\\.|[^"\\])*"|\b_(?:k|v)\d+\b')
+
+    def inline(text):
+        return token.sub(lambda match: aliases[match[0]] if match[0].startswith("_") else match[0], text)
+
+    *bindings, expression = actual.strip().splitlines()
+    assert bindings
+    for binding in bindings:
+        label, sep, value = binding.strip().partition(" := ")
+        assert sep and label.startswith("let ")
+        name = label.split()[1]
+        assert name not in aliases
+        aliases[name] = inline(value)
+    assert inline(expression.strip()) == owner._counted_json_value(report["typed_expression"])
+    assert report["lean_body"] in source
+    assert json.loads(files["preservation-inputs.json"])["counted_report"] == report
+
+    proof = owner._parametric_counted_collision_proof(maximum, capacity_profile=profile)
+    assert "List.mem_cons" not in proof
+    assert "thresholdTableMembership (i, j) thresholdOrderedPairs" in proof
+    assert "thresholdFinForallDecision" in proof and "@of_decide_eq_true" in proof
+    assert proof.count("#print axioms threshold_collision_equivalence") == 1
+    assert _validate_parametric_counted((report, raw), candidate) == candidate
