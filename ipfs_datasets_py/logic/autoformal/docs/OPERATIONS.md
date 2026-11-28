@@ -1,5 +1,13 @@
 # Operations and evidence ownership
 
+## Unattended provider policy-stop handling
+
+Use the existing `agent-turn-recovery --inputs frontier.json --observation owner-turn.json --output checkpoint.json` command as the saved-turn failure hook of the existing supervisor. Copy the original structured error without dropping `codexErrorInfo`. The exact value `"cyberPolicy"` establishes a review hold even when the message is absent, null or localized; legacy policy selectors and the known refusal message remain supported.
+
+Retain the whole successful checkpoint, verify its frontier binding, and feed `next_frontier` to the existing scheduler. That scheduler may select only independent already-authorized tasks through existing atomic claims and admission. Keep `cleanup_confirmed` and `accepted` false until the owning evidence establishes otherwise. A terminal turn does not prove cleanup. The affected operation and aliases remain held; independent scheduling does not retry or reformulate it. An empty eligible frontier is reported for review instead of fabricating work. Explicit pause, run-wide holds, dependencies, capacity and spent-attempt limits still apply.
+
+Local validation: **103 tests and 191 subtests**, zero failures/errors/skips, under one CPU, 60 CPU seconds, 60 wall seconds and 512 MiB address space; the cooperative Source READ closed. The CLI regression covers exclusive durable checkpoint creation and both fsync boundaries. No live provider, worker or model was started. See [local qualification](/tmp/legal-policy-stop-recovery-7n41wzei/green-cli-structured-policy-qualification.json). Historical qualification remains separate.
+
 ## Agent-owner pauses and independent continuations
 
 Use the existing supervisor's metadata command when one agent stops while

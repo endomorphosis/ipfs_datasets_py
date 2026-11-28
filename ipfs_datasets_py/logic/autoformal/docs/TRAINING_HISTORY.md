@@ -1,5 +1,11 @@
 # Training and experiment history
 
+## Local structured provider-policy recovery qualification — 2026-11-28
+
+The existing supervisor's `codexErrorInfo: "cyberPolicy"` classification passed 103 owning unit/CLI tests and 191 subtests. Seven new adversarial methods plus one CLI method retain refused-operation aliases, historical holds, evidence, counters, unknown-cleanup scope, and goal/resource restrictions; unrelated provider errors keep their existing treatment. All original test methods were retained. The failed baseline (16 assertions and two missing-hold index errors) remains preserved at /tmp/legal-policy-stop-recovery-7n41wzei/red-structured-policy-qualification.json. Final evidence: [local qualification](/tmp/legal-policy-stop-recovery-7n41wzei/green-cli-structured-policy-qualification.json).
+
+This is local pure-metadata software qualification with namespace bootstrap, closed cooperative Source READ, one CPU/60 CPU seconds/60 wall seconds/512 MiB address space. It changes no training weights, Native proof status, provider permissions, source budgets, or legal admission. No live recovery was executed and publication is pending.
+
 ## Milestone480 — world source/span and compiler qualification, closed DATA handoff, 2026-11-21
 
 The world legal corpus → source-grounded LegalIR → Lean4 objective and retained U.S. Code pilot remain unchanged. This records the Root-closed milestone480 cutoff while preserving every earlier Main history entry below.

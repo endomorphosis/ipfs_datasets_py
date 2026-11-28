@@ -1,5 +1,10 @@
 # Current handoff
 
+## Local structured policy-error recovery hardening — 2026-11-28
+
+The existing recovery classifier now recognizes the provider's exact `codexErrorInfo: "cyberPolicy"` selector even with an absent, null or localized message. Original errors, holds, operation aliases, goal restrictions, cleanup requirements and spent attempts remain intact. Independent tasks retain their existing authorization and admission checks. No new dispatcher or permission path is introduced.
+
+The owning suite passed **103 tests and 191 subtests**, including saved-observation CLI checkpoint/fsync checks. The preserved baseline had 16 failed assertions and two missing-hold index errors; structured refusals could lose their hold across aliases or accepted later history. See [local qualification](/tmp/legal-policy-stop-recovery-7n41wzei/green-cli-structured-policy-qualification.json). The tests use real owner/CLI bodies with namespace bootstrap and do not qualify package initialization, live provider recovery, Native execution or legal meaning. This local successor has not been published.
 
 ## Provider-turn continuation checkpoint — local software change
 

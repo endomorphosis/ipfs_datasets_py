@@ -5824,6 +5824,24 @@
       },
       "agent_turn_observation_checkpoint_v1": {
         "api": "prepare_agent_turn_recovery_checkpoint_v1",
+        "structured_provider_policy_recovery": {
+          "existing_task_and_component_populations_unchanged": true,
+          "preserved_baseline": {
+            "bytes": 73506,
+            "path": "/tmp/legal-policy-stop-recovery-7n41wzei/red-structured-policy-qualification.json",
+            "sha256": "9c187ff6c904ecfbe9fd894f4f18d60d467acdd2339ab55fd8af8d674391b3e3"
+          },
+          "publication_status": "local_unpublished",
+          "qualification": {
+            "bytes": 35870,
+            "path": "/tmp/legal-policy-stop-recovery-7n41wzei/green-cli-structured-policy-qualification.json",
+            "sha256": "5cd6ed7c4133ded9de35c1d668067c4d4e39741cf5aacb2dd74e4aedccd2af2c"
+          },
+          "scope": "Existing metadata scheduling/checkpoint only; namespace bootstrap; no live provider, dispatch, retry, Native or legal admission.",
+          "selector": "error.codexErrorInfo == \"cyberPolicy\"",
+          "subtests": 191,
+          "tests": 103
+        },
         "cli": "scripts/ops/legal_ir/run_autoformal_supervisor.py agent-turn-recovery --inputs frontier.json --observation owner-turn.json --output checkpoint.json",
         "evidence": {
           "bytes": 2438,
