@@ -1825,8 +1825,7 @@ class LeanKernelBackend:
         axiom_report: LeanAxiomReport | None = None
         diagnostics: list[str] = list(incomplete)
 
-        if not plane_state.available:
-            reason = plane_state.reason or f"Lean kernel plane {resolved_plane.value} is unavailable"
+        def finish_without_compile(status: ResultStatus, reason: str) -> LeanKernelOutcome:
             receipt = LeanKernelReceipt(
                 **receipt_bindings,
                 request_digest=request.digest,
@@ -1848,9 +1847,7 @@ class LeanKernelBackend:
             result = self._build_result(
                 request=request,
                 binding=binding,
-                status=(ResultStatus.ERROR if (_tool_is_cancelled(cancellation)
-                        or native_observation_usage.get("output_bytes", 0) >= request.bounds.max_output_bytes)
-                        else ResultStatus.TIMEOUT if time.monotonic() >= request_deadline else ResultStatus.UNAVAILABLE),
+                status=status,
                 usage=usage,
                 receipt=receipt,
                 capability=capability,
@@ -1865,6 +1862,15 @@ class LeanKernelBackend:
                 receipt=receipt,
                 capability=capability,
             )
+
+        if not plane_state.available:
+            reason = plane_state.reason or f"Lean kernel plane {resolved_plane.value} is unavailable"
+            if (_tool_is_cancelled(cancellation)
+                    or native_observation_usage.get("output_bytes", 0) >= request.bounds.max_output_bytes):
+                return finish_without_compile(ResultStatus.ERROR, reason)
+            if time.monotonic() >= request_deadline:
+                return finish_without_compile(ResultStatus.TIMEOUT, reason)
+            return finish_without_compile(ResultStatus.UNAVAILABLE, reason)
 
         if incomplete:
             disposition = self.incomplete_disposition
@@ -1962,16 +1968,26 @@ class LeanKernelBackend:
                 capability=capability,
             )
 
-        remaining_ms = request.bounds.timeout_ms - int((time.monotonic() - execution_started) * 1000)
-        if remaining_ms <= 0:
-            raise LeanKernelError("native identity observation exhausted the requested execution deadline")
-        remaining_output_bytes = request.bounds.max_output_bytes - native_observation_usage.get("output_bytes", 0)
-        tool_request = self._tool_request(source, replace(request.bounds, timeout_ms=remaining_ms),
+        tool_request = self._tool_request(source, request.bounds,
             declaration=theorem_name, expected_proposition=expected_proposition,
             executable=identity.resolved_executable if identity is not None else None)
-        # Output accounting must not reduce the original complete-source input
-        # or workspace allowance. The existing owner derives those separately.
-        tool_request = replace(tool_request, limits=replace(tool_request.limits,
+        # Instrumentation and cancellation observation consume the same request budget.
+        cancelled_before_compile = _tool_is_cancelled(cancellation)
+        dispatch_time = time.monotonic()
+        remaining_seconds = request_deadline - dispatch_time
+        if remaining_seconds <= 0 or cancelled_before_compile:
+            usage = replace(usage, elapsed_ms=max(0, round((dispatch_time - execution_started) * 1000)))
+            if remaining_seconds <= 0:
+                return finish_without_compile(ResultStatus.TIMEOUT,
+                    "backend request deadline exhausted before Lean compiler dispatch")
+            return finish_without_compile(ResultStatus.ERROR,
+                "backend request cancelled before Lean compiler dispatch")
+        # Keep the original complete-source input and workspace allowances.
+        limits = tool_request.limits
+        remaining_output_bytes = request.bounds.max_output_bytes - native_observation_usage.get("output_bytes", 0)
+        tool_request = replace(tool_request, limits=replace(limits,
+            timeout_seconds=min(limits.timeout_seconds, remaining_seconds),
+            cpu_seconds=min(limits.cpu_seconds or remaining_seconds, remaining_seconds),
             max_output_bytes=remaining_output_bytes))
         process = self._runner.run(tool_request, cancellation=cancellation, runtime=ToolRuntime.NATIVE)
         usage = _usage_from_process(process)

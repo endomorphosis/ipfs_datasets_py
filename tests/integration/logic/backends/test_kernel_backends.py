@@ -2660,3 +2660,62 @@ def test_lean_final_evidence_respects_cancellation(monkeypatch, cancelled, obser
     else:
         assert outcome.result.status is ResultStatus.PROVED
         assert outcome.receipt.accepted is True
+
+
+@pytest.mark.parametrize(("prepared_at", "cancelled", "status", "compile_budget"), [
+    pytest.param(0.0, False, ResultStatus.PROVED, 0.25, id="full-budget"),
+    pytest.param(0.125, False, ResultStatus.PROVED, 0.125, id="remaining-budget"),
+    pytest.param(0.25, False, ResultStatus.TIMEOUT, None, id="expired-during-preparation"),
+    pytest.param(0.125, True, ResultStatus.ERROR, None, id="cancelled-during-preparation"),
+    pytest.param(0.25, True, ResultStatus.TIMEOUT, None, id="expired-and-cancelled"),
+])
+def test_lean_compile_dispatch_respects_budget_after_preparation(
+    monkeypatch, prepared_at, cancelled, status, compile_budget,
+):
+    """Use the existing fictional compiler at the real request dispatch boundary."""
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    clock = SimpleNamespace(now=0.0)
+    token = SimpleNamespace(cancelled=False)
+    monkeypatch.setattr(lean, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    runner, invocations = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    actual_run = runner.run
+    dispatched = []
+
+    def observe_dispatch(tool_request, **kwargs):
+        dispatched.append(tool_request.limits)
+        return actual_run(tool_request, **kwargs)
+
+    monkeypatch.setattr(runner, "run", observe_dispatch)
+
+    class TimedPreparationBackend(LeanKernelBackend):
+        def _tool_request(self, *args, **kwargs):
+            tool_request = super()._tool_request(*args, **kwargs)
+            clock.now = prepared_at
+            token.cancelled = cancelled
+            return tool_request
+
+    backend = TimedPreparationBackend(
+        runner=runner, native_probe=lambda: _available_native("lean", "lean"),
+        native_identity_probe=_fictional_native_identity,
+    )
+    request = _request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True",
+        bounds=ExecutionBounds(timeout_ms=250),
+    )
+    outcome = backend.run(request, cancellation=token)
+    assert outcome.result.status is status
+    assert outcome.receipt.accepted is (status is ResultStatus.PROVED)
+    if compile_budget is None:
+        assert not dispatched and not invocations
+        assert outcome.receipt.axiom_report is None
+        assert not outcome.receipt.expected_proposition_checked
+        assert ("deadline" if status is ResultStatus.TIMEOUT else "cancelled") in outcome.result.reason
+    else:
+        limits, = dispatched
+        assert len(invocations) == 1
+        assert limits.timeout_seconds == pytest.approx(compile_budget)
+        assert limits.cpu_seconds == pytest.approx(compile_budget)
+        assert outcome.receipt.expected_proposition_checked
