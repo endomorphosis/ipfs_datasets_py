@@ -2672,12 +2672,106 @@ def _parametric_counted_pins(owners, counted, checked):
     return pins
 
 
+def _compact_parametric_counted_collision_proof(maximum, pairs, offered, premise,
+                                                variables, object_function, members_function):
+    """Use the original ordered disjunction with a shared constructive proof."""
+    size = maximum + 1
+    return r'''
+private theorem thresholdFoldlOrIff {Pair : Type} (equal : Pair → Prop)
+    (pairs : List Pair) (seed : Prop) :
+    pairs.foldl (fun prior entry => prior ∨ equal entry) seed ↔
+      seed ∨ (∃ entry, entry ∈ pairs ∧ equal entry) := by
+  induction pairs generalizing seed with
+  | nil =>
+    constructor
+    · exact Or.inl
+    · intro result
+      rcases result with held | ⟨entry, present, _⟩
+      · exact held
+      · cases present
+  | cons first rest ih =>
+    constructor
+    · intro folded
+      rcases (ih (seed ∨ equal first)).mp folded with (held | firstEqual) | ⟨entry, present, entryEqual⟩
+      · exact Or.inl held
+      · exact Or.inr ⟨first, List.Mem.head rest, firstEqual⟩
+      · exact Or.inr ⟨entry, List.Mem.tail first present, entryEqual⟩
+    · intro result
+      apply (ih (seed ∨ equal first)).mpr
+      rcases result with held | ⟨entry, present, entryEqual⟩
+      · exact Or.inl (Or.inl held)
+      · rcases List.mem_cons.mp present with same | inRest
+        · subst entry
+          exact Or.inl (Or.inr entryEqual)
+        · exact Or.inr ⟨entry, inRest, entryEqual⟩
+
+private def thresholdCollisionDisjunction {Pair : Type} (equal : Pair → Prop) : List Pair → Prop
+  | [] => False
+  | first :: rest => rest.foldl (fun prior entry => prior ∨ equal entry) (equal first)
+
+private theorem thresholdCollisionDisjunctionIff {Pair : Type} (equal : Pair → Prop)
+    (pairs : List Pair) :
+    thresholdCollisionDisjunction equal pairs ↔ (∃ entry, entry ∈ pairs ∧ equal entry) := by
+  cases pairs with
+  | nil =>
+    constructor
+    · intro impossible
+      exact False.elim impossible
+    · intro result
+      obtain ⟨entry, present, _⟩ := result
+      cases present
+  | cons first rest =>
+    constructor
+    · intro folded
+      rcases (thresholdFoldlOrIff equal rest (equal first)).mp folded with firstEqual | ⟨entry, present, entryEqual⟩
+      · exact ⟨first, List.Mem.head rest, firstEqual⟩
+      · exact ⟨entry, List.Mem.tail first present, entryEqual⟩
+    · intro result
+      apply (thresholdFoldlOrIff equal rest (equal first)).mpr
+      obtain ⟨entry, present, entryEqual⟩ := result
+      rcases List.mem_cons.mp present with same | inRest
+      · subst entry
+        exact Or.inl entryEqual
+      · exact Or.inr ⟨entry, inRest, entryEqual⟩
+''' + f'''
+private def thresholdOrderedPairs : List (Fin {size} × Fin {size}) := {pairs!r}
+
+private theorem thresholdOrderedPairsExact :
+    ∀ i j : Fin {size}, (i, j) ∈ thresholdOrderedPairs ↔ i.val < j.val := by decide
+
+theorem threshold_collision_equivalence {{Object EventFrame TimeFrame : Type}}
+    (member : Object → EventFrame → TimeFrame → Prop) :
+    countedAtMostThreshold member ↔ thresholdCollisionBound {maximum} member := by
+  constructor
+  · intro h event time objects members
+    let equal := fun entry : Fin {size} × Fin {size} => objects entry.1 = objects entry.2
+    have folded : thresholdCollisionDisjunction equal thresholdOrderedPairs := {offered} ({premise})
+    obtain ⟨entry, present, equality⟩ := (thresholdCollisionDisjunctionIff equal thresholdOrderedPairs).mp folded
+    have ordered := (thresholdOrderedPairsExact entry.1 entry.2).mp present
+    have distinct : entry.1 ≠ entry.2 :=
+      fun same => Nat.ne_of_lt ordered (congrArg (fun index : Fin {size} => index.val) same)
+    exact ⟨entry.1, entry.2, distinct, equality⟩
+  · intro h event time {" ".join(variables)} membership
+    let objects : Fin {size} → Object := {object_function}
+    let members : ∀ i : Fin {size}, member (objects i) event time := {members_function}
+    obtain ⟨i, j, distinct, equality⟩ := h event time objects members
+    let equal := fun entry : Fin {size} × Fin {size} => objects entry.1 = objects entry.2
+    change thresholdCollisionDisjunction equal thresholdOrderedPairs
+    apply (thresholdCollisionDisjunctionIff equal thresholdOrderedPairs).mpr
+    rcases Nat.lt_trichotomy i.val j.val with before | same | after
+    · exact ⟨(i, j), (thresholdOrderedPairsExact i j).mpr before, equality⟩
+    · exact False.elim (distinct (Fin.ext same))
+    · exact ⟨(j, i), (thresholdOrderedPairsExact j i).mpr after, equality.symm⟩
+#print axioms threshold_collision_equivalence
+'''
+
+
 def _parametric_counted_collision_proof(maximum, *, capacity_profile=None):
     """Generate an unexecuted constructive, per-instance Fin proof candidate.
 
-    Direct constructor elimination enumerates finite indices; Object remains an
-    arbitrary type. The only decide terms compare closed finite indices.
-    No proposition asserting a cardinality or equivalence is supplied as input.
+    The default proof retains its direct finite-index constructor elimination.
+    Expanded proofs share the disjunction elimination; only the closed index
+    table is decided. Object remains arbitrary and no equivalence is assumed.
     """
     _parametric_counted_dimensions(maximum, capacity_profile=capacity_profile)
     size = maximum + 1
@@ -2741,6 +2835,12 @@ def _parametric_counted_collision_proof(maximum, *, capacity_profile=None):
 
     offered = "h event time " + " ".join("(objects " + fin(i) + ")" for i in range(size))
     premise = fold_and(["members " + fin(i) for i in range(size)])
+    object_function = cases(variables)
+    members_function = cases([and_projection("membership", i, size) for i in range(size)],
+        "memberIndex", lambda index: "member (objects (" + index + ")) event time")
+    if capacity_profile is not None:
+        return _compact_parametric_counted_collision_proof(
+            maximum, pairs, offered, premise, variables, object_function, members_function)
     forward = ("(fun h event time objects members => " +
         ("False.elim (" + offered + " (" + premise + "))" if maximum == 0 else
          eliminate(offered + " (" + premise + ")", len(pairs))) + ")")
@@ -2753,9 +2853,6 @@ def _parametric_counted_collision_proof(maximum, *, capacity_profile=None):
         return "((" + left + ") ≠ (" + right + ") ∧ objects (" + left + ") = objects (" + (
             right + ")) → " + conclusion)
 
-    object_function = cases(variables)
-    members_function = cases([and_projection("membership", i, size) for i in range(size)],
-        "memberIndex", lambda index: "member (objects (" + index + ")) event time")
     branches = []
     for i in range(size):
         row = []

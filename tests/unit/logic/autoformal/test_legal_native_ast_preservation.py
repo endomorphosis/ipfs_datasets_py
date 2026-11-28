@@ -2024,3 +2024,35 @@ def test_expanded_counted_nat_public_project_selects_bounded_native_recursion_on
     for maximum in (0, 4):
         default = _prepare_parametric_counted(_parametric_counted_capture(maximum))
         assert all(option not in body for name, body in default.files if name.endswith(".lean"))
+
+
+@pytest.mark.parametrize("maximum", [10, 13])
+def test_expanded_threshold_collision_proof_compacts_exact_ordered_pairs(maximum):
+    from ast import literal_eval
+    from itertools import combinations
+    from ipfs_datasets_py.logic.autoformal import legal_counted_frame_threshold_v2 as counted
+
+    profile = counted.PARAMETRIC_EXPANDED_CAPACITY_PROFILE
+    request = counted.authored_counted_threshold_request_v3(maximum, capacity_profile=profile)
+    raw = canonical(request)
+    report = counted.prepare_counted_threshold_v3(raw, expected_request_sha256=sha(raw))
+    prepared = _prepare_parametric_counted((report, raw))
+    declaration = manifest(prepared)
+    assert declaration["capacity_profile"] == profile
+    assert len(declaration["theorems"]) == 4
+    assert declaration["theorems"][-1].endswith(".threshold_collision_equivalence")
+    source = dict(prepared.files)[declaration["expected_modules"][2].replace(".", "/") + ".lean"]
+    assert report["lean_body"] in source
+    proof = owner._parametric_counted_collision_proof(maximum, capacity_profile=profile)
+    assert proof in source
+    # The old reverse elimination repeats the expanded disjunction in every
+    # Fin motive. This bound covers only generated proof text, not runtime.
+    assert len(proof.encode("utf-8")) < 32768
+    table_line = next(line for line in proof.splitlines()
+                      if line.startswith("private def thresholdOrderedPairs "))
+    table = table_line.partition(" := ")[2]
+    assert literal_eval(table) == list(combinations(range(maximum + 1), 2))
+    assert "let conclude" not in proof
+    assert "Fin.cases" not in proof
+    assert "Classical." not in proof and "native_decide" not in proof
+    assert proof.count("#print axioms threshold_collision_equivalence") == 1
