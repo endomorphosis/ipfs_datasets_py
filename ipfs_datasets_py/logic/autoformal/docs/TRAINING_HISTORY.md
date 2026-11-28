@@ -3774,3 +3774,18 @@ The two owning modules passed 354 software tests. Four separately selected insta
 ## Evidence660 — Recheck the remaining Lean budget at compiler dispatch
 
 Four of five fictional-clock cases failed on the published predecessor. All five passed among 646 software cases on the final source. The separately owned installed Lean 4.34.1 case accepted the expected root declaration and refused the wrong-type namespaced declaration. Source, resource and parent custody closed. [Exact qualification evidence](/tmp/Guide659-P1-Lean-dispatch-deadline-Ij1TJjPq/actual-composed-qualification-Evidence660.json)
+
+
+## Evidence661 — Reject duplicate fields in persisted proof-cache JSON
+
+Five controls failed on the predecessor and passed among 651 software cases. A separate installed Lean 4.34.1 case completed the disk round trip and reused the exact proof with zero new Native calls during reuse and mismatch checks. [Exact qualification evidence](/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence661.json)
+
+
+## Evidence662 — Bind explicit temporal windows to their source text
+
+Seven deadline substitutions reproduced on the predecessor. The final 373-case run included all seven refusals, five positive independent round trips and 361 retained cases. The first receipt-anchor fixture hit the existing unsupported procedure check and remains recorded separately. [Exact qualification evidence](/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence662.json)
+
+
+## Evidence663 — Replay near-duplicate grouping across protected split boundaries
+
+Ten of eleven controls reproduced incorrect acceptance. All eleven passed among 179 tests and 58 subtests. A local 1024-row fixture took about 1.38 CPU seconds with mixed partitions after replay; the same-partition control took about 0.006 seconds. Corpus-scale cost is unmeasured. [Exact qualification evidence](/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence663.json)

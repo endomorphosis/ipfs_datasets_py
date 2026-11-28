@@ -4634,3 +4634,18 @@ The counted preparer pins the current relational owner. The existing native pres
 ## Evidence660 — Recheck the remaining Lean budget at compiler dispatch
 
 The Lean backend recomputes the time remaining after preparing the compile request and observing cancellation. It returns an unaccepted result before dispatch if the deadline has passed or the request was cancelled. Otherwise the compiler receives only the remaining wall and configured CPU allowance. [Exact qualification evidence](/tmp/Guide659-P1-Lean-dispatch-deadline-Ij1TJjPq/actual-composed-qualification-Evidence660.json)
+
+
+## Evidence661 — Reject duplicate fields in persisted proof-cache JSON
+
+Cache readers reject duplicate object keys before interpreting a saved record or index. A rejected reload preserves the verified in-memory selection, and canonical historical receipts keep their existing identities. [Exact qualification evidence](/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence661.json)
+
+
+## Evidence662 — Bind explicit temporal windows to their source text
+
+An explicit temporal window must match the complete projected source qualifier. A vocabulary that changes its quantity, unit, calendar, relation or anchor receives an abstention. Ordinary lexical alias matching and the minimum-duration projection keep their existing behavior. [Exact qualification evidence](/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence662.json)
+
+
+## Evidence663 — Replay near-duplicate grouping across protected split boundaries
+
+The split guard replays retained fingerprints at the declared threshold across mixed protected partitions. Omitted or inconsistent grouping labels cannot erase the detected overlap. Grouped builders require the retained policy. Legacy lineage-only campaigns and compact metadata-free projections keep their existing scope. [Exact qualification evidence](/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence663.json)

@@ -40588,6 +40588,42 @@
       "root": "artifact_workspace",
       "scope": "Generic Lean backend compiler dispatch and proof-cache retention. Installed Lean declaration-selection controls use an authored source fixture.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/reject_duplicate_proof_cache_json_20261128",
+      "evidence_ordinal": 661,
+      "id": "reject-duplicate-proof-cache-json-20261128",
+      "observed_bytes": 1702,
+      "observed_sha256": "061e38f5b05bc3fbac4ea8f5369bf701e7d23cf21c8cbd05af920c56b5e9e422",
+      "path": "/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence661.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Proof-cache records, nested kernel evidence, durable selectors, and offline rebuild fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/bind_canonical_window_to_source_text_20261128",
+      "evidence_ordinal": 662,
+      "id": "bind-canonical-window-to-source-text-20261128",
+      "observed_bytes": 1256,
+      "observed_sha256": "f7ad5e7a15cb735a47e411aa3eaf5bd725a7e14d8325dd15c153d42021c86e99",
+      "path": "/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence662.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Canonical compiler, canonical prose rendering and an independent qualifier compiler on authored source clauses.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/replay_split_near_duplicate_fingerprints_20261128",
+      "evidence_ordinal": 663,
+      "id": "replay-split-near-duplicate-fingerprints-20261128",
+      "observed_bytes": 1285,
+      "observed_sha256": "28c3a101b8d3297f84d092cac308f50c3f81d341d2910a3fc6084dc86932fe5d",
+      "path": "/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence663.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Content-grouped split manifests, retained fingerprints, and explicit builder thresholds.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

@@ -5953,6 +5953,36 @@
       },
       "record_id": "lean-refresh-compile-budget-after-preparation-20261128",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "bind_canonical_window_to_source_text_20261128": {
+      "evidence_ordinal": 662,
+      "facts": {
+        "bytes": 1256,
+        "path": "/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence662.json",
+        "sha256": "f7ad5e7a15cb735a47e411aa3eaf5bd725a7e14d8325dd15c153d42021c86e99"
+      },
+      "record_id": "bind-canonical-window-to-source-text-20261128",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "reject_duplicate_proof_cache_json_20261128": {
+      "evidence_ordinal": 661,
+      "facts": {
+        "bytes": 1702,
+        "path": "/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence661.json",
+        "sha256": "061e38f5b05bc3fbac4ea8f5369bf701e7d23cf21c8cbd05af920c56b5e9e422"
+      },
+      "record_id": "reject-duplicate-proof-cache-json-20261128",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "replay_split_near_duplicate_fingerprints_20261128": {
+      "evidence_ordinal": 663,
+      "facts": {
+        "bytes": 1285,
+        "path": "/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence663.json",
+        "sha256": "28c3a101b8d3297f84d092cac308f50c3f81d341d2910a3fc6084dc86932fe5d"
+      },
+      "record_id": "replay-split-near-duplicate-fingerprints-20261128",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {
