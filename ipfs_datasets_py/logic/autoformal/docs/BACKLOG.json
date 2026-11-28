@@ -5943,6 +5943,16 @@
       },
       "record_id": "checked-positive-quantity-lean-preservation-20261128",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "lean_refresh_compile_budget_after_preparation_20261128": {
+      "evidence_ordinal": 660,
+      "facts": {
+        "bytes": 1483,
+        "path": "/tmp/Guide659-P1-Lean-dispatch-deadline-Ij1TJjPq/actual-composed-qualification-Evidence660.json",
+        "sha256": "ffa49f2b891328787ecade8e4203c9b098b94fb62924bdf46d92083a3fdae310"
+      },
+      "record_id": "lean-refresh-compile-budget-after-preparation-20261128",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

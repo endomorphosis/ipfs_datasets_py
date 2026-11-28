@@ -40576,6 +40576,18 @@
       "root": "artifact_workspace",
       "scope": "Exact current relational-preparer binding and authored positive-quantity fixtures for at least and exactly. Installed Lean/Lake checks cover quantities zero and two.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/lean_refresh_compile_budget_after_preparation_20261128",
+      "evidence_ordinal": 660,
+      "id": "lean-refresh-compile-budget-after-preparation-20261128",
+      "observed_bytes": 1483,
+      "observed_sha256": "ffa49f2b891328787ecade8e4203c9b098b94fb62924bdf46d92083a3fdae310",
+      "path": "/tmp/Guide659-P1-Lean-dispatch-deadline-Ij1TJjPq/actual-composed-qualification-Evidence660.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Generic Lean backend compiler dispatch and proof-cache retention. Installed Lean declaration-selection controls use an authored source fixture.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

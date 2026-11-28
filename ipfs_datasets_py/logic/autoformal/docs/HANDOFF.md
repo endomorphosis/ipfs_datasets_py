@@ -4629,3 +4629,8 @@ A supported minimum duration retains its comparator and quantity as a separate t
 ## Evidence659 — Check finite counted quantity preservation in installed Lean
 
 The counted preparer pins the current relational owner. The existing native preservation adapter replays the exact typed quantity declaration, bound request and complete generated Lean project. Each selected installed run checks eight concrete obligations and empty axiom dependencies. The separate symbolic counted-threshold profile remains unsupported by this Native route. [Exact qualification evidence](/tmp/Guide658-P3-counted-quantity-current-5zVhWG9l/actual-composed-qualification-Evidence659.json)
+
+
+## Evidence660 — Recheck the remaining Lean budget at compiler dispatch
+
+The Lean backend recomputes the time remaining after preparing the compile request and observing cancellation. It returns an unaccepted result before dispatch if the deadline has passed or the request was cancelled. Otherwise the compiler receives only the remaining wall and configured CPU allowance. [Exact qualification evidence](/tmp/Guide659-P1-Lean-dispatch-deadline-Ij1TJjPq/actual-composed-qualification-Evidence660.json)

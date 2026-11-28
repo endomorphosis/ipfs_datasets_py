@@ -3769,3 +3769,8 @@ The composed code passed 361 selected tests in matching collection, execution an
 ## Evidence659 — Check finite counted quantity preservation in installed Lean
 
 The two owning modules passed 354 software tests. Four separately selected installed Lean 4.34.1 tests passed through the existing resource owner. Each checked eight obligations for its concrete fixture and retained the exact artifacts. Earlier private reproductions remain linked with their observed scope. Evidence remains limited to fixture-level engineering and does not change corpus, model or legal task status. [Exact qualification evidence](/tmp/Guide658-P3-counted-quantity-current-5zVhWG9l/actual-composed-qualification-Evidence659.json)
+
+
+## Evidence660 — Recheck the remaining Lean budget at compiler dispatch
+
+Four of five fictional-clock cases failed on the published predecessor. All five passed among 646 software cases on the final source. The separately owned installed Lean 4.34.1 case accepted the expected root declaration and refused the wrong-type namespaced declaration. Source, resource and parent custody closed. [Exact qualification evidence](/tmp/Guide659-P1-Lean-dispatch-deadline-Ij1TJjPq/actual-composed-qualification-Evidence660.json)
