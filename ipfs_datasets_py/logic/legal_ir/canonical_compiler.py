@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-identity/v3"
-"""Version Unicode identity matching without claiming multilingual parsing."""
+ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-within-window/v4"
+"""Version exact source windows and existing Unicode identity matching."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -438,6 +438,31 @@ def _readable_atom_key(atom: str) -> str:
     return _clean_text(atom.replace("_", " ")).casefold()
 
 
+def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
+    """Bind explicit within windows to the complete observed phrase."""
+    pieces = _flatten_strings(item)
+    if not pieces:
+        return ""
+    raw = item.get("raw_text") if isinstance(item, Mapping) else None
+    surface = raw if isinstance(raw, str) and raw.strip() else next(
+        (piece for piece in pieces if piece.strip()), ""
+    )
+    key = _readable_atom_key(surface)
+    typed_window = isinstance(item, Mapping) and item.get("temporal_kind") == "within_duration"
+    if not typed_window and not key.startswith("within "):
+        return _best_atom(item, candidates)
+    if not key.startswith("within "):
+        return ""
+    if not surface.isascii():
+        # Preserve the existing exact Unicode identity rule for a named anchor.
+        exact = _clean_text(surface)
+        return min((atom for atom in candidates if _clean_text(atom) == exact), default="")
+    return min(
+        (atom for atom in candidates if atom.isascii() and _readable_atom_key(atom) == key),
+        default="",
+    )
+
+
 def _has_opaque_minimum_duration(atom: str) -> bool:
     surface = _readable_atom_key(atom)
     if "at least" not in surface and "minimum of" not in surface:
@@ -597,15 +622,21 @@ def _project_legal_norms(
                 )
             )
 
+        temporal_atoms = [
+            _temporal_atom(item, vocabulary.qualifiers)
+            for item in temporal
+            if _clean_text(" ".join(_flatten_strings(item)))
+        ]
         qualifier_inputs = {
             "condition": data.get("conditions") or (),
             "exception": data.get("exceptions") or (),
             "temporal": temporal,
         }
         for facet, values in qualifier_inputs.items():
-            unmapped_count = _unmapped_qualifier_count(
-                values,
-                vocabulary.qualifiers,
+            unmapped_count = (
+                temporal_atoms.count("")
+                if facet == "temporal"
+                else _unmapped_qualifier_count(values, vocabulary.qualifiers)
             )
             if facet == "temporal" and not minimum_atom:
                 unmapped_count += len(minimum_durations)
@@ -640,7 +671,7 @@ def _project_legal_norms(
                         vocabulary.qualifiers,
                     ),
                     temporal=tuple(sorted(
-                        set(_map_many(temporal, vocabulary.qualifiers))
+                        {atom for atom in temporal_atoms if atom}
                         | ({minimum_atom} if minimum_atom else set())
                     )),
                 ),
