@@ -4604,3 +4604,8 @@ An export targeting the live index holds the cache lock through atomic replaceme
 ## Evidence654 — Honor cancellation and deadline through final Lean evidence validation
 
 The Lean backend observes cancellation before releasing a proved result and checks the deadline again after the cancellation observation. Expired requests return timeout and cancelled requests within the deadline return an error. Both retain checked evidence with acceptance withdrawn. [Exact qualification evidence](/tmp/Guide653-final-lean-publication-boundary-ix4dKCqM/integration/actual-composed-qualification-Evidence654.json)
+
+
+## Evidence655 — Restore the feedback transaction when exit capture fails
+
+If postimage capture fails during context exit, the transaction restores its journal and releases the writer. A rollback capture failure preserves the body exception when restoration succeeds. Restoration failures still propagate. [Exact qualification evidence](/tmp/Guide654-transaction-exit-integration-ZWtk0vH4/actual-composed-qualification-Evidence655.json)

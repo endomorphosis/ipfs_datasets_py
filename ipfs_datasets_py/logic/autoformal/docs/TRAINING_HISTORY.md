@@ -3744,3 +3744,8 @@ Three durable export targets reproduced stale selectors after a concurrent write
 ## Evidence654 — Honor cancellation and deadline through final Lean evidence validation
 
 The original backend returned proved when cancellation arrived during final outcome validation. A provisional correction still returned proved or error when the cancellation observation itself reached the deadline. Both deadline cases and the other nine ordinary tests passed on the final source. A separate local Lean 4.34.1 check accepted the root theorem and rejected the namespaced declaration for a type mismatch. [Exact qualification evidence](/tmp/Guide653-final-lean-publication-boundary-ix4dKCqM/integration/actual-composed-qualification-Evidence654.json)
+
+
+## Evidence655 — Restore the feedback transaction when exit capture fails
+
+Four metadata cases reproduced a capture failure that left a writer active or masked the body exception. All ten selected ordinary cases passed after correction. The projection-training case remains unrun. The tested transaction and test bytes and their recorded support inputs were verified on the Guide 654 composition. [Exact qualification evidence](/tmp/Guide654-transaction-exit-integration-ZWtk0vH4/actual-composed-qualification-Evidence655.json)

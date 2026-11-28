@@ -5893,6 +5893,16 @@
       },
       "record_id": "lean-final-evidence-cancellation-and-deadline-20261128",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "feedback_transaction_exit_capture_recovery_20261128": {
+      "evidence_ordinal": 655,
+      "facts": {
+        "bytes": 4069,
+        "path": "/tmp/Guide654-transaction-exit-integration-ZWtk0vH4/actual-composed-qualification-Evidence655.json",
+        "sha256": "1097176e52a28ba99cb4417dd68b54a78446ebfaf2f681df19a65574c1a776ac"
+      },
+      "record_id": "feedback-transaction-exit-capture-recovery-20261128",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

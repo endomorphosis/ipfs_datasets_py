@@ -40516,6 +40516,18 @@
       "root": "artifact_workspace",
       "scope": "Existing Lean backend final result publication. A separate local Lean 4.34.1 fixture checks uninterrupted proof outcomes.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/feedback_transaction_exit_capture_recovery_20261128",
+      "evidence_ordinal": 655,
+      "id": "feedback-transaction-exit-capture-recovery-20261128",
+      "observed_bytes": 4069,
+      "observed_sha256": "1097176e52a28ba99cb4417dd68b54a78446ebfaf2f681df19a65574c1a776ac",
+      "path": "/tmp/Guide654-transaction-exit-integration-ZWtk0vH4/actual-composed-qualification-Evidence655.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Existing modal autoencoder state transaction context exit on metadata fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
