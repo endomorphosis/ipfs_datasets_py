@@ -368,6 +368,8 @@ def test_governing_definition_rejects_implication_instead_of_complete_equivalenc
 @pytest.mark.parametrize('mutation,reason', [
     ('duplicate_repackage', 'logical source occurrence'),
     ('overlapping_repackage', 'overlapping logical source'),
+    ('repackaged_source_id', 'logical source occurrence'),
+    ('overlapping_repackage_source_id', 'overlapping logical source'),
     ('document_revision_label', 'logical source occurrence'),
     ('different_unaligned_view', 'unsupported source-view alignment'),
     ('different_view_and_document_revision_label', 'unsupported source-view alignment'),
