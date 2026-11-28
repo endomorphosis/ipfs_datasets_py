@@ -1846,8 +1846,11 @@ def reviewed_repeated_permission_source_v2(case, mutation):
         identity["release_id"] += ":separately-reviewed-legal-release"
     elif mutation == "different_edition":
         identity["edition"] += ":separately-reviewed-legal-edition"
+    relabeled_repackage = mutation in ("repackaged_source_id", "overlapping_repackage_source_id")
+    if relabeled_repackage:
+        identity["source_id"] = alternate["unit_id"]
     alternate["document_revision"] = original["document_revision"]
-    if mutation in ("document_revision_label", "different_view_and_document_revision_label"):
+    if relabeled_repackage or mutation in ("document_revision_label", "different_view_and_document_revision_label"):
         alternate["document_revision"] += ":artifact-label-only"
     for field in ("coverage", "relational_request_sha256"):
         alternate[field] = deepcopy(original[field])
@@ -1892,8 +1895,16 @@ def reviewed_repeated_permission_source_v2(case, mutation):
         install(alternate, identity, text, text.encode("utf-8"), 0, original_length, "identity/v1")
     else:
         raw = b"\xef\xbb\xbf" + text.encode("utf-8")
-        start, end = (1, original_length - 1) if mutation == "overlapping_repackage" else (0, original_length)
+        overlaps = mutation in ("overlapping_repackage", "overlapping_repackage_source_id")
+        start, end = (1, original_length - 1) if overlaps else (0, original_length)
         install(alternate, identity, text, raw, start, end, "fixture:utf8-sig/v1")
+        if relabeled_repackage:
+            first, second = original["source_version"], alternate["source_version"]
+            assert first["source_id"] != second["source_id"]
+            assert first["raw_artifact"]["sha256"] != second["raw_artifact"]["sha256"]
+            assert first["extracted_view"]["sha256"] == second["extracted_view"]["sha256"]
+            assert all(first[key] == second[key] for key in ("release_id", "edition", "provision_id"))
+            assert original["document_revision"] != alternate["document_revision"]
     return original, alternate
 
 
@@ -1916,6 +1927,8 @@ def reviewed_refresh_signed_preparation_v2(owner, case):
 @pytest.mark.parametrize("mutation,reason", [
     ("duplicate_repackage", "logical source occurrence"),
     ("overlapping_repackage", "overlapping logical source"),
+    ("repackaged_source_id", "logical source occurrence"),
+    ("overlapping_repackage_source_id", "overlapping logical source"),
     ("document_revision_label", "logical source occurrence"),
     ("different_unaligned_view", "unsupported source-view alignment"),
     ("different_view_and_document_revision_label", "unsupported source-view alignment"),

@@ -539,10 +539,9 @@ def _reviewed_subject(subject, manifest):
 class _ReviewedSourceUseTracker:
     """Keep physical custody and declared logical-use identities independent.
 
-    Raw encodings/containers do not create additional uses of the same declared
-    legal source revision. Different canonical views of that revision require
-    an alignment contract, which this admission profile does not provide. This
-    does not infer aliases between different caller-declared legal identities.
+    For the same release, edition, provision and exact extracted view, raw
+    representations and source labels cannot create additional uses.
+    Different views of one declared source require an alignment contract.
     One raw artifact also has one coordinate view in this conservative profile;
     cross-view alignment witnesses remain unsupported even across those identities.
     """
@@ -567,15 +566,14 @@ class _ReviewedSourceUseTracker:
             _need(not any(parent == physical_parent and max(begin, start) < min(finish, end)
                 for parent, begin, finish in self.physical_norm_intervals),
                 "overlapping interpretations are not two distinct normative uses")
-        logical_source = tuple(version[key] for key in
-            ("source_id", "release_id", "edition", "provision_id"))
+        legal_revision = (version["release_id"], version["edition"], version["provision_id"])
+        logical_source = (version["source_id"], *legal_revision)
         _need(logical_source not in self.logical_views or self.logical_views[logical_source] == view_sha,
               "different extracted views of one logical source revision require unsupported source-view alignment")
         _need(raw_sha not in self.raw_views or self.raw_views[raw_sha] == view_sha,
               "same raw source across different extracted views requires unsupported source-view alignment")
-        # A document-revision label is not another legal provision/release.
-        # The known same view/location remains the same use across such labels.
-        logical_parent = logical_source + (view_sha,)
+        # Compare coordinates only within the same exact view of this legal revision.
+        logical_parent = (*legal_revision, view_sha)
         logical = (logical_parent, start, end)
         _need(logical not in self.logical_occurrences,
               "two raw representations of one logical source occurrence are not distinct units")
