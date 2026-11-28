@@ -2497,3 +2497,61 @@ def test_durable_index_export_serializes_with_newer_put(
     assert reopened.get_by_source_digest(
         previous.source_digest, profile=previous.profile
     ).content_cid == replacement.content_cid
+
+
+@pytest.mark.parametrize("location", ["record", "kernel-receipt", "index"])
+def test_duplicate_disk_json_keys_refuse_reload_without_replacing_proof_indexes(tmp_path, location):
+    """A valid final value cannot make an ambiguous stored document reusable."""
+    record, _, receipt, _, context = _bound_record()
+    cache = LegalProofCache(root=tmp_path)
+    cache.put(record)
+    cache.export_index_json_compat()
+    target = cache._index_path() if location == "index" else cache._record_path(record.content_cid)
+    assert target is not None
+    original = json.loads(target.read_text(encoding="utf-8"))
+    text = json.dumps(original)
+    if location == "index":
+        profile = json.dumps(record.profile)
+        needle = profile + ": " + json.dumps(record.content_cid)
+        assert text.count(needle) == 2  # profile and source indexes are each present
+        text = text.replace(needle, profile + ': "another-proof", ' + needle, 1)
+    elif location == "record":
+        text = '{"source_digest": "another-source", ' + text[1:]
+    else:
+        needle = '"kernel_receipt": {'
+        assert text.count(needle) == 1
+        text = text.replace(needle, needle + '"expected_proposition": "False", ', 1)
+    assert json.loads(text) == original
+    target.write_text(text, encoding="utf-8")
+
+    before = cache.stats()
+    with pytest.raises(LegalProofIntegrityError, match="duplicate proof cache JSON key"):
+        cache.reload()
+    assert cache.stats() == before
+    assert cache.get_by_profile(record.profile).theorem_receipt_results(
+        expected_context=context) == (receipt,)
+    assert target.read_text(encoding="utf-8") == text
+
+    if location != "index":
+        cache.clear()
+        with pytest.raises(LegalProofIntegrityError, match="duplicate proof cache JSON key"):
+            cache.get(record.content_cid)
+
+
+@pytest.mark.parametrize("location", ["manifest", "record"])
+def test_offline_proof_cache_rebuild_refuses_duplicate_json_keys(tmp_path, location):
+    record, _, _, _, _ = _bound_record()
+    manifest = json.dumps({
+        "interface": LEGAL_PROOF_CACHE_INTERFACE,
+        "samples": {"fictional": {"record_path": "record.json"}},
+    })
+    payload = json.dumps(record.to_dict())
+    if location == "manifest":
+        manifest = '{"interface": "not-the-cache-interface", ' + manifest[1:]
+    else:
+        payload = '{"source_digest": "another-source", ' + payload[1:]
+    (tmp_path / "manifest.json").write_text(manifest, encoding="utf-8")
+    (tmp_path / "record.json").write_text(payload, encoding="utf-8")
+
+    with pytest.raises(LegalProofCacheError, match="duplicate proof cache JSON key"):
+        rebuild_offline_from_fixture_dir(tmp_path)

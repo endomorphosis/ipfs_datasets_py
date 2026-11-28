@@ -100,6 +100,19 @@ def _canonical_bytes(value: Any) -> bytes:
     ).encode("utf-8")
 
 
+def _decode_disk_json(text: str) -> Any:
+    """Read proof cache documents without discarding duplicate object fields."""
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate proof cache JSON key")
+            result[key] = value
+        return result
+
+    return json.loads(text, object_pairs_hook=unique_object)
+
+
 def _sha256_digest(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
@@ -1167,10 +1180,10 @@ class LegalProofCache:
             index_path = self._index_path()
             if index_path is not None and index_path.is_file():
                 try:
-                    index_payload = json.loads(
+                    index_payload = _decode_disk_json(
                         index_path.read_text(encoding="utf-8")
                     )
-                except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                except (OSError, ValueError) as exc:
                     raise LegalProofIntegrityError(
                         f"legal proof cache index is unreadable: {exc}"
                     ) from exc
@@ -1365,8 +1378,8 @@ class LegalProofCache:
                 f"unable to read proof record {path}: {exc}"
             ) from exc
         try:
-            payload = json.loads(raw.decode("utf-8"))
-        except (UnicodeError, json.JSONDecodeError) as exc:
+            payload = _decode_disk_json(raw.decode("utf-8"))
+        except ValueError as exc:
             raise LegalProofIntegrityError(
                 f"proof record {path.name} is not valid JSON: {exc}"
             ) from exc
@@ -1442,8 +1455,8 @@ def rebuild_offline_from_fixture_dir(
             f"fixture manifest not found: {manifest_path}"
         )
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        manifest = _decode_disk_json(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
         raise LegalProofCacheError(
             f"unable to read fixture manifest: {exc}"
         ) from exc
@@ -1462,8 +1475,8 @@ def rebuild_offline_from_fixture_dir(
             raise LegalProofCacheError("fixture sample entry must be a mapping")
         record_path = fixture_dir / str(sample.get("record_path", ""))
         try:
-            payload = json.loads(record_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            payload = _decode_disk_json(record_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
             raise LegalProofCacheError(
                 f"unable to read fixture record {record_path}: {exc}"
             ) from exc
