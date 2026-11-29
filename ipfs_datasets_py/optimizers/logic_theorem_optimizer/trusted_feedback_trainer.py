@@ -272,14 +272,21 @@ class TrustedFeedbackTrainer:
             reasons[reason] = reasons.get(reason, 0) + 1
 
         with self._lock:
-            state_ids = set(
-                str(value)
-                for value in getattr(
-                    self.autoencoder.state,
-                    "applied_leanstral_guidance_ids",
-                    (),
-                )
-            )
+            state_ids = set()
+            if items:
+                state = self.autoencoder.state
+                # Only cache committed IDs. An active writer may still roll
+                # back its appended IDs; the owned recheck below is definitive.
+                with state._state_transaction_guard:
+                    if state._active_state_transaction is None:
+                        state_ids = set(
+                            str(value)
+                            for value in getattr(
+                                state,
+                                "applied_leanstral_guidance_ids",
+                                (),
+                            )
+                        )
             for index, envelope in enumerate(items):
                 if index >= int(self.config.max_updates_per_batch):
                     block("limit_skipped_count", "batch_update_limit_exceeded")

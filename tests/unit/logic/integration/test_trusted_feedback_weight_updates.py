@@ -1709,3 +1709,88 @@ def test_feedback_trainer_propagates_failed_state_restoration(samples, monkeypat
     # The real transaction owner closes in its finally block even when restoring
     # the identity checkpoint fails. Its inactive flag cannot justify continuation.
     assert state._active_state_transaction is None
+
+
+@pytest.mark.parametrize("failed_update", ["raises", "no_target"])
+def test_uncommitted_shared_feedback_id_is_not_a_completed_duplicate(
+    samples, monkeypatch, failed_update
+):
+    import threading
+
+    train, holdout = samples
+    versions = _versions()
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    original_state = encoder.state
+    before = original_state.to_dict()
+    config = TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True)
+    first = TrustedFeedbackTrainer(encoder, expected_versions=versions, config=config)
+    second = TrustedFeedbackTrainer(encoder, expected_versions=versions, config=config)
+    feedback_id = "shared-inflight-feedback-receipt"
+    pending, release = threading.Event(), threading.Event()
+    reports, errors, calls = {}, [], []
+    worker = None
+
+    def numerical_update(model, item, sample, *, feedback_id, learning_rate):
+        calls.append(threading.get_ident())
+        model.state.legal_ir_view_logits["deontic.ir"] = 0.125
+        model.state.applied_leanstral_guidance_ids.append(feedback_id)
+        if threading.get_ident() == worker.ident:
+            pending.set()
+            if not release.wait(5):
+                raise TimeoutError("owned in-flight fixture was not released")
+            if failed_update == "raises":
+                raise RuntimeError("fictional update failed after its receipt ID was appended")
+            return False
+        return True
+
+    monkeypatch.setitem(first.train.__globals__, "_apply_bounded_sample_update", numerical_update)
+
+    def apply(trainer):
+        return trainer.train(
+            [_hammer(train.sample_id, feedback_id, versions)],
+            {train.sample_id: train},
+            ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+        )
+
+    def failing_writer():
+        try:
+            reports["first"] = apply(first)
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=failing_writer, name="owned-uncommitted-feedback-fixture")
+    worker.start()
+    try:
+        assert pending.wait(5)
+        reports["second-while-pending"] = apply(second)
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert errors == []
+    assert reports["first"].applied_count == 0
+    assert reports["first"].block_reasons == {
+        "transactional_update_failed" if failed_update == "raises"
+        else "no_bounded_learning_target": 1
+    }
+    waiting = reports["second-while-pending"]
+    assert waiting.applied_count == 0
+    assert waiting.duplicate_count == 0
+    assert waiting.block_reasons == {"transactional_update_failed": 1}
+    assert len(calls) == 1
+    assert encoder.state is original_state
+    assert original_state.to_dict() == before
+
+    # The first writer has genuinely returned non-applied and restored its
+    # journal. The second receipt can now be retried once in this owned fixture.
+    retry = apply(second)
+    assert retry.applied_count == 1
+    assert retry.duplicate_count == 0
+    assert original_state.applied_leanstral_guidance_ids == [feedback_id]
+    assert original_state.legal_ir_view_logits["deontic.ir"] == 0.125
+    assert len(calls) == 2
+    committed_duplicate = apply(second)
+    assert committed_duplicate.applied_count == 0
+    assert committed_duplicate.duplicate_count == 1
+    assert committed_duplicate.block_reasons == {"duplicate_feedback": 1}
+    assert len(calls) == 2
