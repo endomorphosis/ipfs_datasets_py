@@ -58,7 +58,7 @@ def _scalar_wire(value, maximum):
     if type(value) is str:
         _need("\x00" not in value and len(value) + 2 <= maximum, "bounded UTF8 strings required")
         try:
-            raw = json.dumps(value, ensure_ascii=False).encode("utf-8")
+            raw = json.encoder.encode_basestring(value).encode("utf-8")
         except UnicodeError as error:
             raise ValueError("ordinary UTF8 strings required") from error
     elif value is None or type(value) is bool:

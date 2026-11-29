@@ -1038,3 +1038,69 @@ def test_mixed_parent_correspondence_keeps_old_and_mixed_profiles_separate(tmp_p
     with pytest.raises(ValueError):
         subject.validate_norm_scope_correspondence_v2(mixed_report, *old_args,
             expected_report_sha256=subject.norm_scope_correspondence_sha256(mixed_report), **old_kwargs)
+
+
+def test_scalar_wire_valid_strings_match_authored_utf8_without_per_value_json_encoder(monkeypatch):
+    cases = (
+        ("", b'""'),
+        ("plain ASCII", b'"plain ASCII"'),
+        ('a"b\\c', b'"a\\"b\\\\c"'),
+        ("café", b'"caf\xc3\xa9"'),
+        ("東京", b'"\xe6\x9d\xb1\xe4\xba\xac"'),
+        ("😀", b'"\xf0\x9f\x98\x80"'),
+    )
+    original_encoder = json.JSONEncoder
+    constructions = []
+
+    class DelegatingEncoderSpy(original_encoder):
+        def __init__(self, *args, **kwargs):
+            constructions.append(1)
+            super().__init__(*args, **kwargs)
+
+    actual_bytes = []
+    per_value_allocations = []
+    with monkeypatch.context() as scoped:
+        scoped.setattr(json, "JSONEncoder", DelegatingEncoderSpy)
+        for value, _expected in cases:
+            before = len(constructions)
+            actual_bytes.append(subject._scalar_wire(value, 4096))
+            per_value_allocations.append(len(constructions) - before)
+
+    assert actual_bytes == [expected for _value, expected in cases]
+    assert per_value_allocations == [0] * len(cases)
+    assert constructions == []
+
+
+def test_scalar_wire_preserves_canonical_utf8_and_exact_scalar_guards():
+    values = ["", "quote\" slash\\ controls\b\f\n\r\t", "é", "e\u0301", "中😀", "\u2028\u2029",
+              None, False, True, 0, -(1 << 63) + 1, (1 << 63) - 1, -0.0, 1.25]
+    for value in values:
+        expected = json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        assert subject._scalar_wire(value, len(expected)) == expected
+        with pytest.raises(ValueError):
+            subject._scalar_wire(value, len(expected) - 1)
+
+    class Text(str):
+        pass
+
+    class Integer(int):
+        pass
+
+    for value in ("\x00", "\ud800", "\udfff", "\ud83d\ude00", float("nan"),
+                  float("inf"), -float("inf"), -(1 << 63), 1 << 63,
+                  Text("not exact"), Integer(1), b"bytes", [], {}, ()):
+        with pytest.raises(ValueError):
+            subject._scalar_wire(value, 1024)
+    with pytest.raises(ValueError, match="complete JSON byte bound exceeded"):
+        subject._scalar_wire("é", 3)
+
+
+def test_scalar_wire_rejects_oversized_or_nul_string_before_escaping(monkeypatch):
+    def forbidden_escape(*args, **kwargs):
+        raise AssertionError("already invalid input reached string escaping")
+
+    with monkeypatch.context() as context:
+        context.setattr(json.encoder, "encode_basestring", forbidden_escape)
+        for value, maximum in (("x" * 128, 8), ("x\x00", 128)):
+            with pytest.raises(ValueError, match="bounded UTF8 strings required"):
+                subject._scalar_wire(value, maximum)
