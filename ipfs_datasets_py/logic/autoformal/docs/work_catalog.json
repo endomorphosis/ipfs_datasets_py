@@ -40785,6 +40785,18 @@
       "root": "artifact_workspace",
       "scope": "Stored V4 fixture type-capture validation. Focused local ordinary28, separately rechecked on the composed code.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/require_common_extracted_view_for_declared_provision_revision_20261129",
+      "evidence_ordinal": 676,
+      "id": "require-common-extracted-view-for-declared-provision-revision-20261129",
+      "observed_bytes": 1571,
+      "observed_sha256": "168172c1fba3f5f018ec0a2aa8a33962b523170c8cdd033612ce763b9a7602e1",
+      "path": "/tmp/Guide675-qualified-reviewed-source-view-guide676-wzc3WMVu/actual-composed-qualification-Evidence676.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "V2 and V3 reviewed fictional norm preparation with exact retained source bytes and 345 owning tests.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

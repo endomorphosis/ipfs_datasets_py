@@ -4714,3 +4714,8 @@ The signed norm admission owners exclude both exact dependency manifest identiti
 ## Evidence675 — Bind retained type-capture qualification to exact current release component CIDs
 
 The retained type-capture reader joins the source integrity, representation and dependency evidence CIDs to the exact crosswalk, preservation and dependency roles of the release. [Exact qualification evidence](/tmp/Guide673-qualified-P2-review-and-type-evidence-6BGJWJdc/actual-composed-qualification-Evidence675.json)
+
+
+## Evidence676 — Require common extracted coordinates for each declared legal provision revision
+
+The shared reviewed-source tracker binds the extracted view to the exact release, edition, and provision. This profile refuses different views of that revision because its inputs do not carry an alignment witness. Same-view disjoint occurrences and distinct legal revisions retain their existing paths. [Exact qualification evidence](/tmp/Guide675-qualified-reviewed-source-view-guide676-wzc3WMVu/actual-composed-qualification-Evidence676.json)

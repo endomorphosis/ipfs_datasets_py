@@ -3855,3 +3855,8 @@ Each reviewed norm version previously accepted both sealed and pre-seal manifest
 ## Evidence675 — Bind retained type-capture qualification to exact current release component CIDs
 
 Three fully re-sealed provenance substitutions were accepted before the change. The exact 28-case run now refuses them and retains all 25 previous cases. Native execution and statutory admission remain separate evidence scopes. [Exact qualification evidence](/tmp/Guide673-qualified-P2-review-and-type-evidence-6BGJWJdc/actual-composed-qualification-Evidence675.json)
+
+
+## Evidence676 — Require common extracted coordinates for each declared legal provision revision
+
+Both prior preparation versions accepted the same paragraph as a second use after its source and document labels changed and a newline shifted its extracted offsets. Both exact fixture regressions now refuse. All 345 owning tests passed, retaining 343 previous cases. Independent review of the statutory pilot remains pending. [Exact qualification evidence](/tmp/Guide675-qualified-reviewed-source-view-guide676-wzc3WMVu/actual-composed-qualification-Evidence676.json)
