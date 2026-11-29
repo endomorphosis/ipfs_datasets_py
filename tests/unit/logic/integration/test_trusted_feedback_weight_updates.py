@@ -1169,6 +1169,8 @@ def test_current_target_metadata_without_checked_receipt_never_reaches_update(sa
         ("selected", None),
         ("same_receipt_id", "exact checked receipt and formal obligation"),
         ("stale_raw_source", "checked obligation does not bind the current sample source"),
+        ("relabelled_citation", "checked obligation does not bind the current sample citation"),
+        ("missing_source_citation", "checked obligation does not bind the current sample citation"),
         ("changed_interpretation", "failed current receipt replay"),
         ("changed_dependency", "failed current receipt replay"),
         ("unreviewed_source", "requires a reviewed sample source"),
@@ -1263,6 +1265,16 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
             current_sample=selected_sample,
             sample_sha256=proof_feedback_sample_digest(selected_sample),
         )
+    elif scenario == "relabelled_citation":
+        selected_sample = replace(train, citation=train.citation + " (different cited authority)")
+        assert selected_sample.sample_id == train.sample_id and selected_sample.text == train.text
+        assert selected_sample.modal_ir.to_dict() == train.modal_ir.to_dict()
+        assert proof_feedback_sample_digest(selected_sample) != target.sample_sha256
+        target = replace(
+            target,
+            current_sample=selected_sample,
+            sample_sha256=proof_feedback_sample_digest(selected_sample),
+        )
     elif scenario == "changed_interpretation":
         changed_digest = stable_digest({"fictional_interpretation": "revised"})
         assert changed_digest != target.reviewed_target_sha256
@@ -1281,13 +1293,22 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
             expected_proof_context=dict(context, dependency_versions=dependencies),
         )
 
-    elif scenario in {"unreviewed_source", "missing_modal_binding"}:
+    elif scenario in {"unreviewed_source", "missing_modal_binding", "missing_source_citation"}:
         artifact = _legal_artifact(train)
         if scenario == "unreviewed_source":
             source_map = replace(
                 artifact.source_map,
                 sources=tuple(
                     replace(ref, review_status=SourceReviewStatus.UNREVIEWED)
+                    for ref in artifact.source_map.sources
+                ),
+            )
+            artifact = replace(artifact, source_map=source_map)
+        elif scenario == "missing_source_citation":
+            source_map = replace(
+                artifact.source_map,
+                sources=tuple(
+                    replace(ref, metadata={key: value for key, value in ref.metadata.items() if key != "citation"})
                     for ref in artifact.source_map.sources
                 ),
             )

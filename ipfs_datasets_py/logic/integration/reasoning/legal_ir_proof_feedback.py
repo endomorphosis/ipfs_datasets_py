@@ -1195,6 +1195,10 @@ class ProofFeedbackTrainingTarget:
         reviewed_statuses = {SourceReviewStatus.HUMAN_REVIEWED, SourceReviewStatus.TRUSTED_FIXTURE}
         if any(source.review_status not in reviewed_statuses for source in selected_sources):
             raise ProofFeedbackTrustError("checked obligation requires a reviewed sample source")
+        if type(sample.citation) is not str or not any(
+            source.metadata.get("citation") == sample.citation for source in selected_sources
+        ):
+            raise ProofFeedbackTrustError("checked obligation does not bind the current sample citation")
         legacy_identity = artifact.metadata.get("legacy_modal_ir_canonical_hash")
         if (legacy_identity != sample.modal_ir.canonical_hash()
                 or artifact.declaration_digest != f"sha256:{legacy_identity}"):
