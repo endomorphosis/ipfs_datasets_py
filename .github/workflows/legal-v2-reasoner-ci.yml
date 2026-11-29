@@ -870,6 +870,8 @@ jobs:
           native-preservation-cases/**/installed-legacy-unary/**
           native-preservation-cases/**/installed-relational-*/**
           native-preservation-cases/**/installed-counted-three/**
+          native-preservation-cases/**/installed-quantity-*/**
+          native-preservation-cases/**/installed-threshold-*/**
           native-preservation-cases/**/installed-mixed-*/**
           native-preservation-cases/**/actual-whole-norm-definition-application/**
     - name: Retain bounded validation shard evidence
