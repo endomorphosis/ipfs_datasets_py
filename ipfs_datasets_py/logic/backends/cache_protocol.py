@@ -900,6 +900,8 @@ class ExactVerificationCache:
             else _evidence_authority(max_evidence_authority)
         )
         current = time.time() if now is None else float(now)
+        if not math.isfinite(current):
+            raise VerificationCacheError("finite observation time required")
         with self._lock:
             entry = self._entries.get(key.digest)
             if entry is None:
@@ -958,6 +960,8 @@ class ExactVerificationCache:
         # Round-trip revalidates integrity and JSON safety.
         entry = VerificationCacheEntry.from_dict(entry.to_dict()).verify_integrity()
         current = time.time() if now is None else float(now)
+        if not math.isfinite(current):
+            raise VerificationCacheError("finite observation time required")
         with self._lock:
             self._entries[entry.key.digest] = entry
             self._entries.move_to_end(entry.key.digest)

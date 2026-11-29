@@ -1011,3 +1011,115 @@ def test_duckdb_proof_store_rejects_nonfinite_ttl_before_schema_setup():
             positive_ttl_seconds=float("nan"),
             connection=UnusedConnection(),
         )
+
+
+# Observation-time regressions.
+@pytest.mark.parametrize(
+    "cache_type,bad_now,operation",
+    [
+        pytest.param(ExactVerificationCache, float("nan"), "lookup_hit", id="exact-nan-lookup_hit"),
+        pytest.param(ExactVerificationCache, float("nan"), "lookup_miss", id="exact-nan-lookup_miss"),
+        pytest.param(ExactVerificationCache, float("nan"), "put", id="exact-nan-put"),
+        pytest.param(ExactVerificationCache, float("nan"), "get_or_compute_hit", id="exact-nan-get_or_compute_hit"),
+        pytest.param(ExactVerificationCache, float("nan"), "get_or_compute_miss", id="exact-nan-get_or_compute_miss"),
+        pytest.param(ExactVerificationCache, float("inf"), "lookup_hit", id="exact-pos-inf-lookup_hit"),
+        pytest.param(ExactVerificationCache, float("inf"), "lookup_miss", id="exact-pos-inf-lookup_miss"),
+        pytest.param(ExactVerificationCache, float("inf"), "put", id="exact-pos-inf-put"),
+        pytest.param(ExactVerificationCache, float("inf"), "get_or_compute_hit", id="exact-pos-inf-get_or_compute_hit"),
+        pytest.param(ExactVerificationCache, float("inf"), "get_or_compute_miss", id="exact-pos-inf-get_or_compute_miss"),
+        pytest.param(ExactVerificationCache, float("-inf"), "lookup_hit", id="exact-neg-inf-lookup_hit"),
+        pytest.param(ExactVerificationCache, float("-inf"), "lookup_miss", id="exact-neg-inf-lookup_miss"),
+        pytest.param(ExactVerificationCache, float("-inf"), "put", id="exact-neg-inf-put"),
+        pytest.param(ExactVerificationCache, float("-inf"), "get_or_compute_hit", id="exact-neg-inf-get_or_compute_hit"),
+        pytest.param(ExactVerificationCache, float("-inf"), "get_or_compute_miss", id="exact-neg-inf-get_or_compute_miss"),
+        pytest.param(DuckDBProofStore, float("nan"), "lookup_hit", id="duckdb-memory-nan-lookup_hit"),
+        pytest.param(DuckDBProofStore, float("nan"), "lookup_miss", id="duckdb-memory-nan-lookup_miss"),
+        pytest.param(DuckDBProofStore, float("nan"), "put", id="duckdb-memory-nan-put"),
+        pytest.param(DuckDBProofStore, float("nan"), "get_or_compute_hit", id="duckdb-memory-nan-get_or_compute_hit"),
+        pytest.param(DuckDBProofStore, float("nan"), "get_or_compute_miss", id="duckdb-memory-nan-get_or_compute_miss"),
+        pytest.param(DuckDBProofStore, float("inf"), "lookup_hit", id="duckdb-memory-pos-inf-lookup_hit"),
+        pytest.param(DuckDBProofStore, float("inf"), "lookup_miss", id="duckdb-memory-pos-inf-lookup_miss"),
+        pytest.param(DuckDBProofStore, float("inf"), "put", id="duckdb-memory-pos-inf-put"),
+        pytest.param(DuckDBProofStore, float("inf"), "get_or_compute_hit", id="duckdb-memory-pos-inf-get_or_compute_hit"),
+        pytest.param(DuckDBProofStore, float("inf"), "get_or_compute_miss", id="duckdb-memory-pos-inf-get_or_compute_miss"),
+        pytest.param(DuckDBProofStore, float("-inf"), "lookup_hit", id="duckdb-memory-neg-inf-lookup_hit"),
+        pytest.param(DuckDBProofStore, float("-inf"), "lookup_miss", id="duckdb-memory-neg-inf-lookup_miss"),
+        pytest.param(DuckDBProofStore, float("-inf"), "put", id="duckdb-memory-neg-inf-put"),
+        pytest.param(DuckDBProofStore, float("-inf"), "get_or_compute_hit", id="duckdb-memory-neg-inf-get_or_compute_hit"),
+        pytest.param(DuckDBProofStore, float("-inf"), "get_or_compute_miss", id="duckdb-memory-neg-inf-get_or_compute_miss"),
+    ],
+)
+def test_memory_cache_rejects_nonfinite_now_before_mutation(cache_type, bad_now, operation):
+    from ipfs_datasets_py.logic.backends.cache_protocol import VerificationCacheError
+
+    cache = cache_type(positive_ttl_seconds=10.0, negative_ttl_seconds=10.0)
+    key = _unified_key()
+    if cache_type is ExactVerificationCache:
+        key = key.to_verification_cache_key()
+    seeded = operation in ("lookup_hit", "put", "get_or_compute_hit")
+    if seeded:
+        assert cache.get_or_compute(key, _theorem, now=100.0).usable
+    else:
+        assert not cache._entries
+    entry = cache.get(key, now=100.0) if operation == "put" else None
+    if operation == "put":
+        assert entry is not None
+
+    before_stats = cache.stats()
+    before_entries = {digest: stored.to_dict() for digest, stored in cache._entries.items()}
+    producer_calls = 0
+
+    def producer():
+        nonlocal producer_calls
+        producer_calls += 1
+        return _theorem()
+
+    expected_error = VerificationCacheError if cache_type is ExactVerificationCache else DuckDBProofStoreError
+    assert issubclass(expected_error, ValueError)
+    with pytest.raises(expected_error):
+        if operation in ("lookup_hit", "lookup_miss"):
+            cache.lookup(key, now=bad_now)
+        elif operation == "put":
+            cache.put(entry, now=bad_now)
+        else:
+            cache.get_or_compute(key, producer, now=bad_now)
+
+    assert producer_calls == 0
+    assert cache.stats() == before_stats
+    assert {digest: stored.to_dict() for digest, stored in cache._entries.items()} == before_entries
+    finite = cache.lookup(key, now=111.0)
+    assert not finite.usable
+    if seeded:
+        assert finite.reason is CacheLookupReason.EXPIRED
+    else:
+        assert not finite.hit
+        assert finite.reason is CacheLookupReason.MISS
+
+
+@pytest.mark.parametrize(
+    "cache_type,polarity",
+    [
+        pytest.param(ExactVerificationCache, "positive", id="exact-positive"),
+        pytest.param(ExactVerificationCache, "negative", id="exact-negative"),
+        pytest.param(DuckDBProofStore, "positive", id="duckdb-memory-positive"),
+        pytest.param(DuckDBProofStore, "negative", id="duckdb-memory-negative"),
+    ],
+)
+def test_memory_cache_finite_now_keeps_ttl_boundary_and_backward_time(cache_type, polarity):
+    cache = cache_type(positive_ttl_seconds=10.0, negative_ttl_seconds=10.0)
+    key = _unified_key()
+    if cache_type is ExactVerificationCache:
+        key = key.to_verification_cache_key()
+
+    def producer():
+        if polarity == "positive":
+            return _theorem()
+        return _theorem(status=ResultStatus.UNKNOWN, translation_ceiling=EvidenceAuthority.NONE)
+
+    assert cache.get_or_compute(key, producer, now=100.0).usable
+    assert cache.lookup(key, now=99.0).usable
+    assert cache.lookup(key, now=100.0).usable
+    assert cache.lookup(key, now=110.0).usable
+    expired = cache.lookup(key, now=111.0)
+    assert not expired.usable
+    assert expired.reason is CacheLookupReason.EXPIRED

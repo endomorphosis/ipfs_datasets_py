@@ -2259,6 +2259,8 @@ class DuckDBProofStore:
         unified = self._resolve_unified_key(key)
         ceiling = self._trust_ceiling(max_trust_level, max_evidence_authority)
         current = time.time() if now is None else float(now)
+        if self._connection is None and not math.isfinite(current):
+            raise DuckDBProofStoreError("finite memory observation time required")
         with self._lock:
             if self._connection is not None:
                 if not math.isfinite(current):
@@ -2397,6 +2399,8 @@ class DuckDBProofStore:
         if _unqualified_legal_coverage(unified_entry):
             raise DuckDBProofStoreAuthorityError("whole-artifact proof requires one complete current context")
         current = time.time() if now is None else float(now)
+        if self._connection is None and not math.isfinite(current):
+            raise DuckDBProofStoreError("finite memory observation time required")
         with self._lock:
             if self._connection is not None:
                 if not math.isfinite(current):
