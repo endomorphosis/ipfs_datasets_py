@@ -85,6 +85,70 @@ class AgentTurnRecoveryTests(unittest.TestCase):
         self.assertEqual(decision(result, "dependent")["unaccepted_dependencies"], ["refused"])
         self.assert_metadata_only(result)
 
+    def test_codex_cyber_policy_terminal_errors_do_not_depend_on_english_message(self):
+        messages = (("absent", None), ("localized", "Anfrage durch Sicherheitsrichtlinie gestoppt."),
+                    ("null", None))
+        for status in ("failed", "interrupted", "completed"):
+            for label, message in messages:
+                with self.subTest(status=status, message=label):
+                    error = {"codexErrorInfo": "cyberPolicy",
+                             "details": {"request_id": "provider:original", "original": ["retained"]}}
+                    if label != "absent":
+                        error["message"] = message
+                    stopped = observation("refused", status=status, error=error)
+                    snapshot = frontier([
+                        task("refused", keys=["scope:refused"], used=1),
+                        task("alias", operation="operation:refused"),
+                        task("dependent", dependencies=["refused"]),
+                        task("independent", keys=["scope:independent"]),
+                        task("unauthorized", authorized=False),
+                    ], [stopped])
+                    original = deepcopy(snapshot)
+                    result = plan_agent_turn_recovery_v1(snapshot)
+                    self.assertEqual(result["selected_task_ids"], ["independent"])
+                    self.assertEqual(result["policy_holds"], [{
+                        "operation_key": "operation:refused", "task_id": "refused",
+                        "thread_id": stopped["thread_id"], "turn_id": stopped["turn_id"],
+                        "error": error, "evidence_refs": stopped["evidence_refs"],
+                    }])
+                    for task_id in ("refused", "alias"):
+                        self.assertIn("policy_refusal_requires_review", decision(result, task_id)["reasons"])
+                    self.assertEqual(decision(result, "dependent")["unaccepted_dependencies"], ["refused"])
+                    self.assertIn("not_authorized", decision(result, "unauthorized")["reasons"])
+                    self.assertEqual(snapshot, original)
+                    self.assert_metadata_only(result)
+
+    def test_codex_cyber_policy_retained_hold_blocks_alias_only_frontier(self):
+        error = {"codexErrorInfo": "cyberPolicy", "details": {"original": ["retained"]}}
+        stopped = observation("original", error=error)
+        first = plan_agent_turn_recovery_v1(frontier(
+            [task("original", used=1)], [stopped]))
+        result = plan_agent_turn_recovery_v1(frontier([
+            task("renamed", operation="operation:original"), task("independent"),
+        ], holds=first["policy_holds"]))
+        self.assertEqual(result["selected_task_ids"], ["independent"])
+        self.assertEqual(result["policy_holds"], first["policy_holds"])
+        self.assertEqual(result["policy_holds"][0]["error"], error)
+        self.assertEqual(result["policy_holds"][0]["evidence_refs"], stopped["evidence_refs"])
+        self.assertIn("policy_refusal_requires_review", decision(result, "renamed")["reasons"])
+        self.assertEqual(first["status"], "review_required")
+        self.assert_metadata_only(result)
+
+    def test_unrelated_codex_error_info_is_preserved_without_policy_hold(self):
+        for selector in ("responseStreamDisconnected", "contextWindowExceeded"):
+            with self.subTest(selector=selector):
+                error = {"codexErrorInfo": selector, "code": "runtime_error", "type": "worker_error",
+                         "message": "Stored diagnostic labels include cyberPolicy and policy_refusal.",
+                         "details": {"original": ["retained"]}}
+                snapshot = frontier([task("original", used=1), task("independent")],
+                                    [observation("original", error=error)])
+                result = plan_agent_turn_recovery_v1(snapshot)
+                self.assertEqual(result["policy_holds"], [])
+                self.assertEqual(result["selected_task_ids"], ["independent"])
+                self.assertEqual(result["preserved_snapshot"], snapshot)
+                self.assertIn("terminal_attempt_preserved", decision(result, "original")["reasons"])
+                self.assert_metadata_only(result)
+
     def test_explicit_structured_policy_codes_and_types_are_terminal(self):
         for selector in ("code", "type"):
             for value in ("policy_refusal", "content_filter", "safety_refusal"):
@@ -1037,6 +1101,38 @@ class PausedOwnerRecoveryV2Tests(unittest.TestCase):
                 self.assertEqual(third["policy_holds"], first["policy_holds"])
                 self.assertIn("policy_refusal_requires_review", decision(third, "alias")["reasons"])
 
+    def test_historical_codex_cyber_policy_cannot_be_erased_by_accepted_completion(self):
+        for status in ("inProgress", "observation_unavailable"):
+            with self.subTest(status=status):
+                error = {"codexErrorInfo": "cyberPolicy", "message": "Anfrage gesperrt.",
+                         "details": {"request_id": "provider:historical", "original": ["retained"]}}
+                original = observation("old", status=status, error=error, cleanup=False)
+                tasks = [task("owner", used=1), task("old", used=1),
+                         task("renamed", operation="operation:old"),
+                         task("dependent", dependencies=["old"]), task("independent")]
+                first = plan_agent_turn_recovery_v2(paused_owner_frontier(
+                    tasks, [observation("owner"), original], width=3))
+                closed = observation("old", status="completed", accepted=True,
+                                     thread=original["thread_id"], turn=original["turn_id"])
+                snapshot = paused_owner_frontier(tasks, [observation("owner"), closed], width=3)
+                snapshot["operation_history"] = deepcopy(first["operation_history"])
+                snapshot["reconciliation_history"] = deepcopy(first["reconciliation_history"])
+                # Reconstruct the refusal from retained history without a supplied hold.
+                self.assertEqual(snapshot["policy_holds"], [])
+                before = deepcopy(snapshot)
+                result = plan_agent_turn_recovery_v2(snapshot)
+                self.assertEqual(result["selected_task_ids"], ["independent"])
+                self.assertEqual(result["policy_holds"], [{
+                    "operation_key": "operation:old", "task_id": "old",
+                    "thread_id": original["thread_id"], "turn_id": original["turn_id"],
+                    "error": error, "evidence_refs": original["evidence_refs"],
+                }])
+                for task_id in ("old", "renamed"):
+                    self.assertIn("policy_refusal_requires_review", decision(result, task_id)["reasons"])
+                self.assertEqual(decision(result, "dependent")["unaccepted_dependencies"], ["old"])
+                self.assertEqual(snapshot, before)
+                self.assert_metadata_only(result)
+
     def test_higher_spent_count_with_retained_observation_is_preserved_and_never_reset(self):
         first = plan_agent_turn_recovery_v2(paused_owner_frontier([
             task("owner", used=1, limit=3), task("independent"),
@@ -1150,6 +1246,72 @@ class AgentTurnObservationCheckpointTests(unittest.TestCase):
         self.assertEqual(result['policy_holds'][0]['evidence_refs'], self.event()['evidence_refs'])
         self.assertIn('policy_refusal_requires_review', decision(result, 'alias')['reasons'])
         self.assertEqual(decision(result, 'dependent')['unaccepted_dependencies'], ['owner'])
+
+    def test_codex_cyber_policy_duplicate_checkpoint_preserves_evidence_and_counters(self):
+        snapshot = self.snapshot()
+        snapshot['tasks'][0]['max_attempts'] = 7
+        event = self.event(cleanup=False)
+        event['turn']['error'] = {
+            'codexErrorInfo': 'cyberPolicy', 'message': 'Anfrage gesperrt.',
+            'details': {'request_id': 'provider:checkpoint', 'original': ['retained']},
+        }
+        event['evidence_refs'].append({'path': 'saved/original-provider.json', 'sha256': 'd' * 64})
+        originals = deepcopy((snapshot, event))
+        first = self.prepare(snapshot, event)
+        second = self.prepare(first['next_frontier'], event)
+        self.assertEqual((snapshot, event), originals)
+        self.assertEqual(first['next_frontier'], second['next_frontier'])
+        self.assertEqual(second['next_frontier']['tasks'], snapshot['tasks'])
+        self.assertEqual(len(second['policy_holds']), 1)
+        self.assertEqual(second['policy_holds'], first['policy_holds'])
+        self.assertEqual(second['policy_holds'][0]['error'], event['turn']['error'])
+        self.assertEqual(second['policy_holds'][0]['evidence_refs'], event['evidence_refs'])
+        self.assertEqual(second['observation_checkpoint']['event'], event)
+        self.assertEqual(second['owner_reconciliation_requests'], [])
+
+    def test_codex_cyber_policy_unknown_cleanup_keeps_scope_and_capacity(self):
+        for width, selected in ((1, []), (2, ['independent'])):
+            with self.subTest(width=width):
+                snapshot = self.snapshot()
+                snapshot['max_parallel'] = width
+                snapshot['tasks'].append(task('overlap', keys=['scope:owner']))
+                event = self.event(cleanup=False)
+                event['turn']['error'] = {'codexErrorInfo': 'cyberPolicy'}
+                result = self.prepare(snapshot, event)
+                self.assertEqual(result['selected_task_ids'], selected)
+                self.assertEqual(result['cleanup_required'], ['owner'])
+                self.assertEqual(result['occupied_slots'], 1)
+                self.assertEqual(result['poll_targets'], [])
+                self.assertIn('exclusive_scope_held', decision(result, 'overlap')['reasons'])
+                if width == 1:
+                    self.assertIn('parallel_capacity_full', decision(result, 'independent')['reasons'])
+                self.assertEqual(len(result['policy_holds']), 1)
+                self.assertEqual(result['policy_holds'][0]['error'], event['turn']['error'])
+                self.assertEqual(result['next_frontier']['observations'][0]['cleanup_confirmed'], False)
+
+    def test_codex_cyber_policy_pause_and_runwide_holds_preserve_review_evidence(self):
+        for mode in ('pause', 'usage_limit', 'policy_hold'):
+            with self.subTest(mode=mode):
+                snapshot = self.snapshot()
+                if mode == 'pause':
+                    snapshot['goal_control']['intent']['state'] = 'paused'
+                else:
+                    snapshot['execution_hold'] = {
+                        'kind': mode, 'reason': 'Existing run-wide restriction.',
+                        'evidence_refs': [{'path': 'saved/run-hold.json', 'sha256': 'e' * 64}],
+                    }
+                event = self.event(cleanup=False)
+                event['turn']['error'] = {'codexErrorInfo': 'cyberPolicy'}
+                originals = deepcopy((snapshot, event))
+                result = self.prepare(snapshot, event)
+                self.assertEqual(result['selected_task_ids'], [])
+                self.assertEqual(result['owner_reconciliation_requests'], [])
+                self.assertEqual(len(result['policy_holds']), 1)
+                self.assertEqual(result['policy_holds'][0]['error'], event['turn']['error'])
+                self.assertEqual(result['policy_holds'][0]['evidence_refs'], event['evidence_refs'])
+                self.assertEqual(result['next_frontier']['execution_hold'], snapshot['execution_hold'])
+                self.assertEqual(result['next_frontier']['goal_control'], snapshot['goal_control'])
+                self.assertEqual((snapshot, event), originals)
 
     def test_checkpoint_preserves_inputs_and_binds_exact_json(self):
         snapshot, event = self.snapshot(), self.event()
@@ -1336,6 +1498,52 @@ class AgentTurnObservationCheckpointCliTests(unittest.TestCase):
             self.assertEqual(len(result['next_frontier']['policy_holds']), 1)
             self.assertEqual((source.read_bytes(), event.read_bytes()), original)
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+
+    def test_cli_structured_cyber_policy_commits_original_refusal_and_independent_selection(self):
+        import os
+        for label, message in (("absent", None), ("localized", "Anfrage gesperrt.")):
+            with self.subTest(message=label), tempfile.TemporaryDirectory() as directory:
+                source, event_path, output = self.inputs(Path(directory))
+                snapshot = json.loads(source.read_bytes())
+                snapshot['tasks'][0]['max_attempts'] = 7
+                snapshot['tasks'] += [task('alias', operation='operation:owner'),
+                                      task('dependent', dependencies=['owner']),
+                                      task('unauthorized', authorized=False)]
+                event = json.loads(event_path.read_bytes())
+                event['cleanup_confirmed'] = False
+                event['turn']['error'] = {
+                    'codexErrorInfo': 'cyberPolicy',
+                    'details': {'request_id': 'provider:cli-original', 'original': ['retained']},
+                }
+                if label == 'localized':
+                    event['turn']['error']['message'] = message
+                source.write_text(json.dumps(snapshot))
+                event_path.write_text(json.dumps(event))
+                original_bytes = (source.read_bytes(), event_path.read_bytes())
+                with patch.object(self.cli.os, 'fsync', wraps=os.fsync) as synced:
+                    code, stdout, stderr = self.invoke(self.argv(source, event_path, output))
+                self.assertEqual((code, stdout, stderr), (0, '', ''))
+                self.assertEqual(synced.call_count, 2)
+                result = json.loads(output.read_bytes())
+                self.assertEqual(result['selected_task_ids'], ['independent'])
+                self.assertIn('policy_refusal_requires_review', decision(result, 'alias')['reasons'])
+                self.assertEqual(decision(result, 'dependent')['unaccepted_dependencies'], ['owner'])
+                self.assertIn('not_authorized', decision(result, 'unauthorized')['reasons'])
+                self.assertEqual(len(result['policy_holds']), 1)
+                self.assertEqual(result['policy_holds'][0]['error'], event['turn']['error'])
+                self.assertEqual(result['policy_holds'][0]['evidence_refs'], event['evidence_refs'])
+                self.assertEqual(result['next_frontier']['policy_holds'], result['policy_holds'])
+                self.assertEqual(result['next_frontier']['tasks'], snapshot['tasks'])
+                self.assertEqual(result['observation_checkpoint']['event'], event)
+                self.assertIs(result['next_frontier']['observations'][0]['cleanup_confirmed'], False)
+                self.assertEqual(result['cleanup_required'], ['owner'])
+                self.assertEqual(result['occupied_slots'], 1)
+                for key in ('dispatch_authorized', 'retries_authorized', 'attempt_budgets_reset',
+                            'workers_started', 'owner_resume_authorized', 'goal_mutation_authorized',
+                            'goal_complete', 'admitted'):
+                    self.assertIs(result[key], False, key)
+                self.assertIs(result['requires_durable_checkpoint_before_claim'], True)
+                self.assertEqual((source.read_bytes(), event_path.read_bytes()), original_bytes)
 
     def test_observation_mode_requires_output_before_any_input_read(self):
         with patch.object(self.cli, '_read_handoff_metadata_v2') as read:
