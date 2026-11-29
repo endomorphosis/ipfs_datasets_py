@@ -903,7 +903,8 @@ REVIEWED_PHYSICAL_CROSSWALK_PROFILE = "identity-text-complete-reviewed-graph/v1"
 
 def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_request_sha256: str,
         reviewed_version: int, _observe_checked_context=None, _native_transport="chunk-index/v1",
-        original_parent_handle=None, replay_retained_artifacts=False, _retained_paired_cache_files=None) -> dict:
+        original_parent_handle=None, replay_retained_artifacts=False, _retained_paired_cache_files=None,
+        _observe_law_viewer=None) -> dict:
     """Replay a reviewed, exact physical law/span/entity-to-IR component.
 
     Crosswalk bytes are versioned cross-reference dependencies of every reviewed
@@ -955,6 +956,11 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     if _observe_checked_context is not None:
         _need(reviewed_version in (3, 4) and type(_observe_checked_context) is _types.FunctionType,
               "one finite internal V3 context observer required")
+    if _observe_law_viewer is not None:
+        _need(reviewed_version == 4 and type(_observe_law_viewer) is _types.FunctionType,
+              "one finite internal V4 viewer observer required")
+    has_observer = _observe_checked_context is not None or _observe_law_viewer is not None
+    if has_observer:
         _joined_release_guard()
     joined_guard = _joined_release_guard
     joined_guard_code = joined_guard.__code__
@@ -1477,7 +1483,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             _need(node_cids == {node["record_cid"] for node in graph_nodes}
                   and edge_cids == {edge["record_cid"] for edge in graph_edges},
                   "materialized entity mapping must exhaust the complete reviewed graph node and edge populations")
-            if _observe_checked_context is None:
+            if not has_observer:
                 # Close the original generation, not a freshly repinned replacement.
                 if reviewed_version in (3, 4):
                     physical_owner_fence()
@@ -1491,18 +1497,19 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 closed = core_replay()
                 _need(same(opened, closed), "complete source/IR/cache/graph/review generation changed during physical replay")
             else:
-                context = captured_context[0]
-                context["physical_request_sha256"] = expected_request_sha256
-                identity_keys = ("st_dev", "st_ino", "st_mode", "st_nlink", "st_uid", "st_gid",
-                                 "st_size", "st_mtime_ns", "st_ctime_ns")
-                law_fence()
-                entity_fence()
-                context["physical_files"] = (
-                    (str(law_path), tuple(getattr(law_path.lstat(), key) for key in identity_keys),
-                     law_artifact.content),
-                    (str(entity_path), tuple(getattr(entity_path.lstat(), key) for key in identity_keys),
-                     entity_raw))
-                context_snapshot = _physical_replay_context_snapshot(context)
+                if _observe_checked_context is not None:
+                    context = captured_context[0]
+                    context["physical_request_sha256"] = expected_request_sha256
+                    identity_keys = ("st_dev", "st_ino", "st_mode", "st_nlink", "st_uid", "st_gid",
+                                     "st_size", "st_mtime_ns", "st_ctime_ns")
+                    law_fence()
+                    entity_fence()
+                    context["physical_files"] = (
+                        (str(law_path), tuple(getattr(law_path.lstat(), key) for key in identity_keys),
+                         law_artifact.content),
+                        (str(entity_path), tuple(getattr(entity_path.lstat(), key) for key in identity_keys),
+                         entity_raw))
+                    context_snapshot = _physical_replay_context_snapshot(context)
                 closed_state = {}
 
                 def close_law():
@@ -1523,13 +1530,21 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
 
                 def close_context():
                     observer_owner_fence()
-                    _need(_physical_replay_context_snapshot(context) == context_snapshot,
-                          "complete current replay inputs changed during physical observation")
+                    if _observe_checked_context is not None:
+                        _need(_physical_replay_context_snapshot(context) == context_snapshot,
+                              "complete current replay inputs changed during physical observation")
 
                 observer_error = None
                 try:
                     # The return is deliberately ignored; observation grants no authority.
-                    _observe_checked_context(context)
+                    if _observe_checked_context is not None:
+                        _observe_checked_context(context)
+                    if _observe_law_viewer is not None:
+                        _observe_law_viewer({
+                            "request_sha256": expected_request_sha256,
+                            "hf_package": opened["hf_package"],
+                            "datasets": opened["datasets"],
+                        })
                 except BaseException as error:
                     observer_error = error
                 finally:
@@ -1579,14 +1594,14 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             closing_failures.append(error)
         raise
     finally:
-        if _observe_checked_context is not None:
+        if has_observer:
             _physical_complete_checks_v1((
                 ("post-close physical Source generation", physical_owner_fence),
                 ("post-close loaded owners", observer_owner_fence)),
                 primary=pending_error, _closing_failures=closing_failures)
     # Both original physical file scopes have completed their final byte/stat
     # checks and closed. Do the final source-generation check after that custody.
-    if _observe_checked_context is None:
+    if not has_observer:
         physical_owner_fence()
     return report
 
@@ -2592,8 +2607,9 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
 
     An independently pinned law viewer receipt and its original-owner
     verifier opt into evidence for the law repository's viewer files and
-    default Parquet members. The law viewer scope leaves all broader
-    release-readiness decisions with their existing owners.
+    default Parquet members. The verifier runs inside physical replay before
+    the final local custody checks. Broader release-readiness decisions stay
+    with their existing owners.
     """
     _release_v4_policy()
     _need(type(include_declared_eligibility) is bool, "explicit boolean eligibility selection required")
@@ -2650,11 +2666,19 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
                     whole_project_artifact_sha256s=whole_project_artifact_sha256s)
             observations.append((review, checked, whole_project))
 
+    viewer_observer = None
+    viewer_observations = []
+    if law_viewer_readback is not None:
+        def viewer_observer(replayed):
+            viewer_observations.append(_bind_physical_v4_law_viewer(
+                request_raw, replayed, viewer_raw, viewer_sha256, verify_original_law_viewer_readback
+            ))
+
     report = _validate_uscode_release_physical_closure(request_raw,
         expected_request_sha256=expected_request_sha256, reviewed_version=4,
         _native_transport="direct-packet/v1", _observe_checked_context=observer,
         replay_retained_artifacts=replay_retained_artifacts,
-        _retained_paired_cache_files=retained_paired_cache_files)
+        _retained_paired_cache_files=retained_paired_cache_files, _observe_law_viewer=viewer_observer)
     whole_project = None
     if observer is not None:
         _need(len(observations) == 1, "exactly one closed current review observation required")
@@ -2664,10 +2688,9 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
             report["checked_native_observation"] = checked
         if whole_project is not None:
             report["checked_whole_project_observation"] = whole_project
-    if law_viewer_readback is not None:
-        report["immutable_law_viewer_readback"] = _bind_physical_v4_law_viewer(
-            request_raw, report, viewer_raw, viewer_sha256,
-            verify_original_law_viewer_readback)
+    if viewer_observer is not None:
+        _need(len(viewer_observations) == 1, "exactly one closed law viewer observation required")
+        report["immutable_law_viewer_readback"] = viewer_observations[0]
         report["immutable_law_viewer_readback_verified"] = True
     if include_declared_eligibility:
         report.update(_declared_physical_release_eligibility(request_raw, report))
