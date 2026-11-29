@@ -4779,3 +4779,8 @@ On the same physical paths with the same fictional signers, both setup paths emi
 ## Evidence688 — Use the standard JSON string encoder for canonical scalar bytes
 
 Use the standard string-escaping primitive for canonical UTF-8 JSON strings, retaining the existing byte, NUL, and UTF-8 checks. All 137 owning cases passed. Three interpretation-review cases failed at the existing graph dependency pin. The same three node IDs and failure messages were reproduced on the unchanged published base. [Exact qualification evidence](/tmp/Guide687-P2-scalar-wire-ordinary-b6WYkf06/actual-composed-qualification-Evidence688.json)
+
+
+## Evidence689 — Refresh the two exact graph dependency pins
+
+The counted and parent profiles now pin the current canonical graph dependency. The exact graph-owner path, SHA-256, and retained producer checks remain enforced. All 13 selected cases passed, including the three previously failing parent cases and the dependency tamper controls. [Exact qualification evidence](/tmp/Guide688-P2-graph-pins-ordinary13-oAf54h4q/actual-composed-qualification-Evidence689.json)

@@ -40941,6 +40941,18 @@
       "root": "artifact_workspace",
       "scope": "Canonical scalar string escaping in the existing correspondence producer and exact scoped retention.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/refresh_two_exact_graph_dependency_pins_20261129",
+      "evidence_ordinal": 689,
+      "id": "refresh-two-exact-graph-dependency-pins-20261129",
+      "observed_bytes": 2018,
+      "observed_sha256": "b830554489ba3b46f7b71a0f7732a9b48e855433d595ec6cf4fddeaf3e52880c",
+      "path": "/tmp/Guide688-P2-graph-pins-ordinary13-oAf54h4q/actual-composed-qualification-Evidence689.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "The existing counted and parent interpretation-review graph producer checks and 13 software fixture cases.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

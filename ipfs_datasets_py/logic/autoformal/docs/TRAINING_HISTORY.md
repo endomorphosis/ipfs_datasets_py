@@ -3920,3 +3920,8 @@ The Guide 686 aggregate recorded 48 passes before SIGXCPU interrupted paired-cac
 ## Evidence688 — Use the standard JSON string encoder for canonical scalar bytes
 
 The separate unprofiled paired-cache five-case run passed and used 32.13 CPU seconds for its test loop. The prior five-case loop recorded 31.43 CPU seconds. These runs establish no end-to-end speedup. The earlier aggregate CPU stops remain retained. The full 53-case suite and mixed Native qualification remain open. [Exact qualification evidence](/tmp/Guide687-P2-scalar-wire-ordinary-b6WYkf06/actual-composed-qualification-Evidence688.json)
+
+
+## Evidence689 — Refresh the two exact graph dependency pins
+
+The historical dependency body and failure receipts remain available under their original pins. This scoped software qualification leaves aggregate53, mixed Native and legal admission open. [Exact qualification evidence](/tmp/Guide688-P2-graph-pins-ordinary13-oAf54h4q/actual-composed-qualification-Evidence689.json)
