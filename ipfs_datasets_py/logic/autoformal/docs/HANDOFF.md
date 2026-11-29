@@ -4734,3 +4734,8 @@ The mixed TDFOL profile checks both ordered role applications and the Object res
 ## Evidence679 — Bind checked feedback to its citation and retain the v563 type capture
 
 Checked feedback requires the current citation on a reviewed source already matched to the selected obligation. The new v563 FOL type capture independently verifies the retained plan and preserves the governing-definition premise in the typed claim. [Exact qualification evidence](/tmp/Guide678-v563-and-cited-feedback-integration-qRiAXLLx/actual-composed-qualification-Evidence679.json)
+
+
+## Evidence680 — Verify inside and absent exception scope through both reconstruction directions
+
+Six cases cover obligation, permission, and prohibition with an explicit exception inside the modality or no explicit negated exception. Each case keeps its typed syntax and ordered argument roles and differs from the outside-exception case. The absent-exception fixture retains its positive condition. [Exact qualification evidence](/tmp/Guide679-P6-exception-scope-ordinary-dah3Gmln/actual-composed-qualification-Evidence680.json)

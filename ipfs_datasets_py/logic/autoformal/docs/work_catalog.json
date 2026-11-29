@@ -40833,6 +40833,18 @@
       "root": "artifact_workspace",
       "scope": "Exact citation binding at the proof-feedback gate, plus a separate same-plan Native capture and public FOL projection on Guide678.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/verify_inside_and_absent_exception_reconstruction_roundtrip_20261129",
+      "evidence_ordinal": 680,
+      "id": "verify-inside-and-absent-exception-reconstruction-roundtrip-20261129",
+      "observed_bytes": 1317,
+      "observed_sha256": "7e2c6df5736cb92c8634eeb0cd371f2995bd510ff7f76c2f5b77ec1958b48eb7",
+      "path": "/tmp/Guide679-P6-exception-scope-ordinary-dah3Gmln/actual-composed-qualification-Evidence680.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Six authored exception-scope round trips through the existing relational reconstruction owner, with separate retained-release CLI evidence.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

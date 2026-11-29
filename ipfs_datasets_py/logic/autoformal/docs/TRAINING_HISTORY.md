@@ -3875,3 +3875,8 @@ All 114 selected software cases passed, including the reproduced FOL metadata mi
 ## Evidence679 — Bind checked feedback to its citation and retain the v563 type capture
 
 The citation cohort went from 7 passed and 2 failed to 9 passed. One separate bounded Lake run from 40 source inputs compiled 11 modules with 30 original empty-axiom observations and one alias observation. The public replay produced the exact conditional claim and all owned Source and resource handles closed. The fictional result carries no legal or corpus admission. Mixed TDFOL still needs a separately selected capture. [Exact qualification evidence](/tmp/Guide678-v563-and-cited-feedback-integration-qRiAXLLx/actual-composed-qualification-Evidence679.json)
+
+
+## Evidence680 — Verify inside and absent exception scope through both reconstruction directions
+
+The normal owning test run passed all six cases. Separately, the existing retained v563 release CLI saved and reloaded the genuine handoff with identical bytes and unchanged eligibility views. The current mixed preflight stopped after 40 of 53 ordinary cases reached the existing CPU limit. Mixed Native work remains unselected and all source and resource bounds were preserved. [Exact qualification evidence](/tmp/Guide679-P6-exception-scope-ordinary-dah3Gmln/actual-composed-qualification-Evidence680.json)
