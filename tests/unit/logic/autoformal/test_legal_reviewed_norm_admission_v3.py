@@ -1070,3 +1070,25 @@ def test_reviewed_v3_dependency_manifest_cannot_replace_independent_process_evid
     assert "whole_body_and_independent_process_evidence_required_for_each_review_obligation" in report["blockers"]
     assert report["permitted_uses"] == []
     assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+
+
+def test_reviewed_v3_repackaged_view_across_source_ids_requires_alignment(sibling, mixed_case):
+    original, alternate = fixture.reviewed_repeated_permission_source_v2(
+        mixed_case, "different_unaligned_view_across_source_ids")
+    first, second = original["source_version"], alternate["source_version"]
+    first_use, second_use = original["occurrence"], alternate["occurrence"]
+    assert first["source_id"] != second["source_id"]
+    assert all(first[key] == second[key] for key in ("release_id", "edition", "provision_id"))
+    assert first["raw_artifact"]["sha256"] != second["raw_artifact"]["sha256"]
+    assert first["extracted_view"]["sha256"] != second["extracted_view"]["sha256"]
+    assert first_use["span_text"] == second_use["span_text"]
+    assert first_use["span_sha256"] == second_use["span_sha256"]
+    assert first_use["record_cid"] != second_use["record_cid"]
+    first_view = mixed_case["source_inputs"][original["unit_id"]]["extracted_text"]
+    second_view = mixed_case["source_inputs"][alternate["unit_id"]]["extracted_text"]
+    assert second_view == "\n" + first_view
+    assert all(second_use[key] == first_use[key] + 1 for key in
+               ("start_char", "end_char", "start_utf8", "end_utf8"))
+
+    with pytest.raises(ValueError, match="unsupported source-view alignment"):
+        prepare(sibling, mixed_case)

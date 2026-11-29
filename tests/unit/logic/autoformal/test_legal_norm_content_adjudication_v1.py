@@ -1846,7 +1846,10 @@ def reviewed_repeated_permission_source_v2(case, mutation):
         identity["release_id"] += ":separately-reviewed-legal-release"
     elif mutation == "different_edition":
         identity["edition"] += ":separately-reviewed-legal-edition"
-    relabeled_repackage = mutation in ("repackaged_source_id", "overlapping_repackage_source_id")
+    relabeled_repackage = mutation in (
+        "repackaged_source_id", "overlapping_repackage_source_id",
+        "different_unaligned_view_across_source_ids",
+    )
     if relabeled_repackage:
         identity["source_id"] = alternate["unit_id"]
     alternate["document_revision"] = original["document_revision"]
@@ -1887,7 +1890,10 @@ def reviewed_repeated_permission_source_v2(case, mutation):
         if mutation == "nonoverlapping_paragraphs_different_source_id":
             alternate_identity["source_id"] = alternate["unit_id"]
         install(alternate, alternate_identity, view, raw, original_length + 1, len(view), "identity/v1")
-    elif mutation in ("different_unaligned_view", "different_view_and_document_revision_label"):
+    elif mutation in (
+        "different_unaligned_view", "different_view_and_document_revision_label",
+        "different_unaligned_view_across_source_ids",
+    ):
         view = "\n" + text
         install(alternate, identity, view, view.encode("utf-8"), 1, len(view), "identity/v1")
     elif mutation == "physical_alias":
@@ -2218,3 +2224,23 @@ def test_reviewed_v2_dependency_manifest_cannot_replace_independent_process_evid
     assert report["blockers"] == ["whole_body_and_independent_process_evidence_required_for_each_review_obligation"]
     assert report["permitted_uses"] == []
     assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+
+
+def test_reviewed_v2_aliased_extracted_view_cannot_create_second_use(owner, reviewed_case_v2):
+    case = reviewed_case_v2
+    original, alternate = reviewed_repeated_permission_source_v2(
+        case, "different_unaligned_view_across_source_ids"
+    )
+    first, second = original["source_version"], alternate["source_version"]
+    assert all(first[key] == second[key] for key in ("release_id", "edition", "provision_id"))
+    assert first["source_id"] != second["source_id"]
+    assert first["raw_artifact"]["sha256"] != second["raw_artifact"]["sha256"]
+    assert first["extracted_view"]["sha256"] != second["extracted_view"]["sha256"]
+    assert original["occurrence"]["span_text"] == alternate["occurrence"]["span_text"]
+    assert original["occurrence"]["start_char"] + 1 == alternate["occurrence"]["start_char"]
+    reviewed_refresh_manifest_v2(case)
+
+    with pytest.raises(ValueError, match="unsupported source-view alignment"):
+        owner.prepare_reviewed_norm_admission_v2(case["declaration"], **reviewed_prepare_arguments_v2(case))
+    with pytest.raises(ValueError, match="unsupported source-view alignment"):
+        assess_reviewed_fixture_v2(owner, case)

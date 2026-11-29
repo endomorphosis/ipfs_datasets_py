@@ -541,7 +541,8 @@ class _ReviewedSourceUseTracker:
 
     For the same release, edition, provision and exact extracted view, raw
     representations and source labels cannot create additional uses.
-    Different views of one declared source require an alignment contract.
+    Different views of one declared provision revision require an alignment
+    contract, regardless of the source label or raw representation.
     One raw artifact also has one coordinate view in this conservative profile;
     cross-view alignment witnesses remain unsupported even across those identities.
     """
@@ -567,11 +568,10 @@ class _ReviewedSourceUseTracker:
                 for parent, begin, finish in self.physical_norm_intervals),
                 "overlapping interpretations are not two distinct normative uses")
         legal_revision = (version["release_id"], version["edition"], version["provision_id"])
-        logical_source = (version["source_id"], *legal_revision)
-        _need(logical_source not in self.logical_views or self.logical_views[logical_source] == view_sha,
-              "different extracted views of one logical source revision require unsupported source-view alignment")
         _need(raw_sha not in self.raw_views or self.raw_views[raw_sha] == view_sha,
               "same raw source across different extracted views requires unsupported source-view alignment")
+        _need(legal_revision not in self.logical_views or self.logical_views[legal_revision] == view_sha,
+              "different extracted views of one legal provision revision require unsupported source-view alignment")
         # Compare coordinates only within the same exact view of this legal revision.
         logical_parent = (*legal_revision, view_sha)
         logical = (logical_parent, start, end)
@@ -582,7 +582,7 @@ class _ReviewedSourceUseTracker:
                 for parent, begin, finish in self.logical_norm_intervals),
                 "overlapping logical source interpretations are not two distinct normative uses")
         self.physical_occurrences.add(physical)
-        self.logical_views[logical_source] = view_sha
+        self.logical_views[legal_revision] = view_sha
         self.raw_views[raw_sha] = view_sha
         self.logical_occurrences.add(logical)
         if unit["kind"] == "norm":
