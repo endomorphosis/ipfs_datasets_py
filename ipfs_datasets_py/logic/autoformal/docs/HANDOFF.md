@@ -4744,3 +4744,8 @@ Six cases cover obligation, permission, and prohibition with an explicit excepti
 ## Evidence681 — Reject nonfinite proof-cache entry expiry inputs
 
 Direct proof-cache entry helpers reject nonfinite observation times and selected TTLs before computing expiry. The tests cover backwards observation time, the exact expiry boundary, and disabled zero TTL. [Exact qualification evidence](/tmp/Guide680-P1-entry-finite-ordinary-nyv3sjzo/actual-composed-qualification-Evidence681.json)
+
+
+## Evidence682 — Build the selected V4 release fixture once
+
+The V4 release fixture builds its source-use preservation artifact directly and retains the existing signed-review, physical replay and detached custody checks. With identical fictional signers and physical files, the old and revised fixtures produced identical request bytes and the same 10-module, 39-file project with 30 conditional obligations. [Exact qualification evidence](/tmp/Guide681-P2-release-fixture-efficiency-yt5h4gqw/actual-composed-qualification-Evidence682.json)

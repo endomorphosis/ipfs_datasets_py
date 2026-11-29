@@ -3885,3 +3885,8 @@ The normal owning test run passed all six cases. Separately, the existing retain
 ## Evidence681 — Reject nonfinite proof-cache entry expiry inputs
 
 The owning file passed all 125 ordinary tests under the existing cooperative resource bounds. Collection, execution and JUnit matched in order, including the previous 115 cases and 10 new cases. Both modified files and the common store were observed during compilation. This evidence is scoped to the ordinary cache tests. [Exact qualification evidence](/tmp/Guide680-P1-entry-finite-ordinary-nyv3sjzo/actual-composed-qualification-Evidence681.json)
+
+
+## Evidence682 — Build the selected V4 release fixture once
+
+On the Guide680 base with the exact patch, the selected legacy V3 control and V4 retained-request replay both passed. Fixture construction took 49.98 seconds before and 44.87 seconds after in the controlled comparison. Current publication reconciled the exact file and exercised-role pins against Guide681. The earlier 53-case preflight remains incomplete after its CPU stop. Mixed Native execution remains unselected. [Exact qualification evidence](/tmp/Guide681-P2-release-fixture-efficiency-yt5h4gqw/actual-composed-qualification-Evidence682.json)

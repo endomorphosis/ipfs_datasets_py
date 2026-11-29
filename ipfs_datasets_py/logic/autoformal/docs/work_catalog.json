@@ -40857,6 +40857,18 @@
       "root": "artifact_workspace",
       "scope": "Finite observation time and selected TTL enforcement in direct VerificationCacheEntry helpers.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/retain_exact_v4_fixture_under_existing_cpu_boundary_20261129",
+      "evidence_ordinal": 682,
+      "id": "retain-exact-v4-fixture-under-existing-cpu-boundary-20261129",
+      "observed_bytes": 1309,
+      "observed_sha256": "bf49f9be76298c790216c18455ec4b21d023776c0862b426bdbc6967e5521816",
+      "path": "/tmp/Guide681-P2-release-fixture-efficiency-yt5h4gqw/actual-composed-qualification-Evidence682.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Test-only removal of an unused preservation build from construction of the selected V4 release fixture.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
