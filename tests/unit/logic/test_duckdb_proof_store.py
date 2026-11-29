@@ -1194,3 +1194,35 @@ def test_verification_cache_entry_preserves_finite_age_strict_expiry_and_zero_tt
         now=1_000_000, positive_ttl_seconds=0, negative_ttl_seconds=5,
     ) is False
     assert entry.to_dict() == before
+
+
+@pytest.mark.parametrize("ttl", [pytest.param(10**400, id="large-positive"), pytest.param(-(10**400), id="large-negative")])
+def test_verification_cache_entry_preserves_large_finite_integer_ttl(ttl):
+    from ipfs_datasets_py.logic.backends.cache_protocol import VerificationCacheEntry
+    entry = VerificationCacheEntry.from_typed_result(
+        _unified_key().to_verification_cache_key(), _theorem(), created_at=100.0,
+    )
+    before = entry.to_dict()
+    assert entry.is_expired(positive_ttl_seconds=ttl, negative_ttl_seconds=5, now=111.0) is False
+    assert entry.to_dict() == before
+
+
+def test_verification_cache_entry_still_validates_int_subclass_finiteness():
+    from ipfs_datasets_py.logic.backends.cache_protocol import (
+        VerificationCacheEntry,
+        VerificationCacheError,
+    )
+
+    class NonfiniteTTL(int):
+        def __float__(self):
+            return float("nan")
+
+    entry = VerificationCacheEntry.from_typed_result(
+        _unified_key().to_verification_cache_key(), _theorem(), created_at=100.0,
+    )
+    before = entry.to_dict()
+    with pytest.raises(VerificationCacheError, match="selected TTL must be finite"):
+        entry.is_expired(
+            positive_ttl_seconds=NonfiniteTTL(10), negative_ttl_seconds=5, now=111.0,
+        )
+    assert entry.to_dict() == before

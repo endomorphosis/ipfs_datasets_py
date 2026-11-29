@@ -499,7 +499,7 @@ class VerificationCacheEntry:
             if self.polarity is CachePolarity.NEGATIVE
             else positive_ttl_seconds
         )
-        if not math.isfinite(ttl):
+        if type(ttl) is not int and not math.isfinite(ttl):
             raise VerificationCacheError("selected TTL must be finite")
         if ttl <= 0:
             return False
