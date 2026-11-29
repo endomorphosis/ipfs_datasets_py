@@ -40821,6 +40821,18 @@
       "root": "artifact_workspace",
       "scope": "Authored mixed TDFOL fixtures, replayed exact v508 FOL capture, and separate preparation of the v563 FOL probe.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/bind_cited_proof_feedback_and_retain_same_plan_v563_capture_20261129",
+      "evidence_ordinal": 679,
+      "id": "bind-cited-proof-feedback-and-retain-same-plan-v563-capture-20261129",
+      "observed_bytes": 1553,
+      "observed_sha256": "13d2a855fc9575baf328175358f5db74931b2ba9366c7dcb18c4498c2b4199f6",
+      "path": "/tmp/Guide678-v563-and-cited-feedback-integration-qRiAXLLx/actual-composed-qualification-Evidence679.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Exact citation binding at the proof-feedback gate, plus a separate same-plan Native capture and public FOL projection on Guide678.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

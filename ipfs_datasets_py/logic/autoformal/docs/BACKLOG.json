@@ -6133,6 +6133,16 @@
       },
       "record_id": "preserve-mixed-roles-and-object-atom-restriction-in-physical-claims-20261129",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "bind_cited_proof_feedback_and_retain_same_plan_v563_capture_20261129": {
+      "evidence_ordinal": 679,
+      "facts": {
+        "bytes": 1553,
+        "path": "/tmp/Guide678-v563-and-cited-feedback-integration-qRiAXLLx/actual-composed-qualification-Evidence679.json",
+        "sha256": "13d2a855fc9575baf328175358f5db74931b2ba9366c7dcb18c4498c2b4199f6"
+      },
+      "record_id": "bind-cited-proof-feedback-and-retain-same-plan-v563-capture-20261129",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

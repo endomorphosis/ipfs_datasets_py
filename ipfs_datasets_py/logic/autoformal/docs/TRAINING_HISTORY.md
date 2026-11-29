@@ -3870,3 +3870,8 @@ The selected ordinary suite passed 78 cases. A separate replay of the saved fict
 ## Evidence678 — Retain mixed TDFOL role order and the Object premise in kernel claims
 
 All 114 selected software cases passed, including the reproduced FOL metadata mismatch and 31 authored mixed expression controls. The prior v508 FOL projection stayed byte-identical. The retained v563 FOL plan prepared 40 files across 11 modules and rejected both the capture-free build log and the v508 cross-plan capture. Same-plan v563 and mixed type captures remain pending. No new Native execution or legal review occurred. [Exact qualification evidence](/tmp/Guide677-P2-mixed-kernel-7bYCcM3G/actual-composed-qualification-Evidence678.json)
+
+
+## Evidence679 — Bind checked feedback to its citation and retain the v563 type capture
+
+The citation cohort went from 7 passed and 2 failed to 9 passed. One separate bounded Lake run from 40 source inputs compiled 11 modules with 30 original empty-axiom observations and one alias observation. The public replay produced the exact conditional claim and all owned Source and resource handles closed. The fictional result carries no legal or corpus admission. Mixed TDFOL still needs a separately selected capture. [Exact qualification evidence](/tmp/Guide678-v563-and-cited-feedback-integration-qRiAXLLx/actual-composed-qualification-Evidence679.json)

@@ -4729,3 +4729,8 @@ The existing kernel-claim owner projects one independently pinned physical FOL t
 ## Evidence678 — Retain mixed TDFOL role order and the Object premise in kernel claims
 
 The mixed TDFOL profile checks both ordered role applications and the Object restriction of the captured mixed atom interpretation. The FOL profile requires its explicit unchanged-atom binding. A projected claim retains the governing-definition premise and carries zero external assumptions. [Exact qualification evidence](/tmp/Guide677-P2-mixed-kernel-7bYCcM3G/actual-composed-qualification-Evidence678.json)
+
+
+## Evidence679 — Bind checked feedback to its citation and retain the v563 type capture
+
+Checked feedback requires the current citation on a reviewed source already matched to the selected obligation. The new v563 FOL type capture independently verifies the retained plan and preserves the governing-definition premise in the typed claim. [Exact qualification evidence](/tmp/Guide678-v563-and-cited-feedback-integration-qRiAXLLx/actual-composed-qualification-Evidence679.json)
