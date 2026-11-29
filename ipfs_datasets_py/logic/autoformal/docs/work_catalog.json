@@ -40881,6 +40881,18 @@
       "root": "artifact_workspace",
       "scope": "Test fixture efficiency for the existing V4 retention overwrite and changed-live-bytes refusals.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/preserve_large_integer_proof_cache_ttls_20261129",
+      "evidence_ordinal": 684,
+      "id": "preserve-large-integer-proof-cache-ttls-20261129",
+      "observed_bytes": 1279,
+      "observed_sha256": "163e0c9c93cba2aeb8779893e4534bc26e5efd3b3bbaf5f356868c5dd6437d41",
+      "path": "/tmp/Guide683-P1-integer-TTL-ordinary-dgrvq13k/actual-composed-qualification-Evidence684.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Direct proof-cache entry TTL compatibility for built-in integers and retained nonfinite validation.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

@@ -6183,6 +6183,16 @@
       },
       "record_id": "avoid-unused-realization-in-v4-release-refusal-cases-20261129",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "preserve_large_integer_proof_cache_ttls_20261129": {
+      "evidence_ordinal": 684,
+      "facts": {
+        "bytes": 1279,
+        "path": "/tmp/Guide683-P1-integer-TTL-ordinary-dgrvq13k/actual-composed-qualification-Evidence684.json",
+        "sha256": "163e0c9c93cba2aeb8779893e4534bc26e5efd3b3bbaf5f356868c5dd6437d41"
+      },
+      "record_id": "preserve-large-integer-proof-cache-ttls-20261129",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

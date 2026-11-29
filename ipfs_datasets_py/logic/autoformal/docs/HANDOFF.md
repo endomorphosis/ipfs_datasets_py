@@ -4754,3 +4754,8 @@ The V4 release fixture builds its source-use preservation artifact directly and 
 ## Evidence683 — Skip the unused realization in two V4 refusal fixtures
 
 The two V4 retention refusal fixtures keep independent physical paths and the actual CLI validation. They build the same typed request without deriving an unused realization. Both cases passed. In the shared-input comparison, fixture preparation took 46.04 seconds before and 5.20 seconds after, with identical request bytes. [Exact qualification evidence](/tmp/Guide682-P2-existing-owner-ordinary53-BCfsolCz/actual-composed-qualification-Evidence683.json)
+
+
+## Evidence684 — Preserve large integer proof-cache TTLs
+
+The proof-cache expiry helper checks built-in integers without converting them to float. Large positive and negative TTLs retain the previous semantics. Other numeric inputs still use the existing finiteness check. [Exact qualification evidence](/tmp/Guide683-P1-integer-TTL-ordinary-dgrvq13k/actual-composed-qualification-Evidence684.json)

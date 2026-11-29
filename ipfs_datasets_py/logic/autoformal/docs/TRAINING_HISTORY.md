@@ -3895,3 +3895,8 @@ On the Guide680 base with the exact patch, the selected legacy V3 control and V4
 ## Evidence683 — Skip the unused realization in two V4 refusal fixtures
 
 The full 53-case preflight was attempted under its existing resource limits. The first 40 cases reported a pass before SIGXCPU interrupted the retained-request replay at case 41. Its type sidecar was saved and the original files remained. The retained request and detached replay were unreached. Source and process custody were closed. The full preflight remains unqualified and mixed Native execution remains unselected. [Exact qualification evidence](/tmp/Guide682-P2-existing-owner-ordinary53-BCfsolCz/actual-composed-qualification-Evidence683.json)
+
+
+## Evidence684 — Preserve large integer proof-cache TTLs
+
+All 128 owning tests passed under the existing resource bounds. Collection, execution and JUnit agree in order for the prior 125 cases, two large-integer regressions and one integer-subclass nonfinite control. This qualification covers the ordinary cache tests. [Exact qualification evidence](/tmp/Guide683-P1-integer-TTL-ordinary-dgrvq13k/actual-composed-qualification-Evidence684.json)
