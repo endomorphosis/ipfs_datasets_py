@@ -3880,3 +3880,8 @@ The citation cohort went from 7 passed and 2 failed to 9 passed. One separate bo
 ## Evidence680 — Verify inside and absent exception scope through both reconstruction directions
 
 The normal owning test run passed all six cases. Separately, the existing retained v563 release CLI saved and reloaded the genuine handoff with identical bytes and unchanged eligibility views. The current mixed preflight stopped after 40 of 53 ordinary cases reached the existing CPU limit. Mixed Native work remains unselected and all source and resource bounds were preserved. [Exact qualification evidence](/tmp/Guide679-P6-exception-scope-ordinary-dah3Gmln/actual-composed-qualification-Evidence680.json)
+
+
+## Evidence681 — Reject nonfinite proof-cache entry expiry inputs
+
+The owning file passed all 125 ordinary tests under the existing cooperative resource bounds. Collection, execution and JUnit matched in order, including the previous 115 cases and 10 new cases. Both modified files and the common store were observed during compilation. This evidence is scoped to the ordinary cache tests. [Exact qualification evidence](/tmp/Guide680-P1-entry-finite-ordinary-nyv3sjzo/actual-composed-qualification-Evidence681.json)

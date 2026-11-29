@@ -4739,3 +4739,8 @@ Checked feedback requires the current citation on a reviewed source already matc
 ## Evidence680 — Verify inside and absent exception scope through both reconstruction directions
 
 Six cases cover obligation, permission, and prohibition with an explicit exception inside the modality or no explicit negated exception. Each case keeps its typed syntax and ordered argument roles and differs from the outside-exception case. The absent-exception fixture retains its positive condition. [Exact qualification evidence](/tmp/Guide679-P6-exception-scope-ordinary-dah3Gmln/actual-composed-qualification-Evidence680.json)
+
+
+## Evidence681 — Reject nonfinite proof-cache entry expiry inputs
+
+Direct proof-cache entry helpers reject nonfinite observation times and selected TTLs before computing expiry. The tests cover backwards observation time, the exact expiry boundary, and disabled zero TTL. [Exact qualification evidence](/tmp/Guide680-P1-entry-finite-ordinary-nyv3sjzo/actual-composed-qualification-Evidence681.json)

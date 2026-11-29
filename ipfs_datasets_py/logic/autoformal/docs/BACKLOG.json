@@ -6153,6 +6153,16 @@
       },
       "record_id": "verify-inside-and-absent-exception-reconstruction-roundtrip-20261129",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "validate_direct_proof_cache_expiry_inputs_20261129": {
+      "evidence_ordinal": 681,
+      "facts": {
+        "bytes": 1282,
+        "path": "/tmp/Guide680-P1-entry-finite-ordinary-nyv3sjzo/actual-composed-qualification-Evidence681.json",
+        "sha256": "e96abb4381bc95bd2831d9dd0e805110be7a14372a2c8d049b1d685a85435e13"
+      },
+      "record_id": "validate-direct-proof-cache-expiry-inputs-20261129",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

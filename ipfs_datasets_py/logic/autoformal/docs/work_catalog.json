@@ -40845,6 +40845,18 @@
       "root": "artifact_workspace",
       "scope": "Six authored exception-scope round trips through the existing relational reconstruction owner, with separate retained-release CLI evidence.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/validate_direct_proof_cache_expiry_inputs_20261129",
+      "evidence_ordinal": 681,
+      "id": "validate-direct-proof-cache-expiry-inputs-20261129",
+      "observed_bytes": 1282,
+      "observed_sha256": "e96abb4381bc95bd2831d9dd0e805110be7a14372a2c8d049b1d685a85435e13",
+      "path": "/tmp/Guide680-P1-entry-finite-ordinary-nyv3sjzo/actual-composed-qualification-Evidence681.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Finite observation time and selected TTL enforcement in direct VerificationCacheEntry helpers.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
