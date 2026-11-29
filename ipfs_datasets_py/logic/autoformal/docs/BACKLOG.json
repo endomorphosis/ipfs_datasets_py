@@ -6173,6 +6173,16 @@
       },
       "record_id": "retain-exact-v4-fixture-under-existing-cpu-boundary-20261129",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "avoid_unused_realization_in_v4_release_refusal_cases_20261129": {
+      "evidence_ordinal": 683,
+      "facts": {
+        "bytes": 1318,
+        "path": "/tmp/Guide682-P2-existing-owner-ordinary53-BCfsolCz/actual-composed-qualification-Evidence683.json",
+        "sha256": "74caf1555e006b5634e4a5d04d2f7a9eb5c9f4defdf1836dfa4f5bd149ed6690"
+      },
+      "record_id": "avoid-unused-realization-in-v4-release-refusal-cases-20261129",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

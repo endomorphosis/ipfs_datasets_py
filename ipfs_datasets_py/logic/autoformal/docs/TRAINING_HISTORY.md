@@ -3890,3 +3890,8 @@ The owning file passed all 125 ordinary tests under the existing cooperative res
 ## Evidence682 — Build the selected V4 release fixture once
 
 On the Guide680 base with the exact patch, the selected legacy V3 control and V4 retained-request replay both passed. Fixture construction took 49.98 seconds before and 44.87 seconds after in the controlled comparison. Current publication reconciled the exact file and exercised-role pins against Guide681. The earlier 53-case preflight remains incomplete after its CPU stop. Mixed Native execution remains unselected. [Exact qualification evidence](/tmp/Guide681-P2-release-fixture-efficiency-yt5h4gqw/actual-composed-qualification-Evidence682.json)
+
+
+## Evidence683 — Skip the unused realization in two V4 refusal fixtures
+
+The full 53-case preflight was attempted under its existing resource limits. The first 40 cases reported a pass before SIGXCPU interrupted the retained-request replay at case 41. Its type sidecar was saved and the original files remained. The retained request and detached replay were unreached. Source and process custody were closed. The full preflight remains unqualified and mixed Native execution remains unselected. [Exact qualification evidence](/tmp/Guide682-P2-existing-owner-ordinary53-BCfsolCz/actual-composed-qualification-Evidence683.json)

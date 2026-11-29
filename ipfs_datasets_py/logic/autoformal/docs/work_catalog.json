@@ -40869,6 +40869,18 @@
       "root": "artifact_workspace",
       "scope": "Test-only removal of an unused preservation build from construction of the selected V4 release fixture.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/avoid_unused_realization_in_v4_release_refusal_cases_20261129",
+      "evidence_ordinal": 683,
+      "id": "avoid-unused-realization-in-v4-release-refusal-cases-20261129",
+      "observed_bytes": 1318,
+      "observed_sha256": "74caf1555e006b5634e4a5d04d2f7a9eb5c9f4defdf1836dfa4f5bd149ed6690",
+      "path": "/tmp/Guide682-P2-existing-owner-ordinary53-BCfsolCz/actual-composed-qualification-Evidence683.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Test fixture efficiency for the existing V4 retention overwrite and changed-live-bytes refusals.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

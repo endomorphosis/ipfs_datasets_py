@@ -4749,3 +4749,8 @@ Direct proof-cache entry helpers reject nonfinite observation times and selected
 ## Evidence682 — Build the selected V4 release fixture once
 
 The V4 release fixture builds its source-use preservation artifact directly and retains the existing signed-review, physical replay and detached custody checks. With identical fictional signers and physical files, the old and revised fixtures produced identical request bytes and the same 10-module, 39-file project with 30 conditional obligations. [Exact qualification evidence](/tmp/Guide681-P2-release-fixture-efficiency-yt5h4gqw/actual-composed-qualification-Evidence682.json)
+
+
+## Evidence683 — Skip the unused realization in two V4 refusal fixtures
+
+The two V4 retention refusal fixtures keep independent physical paths and the actual CLI validation. They build the same typed request without deriving an unused realization. Both cases passed. In the shared-input comparison, fixture preparation took 46.04 seconds before and 5.20 seconds after, with identical request bytes. [Exact qualification evidence](/tmp/Guide682-P2-existing-owner-ordinary53-BCfsolCz/actual-composed-qualification-Evidence683.json)
