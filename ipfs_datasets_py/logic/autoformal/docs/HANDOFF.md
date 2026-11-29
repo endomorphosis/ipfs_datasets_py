@@ -4774,3 +4774,8 @@ The checked preflight and retained CLI fixtures use one planned FOL request afte
 ## Evidence687 — Skip the unused realization in the paired-cache fixture
 
 On the same physical paths with the same fictional signers, both setup paths emitted identical V4 request bytes. Fixture construction took 46.48 CPU seconds before and 5.25 after. The exact paired-cache replay and four refusal cases passed with the live validation, archive, workspace-deletion and replay assertions intact. [Exact qualification evidence](/tmp/Guide686-P2-paired-cache-request-only-ordinary5-SEdjayY0/actual-composed-qualification-Evidence687.json)
+
+
+## Evidence688 — Use the standard JSON string encoder for canonical scalar bytes
+
+Use the standard string-escaping primitive for canonical UTF-8 JSON strings, retaining the existing byte, NUL, and UTF-8 checks. All 137 owning cases passed. Three interpretation-review cases failed at the existing graph dependency pin. The same three node IDs and failure messages were reproduced on the unchanged published base. [Exact qualification evidence](/tmp/Guide687-P2-scalar-wire-ordinary-b6WYkf06/actual-composed-qualification-Evidence688.json)

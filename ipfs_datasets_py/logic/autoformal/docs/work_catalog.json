@@ -40929,6 +40929,18 @@
       "root": "artifact_workspace",
       "scope": "Test-only setup for the existing exact paired-cache replay and its four refusal cases.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/stdlib_scalar_escape_reuse_20261129",
+      "evidence_ordinal": 688,
+      "id": "stdlib-scalar-escape-reuse-20261129",
+      "observed_bytes": 2744,
+      "observed_sha256": "e97bab2c27f78136199c58655bf68af5927ac772eb56f681db5d34104fe218c5",
+      "path": "/tmp/Guide687-P2-scalar-wire-ordinary-b6WYkf06/actual-composed-qualification-Evidence688.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Canonical scalar string escaping in the existing correspondence producer and exact scoped retention.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

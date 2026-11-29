@@ -3915,3 +3915,8 @@ The pre-adoption comparison found the same signed fictional control produced byt
 ## Evidence687 — Skip the unused realization in the paired-cache fixture
 
 The Guide 686 aggregate recorded 48 passes before SIGXCPU interrupted paired-cache setup at case 49. The retained request and archive were unreached. This later five-case qualification is scoped to the fixture change. The full 53-case suite and mixed Native qualification remain open. [Exact qualification evidence](/tmp/Guide686-P2-paired-cache-request-only-ordinary5-SEdjayY0/actual-composed-qualification-Evidence687.json)
+
+
+## Evidence688 — Use the standard JSON string encoder for canonical scalar bytes
+
+The separate unprofiled paired-cache five-case run passed and used 32.13 CPU seconds for its test loop. The prior five-case loop recorded 31.43 CPU seconds. These runs establish no end-to-end speedup. The earlier aggregate CPU stops remain retained. The full 53-case suite and mixed Native qualification remain open. [Exact qualification evidence](/tmp/Guide687-P2-scalar-wire-ordinary-b6WYkf06/actual-composed-qualification-Evidence688.json)
