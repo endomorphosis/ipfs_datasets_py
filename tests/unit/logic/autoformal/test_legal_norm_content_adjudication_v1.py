@@ -2189,3 +2189,32 @@ def test_reviewed_v2_requires_nonrecursive_governing_definition(owner, reviewed_
     assert observed["fixture_only"] is True
     assert observed["training_mask"] == observed["evaluation_gold_mask"] == 0
     assert observed["Lean_admitted"] is observed["proof_authority"] is False
+
+
+@pytest.mark.parametrize("sealed", [True, False], ids=["exact-full-manifest", "exact-preseal-manifest"])
+def test_reviewed_v2_dependency_manifest_cannot_replace_independent_process_evidence(
+        owner, reviewed_case_v2, sealed):
+    case = reviewed_case_v2
+    manifest = dict(case["manifest"])
+    expected = manifest["manifest_sha256"]
+    if not sealed:
+        del manifest["manifest_sha256"]
+    raw = norm._wire(manifest)
+    digest = sha(raw)
+    if not sealed:
+        assert digest == expected
+    identity = "fixture:dependency-manifest-process-alias"
+    assert identity not in case["evidence"]
+    case["evidence"][identity] = raw
+    process_ref = {"artifact_id": identity, "sha256": digest}
+    for claim in case["reviews"]:
+        for obligation in claim["context_closure"]["obligations"]:
+            obligation["evidence_refs"] = [obligation["evidence_refs"][0], deepcopy(process_ref)]
+    reviewed_resign_v2(case)
+
+    report = assess_reviewed_fixture_v2(owner, case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert report["semantic_use_eligible"] is False, report["blockers"]
+    assert report["blockers"] == ["whole_body_and_independent_process_evidence_required_for_each_review_obligation"]
+    assert report["permitted_uses"] == []
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0

@@ -910,8 +910,9 @@ def assess_reviewed_norm_admission_v2(preparation, registry, policy, reviews, *,
     body, subject, auth = prepared["declaration"], prepared["subject"], _auth()
     domain = auth._ReviewDomain(REVIEWED_SUBJECT_SCHEMA, REVIEWED_CLAIM_SCHEMA, REVIEWED_ACTION,
         REVIEWED_AUDIENCE, "legal-reviewed-norm-authority-assessment/v2", _reviewed_subject, len(REVIEWED_SLOTS))
+    manifest = detached["preparation_inputs"]["dependency_manifest"]
     authority = auth._assess_reviews(subject, detached["registry"], detached["policy"], detached["reviews"],
-        detached["preparation_inputs"]["dependency_manifest"], domain=domain,
+        manifest, domain=domain,
         **{key: detached[key] for key in ("expected_registry_sha256", "expected_policy_sha256", "expected_reviews_sha256",
             "at_time_utc", "observed_artifact_sha256s", "observed_pins", "evidence_artifacts")},
         expected_subject_sha256=auth.digest(subject), expected_manifest_sha256=subject["dependency_manifest_sha256"])
@@ -932,7 +933,8 @@ def assess_reviewed_norm_admission_v2(preparation, registry, policy, reviews, *,
         blockers.append("review_or_evaluation_predates_declaration")
     excluded_ids = {body["component_id"]}
     excluded_hashes = {prepared["declaration_sha256"], expected_preparation_sha256,
-        expected_registry_sha256, expected_policy_sha256, expected_reviews_sha256}
+        expected_registry_sha256, expected_policy_sha256, expected_reviews_sha256,
+        subject["dependency_manifest_sha256"], norm_content_adjudication_sha256(manifest)}
     for unit in body["units"]:
         excluded_ids.update((unit["source_artifact_id"], unit["ir_artifact_id"]))
         excluded_hashes.update((unit["source_version"]["raw_artifact"]["sha256"],

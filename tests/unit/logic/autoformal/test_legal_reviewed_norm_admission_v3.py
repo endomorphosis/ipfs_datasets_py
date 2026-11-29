@@ -1038,3 +1038,35 @@ def test_reviewed_norm_distinguishes_facts_from_deontic_uses(
         finished = fixture.assess_reviewed_fixture_v2(legacy, case)
     assert finished["fixture_only"] and not finished["corpus_admitted"]
     assert finished["semantic_use_eligible"] is retain_modality, finished["blockers"]
+
+
+@pytest.mark.parametrize(
+    "include_seal", [True, False], ids=["exact-full-manifest", "exact-pre-seal-manifest"]
+)
+def test_reviewed_v3_dependency_manifest_cannot_replace_independent_process_evidence(
+        sibling, mixed_case, include_seal):
+    case = mixed_case
+    manifest = dict(case["manifest"])
+    seal = manifest["manifest_sha256"]
+    if not include_seal:
+        del manifest["manifest_sha256"]
+    manifest_raw = norm._wire(manifest)
+    manifest_digest = fixture.sha(manifest_raw)
+    assert (manifest_digest == seal) is (not include_seal)
+    alias = "fixture:dependency-manifest-alias"
+    assert alias not in case["evidence"]
+    case["evidence"][alias] = manifest_raw
+    manifest_ref = {"artifact_id": alias, "sha256": manifest_digest}
+    for claim in case["reviews"]:
+        for obligation in claim["context_closure"]["obligations"]:
+            body_ref = obligation["evidence_refs"][0]
+            obligation["evidence_refs"] = [body_ref, deepcopy(manifest_ref)]
+    fixture.reviewed_resign_v2(case)
+    assert_signatures_valid(case)
+
+    report = assess(sibling, case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert report["semantic_use_eligible"] is False, report["blockers"]
+    assert "whole_body_and_independent_process_evidence_required_for_each_review_obligation" in report["blockers"]
+    assert report["permitted_uses"] == []
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0
