@@ -18,6 +18,8 @@ SCHEMA = "legal-corpus-v2-preservation-kernel-claim-projection/v1"
 PROFILE = "retained-corpus-preservation-closed-kernel-claims/v1"
 PHYSICAL_FOL_SCHEMA = "legal-corpus-physical-v4-fol-kernel-claim-projection/v1"
 PHYSICAL_FOL_PROFILE = "retained-physical-fol-whole-norm-kernel-claim/v1"
+PHYSICAL_MIXED_SCHEMA = "legal-corpus-physical-v4-mixed-kernel-claim-projection/v1"
+PHYSICAL_MIXED_PROFILE = "retained-physical-mixed-tdfol-whole-norm-kernel-claim/v1"
 STATEMENT_SCHEMA = "lean-kernel-proposition/v1"
 STATEMENT_KIND = "lean_kernel_proposition_json"
 DOMAIN = "engineering_corpus_preservation"
@@ -103,11 +105,12 @@ def _projection_storage(projection):
     _need(type(projection) is KernelClaimProjection, "exact kernel-claim projection storage type required")
     from . import legal_corpus_definition_use_preservation_theorem_lineage_v2 as storage
     document = KernelClaimProjection.to_dict(projection)
-    physical_fol = type(document) is dict and document.get("schema") == PHYSICAL_FOL_SCHEMA
-    snapshot = storage._claim_snapshot(projection.claims, expected_count=1 if physical_fol else MAX_CLAIMS)
+    physical = type(document) is dict and document.get("schema") in (PHYSICAL_FOL_SCHEMA, PHYSICAL_MIXED_SCHEMA)
+    snapshot = storage._claim_snapshot(projection.claims, expected_count=1 if physical else MAX_CLAIMS)
     snapshot_raw = _wire(snapshot)
     _need(type(document) is dict and (document.get("schema"), document.get("profile")) in (
-              (SCHEMA, PROFILE), (PHYSICAL_FOL_SCHEMA, PHYSICAL_FOL_PROFILE))
+              (SCHEMA, PROFILE), (PHYSICAL_FOL_SCHEMA, PHYSICAL_FOL_PROFILE),
+              (PHYSICAL_MIXED_SCHEMA, PHYSICAL_MIXED_PROFILE))
           and _wire(document.get("claims")) == snapshot_raw,
           "serialized and genuine typed kernel-claim storage differ")
     return document, snapshot_raw
@@ -614,7 +617,116 @@ def _physical_fol_kernel_statement(capture, definition_instance_module, norm_ins
     }
 
 
-def _physical_fol_claim_sources(payload, original_files):
+def _physical_mixed_kernel_statement(capture, definition_instance_module, norm_instance_module, expanded_ast_target):
+    """Check one original TDFOL type and its bound Object source premise.
+
+    The caller binds the modules and expanded target to the replayed project.
+    This keeps the source-definition premise inside the captured theorem.
+    """
+    from . import legal_corpus_definition_use_preservation_elaboration_native_v2 as reader
+
+    object_ns = "LegalRelationalAstPreservation"
+    mixed_ns = "LegalMixedRelationalAstPreservation"
+    _need(type(definition_instance_module) is str and re.fullmatch(
+        r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}", definition_instance_module),
+        "exact replayed Object definition instance module required")
+    _need(type(norm_instance_module) is str and re.fullmatch(
+        r"LegalMixedRelationalAstPreservation\.Instance[0-9a-f]{64}", norm_instance_module),
+        "exact replayed TDFOL norm instance module required")
+    expanded = re.fullmatch(
+        r"(LegalReviewedDefinitionRealization\.Instance[0-9a-f]{64})\.expandedNormAst_(0|[1-9][0-9]*)",
+        expanded_ast_target,
+    ) if type(expanded_ast_target) is str else None
+    _need(expanded is not None, "exact replayed TDFOL expanded AST target required")
+    realization_ns, ordinal = expanded.groups()
+    expanded_roles = realization_ns + ".expandedNormRoles_" + ordinal
+
+    _need(type(capture) is dict and type(capture.get("original_type")) is dict
+          and type(capture.get("original_level_params")) is list and not capture["original_level_params"],
+          "monomorphic original TDFOL kernel type required")
+    expression, levels = capture["original_type"], capture["original_level_params"]
+    statement_raw = _wire({"schema": STATEMENT_SCHEMA, "type": expression, "level_parameters": levels})
+    reader._closed_type(expression, levels)
+
+    rows = []
+    current = expression
+    for name, info in (
+        ("Object", "implicit"), ("Agent", "implicit"), ("EventFrame", "implicit"), ("TimeFrame", "implicit"),
+        ("objectBase", "default"), ("mixedBase", "default"), ("mixedAtoms", "default"), ("t", "default"),
+        ("hSourceDefinition", "default"),
+    ):
+        _need(current["kind"] == "forallE" and current["binder_name"] == _physical_fol_lean_name(name)
+              and current["binder_info"] == info, "exact ordered original TDFOL telescope required")
+        rows.append({"binder_name_json": current["binder_name"], "binder_info": current["binder_info"],
+                     "binder_type": current["binder_type"]})
+        current = current["body"]
+    _need(current["kind"] != "forallE", "unexpected additional original TDFOL binder")
+
+    def mixed_entity(object_index, event_index, time_index):
+        return _physical_fol_app(_physical_fol_const(mixed_ns, "MixedEntity"),
+            *map(_physical_fol_bvar, (object_index, event_index, time_index)))
+
+    zero = {"kind": "zero"}
+    type_zero = {"kind": "sort", "level": {"kind": "succ", "of": zero}}
+    string = _physical_fol_const("String")
+    nat = _physical_fol_const("Nat")
+    _need(all(row["binder_type"] == type_zero for row in rows[:4])
+          and rows[4]["binder_type"] == _physical_fol_app(
+              _physical_fol_const(object_ns, "Interpretation"), _physical_fol_bvar(3), _physical_fol_bvar(2))
+          and rows[5]["binder_type"] == _physical_fol_app(
+              _physical_fol_const(mixed_ns, "Interpretation"), mixed_entity(4, 2, 1), _physical_fol_const("Unit"))
+          and rows[7]["binder_type"] == nat,
+          "exact TDFOL carrier, Object and mixed interpretation, and time domains required")
+    atom_list = _physical_fol_app(_physical_fol_const("List", levels=(zero,)),
+        _physical_fol_app(_physical_fol_const("Prod", levels=(zero, zero)), string, mixed_entity(6, 4, 3)))
+    atom_sort = rows[6]["binder_type"]
+    for domain in (string, atom_list, nat):
+        _need(atom_sort["kind"] == "forallE" and atom_sort["binder_info"] == "default"
+              and atom_sort["binder_type"] == domain, "exact TDFOL mixed atom function domain required")
+        atom_sort = atom_sort["body"]
+    _need(atom_sort == {"kind": "sort", "level": zero}, "exact TDFOL atom proposition codomain required")
+
+    definition_ast = definition_instance_module + ".typedSourceAst"
+    obj, agent, event, instant, base, atoms, time = map(_physical_fol_bvar, (7, 6, 5, 4, 3, 1, 0))
+    restricted_atoms = _physical_fol_app(
+        _physical_fol_const(*realization_ns.split("."), "restrictObjectAtoms"), obj, event, instant, atoms)
+    index = len(rows) - 1
+    premise_type = rows[index]["binder_type"]
+    _need(premise_type == _physical_fol_app(
+        _physical_fol_const(object_ns, "roleDenote"), obj, agent, base, restricted_atoms,
+        _physical_fol_const(*definition_ast.split(".")),
+        _physical_fol_app(_physical_fol_const(object_ns, "emptyEnvironment"), obj), time,
+    ), "exact TDFOL Object source-definition premise application required")
+
+    def mixed_denote(roles, target):
+        # The quantified source premise is also in scope in the conclusion.
+        obj, event, instant, mixed_base, mixed_atoms, time = map(_physical_fol_bvar, (8, 6, 5, 3, 2, 1))
+        return _physical_fol_app(
+            _physical_fol_const(mixed_ns, "mixedRoleDenote"), obj, event, instant, mixed_base, mixed_atoms,
+            _physical_fol_const(*roles.split(".")), _physical_fol_const(*target.split(".")),
+            _physical_fol_app(_physical_fol_const(mixed_ns, "emptyCountedEnvironment"), obj, event, instant), time,
+        )
+
+    _need(current == _physical_fol_app(
+        _physical_fol_const("Iff"),
+        mixed_denote(norm_instance_module + ".mixedArgumentRoles", norm_instance_module + ".typedMixedAst"),
+        mixed_denote(expanded_roles, expanded_ast_target),
+    ), "exact ordered TDFOL whole-norm conclusion and role applications required")
+    context_json, context_pin = _binder_context(rows, index)
+    domain_raw = _wire(premise_type)
+    return statement_raw, {
+        "binder_index": index, "binder_path": ["body"] * index,
+        "binder_name": "hSourceDefinition", "binder_info": rows[index]["binder_info"],
+        "binder_type_json": domain_raw.decode("utf-8"), "binder_type_sha256": _sha(domain_raw),
+        "context_depth": index, "prefix_context_json": context_json, "prefix_context_sha256": context_pin,
+        "domain_is_standalone_closed_proposition": False,
+        "binder_kind": "quantified_proposition_hypothesis",
+        "source_qualified_target": definition_ast,
+        "hypothesis_established_as_fact": False, "external_assumption_created": False,
+    }
+
+
+def _physical_claim_sources(payload, original_files, *, mixed):
     from . import legal_corpus_shared_lake as shared
 
     context, project = payload["context"], payload["project"]
@@ -663,14 +775,20 @@ def _physical_fol_claim_sources(payload, original_files):
           and definition.get("complete_ir_sha256") == selection.get("definition_ir_sha256")
           and definition.get("source_occurrence_cid") == selection.get("definition_source_occurrence_cid"),
           "exact upstream norm or governing-definition source binding differs")
-    _need(all(row.get("child_family") == "deontic_fol" for row in (norm, definition))
-          and all(type(module) is str and re.fullmatch(
-              r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}", module)
-              for module in (definition_module, norm_module))
+    norm_family = "tdfol" if mixed else "deontic_fol"
+    norm_prefix = "LegalMixedRelationalAstPreservation" if mixed else "LegalRelationalAstPreservation"
+    _need(definition.get("child_family") == "deontic_fol" and norm.get("child_family") == norm_family
+          and type(definition_module) is str
+          and re.fullmatch(r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}", definition_module)
+          and type(norm_module) is str and re.fullmatch(norm_prefix + r"\.Instance[0-9a-f]{64}", norm_module)
           and definition_module != norm_module and type(norm.get("ordinal")) is int
           and 0 <= norm["ordinal"] < 8
           and context["theorem"] == context["source_namespace"] + f".unit_{norm['ordinal']}_whole_norm_definition_expansion",
-          "exact monomorphic FOL whole-norm source scope required")
+          "selected monomorphic whole-norm source scope differs from the projection profile")
+    atom_binding = ("canonical_Object_restriction_of_original_mixed_atoms" if mixed
+                    else "unchanged_original_Object_atoms")
+    _need(context["theorem_binding"].get("atom_binding") == atom_binding,
+          "whole-norm atom binding differs from the selected projection profile")
     imports = project["module_imports"][context["source_namespace"]]
     _need(type(imports) is list and all(module in imports and module in project["expected_modules"]
               and module.replace(".", "/") + ".lean" in files for module in (definition_module, norm_module)),
@@ -686,7 +804,7 @@ def _physical_fol_claim_sources(payload, original_files):
     _need(len(theorem_rows) == 1 and theorem_rows[0].get("binding") == context["theorem_binding"]
           and context["theorem_binding"].get("unit_id") == norm["unit_id"]
           and expected_abi == "example : " + payload["proposition_source"] + suffix,
-          "retained whole-norm theorem differs from the independently formed FOL ABI")
+          "retained whole-norm theorem differs from the independently formed ABI")
     expanded = context["source_namespace"] + f".expandedNormAst_{norm['ordinal']}"
     return definition_module, norm_module, expanded, _sha(raw)
 
@@ -697,6 +815,34 @@ def prepare_checked_release_physical_fol_kernel_claim_v2(
         expected_retained_receipt_sha256, expected_retained_packet_sha256,
         expected_preparation_sha256, expected_stdout_sha256, expected_stderr_sha256):
     """Project one retained FOL whole-norm type with its quantified source premise."""
+    return _prepare_checked_release_physical_kernel_claim(
+        planned_request, original_files, stdout_raw, stderr_raw, mixed=False,
+        checked_release_report_raw=checked_release_report_raw,
+        expected_checked_release_report_sha256=expected_checked_release_report_sha256,
+        expected_retained_receipt_sha256=expected_retained_receipt_sha256,
+        expected_retained_packet_sha256=expected_retained_packet_sha256,
+        expected_preparation_sha256=expected_preparation_sha256,
+        expected_stdout_sha256=expected_stdout_sha256, expected_stderr_sha256=expected_stderr_sha256)
+
+
+def prepare_checked_release_physical_mixed_kernel_claim_v2(
+        planned_request, original_files, stdout_raw, stderr_raw, *,
+        checked_release_report_raw, expected_checked_release_report_sha256,
+        expected_retained_receipt_sha256, expected_retained_packet_sha256,
+        expected_preparation_sha256, expected_stdout_sha256, expected_stderr_sha256):
+    """Project one retained mixed TDFOL whole-norm type with its ordered roles."""
+    return _prepare_checked_release_physical_kernel_claim(
+        planned_request, original_files, stdout_raw, stderr_raw, mixed=True,
+        checked_release_report_raw=checked_release_report_raw,
+        expected_checked_release_report_sha256=expected_checked_release_report_sha256,
+        expected_retained_receipt_sha256=expected_retained_receipt_sha256,
+        expected_retained_packet_sha256=expected_retained_packet_sha256,
+        expected_preparation_sha256=expected_preparation_sha256,
+        expected_stdout_sha256=expected_stdout_sha256, expected_stderr_sha256=expected_stderr_sha256)
+
+
+def _prepare_checked_release_physical_kernel_claim(
+        planned_request, original_files, stdout_raw, stderr_raw, *, mixed, **reader_arguments):
     from . import corpus_contracts as contracts
     from . import legal_corpus_definition_use_native_v2 as native
     from . import legal_corpus_definition_use_preservation_elaboration_native_v2 as reader
@@ -704,25 +850,22 @@ def prepare_checked_release_physical_fol_kernel_claim_v2(
     from ..ir_core import claims as claim_owner
 
     retained = reader.read_checked_release_physical_whole_norm_type_capture_v2(
-        planned_request, original_files, stdout_raw, stderr_raw,
-        checked_release_report_raw=checked_release_report_raw,
-        expected_checked_release_report_sha256=expected_checked_release_report_sha256,
-        expected_retained_receipt_sha256=expected_retained_receipt_sha256,
-        expected_retained_packet_sha256=expected_retained_packet_sha256,
-        expected_preparation_sha256=expected_preparation_sha256,
-        expected_stdout_sha256=expected_stdout_sha256, expected_stderr_sha256=expected_stderr_sha256)
+        planned_request, original_files, stdout_raw, stderr_raw, **reader_arguments)
+    schema, profile, typed_statement = (
+        (PHYSICAL_MIXED_SCHEMA, PHYSICAL_MIXED_PROFILE, _physical_mixed_kernel_statement) if mixed
+        else (PHYSICAL_FOL_SCHEMA, PHYSICAL_FOL_PROFILE, _physical_fol_kernel_statement))
     provenance = retained["provenance"]
     _, raw_plan = native._physical_whole_norm_request_wire(planned_request, provenance["planned_request_sha256"])
     payload = native._parse(raw_plan, native.MAX_RECORD_BYTES)["payload"]
     context = payload["context"]
     theorem = context["theorem"]
-    definition_module, norm_module, expanded, bindings_pin = _physical_fol_claim_sources(payload, original_files)
+    definition_module, norm_module, expanded, bindings_pin = _physical_claim_sources(payload, original_files, mixed=mixed)
     capture = _parse(retained["type_capture"])[theorem]
-    statement, premise = _physical_fol_kernel_statement(capture, definition_module, norm_module, expanded)
+    statement, premise = typed_statement(capture, definition_module, norm_module, expanded)
     statement_text = statement.decode("utf-8")
     statement_pin = _sha(statement)
     kernel_context = {
-        "profile": PHYSICAL_FOL_PROFILE,
+        "profile": profile,
         "planned_context_sha256": payload["context_sha256"],
         "realization_input_bindings_sha256": bindings_pin,
         "kernel_statement_sha256": statement_pin,
@@ -745,7 +888,7 @@ def prepare_checked_release_physical_fol_kernel_claim_v2(
         claim_id="lean_kernel_claim:" + kernel_pin, statement=statement_text, assumptions=(),
         obligations=(obligation,), domain=DOMAIN, declaration_id=theorem, source_refs=refs, metadata=metadata)
     record = contracts.seal_record({
-        "schema": PHYSICAL_FOL_SCHEMA, "profile": PHYSICAL_FOL_PROFILE,
+        "schema": schema, "profile": profile,
         "statement_kind": STATEMENT_KIND, "logic_family": "lean4", "kernel_claim_count": 1,
         "kernel_context": kernel_context, "kernel_context_sha256": kernel_pin,
         "norm": context["unit"], "source_definition": context["source_definition"],
@@ -768,18 +911,36 @@ def validate_checked_release_physical_fol_kernel_claim_v2(
         projection, planned_request, original_files, stdout_raw, stderr_raw, *,
         expected_projection_sha256, **reader_arguments):
     """Require exact typed storage and regenerate from the independently pinned inputs."""
-    _pin(expected_projection_sha256, "exact physical FOL kernel-claim projection")
+    return _validate_checked_release_physical_kernel_claim(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, mixed=False,
+        expected_projection_sha256=expected_projection_sha256, **reader_arguments)
+
+
+def validate_checked_release_physical_mixed_kernel_claim_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, *,
+        expected_projection_sha256, **reader_arguments):
+    """Require exact typed storage and regenerate from the independently pinned inputs."""
+    return _validate_checked_release_physical_kernel_claim(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, mixed=True,
+        expected_projection_sha256=expected_projection_sha256, **reader_arguments)
+
+
+def _validate_checked_release_physical_kernel_claim(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, *,
+        mixed, expected_projection_sha256, **reader_arguments):
+    _pin(expected_projection_sha256, "exact physical kernel-claim projection")
     document, _ = _projection_storage(projection)
-    _need(document["schema"] == PHYSICAL_FOL_SCHEMA
+    schema = PHYSICAL_MIXED_SCHEMA if mixed else PHYSICAL_FOL_SCHEMA
+    _need(document["schema"] == schema
           and _sha(projection.projection_json.encode("utf-8")) == expected_projection_sha256,
-          "independent exact physical FOL projection pin differs")
+          "independent physical projection profile or pin differs")
     from . import legal_corpus_definition_use_preservation_theorem_lineage_v2 as storage
     from ..ir_core import claims as claim_owner
     storage._check_claim_types(projection.claims, claim_owner, expected_count=1)
-    regenerated = prepare_checked_release_physical_fol_kernel_claim_v2(
-        planned_request, original_files, stdout_raw, stderr_raw, **reader_arguments)
+    regenerated = _prepare_checked_release_physical_kernel_claim(
+        planned_request, original_files, stdout_raw, stderr_raw, mixed=mixed, **reader_arguments)
     _need(projection.projection_json == regenerated.projection_json,
-          "physical FOL kernel projection differs from regeneration")
+          "physical kernel projection differs from regeneration")
     return regenerated
 
 
@@ -787,4 +948,6 @@ __all__ = ["KernelClaimProjection", "FrozenKernelClaimProjection", "projection_s
            "prepare_definition_use_preservation_kernel_claims_v2",
            "validate_definition_use_preservation_kernel_claims_v2",
            "prepare_checked_release_physical_fol_kernel_claim_v2",
-           "validate_checked_release_physical_fol_kernel_claim_v2"]
+           "validate_checked_release_physical_fol_kernel_claim_v2",
+           "prepare_checked_release_physical_mixed_kernel_claim_v2",
+           "validate_checked_release_physical_mixed_kernel_claim_v2"]

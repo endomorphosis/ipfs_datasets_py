@@ -916,7 +916,7 @@ def test_physical_fol_kernel_statement_rejects_wrong_whole_norm_conclusion(mutat
         owner._physical_fol_kernel_statement(capture, definition, norm, expanded)
 
 
-def _physical_fol_checked_release_fixture(mutation=None):
+def _physical_fol_checked_release_fixture(mutation=None, *, mixed=False):
     """Assemble fictional project/capture data for the real retained-reader path."""
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
 
@@ -926,16 +926,19 @@ def _physical_fol_checked_release_fixture(mutation=None):
     fixtures = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fixtures)
 
-    capture, definition_module, norm_module, expanded = _physical_fol_capture_fixture()
+    capture, definition_module, norm_module, expanded = (
+        _physical_mixed_capture_fixture() if mixed else _physical_fol_capture_fixture())
     namespace, expanded_name = expanded.rsplit(".", 1)
-    theorem_name = "unit_1_whole_norm_definition_expansion"
+    ordinal = 2 if mixed else 1
+    theorem_name = f"unit_{ordinal}_whole_norm_definition_expansion"
+    atom_profile = "canonical_Object_restriction_of_original_mixed_atoms" if mixed else "unchanged_original_Object_atoms"
     theorem = namespace + "." + theorem_name
     source_path = namespace.replace(".", "/") + ".lean"
     support_module = "LegalRelationalAstPreservation"
 
     def transform(request, _files, context):
-        norm = {**context["unit"], "kind": "norm", "ordinal": 1,
-                "instance_module": norm_module, "child_family": "deontic_fol"}
+        norm = {**context["unit"], "kind": "norm", "ordinal": ordinal,
+                "instance_module": norm_module, "child_family": "tdfol" if mixed else "deontic_fol"}
         definition = {**context["source_definition"], "kind": "definition", "ordinal": 0,
                       "instance_module": definition_module, "child_family": "deontic_fol"}
         abi = shared._reviewed_definition_application_abi_example(norm, definition_module)
@@ -943,7 +946,7 @@ def _physical_fol_checked_release_fixture(mutation=None):
         declaration = "theorem " + theorem_name + " : " + proposition
         theorem_binding = {
             **context["theorem_binding"], "unit_id": norm["unit_id"],
-            "atom_binding": "unchanged_original_Object_atoms",
+            "atom_binding": atom_profile,
         }
         physical = {"physical_request_sha256": context["physical_request_sha256"]}
         context.update(
@@ -983,6 +986,9 @@ def _physical_fol_checked_release_fixture(mutation=None):
             norm["source_occurrence_cid"] = definition["source_occurrence_cid"]
         elif mutation == "physical_context":
             physical["physical_request_sha256"] = sha(b"foreign physical request")
+        elif mutation == "wrong_atom_binding":
+            theorem_binding["atom_binding"] = ("unchanged_original_Object_atoms" if mixed else
+                                                "canonical_Object_restriction_of_original_mixed_atoms")
         elif mutation == "missing_norm_import":
             imports[namespace] = [definition_module]
         elif mutation is not None:
@@ -990,10 +996,19 @@ def _physical_fol_checked_release_fixture(mutation=None):
 
         payload = request.to_dict()["payload"]
         project = payload["project"]
+        helpers = ""
+        if mixed:
+            helpers = (
+                "def restrictObjectAtoms {Object EventFrame TimeFrame : Type}\n"
+                "    (_atoms : String → List (String × LegalMixedRelationalAstPreservation.MixedEntity Object EventFrame TimeFrame) → Nat → Prop)"
+                "    (_name : String) (_values : List (String × Object)) (_t : Nat) : Prop := True\n"
+                f"def expandedNormRoles_{ordinal} : Nat := 0\n"
+            )
+        instance_ast = "typedMixedAst" if mixed else "typedSourceAst"
         source = (
             "import " + definition_module + "\nimport " + norm_module + "\n"
             "namespace " + namespace + "\n"
-            "def " + expanded_name + " : Nat := " + norm_module + ".typedSourceAst\n"
+            + helpers + "def " + expanded_name + " : Nat := " + norm_module + "." + instance_ast + "\n"
             + declaration + " := by intros; exact Iff.rfl\n"
             + abi + "#print axioms " + theorem_name + "\nend " + namespace + "\n"
         )
@@ -1018,6 +1033,28 @@ def _physical_fol_checked_release_fixture(mutation=None):
                 "import " + support_module + "\nnamespace " + module + "\n"
                 "def typedSourceAst : Nat := 0\nend " + module + "\n"
             )
+        if mixed:
+            mix = "LegalMixedRelationalAstPreservation"
+            modules.insert(1, mix)
+            imports[mix] = []
+            imports[norm_module] = [mix]
+            sources[mix + ".lean"] = (
+                "namespace " + mix + "\n"
+                "abbrev MixedEntity (Object EventFrame TimeFrame : Type) := Sum EventFrame (Sum Object TimeFrame)\n"
+                "def Interpretation (_Entity _Agent : Type) := Unit\n"
+                "def emptyCountedEnvironment {Object EventFrame TimeFrame : Type} : List (MixedEntity Object EventFrame TimeFrame) := []\n"
+                "def mixedRoleDenote {Object EventFrame TimeFrame : Type}\n"
+                "    (_base : Interpretation (MixedEntity Object EventFrame TimeFrame) Unit)\n"
+                "    (_atoms : String → List (String × MixedEntity Object EventFrame TimeFrame) → Nat → Prop)\n"
+                "    (_roles _ast : Nat) (_env : List (MixedEntity Object EventFrame TimeFrame)) (_t : Nat) : Prop := True\n"
+                "end " + mix + "\n"
+            )
+            sources[norm_module.replace(".", "/") + ".lean"] = (
+                "import " + mix + "\nnamespace " + norm_module + "\n"
+                "def mixedArgumentRoles : Nat := 0\ndef typedMixedAst : Nat := 0\nend " + norm_module + "\n"
+            )
+            sources["lakefile.toml"] = ('name = "fixture"\n[[lean_lib]]\nname = "legal"\nroots = '
+                                       + json.dumps(modules, separators=(",", ":")) + "\n")
         files = tuple(sorted(sources.items()))
         project.update(expected_modules=modules, module_imports=imports,
                        files=[{"path": path, "bytes": len(body.encode()), "sha256": sha(body.encode())}
@@ -1090,3 +1127,282 @@ def test_checked_physical_fol_cannot_enter_legacy_replay(monkeypatch):
             projection, None, None, None, None, None,
             expected_projection_sha256=owner.projection_sha256(projection),
             expected_elaboration_observation_sha256="1" * 64)
+
+
+def test_checked_release_physical_fol_refuses_a_mixed_atom_binding():
+    case = _physical_fol_checked_release_fixture("wrong_atom_binding")
+    args = tuple(case[key] for key in ("request", "files", "stdout", "stderr"))
+    with pytest.raises(ValueError, match="whole-norm atom binding"):
+        owner.prepare_checked_release_physical_fol_kernel_claim_v2(*args, **case["options"])
+
+
+def _physical_mixed_capture_fixture():
+    """Authored structure from the Guide677 TDFOL source ABI, without Lean."""
+    object_ns = "LegalRelationalAstPreservation"
+    mixed_ns = "LegalMixedRelationalAstPreservation"
+    definition = object_ns + ".Instance" + "6" * 64
+    norm = mixed_ns + ".Instance" + "8" * 64
+    realization = "LegalReviewedDefinitionRealization.Instance" + "7" * 64
+    expanded = realization + ".expandedNormAst_2"
+    names = ("Object", "Agent", "EventFrame", "TimeFrame", "objectBase", "mixedBase", "mixedAtoms", "t")
+    carrier_names = ("Object", "EventFrame", "TimeFrame")
+    zero = {"kind": "zero"}
+    prop = {"kind": "sort", "level": zero}
+    type_zero = {"kind": "sort", "level": {"kind": "succ", "of": zero}}
+
+    def forall(name, domain, body, info="default"):
+        return {"kind": "forallE", "binder_name": lean_name(name), "binder_info": info,
+                "binder_type": domain, "body": body}
+
+    def mixed_entity(context):
+        return app(const(mixed_ns + ".MixedEntity"), *(bound(context, name) for name in carrier_names))
+
+    def empty_environment(namespace, name, context, parameters):
+        return app(const(namespace + "." + name), *(bound(context, key) for key in parameters))
+
+    object_base = app(const(object_ns + ".Interpretation"), *(bound(names[:4], name) for name in names[:2]))
+    mixed_base = app(const(mixed_ns + ".Interpretation"), mixed_entity(names[:5]), const("Unit"))
+    atom_list = app(const("List", (zero,)), app(const("Prod", (zero, zero)), const("String"),
+                                              mixed_entity(names[:6] + ("predicate",))))
+    atom_type = forall("predicate", const("String"),
+                       forall("fields", atom_list, forall("time", const("Nat"), prop)))
+    restriction = app(const(realization + ".restrictObjectAtoms"),
+                      *(bound(names, name) for name in (*carrier_names, "mixedAtoms")))
+    premise = app(const(object_ns + ".roleDenote"),
+                  *(bound(names, name) for name in ("Object", "Agent", "objectBase")),
+                  restriction, const(definition + ".typedSourceAst"),
+                  empty_environment(object_ns, "emptyEnvironment", names, ("Object",)), bound(names, "t"))
+    full = names + ("hSourceDefinition",)
+
+    def denote(roles, ast):
+        return app(const(mixed_ns + ".mixedRoleDenote"),
+                   *(bound(full, name) for name in (*carrier_names, "mixedBase", "mixedAtoms")),
+                   const(roles), const(ast),
+                   empty_environment(mixed_ns, "emptyCountedEnvironment", full, carrier_names), bound(full, "t"))
+
+    body = app(const("Iff"), denote(norm + ".mixedArgumentRoles", norm + ".typedMixedAst"),
+               denote(realization + ".expandedNormRoles_2", expanded))
+    domains = (type_zero, type_zero, type_zero, type_zero, object_base, mixed_base, atom_type, const("Nat"), premise)
+    for index in reversed(range(len(full))):
+        body = forall(full[index], domains[index], body, "implicit" if index < 4 else "default")
+    alias = deepcopy(body)
+    alias_h = alias
+    for _ in names:
+        alias_h = alias_h["body"]
+    alias_h["binder_name"] = lean_name("premise")
+    return {
+        "original_type": body, "original_level_params": [],
+        "alias_type": alias, "alias_level_params": [], "expr_equal": False,
+    }, definition, norm, expanded
+
+
+def _physical_mixed_app_parts(expression):
+    arguments = []
+    while expression["kind"] == "app":
+        arguments.insert(0, expression["arg"])
+        expression = expression["fn"]
+    return expression, arguments
+
+
+def test_physical_mixed_kernel_statement_retains_type_and_bound_source_premise():
+    capture, definition, norm, expanded = _physical_mixed_capture_fixture()
+    before = canonical(capture)
+    statement, premise = owner._physical_mixed_kernel_statement(capture, definition, norm, expanded)
+    assert statement == canonical({"schema": "lean-kernel-proposition/v1", "type": capture["original_type"],
+                                   "level_parameters": capture["original_level_params"]})
+    assert json.loads(statement)["type"] != capture["alias_type"]
+    assert canonical(capture) == before
+    assert premise["binder_index"] == premise["context_depth"] == 8
+    assert premise["binder_path"] == ["body"] * 8
+    assert premise["binder_name"] == "hSourceDefinition" and premise["binder_info"] == "default"
+    assert premise["source_qualified_target"] == definition + ".typedSourceAst"
+    current = capture["original_type"]
+    prefix = []
+    for _ in range(8):
+        prefix.append({name: current[name] for name in ("binder_name", "binder_info", "binder_type")})
+        current = current["body"]
+    assert premise["prefix_context_json"].encode() == canonical({
+        "schema": "lean-kernel-telescope-prefix/v1", "context_depth": 8, "binders": prefix,
+        "de_bruijn_domains_are_relative_to_preceding_binders": True,
+    })
+    assert premise["binder_type_json"].encode() == canonical(current["binder_type"])
+    assert premise["binder_type_sha256"] == sha(premise["binder_type_json"].encode())
+    assert premise["prefix_context_sha256"] == sha(premise["prefix_context_json"].encode())
+    assert premise["domain_is_standalone_closed_proposition"] is False
+    assert premise["external_assumption_created"] is premise["hypothesis_established_as_fact"] is False
+
+
+@pytest.mark.parametrize(("mutation", "error"), [
+    ("wrong_family_norm", "replayed TDFOL norm instance module"),
+    ("unexpected_universe", "monomorphic original TDFOL kernel type"),
+    ("carrier_order", "ordered original TDFOL telescope"),
+    ("carrier_visibility", "ordered original TDFOL telescope"),
+    ("carrier_sort", "TDFOL carrier, Object and mixed interpretation"),
+    ("object_interpretation", "TDFOL carrier, Object and mixed interpretation"),
+    ("mixed_entity_constructor", "TDFOL carrier, Object and mixed interpretation"),
+    ("mixed_interpretation_agent", "TDFOL carrier, Object and mixed interpretation"),
+    ("mixed_atom_carriers", "TDFOL mixed atom function domain"),
+    ("wrong_telescope_time", "TDFOL carrier, Object and mixed interpretation"),
+    ("missing_hypothesis", "ordered original TDFOL telescope"),
+    ("extra_hypothesis", "additional original TDFOL binder"),
+])
+def test_physical_mixed_kernel_statement_refuses_wrong_telescope(mutation, error):
+    capture, definition, norm, expanded = _physical_mixed_capture_fixture()
+    rows = []
+    current = capture["original_type"]
+    for _ in range(9):
+        rows.append(current)
+        current = current["body"]
+    if mutation == "wrong_family_norm":
+        norm = norm.replace("LegalMixedRelationalAstPreservation", "LegalRelationalAstPreservation")
+    elif mutation == "unexpected_universe":
+        capture["original_level_params"] = [lean_name("u")]
+    elif mutation == "carrier_order":
+        rows[2]["binder_name"], rows[3]["binder_name"] = rows[3]["binder_name"], rows[2]["binder_name"]
+    elif mutation == "carrier_visibility":
+        rows[3]["binder_info"] = "default"
+    elif mutation == "carrier_sort":
+        rows[2]["binder_type"] = {"kind": "sort", "level": {"kind": "zero"}}
+    elif mutation == "object_interpretation":
+        rows[4]["binder_type"]["arg"] = {"kind": "bvar", "index": 1}
+    elif mutation == "mixed_entity_constructor":
+        interpretation, arguments = _physical_mixed_app_parts(rows[5]["binder_type"])
+        _, carriers = _physical_mixed_app_parts(arguments[0])
+        arguments[0] = app(const("Foreign.MixedEntity"), *carriers)
+        rows[5]["binder_type"] = app(interpretation, *arguments)
+    elif mutation == "mixed_interpretation_agent":
+        rows[5]["binder_type"]["arg"] = const("Bool")
+    elif mutation == "mixed_atom_carriers":
+        atom_list = rows[6]["binder_type"]["body"]["binder_type"]
+        carrier = atom_list["arg"]["arg"]
+        carrier["arg"], carrier["fn"]["arg"] = carrier["fn"]["arg"], carrier["arg"]
+    elif mutation == "wrong_telescope_time":
+        rows[7]["binder_type"] = const("String")
+    elif mutation == "missing_hypothesis":
+        rows[7]["body"] = const("True")
+    elif mutation == "extra_hypothesis":
+        rows[8]["body"] = {**rows[8], "binder_name": lean_name("hOther")}
+    else:
+        raise AssertionError(mutation)
+    with pytest.raises(ValueError, match=error):
+        owner._physical_mixed_kernel_statement(capture, definition, norm, expanded)
+
+
+@pytest.mark.parametrize("mutation", [
+    "sibling_definition", "restriction_namespace", "dotted_restriction_name",
+    "restriction_carrier_swap", "restriction_atoms", "different_object_interpretation", "premise_environment",
+])
+def test_physical_mixed_kernel_statement_refuses_wrong_object_definition_premise(mutation):
+    capture, definition, norm, expanded = _physical_mixed_capture_fixture()
+    premise = capture["original_type"]
+    for _ in range(8):
+        premise = premise["body"]
+    function, arguments = _physical_mixed_app_parts(premise["binder_type"])
+    restrict, restricted = _physical_mixed_app_parts(arguments[3])
+    if mutation == "sibling_definition":
+        definition = definition.removesuffix("6" * 64) + "a" * 64
+    elif mutation == "restriction_namespace":
+        restrict = const("LegalReviewedDefinitionRealization.Instance" + "a" * 64 + ".restrictObjectAtoms")
+    elif mutation == "dotted_restriction_name":
+        restrict["name"] = {"kind": "str", "parent": {"kind": "anonymous"},
+                            "value": expanded.rsplit(".", 1)[0] + ".restrictObjectAtoms"}
+    elif mutation == "restriction_carrier_swap":
+        restricted[1], restricted[2] = restricted[2], restricted[1]
+    elif mutation == "restriction_atoms":
+        restricted[3] = {"kind": "bvar", "index": 2}
+    elif mutation == "different_object_interpretation":
+        arguments[2] = {"kind": "bvar", "index": 2}
+    elif mutation == "premise_environment":
+        arguments[5]["arg"] = {"kind": "bvar", "index": 6}
+    else:
+        raise AssertionError(mutation)
+    arguments[3] = app(restrict, *restricted)
+    premise["binder_type"] = app(function, *arguments)
+    with pytest.raises(ValueError, match="Object source-definition premise application"):
+        owner._physical_mixed_kernel_statement(capture, definition, norm, expanded)
+
+
+@pytest.mark.parametrize("mutation", [
+    "sibling_norm", "different_original_roles", "different_expanded_roles_ordinal",
+    "different_expanded_roles_namespace", "swapped_sides", "swapped_roles", "crosswired_roles_and_ast",
+    "mixed_environment_order", "wrong_mixed_time", "wrong_mixed_interpretation", "non_iff",
+])
+def test_physical_mixed_kernel_statement_refuses_wrong_ordered_role_closure(mutation):
+    capture, definition, norm, expanded = _physical_mixed_capture_fixture()
+    premise = capture["original_type"]
+    for _ in range(8):
+        premise = premise["body"]
+    iff, (lhs, rhs) = _physical_mixed_app_parts(premise["body"])
+    left, before = _physical_mixed_app_parts(lhs)
+    right, after = _physical_mixed_app_parts(rhs)
+    if mutation == "sibling_norm":
+        norm = norm.removesuffix("8" * 64) + "a" * 64
+    elif mutation == "different_original_roles":
+        before[5] = const(norm + ".otherArgumentRoles")
+    elif mutation == "different_expanded_roles_ordinal":
+        after[5] = const(expanded.rsplit(".", 1)[0] + ".expandedNormRoles_1")
+    elif mutation == "different_expanded_roles_namespace":
+        after[5] = const("LegalReviewedDefinitionRealization.Instance" + "a" * 64 + ".expandedNormRoles_2")
+    elif mutation == "swapped_sides":
+        before, after = after, before
+    elif mutation == "swapped_roles":
+        before[5], after[5] = after[5], before[5]
+    elif mutation == "crosswired_roles_and_ast":
+        before[5], before[6] = before[6], before[5]
+    elif mutation == "mixed_environment_order":
+        env, carriers = _physical_mixed_app_parts(after[7])
+        after[7] = app(env, carriers[0], carriers[2], carriers[1])
+    elif mutation == "wrong_mixed_time":
+        after[8] = {"kind": "bvar", "index": 0}
+    elif mutation == "wrong_mixed_interpretation":
+        after[3] = {"kind": "bvar", "index": 4}
+    elif mutation == "non_iff":
+        iff = const("And")
+    else:
+        raise AssertionError(mutation)
+    premise["body"] = app(iff, app(left, *before), app(right, *after))
+    with pytest.raises(ValueError, match="ordered TDFOL whole-norm conclusion and role applications"):
+        owner._physical_mixed_kernel_statement(capture, definition, norm, expanded)
+
+
+def test_checked_release_physical_mixed_retains_the_original_type():
+    case = _physical_fol_checked_release_fixture(mixed=True)
+    args = tuple(case[k] for k in ("request", "files", "stdout", "stderr"))
+    projection = owner.prepare_checked_release_physical_mixed_kernel_claim_v2(*args, **case["options"])
+    pin = owner.projection_sha256(projection)
+    assert owner.validate_checked_release_physical_mixed_kernel_claim_v2(
+        projection, *args, expected_projection_sha256=pin, **case["options"]) == projection
+    document = projection.to_dict()
+    claim, = projection.claims
+    obligation, = claim.obligations
+    assert document["profile"] == owner.PHYSICAL_MIXED_PROFILE
+    assert document["checked_capture_provenance"]["fixture_only"] is True
+    assert json.loads(obligation.statement)["type"] == case["row"]["original_type"]
+    assert claim.assumptions == obligation.assumption_ids == ()
+    assert claim.source_refs == (
+        document["norm"]["source_occurrence_cid"], document["source_definition"]["source_occurrence_cid"])
+    premise = document["kernel_context"]["quantified_source_definition_premise"]
+    assert premise["binder_name"] == "hSourceDefinition" and premise["context_depth"] == 8
+    assert premise["hypothesis_established_as_fact"] is premise["external_assumption_created"] is False
+    assert all(flag is False for flag in document["authority"].values())
+    assert document["proof_usable"] is False and document["training_mask"] == document["evaluation_gold_mask"] == 0
+    with pytest.raises(ValueError, match="physical projection profile or pin differs"):
+        owner.validate_checked_release_physical_fol_kernel_claim_v2(
+            projection, *args, expected_projection_sha256=pin, **case["options"])
+
+
+@pytest.mark.parametrize("mixed", (False, True))
+def test_checked_release_physical_profiles_refuse_a_sibling_family_capture(mixed):
+    case = _physical_fol_checked_release_fixture(mixed=mixed)
+    args = tuple(case[k] for k in ("request", "files", "stdout", "stderr"))
+    prepare_other = (owner.prepare_checked_release_physical_fol_kernel_claim_v2 if mixed
+                     else owner.prepare_checked_release_physical_mixed_kernel_claim_v2)
+    with pytest.raises(ValueError, match="whole-norm source scope differs"):
+        prepare_other(*args, **case["options"])
+
+
+def test_checked_release_physical_mixed_refuses_a_fol_atom_binding():
+    case = _physical_fol_checked_release_fixture("wrong_atom_binding", mixed=True)
+    args = tuple(case[k] for k in ("request", "files", "stdout", "stderr"))
+    with pytest.raises(ValueError, match="whole-norm atom binding"):
+        owner.prepare_checked_release_physical_mixed_kernel_claim_v2(*args, **case["options"])
