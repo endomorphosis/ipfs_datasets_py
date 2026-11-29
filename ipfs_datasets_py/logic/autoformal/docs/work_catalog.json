@@ -40917,6 +40917,18 @@
       "root": "artifact_workspace",
       "scope": "Existing fictional V4 release test fixtures and the exact 11 selected refusal, CLI handoff and retained replay cases.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/skip_unused_realization_in_paired_cache_fixture_20261129",
+      "evidence_ordinal": 687,
+      "id": "skip-unused-realization-in-paired-cache-fixture-20261129",
+      "observed_bytes": 1584,
+      "observed_sha256": "fe4e3b6f743f48256441682d08fcf281c3e622c627b44170f2963b8e227f8904",
+      "path": "/tmp/Guide686-P2-paired-cache-request-only-ordinary5-SEdjayY0/actual-composed-qualification-Evidence687.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Test-only setup for the existing exact paired-cache replay and its four refusal cases.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

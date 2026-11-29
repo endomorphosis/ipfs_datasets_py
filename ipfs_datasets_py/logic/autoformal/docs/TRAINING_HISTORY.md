@@ -3910,3 +3910,8 @@ Collection, execution and JUnit agreed on all four cases in order. All eight mod
 ## Evidence686 — Share the FOL test request across two release consumers
 
 The pre-adoption comparison found the same signed fictional control produced byte-identical FOL requests and checked claims. The focused successor run established the reuse and independent replay paths. The earlier full 53-case run remains budget-stopped, and this fixture evidence leaves statutory review, model execution and Native qualification open. [Exact qualification evidence](/tmp/Guide685-P2-shared-FOL-fixture-ordinary11-mlUIQv62/actual-composed-qualification-Evidence686.json)
+
+
+## Evidence687 — Skip the unused realization in the paired-cache fixture
+
+The Guide 686 aggregate recorded 48 passes before SIGXCPU interrupted paired-cache setup at case 49. The retained request and archive were unreached. This later five-case qualification is scoped to the fixture change. The full 53-case suite and mixed Native qualification remain open. [Exact qualification evidence](/tmp/Guide686-P2-paired-cache-request-only-ordinary5-SEdjayY0/actual-composed-qualification-Evidence687.json)

@@ -4769,3 +4769,8 @@ The four passed cases cover V4 checkpoint and index replay with zero and three u
 ## Evidence686 — Share the FOL test request across two release consumers
 
 The checked preflight and retained CLI fixtures use one planned FOL request after verifying its bindings. The selected 11 cases passed. The planner observer recorded three returns: one shared FOL plan, one separate TDFOL plan and one separate FOL plan for case 41. [Exact qualification evidence](/tmp/Guide685-P2-shared-FOL-fixture-ordinary11-mlUIQv62/actual-composed-qualification-Evidence686.json)
+
+
+## Evidence687 — Skip the unused realization in the paired-cache fixture
+
+On the same physical paths with the same fictional signers, both setup paths emitted identical V4 request bytes. Fixture construction took 46.48 CPU seconds before and 5.25 after. The exact paired-cache replay and four refusal cases passed with the live validation, archive, workspace-deletion and replay assertions intact. [Exact qualification evidence](/tmp/Guide686-P2-paired-cache-request-only-ordinary5-SEdjayY0/actual-composed-qualification-Evidence687.json)
