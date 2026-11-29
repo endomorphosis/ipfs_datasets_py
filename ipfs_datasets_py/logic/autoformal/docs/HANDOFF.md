@@ -4689,3 +4689,8 @@ The recovery classifier recognizes the structured policy code when the provider 
 ## Evidence670 — Keep physical input custody through viewer verification
 
 The viewer verifier runs before the existing final replay and identity checks of both held physical inputs. The report attaches viewer evidence only after those checks and descriptor closure succeed. [Exact qualification evidence](/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence670.json)
+
+
+## Evidence671 — Keep in-flight feedback IDs out of terminal duplicate decisions
+
+The existing shared-state transaction guard fences the initial committed receipt snapshot. Active writers leave terminal duplicate decisions to the existing owned recheck. A rollback allows an explicit later caller attempt. Committed receipts remain idempotent. [Exact qualification evidence](/tmp/Guide670-P7-inflight-receipt-ordinary38-on8Sk7bX/actual-composed-qualification-Evidence671.json)

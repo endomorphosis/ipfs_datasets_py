@@ -3830,3 +3830,8 @@ The existing recovery and CLI suites passed 103 tests and 191 subtests using nam
 ## Evidence670 — Keep physical input custody through viewer verification
 
 The previous coordinator accepted equal-byte replacements of either physical input during the viewer callback. Both replacements now refuse. All 25 selected release cases passed, including prior receipt, parity and observer checks. Live viewer readback and statutory review remain separate pending inputs. [Exact qualification evidence](/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence670.json)
+
+
+## Evidence671 — Keep in-flight feedback IDs out of terminal duplicate decisions
+
+All 38 selected owning tests passed on the exact staged source, including rollback after an exception and after an update reports no learning target. The fixtures use local bounded numerical updates. [Exact qualification evidence](/tmp/Guide670-P7-inflight-receipt-ordinary38-on8Sk7bX/actual-composed-qualification-Evidence671.json)

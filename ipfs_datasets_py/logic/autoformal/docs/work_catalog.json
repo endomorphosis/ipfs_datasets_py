@@ -40725,6 +40725,18 @@
       "root": "artifact_workspace",
       "scope": "V4 release coordinator with modeled original-owner viewer observation and real private Parquet fixtures.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/trusted_feedback_trainer_committed_receipt_visibility_20261129",
+      "evidence_ordinal": 671,
+      "id": "trusted-feedback-trainer-committed-receipt-visibility-20261129",
+      "observed_bytes": 1303,
+      "observed_sha256": "604a4631272de68f62877b3325c7633d1b4517f91e07282334a570f9770ecaa1",
+      "path": "/tmp/Guide670-P7-inflight-receipt-ordinary38-on8Sk7bX/actual-composed-qualification-Evidence671.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "TrustedFeedbackTrainer receipt admission with two canonical shared-state rollback fixtures and 36 retained cases.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
