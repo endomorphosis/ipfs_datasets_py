@@ -6063,6 +6063,16 @@
       },
       "record_id": "trusted-feedback-trainer-committed-receipt-visibility-20261129",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "qualify_installed_lean_preservation_and_retain_counted_packets_20261129": {
+      "evidence_ordinal": 672,
+      "facts": {
+        "bytes": 1979,
+        "path": "/tmp/Guide671-P3-Native19-and-CI-retention-lU23qR2c/actual-composed-qualification-Evidence672.json",
+        "sha256": "082209861c15e02314525449dca0def2adcadc37c25a36c2f639f7379317ef91"
+      },
+      "record_id": "qualify-installed-lean-preservation-and-retain-counted-packets-20261129",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

@@ -40737,6 +40737,18 @@
       "root": "artifact_workspace",
       "scope": "TrustedFeedbackTrainer receipt admission with two canonical shared-state rollback fixtures and 36 retained cases.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/qualify_installed_lean_preservation_and_retain_counted_packets_20261129",
+      "evidence_ordinal": 672,
+      "id": "qualify-installed-lean-preservation-and-retain-counted-packets-20261129",
+      "observed_bytes": 1979,
+      "observed_sha256": "082209861c15e02314525449dca0def2adcadc37c25a36c2f639f7379317ef91",
+      "path": "/tmp/Guide671-P3-Native19-and-CI-retention-lU23qR2c/actual-composed-qualification-Evidence672.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "19 current installed Lean 4.34.1 preservation fixtures and two workflow artifact patterns for eight counted packet roots.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

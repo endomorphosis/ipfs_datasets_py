@@ -3835,3 +3835,8 @@ The previous coordinator accepted equal-byte replacements of either physical inp
 ## Evidence671 — Keep in-flight feedback IDs out of terminal duplicate decisions
 
 All 38 selected owning tests passed on the exact staged source, including rollback after an exception and after an update reports no learning target. The fixtures use local bounded numerical updates. [Exact qualification evidence](/tmp/Guide670-P7-inflight-receipt-ordinary38-on8Sk7bX/actual-composed-qualification-Evidence671.json)
+
+
+## Evidence672 — Qualify the complete installed-Lean preservation roster and retain both counted packet families
+
+Separate verified batches produced 19 successful builds, 76 compiled-module observations and 101 theorem observations with empty axiom lists. The two new upload patterns matched all eight local quantity and threshold packets. The hosted job for the tested base recorded zero steps due to an account billing lock. These are fixture results with no statutory admission or model-quality claim. [Exact qualification evidence](/tmp/Guide671-P3-Native19-and-CI-retention-lU23qR2c/actual-composed-qualification-Evidence672.json)

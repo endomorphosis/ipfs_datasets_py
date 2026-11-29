@@ -4694,3 +4694,8 @@ The viewer verifier runs before the existing final replay and identity checks of
 ## Evidence671 — Keep in-flight feedback IDs out of terminal duplicate decisions
 
 The existing shared-state transaction guard fences the initial committed receipt snapshot. Active writers leave terminal duplicate decisions to the existing owned recheck. A rollback allows an explicit later caller attempt. Committed receipts remain idempotent. [Exact qualification evidence](/tmp/Guide670-P7-inflight-receipt-ordinary38-on8Sk7bX/actual-composed-qualification-Evidence671.json)
+
+
+## Evidence672 — Qualify the complete installed-Lean preservation roster and retain both counted packet families
+
+The complete selected 19-case installed-Lean preservation roster passed from one frozen source checkout after 585 ordinary cases. The six bounded requests preserve the existing limits. The workflow now retains quantity and threshold build receipts, exact executed sources, and artifacts. [Exact qualification evidence](/tmp/Guide671-P3-Native19-and-CI-retention-lU23qR2c/actual-composed-qualification-Evidence672.json)
