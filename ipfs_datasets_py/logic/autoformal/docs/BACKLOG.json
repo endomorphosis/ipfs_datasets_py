@@ -6193,6 +6193,16 @@
       },
       "record_id": "preserve-large-integer-proof-cache-ttls-20261129",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "requalify_phase4_reviewed_cpu_retrieval_guide684_20261129": {
+      "evidence_ordinal": 685,
+      "facts": {
+        "bytes": 892,
+        "path": "/tmp/Guide684-P4-ordinary4-docs-only-6FpHWgUp/actual-composed-qualification-Evidence685.json",
+        "sha256": "8facee6469da09bc079a4538f90d60ba9ddbdf193ea4abd2c772d0def0c1934f"
+      },
+      "record_id": "requalify-phase4-reviewed-cpu-retrieval-guide684-20261129",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

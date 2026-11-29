@@ -3900,3 +3900,8 @@ The full 53-case preflight was attempted under its existing resource limits. The
 ## Evidence684 — Preserve large integer proof-cache TTLs
 
 All 128 owning tests passed under the existing resource bounds. Collection, execution and JUnit agree in order for the prior 125 cases, two large-integer regressions and one integer-subclass nonfinite control. This qualification covers the ordinary cache tests. [Exact qualification evidence](/tmp/Guide683-P1-integer-TTL-ordinary-dgrvq13k/actual-composed-qualification-Evidence684.json)
+
+
+## Evidence685 — Requalify reviewed Phase 4 retrieval fixtures on Guide684
+
+Collection, execution and JUnit agreed on all four cases in order. All eight module hashes matched current Source. The existing scheduler admitted one CPU, 4 GiB, one child slot and no GPU. Source, scheduler and process custody closed. The Accelerate index readback was completed separately after the first Source read reached its byte envelope. Both Source attempts and their charges remain recorded. [Exact qualification evidence](/tmp/Guide684-P4-ordinary4-docs-only-6FpHWgUp/actual-composed-qualification-Evidence685.json)

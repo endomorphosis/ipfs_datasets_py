@@ -40893,6 +40893,18 @@
       "root": "artifact_workspace",
       "scope": "Direct proof-cache entry TTL compatibility for built-in integers and retained nonfinite validation.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/requalify_phase4_reviewed_cpu_retrieval_guide684_20261129",
+      "evidence_ordinal": 685,
+      "id": "requalify-phase4-reviewed-cpu-retrieval-guide684-20261129",
+      "observed_bytes": 892,
+      "observed_sha256": "8facee6469da09bc079a4538f90d60ba9ddbdf193ea4abd2c772d0def0c1934f",
+      "path": "/tmp/Guide684-P4-ordinary4-docs-only-6FpHWgUp/actual-composed-qualification-Evidence685.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Fresh existing-owner ordinary qualification of four signed fictional authored-vector CPU Torch fixture cases.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

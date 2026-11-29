@@ -4759,3 +4759,8 @@ The two V4 retention refusal fixtures keep independent physical paths and the ac
 ## Evidence684 — Preserve large integer proof-cache TTLs
 
 The proof-cache expiry helper checks built-in integers without converting them to float. Large positive and negative TTLs retain the previous semantics. Other numeric inputs still use the existing finiteness check. [Exact qualification evidence](/tmp/Guide683-P1-integer-TTL-ordinary-dgrvq13k/actual-composed-qualification-Evidence684.json)
+
+
+## Evidence685 — Requalify reviewed Phase 4 retrieval fixtures on Guide684
+
+The four passed cases cover V4 checkpoint and index replay with zero and three updates, authenticated context preservation, and lexical abstention. The retained V2 lexical fixture brings the maximum to 23 authored-vector updates. Qualification applies to the authored CPU software fixtures. [Exact qualification evidence](/tmp/Guide684-P4-ordinary4-docs-only-6FpHWgUp/actual-composed-qualification-Evidence685.json)
