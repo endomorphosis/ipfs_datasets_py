@@ -6203,6 +6203,16 @@
       },
       "record_id": "requalify-phase4-reviewed-cpu-retrieval-guide684-20261129",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "share_signed_fol_fixture_plan_between_release_consumers_20261129": {
+      "evidence_ordinal": 686,
+      "facts": {
+        "bytes": 2157,
+        "path": "/tmp/Guide685-P2-shared-FOL-fixture-ordinary11-mlUIQv62/actual-composed-qualification-Evidence686.json",
+        "sha256": "a802974ff24dc55a69369602971464124aac56444f3c0569c38afed765b0ca0a"
+      },
+      "record_id": "share-signed-fol-fixture-plan-between-release-consumers-20261129",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {
