@@ -40905,6 +40905,18 @@
       "root": "artifact_workspace",
       "scope": "Fresh existing-owner ordinary qualification of four signed fictional authored-vector CPU Torch fixture cases.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/share_signed_fol_fixture_plan_between_release_consumers_20261129",
+      "evidence_ordinal": 686,
+      "id": "share-signed-fol-fixture-plan-between-release-consumers-20261129",
+      "observed_bytes": 2157,
+      "observed_sha256": "a802974ff24dc55a69369602971464124aac56444f3c0569c38afed765b0ca0a",
+      "path": "/tmp/Guide685-P2-shared-FOL-fixture-ordinary11-mlUIQv62/actual-composed-qualification-Evidence686.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Existing fictional V4 release test fixtures and the exact 11 selected refusal, CLI handoff and retained replay cases.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

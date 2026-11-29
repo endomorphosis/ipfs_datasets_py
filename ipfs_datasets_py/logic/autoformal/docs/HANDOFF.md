@@ -4764,3 +4764,8 @@ The proof-cache expiry helper checks built-in integers without converting them t
 ## Evidence685 — Requalify reviewed Phase 4 retrieval fixtures on Guide684
 
 The four passed cases cover V4 checkpoint and index replay with zero and three updates, authenticated context preservation, and lexical abstention. The retained V2 lexical fixture brings the maximum to 23 authored-vector updates. Qualification applies to the authored CPU software fixtures. [Exact qualification evidence](/tmp/Guide684-P4-ordinary4-docs-only-6FpHWgUp/actual-composed-qualification-Evidence685.json)
+
+
+## Evidence686 — Share the FOL test request across two release consumers
+
+The checked preflight and retained CLI fixtures use one planned FOL request after verifying its bindings. The selected 11 cases passed. The planner observer recorded three returns: one shared FOL plan, one separate TDFOL plan and one separate FOL plan for case 41. [Exact qualification evidence](/tmp/Guide685-P2-shared-FOL-fixture-ordinary11-mlUIQv62/actual-composed-qualification-Evidence686.json)
