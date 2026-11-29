@@ -743,7 +743,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
 def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, return_control=False,
         native_transport="chunk-index/v1",
         foreign_dependency_version="fictional-external-legal-dependency/v1",
-        packaged_graph_variant=None):
+        packaged_graph_variant=None, whole_norm_profiles=None):
     from copy import deepcopy
     from dataclasses import fields
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as transport
@@ -756,6 +756,8 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
     from tests.unit.logic.autoformal import test_legal_norm_content_adjudication_v1 as fixture
     from tests.unit.logic.autoformal import test_legal_corpus_shared_lake as shared_fixture
 
+    if whole_norm_profiles is not None:
+        assert reviewed_version == 3 and native_transport == "direct-packet/v1"
     mapping = deepcopy(material["mapping"])
     if map_damage == "law_row_alias":
         mapping["units"][0]["law_row_ordinal"] = mapping["units"][1]["law_row_ordinal"]
@@ -837,8 +839,15 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             case=case, args=args, kwargs=kwargs, admission=admitted, graph=graph,
             admission_sha=admission_sha, graph_sha=graphs.norm_definition_graph_sha256(graph),
             shared=shared_fixture.shared)
-        control["preparation"] = shared_fixture.reviewed_preservation_prepare_fixture_v3(control)
-        assert shared_fixture.reviewed_preservation_validate_fixture_v3(control) == control["preparation"]
+        if whole_norm_profiles is None:
+            control["preparation"] = shared_fixture.reviewed_preservation_prepare_fixture_v3(control)
+            assert shared_fixture.reviewed_preservation_validate_fixture_v3(control) == control["preparation"]
+        else:
+            control["preparation"] = shared_fixture.shared.prepare_reviewed_norm_preservation_corpus_v3(
+                control["graph"], control["admission"], *control["args"],
+                expected_graph_sha256=control["graph_sha"],
+                expected_admission_sha256=control["admission_sha"], toolchain=shared_fixture.TOOLCHAIN,
+                instance_identity_profile=whole_norm_profiles["instance_identity_profile"], **control["kwargs"])
 
     corpus_rows = [dict(entry_cid=law["ipfs_cid"], legal_id=document["legal_id"], text=law["text"],
         source_cid=unit["source_version"]["raw_artifact"]["cid"],
@@ -933,6 +942,8 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                    for artifact in package.artifacts])
     replay = dict(admission_args=list(control["args"]), admission_kwargs=control["kwargs"],
         join_args=join_args, join_kwargs=join_kwargs, toolchain=shared_fixture.TOOLCHAIN)
+    if whole_norm_profiles is not None:
+        replay.update(whole_norm_profiles)
     roles = ("admission", "graph", "dependency", "preservation", "replay", "hf_package",
              "source_span_entity_join", "reviewed_crosswalk", "entity_parquet")
     component = {role: map_id if role == "reviewed_crosswalk" else "fixture:physical:" + role for role in roles}
@@ -962,7 +973,11 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             preservation=shared_fixture.shared.reviewed_preservation_corpus_sha256(control["preparation"]),
             reviewed_crosswalk=map_pin), native=None,
         physical_inputs=dict(law_path=str(material["law_path"]), entity_path=str(material["entity_path"])))
-    if reviewed_version == 3:
+    if whole_norm_profiles is not None:
+        from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+        request.update(schema=release.CLOSURE_REQUEST_SCHEMA_V4, profile=release.CLOSURE_PROFILE_V4,
+            datasets=deepcopy(request["datasets"]))
+    elif reviewed_version == 3:
         request.update(schema="legal-uscode-release-closure-request/v3",
             profile=("reviewed-norm-v3-physical-three-cache-direct-packet-replay/v1"
                      if native_transport == "direct-packet/v1"
@@ -3054,42 +3069,18 @@ def reviewed_physical_whole_norm_control_v2(material, *, packaged_graph_variant=
     Existing fictional reviews, source rows and crosswalk remain unchanged.
     No prior request or Native observation is reclassified as this new domain.
     """
-    from copy import deepcopy
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
     from tests.unit.logic.autoformal import test_legal_corpus_shared_lake as shared_fixture
 
-    original_request, original_control = _physical_closure_request(material,
-        reviewed_version=3, native_transport="direct-packet/v1", return_control=True,
-        packaged_graph_variant=packaged_graph_variant)
-    original_raw = wire.encode_parent_replay_value_v1(original_request)
-    control = dict(original_control)
     profiles = dict(instance_identity_profile="reviewed-source-use/v1",
         definition_application_profile="whole-norm-definition-expansion/v1")
-    upstream = shared.prepare_reviewed_norm_preservation_corpus_v3(
-        control["graph"], control["admission"], *control["args"],
-        expected_graph_sha256=control["graph_sha"],
-        expected_admission_sha256=control["admission_sha"], toolchain=shared_fixture.TOOLCHAIN,
-        instance_identity_profile=profiles["instance_identity_profile"], **control["kwargs"])
-    upstream_sha = shared.reviewed_preservation_corpus_sha256(upstream)
-    request = deepcopy(original_request)
-    request.update(schema=release.CLOSURE_REQUEST_SCHEMA_V4, profile=release.CLOSURE_PROFILE_V4)
-    request["pins"]["preservation"] = upstream_sha
-    for row in request["artifacts"]:
-        if row["artifact_id"] == request["component"]["preservation"]:
-            row["payload"] = wire.encode_parent_replay_value_v1(dict(
-                manifest_json=upstream.manifest_json, files=[list(pair) for pair in upstream.files]))
-        elif row["artifact_id"] == request["component"]["replay"]:
-            replay = wire.decode_parent_replay_value_v1(row["payload"],
-                expected_payload_sha256=row["sha256"])
-            replay.update(profiles)
-            row["payload"] = wire.encode_parent_replay_value_v1(replay)
-        else:
-            continue
-        row.update(bytes=len(row["payload"]), sha256=hashlib.sha256(row["payload"]).hexdigest())
-    assert wire.encode_parent_replay_value_v1(original_request) == original_raw
-    assert original_control["preparation"] is not upstream
+    request, control = _physical_closure_request(material,
+        reviewed_version=3, native_transport="direct-packet/v1", return_control=True,
+        packaged_graph_variant=packaged_graph_variant, whole_norm_profiles=profiles)
+    upstream = control["preparation"]
+    upstream_sha = request["pins"]["preservation"]
     raw = wire.encode_parent_replay_value_v1(request,
         max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
     options = dict(physical_request_raw=raw,
