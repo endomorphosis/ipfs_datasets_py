@@ -2620,3 +2620,38 @@ def test_fixture_manifest_json_value_validation(tmp_path, value, error):
     else:
         with pytest.raises(LegalProofCacheError, match=error):
             rebuild_offline_from_fixture_dir(tmp_path)
+
+
+@pytest.mark.parametrize("translation", (
+    pytest.param(False, id="false"),
+    pytest.param(0, id="zero"),
+    pytest.param([], id="empty-list"),
+    pytest.param(["translation:fictional"], id="list"),
+    pytest.param("", id="empty-text"),
+    pytest.param("translation:fictional", id="text"),
+))
+def test_bound_cache_translation_shape_refuses_non_mapping(translation: Any) -> None:
+    from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelError
+
+    aliases = {"lean": "theorem cache_fixture : True := by trivial\n", "translation": translation}
+    with pytest.raises(LegalProofIntegrityError, match="current backend") as exc:
+        _bound_fixture(source_aliases=aliases)
+    assert isinstance(exc.value.__cause__, LeanKernelError)
+    assert "Lean translation must be a mapping" in str(exc.value.__cause__)
+
+
+@pytest.mark.parametrize("translation_fields", (
+    pytest.param({}, id="omitted"),
+    pytest.param({"translation": None}, id="null"),
+))
+def test_bound_cache_translation_shape_preserves_untranslated_reuse(translation_fields: dict) -> None:
+    artifact, receipt, binding, context = _bound_fixture(source_aliases={
+        "lean": "theorem cache_fixture : True := by trivial\n", **translation_fields,
+    })
+    record = LegalProofRecord.build(
+        artifact, profile="fictional-bound", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,),
+    )
+    assert record.theorem_receipt_results(
+        expected_context=context, obligation_id=receipt.obligation_id,
+    ) == (receipt,)

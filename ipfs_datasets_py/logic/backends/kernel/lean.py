@@ -1396,6 +1396,8 @@ def _payload_source(request: BackendRequest) -> tuple[str, str, KernelTranslatio
     normalized = _source_text(source)
     translation = None
     raw_translation = payload.get("translation")
+    if raw_translation is not None and not isinstance(raw_translation, Mapping):
+        raise LeanKernelError("Lean translation must be a mapping when supplied")
     if isinstance(raw_translation, Mapping):
         translation = KernelTranslationBinding(
             translation_id=str(raw_translation.get("translation_id", "")),

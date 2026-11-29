@@ -1187,7 +1187,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Current reviewed constructors explicitly bind the current verifier profile;
 # negative cache controls changed the complete owner. This pin never follows edits itself.
 # The two fixture constructors used below retain their exact previous ASTs.
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "ea5e904ed8fc2369c63a487eb1fcd7098e7ffc781795d4522badbbed1b66db0f"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "07bfcf10d11f6c666d55de90ac5431c34dea0c5b46ccef1da3f5c048021a8ff2"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -2719,3 +2719,60 @@ def test_lean_compile_dispatch_respects_budget_after_preparation(
         assert limits.timeout_seconds == pytest.approx(compile_budget)
         assert limits.cpu_seconds == pytest.approx(compile_budget)
         assert outcome.receipt.expected_proposition_checked
+
+
+@pytest.mark.parametrize("translation", (
+    pytest.param(False, id="false"),
+    pytest.param(0, id="zero"),
+    pytest.param([], id="empty-list"),
+    pytest.param(["translation:fictional"], id="list"),
+    pytest.param("", id="empty-text"),
+    pytest.param("translation:fictional", id="text"),
+))
+def test_lean_translation_shape_refuses_non_mapping_before_capability(translation):
+    from dataclasses import replace
+
+    request = _request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := True.intro\n",
+        backend_id="lean", expected_declaration="wanted", expected_proposition="True",
+    )
+    request = replace(request, payload={**request.payload.to_dict(), "translation": translation})
+    runner, invocations = _process_runner("")
+    backend = LeanKernelBackend(
+        runner=runner,
+        native_probe=lambda: pytest.fail("malformed translation reached the capability probe"),
+        native_identity_probe=lambda: pytest.fail("malformed translation reached the identity probe"),
+    )
+
+    with pytest.raises(LeanKernelError, match="Lean translation must be a mapping"):
+        backend.run(request)
+    assert not invocations
+
+
+@pytest.mark.parametrize("translation_fields", (
+    pytest.param({}, id="omitted"),
+    pytest.param({"translation": None}, id="null"),
+))
+def test_lean_translation_shape_preserves_optional_untranslated_request(translation_fields):
+    from dataclasses import replace
+
+    request = _request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := True.intro\n",
+        backend_id="lean", expected_declaration="wanted", expected_proposition="True",
+    )
+    request = replace(request, payload={**request.payload.to_dict(), **translation_fields})
+    runner, invocations = _process_runner(json.dumps({
+        "severity": "info", "data": "'wanted' does not depend on any axioms",
+    }) + "\n")
+    backend = LeanKernelBackend(
+        runner=runner,
+        native_probe=lambda: _available_native("lean", "lean"),
+        native_identity_probe=_fictional_native_identity,
+        backend_version="test",
+    )
+
+    outcome = backend.run(request)
+    assert outcome.result.status is ResultStatus.PROVED
+    assert outcome.receipt.accepted is True
+    assert outcome.receipt.translation is None
+    assert len(invocations) == 1
