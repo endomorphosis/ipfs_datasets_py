@@ -16,6 +16,8 @@ import re
 
 SCHEMA = "legal-corpus-v2-preservation-kernel-claim-projection/v1"
 PROFILE = "retained-corpus-preservation-closed-kernel-claims/v1"
+PHYSICAL_FOL_SCHEMA = "legal-corpus-physical-v4-fol-kernel-claim-projection/v1"
+PHYSICAL_FOL_PROFILE = "retained-physical-fol-whole-norm-kernel-claim/v1"
 STATEMENT_SCHEMA = "lean-kernel-proposition/v1"
 STATEMENT_KIND = "lean_kernel_proposition_json"
 DOMAIN = "engineering_corpus_preservation"
@@ -101,9 +103,11 @@ def _projection_storage(projection):
     _need(type(projection) is KernelClaimProjection, "exact kernel-claim projection storage type required")
     from . import legal_corpus_definition_use_preservation_theorem_lineage_v2 as storage
     document = KernelClaimProjection.to_dict(projection)
-    snapshot = storage._claim_snapshot(projection.claims)
+    physical_fol = type(document) is dict and document.get("schema") == PHYSICAL_FOL_SCHEMA
+    snapshot = storage._claim_snapshot(projection.claims, expected_count=1 if physical_fol else MAX_CLAIMS)
     snapshot_raw = _wire(snapshot)
-    _need(type(document) is dict and document.get("schema") == SCHEMA and document.get("profile") == PROFILE
+    _need(type(document) is dict and (document.get("schema"), document.get("profile")) in (
+              (SCHEMA, PROFILE), (PHYSICAL_FOL_SCHEMA, PHYSICAL_FOL_PROFILE))
           and _wire(document.get("claims")) == snapshot_raw,
           "serialized and genuine typed kernel-claim storage differ")
     return document, snapshot_raw
@@ -473,7 +477,8 @@ def validate_definition_use_preservation_kernel_claims_v2(
     document, snapshot_raw = _projection_storage(projection)
     original_raw = projection.projection_json.encode("utf-8")
     _need(_sha(original_raw) == expected_projection_sha256, "independent exact kernel-claim projection pin differs")
-    _need(all(document.get(key) is False for key in FALSE_FLAGS)
+    _need(document["schema"] == SCHEMA
+          and all(document.get(key) is False for key in FALSE_FLAGS)
           and document.get("kernel_claim_prepared") is True
           and document.get("kernel_claim_projection_prepared") is True
           and document.get("proof_usable") is False and _wire(document.get("authority")) == _wire(AUTHORITY)
@@ -495,6 +500,291 @@ def validate_definition_use_preservation_kernel_claims_v2(
     return regenerated
 
 
+def _physical_fol_lean_name(*segments):
+    value = {"kind": "anonymous"}
+    for segment in segments:
+        value = {"kind": "str", "parent": value, "value": segment}
+    return value
+
+
+def _physical_fol_const(*segments, levels=()):
+    return {"kind": "const", "name": _physical_fol_lean_name(*segments), "levels": list(levels)}
+
+
+def _physical_fol_app(function, *arguments):
+    for argument in arguments:
+        function = {"kind": "app", "fn": function, "arg": argument}
+    return function
+
+
+def _physical_fol_bvar(index):
+    return {"kind": "bvar", "index": index}
+
+
+def _physical_fol_kernel_statement(capture, definition_instance_module, norm_instance_module, expanded_ast_target):
+    """Project the original type and one bound premise from an already replayed capture.
+
+    The caller resolves the definition and norm modules and expanded AST from
+    the checked realization. This checks the selected declaration's fixed
+    Object/Agent FOL telescope and conclusion. It creates no assumption or proof.
+    """
+    from . import legal_corpus_definition_use_preservation_elaboration_native_v2 as reader
+
+    namespace = "LegalRelationalAstPreservation"
+    source_pattern = r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}"
+    _need(type(definition_instance_module) is str and re.fullmatch(source_pattern, definition_instance_module),
+          "exact replayed FOL definition instance module required")
+    _need(type(norm_instance_module) is str and re.fullmatch(source_pattern, norm_instance_module),
+          "exact replayed FOL norm instance module required")
+    _need(type(expanded_ast_target) is str and re.fullmatch(
+        r"LegalReviewedDefinitionRealization\.Instance[0-9a-f]{64}\.expandedNormAst_(?:0|[1-9][0-9]*)",
+        expanded_ast_target), "exact replayed FOL expanded AST target required")
+    _need(type(capture) is dict and type(capture.get("original_type")) is dict
+          and type(capture.get("original_level_params")) is list and not capture["original_level_params"],
+          "monomorphic original FOL kernel type required")
+    expression = capture["original_type"]
+    levels = capture["original_level_params"]
+    statement_raw = _wire({"schema": STATEMENT_SCHEMA, "type": expression, "level_parameters": levels})
+    reader._closed_type(expression, levels)
+
+    rows = []
+    current = expression
+    for name, info in (
+        ("Object", "implicit"), ("Agent", "implicit"), ("base", "default"),
+        ("atoms", "default"), ("t", "default"), ("hSourceDefinition", "default"),
+    ):
+        _need(current["kind"] == "forallE" and current["binder_name"] == _physical_fol_lean_name(name)
+              and current["binder_info"] == info,
+              "exact ordered original FOL telescope required")
+        rows.append({"binder_name_json": current["binder_name"], "binder_info": current["binder_info"],
+                     "binder_type": current["binder_type"]})
+        current = current["body"]
+    _need(current["kind"] != "forallE", "unexpected additional original FOL binder")
+
+    zero = {"kind": "zero"}
+    type_zero = {"kind": "sort", "level": {"kind": "succ", "of": zero}}
+    nat = _physical_fol_const("Nat")
+    _need(rows[0]["binder_type"] == rows[1]["binder_type"] == type_zero
+          and rows[2]["binder_type"] == _physical_fol_app(
+              _physical_fol_const(namespace, "Interpretation"), _physical_fol_bvar(1), _physical_fol_bvar(0))
+          and rows[4]["binder_type"] == nat,
+          "exact FOL carrier, interpretation and time domains required")
+
+    string = _physical_fol_const("String")
+    atom_list = _physical_fol_app(_physical_fol_const("List", levels=(zero,)),
+        _physical_fol_app(_physical_fol_const("Prod", levels=(zero, zero)), string, _physical_fol_bvar(3)))
+    atom_sort = rows[3]["binder_type"]
+    # Arrow binder names are generated by Lean. Preserve the captured names in
+    # the statement and prefix while checking the type and binder depth.
+    for domain in (string, atom_list, nat):
+        _need(atom_sort["kind"] == "forallE" and atom_sort["binder_info"] == "default"
+              and atom_sort["binder_type"] == domain,
+              "exact FOL atom function domain required")
+        atom_sort = atom_sort["body"]
+    _need(atom_sort == {"kind": "sort", "level": zero}, "exact FOL atom proposition codomain required")
+
+    index = len(rows) - 1
+    premise_type = rows[index]["binder_type"]
+    definition_ast = definition_instance_module + ".typedSourceAst"
+
+    def denote(target, depth):
+        # The conclusion's context includes hSourceDefinition, shifting each
+        # reference to the carrier, interpretation, atoms, and time by one.
+        obj, agent, base, atoms, time = map(_physical_fol_bvar, range(depth - 1, depth - 6, -1))
+        return _physical_fol_app(_physical_fol_const(namespace, "roleDenote"), obj, agent, base, atoms,
+            _physical_fol_const(*target.split(".")),
+            _physical_fol_app(_physical_fol_const(namespace, "emptyEnvironment"), obj), time)
+
+    _need(premise_type == denote(definition_ast, index),
+          "exact FOL source-definition premise application required")
+    _need(current == _physical_fol_app(_physical_fol_const("Iff"),
+        denote(norm_instance_module + ".typedSourceAst", len(rows)), denote(expanded_ast_target, len(rows))),
+        "exact ordered FOL whole-norm conclusion required")
+    context_json, context_pin = _binder_context(rows, index)
+    domain_raw = _wire(premise_type)
+    return statement_raw, {
+        "binder_index": index, "binder_path": ["body"] * index,
+        "binder_name": "hSourceDefinition", "binder_info": rows[index]["binder_info"],
+        "binder_type_json": domain_raw.decode("utf-8"), "binder_type_sha256": _sha(domain_raw),
+        "context_depth": index, "prefix_context_json": context_json, "prefix_context_sha256": context_pin,
+        "domain_is_standalone_closed_proposition": False,
+        "binder_kind": "quantified_proposition_hypothesis",
+        "source_qualified_target": definition_ast,
+        "hypothesis_established_as_fact": False, "external_assumption_created": False,
+    }
+
+
+def _physical_fol_claim_sources(payload, original_files):
+    from . import legal_corpus_shared_lake as shared
+
+    context, project = payload["context"], payload["project"]
+    files = dict(original_files)
+    path = "definition-realization-input-bindings.json"
+    _need(path in files, "original project lacks the physical realization input bindings")
+    raw = files[path].encode("utf-8")
+    bindings = _parse(raw)
+    pins = {
+        "input_commitment_sha256": "realization_input_commitment_sha256",
+        "physical_context_sha256": "physical_context_sha256",
+        "reviewed_preservation_sha256": "preservation_sha256",
+        "reviewed_graph_sha256": "graph_sha256",
+        "reviewed_admission_sha256": "admission_sha256",
+        "declaration_sha256": "declaration_sha256",
+    }
+    _need(type(bindings) is dict
+          and bindings.get("schema") == "legal-reviewed-definition-realization-bindings/v1"
+          and type(bindings.get("physical_bridge_version")) is int
+          and bindings["physical_bridge_version"] == 2
+          and bindings.get("instance_identity_profile") == "reviewed-source-use/v1"
+          and bindings.get("definition_application_profile") == "whole-norm-definition-expansion/v1"
+          and all(key in bindings and field in context and bindings[key] == context[field]
+                  for key, field in pins.items()),
+          "physical realization bindings differ from the replayed plan")
+    physical = bindings.get("physical_context")
+    _need(type(physical) is dict and physical.get("physical_request_sha256") == context["physical_request_sha256"]
+          and _sha(_wire(physical)) == context["physical_context_sha256"],
+          "physical request differs from the retained realization context")
+
+    upstream, selection = bindings.get("upstream_manifest"), bindings.get("selection")
+    _need(type(upstream) is dict and type(upstream.get("units")) is list
+          and all(type(row) is dict for row in upstream["units"]) and type(selection) is dict,
+          "retained realization lacks exact upstream units and selection")
+    units = upstream["units"]
+    definition_rows = [row for row in units if row.get("kind") == "definition"]
+    norm_rows = [row for row in units if row.get("unit_id") == context["unit"]["unit_id"]]
+    _need(len(definition_rows) == len(norm_rows) == 1 and norm_rows[0].get("kind") == "norm",
+          "one exact upstream norm and one governing definition are required")
+    norm, definition = norm_rows[0], definition_rows[0]
+    definition_module, norm_module = definition.get("instance_module"), norm.get("instance_module")
+    _need(all(all(field in row and row[field] == value for field, value in context[key].items())
+              for row, key in ((definition, "source_definition"), (norm, "unit")))
+          and definition.get("unit_id") == selection.get("definition_unit_id")
+          and definition_module == selection.get("definition_instance_module")
+          and definition.get("complete_ir_sha256") == selection.get("definition_ir_sha256")
+          and definition.get("source_occurrence_cid") == selection.get("definition_source_occurrence_cid"),
+          "exact upstream norm or governing-definition source binding differs")
+    _need(all(row.get("child_family") == "deontic_fol" for row in (norm, definition))
+          and all(type(module) is str and re.fullmatch(
+              r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}", module)
+              for module in (definition_module, norm_module))
+          and definition_module != norm_module and type(norm.get("ordinal")) is int
+          and 0 <= norm["ordinal"] < 8
+          and context["theorem"] == context["source_namespace"] + f".unit_{norm['ordinal']}_whole_norm_definition_expansion",
+          "exact monomorphic FOL whole-norm source scope required")
+    imports = project["module_imports"][context["source_namespace"]]
+    _need(type(imports) is list and all(module in imports and module in project["expected_modules"]
+              and module.replace(".", "/") + ".lean" in files for module in (definition_module, norm_module)),
+          "norm and governing definition must be original imported project modules")
+    theorem_bindings = bindings.get("theorem_bindings")
+    obligations = bindings.get("definition_application_obligations")
+    _need(type(theorem_bindings) is list and all(type(row) is dict for row in theorem_bindings)
+          and type(obligations) is list and obligations.count(context["theorem"]) == 1,
+          "retained realization lacks its selected definition application")
+    theorem_rows = [row for row in theorem_bindings if row.get("theorem") == context["theorem"]]
+    expected_abi = shared._reviewed_definition_application_abi_example(norm, definition_module)
+    suffix = " := @" + context["theorem"].rsplit(".", 1)[1] + "\n"
+    _need(len(theorem_rows) == 1 and theorem_rows[0].get("binding") == context["theorem_binding"]
+          and context["theorem_binding"].get("unit_id") == norm["unit_id"]
+          and expected_abi == "example : " + payload["proposition_source"] + suffix,
+          "retained whole-norm theorem differs from the independently formed FOL ABI")
+    expanded = context["source_namespace"] + f".expandedNormAst_{norm['ordinal']}"
+    return definition_module, norm_module, expanded, _sha(raw)
+
+
+def prepare_checked_release_physical_fol_kernel_claim_v2(
+        planned_request, original_files, stdout_raw, stderr_raw, *,
+        checked_release_report_raw, expected_checked_release_report_sha256,
+        expected_retained_receipt_sha256, expected_retained_packet_sha256,
+        expected_preparation_sha256, expected_stdout_sha256, expected_stderr_sha256):
+    """Project one retained FOL whole-norm type with its quantified source premise."""
+    from . import corpus_contracts as contracts
+    from . import legal_corpus_definition_use_native_v2 as native
+    from . import legal_corpus_definition_use_preservation_elaboration_native_v2 as reader
+    from . import legal_corpus_definition_use_preservation_theorem_lineage_v2 as storage
+    from ..ir_core import claims as claim_owner
+
+    retained = reader.read_checked_release_physical_whole_norm_type_capture_v2(
+        planned_request, original_files, stdout_raw, stderr_raw,
+        checked_release_report_raw=checked_release_report_raw,
+        expected_checked_release_report_sha256=expected_checked_release_report_sha256,
+        expected_retained_receipt_sha256=expected_retained_receipt_sha256,
+        expected_retained_packet_sha256=expected_retained_packet_sha256,
+        expected_preparation_sha256=expected_preparation_sha256,
+        expected_stdout_sha256=expected_stdout_sha256, expected_stderr_sha256=expected_stderr_sha256)
+    provenance = retained["provenance"]
+    _, raw_plan = native._physical_whole_norm_request_wire(planned_request, provenance["planned_request_sha256"])
+    payload = native._parse(raw_plan, native.MAX_RECORD_BYTES)["payload"]
+    context = payload["context"]
+    theorem = context["theorem"]
+    definition_module, norm_module, expanded, bindings_pin = _physical_fol_claim_sources(payload, original_files)
+    capture = _parse(retained["type_capture"])[theorem]
+    statement, premise = _physical_fol_kernel_statement(capture, definition_module, norm_module, expanded)
+    statement_text = statement.decode("utf-8")
+    statement_pin = _sha(statement)
+    kernel_context = {
+        "profile": PHYSICAL_FOL_PROFILE,
+        "planned_context_sha256": payload["context_sha256"],
+        "realization_input_bindings_sha256": bindings_pin,
+        "kernel_statement_sha256": statement_pin,
+        "quantified_source_definition_premise": premise,
+        "external_assumption_ids": [],
+    }
+    kernel_pin = _sha(_wire(kernel_context))
+    metadata = claim_owner.FrozenMap({
+        "statement_kind": STATEMENT_KIND, "statement_schema": STATEMENT_SCHEMA,
+        "kernel_statement_sha256": statement_pin, "kernel_context_sha256": kernel_pin,
+        "planned_context_sha256": payload["context_sha256"], "theorem_name": theorem,
+        "quantified_hypothesis_count": 1, "external_assumption_count": 0,
+        "closed_quantified_target": True, "proof_authority": False,
+    })
+    refs = tuple(dict.fromkeys(context[key]["source_occurrence_cid"] for key in ("unit", "source_definition")))
+    obligation = claim_owner.ProofObligation(
+        obligation_id="lean_kernel_obligation:" + kernel_pin, statement=statement_text, assumption_ids=(),
+        logic_family="lean4", source_refs=refs, metadata=metadata)
+    claim = claim_owner.IRClaim(
+        claim_id="lean_kernel_claim:" + kernel_pin, statement=statement_text, assumptions=(),
+        obligations=(obligation,), domain=DOMAIN, declaration_id=theorem, source_refs=refs, metadata=metadata)
+    record = contracts.seal_record({
+        "schema": PHYSICAL_FOL_SCHEMA, "profile": PHYSICAL_FOL_PROFILE,
+        "statement_kind": STATEMENT_KIND, "logic_family": "lean4", "kernel_claim_count": 1,
+        "kernel_context": kernel_context, "kernel_context_sha256": kernel_pin,
+        "norm": context["unit"], "source_definition": context["source_definition"],
+        "norm_instance_module": norm_module, "definition_instance_module": definition_module,
+        "expanded_norm_target": expanded, "theorem": theorem,
+        "checked_capture_provenance": provenance, "claims": [claim.to_dict()],
+        "fixture_only": provenance["fixture_only"],
+        "kernel_claim_projection_prepared": True, "kernel_claim_prepared": True,
+        "premise_remains_quantified": True, "external_assumption_count": 0,
+        "original_opaque_claims_unchanged": True, "proof_usable": False,
+        "training_mask": 0, "evaluation_gold_mask": 0, "authority": dict(AUTHORITY), **FALSE_FLAGS,
+    })
+    result = KernelClaimProjection(_wire(record).decode("utf-8"), (claim,))
+    storage._check_claim_types(result.claims, claim_owner, expected_count=1)
+    projection_sha256(result)
+    return result
+
+
+def validate_checked_release_physical_fol_kernel_claim_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, *,
+        expected_projection_sha256, **reader_arguments):
+    """Require exact typed storage and regenerate from the independently pinned inputs."""
+    _pin(expected_projection_sha256, "exact physical FOL kernel-claim projection")
+    document, _ = _projection_storage(projection)
+    _need(document["schema"] == PHYSICAL_FOL_SCHEMA
+          and _sha(projection.projection_json.encode("utf-8")) == expected_projection_sha256,
+          "independent exact physical FOL projection pin differs")
+    from . import legal_corpus_definition_use_preservation_theorem_lineage_v2 as storage
+    from ..ir_core import claims as claim_owner
+    storage._check_claim_types(projection.claims, claim_owner, expected_count=1)
+    regenerated = prepare_checked_release_physical_fol_kernel_claim_v2(
+        planned_request, original_files, stdout_raw, stderr_raw, **reader_arguments)
+    _need(projection.projection_json == regenerated.projection_json,
+          "physical FOL kernel projection differs from regeneration")
+    return regenerated
+
+
 __all__ = ["KernelClaimProjection", "FrozenKernelClaimProjection", "projection_sha256",
            "prepare_definition_use_preservation_kernel_claims_v2",
-           "validate_definition_use_preservation_kernel_claims_v2"]
+           "validate_definition_use_preservation_kernel_claims_v2",
+           "prepare_checked_release_physical_fol_kernel_claim_v2",
+           "validate_checked_release_physical_fol_kernel_claim_v2"]

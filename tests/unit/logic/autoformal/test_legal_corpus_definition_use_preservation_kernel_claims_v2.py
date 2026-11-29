@@ -720,3 +720,373 @@ def test_projection_storage_is_frozen_and_decoding_detached(projections):
         projection.projection_json = "{}"
 
 
+
+
+def _physical_fol_capture_fixture():
+    """Author a closed FOL observation for software checks without Lean."""
+    relative = "LegalRelationalAstPreservation"
+    definition = relative + ".Instance" + "6" * 64
+    norm = relative + ".Instance" + "8" * 64
+    expanded = "LegalReviewedDefinitionRealization.Instance" + "7" * 64 + ".expandedNormAst_1"
+    zero = {"kind": "zero"}
+    prop = {"kind": "sort", "level": zero}
+    type_zero = {"kind": "sort", "level": {"kind": "succ", "of": zero}}
+
+    def quantify(name, info, domain, body):
+        return {"kind": "forallE", "binder_name": lean_name(name), "binder_info": info,
+                "binder_type": domain, "body": body}
+
+    names = ("Object", "Agent", "base", "atoms", "t")
+    object_in_atoms = bound(names[:3] + ("predicate",), "Object")
+    atom_list = app(const("List", (zero,)),
+                    app(const("Prod", (zero, zero)), const("String"), object_in_atoms))
+    atom_type = quantify("predicate", "default", const("String"),
+                         quantify("fields", "default", atom_list,
+                                  quantify("time", "default", const("Nat"), prop)))
+    base = app(const(relative + ".Interpretation"), *(bound(names[:2], name) for name in names[:2]))
+
+    def denote(context, ast):
+        return app(const(relative + ".roleDenote"),
+                   *(bound(context, name) for name in names[:4]), const(ast),
+                   app(const(relative + ".emptyEnvironment"), bound(context, "Object")),
+                   bound(context, "t"))
+
+    full = names + ("hSourceDefinition",)
+    conclusion = app(const("Iff"), denote(full, norm + ".typedSourceAst"),
+                     denote(full, expanded))
+    domains = (type_zero, type_zero, base, atom_type, const("Nat"),
+               denote(names, definition + ".typedSourceAst"))
+    expression = conclusion
+    for index in reversed(range(len(full))):
+        expression = quantify(full[index], "implicit" if index < 2 else "default", domains[index], expression)
+    alias = deepcopy(expression)
+    alias_h = alias
+    for _ in names:
+        alias_h = alias_h["body"]
+    alias_h["binder_name"] = lean_name("premise")
+    return {
+        "original_type": expression, "original_level_params": [],
+        "alias_type": alias, "alias_level_params": [], "expr_equal": False,
+    }, definition, norm, expanded
+
+
+def test_physical_fol_kernel_statement_keeps_original_and_open_premise_context():
+    capture, definition, norm, expanded = _physical_fol_capture_fixture()
+    before = canonical(capture)
+    statement_raw, premise = owner._physical_fol_kernel_statement(capture, definition, norm, expanded)
+    assert statement_raw == canonical({
+        "schema": "lean-kernel-proposition/v1", "type": capture["original_type"], "level_parameters": [],
+    })
+    assert json.loads(statement_raw)["type"] != capture["alias_type"]
+    assert canonical(capture) == before
+    assert premise["binder_index"] == premise["context_depth"] == 5
+    assert premise["binder_path"] == ["body"] * 5
+    assert premise["binder_info"] == "default"
+    assert premise["source_qualified_target"] == definition + ".typedSourceAst"
+    current = capture["original_type"]
+    prefix = []
+    for _ in range(5):
+        prefix.append({name: current[name] for name in ("binder_name", "binder_info", "binder_type")})
+        current = current["body"]
+    assert premise["prefix_context_json"].encode() == canonical({
+        "schema": "lean-kernel-telescope-prefix/v1", "context_depth": 5, "binders": prefix,
+        "de_bruijn_domains_are_relative_to_preceding_binders": True,
+    })
+    assert premise["binder_type_json"].encode() == canonical(current["binder_type"])
+    assert premise["prefix_context_sha256"] == sha(premise["prefix_context_json"].encode())
+    assert premise["binder_type_sha256"] == sha(premise["binder_type_json"].encode())
+    assert premise["domain_is_standalone_closed_proposition"] is False
+    assert premise["hypothesis_established_as_fact"] is premise["external_assumption_created"] is False
+
+
+@pytest.mark.parametrize(("mutation", "error"), [
+    ("sibling_definition", "source-definition premise application"),
+    ("dotted_name_component", "source-definition premise application"),
+    ("carrier_order", "source-definition premise application"),
+    ("interpretation_order", "source-definition premise application"),
+    ("different_environment_carrier", "source-definition premise application"),
+    ("different_time_variable", "source-definition premise application"),
+    ("extra_application_argument", "source-definition premise application"),
+    ("missing_application_argument", "source-definition premise application"),
+    ("unexpected_constant_level", "source-definition premise application"),
+    ("wrong_binder", "ordered original FOL telescope"),
+    ("wrong_visibility", "ordered original FOL telescope"),
+    ("missing_premise", "ordered original FOL telescope"),
+    ("extra_premise", "additional original FOL binder"),
+    ("wrong_atom_field_carrier", "FOL atom function domain"),
+    ("wrong_interpretation_carrier", "FOL carrier, interpretation and time domains"),
+    ("wrong_time_domain", "FOL carrier, interpretation and time domains"),
+    ("unexpected_level_parameter", "monomorphic original FOL kernel type"),
+    ("loose_result_variable", "loose Lean bound variable"),
+    ("invalid_definition_module", "replayed FOL definition instance module"),
+])
+def test_physical_fol_kernel_statement_rejects_wrong_open_premise_or_context(mutation, error):
+    capture, definition, norm, expanded = _physical_fol_capture_fixture()
+    outer = []
+    current = capture["original_type"]
+    for _ in range(6):
+        outer.append(current)
+        current = current["body"]
+    premise = outer[-1]
+    if mutation == "sibling_definition":
+        definition = "LegalRelationalAstPreservation.Instance" + "9" * 64
+    elif mutation == "invalid_definition_module":
+        definition = "LegalMixedRelationalAstPreservation.Instance" + "6" * 64
+    elif mutation == "wrong_binder":
+        premise["binder_name"] = lean_name("hOther")
+    elif mutation == "wrong_visibility":
+        outer[0]["binder_info"] = "default"
+    elif mutation == "missing_premise":
+        outer[-2]["body"] = const("True")
+    elif mutation == "extra_premise":
+        premise["body"] = {**premise, "binder_name": lean_name("hOther")}
+    elif mutation == "wrong_atom_field_carrier":
+        atom_list = outer[3]["binder_type"]["body"]["binder_type"]
+        atom_list["arg"]["arg"] = {"kind": "bvar", "index": 2}
+    elif mutation == "wrong_interpretation_carrier":
+        outer[2]["binder_type"]["arg"] = {"kind": "bvar", "index": 1}
+    elif mutation == "wrong_time_domain":
+        outer[4]["binder_type"] = const("String")
+    elif mutation == "unexpected_level_parameter":
+        capture["original_level_params"] = [lean_name("u")]
+    elif mutation == "loose_result_variable":
+        premise["body"] = {"kind": "bvar", "index": 6}
+    else:
+        arguments = []
+        function = premise["binder_type"]
+        while function["kind"] == "app":
+            arguments.insert(0, function["arg"])
+            function = function["fn"]
+        if mutation == "dotted_name_component":
+            arguments[4]["name"] = {
+                "kind": "str", "parent": {"kind": "anonymous"}, "value": definition + ".typedSourceAst",
+            }
+        elif mutation == "carrier_order":
+            arguments[0], arguments[1] = arguments[1], arguments[0]
+        elif mutation == "interpretation_order":
+            arguments[2], arguments[3] = arguments[3], arguments[2]
+        elif mutation == "different_environment_carrier":
+            arguments[5]["arg"] = {"kind": "bvar", "index": 3}
+        elif mutation == "different_time_variable":
+            arguments[6] = {"kind": "bvar", "index": 1}
+        elif mutation == "extra_application_argument":
+            arguments.append(arguments[-1])
+        elif mutation == "missing_application_argument":
+            arguments.pop()
+        elif mutation == "unexpected_constant_level":
+            arguments[4]["levels"] = [{"kind": "zero"}]
+        else:
+            raise AssertionError(mutation)
+        premise["binder_type"] = app(function, *arguments)
+    with pytest.raises(ValueError, match=error):
+        owner._physical_fol_kernel_statement(capture, definition, norm, expanded)
+
+
+@pytest.mark.parametrize("mutation", [
+    "swapped_sides", "different_original_target", "definition_instead_of_norm", "different_expanded_ordinal",
+    "different_expanded_namespace", "non_iff_conclusion", "time_changed_to_hypothesis", "dotted_expanded_name",
+])
+def test_physical_fol_kernel_statement_rejects_wrong_whole_norm_conclusion(mutation):
+    capture, definition, norm, expanded = _physical_fol_capture_fixture()
+    conclusion = capture["original_type"]
+    for _ in range(6):
+        conclusion = conclusion["body"]
+    lhs, rhs = conclusion["fn"]["arg"], conclusion["arg"]
+    if mutation == "swapped_sides":
+        conclusion["fn"]["arg"], conclusion["arg"] = rhs, lhs
+    elif mutation == "different_original_target":
+        norm = "LegalRelationalAstPreservation.Instance" + "9" * 64
+    elif mutation == "definition_instead_of_norm":
+        lhs["fn"]["fn"]["arg"] = const(definition + ".typedSourceAst")
+    elif mutation == "different_expanded_ordinal":
+        expanded = expanded.removesuffix("_1") + "_2"
+    elif mutation == "different_expanded_namespace":
+        expanded = "LegalReviewedDefinitionRealization.Instance" + "a" * 64 + ".expandedNormAst_1"
+    elif mutation == "non_iff_conclusion":
+        conclusion["fn"]["fn"] = const("And")
+    elif mutation == "time_changed_to_hypothesis":
+        rhs["arg"] = {"kind": "bvar", "index": 0}
+    elif mutation == "dotted_expanded_name":
+        rhs["fn"]["fn"]["arg"]["name"] = {
+            "kind": "str", "parent": {"kind": "anonymous"}, "value": expanded,
+        }
+    else:
+        raise AssertionError(mutation)
+    with pytest.raises(ValueError, match="ordered FOL whole-norm conclusion"):
+        owner._physical_fol_kernel_statement(capture, definition, norm, expanded)
+
+
+def _physical_fol_checked_release_fixture(mutation=None):
+    """Assemble fictional project/capture data for the real retained-reader path."""
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+
+    fixture_path = Path(__file__).with_name("test_legal_corpus_definition_use_preservation_elaboration_v2.py")
+    spec = importlib.util.spec_from_file_location("_physical_fol_checked_release_fixtures", fixture_path)
+    assert spec is not None and spec.loader is not None
+    fixtures = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixtures)
+
+    capture, definition_module, norm_module, expanded = _physical_fol_capture_fixture()
+    namespace, expanded_name = expanded.rsplit(".", 1)
+    theorem_name = "unit_1_whole_norm_definition_expansion"
+    theorem = namespace + "." + theorem_name
+    source_path = namespace.replace(".", "/") + ".lean"
+    support_module = "LegalRelationalAstPreservation"
+
+    def transform(request, _files, context):
+        norm = {**context["unit"], "kind": "norm", "ordinal": 1,
+                "instance_module": norm_module, "child_family": "deontic_fol"}
+        definition = {**context["source_definition"], "kind": "definition", "ordinal": 0,
+                      "instance_module": definition_module, "child_family": "deontic_fol"}
+        abi = shared._reviewed_definition_application_abi_example(norm, definition_module)
+        proposition = abi.removeprefix("example : ").removesuffix(" := @" + theorem_name + "\n")
+        declaration = "theorem " + theorem_name + " : " + proposition
+        theorem_binding = {
+            **context["theorem_binding"], "unit_id": norm["unit_id"],
+            "atom_binding": "unchanged_original_Object_atoms",
+        }
+        physical = {"physical_request_sha256": context["physical_request_sha256"]}
+        context.update(
+            theorem=theorem, source_namespace=namespace, source_path=source_path,
+            proposition_utf8_sha256=sha(proposition.encode()), theorem_binding=theorem_binding,
+            realization_input_commitment_sha256=sha(canonical({"fictional": "definition application"})),
+            physical_context_sha256=sha(canonical(physical)),
+            declaration_sha256=sha(declaration.encode()),
+        )
+        bindings = {
+            "schema": "legal-reviewed-definition-realization-bindings/v1", "physical_bridge_version": 2,
+            "instance_identity_profile": "reviewed-source-use/v1",
+            "definition_application_profile": "whole-norm-definition-expansion/v1",
+            "input_commitment_sha256": context["realization_input_commitment_sha256"],
+            "physical_context_sha256": context["physical_context_sha256"],
+            "physical_context": physical,
+            "reviewed_preservation_sha256": context["preservation_sha256"],
+            "reviewed_graph_sha256": context["graph_sha256"],
+            "reviewed_admission_sha256": context["admission_sha256"],
+            "declaration_sha256": context["declaration_sha256"],
+            "upstream_manifest": {"units": [definition, norm]},
+            "selection": {"definition_unit_id": definition["unit_id"],
+                          "definition_instance_module": definition_module,
+                          "definition_ir_sha256": definition["complete_ir_sha256"],
+                          "definition_source_occurrence_cid": definition["source_occurrence_cid"]},
+            "theorem_bindings": [{"theorem": theorem, "declaration": declaration, "binding": theorem_binding}],
+            "definition_application_obligations": [theorem],
+        }
+        modules = [support_module, definition_module, norm_module, namespace]
+        imports = {
+            support_module: [], definition_module: [support_module], norm_module: [support_module],
+            namespace: [definition_module, norm_module],
+        }
+        if mutation == "definition_source_use":
+            definition["source_use_binding_sha256"] = sha(b"foreign definition source use")
+        elif mutation == "norm_source_occurrence":
+            norm["source_occurrence_cid"] = definition["source_occurrence_cid"]
+        elif mutation == "physical_context":
+            physical["physical_request_sha256"] = sha(b"foreign physical request")
+        elif mutation == "missing_norm_import":
+            imports[namespace] = [definition_module]
+        elif mutation is not None:
+            raise AssertionError(mutation)
+
+        payload = request.to_dict()["payload"]
+        project = payload["project"]
+        source = (
+            "import " + definition_module + "\nimport " + norm_module + "\n"
+            "namespace " + namespace + "\n"
+            "def " + expanded_name + " : Nat := " + norm_module + ".typedSourceAst\n"
+            + declaration + " := by intros; exact Iff.rfl\n"
+            + abi + "#print axioms " + theorem_name + "\nend " + namespace + "\n"
+        )
+        sources = {
+            source_path: source,
+            "definition-realization-input-bindings.json": canonical(bindings).decode(),
+            "lakefile.toml": ('name = "fixture"\n[[lean_lib]]\nname = "legal"\nroots = '
+                              + json.dumps(modules, separators=(",", ":")) + "\n"),
+            "lean-toolchain": project["toolchain"] + "\n",
+            support_module + ".lean": (
+                "namespace " + support_module + "\n"
+                "def Interpretation (_Object _Agent : Type) := Unit\n"
+                "def emptyEnvironment {Object : Type} : List Object := []\n"
+                "def roleDenote {Object Agent : Type} (_base : Interpretation Object Agent)\n"
+                "    (_atoms : String → List (String × Object) → Nat → Prop) (_ast : Nat)\n"
+                "    (_environment : List Object) (_t : Nat) : Prop := True\n"
+                "end " + support_module + "\n"
+            ),
+        }
+        for module in (definition_module, norm_module):
+            sources[module.replace(".", "/") + ".lean"] = (
+                "import " + support_module + "\nnamespace " + module + "\n"
+                "def typedSourceAst : Nat := 0\nend " + module + "\n"
+            )
+        files = tuple(sorted(sources.items()))
+        project.update(expected_modules=modules, module_imports=imports,
+                       files=[{"path": path, "bytes": len(body.encode()), "sha256": sha(body.encode())}
+                              for path, body in files])
+        payload.update(context=context, context_sha256=sha(canonical(context)), proposition_source=proposition)
+        return replace(request, payload=payload, declaration_id=theorem), files
+
+    return fixtures._checked_release_type_capture_fixture(
+        "fol-kernel-claim", plan_transform=transform, capture_types=capture)
+
+
+def test_checked_release_physical_fol_kernel_claim_projects_exact_original():
+    case = _physical_fol_checked_release_fixture()
+    args = tuple(case[key] for key in ("request", "files", "stdout", "stderr"))
+    projection = owner.prepare_checked_release_physical_fol_kernel_claim_v2(*args, **case["options"])
+    assert owner.validate_checked_release_physical_fol_kernel_claim_v2(
+        projection, *args, expected_projection_sha256=owner.projection_sha256(projection),
+        **case["options"]) == projection
+    document = projection.to_dict()
+    claim, = projection.claims
+    obligation, = claim.obligations
+    plan = case["request"].to_dict()["payload"]["context"]
+    assert claim.declaration_id == document["theorem"] == plan["theorem"]
+    assert claim.assumptions == obligation.assumption_ids == ()
+    assert claim.source_refs == obligation.source_refs == (
+        plan["unit"]["source_occurrence_cid"], plan["source_definition"]["source_occurrence_cid"])
+    assert claim.statement == obligation.statement
+    assert json.loads(claim.statement) == {
+        "schema": "lean-kernel-proposition/v1",
+        "type": case["row"]["original_type"],
+        "level_parameters": case["row"]["original_level_params"],
+    }
+    premise = document["kernel_context"]["quantified_source_definition_premise"]
+    assert premise["binder_name"] == "hSourceDefinition" and premise["context_depth"] == 5
+    assert premise["source_qualified_target"] == document["definition_instance_module"] + ".typedSourceAst"
+    assert premise["hypothesis_established_as_fact"] is premise["external_assumption_created"] is False
+    assert document["checked_capture_provenance"]["planned_request_sha256"] == case["request"].digest
+    assert document["fixture_only"] is document["premise_remains_quantified"] is True
+    assert document["training_mask"] == document["evaluation_gold_mask"] == 0
+    assert document["proof_usable"] is False and not any(document["authority"].values())
+
+
+@pytest.mark.parametrize(("mutation", "error"), [
+    ("definition_source_use", "norm or governing-definition source binding differs"),
+    ("norm_source_occurrence", "norm or governing-definition source binding differs"),
+    ("physical_context", "physical request differs from the retained realization context"),
+    ("missing_norm_import", "governing definition must be original imported project modules"),
+])
+def test_checked_release_physical_fol_kernel_claim_refuses_repinned_source_bindings(mutation, error):
+    case = _physical_fol_checked_release_fixture(mutation)
+    args = tuple(case[key] for key in ("request", "files", "stdout", "stderr"))
+    with pytest.raises(ValueError, match=error):
+        owner.prepare_checked_release_physical_fol_kernel_claim_v2(*args, **case["options"])
+
+
+def test_checked_physical_fol_cannot_enter_legacy_replay(monkeypatch):
+    fixture = _physical_fol_checked_release_fixture()
+    projection = owner.prepare_checked_release_physical_fol_kernel_claim_v2(
+        fixture["request"], fixture["files"], fixture["stdout"], fixture["stderr"], **fixture["options"])
+    document = projection.to_dict()
+    document["entries"] = [{} for _ in range(owner.MAX_CLAIMS)]
+    projection = resealed_projection(projection, document)
+
+    def forbid_legacy_replay(*args, **kwargs):
+        pytest.fail("physical FOL input entered legacy replay")
+
+    monkeypatch.setattr(owner, "prepare_definition_use_preservation_kernel_claims_v2", forbid_legacy_replay)
+    with pytest.raises(ValueError, match="closed non-authorizing kernel candidate projection"):
+        owner.validate_definition_use_preservation_kernel_claims_v2(
+            projection, None, None, None, None, None,
+            expected_projection_sha256=owner.projection_sha256(projection),
+            expected_elaboration_observation_sha256="1" * 64)

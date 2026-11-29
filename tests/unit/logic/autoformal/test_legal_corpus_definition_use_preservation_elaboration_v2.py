@@ -714,7 +714,8 @@ def test_planned_physical_type_capture_binds_exact_kernel_diagnostics(mutation):
                 prepared, stdout, stderr, **options)
 
 
-def _checked_release_type_capture_fixture(label, *, checked_changes=None, review_changes=None):
+def _checked_release_type_capture_fixture(label, *, checked_changes=None, review_changes=None,
+                                          plan_transform=None, capture_types=None):
     """Small fictional retained claims; real seals/typed validators, no execution."""
     from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
     from ipfs_datasets_py.utils.cid_utils import cid_for_bytes
@@ -747,6 +748,8 @@ def _checked_release_type_capture_fixture(label, *, checked_changes=None, review
                     "realization_sha256": digest("realization"), **units})
     # The original V4 report commits decoded preparation separately from raw transport.
     context["preservation_sha256"] = digest("decoded preservation preparation")
+    if plan_transform is not None:
+        request, files = plan_transform(request, files, context)
     payload = request.to_dict()["payload"]
     payload.update(context=context, context_sha256=sha(canonical(context)))
     request = replace(request, request_id="authored-checked-type-" + label, payload=payload,
@@ -766,8 +769,12 @@ def _checked_release_type_capture_fixture(label, *, checked_changes=None, review
         "kernel_defeq": True, "original_kernel_check": True, "alias_kernel_check": True,
         "closed_types": True, "prop_type": True, "level_params_equal": True,
     }
+    if capture_types is not None:
+        row.update(capture_types)
     module = state["probe_module"] + ".lean"
-    stdout = (f"info: {state['source_path']}:5:0: '{state['original_theorem']}' does not depend on any axioms\n"
+    axiom_marker = "#print axioms " + request.declaration_id.rsplit(".", 1)[1]
+    axiom_line = dict(files)[state["source_path"]].splitlines().index(axiom_marker) + 1
+    stdout = (f"info: {state['source_path']}:{axiom_line}:0: '{state['original_theorem']}' does not depend on any axioms\n"
               f"info: {module}:{state['alias_axiom_report_line']}:0: '{state['alias_theorem']}' does not depend on any axioms\n"
               f"info: {module}:{state['type_report_line']}:0: CORPUS_TYPE_CHECK:").encode() + canonical(row) + b"\n"
     review = seal({

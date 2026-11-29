@@ -193,7 +193,7 @@ _CLAIM_FIELDS = {
 _CLAIMS_MODULE = "ipfs_datasets_py.logic.ir_core.claims"
 
 
-def _claim_snapshot(value):
+def _claim_snapshot(value, *, expected_count=MAX_THEOREMS):
     """Bound slot storage without invoking caller-controlled conversion methods.
 
     Genuine input already requires its claims owner to be loaded. Resolve exact
@@ -258,8 +258,9 @@ def _claim_snapshot(value):
         _need(budget >= 0, "complete typed lineage claim byte bound exceeded")
         return result
 
-    _need(type(value) is tuple and len(value) == MAX_THEOREMS,
-          "exact fifteen immutable typed lineage claims required")
+    _need(type(value) is tuple and len(value) == expected_count,
+          "exact fifteen immutable typed lineage claims required" if expected_count == MAX_THEOREMS
+          else "exact immutable typed lineage claim count required")
     result = visit(value, 0)
     _bound_tree(result)
     return result
@@ -437,9 +438,10 @@ def _owner_pins(owners):
     return result
 
 
-def _check_claim_types(claims, owner):
-    _need(type(claims) is tuple and len(claims) == MAX_THEOREMS,
-          "exact fifteen immutable typed lineage claims required")
+def _check_claim_types(claims, owner, *, expected_count=MAX_THEOREMS):
+    _need(type(claims) is tuple and len(claims) == expected_count,
+          "exact fifteen immutable typed lineage claims required" if expected_count == MAX_THEOREMS
+          else "exact immutable typed lineage claim count required")
     nodes = 500_000
 
     def frozen(value, depth=0):
