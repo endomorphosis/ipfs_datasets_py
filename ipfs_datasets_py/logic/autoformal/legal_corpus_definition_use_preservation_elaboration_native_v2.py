@@ -896,6 +896,13 @@ def _checked_release_type_capture_context(report):
           and eligibility["views"]["reviewed_graph"]["declared_eligible"] is True
           and eligibility["views"]["checked_lean"]["declared_eligible"] is False,
           "conditional type evidence must retain reviewed graph and pending Lean qualification")
+    for dimension, role in (
+        ("source_integrity", "reviewed_crosswalk"),
+        ("representation", "preservation"),
+        ("dependency", "dependency"),
+    ):
+        _need(dimensions[dimension]["evidence_cids"] == [components[role]],
+              f"qualification {dimension} evidence differs from the exact release component")
     return checked, evidence, declared, eligibility
 
 
