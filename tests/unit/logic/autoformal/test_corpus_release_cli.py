@@ -3063,7 +3063,8 @@ def test_explicit_direct_and_chunk_domains_refuse_each_others_original_request(
     assert request["native"] is None
 
 
-def reviewed_physical_whole_norm_control_v2(material, *, packaged_graph_variant=None):
+def reviewed_physical_whole_norm_control_v2(material, *, packaged_graph_variant=None,
+        derive_realization=True):
     """Build one fresh three-unit physical source-use/whole-norm fixture.
 
     Existing fictional reviews, source rows and crosswalk remain unchanged.
@@ -3083,8 +3084,12 @@ def reviewed_physical_whole_norm_control_v2(material, *, packaged_graph_variant=
     upstream_sha = request["pins"]["preservation"]
     raw = wire.encode_parent_replay_value_v1(request,
         max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+    request_sha = hashlib.sha256(raw).hexdigest()
+    if not derive_realization:
+        return dict(physical_request=request, physical_request_raw=raw,
+            physical_request_sha256=request_sha)
     options = dict(physical_request_raw=raw,
-        expected_physical_request_sha256=hashlib.sha256(raw).hexdigest(),
+        expected_physical_request_sha256=request_sha,
         expected_preservation_sha256=upstream_sha,
         expected_graph_sha256=control["graph_sha"], expected_admission_sha256=control["admission_sha"],
         toolchain=shared_fixture.TOOLCHAIN, **profiles, **control["kwargs"])
@@ -4654,12 +4659,12 @@ def test_closure_cli_refuses_partial_or_unsupported_retained_selection_before_re
     assert "closure" not in receipt and "retained_type_eligibility" not in receipt
 
 
-def _owned_portable_v4_request(tmp_path, physical_closure_material_v3):
+def _owned_portable_v4_request(tmp_path, physical_closure_material_v3, *, derive_realization=True):
     material = _physical_source_material(
         tmp_path / "owned-portable-material",
         source_texts=physical_closure_material_v3["texts"],
     )
-    control = reviewed_physical_whole_norm_control_v2(material)
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=derive_realization)
     request = control["physical_request"]
     raw = control["physical_request_raw"]
     pin = hashlib.sha256(raw).hexdigest()
@@ -4746,7 +4751,8 @@ def test_physical_v4_replays_retained_request_after_owning_paths_disappear(
 @pytest.mark.parametrize("damage", ["overwrite", "changed-live-bytes"])
 def test_physical_v4_retention_refuses_overwrite_and_changed_live_bytes(
         tmp_path, capsys, physical_closure_material_v3, damage):
-    _, raw, pin, physical_paths = _owned_portable_v4_request(tmp_path, physical_closure_material_v3)
+    _, raw, pin, physical_paths = _owned_portable_v4_request(tmp_path, physical_closure_material_v3,
+        derive_realization=False)
     original_request = tmp_path / "original.request"
     original_request.write_bytes(raw)
     retained_request = tmp_path / "retained.request"
