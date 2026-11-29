@@ -1123,3 +1123,74 @@ def test_memory_cache_finite_now_keeps_ttl_boundary_and_backward_time(cache_type
     expired = cache.lookup(key, now=111.0)
     assert not expired.usable
     assert expired.reason is CacheLookupReason.EXPIRED
+
+
+@pytest.mark.parametrize("operation", ["age_seconds", "is_expired"])
+@pytest.mark.parametrize(
+    "bad_now",
+    [float("nan"), float("inf"), -float("inf")],
+    ids=["nan", "positive_infinity", "negative_infinity"],
+)
+def test_verification_cache_entry_rejects_nonfinite_observation_time(operation, bad_now):
+    from ipfs_datasets_py.logic.backends.cache_protocol import (
+        VerificationCacheEntry,
+        VerificationCacheError,
+    )
+
+    entry = VerificationCacheEntry.from_typed_result(
+        _unified_key().to_verification_cache_key(), _theorem(), created_at=100,
+    )
+    before = entry.to_dict()
+    with pytest.raises(VerificationCacheError):
+        if operation == "age_seconds":
+            entry.age_seconds(now=bad_now)
+        else:
+            entry.is_expired(
+                now=bad_now, positive_ttl_seconds=10, negative_ttl_seconds=5,
+            )
+    assert entry.to_dict() == before
+
+
+@pytest.mark.parametrize(
+    "bad_ttl",
+    [float("nan"), float("inf"), -float("inf")],
+    ids=["nan", "positive_infinity", "negative_infinity"],
+)
+def test_verification_cache_entry_rejects_nonfinite_selected_ttl(bad_ttl):
+    from ipfs_datasets_py.logic.backends.cache_protocol import (
+        VerificationCacheEntry,
+        VerificationCacheError,
+    )
+
+    entry = VerificationCacheEntry.from_typed_result(
+        _unified_key().to_verification_cache_key(), _theorem(), created_at=100,
+    )
+    before = entry.to_dict()
+    with pytest.raises(VerificationCacheError):
+        entry.is_expired(
+            now=111, positive_ttl_seconds=bad_ttl, negative_ttl_seconds=5,
+        )
+    assert entry.to_dict() == before
+
+
+def test_verification_cache_entry_preserves_finite_age_strict_expiry_and_zero_ttl():
+    from ipfs_datasets_py.logic.backends.cache_protocol import VerificationCacheEntry
+
+    entry = VerificationCacheEntry.from_typed_result(
+        _unified_key().to_verification_cache_key(), _theorem(), created_at=100,
+    )
+    before = entry.to_dict()
+    assert entry.age_seconds(now=99) == 0
+    assert entry.age_seconds(now=100) == 0
+    assert entry.age_seconds(now=110) == 10
+    assert entry.age_seconds(now=111) == 11
+    assert entry.is_expired(
+        now=110, positive_ttl_seconds=10, negative_ttl_seconds=5,
+    ) is False
+    assert entry.is_expired(
+        now=111, positive_ttl_seconds=10, negative_ttl_seconds=5,
+    ) is True
+    assert entry.is_expired(
+        now=1_000_000, positive_ttl_seconds=0, negative_ttl_seconds=5,
+    ) is False
+    assert entry.to_dict() == before
