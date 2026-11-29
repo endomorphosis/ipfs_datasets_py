@@ -5343,3 +5343,31 @@ def test_local_coordinator_orders_artifact_writes_against_receipt_sealing(tmp_pa
         {key: value for key, value in reference.items() if key != "published"}
     ]
     assert not list(tmp_path.rglob(".release-*"))
+
+
+@pytest.mark.parametrize("field", ["law_path", "entity_path"])
+def test_physical_v4_law_viewer_rejects_physical_replacement_during_verification(
+        immutable_law_viewer_v4_case, field):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    control, _, modeled, _ = immutable_law_viewer_v4_case
+    selected = _immutable_law_viewer_receipt_wire(modeled)
+    path = Path(control["physical_request"]["physical_inputs"][field])
+    retained = path.read_bytes()
+    seen = []
+
+    def verify_original(raw, sha256):
+        seen.append((raw, sha256))
+        replacement = path.with_name(path.name + ".viewer-replacement")
+        replacement.write_bytes(retained)
+        os.replace(replacement, path)
+        return True
+
+    with pytest.raises(ValueError, match="retained physical file generation changed"):
+        release.validate_uscode_release_closure_v4(
+            control["physical_request_raw"],
+            expected_request_sha256=control["physical_request_sha256"],
+            law_viewer_readback=selected, verify_original_law_viewer_readback=verify_original,
+        )
+    assert seen == [(selected["receipt_raw"], selected["expected_receipt_sha256"])]
+    assert path.read_bytes() == retained
