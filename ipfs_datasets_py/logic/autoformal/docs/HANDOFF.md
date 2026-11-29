@@ -4719,3 +4719,8 @@ The retained type-capture reader joins the source integrity, representation and 
 ## Evidence676 — Require common extracted coordinates for each declared legal provision revision
 
 The shared reviewed-source tracker binds the extracted view to the exact release, edition, and provision. This profile refuses different views of that revision because its inputs do not carry an alignment witness. Same-view disjoint occurrences and distinct legal revisions retain their existing paths. [Exact qualification evidence](/tmp/Guide675-qualified-reviewed-source-view-guide676-wzc3WMVu/actual-composed-qualification-Evidence676.json)
+
+
+## Evidence677 — Preserve the governing-definition premise in retained FOL kernel claims
+
+The existing kernel-claim owner projects one independently pinned physical FOL type with the original quantifiers. The exact governing-definition occurrence binds the premise under the five preceding parameters. The source and expanded norm constants bind the two sides of the conclusion. The projection carries zero external assumptions and no proof or review authority. Mixed TDFOL and other captured plans remain outside this profile. [Exact qualification evidence](/tmp/Guide676-P2-FOL-kernel-claim-XJDiRHsB/actual-composed-qualification-Evidence677.json)

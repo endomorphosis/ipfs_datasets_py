@@ -40797,6 +40797,18 @@
       "root": "artifact_workspace",
       "scope": "V2 and V3 reviewed fictional norm preparation with exact retained source bytes and 345 owning tests.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/retain_typed_physical_fol_whole_norm_claim_20261129",
+      "evidence_ordinal": 677,
+      "id": "retain-typed-physical-fol-whole-norm-claim-20261129",
+      "observed_bytes": 1915,
+      "observed_sha256": "dd225105c047b04b38274229cf88d75b3c151f5030d94ddffc3e1fc5380049a0",
+      "path": "/tmp/Guide676-P2-FOL-kernel-claim-XJDiRHsB/actual-composed-qualification-Evidence677.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "One retained monomorphic FOL whole-norm theorem on its original v504 plan and v508 type capture. Seventy-eight focused software cases passed.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

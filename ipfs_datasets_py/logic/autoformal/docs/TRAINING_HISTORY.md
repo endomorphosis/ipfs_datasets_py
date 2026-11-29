@@ -3860,3 +3860,8 @@ Three fully re-sealed provenance substitutions were accepted before the change. 
 ## Evidence676 — Require common extracted coordinates for each declared legal provision revision
 
 Both prior preparation versions accepted the same paragraph as a second use after its source and document labels changed and a newline shifted its extracted offsets. Both exact fixture regressions now refuse. All 345 owning tests passed, retaining 343 previous cases. Independent review of the statutory pilot remains pending. [Exact qualification evidence](/tmp/Guide675-qualified-reviewed-source-view-guide676-wzc3WMVu/actual-composed-qualification-Evidence676.json)
+
+
+## Evidence677 — Preserve the governing-definition premise in retained FOL kernel claims
+
+The selected ordinary suite passed 78 cases. A separate replay of the saved fictional v504 release and v508 Lean logs produced an identical statement on validation, with the governing definition still quantified. The superseded full legacy run ended after its first test when review identified the early cross-profile refusal gap. No new compilation, model execution, or reviewer determination occurred. [Exact qualification evidence](/tmp/Guide676-P2-FOL-kernel-claim-XJDiRHsB/actual-composed-qualification-Evidence677.json)
