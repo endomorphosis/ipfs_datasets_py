@@ -4880,7 +4880,7 @@ def _closed_physical_v4_paired_cache_replay(tmp_path_factory):
     root = tmp_path_factory.mktemp("physical-v4-paired-cache")
     workspace = root / "original-caller-workspace"
     material = _direct_physical_source_material(workspace, reviewed_version=3)
-    control = reviewed_physical_whole_norm_control_v2(material)
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
     raw = control["physical_request_raw"]
     request_sha256 = control["physical_request_sha256"]
     assert hashlib.sha256(raw).hexdigest() == request_sha256
