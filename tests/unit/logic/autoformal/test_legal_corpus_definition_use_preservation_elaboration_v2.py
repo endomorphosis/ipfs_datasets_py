@@ -974,3 +974,36 @@ def test_checked_release_type_capture_refuses_malformed_current_review_observati
     with pytest.raises(ValueError, match=error):
         elaboration_native.read_checked_release_physical_whole_norm_type_capture_v2(
             changed["request"], changed["files"], changed["stdout"], changed["stderr"], **changed["options"])
+
+
+@pytest.mark.parametrize(("dimension", "role"), [
+    ("source_integrity", "reviewed_crosswalk"),
+    ("representation", "preservation"),
+    ("dependency", "dependency"),
+])
+def test_checked_release_type_capture_refuses_foreign_qualification_evidence(dimension, role):
+    from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
+
+    case = _checked_release_type_capture_fixture("one")
+    sibling = _checked_release_type_capture_fixture("two")
+    report = deepcopy(case["report"])
+    original = case["report"]["declared_qualification"]
+    dimensions = deepcopy(original["dimensions"])
+    evidence = report["declared_eligibility_evidence"]["component_cids"]
+    foreign = sibling["report"]["declared_eligibility_evidence"]["component_cids"][role]
+    assert dimensions[dimension]["evidence_cids"] == [evidence[role]]
+    assert foreign != evidence[role]
+    dimensions[dimension]["evidence_cids"] = [foreign]
+    binding = {"artifact_cid": original["artifact_cid"], "profile": original["profile"]}
+    declared = qualification.prepare_qualification(
+        **binding, dimensions=dimensions, theorem_requested=original["theorem_requested"],
+    )
+    eligibility = qualification.derive_eligibility(declared, **binding)
+    assert eligibility["views"] == report["declared_eligibility"]["views"]
+    report.update(declared_qualification=declared, declared_eligibility=eligibility)
+    raw = canonical(report)
+    options = dict(case["options"], checked_release_report_raw=raw, expected_checked_release_report_sha256=sha(raw))
+    with pytest.raises(ValueError, match=rf"qualification {dimension} evidence differs"):
+        elaboration_native.read_checked_release_physical_whole_norm_type_capture_v2(
+            case["request"], case["files"], case["stdout"], case["stderr"], **options,
+        )
