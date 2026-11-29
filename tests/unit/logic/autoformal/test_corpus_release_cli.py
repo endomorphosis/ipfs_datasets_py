@@ -4469,7 +4469,8 @@ def test_retained_type_eligibility_cli_refuses_unsafe_save_or_reload_paths(tmp_p
             assert list(real_parent.iterdir()) == []
 
 
-def _authored_type_replay_for_physical_closure(control, reviewed_report, family):
+def _authored_type_replay_for_physical_closure(
+        control, reviewed_report, family, *, shared_deontic_request=None):
     """Create fictional conditional diagnostics for the exact signed fixture and real plan."""
     from copy import deepcopy
 
@@ -4478,7 +4479,7 @@ def _authored_type_replay_for_physical_closure(control, reviewed_report, family)
         legal_corpus_definition_use_preservation_kernel_requests_v2 as planner,
         legal_release_coordinator_v1 as release,
     )
-    from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
+    from ipfs_datasets_py.logic.ir_core.protocols import BackendRequest, ExecutionBounds
     from tests.unit.logic.autoformal import (
         test_legal_corpus_definition_use_preservation_elaboration_v2 as capture_fixture,
     )
@@ -4489,11 +4490,43 @@ def _authored_type_replay_for_physical_closure(control, reviewed_report, family)
     theorem = next(row["theorem"] for row in manifest["theorem_bindings"]
                    if row["binding"]["kind"] == "whole_norm_definition_expansion"
                    and row["binding"]["unit_id"] == unit["unit_id"])
-    _, request = planner.prepare_reviewed_physical_whole_norm_kernel_request_v2(
-        realization, control["preservation"], control["graph"], control["admission"], *control["args"],
-        expected_realization_sha256=control["realization_sha"], expected_theorem=theorem,
-        expected_unit_id=unit["unit_id"], bounds=ExecutionBounds(max_output_bytes=8 * 1024**2),
-        resource_profile=planner.PHYSICAL_WHOLE_PROJECT_RESOURCE_PROFILE, **control["physical_options"])
+    if shared_deontic_request is None:
+        _, request = planner.prepare_reviewed_physical_whole_norm_kernel_request_v2(
+            realization, control["preservation"], control["graph"], control["admission"], *control["args"],
+            expected_realization_sha256=control["realization_sha"], expected_theorem=theorem,
+            expected_unit_id=unit["unit_id"], bounds=ExecutionBounds(max_output_bytes=8 * 1024**2),
+            resource_profile=planner.PHYSICAL_WHOLE_PROJECT_RESOURCE_PROFILE, **control["physical_options"])
+    else:
+        # Fixture-local reuse only: both owners use the same signed control.
+        # TDFOL and separately owned physical requests retain their real planner call.
+        assert family == "deontic_fol"
+        assert type(shared_deontic_request) is BackendRequest
+        request = shared_deontic_request
+        shared_context = request.to_dict()["payload"]["context"]
+        assert shared_context["realization_sha256"] == control["realization_sha"]
+        assert shared_context["physical_request_sha256"] == control["physical_request_sha256"]
+        assert shared_context["theorem"] == request.declaration_id == theorem
+        assert shared_context["theorem_binding"] == next(
+            row["binding"] for row in manifest["theorem_bindings"] if row["theorem"] == theorem)
+        for context_key, manifest_key in (
+                ("realization_input_commitment_sha256", "input_commitment_sha256"),
+                ("physical_context_sha256", "physical_context_sha256"),
+                ("preservation_sha256", "reviewed_preservation_sha256"),
+                ("graph_sha256", "reviewed_graph_sha256"),
+                ("admission_sha256", "reviewed_admission_sha256"),
+                ("declaration_sha256", "declaration_sha256")):
+            assert shared_context[context_key] == manifest[manifest_key]
+        definition = next(row for row in manifest["units"]
+                          if row["unit_id"] == manifest["selection"]["definition_unit_id"])
+        assert shared_context["unit"] == {key: unit[key] for key in (
+            "unit_id", "complete_ir_sha256", "source_occurrence_cid", "source_version_cid",
+            "interpretation_record_cid", "scope_record_cid", "relational_request_sha256",
+            "source_use_binding_sha256")}
+        assert shared_context["source_definition"] == {key: definition[key] for key in (
+            "unit_id", "complete_ir_sha256", "source_occurrence_cid", "source_version_cid",
+            "interpretation_record_cid", "scope_record_cid", "source_use_binding_sha256")}
+        assert request.bounds == ExecutionBounds(max_output_bytes=8 * 1024**2)
+        assert request.payload["resource_profile"] == planner.PHYSICAL_WHOLE_PROJECT_RESOURCE_PROFILE
     assert reviewed_report["fixture_only"] is True
     assert reviewed_report["native_receipt_replayed"] is False
     assert "checked_native_observation" not in reviewed_report
@@ -4543,7 +4576,8 @@ def _authored_type_replay_for_physical_closure(control, reviewed_report, family)
 
 
 @pytest.fixture(scope="module")
-def physical_v4_retained_type_closure_cases(physical_source_use_whole_norm_control_v2):
+def physical_v4_retained_type_closure_cases(
+        physical_source_use_whole_norm_control_v2, physical_v4_checked_native_preflight_fixture):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
 
     control = physical_source_use_whole_norm_control_v2
@@ -4551,8 +4585,11 @@ def physical_v4_retained_type_closure_cases(physical_source_use_whole_norm_contr
     report = release.validate_uscode_release_closure_v4(
         raw, expected_request_sha256=control["physical_request_sha256"],
         current_review=_physical_v4_review_observation_inputs(control))
-    return control, {family: _authored_type_replay_for_physical_closure(control, report, family)
-                     for family in ("deontic_fol", "tdfol")}
+    _, checked = physical_v4_checked_native_preflight_fixture
+    return control, {family: _authored_type_replay_for_physical_closure(
+        control, report, family,
+        shared_deontic_request=checked["planned_request"] if family == "deontic_fol" else None)
+        for family in ("deontic_fol", "tdfol")}
 
 
 def _validate_closure_with_retained_type_cli(argv, capsys):
