@@ -3845,3 +3845,13 @@ Separate verified batches produced 19 successful builds, 76 compiled-module obse
 ## Evidence673 — Reject nonfinite observation times before in-memory proof reuse
 
 NaN and negative infinity could previously make an expired proof appear fresh because age was clamped at zero. The 115 selected tests retain 81 old cases and add 34 covering NaN, both infinities, finite expiry, and backward clocks. This qualification used the memory-backed owners only. [Exact qualification evidence](/tmp/Guide671-qualified-Native-and-proof-time-guide673-3uBNl5tk/actual-composed-qualification-Evidence673.json)
+
+
+## Evidence674 — Preserve independent process evidence in signed V2 and V3 norm admission
+
+Each reviewed norm version previously accepted both sealed and pre-seal manifest bytes under a new evidence artifact ID. Both reviews authenticated and the semantic admission gate reported eligible. All four cases now refuse. The 343-case owning run preserves 339 retained cases. A separate 34-case integrated run includes these focused cases and positive signed controls. [Exact qualification evidence](/tmp/Guide673-qualified-P2-review-and-type-evidence-6BGJWJdc/actual-composed-qualification-Evidence674.json)
+
+
+## Evidence675 — Bind retained type-capture qualification to exact current release component CIDs
+
+Three fully re-sealed provenance substitutions were accepted before the change. The exact 28-case run now refuses them and retains all 25 previous cases. Native execution and statutory admission remain separate evidence scopes. [Exact qualification evidence](/tmp/Guide673-qualified-P2-review-and-type-evidence-6BGJWJdc/actual-composed-qualification-Evidence675.json)

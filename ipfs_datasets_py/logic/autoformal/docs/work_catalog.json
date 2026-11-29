@@ -40761,6 +40761,30 @@
       "root": "artifact_workspace",
       "scope": "ExactVerificationCache and the in-memory DuckDBProofStore path with 115 normal owning tests including 34 regressions.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/exclude_replayed_dependency_manifest_from_review_process_evidence_20261129",
+      "evidence_ordinal": 674,
+      "id": "exclude-replayed-dependency-manifest-from-review-process-evidence-20261129",
+      "observed_bytes": 2068,
+      "observed_sha256": "7ce189cd4d086e890c3aa99b89381cf9b29715cd8defc1ced5c7506479f96284",
+      "path": "/tmp/Guide673-qualified-P2-review-and-type-evidence-6BGJWJdc/actual-composed-qualification-Evidence674.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Signed fictional V2 and V3 source, typed-IR, dependency and review fixtures. Ordinary owning343.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/bind_retained_type_capture_dimension_evidence_to_release_components_20261129",
+      "evidence_ordinal": 675,
+      "id": "bind-retained-type-capture-dimension-evidence-to-release-components-20261129",
+      "observed_bytes": 1341,
+      "observed_sha256": "f5df3043f47964083003aa0a1c50e4f82aa66fff70acb656a65fefdaea94edb2",
+      "path": "/tmp/Guide673-qualified-P2-review-and-type-evidence-6BGJWJdc/actual-composed-qualification-Evidence675.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Stored V4 fixture type-capture validation. Focused local ordinary28, separately rechecked on the composed code.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

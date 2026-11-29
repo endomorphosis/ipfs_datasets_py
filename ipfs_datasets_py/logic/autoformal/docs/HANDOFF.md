@@ -4704,3 +4704,13 @@ The complete selected 19-case installed-Lean preservation roster passed from one
 ## Evidence673 — Reject nonfinite observation times before in-memory proof reuse
 
 Both existing in-memory cache owners require finite observation times before a lookup or put can alter state. The inherited get-or-compute path refuses invalid time before invoking a producer. Finite expiry and backward-clock behavior remain covered. [Exact qualification evidence](/tmp/Guide671-qualified-Native-and-proof-time-guide673-3uBNl5tk/actual-composed-qualification-Evidence673.json)
+
+
+## Evidence674 — Preserve independent process evidence in signed V2 and V3 norm admission
+
+The signed norm admission owners exclude both exact dependency manifest identities from independent process evidence. The original manifest is still replayed under its issuance digest. [Exact qualification evidence](/tmp/Guide673-qualified-P2-review-and-type-evidence-6BGJWJdc/actual-composed-qualification-Evidence674.json)
+
+
+## Evidence675 — Bind retained type-capture qualification to exact current release component CIDs
+
+The retained type-capture reader joins the source integrity, representation and dependency evidence CIDs to the exact crosswalk, preservation and dependency roles of the release. [Exact qualification evidence](/tmp/Guide673-qualified-P2-review-and-type-evidence-6BGJWJdc/actual-composed-qualification-Evidence675.json)
