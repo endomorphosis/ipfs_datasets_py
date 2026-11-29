@@ -3840,3 +3840,8 @@ All 38 selected owning tests passed on the exact staged source, including rollba
 ## Evidence672 — Qualify the complete installed-Lean preservation roster and retain both counted packet families
 
 Separate verified batches produced 19 successful builds, 76 compiled-module observations and 101 theorem observations with empty axiom lists. The two new upload patterns matched all eight local quantity and threshold packets. The hosted job for the tested base recorded zero steps due to an account billing lock. These are fixture results with no statutory admission or model-quality claim. [Exact qualification evidence](/tmp/Guide671-P3-Native19-and-CI-retention-lU23qR2c/actual-composed-qualification-Evidence672.json)
+
+
+## Evidence673 — Reject nonfinite observation times before in-memory proof reuse
+
+NaN and negative infinity could previously make an expired proof appear fresh because age was clamped at zero. The 115 selected tests retain 81 old cases and add 34 covering NaN, both infinities, finite expiry, and backward clocks. This qualification used the memory-backed owners only. [Exact qualification evidence](/tmp/Guide671-qualified-Native-and-proof-time-guide673-3uBNl5tk/actual-composed-qualification-Evidence673.json)

@@ -6073,6 +6073,16 @@
       },
       "record_id": "qualify-installed-lean-preservation-and-retain-counted-packets-20261129",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "reject_nonfinite_memory_proof_observation_time_20261129": {
+      "evidence_ordinal": 673,
+      "facts": {
+        "bytes": 1610,
+        "path": "/tmp/Guide671-qualified-Native-and-proof-time-guide673-3uBNl5tk/actual-composed-qualification-Evidence673.json",
+        "sha256": "1b27536c8fce9c514a91966e0e27cd5957514ed588180169ec1d0ae84084239e"
+      },
+      "record_id": "reject-nonfinite-memory-proof-observation-time-20261129",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

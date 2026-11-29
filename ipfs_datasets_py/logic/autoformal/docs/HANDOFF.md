@@ -4699,3 +4699,8 @@ The existing shared-state transaction guard fences the initial committed receipt
 ## Evidence672 — Qualify the complete installed-Lean preservation roster and retain both counted packet families
 
 The complete selected 19-case installed-Lean preservation roster passed from one frozen source checkout after 585 ordinary cases. The six bounded requests preserve the existing limits. The workflow now retains quantity and threshold build receipts, exact executed sources, and artifacts. [Exact qualification evidence](/tmp/Guide671-P3-Native19-and-CI-retention-lU23qR2c/actual-composed-qualification-Evidence672.json)
+
+
+## Evidence673 — Reject nonfinite observation times before in-memory proof reuse
+
+Both existing in-memory cache owners require finite observation times before a lookup or put can alter state. The inherited get-or-compute path refuses invalid time before invoking a producer. Finite expiry and backward-clock behavior remain covered. [Exact qualification evidence](/tmp/Guide671-qualified-Native-and-proof-time-guide673-3uBNl5tk/actual-composed-qualification-Evidence673.json)

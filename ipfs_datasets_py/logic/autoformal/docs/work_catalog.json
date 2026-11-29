@@ -40749,6 +40749,18 @@
       "root": "artifact_workspace",
       "scope": "19 current installed Lean 4.34.1 preservation fixtures and two workflow artifact patterns for eight counted packet roots.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/reject_nonfinite_memory_proof_observation_time_20261129",
+      "evidence_ordinal": 673,
+      "id": "reject-nonfinite-memory-proof-observation-time-20261129",
+      "observed_bytes": 1610,
+      "observed_sha256": "1b27536c8fce9c514a91966e0e27cd5957514ed588180169ec1d0ae84084239e",
+      "path": "/tmp/Guide671-qualified-Native-and-proof-time-guide673-3uBNl5tk/actual-composed-qualification-Evidence673.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "ExactVerificationCache and the in-memory DuckDBProofStore path with 115 normal owning tests including 34 regressions.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
