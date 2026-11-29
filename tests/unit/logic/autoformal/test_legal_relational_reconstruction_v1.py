@@ -986,3 +986,105 @@ def test_governing_fidelity_retains_unresolved_context_without_filling_missing_v
 def test_governing_fidelity_refuses_other_channels_and_invalid_field_types(damage):
     with pytest.raises(owner.RelationalReconstructionError):
         owner.compare_relational_governing_fields_v1({}, damage)
+
+
+@pytest.mark.parametrize(
+    ("letter", "exception_scope"),
+    [
+        ("O", "inside"),
+        ("O", "absent"),
+        ("P", "inside"),
+        ("P", "absent"),
+        ("F", "inside"),
+        ("F", "absent"),
+    ],
+)
+def test_prose_reconstruction_preserves_authored_inside_and_absent_exception_scope(
+    letter, exception_scope,
+):
+    expression, roles = _prose_expression_request(
+        letter=letter, exception_scope=exception_scope,
+    )
+    outside, outside_roles = _prose_expression_request(
+        letter=letter, exception_scope="outside",
+    )
+    before = deepcopy(expression.to_dict()), deepcopy(roles)
+    outside_before = deepcopy(outside.to_dict()), deepcopy(outside_roles)
+    expected_roles = [
+        {"symbol": "Exempt", "roles": ["actor"]},
+        {"symbol": "Notify", "roles": ["actor", "recipient"]},
+    ]
+    assert roles == outside_roles == expected_roles
+
+    result = owner.prepare_relational_prose_reconstruction_v1(
+        expression, argument_roles=roles, profile=RELATIONAL_PROSE_PROFILE,
+    )
+    reconstructed = ast.TypedExpression.from_dict(
+        result["reconstructed_typed_expression"],
+    )
+    reconstructed_roles = result["reconstructed_argument_roles"]
+    assert reconstructed_roles == expected_roles
+    assert result["measurements"]["typed_structure_equal"] is True
+    assert result["measurements"]["canonical_prose_fixed_point"] is True
+    assert result["measurements"]["semantic_equivalence_verified"] is False
+    assert result["measurements"]["source_semantics_verified"] is False
+    assert result["authority"]
+    assert all(value is False for value in result["authority"].values())
+    assert type(result["training_mask"]) is int and result["training_mask"] == 0
+    assert type(result["evaluation_gold_mask"]) is int
+    assert result["evaluation_gold_mask"] == 0
+
+    own_comparison = _compare_prose_inputs(
+        expression, reconstructed, roles, reconstructed_roles,
+    )
+    assert own_comparison["typed_structure_equal"] is True
+    assert own_comparison["canonical_prose_equal"] is True
+    assert own_comparison["argument_roles_equal"] is True
+    outside_comparison = _compare_prose_inputs(
+        outside, reconstructed, outside_roles, reconstructed_roles,
+    )
+    assert outside_comparison["typed_structure_equal"] is False
+    assert outside_comparison["canonical_prose_equal"] is False
+    assert outside_comparison["argument_roles_equal"] is True
+
+    # Inspect the reconstructed syntax directly, independently of projections.
+    actor_scope = reconstructed.root
+    assert actor_scope.kind == ast.NodeKind.FORALL
+    assert len(actor_scope.binders) == len(actor_scope.arguments) == 1
+    assert actor_scope.binders[0].name == "actor"
+    assert actor_scope.binders[0].sort.name == "Object"
+    recipient_scope = actor_scope.arguments[0]
+    assert recipient_scope.kind == ast.NodeKind.EXISTS
+    assert len(recipient_scope.binders) == len(recipient_scope.arguments) == 1
+    assert recipient_scope.binders[0].name == "recipient"
+    assert recipient_scope.binders[0].sort.name == "Object"
+    body = recipient_scope.arguments[0]
+    if exception_scope == "inside":
+        modal = body
+        assert modal.kind == ast.NodeKind.EXTENSION
+        assert len(modal.extension.children) == 1
+        implication = modal.extension.children[0]
+        assert implication.kind == ast.NodeKind.IMPLIES
+        assert len(implication.arguments) == 2
+        condition, notify = implication.arguments
+        assert condition.kind == ast.NodeKind.NOT
+        assert len(condition.arguments) == 1
+        exempt = condition.arguments[0]
+    else:
+        assert body.kind == ast.NodeKind.IMPLIES
+        assert len(body.arguments) == 2
+        exempt, modal = body.arguments
+        assert modal.kind == ast.NodeKind.EXTENSION
+        assert len(modal.extension.children) == 1
+        notify = modal.extension.children[0]
+    assert modal.extension.payload["letter"] == letter
+    assert exempt.kind == ast.NodeKind.PREDICATE
+    assert exempt.symbol == "Exempt"
+    assert tuple(argument.symbol for argument in exempt.arguments) == ("actor",)
+    assert notify.kind == ast.NodeKind.PREDICATE
+    assert notify.symbol == "Notify"
+    assert tuple(argument.symbol for argument in notify.arguments) == (
+        "actor", "recipient",
+    )
+    assert before == (expression.to_dict(), roles)
+    assert outside_before == (outside.to_dict(), outside_roles)
