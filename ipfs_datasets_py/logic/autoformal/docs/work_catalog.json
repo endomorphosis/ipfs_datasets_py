@@ -40809,6 +40809,18 @@
       "root": "artifact_workspace",
       "scope": "One retained monomorphic FOL whole-norm theorem on its original v504 plan and v508 type capture. Seventy-eight focused software cases passed.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/preserve_mixed_roles_and_object_atom_restriction_in_physical_claims_20261129",
+      "evidence_ordinal": 678,
+      "id": "preserve-mixed-roles-and-object-atom-restriction-in-physical-claims-20261129",
+      "observed_bytes": 1615,
+      "observed_sha256": "9a0e797e85cbf08d63484b402e83d17ea846250667303d7d8fc476a407a98b05",
+      "path": "/tmp/Guide677-P2-mixed-kernel-7bYCcM3G/actual-composed-qualification-Evidence678.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Authored mixed TDFOL fixtures, replayed exact v508 FOL capture, and separate preparation of the v563 FOL probe.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

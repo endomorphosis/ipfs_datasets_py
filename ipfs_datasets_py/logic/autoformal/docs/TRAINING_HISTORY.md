@@ -3865,3 +3865,8 @@ Both prior preparation versions accepted the same paragraph as a second use afte
 ## Evidence677 — Preserve the governing-definition premise in retained FOL kernel claims
 
 The selected ordinary suite passed 78 cases. A separate replay of the saved fictional v504 release and v508 Lean logs produced an identical statement on validation, with the governing definition still quantified. The superseded full legacy run ended after its first test when review identified the early cross-profile refusal gap. No new compilation, model execution, or reviewer determination occurred. [Exact qualification evidence](/tmp/Guide676-P2-FOL-kernel-claim-XJDiRHsB/actual-composed-qualification-Evidence677.json)
+
+
+## Evidence678 — Retain mixed TDFOL role order and the Object premise in kernel claims
+
+All 114 selected software cases passed, including the reproduced FOL metadata mismatch and 31 authored mixed expression controls. The prior v508 FOL projection stayed byte-identical. The retained v563 FOL plan prepared 40 files across 11 modules and rejected both the capture-free build log and the v508 cross-plan capture. Same-plan v563 and mixed type captures remain pending. No new Native execution or legal review occurred. [Exact qualification evidence](/tmp/Guide677-P2-mixed-kernel-7bYCcM3G/actual-composed-qualification-Evidence678.json)

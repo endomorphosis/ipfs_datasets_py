@@ -4724,3 +4724,8 @@ The shared reviewed-source tracker binds the extracted view to the exact release
 ## Evidence677 — Preserve the governing-definition premise in retained FOL kernel claims
 
 The existing kernel-claim owner projects one independently pinned physical FOL type with the original quantifiers. The exact governing-definition occurrence binds the premise under the five preceding parameters. The source and expanded norm constants bind the two sides of the conclusion. The projection carries zero external assumptions and no proof or review authority. Mixed TDFOL and other captured plans remain outside this profile. [Exact qualification evidence](/tmp/Guide676-P2-FOL-kernel-claim-XJDiRHsB/actual-composed-qualification-Evidence677.json)
+
+
+## Evidence678 — Retain mixed TDFOL role order and the Object premise in kernel claims
+
+The mixed TDFOL profile checks both ordered role applications and the Object restriction of the captured mixed atom interpretation. The FOL profile requires its explicit unchanged-atom binding. A projected claim retains the governing-definition premise and carries zero external assumptions. [Exact qualification evidence](/tmp/Guide677-P2-mixed-kernel-7bYCcM3G/actual-composed-qualification-Evidence678.json)
