@@ -1417,3 +1417,60 @@ def test_parent_review_reuse_fingerprint_matches_original_snapshot_without_encod
     monkeypatch.setattr(correspondence, "_wire", forbidden_general_encoder)
     assert owner._parent_review_fingerprint(original) == commitment
     assert owner._parent_review_fingerprint(detached) == commitment
+
+
+def _cold_parent_dependency_binding_owner(owner):
+    name = "ipfs_datasets_py.logic.autoformal._parent_dependency_binding_review"
+    spec = importlib.util.spec_from_file_location(name, Path(owner.__file__))
+    cold = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cold)
+    assert cold._PARENT_REVIEW_OWNER_PINS is None
+    return cold
+
+
+def test_parent_review_current_dependency_binding_uses_genuine_sibling(owner):
+    cold = _cold_parent_dependency_binding_owner(owner)
+    owners = cold._parent_review_owners()
+    dependency_path = Path(owners[1].__file__).resolve()
+    assert dependency_path == Path(cold.__file__).resolve().with_name("legal_graph_dependencies.py")
+    actual_sha = hashlib.sha256(dependency_path.read_bytes()).hexdigest()
+    assert actual_sha == "eba3bc49bf9f88a660ce9d0d6947f99c603c44a8fc3379d001d31cfe77f98afa"
+    pins = cold._parent_review_pins(owners)
+    assert pins[str(dependency_path)] == actual_sha
+    assert pins == cold._PARENT_REVIEW_OWNER_PINS
+
+
+@pytest.mark.parametrize("established", [False, True], ids=["first-use", "after-first-use"])
+@pytest.mark.parametrize("damage", ["changed_bytes", "obsolete_reviewed_source", "foreign_origin"])
+def test_parent_review_dependency_binding_refuses_changed_source_and_origin(
+        owner, monkeypatch, tmp_path, established, damage):
+    cold = _cold_parent_dependency_binding_owner(owner)
+    owners = cold._parent_review_owners()
+    actual_path = Path(owners[1].__file__).resolve()
+    actual_bytes = actual_path.read_bytes()
+    obsolete_bytes = actual_bytes[:12974]
+    assert hashlib.sha256(obsolete_bytes).hexdigest() == (
+        "86cb7c3b09102a94237d0455d610d437e558cca4250242201becd06c775ca2e8")
+    if established:
+        cold._parent_review_pins(owners)
+    original_pins = deepcopy(cold._PARENT_REVIEW_OWNER_PINS)
+    original_read = Path.read_bytes
+    foreign = tmp_path / "unselected-parent-dependency.py"
+
+    def observed_read(path):
+        resolved = path.resolve()
+        if resolved == foreign:
+            raise AssertionError("foreign parent dependency must not be opened")
+        if resolved == actual_path and damage == "changed_bytes":
+            return actual_bytes + b"\n# Fictional stale dependency observation.\n"
+        if resolved == actual_path and damage == "obsolete_reviewed_source":
+            return obsolete_bytes
+        return original_read(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", observed_read)
+        if damage == "foreign_origin":
+            patch.setattr(owners[1], "__file__", str(foreign))
+        with pytest.raises(ValueError, match="known parent review dependency owner differs"):
+            cold._parent_review_pins(owners)
+    assert cold._PARENT_REVIEW_OWNER_PINS == original_pins

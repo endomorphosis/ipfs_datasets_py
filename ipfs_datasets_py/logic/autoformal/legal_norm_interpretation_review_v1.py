@@ -436,7 +436,7 @@ _COUNTED_REPLAY_FIELDS = {
     "counted_request_raw", "expected_counted_request_sha256",
 }
 _COUNTED_REVIEW_OWNER_PINS = None
-_COUNTED_DEPENDENCIES_SHA256 = "86cb7c3b09102a94237d0455d610d437e558cca4250242201becd06c775ca2e8"
+_COUNTED_DEPENDENCIES_SHA256 = "eba3bc49bf9f88a660ce9d0d6947f99c603c44a8fc3379d001d31cfe77f98afa"
 
 
 def _counted_review_preflight(correspondence, inputs):
@@ -695,7 +695,7 @@ __all__ += ["prepare_counted_norm_review_evidence_v1", "validate_counted_norm_re
 PARENT_PREPARATION_SCHEMA = "legal-parent-norm-review-evidence/v1"
 PARENT_REVIEW_PROFILE = "unsigned-parent-literal-occurrence-review/v1"
 _PARENT_REVIEW_OWNER_PINS = None
-_PARENT_REVIEW_DEPENDENCIES_SHA256 = "86cb7c3b09102a94237d0455d610d437e558cca4250242201becd06c775ca2e8"
+_PARENT_REVIEW_DEPENDENCIES_SHA256 = "eba3bc49bf9f88a660ce9d0d6947f99c603c44a8fc3379d001d31cfe77f98afa"
 _PARENT_CONTEXT_REQUIREMENTS = (
     "definition", "authority", "antecedent", "shared_qualifier", "temporal_origin", "referenced_provision",
 )
