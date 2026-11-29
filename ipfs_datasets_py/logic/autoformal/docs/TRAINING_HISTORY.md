@@ -3815,3 +3815,18 @@ Ten of twelve focused controls reproduced accepting invalid numbers or leaking a
 ## Evidence667 — Require distinct statutory uses across source labels
 
 The original owner accepted all four combined raw-repackaging and source-label controls. After correction, 279 V2-owning and 60 V3-owning cases passed, including all four refusals and positive disjoint-use controls. An earlier sparse fixture setup failure is retained. The qualification covers fictional fixtures and leaves real statutory review pending. [Exact qualification evidence](/tmp/Guide665-proof-cache-and-source-use-integration-JnirbCEf/actual-composed-qualification-Evidence667.json)
+
+
+## Evidence668 — Reject malformed Lean translation provenance
+
+Twelve malformed public and cache inputs reproduced the defect. All sixteen focused cases passed among 678 ordinary software tests. Four installed-Lean cases and one real SQL case were outside that software cohort. The separately selected Lean 4.34.1 disk round-trip verified exact cache reuse with zero additional compiler calls during reuse. [Exact qualification evidence](/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence668.json)
+
+
+## Evidence669 — Preserve structured provider policy holds
+
+The existing recovery and CLI suites passed 103 tests and 191 subtests using namespace bootstrap. The retained original failures remain available beside the qualification. The release preserves the scoped software evidence and the later guide entries. [Exact qualification evidence](/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence669.json)
+
+
+## Evidence670 — Keep physical input custody through viewer verification
+
+The previous coordinator accepted equal-byte replacements of either physical input during the viewer callback. Both replacements now refuse. All 25 selected release cases passed, including prior receipt, parity and observer checks. Live viewer readback and statutory review remain separate pending inputs. [Exact qualification evidence](/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence670.json)

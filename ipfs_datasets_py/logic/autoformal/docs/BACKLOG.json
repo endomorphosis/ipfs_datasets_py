@@ -6023,6 +6023,36 @@
       },
       "record_id": "reject-nonfinite-persisted-proof-cache-values-20261128",
       "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "keep_exact_physical_inputs_held_through_viewer_verification_20261129": {
+      "evidence_ordinal": 670,
+      "facts": {
+        "bytes": 1262,
+        "path": "/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence670.json",
+        "sha256": "87ca3fc3a16a153b84a6fac12d58d24dff48320c6ee33142de795793257a3f5f"
+      },
+      "record_id": "keep-exact-physical-inputs-held-through-viewer-verification-20261129",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "preserve_structured_provider_policy_holds_20261129": {
+      "evidence_ordinal": 669,
+      "facts": {
+        "bytes": 2706,
+        "path": "/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence669.json",
+        "sha256": "9de651d83067bc472a0d864639fc62577397192cc9e6c82343528599a75a1119"
+      },
+      "record_id": "preserve-structured-provider-policy-holds-20261129",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
+    },
+    "validate_lean_translation_payload_shape_20261129": {
+      "evidence_ordinal": 668,
+      "facts": {
+        "bytes": 1730,
+        "path": "/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence668.json",
+        "sha256": "60d633dcaefcfae405e3b6abbbd3ec55eda3678098b3ad417ab152c857a53810"
+      },
+      "record_id": "validate-lean-translation-payload-shape-20261129",
+      "status": "closed_controlled_engineering_evidence_only_no_task_status_change"
     }
   },
   "programme_goal_hierarchy": {

@@ -40689,6 +40689,42 @@
       "root": "artifact_workspace",
       "scope": "The shared reviewed V2 and V3 admission source tracker, exercised with complete fictional source and review fixtures.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/validate_lean_translation_payload_shape_20261129",
+      "evidence_ordinal": 668,
+      "id": "validate-lean-translation-payload-shape-20261129",
+      "observed_bytes": 1730,
+      "observed_sha256": "60d633dcaefcfae405e3b6abbbd3ec55eda3678098b3ad417ab152c857a53810",
+      "path": "/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence668.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Shared Lean request parser and current proof-cache reuse boundary.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/preserve_structured_provider_policy_holds_20261129",
+      "evidence_ordinal": 669,
+      "id": "preserve-structured-provider-policy-holds-20261129",
+      "observed_bytes": 2706,
+      "observed_sha256": "9de651d83067bc472a0d864639fc62577397192cc9e6c82343528599a75a1119",
+      "path": "/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence669.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Existing provider-turn recovery classifier and durable checkpoint.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/keep_exact_physical_inputs_held_through_viewer_verification_20261129",
+      "evidence_ordinal": 670,
+      "id": "keep-exact-physical-inputs-held-through-viewer-verification-20261129",
+      "observed_bytes": 1262,
+      "observed_sha256": "87ca3fc3a16a153b84a6fac12d58d24dff48320c6ee33142de795793257a3f5f",
+      "path": "/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence670.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "V4 release coordinator with modeled original-owner viewer observation and real private Parquet fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

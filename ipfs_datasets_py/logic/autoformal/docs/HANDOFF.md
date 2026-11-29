@@ -4674,3 +4674,18 @@ Persisted proof-cache documents reject non-finite numbers during decoding, inclu
 ## Evidence667 — Require distinct statutory uses across source labels
 
 The admission tracker compares intervals within the same legal release, edition, provision and exact extracted view. Different agent-supplied source IDs and document revisions cannot make duplicate or overlapping passages count as two uses. The original source records stay attached, and disjoint intervals and genuinely different declared legal scopes retain their existing paths. [Exact qualification evidence](/tmp/Guide665-proof-cache-and-source-use-integration-JnirbCEf/actual-composed-qualification-Evidence667.json)
+
+
+## Evidence668 — Reject malformed Lean translation provenance
+
+The shared parser checks that supplied non-null translation metadata is a mapping before capability probing or proof-cache reuse. Omitting the metadata and supplying explicit null retain their existing semantics. [Exact qualification evidence](/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence668.json)
+
+
+## Evidence669 — Preserve structured provider policy holds
+
+The recovery classifier recognizes the structured policy code when the provider omits or localizes its message. Existing holds, attempt counts, and independent-work authorization remain in force. [Exact qualification evidence](/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence669.json)
+
+
+## Evidence670 — Keep physical input custody through viewer verification
+
+The viewer verifier runs before the existing final replay and identity checks of both held physical inputs. The report attaches viewer evidence only after those checks and descriptor closure succeed. [Exact qualification evidence](/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence670.json)
