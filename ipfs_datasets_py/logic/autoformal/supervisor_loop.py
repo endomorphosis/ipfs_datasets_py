@@ -4313,7 +4313,9 @@ def plan_agent_turn_recovery_v1(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     for task_id, observation in current.items():
         task = by_id[task_id]
         status, error = observation["status"], observation.get("error") or {}
-        policy_stop = (error.get("code") in ("policy_refusal", "content_filter", "safety_refusal")
+        # Provider policy codes remain authoritative when message text is absent or localized.
+        policy_stop = (error.get("codexErrorInfo") == "cyberPolicy"
+                       or error.get("code") in ("policy_refusal", "content_filter", "safety_refusal")
                        or error.get("type") in ("policy_refusal", "content_filter", "safety_refusal")
                        or (isinstance(error.get("message"), str) and error["message"].startswith(
                            "This content was flagged for possible cybersecurity risk.")))
