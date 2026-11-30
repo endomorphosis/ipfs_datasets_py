@@ -4715,3 +4715,327 @@ def test_reviewed_v4_endpoint_admission_withdrawal_blocks_saved_masks_and_rankin
     assert result["candidate_count"] == 0 and result["abstention_count"] == 1
     assert result["rows"] == [] and result["model_forward_executed"] is False
     assert "required_dependency_closure_not_current" in result["blockers"]
+
+
+
+# Historical rich-context retention uses genuine fictional review inputs and
+# authored callback outputs; these controls make no model-generation claim.
+def _reviewed_rich_retention_pair(options, *, include_zero=False):
+    rows = options["rows"]
+    exact = _producer_exact_outputs(rows)
+    abstained = [{"id": row["id"], "outcome": "abstained", "candidate": None} for row in rows]
+    original_inputs = _rich_policy_exit_input_commitment(options)
+    calls = []
+
+    def producer_for(outputs):
+        def producer(arguments):
+            calls.append(deepcopy(list(arguments)))
+            return deepcopy(outputs)
+        return producer
+
+    before = _producer_evaluate(options, producer_for([exact[0], exact[1], abstained[2]]))
+    candidate_options = dict(options, checkpoint_declarations=deepcopy(options["checkpoint_declarations"]))
+    candidate_options["checkpoint_declarations"]["decoder"] = {
+        "id": "fixture:rich-retention-after", "sha256": "3" * 64}
+    after = _producer_evaluate(candidate_options, producer_for([
+        exact[0], {"id": rows[1]["id"], "outcome": "incomplete", "candidate": None}, exact[2]]))
+    result = {"before": before, "after": after, "arguments": calls[0],
+        "rows": deepcopy(rows), "retrieved_examples": deepcopy(options["retrieved_examples"])}
+    if include_zero:
+        result["zero"] = _producer_evaluate(options, producer_for(abstained))
+    assert len(calls) == (3 if include_zero else 2)
+    assert all(call == calls[0] for call in calls)
+    assert _rich_policy_exit_input_commitment(options) == original_inputs
+    assert _rich_policy_exit_input_commitment(dict(candidate_options,
+        checkpoint_declarations=options["checkpoint_declarations"])) == original_inputs
+    return result
+
+
+@pytest.fixture(scope="module", params=("v2", "v3"))
+def reviewed_single_rich_retention_artifacts(request):
+    ch, options, _, _, _ = _rich_v3_heldout_case(version=request.param)
+    return dict(_reviewed_rich_retention_pair(options), ch=ch, version=request.param)
+
+
+@pytest.fixture(scope="module")
+def reviewed_aggregate_rich_retention_artifacts():
+    ch, options, context_payload = _aggregate_v4_heldout_case()
+    return dict(_reviewed_rich_retention_pair(options, include_zero=True), ch=ch,
+        context_payload=deepcopy(context_payload),
+        context_profile=options["reviewed_training_context_profile"],
+        definition_ids=[component["training_rows"][0]["id"]
+                        for component in options["reviewed_training_context"]["components"]])
+
+
+def _assert_reviewed_rich_retention_counts(fixture):
+    report = _compare_reviewed_retention(fixture["before"], fixture["after"])
+    assert report["denominator"] == 3
+    assert report["baseline_exact"] == report["after_exact"] == 2
+    assert report["counts"] == {"retained": 1, "lost": 1, "gained": 1, "still_incorrect": 0}
+    assert report["retention_rate"] == 0.5
+    assert [case["status"] for case in report["cases"]] == ["retained", "lost", "gained"]
+    assert report["before_decoder"] != report["after_decoder"]
+    assert all(report[field] is False for field in (
+        "current_admission_replayed", "loaded_checkpoint_identity_verified",
+        "heldout_generalization_established", "proof_authority"))
+    left, right = (_producer_payload(artifact) for artifact in (fixture["before"], fixture["after"]))
+    assert left["reference_population"] == right["reference_population"]
+    assert left["producer_arguments"] == right["producer_arguments"] == fixture["arguments"]
+    fixed = lambda config: {key: value for key, value in config.items()
+                            if key not in {"checkpoint_declarations", "producer_outputs_sha256"}}
+    assert fixed(left["configuration"]) == fixed(right["configuration"])
+    for payload in (left, right):
+        config = payload["configuration"]
+        assert config["retrieved_examples"] == fixture["retrieved_examples"]
+        assert payload["admission_before"]["training_mask"] == payload["admission_after"]["evaluation_gold_mask"] == 0
+        for argument in payload["producer_arguments"]:
+            assert argument["context"]["retrieved"]
+            assert argument["context"]["retrieved"] == config["retrieved_examples"][argument["id"]]
+    return left, right
+
+
+def test_reviewed_single_rich_retention_preserves_existing_v2_and_v3_context_domains(
+        reviewed_single_rich_retention_artifacts):
+    fixture = reviewed_single_rich_retention_artifacts
+    left, right = _assert_reviewed_rich_retention_counts(fixture)
+    inference_profile = ("reviewed-rich-TRAIN-context-heldout/v1" if fixture["version"] == "v2"
+                         else "reviewed-mixed-sort-rich-TRAIN-context-heldout/v1")
+    receipt_fields = {"profile", "heldout_dependency_group_sha256", "training_dependency_manifest_sha256",
+        "training_admission_inputs_sha256", "context_payload_sha256", "retrieved_example_ids"}
+    for payload in (left, right):
+        config = payload["configuration"]
+        assert config["profile"] == "reviewed-source-span-producer-heldout-rich-TRAIN/v1"
+        assert config["heldout_evaluation"]["inference_context_profile"] == inference_profile
+        assert set(config["rich_training_context"]) == receipt_fields
+
+
+def test_reviewed_aggregate_rich_retention_keeps_both_complete_train_components_fixed(
+        reviewed_aggregate_rich_retention_artifacts):
+    fixture = reviewed_aggregate_rich_retention_artifacts
+    left, right = _assert_reviewed_rich_retention_counts(fixture)
+    receipt_fields = {"profile", "endpoint_context_profile", "heldout_dependency_group_sha256",
+        "training_dependency_manifest_sha256", "training_admission_inputs_sha256",
+        "context_payload_sha256", "retrieved_example_ids"}
+    for payload in (left, right):
+        config = payload["configuration"]
+        assert config["profile"] == "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4"
+        assert config["reviewed_training_context_profile"] == fixture["context_profile"]
+        assert config["rich_training_context"]["profile"] == fixture["context_profile"]
+        assert config["rich_training_context"]["endpoint_context_profile"] == config["heldout_evaluation"]["inference_context_profile"]
+        assert config["rich_training_context"]["endpoint_context_profile"] == "reviewed-mixed-sort-rich-TRAIN-context-heldout/v1"
+        assert set(config["rich_training_context"]) == receipt_fields
+        for index, argument in enumerate(payload["producer_arguments"]):
+            contents = [entry["content"] for entry in argument["context"]["retrieved"]]
+            assert {entry["admission_id"] for entry in contents} == (
+                {"fixture:train:A", "fixture:train:B"} if index < 2 else {"fixture:train:A"})
+            assert sum(entry["id"] in fixture["definition_ids"] for entry in contents) == (2 if index < 2 else 1)
+            assert all(entry["canonical_ir"] not in [row["canonical_ir"] for row in fixture["rows"]]
+                       for entry in contents)
+
+
+def test_reviewed_aggregate_rich_retention_has_no_rate_without_baseline_exact_cases(
+        reviewed_aggregate_rich_retention_artifacts):
+    fixture = reviewed_aggregate_rich_retention_artifacts
+    report = _compare_reviewed_retention(fixture["zero"], fixture["after"])
+    assert report["denominator"] == 3 and report["baseline_exact"] == 0 and report["after_exact"] == 2
+    assert report["retention_rate"] is None
+    assert report["counts"] == {"retained": 0, "lost": 0, "gained": 2, "still_incorrect": 1}
+    assert report["before_outcome_counts"]["abstained"] == 3
+
+
+@pytest.mark.parametrize("field", ("profile", "endpoint_context_profile", "heldout_dependency_group_sha256",
+    "training_dependency_manifest_sha256", "training_admission_inputs_sha256",
+    "context_payload_sha256", "retrieved_example_ids"))
+def test_reviewed_aggregate_rich_retention_freezes_every_saved_training_receipt_field(
+        reviewed_aggregate_rich_retention_artifacts, field, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+    fixture = reviewed_aggregate_rich_retention_artifacts
+    after = fixture["after"]
+    offered = after.to_dict()
+    receipt = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"][
+        "configuration"]["rich_training_context"]
+    if field == "retrieved_example_ids":
+        receipt[field].append("fixture:foreign-training-example")
+    elif field in ("profile", "endpoint_context_profile"):
+        receipt[field] += ":changed"
+    else:
+        receipt[field] = "f" * 64 if receipt[field] != "f" * 64 else "e" * 64
+    changed = _reseal_reviewed_retention(after, offered)
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+        lambda *args, **kwargs: pytest.fail("changed rich TRAIN receipt reached retention scoring"))
+    with pytest.raises(ValueError):
+        _compare_reviewed_retention(fixture["before"], changed)
+
+
+@pytest.mark.parametrize("damage", ("source", "typed-target", "missing-definition", "order"))
+def test_reviewed_aggregate_rich_retention_freezes_full_retrieved_examples_after_resealing(
+        reviewed_aggregate_rich_retention_artifacts, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+    fixture = reviewed_aggregate_rich_retention_artifacts
+    after = fixture["after"]
+    offered = after.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    argument = payload["producer_arguments"][0]
+    retrieved = payload["configuration"]["retrieved_examples"][argument["id"]]
+    if damage == "source":
+        retrieved[0]["content"]["source_text"] += " Changed retained TRAIN source."
+    elif damage == "typed-target":
+        retrieved[0]["content"]["canonical_ir"]["interpretation_id"] += ":changed"
+    elif damage == "missing-definition":
+        index = next(index for index, entry in enumerate(retrieved)
+                     if entry["content"]["id"] in fixture["definition_ids"])
+        retrieved.pop(index)
+    else:
+        assert len(retrieved) > 1
+        retrieved.reverse()
+    argument["context"]["retrieved"] = deepcopy(retrieved)
+    changed = _reseal_reviewed_retention(after, offered)
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+        lambda *args, **kwargs: pytest.fail("changed complete rich context reached retention scoring"))
+    with pytest.raises(ValueError):
+        _compare_reviewed_retention(fixture["before"], changed)
+
+
+@pytest.mark.parametrize("damage", ("missing-receipt", "missing-endpoint-profile", "receipt-type",
+    "extra-receipt-field", "bad-digest", "boolean-digest", "nonstring-example-id",
+    "unsupported-endpoint-profile", "unsupported-profile", "unknown-configuration",
+    "source-only-downgrade", "source-only-purpose", "source-only-context-profile"))
+def test_reviewed_aggregate_rich_retention_refuses_matching_malformed_context_contracts(
+        reviewed_aggregate_rich_retention_artifacts, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+    fixture = reviewed_aggregate_rich_retention_artifacts
+    panels = []
+    for artifact in (fixture["before"], fixture["after"]):
+        offered = artifact.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        config = payload["configuration"]
+        receipt = config["rich_training_context"]
+        if damage == "missing-receipt":
+            config.pop("rich_training_context")
+        elif damage == "missing-endpoint-profile":
+            receipt.pop("endpoint_context_profile")
+        elif damage == "receipt-type":
+            config["rich_training_context"] = []
+        elif damage == "extra-receipt-field":
+            receipt["unbound_context_permission"] = "fictional extra declaration"
+        elif damage == "bad-digest":
+            receipt["context_payload_sha256"] = "not-a-sha256"
+        elif damage == "boolean-digest":
+            receipt["training_admission_inputs_sha256"] = False
+        elif damage == "nonstring-example-id":
+            receipt["retrieved_example_ids"] = [False]
+        elif damage == "unsupported-endpoint-profile":
+            receipt["endpoint_context_profile"] = "fixture:unsupported-aggregate-context"
+        elif damage == "unsupported-profile":
+            config["profile"] = "fixture:unsupported-rich-producer"
+        elif damage == "unknown-configuration":
+            config["unbound_context_policy"] = "fictional unbound policy"
+        elif damage == "source-only-downgrade":
+            config["profile"] = "reviewed-source-span-producer-heldout/v1"
+            config.pop("rich_training_context")
+            config.pop("reviewed_training_context_profile")
+        else:
+            field = "purpose" if damage == "source-only-purpose" else "inference_context_profile"
+            value = ("frozen-single-component-final-scoring/v1" if field == "purpose"
+                     else "declared_source_only_empty_retrieval_context")
+            for heldout in (config["heldout_evaluation"], payload["heldout_evaluation"],
+                            payload["admission_before"]["heldout_evaluation"],
+                            payload["admission_after"]["heldout_evaluation"]):
+                heldout[field] = value
+        panels.append(_reseal_reviewed_retention(artifact, offered))
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+        lambda *args, **kwargs: pytest.fail("matching malformed rich contracts reached retention scoring"))
+    with pytest.raises(ValueError):
+        _compare_reviewed_retention(*panels)
+
+
+@pytest.mark.parametrize("rich_first", (False, True))
+def test_reviewed_aggregate_rich_retention_cannot_compare_with_source_only_panel(
+        reviewed_aggregate_rich_retention_artifacts, reviewed_retention_artifacts, rich_first, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+    rich = reviewed_aggregate_rich_retention_artifacts["after"]
+    source_only = reviewed_retention_artifacts[0]
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+        lambda *args, **kwargs: pytest.fail("different context contracts reached retention scoring"))
+    panels = (rich, source_only) if rich_first else (source_only, rich)
+    with pytest.raises(ValueError):
+        _compare_reviewed_retention(*panels)
+
+
+def test_reviewed_aggregate_rich_retention_recomputes_scores_after_consistent_outer_resealing(
+        reviewed_aggregate_rich_retention_artifacts):
+    fixture = reviewed_aggregate_rich_retention_artifacts
+    after = fixture["after"]
+    offered = after.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    payload["comparison"]["metric_numerators"]["full_nine_payload_exact"] = 3
+    offered["metrics"]["complete_norm_payload"] = deepcopy(payload["comparison"])
+    changed = _reseal_reviewed_retention(after, offered)
+    with pytest.raises(ValueError, match="stored retention scores differ from complete rescoring"):
+        _compare_reviewed_retention(fixture["before"], changed)
+
+
+def test_reviewed_aggregate_rich_retention_requires_independent_complete_artifact_pins(
+        reviewed_aggregate_rich_retention_artifacts):
+    fixture = reviewed_aggregate_rich_retention_artifacts
+    before, after = fixture["before"], fixture["after"]
+    with pytest.raises(ValueError, match="independent retention artifact commitment differs"):
+        _compare_reviewed_retention(before, after, expected_before_sha256=before.key.digest)
+
+
+def test_reviewed_aggregate_rich_retention_is_historical_metadata_only_and_ignores_object_key_order(
+        reviewed_aggregate_rich_retention_artifacts, monkeypatch):
+    import builtins
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+    fixture = reviewed_aggregate_rich_retention_artifacts
+    before, after = fixture["before"], fixture["after"]
+
+    def reverse_objects(value):
+        if type(value) is dict:
+            return {key: reverse_objects(value[key]) for key in reversed(value)}
+        if type(value) is list:
+            return [reverse_objects(item) for item in value]
+        return value
+
+    reordered = type(after).from_dict(reverse_objects(after.to_dict()))
+    original_import = builtins.__import__
+    def metadata_only(name, *args, **kwargs):
+        if name.split(".", 1)[0] in ("torch", "transformers", "tokenizers") or name.endswith("autoencoder_training_worker"):
+            pytest.fail("saved rich retention imported numerical worker/runtime")
+        return original_import(name, *args, **kwargs)
+    def no_live_replay(*args, **kwargs):
+        pytest.fail("saved rich retention invoked current review/context admission")
+    admission = fixture["ch"].owner._reviewed_admission_owner_v3()
+    monkeypatch.setattr(admission, "assess_reviewed_norm_admission_v3", no_live_replay)
+    monkeypatch.setattr(fixture["ch"].owner, "validate_reviewed_source_span_consumer_binding_v3", no_live_replay)
+    monkeypatch.setattr(fixture["ch"].owner, "consume_reviewed_source_span_binding_v3", no_live_replay)
+    monkeypatch.setattr(structured, "consume_reviewed_contexts_v4", no_live_replay)
+    monkeypatch.setattr(builtins, "__import__", metadata_only)
+    assert _producer_digest(reordered.to_dict()) == _producer_digest(after.to_dict())
+    report = _compare_reviewed_retention(before, reordered)
+    assert report == _compare_reviewed_retention(before, after)
+    assert all(report[field] is False for field in (
+        "current_admission_replayed", "loaded_checkpoint_identity_verified",
+        "heldout_generalization_established", "proof_authority"))
+
+
+
+@pytest.mark.parametrize("damage", ("before-admission", "after-admission", "observed-row"))
+def test_reviewed_aggregate_rich_retention_validates_both_saved_admissions_before_any_metrics(
+        reviewed_aggregate_rich_retention_artifacts, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+    fixture = reviewed_aggregate_rich_retention_artifacts
+    panels = []
+    for artifact in (fixture["before"], fixture["after"]):
+        offered = artifact.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        if damage == "observed-row":
+            payload["admission_before"]["rows"][0]["blockers"] = ["fixture:malformed"]
+        else:
+            field = "admission_before" if damage == "before-admission" else "admission_after"
+            payload[field]["semantic_use_eligible"] = False
+        panels.append(_reseal_reviewed_retention(artifact, offered))
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+        lambda *args, **kwargs: pytest.fail("malformed saved rich admission reached metric evaluation"))
+    with pytest.raises(ValueError):
+        _compare_reviewed_retention(*panels)

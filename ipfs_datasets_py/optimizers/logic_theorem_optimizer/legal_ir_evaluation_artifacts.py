@@ -1885,7 +1885,7 @@ __all__ += ["evaluate_reviewed_source_span_producer_artifact"]
 
 
 def compare_reviewed_source_span_retention(before, after, *, expected_before_sha256, expected_after_sha256, cache_source_epoch_profile=None):
-    """Compare two pinned source-only heldout observations on one frozen panel.
+    """Compare two pinned heldout observations with one frozen inference context.
 
     The expected digests use stable_digest(artifact.to_dict()). Scores are
     recomputed from each saved producer output against the identical reviewed
@@ -1896,17 +1896,147 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     Digest-omitted observations also replay strict saved-text assembly through
     the pure input owner. This does not replay current admission, reopen assets
     or load a model.
+    Rich TRAIN comparisons additionally freeze the complete saved examples and
+    commitments to the original signed TRAIN inputs. The original review-input
+    bundle is not stored here: equality does not reverify its signatures or
+    current admission, and a callback observation is not model qualification.
     """
     from hashlib import sha256
     from .legal_ir_semantic_metrics import (
         COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA, evaluate_complete_norm_payloads,
     )
     from .legal_span_consumer_binding import (REVIEWED_HELDOUT_EXPOSURE, REVIEWED_HELDOUT_PURPOSE,
-        REVIEWED_SCHEMA, REVIEWED_PROFILE, REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE)
+        REVIEWED_SCHEMA, REVIEWED_PROFILE, REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE,
+        REVIEWED_HELDOUT_CONTEXT_PURPOSE, REVIEWED_HELDOUT_CONTEXT_PROFILE,
+        REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE, REVIEWED_V3_HELDOUT_CONTEXT_PROFILE)
 
     def require(condition, message):
         if not condition:
             raise InvalidEvaluationArtifactError(message)
+
+    def capture_rich_training_context(payload, config, heldout, references):
+        # This is a saved observation check, not a fresh TRAIN review replay.
+        from .legal_structured_retrieval import (
+            AGGREGATE_CONTEXT_V4_PROFILE, _screen_reviewed_heldout_context,
+        )
+
+        aggregate = config["profile"] == "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4"
+        domains = {
+            REVIEWED_HELDOUT_CONTEXT_PURPOSE: (REVIEWED_HELDOUT_CONTEXT_PROFILE, REVIEWED_SCHEMA, REVIEWED_PROFILE),
+            REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE: (
+                REVIEWED_V3_HELDOUT_CONTEXT_PROFILE, REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE),
+        }
+        purpose = heldout.get("purpose")
+        domain = domains.get(purpose) if type(purpose) is str else None
+        require(domain is not None and heldout.get("inference_context_profile") == domain[0]
+                and (not aggregate or heldout["purpose"] == REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE),
+                "retention requires a supported reviewed TRAIN heldout domain")
+        receipt = config.get("rich_training_context")
+        fields = {"profile", "heldout_dependency_group_sha256", "training_dependency_manifest_sha256",
+                  "training_admission_inputs_sha256", "context_payload_sha256", "retrieved_example_ids"}
+        if aggregate:
+            fields.add("endpoint_context_profile")
+        require(type(receipt) is dict and set(receipt) == fields,
+                "closed saved reviewed TRAIN context commitment required")
+        hashes = ("heldout_dependency_group_sha256", "training_dependency_manifest_sha256",
+                  "training_admission_inputs_sha256", "context_payload_sha256")
+        require(all(type(receipt[field]) is str
+                    and re.fullmatch(r"[0-9a-f]{64}", receipt[field]) is not None for field in hashes)
+                and receipt["heldout_dependency_group_sha256"] == heldout["dependency_group_sha256"],
+                "retention TRAIN context commitments differ from the frozen heldout component")
+        if aggregate:
+            require(config["reviewed_training_context_profile"] == AGGREGATE_CONTEXT_V4_PROFILE
+                    and receipt["profile"] == AGGREGATE_CONTEXT_V4_PROFILE
+                    and receipt["endpoint_context_profile"] == domain[0],
+                    "retention aggregate TRAIN context profile differs")
+        else:
+            require(receipt["profile"] == domain[0],
+                    "retention reviewed TRAIN context profile differs")
+        require(all(type(payload.get(field)) is dict
+                    and payload[field].get("schema") == domain[1]
+                    and payload[field].get("profile") == domain[2]
+                    for field in ("admission_before", "admission_after")),
+                "retention rich TRAIN endpoint admission domain differs")
+        training_ids = heldout.get("training_example_ids")
+        query_ids = {row["id"] for row in references}
+        text = lambda value: type(value) is str and 0 < len(value) <= 512 and not any(
+            char in value for char in "\r\n\0")
+        require(type(training_ids) is list and bool(training_ids)
+                and all(text(identity) for identity in training_ids)
+                and len(training_ids) == len(set(training_ids))
+                and not query_ids.intersection(training_ids)
+                and heldout.get("retrieved_example_ids") == [],
+                "retention requires the complete declared disjoint TRAIN population")
+        training_id_set = set(training_ids)
+        retrieval = config.get("retrieved_examples")
+        require(config.get("permitted_context") == []
+                and type(retrieval) is dict and set(retrieval) == query_ids
+                and payload.get("empty_context_enforced_at_argument_boundary") is False,
+                "retention rich TRAIN context arguments differ")
+        expected_arguments = [
+            {"id": row["id"], "source_text": row["source_text"],
+             "context": {"permitted": [], "retrieved": retrieval[row["id"]]}}
+            for row in references
+        ]
+        require(stable_digest(payload.get("producer_arguments")) == stable_digest(expected_arguments),
+                "retention requires the complete observed rich TRAIN arguments")
+        example_fields = {"id", "unit_id", "source_text", "canonical_ir", "source_link", "selection_role"}
+        if aggregate:
+            example_fields.add("admission_id")
+        observed_ids = set()
+        complete_examples = {}
+        for row in references:
+            records = retrieval[row["id"]]
+            require(type(records) is list and 0 < len(records) <= 4096,
+                    "complete bounded ordered TRAIN examples required")
+            local_ids = set()
+            units = {}
+            for record in records:
+                require(type(record) is dict and set(record) == {"id", "content"}
+                        and text(record["id"]) and record["id"] in training_id_set
+                        and record["id"] not in local_ids,
+                        "distinct declared TRAIN context records required")
+                local_ids.add(record["id"])
+                observed_ids.add(record["id"])
+                example = record["content"]
+                require(type(example) is dict and set(example) == example_fields
+                        and example.get("id") == record["id"] and text(example.get("unit_id"))
+                        and type(example.get("source_text")) is str and bool(example["source_text"])
+                        and type(example.get("selection_role")) is str
+                        and example["selection_role"] in {
+                            "retrieved_example", "governing_definition_of_training_example"}
+                        and (not aggregate or text(example.get("admission_id")))
+                        and type(example.get("canonical_ir")) is dict
+                        and type(example.get("source_link")) is dict
+                        and type(example["canonical_ir"].get("source_binding")) is dict
+                        and stable_digest(example["source_link"]) == stable_digest(
+                            example["canonical_ir"]["source_binding"])
+                        and type(example["canonical_ir"].get("definition_uses")) is list,
+                        "complete saved reviewed TRAIN example required")
+                identity = (example.get("admission_id"), example["unit_id"])
+                require(identity not in units, "distinct TRAIN units required within each reviewed component")
+                units[identity] = example
+                fixed = {key: value for key, value in example.items() if key != "selection_role"}
+                require(record["id"] not in complete_examples
+                        or stable_digest(complete_examples[record["id"]]) == stable_digest(fixed),
+                        "one TRAIN identity has different saved source or typed IR")
+                complete_examples[record["id"]] = fixed
+            for example in units.values():
+                for use in example["canonical_ir"]["definition_uses"]:
+                    require(type(use) is dict and text(use.get("use_unit_id"))
+                            and text(use.get("definition_unit_id")),
+                            "complete TRAIN definition-use identity required")
+                    if use["use_unit_id"] == example["unit_id"]:
+                        require((example.get("admission_id"), use["definition_unit_id"]) in units,
+                                "complete governing TRAIN definition missing from saved context")
+        require(receipt["retrieved_example_ids"] == sorted(observed_ids),
+                "retention TRAIN example identities differ from their saved commitment")
+        try:
+            _screen_reviewed_heldout_context(
+                list(retrieval.values()), heldout_evaluation=heldout, reference_rows=references)
+        except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as error:
+            raise InvalidEvaluationArtifactError(
+                "retention TRAIN examples differ from the frozen heldout boundary") from error
 
     def capture(artifact, expected):
         require(type(artifact) is LegalIREvaluationArtifact, "reviewed retention requires evaluation artifacts")
@@ -1918,22 +2048,41 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                 and offered["metadata"].get("content_sha256") == stable_digest(payload),
                 "complete reviewed producer evaluation artifact required")
         config = payload["configuration"]
-        require(set(config) == {"profile", "admission_identity_sha256", "declaration_sha256", "input_sha256s",
-                "operation", "target_codec", "input_profile", "checkpoint_declarations", "permitted_context",
-                "retrieved_examples", "producer_arguments_sha256", "producer_outputs_sha256",
-                "admission_before_sha256", "admission_after_sha256", "heldout_evaluation"},
-                "closed source-only retention configuration required")
+        rich_profile = type(config.get("profile")) is str and config["profile"] in {
+            "reviewed-source-span-producer-heldout-rich-TRAIN/v1",
+            "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4",
+        }
+        fields = {"profile", "admission_identity_sha256", "declaration_sha256", "input_sha256s",
+                  "operation", "target_codec", "input_profile", "checkpoint_declarations", "permitted_context",
+                  "retrieved_examples", "producer_arguments_sha256", "producer_outputs_sha256",
+                  "admission_before_sha256", "admission_after_sha256", "heldout_evaluation"}
+        if rich_profile:
+            fields.add("rich_training_context")
+        if config.get("profile") == "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4":
+            fields.add("reviewed_training_context_profile")
+        require(set(config) == fields,
+                "closed rich TRAIN retention configuration required" if rich_profile
+                else "closed source-only retention configuration required")
         heldout = config.get("heldout_evaluation")
-        require(config.get("profile") == "reviewed-source-span-producer-heldout/v1"
-                and config.get("operation") == "heldout_evaluation"
-                and type(heldout) is dict and heldout.get("schema") == "reviewed-single-component-heldout/v1"
-                and heldout.get("purpose") == REVIEWED_HELDOUT_PURPOSE
-                and heldout.get("partition") == "holdout" and heldout == payload.get("heldout_evaluation")
-                and heldout.get("inference_context_profile") == "declared_source_only_empty_retrieval_context"
-                and type(heldout.get("dependency_group")) is dict
-                and heldout.get("dependency_group_sha256") == stable_digest(heldout.get("dependency_group"))
-                and heldout.get("population_scope") == "exact_complete_admitted_component_only",
-                "retention requires an exact source-only frozen heldout component")
+        if rich_profile:
+            require(config.get("operation") == "heldout_evaluation"
+                    and type(heldout) is dict and heldout.get("schema") == "reviewed-single-component-heldout/v1"
+                    and heldout.get("partition") == "holdout" and heldout == payload.get("heldout_evaluation")
+                    and type(heldout.get("dependency_group")) is dict
+                    and heldout.get("dependency_group_sha256") == stable_digest(heldout.get("dependency_group"))
+                    and heldout.get("population_scope") == "exact_complete_admitted_component_only",
+                    "retention requires an exact reviewed TRAIN frozen heldout component")
+        else:
+            require(config.get("profile") == "reviewed-source-span-producer-heldout/v1"
+                    and config.get("operation") == "heldout_evaluation"
+                    and type(heldout) is dict and heldout.get("schema") == "reviewed-single-component-heldout/v1"
+                    and heldout.get("purpose") == REVIEWED_HELDOUT_PURPOSE
+                    and heldout.get("partition") == "holdout" and heldout == payload.get("heldout_evaluation")
+                    and heldout.get("inference_context_profile") == "declared_source_only_empty_retrieval_context"
+                    and type(heldout.get("dependency_group")) is dict
+                    and heldout.get("dependency_group_sha256") == stable_digest(heldout.get("dependency_group"))
+                    and heldout.get("population_scope") == "exact_complete_admitted_component_only",
+                    "retention requires an exact source-only frozen heldout component")
         references = payload.get("reference_population")
         require(type(references) is list and 0 < len(references) <= 4096
                 and all(type(row) is dict and set(row) == {"id", "unit_id", "source_text", "canonical_ir"}
@@ -1966,13 +2115,20 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                 and all(type(profile[field]) is int and profile[field] > 0 for field in
                         ("max_source_tokens", "max_context_tokens", "max_output_tokens")),
                 "complete declared retention token budgets required")
-        require(config.get("permitted_context") == []
-                and config.get("retrieved_examples") == {row["id"]: [] for row in references}
-                and heldout.get("training_example_ids") == heldout.get("retrieved_example_ids") == []
-                and payload.get("empty_context_enforced_at_argument_boundary") is True
-                and payload.get("producer_arguments") == [{"id": row["id"], "source_text": row["source_text"],
-                    "context": {"permitted": [], "retrieved": []}} for row in references],
-                "retention requires identical source-only arguments and empty retrieval/context")
+        if rich_profile:
+            require(offered["metadata"].get("profile") == config["profile"]
+                    and type(payload.get("producer_callback_count")) is int
+                    and payload["producer_callback_count"] == 1,
+                    "retention requires one consistently labelled rich producer observation")
+            capture_rich_training_context(payload, config, heldout, references)
+        else:
+            require(config.get("permitted_context") == []
+                    and config.get("retrieved_examples") == {row["id"]: [] for row in references}
+                    and heldout.get("training_example_ids") == heldout.get("retrieved_example_ids") == []
+                    and payload.get("empty_context_enforced_at_argument_boundary") is True
+                    and payload.get("producer_arguments") == [{"id": row["id"], "source_text": row["source_text"],
+                        "context": {"permitted": [], "retrieved": []}} for row in references],
+                    "retention requires identical source-only arguments and empty retrieval/context")
         checkpoints = config.get("checkpoint_declarations")
         require(type(checkpoints) is dict and set(checkpoints) == {"encoder", "decoder"}
                 and all(type(item) is dict and set(item) == {"id", "sha256"}
@@ -2316,7 +2472,9 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
             and before.key.compiler_commit == after.key.compiler_commit,
             "retention observations differ in frozen source, split, dependencies, context, compiler, encoder or budget")
 
-    def rescore(artifact, offered, payload, config):
+    rich_retention = "rich_training_context" in prior_config
+
+    def rescore(artifact, offered, payload, config, *, validate_only=False):
         references = payload["reference_population"]
         outputs = payload.get("producer_outputs")
         require(type(outputs) is list and len(outputs) == len(references)
@@ -2361,12 +2519,34 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                     state_hash=stable_digest(config["checkpoint_declarations"]),
                     metric_schema=COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA, configuration=config),
                 "retention evaluation cache key differs from its complete observation")
+        if validate_only:
+            return None
         report = evaluate_complete_norm_payloads([dict(case_id=row["id"], reference=row["canonical_ir"],
             candidate=output["candidate"], outcome=output["outcome"])
             for row, output in zip(references, outputs, strict=True)])
         require(report == payload.get("comparison") == offered["metrics"].get("complete_norm_payload"),
                 "stored retention scores differ from complete rescoring")
         return report
+
+    if rich_retention:
+        # Authenticate both saved observation commitments before any metric
+        # call, including validation of the retained TRAIN reference payloads.
+        rescore(before, previous, prior_payload, prior_config, validate_only=True)
+        rescore(after, current, next_payload, next_config, validate_only=True)
+        training_references = {}
+        for records in prior_config["retrieved_examples"].values():
+            for record in records:
+                training_references[record["id"]] = record["content"]["canonical_ir"]
+        try:
+            training_items = list(training_references.items())
+            for offset in range(0, len(training_items), 4096):
+                evaluate_complete_norm_payloads([
+                    dict(case_id=identity, reference=reference, candidate=None, outcome="incomplete")
+                    for identity, reference in training_items[offset:offset + 4096]
+                ])
+        except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as error:
+            raise InvalidEvaluationArtifactError(
+                "complete canonical saved TRAIN reference payloads required") from error
 
     prior_scores = rescore(before, previous, prior_payload, prior_config)
     next_scores = rescore(after, current, next_payload, next_config)
@@ -2397,6 +2577,14 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
         "heldout_generalization_established": False, "proof_authority": False}
     if cache_profile_evidence is not None:
         result["cache_source_epoch_profile"] = cache_profile_evidence
+    if rich_retention:
+        result.update(
+            inference_context_profile=prior_config["heldout_evaluation"]["inference_context_profile"],
+            rich_training_context=copy.deepcopy(prior_config["rich_training_context"]),
+            context_observation_scope="fixed_saved_TRAIN_commitments_and_complete_examples_only",
+            current_training_admission_replayed=False,
+            training_review_signatures_reverified=False,
+        )
     return result
 
 

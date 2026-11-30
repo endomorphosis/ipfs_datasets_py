@@ -4880,3 +4880,10 @@ Direct unified proof-entry age and expiry checks now reject nonfinite inputs. Di
 ## Current managed Lean proof-cache replay
 
 The selected fictional `lean-kernel-verification/v3` cache case passed on Datasets `92767195` with Lean 4.34.1. The run made one version probe and two compiler calls. It reopened the cache, reused the exact record, and refused three artifact and six context mismatches with zero additional Native calls. The Native and parent processes were reaped, and the recorded Source and resource custody closed. [Managed cache qualification](/tmp/LegalIR-D927-current-managed-cache-Native1-6FEDQDH7/actual-current-D927-native-proof-cache-qualified-closed.json)
+
+
+## Phase 8 reviewed rich-context retention
+
+The existing retention evaluator compares reviewed V2 and V3 single-context records and V4 aggregate-context records. The comparison fixes the saved TRAIN commitments and full examples, source rows, context receipts, encoder and compiler inputs, and budgets across both sides. It checks both saved admissions and their row and cache commitments before scoring either side, then recomputes the reported metrics. The emitted flags remain `current_training_admission_replayed=False` and `training_review_signatures_reverified=False`.
+
+The unchanged evaluator refused the new aggregate case after fixture setup. On the candidate, 36 rich-context cases and 34 source-only regressions passed in two ordinary validation cohorts using fictional signed review fixtures and authored callbacks. This run supplies software test evidence only. Model training and evaluation, legal meaning, Native proofs, and corpus qualification remain outside its scope. [Qualification receipt](/tmp/LegalIR-6b46-rich-retention-ordinary-QOekJ4Vn/actual-rich-context-candidate-qualification-closed.json)
