@@ -10,9 +10,9 @@ import json
 from collections.abc import Sequence
 
 from ipfs_datasets_py.utils.cid_utils import (
+    _parse_canonical_cid,
     canonical_dag_json_bytes,
     cid_for_dag_json,
-    validate_cid,
 )
 
 MAX_RECORD_BYTES = 1024 * 1024
@@ -59,24 +59,30 @@ def require_sha256(value, field):
     return value
 
 
-def require_cid(value, field, *, codecs=("raw", "dag-json")):
+def _require_parsed_cid(value, field, codecs):
     if type(value) is not str:
         raise CorpusContractError(f"{field} must be a canonical CIDv1")
     try:
-        return validate_cid(value, codecs=codecs)
+        return _parse_canonical_cid(value, codecs=codecs)
     except (TypeError, ValueError) as error:
         raise CorpusContractError(f"{field} must be a canonical CIDv1") from error
 
 
+def require_cid(value, field, *, codecs=("raw", "dag-json")):
+    _require_parsed_cid(value, field, codecs)
+    return value
+
+
 def require_cid_sha256(value, digest, field, *, codecs=("raw",)):
     """Check an artifact CID against an independently supplied SHA256."""
-    from multiformats import CID
+    # Keep the optional dependency error ahead of field validation.
+    from multiformats import CID  # noqa: F401
 
-    checked = require_cid(value, field, codecs=codecs)
+    parsed = _require_parsed_cid(value, field, codecs)
     require_sha256(digest, field + " SHA256")
-    if bytes(CID.decode(checked).raw_digest).hex() != digest:
+    if bytes(parsed.raw_digest).hex() != digest:
         raise CorpusContractError(f"{field} CID digest differs from SHA256")
-    return checked
+    return value
 
 
 def clone_json(value, *, max_depth=MAX_JSON_DEPTH):
@@ -519,5 +525,5 @@ del _new_loaded_owner_registry_v1
 _JOIN_LOADED_OWNER_GUARD_V1 = _capture_loaded_owner_guard_v1(
     globals(), value_names=('MAX_INTEGER', 'MAX_JSON_DEPTH', 'MAX_JSON_NODES', 'MAX_RECORD_BYTES', 'RECORD_CID_SCOPE', '_LOADED_OWNER_FIELD_SLOTS_V1', '_LOADED_OWNER_MAX_DEPTH_V1', '_LOADED_OWNER_MAX_LITERAL_BYTES_V1', '_LOADED_OWNER_MAX_NODES_V1', '_LOADED_OWNER_MAX_REGISTRATIONS_V1', '_LOADED_OWNER_PARAM_SLOTS_V1', '_LOADED_OWNER_REGISTRATION_NAME_V1'),
     class_names=('CorpusContractError',),
-    imported_function_names=('canonical_dag_json_bytes', 'cid_for_dag_json', 'validate_cid'),
-    alias_names=('Sequence', '_LOADED_OWNER_BUILTIN_V1', '_LOADED_OWNER_CLASSVAR_V1', '_LOADED_OWNER_EMPTY_METADATA_V1', '_LOADED_OWNER_FACTORY_V1', '_LOADED_OWNER_FIELD_KIND_V1', '_LOADED_OWNER_FIELD_V1', '_LOADED_OWNER_FUNCTION_V1', '_LOADED_OWNER_GETFRAME_V1', '_LOADED_OWNER_GETSET_V1', '_LOADED_OWNER_INITVAR_V1', '_LOADED_OWNER_MAPPING_V1', '_LOADED_OWNER_MEMBER_V1', '_LOADED_OWNER_METHOD_V1', '_LOADED_OWNER_MISSING_V1', '_LOADED_OWNER_MODULE_V1', '_LOADED_OWNER_PARAMS_V1', '_LOADED_OWNER_PATTERN_V1', '_LOADED_OWNER_SPEC_V1', '_LOADED_OWNER_WRAPPER_V1', '__builtins__', '__loader__', '__spec__', 'canonical_dag_json_bytes', 'cid_for_dag_json', 'hashlib', 'json', 'validate_cid'))
+    imported_function_names=('canonical_dag_json_bytes', 'cid_for_dag_json', '_parse_canonical_cid'),
+    alias_names=('Sequence', '_LOADED_OWNER_BUILTIN_V1', '_LOADED_OWNER_CLASSVAR_V1', '_LOADED_OWNER_EMPTY_METADATA_V1', '_LOADED_OWNER_FACTORY_V1', '_LOADED_OWNER_FIELD_KIND_V1', '_LOADED_OWNER_FIELD_V1', '_LOADED_OWNER_FUNCTION_V1', '_LOADED_OWNER_GETFRAME_V1', '_LOADED_OWNER_GETSET_V1', '_LOADED_OWNER_INITVAR_V1', '_LOADED_OWNER_MAPPING_V1', '_LOADED_OWNER_MEMBER_V1', '_LOADED_OWNER_METHOD_V1', '_LOADED_OWNER_MISSING_V1', '_LOADED_OWNER_MODULE_V1', '_LOADED_OWNER_PARAMS_V1', '_LOADED_OWNER_PATTERN_V1', '_LOADED_OWNER_SPEC_V1', '_LOADED_OWNER_WRAPPER_V1', '__builtins__', '__loader__', '__spec__', 'canonical_dag_json_bytes', 'cid_for_dag_json', 'hashlib', 'json', '_parse_canonical_cid'))

@@ -124,15 +124,15 @@ def cid_for_dag_json(
     )
 
 
-def validate_cid(
+def _parse_canonical_cid(
     value: Any,
     *,
     codecs: Iterable[str] = ("raw", "dag-json"),
     mh_type: str = "sha2-256",
     version: int = 1,
     base: str = "base32",
-) -> str:
-    """Validate and return one canonical lowercase CID string."""
+):
+    """Return the parsed CID after validating its canonical spelling and profile."""
 
     if not isinstance(value, str) or not value or value != value.lower():
         raise ValueError("CID must be a nonempty lowercase string")
@@ -153,6 +153,20 @@ def validate_cid(
         or str(parsed) != value
     ):
         raise ValueError("CID must use the requested canonical version/base/codec/multihash")
+    return parsed
+
+
+def validate_cid(
+    value: Any,
+    *,
+    codecs: Iterable[str] = ("raw", "dag-json"),
+    mh_type: str = "sha2-256",
+    version: int = 1,
+    base: str = "base32",
+) -> str:
+    """Validate and return one canonical lowercase CID string."""
+
+    _parse_canonical_cid(value, codecs=codecs, mh_type=mh_type, version=version, base=base)
     return value
 
 

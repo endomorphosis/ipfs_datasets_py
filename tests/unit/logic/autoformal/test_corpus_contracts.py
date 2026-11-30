@@ -62,9 +62,8 @@ def test_noncanonical_values_refuse(value):
 
 
 def test_depth_nodes_and_aggregate_byte_bounds(monkeypatch):
-    monkeypatch.setattr(c, "MAX_JSON_DEPTH", 3)
-    with pytest.raises(c.CorpusContractError):
-        c.clone_json([[[[[0]]]]])
+    with pytest.raises(c.CorpusContractError, match="record exceeds JSON node/depth bounds"):
+        c.clone_json([[[[[0]]]]], max_depth=3)
     monkeypatch.setattr(c, "MAX_JSON_NODES", 3)
     with pytest.raises(c.CorpusContractError):
         c.clone_json([0, 0, 0])
@@ -120,3 +119,70 @@ def test_json_loader_preserves_opaque_ast_values_while_record_loader_stays_objec
 def test_builders_do_not_accept_caller_owned_seal_fields(field):
     with pytest.raises(c.CorpusContractError):
         c.seal_record({"schema": "example/v1", field: "forged"})
+
+
+@pytest.mark.parametrize("codec", ["raw", "dag-json"])
+def test_cid_sha256_reuses_canonical_decode(monkeypatch, codec):
+    raw = b'{"source":"fixture"}'
+    value = cid_for_bytes(raw, codec=codec)
+    digest = hashlib.sha256(raw).hexdigest()
+    decode = CID.decode
+    decoded = []
+
+    def count_decode(text):
+        decoded.append(text)
+        return decode(text)
+
+    monkeypatch.setattr(CID, "decode", staticmethod(count_decode))
+    assert c.require_cid_sha256(value, digest, "source", codecs=iter([codec])) is value
+    assert decoded == [value]
+
+    decoded.clear()
+    with pytest.raises(c.CorpusContractError, match="source CID digest differs from SHA256"):
+        c.require_cid_sha256(value, hashlib.sha256(b"other").hexdigest(), "source", codecs=(codec,))
+    assert decoded == [value]
+
+
+def test_cid_sha256_checks_canonical_policy_before_digest_format():
+    raw = b"source"
+    digest = hashlib.sha256(raw).hexdigest()
+    cid = cid_for_bytes(raw)
+    wrong_codec = cid_for_bytes(raw, codec="dag-json")
+
+    for invalid in (None, cid.upper(), "not-a-cid", wrong_codec):
+        with pytest.raises(c.CorpusContractError, match="source must be a canonical CIDv1"):
+            c.require_cid_sha256(invalid, "bad", "source")
+    with pytest.raises(c.CorpusContractError, match="source SHA256 must be lowercase SHA256"):
+        c.require_cid_sha256(cid, "bad", "source")
+    with pytest.raises(c.CorpusContractError, match="source must be a canonical CIDv1"):
+        c.require_cid_sha256(wrong_codec, digest, "source")
+
+
+def test_cid_validation_preserves_custom_profile_and_input_identity():
+    from ipfs_datasets_py.utils.cid_utils import validate_cid
+
+    class CIDText(str):
+        pass
+
+    profile = {"codec": "dag-cbor", "base": "base16", "mh_type": "sha2-512"}
+    value = CIDText(cid_for_bytes(b"custom profile", **profile))
+    actual = validate_cid(value, codecs=iter([profile["codec"]]), base=profile["base"],
+                          mh_type=profile["mh_type"], version=1)
+    assert actual is value
+
+
+def test_cid_sha256_checks_optional_dependency_before_fields(monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def without_multiformats(name, *args, **kwargs):
+        if name == "multiformats":
+            raise ModuleNotFoundError("multiformats is unavailable", name=name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_multiformats)
+    with pytest.raises(ModuleNotFoundError, match="multiformats is unavailable"):
+        c.require_cid_sha256(None, "bad", "source")
+    with pytest.raises(c.CorpusContractError, match="source must be a canonical CIDv1"):
+        c.require_cid(None, "source")
