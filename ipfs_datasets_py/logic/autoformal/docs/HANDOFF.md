@@ -1,5 +1,9 @@
 # Current handoff
 
+## Complete Lean version responses
+
+The generic Lean backend rejects a truncated version response before caching the Lean identity or launching compilation. The reproduced false acceptance now returns UNAVAILABLE. The nine focused cases and all 462 ordinary backend cases passed. Four installed-Lean cases remain separate from that ordinary run. [Qualification](/tmp/LegalIR-Lean-version-truncation-VojNTSqz/actual-isolated-Lean-version-truncation-red-green-and-ordinary462-closed.json)
+
 ## Ordered release replay and mixed TDFOL validation
 
 All 53 release CLI cases passed in one ordered run on `d0354907` on the existing one-CPU profile. Collection, calls, and JUnit order matched. The run took 490.53 seconds of wall time including launcher overhead. The four earlier CPU-limited attempts remain in the history. [Ordered release qualification](/tmp/LegalIR-d035-ordered53-H16vGKVL/actual-current-d035-ordered53-closed.json)
