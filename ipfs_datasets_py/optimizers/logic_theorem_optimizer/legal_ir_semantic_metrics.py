@@ -2276,6 +2276,7 @@ _COMPLETE_NORM_DEFINITION_FIELDS = frozenset({
 })
 _COMPLETE_NORM_LOCAL_DEFINITION_FIELDS = ("defined_predicate", "target_typed_paths", "applicability")
 _COMPLETE_NORM_OUTCOMES = ("complete", "incomplete", "abstained", "unsupported", "invalid", "error")
+_COMPLETE_NORM_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 def _complete_norm_payload_wire(value: Any) -> bytes:
@@ -2285,6 +2286,13 @@ def _complete_norm_payload_wire(value: Any) -> bytes:
 
 def _complete_norm_payload_copy(value: Any) -> Any:
     nodes = 0
+
+    def require_scalar_text(text: str) -> None:
+        # ASCII JSON escaping can give a surrogate pair the same wire as
+        # one supplementary character. Reject it before taking the snapshot.
+        if _COMPLETE_NORM_SURROGATE.search(text):
+            raise ValueError("ordinary JSON keys and strings require Unicode scalar values")
+
     def visit(item: Any, depth: int = 0) -> None:
         nonlocal nodes
         nodes += 1
@@ -2293,12 +2301,15 @@ def _complete_norm_payload_copy(value: Any) -> Any:
         if type(item) is dict:
             if any(type(key) is not str for key in item):
                 raise ValueError("ordinary string JSON keys required")
-            for child in item.values():
+            for key, child in item.items():
+                require_scalar_text(key)
                 visit(child, depth + 1)
         elif type(item) is list:
             for child in item:
                 visit(child, depth + 1)
-        elif item is None or type(item) in (str, int, bool):
+        elif type(item) is str:
+            require_scalar_text(item)
+        elif item is None or type(item) in (int, bool):
             return
         elif type(item) is float and math.isfinite(item):
             return
@@ -2362,8 +2373,9 @@ def evaluate_complete_norm_payloads(examples: Sequence[Mapping[str, Any]]) -> di
     """Compare exact ordered full-nine payloads; confer no semantic authority.
 
     Each item has exactly case_id/reference/candidate/outcome. Invalid reference
-    shape or non-ordinary JSON refuses the complete evaluation. Every ordinary
-    malformed/non-complete candidate stays zero in the original denominator.
+    shape or non-ordinary JSON refuses the complete evaluation. Strings and
+    keys must use Unicode scalar values. Every ordinary malformed/non-complete
+    candidate stays zero in the original denominator.
     Local definition facets exclude governing-unit/custody IDs; matching them
     does not establish governing-definition meaning or source fidelity. This
     function neither invokes a generator nor authenticates producers/references.

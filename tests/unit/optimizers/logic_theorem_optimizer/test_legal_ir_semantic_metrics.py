@@ -348,6 +348,41 @@ def test_complete_norm_payload_refuses_invalid_reference_or_nonlossless_evaluati
     with pytest.raises(ValueError): evaluate_complete_norm_payloads(rows)
 
 
+@pytest.mark.parametrize("damage", ["paired_value", "duplicate_key_spelling", "lone_high_value", "lone_low_key"])
+def test_complete_norm_payload_rejects_non_scalar_unicode(damage):
+    row = _complete_norm_case()
+    reference = row["reference"]
+    candidate = row["candidate"]
+    if damage == "paired_value":
+        reference["assumptions"] = ["\U0001f600"]
+        candidate["assumptions"] = ["\ud83d\ude00"]
+    elif damage == "duplicate_key_spelling":
+        reference["assumptions"] = [{"\U0001f600": "retained value"}]
+        candidate["assumptions"] = [{"\ud83d\ude00": "different value", "\U0001f600": "retained value"}]
+    elif damage == "lone_high_value":
+        candidate["assumptions"] = ["\ud800"]
+    else:
+        candidate["assumptions"] = [{"\udfff": "invalid key"}]
+
+    with pytest.raises(ValueError, match="Unicode scalar values"):
+        evaluate_complete_norm_payloads([row])
+
+
+def test_complete_norm_payload_accepts_supplementary_unicode_on_existing_wire():
+    import hashlib
+    import json
+
+    row = _complete_norm_case()
+    row["reference"]["assumptions"] = [{"\U0001f600": "\U0001f680"}]
+    row["candidate"] = deepcopy(row["reference"])
+
+    report = evaluate_complete_norm_payloads([row])
+
+    assert report["metric_numerators"]["full_nine_payload_exact"] == 1
+    raw = json.dumps([row], sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    assert report["reference_and_prediction_payload_sha256"] == hashlib.sha256(raw).hexdigest()
+
+
 @pytest.mark.parametrize("value", [True, 1.0])
 def test_complete_norm_payload_does_not_round_or_coerce_bool_numeric_identity(value):
     candidate = _complete_norm_payload_fixture()
