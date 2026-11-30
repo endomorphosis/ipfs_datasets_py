@@ -1,5 +1,11 @@
 # Current handoff
 
+## Canonical CID parsing for corpus digest checks
+
+Legal corpus digest checks reuse the result of canonical CID parsing for the independent SHA-256 comparison. The parser still checks spelling, codec, hash and digest width. The original string return and dependency and field error order are preserved. Both owning test files passed 57 cases. The existing loaded-owner registry test also passed. Archived span audit pins retain their original source revisions. [Software qualification](/tmp/LegalIR-canonical-cid-reuse-LON73xX9/actual-cid-final-compatibility-qualification-closed.json)
+
+One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop CPU time was 141.08 and 135.38 seconds. Wall time was 143.07 and 136.90 seconds. The ordered release suite requires its own qualification. [Timing evidence](/tmp/LegalIR-case41-cid-comparison-tcKrX9QG/actual-final-cid-case41-timing-closed.json)
+
 ## Reconcile durable proof-cache selectors on reload
 
 Reload refuses conflicting explicit selections for the same source and profile before replacing any verified indexes. A single explicit selection in a partial legacy index also supplies its matching inferred selector. Other source selections and exact historical CID reads retain their behavior.
