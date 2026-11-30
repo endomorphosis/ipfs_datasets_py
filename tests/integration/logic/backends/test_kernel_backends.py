@@ -2825,8 +2825,15 @@ def test_lean_compiler_result_requires_selected_runtime(monkeypatch, runtime, fa
         assert outcome.receipt.axiom_report is None
 
 
-@pytest.mark.parametrize("runtime", [ToolRuntime.NATIVE, ToolRuntime.WASM])
-def test_lean_version_result_requires_selected_runtime(monkeypatch, tmp_path, runtime):
+@pytest.mark.parametrize(
+    ("runtime", "output_truncated"),
+    [
+        pytest.param(ToolRuntime.NATIVE, False, id="native"),
+        pytest.param(ToolRuntime.WASM, False, id="wasm"),
+        pytest.param(ToolRuntime.NATIVE, True, id="truncated"),
+    ],
+)
+def test_lean_version_result_requires_selected_runtime(monkeypatch, tmp_path, runtime, output_truncated):
     from dataclasses import replace
 
     executable = tmp_path / "modeled-lean"
@@ -2842,6 +2849,7 @@ def test_lean_version_result_requires_selected_runtime(monkeypatch, tmp_path, ru
             assert tool_request.runtime is ToolRuntime.NATIVE
             return replace(
                 _lean_output("Lean (version test)\n"), command=tool_request.argv, runtime=runtime,
+                output_truncated=output_truncated,
             )
         return original_run(tool_request, **kwargs)
 
@@ -2856,13 +2864,16 @@ def test_lean_version_result_requires_selected_runtime(monkeypatch, tmp_path, ru
     ))
 
     assert len(version_requests) == 1
-    if runtime is ToolRuntime.NATIVE:
+    if runtime is ToolRuntime.NATIVE and not output_truncated:
         assert len(invocations) == 1 and outcome.receipt.accepted
         assert outcome.result.status is ResultStatus.PROVED
         assert outcome.receipt.native_identity.actual_version == "test"
     else:
+        assert (outcome.result.status, outcome.receipt.accepted) == (ResultStatus.UNAVAILABLE, False)
         assert not invocations
-        assert outcome.result.status is ResultStatus.UNAVAILABLE
-        assert outcome.result.reason == "returned Lean runtime differs from the selected version runtime"
+        assert outcome.result.reason == (
+            "bounded native Lean version probe failed" if output_truncated
+            else "returned Lean runtime differs from the selected version runtime"
+        )
         assert outcome.receipt.native_identity is None
-        assert not outcome.receipt.accepted and not outcome.receipt.expected_proposition_checked
+        assert not outcome.receipt.expected_proposition_checked

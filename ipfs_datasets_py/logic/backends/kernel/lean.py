@@ -1536,7 +1536,7 @@ class LeanKernelBackend:
                 result = self._runner.run(version_request, cancellation=cancellation)
                 if observation_usage is not None:
                     observation_usage["output_bytes"] = len(result.stdout.encode("utf-8")) + len(result.stderr.encode("utf-8"))
-                if not result.ok or result.stderr:
+                if not result.ok or result.output_truncated or result.stderr:
                     raise LeanKernelError("bounded native Lean version probe failed")
                 if result.runtime is not version_request.runtime:
                     raise LeanKernelError("returned Lean runtime differs from the selected version runtime")
