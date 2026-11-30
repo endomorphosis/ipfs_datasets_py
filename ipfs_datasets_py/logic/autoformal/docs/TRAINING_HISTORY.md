@@ -3925,3 +3925,8 @@ The separate unprofiled paired-cache five-case run passed and used 32.13 CPU sec
 ## Evidence689 — Refresh the two exact graph dependency pins
 
 The historical dependency body and failure receipts remain available under their original pins. This scoped software qualification leaves aggregate53, mixed Native and legal admission open. [Exact qualification evidence](/tmp/Guide688-P2-graph-pins-ordinary13-oAf54h4q/actual-composed-qualification-Evidence689.json)
+
+
+## Evidence690 — Validate direct unified proof cache time inputs
+
+Collection, execution and JUnit case order agreed exactly. Both test processes and Source read leases closed. The result covers the selected in-memory software fixtures. [Exact qualification evidence](/tmp/Guide689-P1-unified-entry-ordinary-rv89hcus/actual-composed-qualification-Evidence690.json)

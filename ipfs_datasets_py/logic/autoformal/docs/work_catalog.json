@@ -40953,6 +40953,18 @@
       "root": "artifact_workspace",
       "scope": "The existing counted and parent interpretation-review graph producer checks and 13 software fixture cases.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "backlog_crosslink": "BACKLOG.json#/migration/unified_proof_entry_finite_time_inputs_20261130",
+      "evidence_ordinal": 690,
+      "id": "unified-proof-entry-finite-time-inputs-20261130",
+      "observed_bytes": 2740,
+      "observed_sha256": "ff36668ddde61988b2cfb88b2f98794903f5701a8392b1b4f80b6c0e8025b4e6",
+      "path": "/tmp/Guide689-P1-unified-entry-ordinary-rv89hcus/actual-composed-qualification-Evidence690.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Direct unified in-memory proof-entry age and expiry checks and their owning software fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

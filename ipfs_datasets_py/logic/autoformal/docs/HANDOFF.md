@@ -4784,3 +4784,8 @@ Use the standard string-escaping primitive for canonical UTF-8 JSON strings, ret
 ## Evidence689 — Refresh the two exact graph dependency pins
 
 The counted and parent profiles now pin the current canonical graph dependency. The exact graph-owner path, SHA-256, and retained producer checks remain enforced. All 13 selected cases passed, including the three previously failing parent cases and the dependency tamper controls. [Exact qualification evidence](/tmp/Guide688-P2-graph-pins-ordinary13-oAf54h4q/actual-composed-qualification-Evidence689.json)
+
+
+## Evidence690 — Validate direct unified proof cache time inputs
+
+Direct unified proof-entry age and expiry checks now reject nonfinite inputs. Disabled TTL still avoids reading the clock, and large finite integer TTLs keep their existing behavior. All 145 owning cases passed, including 128 retained cases and 17 additions. [Exact qualification evidence](/tmp/Guide689-P1-unified-entry-ordinary-rv89hcus/actual-composed-qualification-Evidence690.json)
