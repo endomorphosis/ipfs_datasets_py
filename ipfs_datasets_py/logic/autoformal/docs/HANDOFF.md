@@ -1,5 +1,7 @@
 # Current handoff
 
+The reviewed graph adapter detaches its inputs once, then recomputes the same bounded commitment at both custody checkpoints without constructing more input copies. The source-bound input and producer checks remain separate. In a fictional V3 replay, the observed full-envelope snapshot count fell from five to one. Eight software cases passed across V2, V3 and source-bound V4, including the five existing custody mutations. The mixed release suite and its elapsed time remain unqualified.
+
 ## Graph dependency invalidation observation consistency
 
 Graph invalidation now computes stale and reusable artifacts from the same validated observation copies that it records. The owning suite passed 38 cases, including new late artifact and policy-pin changes. All 13 counted and parent review cases passed against the updated dependency pin. The negative controls use the original reviewed dependency bytes from the retained historical source. [Local qualification](/tmp/Guide690-P2-graph-invalidation-observation-y1wim5u8/actual-graph-invalidation-snapshot-38-and-review13-qualified.json)

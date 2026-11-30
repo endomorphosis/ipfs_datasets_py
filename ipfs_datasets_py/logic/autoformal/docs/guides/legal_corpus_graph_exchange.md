@@ -278,3 +278,7 @@ The existing V3 bridge's `validate_uscode_release_closure_v3(..., original_paren
 ## Invalidation observation evidence
 
 The dependency owner captures each caller-supplied observation map before using it for stale propagation. The report records the validated copies used for that decision. A later observation takes effect on a subsequent invalidation. The counted and parent review consumers bind the exact updated dependency owner.
+
+## Reviewed graph custody commitments
+
+The reviewed graph adapter detaches its inputs once, then recomputes the same bounded commitment at both custody checkpoints without constructing more input copies. The source-bound input and producer checks remain separate. In a fictional V3 replay, the observed full-envelope snapshot count fell from five to one. Eight software cases passed across V2, V3 and source-bound V4, including the five existing custody mutations. The mixed release suite and its elapsed time remain unqualified.
