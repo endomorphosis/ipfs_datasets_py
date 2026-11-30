@@ -1,5 +1,11 @@
 # Current handoff
 
+## Governing-definition dependency controls and Unicode payload identity
+
+The V3 span-consumer regression independently varies the dependency bytes and matching digest, the version, or both. Each rejects the old binding before callbacks and accepts a fresh fictional binding over the unchanged selected source and typed IR. All 22 selected ordinary tests passed, including 19 retained cases. [Consumer qualification](/tmp/LegalIR-80168-governing-definition-controls22-98ycciz8/actual-current-80168-definition-split-controls-ordinary22-qualified-closed.json)
+
+The exact-payload metric rejects surrogate code points in strings and dictionary keys before taking its JSON snapshot. Two distinct inputs previously scored as exact matches, and four focused rejection controls reproduced the gap on the baseline. Valid supplementary characters retain the same comparison and wire digest. All 139 owning tests passed after the fix. [Metric qualification](/tmp/LegalIR-80168-Phase8-current-review-TAAFk00S/actual-current-80168-metric-unicode-ordinary139-qualified-closed.json)
+
 ## Authenticated checkpoint continuation — local software implementation
 
 The existing supervisor recovery command can consume a complete saved checkpoint as its next input. `--checkpoint-input` requires the exact raw `--expected-checkpoint-sha256`, validates the saved event/frontier commitments, and uses its `next_frontier` without caller-side extraction. The consumed absolute path and raw digest remain in `input_checkpoint_ref`; the effective frontier digest stays separate. A planning report is not an event checkpoint.
