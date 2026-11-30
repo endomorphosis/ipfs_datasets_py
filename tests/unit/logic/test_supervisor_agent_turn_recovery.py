@@ -2268,3 +2268,435 @@ class AgentOperationCheckpointInspectionTests(unittest.TestCase):
                 code, stdout, stderr = self.invoke(self.argv(source, hashlib.sha256(b'{}').hexdigest()))
             self.assertEqual((code, stdout), (2, ''))
             self.assertIn('nesting', json.loads(stderr)['error'])
+
+
+class AgentCheckpointChainContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        AgentTurnRecoveryCliTests.setUpClass()
+        cls.cli = AgentTurnRecoveryCliTests.cli
+
+    invoke = AgentTurnRecoveryCliTests.invoke
+
+    def test_saved_checkpoint_feeds_the_next_observation_without_manual_extraction(self):
+        checkpoint = AgentOwnedOperationHandoffTests().register()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); source = root/'saved.json'; event = root/'event.json'; output = root/'next.json'
+            raw = supervisor_loop._handoff_reconciliation_bytes_v2(checkpoint)
+            source.write_bytes(raw)
+            event.write_text(json.dumps(AgentTurnObservationCheckpointTests().event(cleanup=False)))
+            try:
+                code, stdout, stderr = self.invoke(['agent-turn-recovery', '--inputs', str(source),
+                    '--checkpoint-input', '--expected-checkpoint-sha256', hashlib.sha256(raw).hexdigest(),
+                    '--observation', str(event), '--output', str(output), '--checkpoint-status'])
+            except SystemExit:
+                self.fail('saved checkpoint input is not supported by the existing observation adapter')
+            self.assertEqual((code, stderr), (0, ''))
+            following, status = json.loads(output.read_bytes()), json.loads(stdout)
+            self.assertEqual(following['input_checkpoint_ref'], {'path': str(source), 'sha256': hashlib.sha256(raw).hexdigest()})
+            self.assertEqual(status['continuation']['frontier_sha256'], status['next_frontier_sha256'])
+            self.assertEqual(status['continuation']['independent_candidates']['items'], ['independent'])
+            self.assertIs(status['policy_hold_retained'], True)
+            self.assertIs(status['cleanup_confirmed'], False)
+            self.assertEqual(source.read_bytes(), raw)
+
+    def test_independent_candidates_have_a_bounded_non_authorizing_summary(self):
+        self.assertTrue(hasattr(supervisor_loop, 'summarize_agent_turn_recovery_v1'))
+        checkpoint = supervisor_loop.prepare_agent_turn_recovery_checkpoint_v1(
+            AgentOwnedOperationHandoffTests().register()['next_frontier'],
+            AgentTurnObservationCheckpointTests().event(cleanup=False))
+        summary = supervisor_loop.summarize_agent_turn_recovery_v1(checkpoint['next_frontier'])
+        self.assertEqual(summary['independent_candidates']['items'], ['independent'])
+        self.assertEqual(summary['cleanup_required']['items'], ['owner'])
+        self.assertIs(summary['policy_review_required'], True)
+        self.assertIs(summary['custody_resolution_required'], True)
+        self.assertIs(summary['dispatch_authorized'], False)
+        self.assertIs(summary['current_runtime_observed'], False)
+
+    def test_live_or_unavailable_owner_still_requires_custody_resolution(self):
+        for status in ('inProgress', 'observation_unavailable'):
+            snapshot = AgentTurnObservationCheckpointTests().snapshot()
+            snapshot['observations'][0].update(status=status, cleanup_confirmed=True)
+            planned = supervisor_loop.plan_agent_turn_recovery_v2(snapshot)
+            self.assertGreater(planned['occupied_slots'], 0)
+            summary = supervisor_loop.summarize_agent_turn_recovery_v1(snapshot)
+            with self.subTest(status=status):
+                self.assertIs(summary['custody_resolution_required'], True)
+
+    def test_unsupported_checkpoint_locator_is_rejected_before_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); source = root/'saved\ncheckpoint.json'; event = root/'event.json'; output = root/'next.json'
+            raw = supervisor_loop._handoff_reconciliation_bytes_v2(AgentOwnedOperationHandoffTests().register())
+            source.write_bytes(raw)
+            event.write_text(json.dumps(AgentTurnObservationCheckpointTests().event(cleanup=False)))
+            try:
+                code, stdout, stderr = self.invoke(['agent-turn-recovery', '--inputs', str(source),
+                    '--checkpoint-input', '--expected-checkpoint-sha256', hashlib.sha256(raw).hexdigest(),
+                    '--observation', str(event), '--output', str(output), '--checkpoint-status'])
+            except SystemExit as exc:
+                code = exc.code
+            self.assertEqual(code, 2)
+            self.assertFalse(output.exists())
+
+
+
+
+class AgentAuthenticatedCheckpointInputAdversarialTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        AgentTurnRecoveryCliTests.setUpClass()
+        cls.cli = AgentTurnRecoveryCliTests.cli
+
+    invoke = AgentTurnRecoveryCliTests.invoke
+    checkpoint = AgentOperationCheckpointInspectionTests.checkpoint
+    write_checkpoint = AgentOperationCheckpointInspectionTests.write_checkpoint
+    assert_metadata_only = PausedOwnerRecoveryV2Tests.assert_metadata_only
+
+    def checkpoint_argv(self, source, digest, *, event_kind=None, event=None,
+                        output=None, status=False):
+        argv = ['agent-turn-recovery', '--inputs', str(source), '--checkpoint-input',
+                '--expected-checkpoint-sha256', digest]
+        if event_kind is not None:
+            argv += ['--' + event_kind, str(event)]
+        if output is not None:
+            argv += ['--output', str(output)]
+        if status:
+            argv += ['--checkpoint-status']
+        return argv
+
+    def assert_summary_has_no_authority(self, summary):
+        self.assertEqual(summary['schema'], 'legal-ir-agent-turn-continuation-summary/v1')
+        for key in ('dispatch_authorized', 'retries_authorized', 'attempt_budgets_reset',
+                    'workers_started', 'goal_complete', 'admitted',
+                    'goal_mutation_authorized', 'owner_resume_authorized',
+                    'current_runtime_observed'):
+            self.assertIs(summary.get(key, False), False, key)
+
+    def test_summary_rejects_non_integer_limits_and_bounds_every_group(self):
+        snapshot = AgentTurnObservationCheckpointTests().snapshot()
+        snapshot['max_parallel'] = 64
+        snapshot['tasks'] += [task('candidate-' + str(i)) for i in range(5)]
+        for i in range(3):
+            unknown = 'unknown-' + str(i)
+            held = 'held-' + str(i)
+            snapshot['tasks'] += [task(unknown, used=1), task(held, used=1)]
+            snapshot['observations'] += [
+                observation(unknown, status='observation_unavailable', cleanup=False),
+                observation(held, error=POLICY_ERROR, cleanup=True),
+            ]
+        original = deepcopy(snapshot)
+        for limit in (True, False, 0, -1, 65, 1.5, '2', None):
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                supervisor_loop.summarize_agent_turn_recovery_v1(snapshot, max_items=limit)
+        report = supervisor_loop.plan_agent_turn_recovery_v2(snapshot)
+        summary = supervisor_loop.summarize_agent_turn_recovery_v1(snapshot, max_items=2)
+        self.assertEqual(summary['max_items'], 2)
+        self.assertEqual(summary['planning_status'], report['status'])
+        expected = {
+            'independent_candidates': report['selected_task_ids'],
+            'owner_poll_targets': report['poll_targets'],
+            'cleanup_required': report['cleanup_required'],
+            'policy_held_operation_keys': sorted({row['operation_key'] for row in report['policy_holds']}),
+        }
+        for name, values in expected.items():
+            with self.subTest(group=name):
+                self.assertGreater(len(values), 2)
+                self.assertEqual(summary[name], {
+                    'items': values[:2], 'total': len(values), 'truncated': True})
+        self.assertIs(summary['policy_review_required'], True)
+        self.assertIs(summary['custody_resolution_required'], True)
+        self.assert_summary_has_no_authority(summary)
+        self.assertEqual(snapshot, original)
+        complete = supervisor_loop.summarize_agent_turn_recovery_v1(snapshot, max_items=64)
+        for name, values in expected.items():
+            self.assertEqual(complete[name], {
+                'items': values, 'total': len(values), 'truncated': False})
+
+    def test_summary_keeps_pause_execution_hold_and_admission_restrictions(self):
+        snapshot = AgentTurnObservationCheckpointTests().snapshot()
+        snapshot['tasks'] += [
+            task('conflict', keys=['scope:owner']),
+            task('dependent', dependencies=['owner']),
+            task('unauthorized', authorized=False),
+            task('exhausted', used=2, limit=2),
+        ]
+        active = supervisor_loop.summarize_agent_turn_recovery_v1(snapshot)
+        self.assertEqual(active['independent_candidates']['items'], ['independent'])
+        self.assertEqual(active['cleanup_required']['items'], ['owner'])
+        self.assertIs(active['custody_resolution_required'], True)
+        self.assert_summary_has_no_authority(active)
+        for mode in ('pause', 'execution-hold'):
+            changed = deepcopy(snapshot)
+            if mode == 'pause':
+                changed['goal_control']['intent']['state'] = 'paused'
+            else:
+                changed['execution_hold'] = {
+                    'kind': 'original-hold', 'reason': 'Retain the supplied execution hold.',
+                    'evidence_refs': [{'path': 'saved/hold.json', 'sha256': 'd' * 64}],
+                }
+            original = deepcopy(changed)
+            summary = supervisor_loop.summarize_agent_turn_recovery_v1(changed)
+            self.assertEqual(summary['independent_candidates'], {
+                'items': [], 'total': 0, 'truncated': False})
+            self.assertEqual(summary['planning_status'],
+                             'goal_paused' if mode == 'pause' else 'execution_hold')
+            self.assertEqual(changed, original)
+            self.assert_summary_has_no_authority(summary)
+
+    def test_checkpoint_input_authenticates_raw_bytes_before_inspection_or_event(self):
+        document = self.checkpoint()
+        raw = supervisor_loop._handoff_reconciliation_bytes_v2(document)
+        digest = hashlib.sha256(raw).hexdigest()
+        reformatted = json.dumps(document, sort_keys=True, indent=2).encode() + b'\n'
+        self.assertNotEqual(raw, reformatted)
+        for payload in (b'not JSON', reformatted):
+            with self.subTest(payload=payload[:20]), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source, event, output = root/'checkpoint.json', root/'turn.json', root/'next.json'
+                source.write_bytes(payload)
+                event.write_text(json.dumps(AgentTurnObservationCheckpointTests().event(cleanup=False)))
+                original = (source.read_bytes(), event.read_bytes())
+                with patch.object(supervisor_loop, 'inspect_agent_turn_checkpoint_v1',
+                                  side_effect=AssertionError('inspection before raw authentication')) as inspect:
+                    code, stdout, stderr = self.invoke(self.checkpoint_argv(
+                        source, digest, event_kind='observation', event=event, output=output, status=True))
+                inspect.assert_not_called()
+                self.assertEqual((code, stdout), (2, ''))
+                self.assertIn('checkpoint bytes differ', json.loads(stderr)['error'])
+                self.assertFalse(output.exists())
+                self.assertEqual((source.read_bytes(), event.read_bytes()), original)
+
+    def test_checkpoint_input_argument_errors_precede_all_input_reads(self):
+        base = ['agent-turn-recovery', '--inputs', 'checkpoint.json']
+        invalid = [
+            ['--checkpoint-input'],
+            ['--checkpoint-input', '--expected-checkpoint-sha256', 'not-a-digest'],
+            ['--checkpoint-input', '--expected-checkpoint-sha256', 'A' * 64],
+            ['--expected-checkpoint-sha256', 'a' * 64],
+            ['--checkpoint-input', '--inspect-checkpoint', '--expected-checkpoint-sha256', 'a' * 64],
+            ['--checkpoint-input', '--expected-checkpoint-sha256', 'a' * 64,
+             '--observation', 'turn.json'],
+            ['--checkpoint-input', '--expected-checkpoint-sha256', 'a' * 64,
+             '--operation-event', 'operation.json'],
+            ['--checkpoint-input', '--expected-checkpoint-sha256', 'a' * 64,
+             '--observation', 'turn.json', '--operation-event', 'operation.json', '--output', 'next.json'],
+        ]
+        for extra in invalid:
+            with self.subTest(extra=extra), patch.object(self.cli, '_read_handoff_metadata_v2') as read:
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:
+                    self.cli.main(base + extra)
+                self.assertEqual(stopped.exception.code, 2)
+                read.assert_not_called()
+
+    def test_authenticated_plain_frontier_and_inconsistent_checkpoint_never_reach_event_adapter(self):
+        documents = [AgentOwnedOperationHandoffTests().snapshot()]
+        changed = self.checkpoint()
+        changed['dispatch_authorized'] = True
+        documents.append(changed)
+        changed = self.checkpoint()
+        changed['next_frontier']['tasks'][0]['attempts_used'] += 1
+        documents.append(changed)
+        changed = self.checkpoint()
+        marker = changed['operation_checkpoint']
+        marker['event']['handoff']['operation_id'] = 'different-operation'
+        marker['event']['handoff']['handle']['id'] = 'different-handle'
+        marker['event_sha256'] = hashlib.sha256(
+            supervisor_loop._handoff_reconciliation_bytes_v2(marker['event'])).hexdigest()
+        documents.append(changed)
+        for index, document in enumerate(documents):
+            with self.subTest(document=index), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source, digest = self.write_checkpoint(root, document)
+                event, output = root/'turn.json', root/'next.json'
+                event.write_text(json.dumps(AgentTurnObservationCheckpointTests().event(cleanup=False)))
+                with patch.object(supervisor_loop, 'prepare_agent_turn_recovery_checkpoint_v1',
+                                  side_effect=AssertionError('uninspected checkpoint reached event adapter')) as prepare:
+                    code, stdout, stderr = self.invoke(self.checkpoint_argv(
+                        source, digest, event_kind='observation', event=event, output=output, status=True))
+                prepare.assert_not_called()
+                self.assertEqual((code, stdout), (2, ''))
+                self.assertIs(json.loads(stderr)['workers_started'], False)
+                self.assertFalse(output.exists())
+
+    def test_read_only_checkpoint_plan_recomputes_candidates_and_writes_nothing(self):
+        document = self.checkpoint(stopped=True)
+        document['selected_task_ids'] = ['owner']
+        document['task_decisions'] = [{'task_id': 'owner', 'selected': True, 'reasons': []}]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, digest = self.write_checkpoint(root, document)
+            before = source.read_bytes()
+            with patch.object(self.cli, '_write_agent_turn_checkpoint_v1') as durable_write, \
+                    patch.object(self.cli, '_write_handoff_metadata_v2') as plan_write:
+                code, stdout, stderr = self.invoke(self.checkpoint_argv(source, digest))
+            self.assertEqual((code, stderr), (0, ''))
+            durable_write.assert_not_called()
+            plan_write.assert_not_called()
+            result = json.loads(stdout)
+            self.assertEqual(result['input_checkpoint_ref'], {'path': str(source), 'sha256': digest})
+            self.assertEqual(result['selected_task_ids'], ['independent'])
+            self.assertEqual(result['continuation']['independent_candidates']['items'], ['independent'])
+            self.assertEqual(result['continuation']['policy_held_operation_keys']['items'], ['operation:owner'])
+            self.assertEqual(result['continuation']['cleanup_required']['items'], ['owner'])
+            self.assert_summary_has_no_authority(result['continuation'])
+            self.assert_metadata_only(result)
+            self.assertEqual(source.read_bytes(), before)
+            self.assertEqual(list(root.iterdir()), [source])
+
+    def test_checkpoint_event_chain_preserves_original_unknown_custody_holds_and_budgets(self):
+        fixture = AgentOwnedOperationHandoffTests()
+        snapshot = fixture.snapshot()
+        snapshot['tasks'][0]['max_attempts'] = 7
+        snapshot['tasks'] += [
+            task('alias', operation='operation:owner'),
+            task('dependent', dependencies=['owner']),
+            task('conflict', keys=['scope:owner']),
+            task('unauthorized', authorized=False),
+            task('exhausted', used=2, limit=2),
+        ]
+        handoff = fixture.handoff(snapshot)
+        handoff['handle'] = None
+        registered = fixture.register(snapshot=snapshot, handoff=handoff)
+        stopped = AgentTurnObservationCheckpointTests().event(cleanup=False)
+        stopped['turn']['error']['details']['private'] = 'PRIVATE_CHAIN_ERROR_BODY'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, digest = self.write_checkpoint(root, registered)
+            stop_path, first_output = root/'stop.json', root/'stopped-checkpoint.json'
+            stop_path.write_text(json.dumps(stopped))
+            original = (source.read_bytes(), stop_path.read_bytes())
+            code, stdout, stderr = self.invoke(self.checkpoint_argv(
+                source, digest, event_kind='observation', event=stop_path,
+                output=first_output, status=True))
+            self.assertEqual((code, stderr), (0, ''))
+            status, first = json.loads(stdout), json.loads(first_output.read_bytes())
+            self.assertEqual(status['schema'], 'legal-ir-agent-turn-checkpoint-status/v3')
+            expected_ref = {'path': str(source), 'sha256': digest}
+            self.assertEqual(first['input_checkpoint_ref'], expected_ref)
+            self.assertEqual(status['input_checkpoint_ref'], expected_ref)
+            self.assertEqual(status['continuation'], first['continuation'])
+            self.assertEqual(first['next_frontier']['tasks'], registered['next_frontier']['tasks'])
+            self.assertEqual(first['selected_task_ids'], ['independent'])
+            self.assertEqual(first['occupied_slots'], 1)
+            self.assertEqual(first['cleanup_required'], ['owner'])
+            self.assertEqual(len(first['policy_holds']), 1)
+            self.assertEqual(first['policy_holds'][0]['error'], stopped['turn']['error'])
+            self.assertEqual(first['policy_holds'][0]['evidence_refs'], stopped['evidence_refs'])
+            owner = next(row for row in first['next_frontier']['observations'] if row['task_id'] == 'owner')
+            self.assertEqual((owner['thread_id'], owner['turn_id']),
+                             ('original-thread:owner', 'original-turn:owner'))
+            self.assertIs(owner['cleanup_confirmed'], False)
+            self.assertEqual(status['owned_operations'][0]['custody_status'], 'unverified')
+            self.assertIsNone(status['owned_operations'][0]['handle'])
+            self.assertNotIn('PRIVATE_CHAIN_ERROR_BODY', stdout)
+            self.assertEqual((source.read_bytes(), stop_path.read_bytes()), original)
+            self.assert_metadata_only(first)
+            self.assert_summary_has_no_authority(first['continuation'])
+
+            closeout = fixture.closeout(handoff)
+            close_path, second_output = root/'closeout.json', root/'closeout-checkpoint.json'
+            close_path.write_text(json.dumps(fixture.operation_event('record_closeout', closeout)))
+            first_raw = first_output.read_bytes()
+            first_digest = hashlib.sha256(first_raw).hexdigest()
+            code, stdout, stderr = self.invoke(self.checkpoint_argv(
+                first_output, first_digest, event_kind='operation-event', event=close_path,
+                output=second_output, status=True))
+            self.assertEqual((code, stderr), (0, ''))
+            status, second = json.loads(stdout), json.loads(second_output.read_bytes())
+            self.assertEqual(status['schema'], 'legal-ir-agent-operation-checkpoint-status/v2')
+            self.assertEqual(second['input_checkpoint_ref'], {'path': str(first_output), 'sha256': first_digest})
+            self.assertEqual(status['input_checkpoint_ref'], second['input_checkpoint_ref'])
+            self.assertEqual(status['continuation'], second['continuation'])
+            self.assertEqual(second['policy_holds'], first['policy_holds'])
+            self.assertEqual(second['next_frontier']['observations'], first['next_frontier']['observations'])
+            owner_task = next(row for row in second['next_frontier']['tasks'] if row['task_id'] == 'owner')
+            self.assertEqual((owner_task['attempts_used'], owner_task['max_attempts']), (1, 7))
+            self.assertEqual(owner_task['owned_operations'], [{'handoff': handoff, 'closeout': closeout}])
+            self.assertEqual(second['next_frontier']['goal_control'], snapshot['goal_control'])
+            self.assertEqual(second['next_frontier']['execution_hold'], snapshot['execution_hold'])
+            self.assertEqual(second['occupied_slots'], 1)
+            self.assertEqual(second['cleanup_required'], ['owner'])
+            self.assertEqual(second['selected_task_ids'], ['independent'])
+            self.assertEqual(status['owned_operations'][0]['custody_status'], 'closure_metadata_recorded')
+            self.assertIs(status['cleanup_confirmed'], False)
+            self.assertEqual(first_output.read_bytes(), first_raw)
+            self.assert_metadata_only(second)
+            self.assert_summary_has_no_authority(second['continuation'])
+
+    def test_checkpoint_input_event_cannot_replace_original_owner(self):
+        for kind in ('observation', 'operation-event'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source, digest = self.write_checkpoint(root, self.checkpoint())
+                event, output = root/'event.json', root/'next.json'
+                payload = (AgentTurnObservationCheckpointTests().event(cleanup=False)
+                           if kind == 'observation' else AgentOwnedOperationHandoffTests().operation_event())
+                payload['thread_id'] = 'replacement-thread'
+                event.write_text(json.dumps(payload))
+                original = (source.read_bytes(), event.read_bytes())
+                code, stdout, stderr = self.invoke(self.checkpoint_argv(
+                    source, digest, event_kind=kind, event=event, output=output, status=True))
+                self.assertEqual((code, stdout), (2, ''))
+                self.assertIs(json.loads(stderr)['workers_started'], False)
+                self.assertFalse(output.exists())
+                self.assertEqual((source.read_bytes(), event.read_bytes()), original)
+
+    def test_checkpoint_input_output_aliases_and_existing_evidence_are_never_overwritten(self):
+        for target in ('checkpoint', 'event', 'checkpoint-symlink', 'existing', 'checkpoint-hardlink'):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source, digest = self.write_checkpoint(root, self.checkpoint())
+                event = root/'turn.json'
+                event.write_text(json.dumps(AgentTurnObservationCheckpointTests().event(cleanup=False)))
+                output = root/'next.json'
+                if target == 'checkpoint':
+                    output = source
+                elif target == 'event':
+                    output = event
+                elif target == 'checkpoint-symlink':
+                    output.symlink_to(source)
+                elif target == 'checkpoint-hardlink':
+                    self.cli.os.link(source, output)
+                else:
+                    output.write_bytes(b'original saved evidence')
+                original = (source.read_bytes(), event.read_bytes(), output.read_bytes())
+                argv = self.checkpoint_argv(source, digest, event_kind='observation',
+                                            event=event, output=output, status=True)
+                if target in ('checkpoint', 'event', 'checkpoint-symlink'):
+                    with patch.object(self.cli, '_read_handoff_metadata_v2') as read:
+                        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                            self.cli.main(argv)
+                        read.assert_not_called()
+                else:
+                    code, stdout, stderr = self.invoke(argv)
+                    self.assertEqual((code, stdout), (2, ''))
+                    self.assertIs(json.loads(stderr)['workers_started'], False)
+                self.assertEqual((source.read_bytes(), event.read_bytes(), output.read_bytes()), original)
+
+    def test_checkpoint_input_durability_failures_never_acknowledge_status(self):
+        for kind in ('observation', 'operation-event'):
+            for failure in (1, 2):
+                with self.subTest(kind=kind, sync=failure), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    source, digest = self.write_checkpoint(root, self.checkpoint())
+                    event, output = root/'event.json', root/'next.json'
+                    payload = (AgentTurnObservationCheckpointTests().event(cleanup=False)
+                               if kind == 'observation' else AgentOwnedOperationHandoffTests().operation_event())
+                    event.write_text(json.dumps(payload))
+                    original = (source.read_bytes(), event.read_bytes())
+                    calls = 0
+                    def fail_at(fd):
+                        nonlocal calls
+                        calls += 1
+                        if calls == failure:
+                            raise OSError('injected checkpoint-input sync failure')
+                    with patch.object(self.cli.os, 'fsync', side_effect=fail_at):
+                        code, stdout, stderr = self.invoke(self.checkpoint_argv(
+                            source, digest, event_kind=kind, event=event, output=output, status=True))
+                    self.assertEqual((code, stdout), (2, ''))
+                    self.assertIn('injected checkpoint-input sync failure', json.loads(stderr)['error'])
+                    self.assertTrue(output.exists())
+                    retained = json.loads(output.read_bytes())
+                    self.assertEqual(retained['input_checkpoint_ref'], {'path': str(source), 'sha256': digest})
+                    self.assert_metadata_only(retained)
+                    self.assertEqual((source.read_bytes(), event.read_bytes()), original)

@@ -4981,6 +4981,23 @@ def inspect_agent_turn_checkpoint_v1(checkpoint: Mapping[str, Any]) -> dict[str,
                  "goal_complete", "admitted"):
         if document.get(flag) is not False:
             raise ValueError("saved checkpoint cannot acquire execution authority")
+    if ("input_checkpoint_ref" in document) != ("continuation" in document):
+        raise ValueError("chained checkpoint reference and continuation must remain paired")
+    if "input_checkpoint_ref" in document:
+        reference, summary = document["input_checkpoint_ref"], document["continuation"]
+        if (type(reference) is not dict or set(reference) != {"path", "sha256"}
+                or type(reference.get("path")) is not str or not 0 < len(reference["path"]) <= 4096
+                or any(ord(char) < 32 for char in reference["path"])
+                or not PurePosixPath(reference["path"]).is_absolute()
+                or ".." in PurePosixPath(reference["path"]).parts
+                or str(PurePosixPath(reference["path"])) != reference["path"]
+                or type(reference.get("sha256")) is not str or len(reference["sha256"]) != 64
+                or any(char not in "0123456789abcdef" for char in reference["sha256"])
+                or type(summary) is not dict):
+            raise ValueError("exact chained checkpoint reference and summary required")
+        if summary != summarize_agent_turn_recovery_v1(
+                document["next_frontier"], max_items=summary.get("max_items")):
+            raise ValueError("saved continuation differs from its validated frontier")
     return {
         "schema": "legal-ir-agent-turn-checkpoint-inspection/v1",
         "task_id": task["task_id"], "operation_key": task["operation_key"],
@@ -4991,4 +5008,41 @@ def inspect_agent_turn_checkpoint_v1(checkpoint: Mapping[str, Any]) -> dict[str,
         "requires_authenticated_checkpoint_descriptor": True,
         "current_runtime_observed": False, "dispatch_authorized": False, "retries_authorized": False,
         "goal_mutation_authorized": False, "owner_resume_authorized": False,
+    }
+
+
+def summarize_agent_turn_recovery_v1(snapshot: Mapping[str, Any], *, max_items: int = 32) -> dict[str, Any]:
+    """Summarize existing planning candidates without granting or starting work.
+
+    Recompute from the validated V2 frontier, never a saved selection list.
+    A caller still needs fresh observations, the existing atomic claim and
+    admission. Unknown custody, policy holds and spent attempts stay intact.
+    """
+    if type(max_items) is not int or not 1 <= max_items <= 64:
+        raise ValueError("continuation max_items must be an integer from 1 to 64")
+    report = plan_agent_turn_recovery_v2(snapshot)
+
+    def bounded(items: list[Any]) -> dict[str, Any]:
+        return {"items": json.loads(_handoff_reconciliation_bytes_v2(items[:max_items])),
+                "total": len(items), "truncated": len(items) > max_items}
+
+    held = list(dict.fromkeys(row["operation_key"] for row in report["policy_holds"]))
+    return {
+        "schema": "legal-ir-agent-turn-continuation-summary/v1", "max_items": max_items,
+        "frontier_sha256": report["snapshot_sha256"], "planning_status": report["status"],
+        "independent_candidates": bounded(report["selected_task_ids"]),
+        "owner_poll_targets": bounded(report["poll_targets"]),
+        "cleanup_required": bounded(report["cleanup_required"]),
+        "policy_held_operation_keys": bounded(held),
+        "policy_review_required": bool(held),
+        "occupied_slots": report["occupied_slots"],
+        "custody_resolution_required": bool(report["cleanup_required"] or report["occupied_slots"]
+                                             or report["poll_targets"]),
+        "requires_existing_atomic_claim_and_admission": True,
+        "requires_fresh_authoritative_observations": True,
+        "current_runtime_observed": False, "dispatch_authorized": False,
+        "retries_authorized": False, "attempt_budgets_reset": False,
+        "workers_started": False, "goal_mutation_authorized": False,
+        "owner_resume_authorized": False, "owner_replacement_authorized": False,
+        "goal_complete": False, "admitted": False,
     }

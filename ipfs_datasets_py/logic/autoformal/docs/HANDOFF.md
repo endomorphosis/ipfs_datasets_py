@@ -1,5 +1,23 @@
 # Current handoff
 
+## Authenticated checkpoint continuation — local software implementation
+
+The existing supervisor recovery command can consume a complete saved checkpoint as its next input. `--checkpoint-input` requires the exact raw `--expected-checkpoint-sha256`, validates the saved event/frontier commitments, and uses its `next_frontier` without caller-side extraction. The consumed absolute path and raw digest remain in `input_checkpoint_ref`; the effective frontier digest stays separate. A planning report is not an event checkpoint.
+
+```sh
+python -I -B scripts/ops/legal_ir/run_autoformal_supervisor.py agent-turn-recovery \
+  --inputs /absolute/prior-checkpoint.json --checkpoint-input \
+  --expected-checkpoint-sha256 EXACT_PRIOR_RAW_SHA256 \
+  --observation /absolute/authoritative-owner-observation.json \
+  --output /absolute/next-checkpoint.json --checkpoint-status
+```
+
+The same input mode accepts `--operation-event` instead of `--observation`, or neither for read-only planning. Ingestion still needs exclusive durable output and acknowledges only after file/directory sync and identity checks. Unsupported locator characters, malformed hashes, altered bytes, inconsistent commitments and changed original owners refuse. Old CLI modes retain their behavior. New chained-observation status is `legal-ir-agent-turn-checkpoint-status/v3`; chained-operation status is `legal-ir-agent-operation-checkpoint-status/v2`.
+
+`summarize_agent_turn_recovery_v1` derives `continuation` from the validated V2 frontier. Each candidate/poll/cleanup/policy-key group reports its exact total and explicit truncation, default 32 items and a maximum 64. Saved selection fields are never trusted. Live/unavailable owners remain unresolved even if a supplied cleanup flag is true. The summary exposes no original error/evidence body and does not fetch a receipt, poll a process, call a provider or start a worker. Fresh authoritative observations plus the existing atomic claim/admission are required before use. Policy holds, aliases, protected scopes, dependencies, pauses, unknown custody and charged attempts remain intact. Metadata cannot authorize retries, replacement of held owners, goal resume or legal admission.
+
+The current published `31ee4383` baseline passed 143 tests and 258 subtests. The extended isolated owner/CLI passed **157 tests and 297 subtests, zero failures/errors/skips** under the existing profile of one CPU, 60 CPU/wall seconds and 512 MiB address space. [Exact result](/tmp/legal-agent-operation-handoff-t08md0qs/checkpoint-input-o7ml759q/worktree/workspace/test-logs/agent-operation-handoff/final-checkpoint-chain-157/qualification.json). The initial two missing-interface failures and three edge-case assertions remain preserved. Namespace bootstrap qualifies metadata software only; package initialization, live dispatcher integration, provider recovery, Native work and statutory meaning remain unqualified. Existing provider policy stops remain held.
+
 ## Complete Lean version responses
 
 The generic Lean backend rejects a truncated version response before caching the Lean identity or launching compilation. The reproduced false acceptance now returns UNAVAILABLE. The nine focused cases and all 462 ordinary backend cases passed. Four installed-Lean cases remain separate from that ordinary run. [Qualification](/tmp/LegalIR-Lean-version-truncation-VojNTSqz/actual-isolated-Lean-version-truncation-red-green-and-ordinary462-closed.json)
