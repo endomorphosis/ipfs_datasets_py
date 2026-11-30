@@ -901,14 +901,16 @@ def _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256
         source_custody = {"bound_component_identity": identity, "bound_component_inputs_sha256": source_sha256}
     checked = validator(detached["admission"], *detached["args"],
         expected_report_sha256=expected_admission_sha256, **detached["kwargs"])
-    _need(owner.norm._snapshot(original)[1] == commitment and owner.norm._snapshot(detached)[1] == commitment,
+    _need(owner.norm._parent_review_fingerprint(original) == commitment
+          and owner.norm._parent_review_fingerprint(detached) == commitment,
           "reviewed graph inputs changed during admission replay")
     result = _reviewed_graph_project(checked, bound.arguments, expected_admission_sha256, pins | source_pins,
         graph_version=version, source_custody=source_custody)
     if offered is not None:
         _need(cid_utils.canonical_dag_json_bytes(detached["offered"]) == cid_utils.canonical_dag_json_bytes(result),
               "reviewed graph differs from complete source, IR, review and dependency regeneration")
-    _need(owner.norm._snapshot(original)[1] == commitment and owner.norm._snapshot(detached)[1] == commitment,
+    _need(owner.norm._parent_review_fingerprint(original) == commitment
+          and owner.norm._parent_review_fingerprint(detached) == commitment,
           "reviewed graph inputs changed during projection")
     _need(_reviewed_graph_pins(owner) == pins, "reviewed graph producers changed during operation")
     _need(all(hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest

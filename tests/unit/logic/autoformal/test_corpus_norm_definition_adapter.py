@@ -1142,3 +1142,20 @@ def test_reviewed_graph_v3_requires_genuine_formalization_permission(reviewed_gr
     assert admission["semantic_use_eligible"] is True and admission["permitted_uses"] == ["proof_obligation"]
     with pytest.raises(ValueError, match="explicit formalization use"):
         build_reviewed_graph_fixture_v3(baseline, admission=admission, args=args, inputs=inputs)
+
+
+def test_reviewed_graph_v3_reuses_input_fingerprint_for_custody_checks(
+        reviewed_graph_baseline_v3, reviewed_graph_record_v3, monkeypatch):
+    baseline = reviewed_graph_baseline_v3
+    norm = baseline["admission_owner"].norm
+    snapshot = norm._snapshot
+    graph_envelopes = []
+
+    def observe_snapshot(value, **kwargs):
+        if type(value) is dict and set(value) == {"admission", "args", "kwargs", "offered"}:
+            graph_envelopes.append(True)
+        return snapshot(value, **kwargs)
+
+    monkeypatch.setattr(norm, "_snapshot", observe_snapshot)
+    assert validate_reviewed_graph_fixture_v3(baseline, reviewed_graph_record_v3) == reviewed_graph_record_v3
+    assert len(graph_envelopes) == 1
