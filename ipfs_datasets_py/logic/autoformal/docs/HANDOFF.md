@@ -4901,3 +4901,10 @@ The unchanged consumer passed the ready control and failed all three blocked-mas
 The existing supervisor now rechecks the pinned digest of its fixed evaluation CLI after the last source callback and final audit checks. A changed digest blocks the success result. The fixed entrypoint, bounded reader, output checks and task authority rules are unchanged.
 
 The unchanged dispatcher returned success on all four simulated profiles after the callback changed the observed CLI bytes. All four controls and all 45 retained dispatch tests passed with the closing check. The simulated evaluator covers the adapter boundary. The run establishes no physical evaluation, model, legal, or Native qualification. [Qualification receipt](/tmp/LegalIR-437b-supervisor-final-cli-8h_3e74f/actual-supervisor-final-cli-ordinary49-closed.json)
+
+
+## Unambiguous Lean and Lake version observations
+
+The original corpus toolchain probe and the retained build, preservation, parent-norm and elaboration readers share one check for a complete version banner matching the selected Lean toolchain. An additional version banner on either stream blocks qualification. An ordinary warning remains a diagnostic. Existing command, binary, dependency and packet pins still apply.
+
+On the published baseline, nine controls returned a version observation where refusal was expected. The candidate passed 32 focused tests, 11 build and preservation-packet cases, and two retained elaboration cases. Positive banner shapes were taken from the archived installed Lean 4.34.1 run. These ordinary tests qualify version parsing and receipt replay. They supply no fresh Native execution or statutory proof evidence. [Qualification receipt](/tmp/LegalIR-27d4-unambiguous-native-version-yu8uwrii/actual-unambiguous-version-ordinary45-closed.json)

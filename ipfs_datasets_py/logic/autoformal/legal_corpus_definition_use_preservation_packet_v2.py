@@ -393,6 +393,8 @@ def _runtime_observations(observation, files, binaries, toolchain):
           "bounded historical native duration/termination observations required")
     _historical_lifecycle(observation["native_lifecycle"], observation["pid"])
     _keys(observation["version_probes"], {"lake", "lean"}, "retained native version probes")
+    from .legal_pilot_lake import _installed_version_matches
+
     version = _TOOLCHAIN.fullmatch(toolchain).group(1)
     for name, probe in observation["version_probes"].items():
         _keys(probe, {"command", "returncode", "stdout", "stderr"}, "retained version probe")
@@ -401,7 +403,7 @@ def _runtime_observations(observation, files, binaries, toolchain):
               and type(probe["stdout"]) is str and type(probe["stderr"]) is str
               and len(probe["stdout"].encode()) <= MAX_RECORD_BYTES
               and len(probe["stderr"].encode()) <= MAX_RECORD_BYTES
-              and re.search(r"\bversion " + re.escape(version) + r"(?:[,\s)])", probe["stdout"]),
+              and _installed_version_matches(probe["stdout"], probe["stderr"], version),
               "historical version probe differs from externally selected toolchain")
     _keys(observation["log_sha256"], _LOG_FILES, "retained compiler log hashes")
     _keys(observation["log_bytes"], _LOG_FILES, "retained compiler log lengths")
@@ -782,6 +784,8 @@ def _parent_norm_packet_runtime_observations(receipt, files, binaries, toolchain
           "bounded historical native duration/termination observations required")
     _historical_lifecycle(receipt["native_lifecycle"], receipt["pid"])
     _keys(receipt["version_probes"], {"lake", "lean"}, "retained native version probes")
+    from .legal_pilot_lake import _installed_version_matches
+
     version = _TOOLCHAIN.fullmatch(toolchain).group(1)
     for name, probe in receipt["version_probes"].items():
         _keys(probe, {"command", "returncode", "stdout", "stderr"}, "retained version probe")
@@ -790,7 +794,7 @@ def _parent_norm_packet_runtime_observations(receipt, files, binaries, toolchain
               and type(probe["stdout"]) is str and type(probe["stderr"]) is str
               and len(probe["stdout"].encode()) <= MAX_RECORD_BYTES
               and len(probe["stderr"].encode()) <= MAX_RECORD_BYTES
-              and re.search(r"\bversion " + re.escape(version) + r"(?:[,\s)])", probe["stdout"]),
+              and _installed_version_matches(probe["stdout"], probe["stderr"], version),
               "historical version probe differs from externally selected toolchain")
     _keys(receipt["log_sha256"], _LOG_FILES, "retained compiler log hashes")
     _keys(receipt["log_bytes"], _LOG_FILES, "retained compiler log lengths")

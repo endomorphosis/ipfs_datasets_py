@@ -14,6 +14,69 @@ from ipfs_datasets_py.logic.backends.process import BoundedToolRunner, ToolRunLi
 TOOLCHAIN = "leanprover/lean4:v4.34.1"
 
 
+@pytest.mark.parametrize("surface", ["live", "reviewed-replay", "corpus-replay"])
+@pytest.mark.parametrize("observation", ["genuine-shape", "second-version", "duplicate", "prefixed",
+                                         "same-line-conflict", "stderr-warning", "stderr-version"])
+def test_native_toolchain_observation_requires_one_complete_version_banner(tmp_path, monkeypatch, surface, observation):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_build_v2 as build
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_native_v2 as native
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_packet_v2 as packet
+
+    # These stdout shapes come from a saved installed Lean 4.34.1 run.
+    lake_stdout = "Lake version 5.0.0-src+5045d00 (Lean version 4.34.1)\n"
+    lean_stdout = (
+        "Lean (version 4.34.1, aarch64-unknown-linux-gnu, "
+        "commit 5045d0056413266e57c625dcd7c365b10e377c52, Release)\n"
+    )
+    lean_stderr = ""
+    if observation == "second-version":
+        lean_stdout += "Lean (version 4.34.2, another build)\n"
+    elif observation == "duplicate":
+        lake_stdout += lake_stdout
+    elif observation == "prefixed":
+        lake_stdout = "diagnostic text: " + lake_stdout
+    elif observation == "same-line-conflict":
+        lean_stdout = "Lean (version 4.34.1, Lean version 4.34.2)\n"
+    elif observation == "stderr-warning":
+        lean_stderr = "warning: deployment metadata is unavailable for Lean version 4.34.1\n"
+    elif observation == "stderr-version":
+        lean_stderr = "Lean (version 4.34.2, another build)\n"
+
+    paths = {name: tmp_path / name for name in ("lake", "lean")}
+    for name, path in paths.items():
+        path.write_bytes(b"\x7fELF" + name.encode())
+    binary_pins = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths.values()}
+    probes = {name: {"command": [str(paths[name]), "--version"], "returncode": 0,
+                    "stdout": stdout, "stderr": stderr}
+              for name, stdout, stderr in (("lake", lake_stdout, ""), ("lean", lean_stdout, lean_stderr))}
+
+    def run_probe(_self, request):
+        result = probes[Path(request.argv[0]).name]
+        assert list(request.argv) == result["command"]
+        return pilot.process.ToolRunResult("test", request.runtime, request.argv, 0,
+                                           result["stdout"], result["stderr"], 0.0, {})
+
+    monkeypatch.setattr(BoundedToolRunner, "run", run_probe)
+
+    def observe():
+        if surface == "live":
+            executable, pins, evidence = pilot._installed_toolchain(str(paths["lake"]), TOOLCHAIN)
+            assert executable == paths["lake"] and pins == binary_pins and evidence == probes
+        elif surface == "reviewed-replay":
+            assert native._reviewed_replay_binary_observations(
+                {"binary_sha256": binary_pins, "version_probes": probes}, binary_pins,
+                TOOLCHAIN, native._REVIEWED_REPLAY_ACTUAL, packet,
+            ) == str(paths["lake"])
+        else:
+            build._probes(probes, paths["lake"], TOOLCHAIN)
+
+    if observation in ("genuine-shape", "stderr-warning"):
+        observe()
+    else:
+        with pytest.raises(ValueError, match="version.*(?:differ|does not match)"):
+            observe()
+
+
 def candidate(identity="clerk", modality="O"):
     source = f"The {identity} must file the report."
     return {"candidate_id": identity, "source_text": source,

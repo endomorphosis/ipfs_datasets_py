@@ -414,13 +414,15 @@ def _historical_observations(observation, files, arguments, owners):
           "historical native qualification errors or duration/termination mismatch")
     preservation._historical_lifecycle(observation["native_lifecycle"], observation["pid"])
     _keys(observation["version_probes"], {"lake", "lean"}, "historical installed pair probes")
+    from .legal_pilot_lake import _installed_version_matches
+
     version = _TOOLCHAIN.fullmatch(arguments["toolchain"]).group(1)
     for name, probe in observation["version_probes"].items():
         _keys(probe, {"command", "returncode", "stdout", "stderr"}, "historical version probe")
         _integer(probe["returncode"], "historical version probe exit", 0, 0)
         _need(probe["command"] == [names[name], "--version"] and type(probe["stdout"]) is str and type(probe["stderr"]) is str
               and len(probe["stdout"].encode()) <= MAX_RECORD_BYTES and len(probe["stderr"].encode()) <= MAX_RECORD_BYTES
-              and re.search(r"\bversion " + re.escape(version) + r"(?:[,\s)])", probe["stdout"]),
+              and _installed_version_matches(probe["stdout"], probe["stderr"], version),
               "historical version probe differs from explicit toolchain")
     _keys(observation["log_sha256"], _LOG_FILES, "historical full log hashes")
     _keys(observation["log_bytes"], _LOG_FILES, "historical full log lengths")

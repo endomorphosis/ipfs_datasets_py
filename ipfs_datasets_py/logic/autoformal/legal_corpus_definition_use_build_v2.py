@@ -214,6 +214,8 @@ def _probes(probes, lake, toolchain):
         type(probes) is dict and set(probes) == {"lake", "lean"},
         "exact native version probe population required",
     )
+    from .legal_pilot_lake import _installed_version_matches
+
     expected = toolchain.removeprefix("leanprover/lean4:v")
     for label in ("lake", "lean"):
         row = probes[label]
@@ -235,10 +237,8 @@ def _probes(probes, lake, toolchain):
             ),
             "bounded native version diagnostics required",
         )
-        found = re.findall(
-            r"Lean \(?version (\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)", row["stdout"]
-        )
-        _need(found == [expected], "native version differs from declared toolchain")
+        _need(_installed_version_matches(row["stdout"], row["stderr"], expected),
+              "native version differs from declared toolchain")
 
 
 def _axioms(stdout, stderr, theorems):

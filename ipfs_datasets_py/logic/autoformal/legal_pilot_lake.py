@@ -24,7 +24,11 @@ PROFILE = "canonical-unqualified/v1"
 MAX_ROWS = 128
 MAX_SOURCE_BYTES = 65_536
 MAX_INPUT_BYTES = 4 * 1024 * 1024
-_TOOLCHAIN = re.compile(r"leanprover/lean4:v(\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)\Z")
+_LEAN_VERSION = r"([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)"
+_TOOLCHAIN = re.compile(r"leanprover/lean4:v" + _LEAN_VERSION + r"\Z")
+_LEAN_VERSION_BANNER = re.compile(r"Lean \(version " + _LEAN_VERSION + r"(?:, ([^()\r\n]+))?\)")
+_LAKE_VERSION_BANNER = re.compile(r"Lake version [A-Za-z0-9][A-Za-z0-9.+_-]* \(Lean version " + _LEAN_VERSION + r"\)")
+_VERSION_BANNER_PREFIX = re.compile(r"^[ \t]*(?:Lean \(?version |Lake version )", re.MULTILINE)
 _REFUSED = re.compile(r"\b(?:sorry|admit|sorryAx|axiom|unsafe)\b")
 _LAKEFILE = ('name = "legal_pilot"\nversion = "0.1.0"\n\n'
              '[[lean_lib]]\nname = "legal"\nroots = ["LegalPilot"]\n')
@@ -169,6 +173,20 @@ def validate_legal_pilot_preparation(preparation: LegalPilotPreparation) -> None
         raise ValueError("prepared files, canonical bindings or manifest coverage changed")
 
 
+def _installed_version_matches(stdout: str, stderr: str, expected: str) -> bool:
+    """Require one complete Lean or Lake banner for the selected Lean version."""
+    if (type(stdout) is not str or type(stderr) is not str
+            or _VERSION_BANNER_PREFIX.search(stderr) is not None):
+        return False
+    banner = stdout.strip()
+    lake = _LAKE_VERSION_BANNER.fullmatch(banner)
+    if lake is not None:
+        return lake.group(1) == expected
+    lean = _LEAN_VERSION_BANNER.fullmatch(banner)
+    return (lean is not None and lean.group(1) == expected
+            and re.search(r"\bversion\s+[0-9]", lean.group(2) or "", re.IGNORECASE) is None)
+
+
 def _installed_toolchain(lake_executable: str, toolchain: str) -> tuple[Path, dict[str, str], dict[str, Any]]:
     executable = Path(lake_executable).expanduser().absolute()
     # Native binaries avoid elan downloading or replacing the pinned compiler.
@@ -185,8 +203,7 @@ def _installed_toolchain(lake_executable: str, toolchain: str) -> tuple[Path, di
         version = runtime.run(process.ToolRunRequest(
             argv=(str(path), "--version"),
             limits=process.ToolRunLimits(timeout_seconds=5, max_output_bytes=16_384)))
-        match = re.search(r"Lean \(?version (\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)", version.stdout)
-        if not version.ok or version.output_truncated or not match or match.group(1) != expected:
+        if not version.ok or version.output_truncated or not _installed_version_matches(version.stdout, version.stderr, expected):
             raise ValueError("installed " + name + " version does not match explicit toolchain")
         probes[name] = {"command": list(version.command), "stdout": version.stdout,
                         "stderr": version.stderr, "returncode": version.returncode}

@@ -2720,13 +2720,15 @@ def _reviewed_replay_binary_observations(receipt, expected, toolchain, observati
     names = packets._binary_map(expected)
     probes = receipt["version_probes"]
     _need(type(probes) is dict and set(probes) == {"lake", "lean"}, "complete retained version probes required")
+    from .legal_pilot_lake import _installed_version_matches
+
     version = toolchain.rsplit("v", 1)[1]
     for name, probe in probes.items():
         _need(type(probe) is dict and set(probe) == {"command", "returncode", "stdout", "stderr"}
               and probe["command"] == [names[name], "--version"]
               and type(probe["returncode"]) is int and probe["returncode"] == 0
               and type(probe["stdout"]) is str and type(probe["stderr"]) is str
-              and re.search(r"\bversion " + re.escape(version) + r"(?:[,\s)])", probe["stdout"]),
+              and _installed_version_matches(probe["stdout"], probe["stderr"], version),
               "retained version probe differs from selected toolchain")
     return names["lake"]
 

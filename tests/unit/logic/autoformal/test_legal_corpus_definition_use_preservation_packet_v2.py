@@ -50,6 +50,12 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def authored_version_banner(name, version):
+    if name == "lake":
+        return f"Lake version 5.0.0-src+fixture (Lean version {version})\n"
+    return f"Lean (version {version}, authored fixture)\n"
+
+
 def seal(value):
     return contracts.seal_record({key: item for key, item in value.items()
                                   if key not in {"record_cid", "cid_scope"}})
@@ -108,7 +114,7 @@ def synthetic_packet(family, *, data=None):
         "producer_pins": native._pins(native._owners(), manifest),
         "binary_sha256": dict(BINARIES), "binaries_unchanged": True,
         "version_probes": {name: {"command": [path, "--version"], "returncode": 0,
-                                  "stdout": "synthetic " + name + " version " + version + "\n", "stderr": ""}
+                                  "stdout": authored_version_banner(name, version), "stderr": ""}
                            for name, path in (("lake", LAKE), ("lean", LEAN))},
         "toolchain_probed": True, "installed_toolchain_verified": True,
         "post_run_validation_passed": True, "post_run_validation_error": None,
@@ -397,6 +403,14 @@ def test_self_resealed_claims_preserve_failure_and_no_authority_boundary(base, n
         read(base, files, repin=True)
 
 
+def test_resealed_packet_rejects_conflicting_version_banner(base, no_execution):
+    def edit(receipt):
+        receipt["native_observations"]["version_probes"]["lean"]["stdout"] += authored_version_banner("lean", "4.34.2")
+
+    with pytest.raises(ValueError, match="historical version probe differs"):
+        read(base, changed_receipt(base, edit), repin=True)
+
+
 @pytest.mark.parametrize("damage", ["missing", "duplicate", "foreign", "nonempty", "wrong_path", "inline", "stderr"])
 def test_all_fifteen_full_stdout_axiom_observations_are_required(base, no_execution, damage):
     receipt = json.loads(dict(base.files)["build-receipt.json"])
@@ -610,7 +624,7 @@ def parent_norm_packet_base(tmp_path_factory):
             _parent_norm_packet_native._owners(), manifest),
         "binary_sha256": dict(BINARIES), "binaries_unchanged": True,
         "version_probes": {name: {"command": [path, "--version"], "returncode": 0,
-                                   "stdout": "synthetic " + name + " version " + version + "\n", "stderr": ""}
+                                   "stdout": authored_version_banner(name, version), "stderr": ""}
                            for name, path in (("lake", LAKE), ("lean", LEAN))},
         "post_run_validation_passed": True, "post_run_validation_error": None,
         "binary_recheck_error": None,
@@ -815,6 +829,16 @@ def test_parent_norm_packet_resealed_receipt_claims_refuse(
             receipt["producer_pins"]["/different-generation/" + Path(key).name] = receipt["producer_pins"].pop(key)
     files = _parent_norm_packet_edit_receipt(parent_norm_packet_base, edit)
     with pytest.raises(ValueError):
+        _parent_norm_packet_read(parent_norm_packet_base, files, repin=True)
+
+
+def test_resealed_parent_norm_packet_rejects_conflicting_version_banner(
+        parent_norm_packet_base, parent_norm_packet_no_execution):
+    def edit(receipt):
+        receipt["version_probes"]["lake"]["stderr"] = authored_version_banner("lake", "4.34.2")
+
+    files = _parent_norm_packet_edit_receipt(parent_norm_packet_base, edit)
+    with pytest.raises(ValueError, match="historical version probe differs"):
         _parent_norm_packet_read(parent_norm_packet_base, files, repin=True)
 
 
