@@ -199,10 +199,14 @@ def assert_signatures_valid(case):
 
 
 def test_full_fictional_definition_object_use_and_mixed_use_replay(sibling, mixed_case, tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation_owner
+
     case = mixed_case
     before = norm._snapshot({key: value for key, value in case.items() if key != 'signers'})[1]
     report = assess(sibling, case)
     assert report['semantic_use_eligible'] and report['blockers'] == [] and report['fixture_only']
+    assert report['permitted_uses'] == ['formalization', 'training', 'heldout_evaluation', 'proof_obligation']
     assert [unit['relational_profile'] for unit in report['units']] == [
         relational.PROFILE, relational.PROFILE, relational.MIXED_PROFILE]
     assert_signatures_valid(case)
@@ -220,11 +224,58 @@ def test_full_fictional_definition_object_use_and_mixed_use_replay(sibling, mixe
     assert all(report[key] is False for key in ('Lean_admitted', 'proof_authority', 'semantic_graph_admitted',
                                                'corpus_admitted', 'training_executed'))
     args, kwargs = fixture.reviewed_assessment_arguments_v2(sibling, case)
+    report_sha256 = norm.norm_review_sha256(report)
     assert sibling.validate_reviewed_norm_admission_v3(report, *args,
-        expected_report_sha256=norm.norm_review_sha256(report), **kwargs) == report
+        expected_report_sha256=report_sha256, **kwargs) == report
+
+    graph = graph_owner.build_reviewed_norm_graph_v3(report, *args,
+        expected_admission_sha256=report_sha256, **kwargs)
+    assert graph['admission_record']['assessment_sha256'] == report_sha256
+    assert graph['admission_record']['permitted_uses'] == report['permitted_uses']
+    assert graph['graph']['admitted'] is graph['graph']['formalized'] is False
+
+    graph_sha256 = graph_owner.norm_definition_graph_sha256(graph)
+    manifest = preservation_owner.prepare_reviewed_norm_preservation_corpus_v3(graph, report, *args,
+        expected_graph_sha256=graph_sha256, expected_admission_sha256=report_sha256,
+        toolchain='leanprover/lean4:v4.34.1', **kwargs).to_dict()
+    assert manifest['reviewed_graph_sha256'] == graph_sha256
+    assert manifest['reviewed_admission_sha256'] == report_sha256
+    assert [row['unit_id'] for row in manifest['units']] == [row['unit_id'] for row in report['units']]
+    assert manifest['preparation_only'] is True
+    assert manifest['proof_status'] == manifest['lean_compilation_status'] == 'not_executed'
+    for record in (graph, manifest):
+        assert record['semantic_use_eligible'] is False
+        assert record['training_mask'] == record['evaluation_gold_mask'] == 0
+        assert not any(record['authority'].values())
+
     assert before == norm._snapshot({key: value for key, value in case.items() if key != 'signers'})[1]
     save(tmp_path / 'positive-mixed-case-and-report.json', {
         'case': {key: value for key, value in case.items() if key != 'signers'}, 'assessment': report})
+
+
+def test_formalization_only_v3_allows_graph_but_refuses_preservation(sibling, mixed_case):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation_owner
+
+    case = mixed_case
+    case['declaration']['permitted_uses'] = ['formalization']
+    case['preparation'] = prepare(sibling, case)
+    refresh_signed_reviews(case, sibling)
+    assert_signatures_valid(case)
+    report = assess(sibling, case)
+    assert report['semantic_use_eligible'] is report['fixture_only'] is True
+    assert report['permitted_uses'] == ['formalization']
+    assert report['training_mask'] == report['evaluation_gold_mask'] == 0
+
+    args, kwargs = fixture.reviewed_assessment_arguments_v2(sibling, case)
+    report_sha256 = norm.norm_review_sha256(report)
+    graph = graph_owner.build_reviewed_norm_graph_v3(report, *args,
+        expected_admission_sha256=report_sha256, **kwargs)
+    assert graph['admission_record']['permitted_uses'] == ['formalization']
+    with pytest.raises(ValueError, match='explicit reviewed formalization and proof-obligation permissions required'):
+        preservation_owner.prepare_reviewed_norm_preservation_corpus_v3(graph, report, *args,
+            expected_graph_sha256=graph_owner.norm_definition_graph_sha256(graph),
+            expected_admission_sha256=report_sha256, toolchain='leanprover/lean4:v4.34.1', **kwargs)
 
 
 def test_saved_v2_preparation_signatures_and_assessment_survive_sibling_load(sibling, v2_saved, tmp_path):
