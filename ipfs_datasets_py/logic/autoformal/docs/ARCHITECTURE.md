@@ -1,5 +1,9 @@
 # Architecture and owner map
 
+## Current Lean verifier profile
+
+New accepted Lean receipts and current proof-cache reuse require `lean-kernel-verification/v3`. The receipt wire remains `lean-kernel-receipt/v3` and the adapter interface remains `LeanKernelBackend@1`; these are separate version identifiers. The dated November 16 verifier-v2 observations below retain their original evidence and identities and do not establish current acceptance or reuse. See [Evidence610](HANDOFF.md#evidence610--current-lean-verifier-profile) for the profile transition and its recorded qualification.
+
 ## Source-screening rules and current cache verifier v2 — 2026-11-16
 
 The canonical kernel owner and `logic/legal_ir/proof_cache.py` independently require `lean-kernel-verification/v2`. The source-screen regex adds exactly `run_elab`, `run_meta` and `by_elab`; existing comment/string masking, import, source-binding, expected-obligation, axiom, native-identity and resource rules remain. Receipt wire `lean-kernel-receipt/v3` and backend `LeanKernelBackend@1` do not change. An old scalar-v1 marker cannot produce an accepted current receipt; a loaded unsupported verifier is refused before the cache parser. No missing marker, outer reissue or cache replay upgrades archived evidence.

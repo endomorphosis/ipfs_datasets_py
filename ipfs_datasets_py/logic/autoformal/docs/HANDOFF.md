@@ -1,5 +1,17 @@
 # Current handoff
 
+## Ordered release replay and mixed TDFOL validation
+
+All 53 release CLI cases passed in one ordered run on `d0354907` on the existing one-CPU profile. Collection, calls, and JUnit order matched. The run took 490.53 seconds of wall time including launcher overhead. The four earlier CPU-limited attempts remain in the history. [Ordered release qualification](/tmp/LegalIR-d035-ordered53-H16vGKVL/actual-current-d035-ordered53-closed.json)
+
+The existing managed R5 route then used the same frozen Datasets checkout and the pinned Accelerate runtime to build the fictional three-unit mixed TDFOL project. The original Lean build checked 10 modules and reported empty axiom dependencies for 30 obligations. The selected unit-3 theorem was checked under explicit quantified premises. The same live handle and caller reached the checked release consumer without a second build. Missing current review, a different exact request, and a revoked reviewer were each refused. The fixture yielded no promoted proof receipt, statutory admission, training eligibility, or release. [Native evidence](/tmp/LegalIR-d035-ordered53-H16vGKVL/current-mixed-r5/actual-current-d035-conditional-mixed-TDFOL-R5-closed.json)
+
+## Lean result binding and Native CI
+
+The Lean backend checks the runtime on both version and compiler result records before accepting evidence. Three substituted-runtime cases moved from false acceptance to refusal. All 461 ordinary backend cases passed after updating the fixture pin for the appended proof-cache selector tests. Four installed-Lean cases were outside that ordinary run. [Backend qualification](/tmp/LegalIR-Lean-runtime-result-binding-m0ux83ps/actual-isolated-Lean-fixture-pin-ordinary461-closed.json)
+
+The existing CI workflow now triggers for canonical CID utility changes. Its Native preservation JUnit gate checks all 19 preservation cases and both whole-norm cases exactly once. All 18 offline checks passed. The hosted run for `d0354907` stopped before any Native job step because GitHub reported an account billing lock. [Offline qualification](/tmp/LegalIR-P8-native-ci-roster-xYDd3j7E/actual-native-ci-cid-trigger-and-roster-private-closed.json) [GitHub Actions run](https://github.com/endomorphosis/ipfs_datasets_py/actions/runs/46361777118)
+
 ## Canonical CID parsing for corpus digest checks
 
 Legal corpus digest checks reuse the result of canonical CID parsing for the independent SHA-256 comparison. The parser still checks spelling, codec, hash and digest width. The original string return and dependency and field error order are preserved. Both owning test files passed 57 cases. The existing loaded-owner registry test also passed. Archived span audit pins retain their original source revisions. [Software qualification](/tmp/LegalIR-canonical-cid-reuse-LON73xX9/actual-cid-final-compatibility-qualification-closed.json)

@@ -1,5 +1,9 @@
 # Legal autoformalization
 
+## Current Lean verifier profile
+
+New accepted Lean receipts and current proof-cache reuse require `lean-kernel-verification/v3`. The receipt wire remains `lean-kernel-receipt/v3` and the adapter interface remains `LeanKernelBackend@1`; these are separate version identifiers. The dated November 16 verifier-v2 observations below retain their original evidence and identities and do not establish current acceptance or reuse. See [Evidence610](docs/HANDOFF.md#evidence610--current-lean-verifier-profile) for the profile transition and its recorded qualification.
+
 ## Structured provider policy-stop recovery
 
 The existing agent-turn recovery hook recognizes `error.codexErrorInfo: "cyberPolicy"` independently of message wording. It retains the affected operation and aliases for review, preserves evidence and charged attempts, and can select independent already-authorized work through the existing scheduler. Cleanup and acceptance still require independent evidence. The local owning unit/CLI suite passed **103 tests and 191 subtests**; [local qualification](/tmp/legal-policy-stop-recovery-7n41wzei/green-cli-structured-policy-qualification.json). This is software-only qualification, with no live provider recovery or runtime activation.
