@@ -4894,3 +4894,10 @@ The unchanged evaluator refused the new aggregate case after fixture setup. On t
 The shared V2 and V3 consumer receipt paths clear both the training and gold evaluation masks when a batch is blocked, including a refusal after admission identity changes. The underlying admission assessment and the ready receipt rules remain intact. A refusal on exit still does not undo callback effects.
 
 The unchanged consumer passed the ready control and failed all three blocked-mask controls. The candidate passed all 26 selected cases, including the same four controls and 22 retained fictional signed-review regressions. The nonzero mask controls exercise the consumer interface with a stubbed admission assessment. The run establishes no statutory meaning or production admission. [Qualification receipt](/tmp/LegalIR-33c602-P2-blocked-consumer-masks-qh11c6rg/actual-blocked-consumer-masks-ordinary26-closed.json)
+
+
+## Reviewed-evaluation supervisor final CLI source check
+
+The existing supervisor now rechecks the pinned digest of its fixed evaluation CLI after the last source callback and final audit checks. A changed digest blocks the success result. The fixed entrypoint, bounded reader, output checks and task authority rules are unchanged.
+
+The unchanged dispatcher returned success on all four simulated profiles after the callback changed the observed CLI bytes. All four controls and all 45 retained dispatch tests passed with the closing check. The simulated evaluator covers the adapter boundary. The run establishes no physical evaluation, model, legal, or Native qualification. [Qualification receipt](/tmp/LegalIR-437b-supervisor-final-cli-8h_3e74f/actual-supervisor-final-cli-ordinary49-closed.json)

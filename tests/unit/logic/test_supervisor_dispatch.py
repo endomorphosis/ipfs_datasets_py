@@ -581,3 +581,68 @@ def test_reviewed_supervisor_audit_simulated_adapter_catches_final_callback_writ
             Path(target['path']).write_text('{}\n')
     runtime=replace(runtime,source_guard=last_callback)
     with pytest.raises(ValueError):dispatch.execute_reviewed_evaluation_task(task,reviewed_parent_runtime=runtime)
+
+
+
+@pytest.mark.parametrize('typed,candidate',[(False,None),(True,None),
+    (False,'unreviewed-complete-norm-candidate-syntax/v3'),
+    (True,'unreviewed-complete-norm-candidate-syntax/v3')])
+def test_reviewed_supervisor_audit_simulated_adapter_rechecks_fixed_cli_after_final_callback(
+        tmp_path,reviewed_supervisor_audit_seed,monkeypatch,typed,candidate):
+    from copy import deepcopy
+    from dataclasses import replace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_daemon_invocation_contracts as artifacts
+    dispatch,task,runtime,parent,_=_simulated_reviewed_dispatch(
+        tmp_path,reviewed_supervisor_audit_seed,monkeypatch,typed=typed,candidate=candidate)
+    before=deepcopy(task);parent_before=deepcopy(parent)
+    root=Path(dispatch.__file__).resolve().parents[3]
+    cli=root/dispatch.REVIEWED_EVALUATION_ENTRYPOINT
+    original_audits=dispatch._validate_reviewed_parent_audits
+    original_reader=artifacts.read_bytes
+    original_guard=runtime.source_guard
+    phase={'after_audit':False,'changed_cli':False}
+    cli_reads=[]
+
+    def validated(*args,**kwargs):
+        state=original_audits(*args,**kwargs)
+        phase['after_audit']=True
+        return state
+
+    def last_callback():
+        result=original_guard()
+        if phase['after_audit']:
+            phase['changed_cli']=True
+        return result
+
+    def observed_read(path,*args,**kwargs):
+        raw=original_reader(path,*args,**kwargs)
+        if Path(path)!=cli:
+            return raw
+        limits=(*args,*kwargs.values())
+        assert len(limits)==1 and type(limits[0]) is int and limits[0]==1024*1024
+        assert type(raw) is bytes and 0<len(raw)<=limits[0]
+        cli_reads.append({'changed':phase['changed_cli'],'limit':limits[0]})
+        if phase['changed_cli']:
+            # Change only this exact CLI observation, keeping its bounded size.
+            changed=bytes((raw[0]^1,))+raw[1:]
+            assert changed!=raw and len(changed)==len(raw)
+            return changed
+        return raw
+
+    monkeypatch.setattr(dispatch,'_validate_reviewed_parent_audits',validated)
+    monkeypatch.setattr(artifacts,'read_bytes',observed_read)
+    runtime=replace(runtime,source_guard=last_callback)
+    with pytest.raises(dispatch.SupervisorDispatchError,match='fixed reviewed CLI.*changed'):
+        dispatch.execute_reviewed_evaluation_task(task,reviewed_parent_runtime=runtime)
+        # A returning baseline must have reached the intended final callback.
+        assert phase['after_audit'] is True and phase['changed_cli'] is True
+    assert phase['after_audit'] is True and phase['changed_cli'] is True
+    assert cli_reads and all(row['limit']==1024*1024 for row in cli_reads)
+    assert any(row['changed'] for row in cli_reads)
+    assert task==before and parent==parent_before
+    assert task['status']=='blocked' and task['operator_hold'] is True
+    assert task['attempt']==task['max_attempts']==2
+    assert task['historical_provider_outcome']=='UNKNOWN' and task['claims']==[]
+    assert all(parent[field] is False for field in (
+        'training_executed','admitted','model_quality_qualified','legal_meaning_verified',
+        'proof_authority','convergence_proved','corpus_admitted'))

@@ -566,6 +566,8 @@ def execute_reviewed_evaluation_task(task: Mapping[str, Any], *, reviewed_parent
         worker._reviewed_decoder_artifact(worker.CheckpointArtifact.from_dict(descriptor),
                                          limit=1024 * 1024, load=False)
     _reauthenticate_reviewed_parent_audits(audit_state, request, reference, runtime)
+    if hashlib.sha256(artifacts.read_bytes(cli_path, 1024 * 1024)).hexdigest() != expected:
+        raise SupervisorDispatchError("fixed reviewed CLI source changed after final callback")
     result = {
         "schema": "supervisor-reviewed-source-evaluation-result/v1",
         "task_id": task["task_id"], "request_sha256": reference.sha256,
