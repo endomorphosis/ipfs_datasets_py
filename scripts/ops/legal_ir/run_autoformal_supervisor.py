@@ -4176,10 +4176,24 @@ def main(argv: list[str] | None = None) -> int:
                           "native_arguments": native_args, "tasks_claimed": False}, sort_keys=True))
         return 0
     repository = args.repository_root.resolve(strict=True)
-    top = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=repository, text=True).strip()
+    # Limit read-only Git preflight work on large packed snapshots.
+    git = [
+        "git",
+        "-c", "core.preloadIndex=false",
+        "-c", "index.threads=1",
+        "-c", "core.fsmonitor=false",
+        "-c", "core.packedGitWindowSize=1m",
+        "-c", "core.packedGitLimit=16m",
+    ]
+    git_env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    top = subprocess.check_output(
+        [*git, "rev-parse", "--show-toplevel"], cwd=repository, env=git_env, text=True,
+    ).strip()
     if Path(top).resolve() != repository:
         raise ValueError("repair repository must be a Git root")
-    if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=repository):
+    if subprocess.check_output(
+        [*git, "status", "--porcelain", "--untracked-files=normal"], cwd=repository, env=git_env,
+    ):
         raise ValueError("automatic repairs require a clean isolated snapshot; shared dirty worktrees are refused")
     for path in PROTECTED:
         expected = ROOT / path
@@ -4191,7 +4205,7 @@ def main(argv: list[str] | None = None) -> int:
         # is the pre-overlay source, so the checked-out candidate must be the
         # base or the provider edits a different compiler than the census.
         current_branch = subprocess.check_output(
-            ["git", "branch", "--show-current"], cwd=repository, text=True,
+            [*git, "branch", "--show-current"], cwd=repository, env=git_env, text=True,
         ).strip()
         if current_branch:
             native_args += ["--merge-target-branch", current_branch]

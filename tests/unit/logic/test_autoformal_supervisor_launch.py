@@ -658,3 +658,94 @@ def test_native_builder_claims_only_the_preflighted_cid(tmp_path):
         assert int(recorded[0]) == 0
     finally:
         daemon.close()
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_operations"),
+    [
+        ("clean", ("rev-parse", "status", "branch")),
+        ("explicit-branch", ("rev-parse", "status")),
+        ("dirty", ("rev-parse", "status")),
+        ("git-failed", ("rev-parse", "status")),
+        ("non-root", ("rev-parse",)),
+    ],
+)
+def test_repair_repository_preflight_uses_bounded_read_only_git(
+    tmp_path, monkeypatch, case, expected_operations,
+):
+    import os
+    import subprocess
+
+    from ipfs_accelerate_py.agent_supervisor.task_sources import database_task_source
+
+    module = launcher()
+    repository = tmp_path / "repair"
+    repository.mkdir()
+    database = tmp_path / "unused.duckdb"
+    database.touch()
+    monkeypatch.setattr(module, "pin_accelerate", lambda _: {})
+    monkeypatch.setattr(module, "require_native_transition_contract", lambda: None)
+    monkeypatch.setattr(module, "PROTECTED", ())
+    monkeypatch.setenv("GIT_OPTIONAL_LOCKS", "1")
+
+    class ReachedQueueBoundary(Exception):
+        pass
+
+    def stop_before_opening_database(*args, **kwargs):
+        if case not in {"clean", "explicit-branch"}:
+            pytest.fail("refused repository must not reach the task database")
+        raise ReachedQueueBoundary
+
+    monkeypatch.setattr(database_task_source, "DatabaseTaskSource", stop_before_opening_database)
+    git_prefix = [
+        "git",
+        "-c", "core.preloadIndex=false",
+        "-c", "index.threads=1",
+        "-c", "core.fsmonitor=false",
+        "-c", "core.packedGitWindowSize=1m",
+        "-c", "core.packedGitLimit=16m",
+    ]
+    operations = []
+
+    def read_git(command, *, cwd, env=None, text=False):
+        assert command[:len(git_prefix)] == git_prefix
+        assert cwd == repository
+        assert env is not None and env["GIT_OPTIONAL_LOCKS"] == "0"
+        assert env == {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+        operation, *arguments = command[len(git_prefix):]
+        operations.append(operation)
+        if operation == "rev-parse":
+            assert arguments == ["--show-toplevel"] and text
+            return str(tmp_path if case == "non-root" else repository) + "\n"
+        if operation == "status":
+            assert arguments == ["--porcelain", "--untracked-files=normal"] and not text
+            if case == "git-failed":
+                raise subprocess.CalledProcessError(128, command)
+            return b"?? untracked.txt\n" if case == "dirty" else b""
+        assert operation == "branch" and arguments == ["--show-current"] and text
+        return "repair-base\n"
+
+    monkeypatch.setattr(module.subprocess, "check_output", read_git)
+    argv = [
+        "--accelerate-root", str(tmp_path), "--database", str(database),
+        "--runtime-root", str(tmp_path), "supervise", "--once", "--implement",
+        "--repository-root", str(repository),
+    ]
+    if case == "explicit-branch":
+        argv += ["--merge-target-branch", "selected-base"]
+    if case == "dirty":
+        with pytest.raises(ValueError, match="clean isolated snapshot"):
+            module.main(argv)
+    elif case == "non-root":
+        with pytest.raises(ValueError, match="must be a Git root"):
+            module.main(argv)
+    elif case == "git-failed":
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            module.main(argv)
+        assert failed.value.returncode == 128
+    else:
+        with pytest.raises(ReachedQueueBoundary):
+            module.main(argv)
+
+    assert tuple(operations) == expected_operations
+    assert os.environ["GIT_OPTIONAL_LOCKS"] == "1"
