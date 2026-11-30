@@ -2776,3 +2776,93 @@ def test_lean_translation_shape_preserves_optional_untranslated_request(translat
     assert outcome.receipt.accepted is True
     assert outcome.receipt.translation is None
     assert len(invocations) == 1
+
+
+@pytest.mark.parametrize(
+    ("runtime", "failure", "status", "reason"),
+    [
+        pytest.param(ToolRuntime.NATIVE, {}, ResultStatus.PROVED, "", id="native"),
+        pytest.param(ToolRuntime.WASM, {}, ResultStatus.ERROR,
+                     "returned Lean runtime differs from the selected compiler runtime", id="wasm"),
+        pytest.param(ToolRuntime.KERNEL, {}, ResultStatus.ERROR,
+                     "returned Lean runtime differs from the selected compiler runtime", id="kernel"),
+        pytest.param(ToolRuntime.WASM, {"unavailable": True}, ResultStatus.UNAVAILABLE,
+                     "lean kernel became unavailable during execution", id="unavailable"),
+        pytest.param(ToolRuntime.WASM, {"timed_out": True}, ResultStatus.TIMEOUT,
+                     "lean kernel exceeded its aggregate request wall-clock bound", id="timeout"),
+        pytest.param(ToolRuntime.WASM, {"cancelled": True}, ResultStatus.ERROR,
+                     "lean kernel execution was cancelled", id="cancelled"),
+    ],
+)
+def test_lean_compiler_result_requires_selected_runtime(monkeypatch, runtime, failure, status, reason):
+    from dataclasses import replace
+
+    runner, invocations = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    original_run = runner.run
+
+    def modeled_result(tool_request, **kwargs):
+        process = original_run(tool_request, **kwargs)
+        assert process.runtime is tool_request.runtime is ToolRuntime.NATIVE
+        assert process.command == tool_request.argv
+        return replace(process, runtime=runtime, **failure)
+
+    monkeypatch.setattr(runner, "run", modeled_result)
+    backend = LeanKernelBackend(
+        runner=runner, native_identity_probe=_fictional_native_identity,
+        native_probe=lambda: _available_native("lean", "fixture-not-an-executed-compiler"),
+    )
+    outcome = backend.run(_request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True",
+    ))
+
+    assert len(invocations) == 1
+    assert outcome.result.status is status
+    assert outcome.result.reason == reason
+    assert outcome.receipt.accepted is (status is ResultStatus.PROVED)
+    assert outcome.receipt.expected_proposition_checked is outcome.receipt.accepted
+    if not outcome.receipt.accepted:
+        assert outcome.receipt.axiom_report is None
+
+
+@pytest.mark.parametrize("runtime", [ToolRuntime.NATIVE, ToolRuntime.WASM])
+def test_lean_version_result_requires_selected_runtime(monkeypatch, tmp_path, runtime):
+    from dataclasses import replace
+
+    executable = tmp_path / "modeled-lean"
+    executable.write_bytes(b"fictional executable identity fixture")
+    executable.chmod(0o700)
+    runner, invocations = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    original_run = runner.run
+    version_requests = []
+
+    def modeled_result(tool_request, **kwargs):
+        if tool_request.argv[-1] == "--version":
+            version_requests.append(tool_request)
+            assert tool_request.runtime is ToolRuntime.NATIVE
+            return replace(
+                _lean_output("Lean (version test)\n"), command=tool_request.argv, runtime=runtime,
+            )
+        return original_run(tool_request, **kwargs)
+
+    monkeypatch.setattr(runner, "run", modeled_result)
+    backend = LeanKernelBackend(
+        executable=str(executable), runner=runner,
+        native_probe=lambda: _available_native("lean", str(executable)),
+    )
+    outcome = backend.run(_request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True",
+    ))
+
+    assert len(version_requests) == 1
+    if runtime is ToolRuntime.NATIVE:
+        assert len(invocations) == 1 and outcome.receipt.accepted
+        assert outcome.result.status is ResultStatus.PROVED
+        assert outcome.receipt.native_identity.actual_version == "test"
+    else:
+        assert not invocations
+        assert outcome.result.status is ResultStatus.UNAVAILABLE
+        assert outcome.result.reason == "returned Lean runtime differs from the selected version runtime"
+        assert outcome.receipt.native_identity is None
+        assert not outcome.receipt.accepted and not outcome.receipt.expected_proposition_checked

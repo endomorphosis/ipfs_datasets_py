@@ -1526,17 +1526,20 @@ class LeanKernelBackend:
                               max(0.0, deadline - time.monotonic()) if deadline is not None else 10.0)
                 if timeout <= 0:
                     raise LeanKernelError("native identity observation exhausted the request deadline")
-                result = self._runner.run(ToolRunRequest(argv=(path, "--version"), runtime=ToolRuntime.NATIVE,
+                version_request = ToolRunRequest(argv=(path, "--version"), runtime=ToolRuntime.NATIVE,
                     limits=ToolRunLimits(timeout_seconds=timeout, cpu_seconds=timeout,
                         memory_bytes=(max(LEAN_NATIVE_ADDRESS_SPACE_FLOOR_BYTES, budget.max_memory_bytes)
                                       if self._managed_resource_runner else budget.max_memory_bytes),
                         resident_memory_bytes=budget.max_memory_bytes if self._managed_resource_runner else None,
                         max_output_bytes=min(65536, budget.max_output_bytes), max_input_bytes=65536,
-                        max_workspace_bytes=131072), environment=self._native_resource_environment()), cancellation=cancellation)
+                        max_workspace_bytes=131072), environment=self._native_resource_environment())
+                result = self._runner.run(version_request, cancellation=cancellation)
                 if observation_usage is not None:
                     observation_usage["output_bytes"] = len(result.stdout.encode("utf-8")) + len(result.stderr.encode("utf-8"))
                 if not result.ok or result.stderr:
                     raise LeanKernelError("bounded native Lean version probe failed")
+                if result.runtime is not version_request.runtime:
+                    raise LeanKernelError("returned Lean runtime differs from the selected version runtime")
                 match = re.fullmatch(r"Lean \(version ([A-Za-z0-9][A-Za-z0-9.+_-]*)(?:, [^\r\n]+)?\)", result.stdout.strip())
                 if match is None:
                     raise LeanKernelError("native executable did not produce a Lean version observation")
@@ -1996,6 +1999,9 @@ class LeanKernelBackend:
         if process.command != tool_request.argv:
             accepted, axiom_report = False, None
             eval_diagnostics = ("returned Lean command differs from the selected compiler command",)
+        elif process.runtime is not tool_request.runtime:
+            accepted, axiom_report = False, None
+            eval_diagnostics = ("returned Lean runtime differs from the selected compiler runtime",)
         else:
             accepted, axiom_report, eval_diagnostics = evaluate_lean_kernel_output(
                 process, declaration=guard or theorem_name, approved_axioms=self.approved_axioms,
