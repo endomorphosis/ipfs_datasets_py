@@ -1,5 +1,13 @@
 # Current handoff
 
+## Graph dependency invalidation observation consistency
+
+Graph invalidation now computes stale and reusable artifacts from the same validated observation copies that it records. The owning suite passed 38 cases, including new late artifact and policy-pin changes. All 13 counted and parent review cases passed against the updated dependency pin. The negative controls use the original reviewed dependency bytes from the retained historical source. [Local qualification](/tmp/Guide690-P2-graph-invalidation-observation-y1wim5u8/actual-graph-invalidation-snapshot-38-and-review13-qualified.json)
+
+## Shareable recovery checkpoint status
+
+The existing recovery CLI can emit a limited status after durably writing an observation checkpoint. The status distinguishes a retained policy hold from cleanup confirmation without exposing the original error or evidence references. The local owning suite passed 105 tests and 194 subtests, including refused syncs and checkpoint replacement. [Local qualification](/tmp/Guide690-agent-recovery-checkpoint-status-yq8b7jos/green-checkpoint-status-qualification.json)
+
 ## Local structured policy-error recovery hardening — 2026-11-28
 
 The existing recovery classifier now recognizes the provider's exact `codexErrorInfo: "cyberPolicy"` selector even with an absent, null or localized message. Original errors, holds, operation aliases, goal restrictions, cleanup requirements and spent attempts remain intact. Independent tasks retain their existing authorization and admission checks. No new dispatcher or permission path is introduced.
@@ -4559,6 +4567,8 @@ Outcome reconstruction and cache reuse compare the canonical translation payload
 ## Evidence644 — Recheck the current evaluation split before allowing promotion
 
 The existing gate revalidates a supplied full split manifest before using compact guard evidence. Freshly detected overlap blocks promotion, and compact refusal evidence continues to block when supplied. [Exact qualification evidence](/tmp/Guide642-exact-evaluation-and-proof-integration-9p1lxsAV/actual-composed-qualification-Evidence644.json)
+
+Reports that carry both direct and nested split manifests now validate both views. The guard requires canonical digest agreement for complete views and assignment agreement for legacy membership-only projections. It retains saved refusals. The three owning files passed 201 ordinary cases, with 58 additional subtest outcomes. See the [split membership guide](guides/legal_ir_split_membership.md#direct-and-nested-manifest-evidence).
 
 
 ## Evidence645 — Require a deontic operator in reviewed normative uses

@@ -56,3 +56,12 @@ The enclosing workspace's `artifacts/legal-ir-split-membership-20261016-01/`
 records the focused qualification. Its authored manifests exercise missing
 membership, valid fallbacks and composites, protected members and preserved
 manifest-only validation. No training labels or statutory decisions are created.
+
+## Direct and nested manifest evidence
+
+An operation report can carry both a direct split manifest and a nested
+`legal_ir_split_manifest`. The shared guard validates both offered split
+views before consulting the saved summary. Either view can block an
+operation. Complete views must have the same recomputed canonical digest.
+For a legacy assignment-only view, the guard compares the normalized
+assignment maps. A saved refusal still blocks an agreeing pair.

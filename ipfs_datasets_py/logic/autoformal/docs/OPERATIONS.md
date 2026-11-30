@@ -8,6 +8,8 @@ Retain the whole successful checkpoint, verify its frontier binding, and feed `n
 
 Local validation: **103 tests and 191 subtests**, zero failures/errors/skips, under one CPU, 60 CPU seconds, 60 wall seconds and 512 MiB address space; the cooperative Source READ closed. The CLI regression covers exclusive durable checkpoint creation and both fsync boundaries. No live provider, worker or model was started. See [local qualification](/tmp/legal-policy-stop-recovery-7n41wzei/green-cli-structured-policy-qualification.json). Historical qualification remains separate.
 
+Add `--checkpoint-status` when another agent needs confirmation that the observation was saved. The command emits one JSON record after the checkpoint passes the existing file and directory sync checks. It reports the checkpoint size and digests, observed turn status, retained operation hold, and supplied cleanup confirmation. The full checkpoint stays private with the existing owner. The status carries no dispatch or retry authority. Use the exact retained observation and existing admission path for independent scheduling.
+
 ## Agent-owner pauses and independent continuations
 
 Use the existing supervisor's metadata command when one agent stops while

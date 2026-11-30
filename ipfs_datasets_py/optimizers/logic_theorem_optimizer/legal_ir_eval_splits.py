@@ -1379,14 +1379,52 @@ def require_codex_todo_projection_split(
 def split_guard_from_payload(payload: Mapping[str, Any]) -> LegalIRSplitGuardResult | None:
     """Check any full split manifest before using a saved guard summary."""
 
-    manifest = payload.get("legal_ir_split_manifest")
-    if (not isinstance(manifest, Mapping)
-            and payload.get("schema_version") == LEGAL_IR_EVAL_SPLIT_SCHEMA_VERSION
-            and "examples" in payload):
-        manifest = payload
-    current = validate_legal_ir_eval_splits(manifest) if isinstance(manifest, Mapping) else None
-    if current is not None and not current.passed:
-        return current
+    nested = payload.get("legal_ir_split_manifest")
+    manifests = [nested] if isinstance(nested, Mapping) else []
+    assignment_fields = ("assignments", "samples_by_split")
+    is_direct = (
+        payload.get("schema_version") == LEGAL_IR_EVAL_SPLIT_SCHEMA_VERSION
+        and "examples" in payload
+    )
+    # An envelope can carry an example projection alongside the full manifest.
+    if is_direct and (not manifests or any(field in payload for field in assignment_fields)):
+        manifests.append(payload)
+
+    current = None
+    paired = len(manifests) == 2
+    resolved_manifests = []
+    try:
+        for manifest in manifests:
+            if paired and any(field in manifest for field in assignment_fields) and not any(
+                isinstance(manifest.get(field), Mapping) for field in assignment_fields
+            ):
+                return LegalIRSplitGuardResult(passed=False)
+            resolved = LegalIRSplitManifest.from_mapping(manifest)
+            current = validate_legal_ir_eval_splits(resolved)
+            if not current.passed:
+                return current
+            resolved_manifests.append(resolved)
+        if paired:
+            retained, direct = resolved_manifests
+            nested_view = manifests[0]
+            if "examples" in nested_view or any(field in nested_view for field in assignment_fields):
+                # Legacy membership manifests may serialize an empty example list.
+                membership_only = "examples" not in nested_view or any(
+                    isinstance(view.get("examples"), (list, tuple))
+                    and not view["examples"]
+                    and resolved.assignments
+                    for view, resolved in zip(manifests, resolved_manifests)
+                )
+                if membership_only:
+                    agrees = retained.assignments == direct.assignments
+                else:
+                    agrees = retained.digest == direct.digest
+                if not agrees:
+                    return LegalIRSplitGuardResult(passed=False)
+    except (TypeError, ValueError):
+        if not paired:
+            raise
+        return LegalIRSplitGuardResult(passed=False)
 
     if "passed" in payload and ("violations" in payload or "blocked_operations" in payload):
         value: Any = payload

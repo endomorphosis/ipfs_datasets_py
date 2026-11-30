@@ -4283,7 +4283,11 @@ def agent_turn_recovery_main_v1(argv: list[str]) -> int:
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--observation", type=Path)
+    parser.add_argument("--checkpoint-status", action="store_true",
+                        help="emit a limited JSON status after a durable observation checkpoint")
     args = parser.parse_args(argv)
+    if args.checkpoint_status and args.observation is None:
+        parser.error("--checkpoint-status requires --observation")
     if args.observation is not None and args.output is None:
         parser.error("provider observation ingestion requires a durable --output checkpoint")
     paths = [p.resolve() for p in (args.inputs, args.observation, args.output) if p is not None]
@@ -4311,6 +4315,25 @@ def agent_turn_recovery_main_v1(argv: list[str]) -> int:
             sys.stdout.write(raw.decode("utf-8"))
         elif args.observation is not None:
             _write_agent_turn_checkpoint_v1(args.output, raw)
+            if args.checkpoint_status:
+                checkpoint = result["observation_checkpoint"]
+                event = checkpoint["event"]
+                print(json.dumps({
+                    "schema": "legal-ir-agent-turn-checkpoint-status/v1",
+                    "checkpoint_bytes": len(raw),
+                    "checkpoint_sha256": hashlib.sha256(raw).hexdigest(),
+                    "input_frontier_sha256": checkpoint["input_frontier_sha256"],
+                    "event_sha256": checkpoint["event_sha256"],
+                    "next_frontier_sha256": checkpoint["next_frontier_sha256"],
+                    "observed_turn_status": event["turn"]["status"],
+                    "policy_hold_retained": any(
+                        hold["operation_key"] == checkpoint["operation_key"]
+                        for hold in result["policy_holds"]
+                    ),
+                    "cleanup_confirmed": event["cleanup_confirmed"],
+                    "dispatch_authorized": False,
+                    "retries_authorized": False,
+                }, sort_keys=True), flush=True)
         else:
             _write_handoff_metadata_v2(args.output, raw)
     except (OSError, ValueError) as exc:

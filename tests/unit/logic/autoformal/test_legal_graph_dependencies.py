@@ -270,3 +270,33 @@ def test_component_dependency_v2_bounds_and_declared_population_never_filter(dam
     with pytest.raises(subject.GraphDependencyError):
         subject.build_component_dependency_manifest_v2(case["graph"], declared_dependencies=declared,
             expected_composition_cid=case["graph"]["record_cid"], expected_components=case["pins"])
+
+
+
+@pytest.mark.parametrize("changed", ["artifact", "pin"])
+def test_invalidation_decision_and_report_share_same_observations(monkeypatch, changed):
+    value = manifest([artifact("source", policy="b" * 64), artifact("rule")],
+                     [edge("rule", "source")])
+    current = observations(value)
+    original = deepcopy(current)
+    real_wire = subject._wire
+    changed_during_render = False
+
+    def update_caller_before_render(report):
+        nonlocal changed_during_render
+        if isinstance(report, dict) and report.get("schema") == subject.INVALIDATION_SCHEMA and not changed_during_render:
+            if changed == "artifact":
+                current["observed_artifact_sha256s"]["source"] = "c" * 64
+            else:
+                current["observed_pins"]["policy"]["policy:source"] = "c" * 64
+            changed_during_render = True
+        return real_wire(report)
+
+    monkeypatch.setattr(subject, "_wire", update_caller_before_render)
+    result = subject.invalidate_dependencies(value, **current)
+    assert changed_during_render
+    assert result["observed_artifact_sha256s"] == original["observed_artifact_sha256s"]
+    assert result["observed_pins"] == original["observed_pins"]
+    assert result["reusable_under_declared_dependencies"] == ["source", "rule"]
+    assert subject.validate_invalidation(result, value, **original) == result
+    assert subject.invalidate_dependencies(value, **current)["stale_artifact_ids"] == ["source", "rule"]

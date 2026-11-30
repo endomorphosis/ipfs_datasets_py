@@ -190,19 +190,28 @@ def invalidate_dependencies(manifest, *, expected_manifest_sha256, observed_arti
     """
     manifest = validate_dependency_manifest(manifest, expected_manifest_sha256=expected_manifest_sha256)
     ids = manifest["expected_artifact_ids"]
-    _need(type(observed_artifact_sha256s) is dict and set(observed_artifact_sha256s) == set(ids),
-          "observations must account for every artifact; use null for unavailable")
+    artifact_error = "observations must account for every artifact; use null for unavailable"
+    _need(type(observed_artifact_sha256s) is dict and len(observed_artifact_sha256s) == len(ids), artifact_error)
+    # Make the decision and its recorded observations from the same copies.
+    observed_artifact_sha256s = observed_artifact_sha256s.copy()
+    _need(set(observed_artifact_sha256s) == set(ids), artifact_error)
     for value in observed_artifact_sha256s.values():
         _sha(value, missing=True)
-    _need(type(observed_pins) is dict and set(observed_pins) == set(PIN_KINDS),
-          "all observed dependency pin categories must be explicit")
+
+    category_error = "all observed dependency pin categories must be explicit"
+    _need(type(observed_pins) is dict and len(observed_pins) == len(PIN_KINDS), category_error)
+    observed_pins = observed_pins.copy()
+    _need(set(observed_pins) == set(PIN_KINDS), category_error)
     known_pins = {kind: {pin["key"] for row in manifest["artifacts"]
                         for pin in row["dependency_pins"][kind]} for kind in PIN_KINDS}
+    pin_error = "observed pin keys differ from declared dependencies"
     for kind, observations in observed_pins.items():
-        _need(type(observations) is dict and set(observations) <= known_pins[kind],
-              "observed pin keys differ from declared dependencies")
+        _need(type(observations) is dict and len(observations) <= len(known_pins[kind]), pin_error)
+        observations = observations.copy()
+        _need(set(observations) <= known_pins[kind], pin_error)
         for value in observations.values():
             _sha(value, missing=True)
+        observed_pins[kind] = observations
     reasons = {key: [] for key in ids}
     for artifact in manifest["artifacts"]:
         key = artifact["artifact_id"]

@@ -1434,7 +1434,7 @@ def test_parent_review_current_dependency_binding_uses_genuine_sibling(owner):
     dependency_path = Path(owners[1].__file__).resolve()
     assert dependency_path == Path(cold.__file__).resolve().with_name("legal_graph_dependencies.py")
     actual_sha = hashlib.sha256(dependency_path.read_bytes()).hexdigest()
-    assert actual_sha == "eba3bc49bf9f88a660ce9d0d6947f99c603c44a8fc3379d001d31cfe77f98afa"
+    assert actual_sha == "6b89704a6521c04272c76c56f778151148ea2308e3a44181280ae816a183898a"
     pins = cold._parent_review_pins(owners)
     assert pins[str(dependency_path)] == actual_sha
     assert pins == cold._PARENT_REVIEW_OWNER_PINS
@@ -1448,7 +1448,8 @@ def test_parent_review_dependency_binding_refuses_changed_source_and_origin(
     owners = cold._parent_review_owners()
     actual_path = Path(owners[1].__file__).resolve()
     actual_bytes = actual_path.read_bytes()
-    obsolete_bytes = actual_bytes[:12974]
+    fixture_path = Path(__file__).resolve().parents[3] / "fixtures" / "legal_ir"
+    obsolete_bytes = (fixture_path / "reviewed_graph_dependency_owner_86cb7c3b.py.DATA").read_bytes()
     assert hashlib.sha256(obsolete_bytes).hexdigest() == (
         "86cb7c3b09102a94237d0455d610d437e558cca4250242201becd06c775ca2e8")
     if established:

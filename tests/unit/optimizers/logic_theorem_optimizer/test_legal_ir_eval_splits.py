@@ -1192,3 +1192,81 @@ def test_near_duplicate_candidate_pruning_preserves_exact_components(threshold: 
 
     assert splits._near_duplicate_clusters(items, threshold) == expected
     assert splits._near_duplicate_clusters(list(reversed(items)), threshold) == expected
+
+
+
+@pytest.mark.parametrize(("layout", "blocked"), [
+    ("direct-leaked", True),
+    ("nested-leaked", True),
+    ("different-clean", True),
+    ("malformed-complete", True),
+    ("agreeing", False),
+    ("agreeing-legacy-assignments", False),
+    ("partial-outer-projection", False),
+    ("empty-nested-envelope", False),
+    ("matching-nested-assignment-projection", False),
+    ("matching-serialized-nested-projection", False),
+    ("matching-serialized-direct-projection", False),
+    ("conflicting-serialized-nested-projection", True),
+    ("conflicting-nested-assignment-projection", True),
+    ("invalid-direct-assignment-carrier", True),
+    ("saved-refusal-with-agreement", True),
+])
+def test_promotion_joins_both_current_split_manifests(layout, blocked):
+    examples = tuple(
+        LegalIRSplitExample.from_sample({"sample_id": sid, "text": "Agency must file notice."})
+        for sid in ("train-source", "heldout-source")
+    )
+    clean = LegalIRSplitManifest(
+        examples=examples,
+        assignments={row.sample_id: TRAIN_SPLIT for row in examples},
+        config_digest="dual-evidence-control",
+    ).to_dict()
+    leaked = {**clean, "assignments": {**clean["assignments"], "heldout-source": HOLDOUT_SPLIT}}
+    assert validate_legal_ir_eval_splits(clean).passed
+    assert not validate_legal_ir_eval_splits(leaked).passed
+
+    direct, nested = dict(clean), clean
+    if layout == "direct-leaked":
+        direct = leaked
+    elif layout == "nested-leaked":
+        nested = leaked
+    elif layout == "different-clean":
+        direct = {**clean, "assignments": {row.sample_id: HOLDOUT_SPLIT for row in examples}}
+        assert validate_legal_ir_eval_splits(direct).passed
+        assert LegalIRSplitManifest.from_mapping(direct).digest != LegalIRSplitManifest.from_mapping(nested).digest
+    elif layout == "malformed-complete":
+        direct["assignments"] = {"train-source": TRAIN_SPLIT}
+    elif layout == "agreeing-legacy-assignments":
+        direct.pop("assignments")
+        assert LegalIRSplitManifest.from_mapping(direct).digest == LegalIRSplitManifest.from_mapping(nested).digest
+    elif layout == "partial-outer-projection":
+        direct.pop("assignments")
+        direct.pop("samples_by_split")
+
+    elif layout == "empty-nested-envelope":
+        nested = {}
+    elif layout == "matching-nested-assignment-projection":
+        nested = {"samples_by_split": clean["samples_by_split"]}
+    elif layout == "conflicting-nested-assignment-projection":
+        nested = {"samples_by_split": {HOLDOUT_SPLIT: list(clean["assignments"])}}
+    elif layout == "matching-serialized-nested-projection":
+        nested = LegalIRSplitManifest.from_mapping({"samples_by_split": clean["samples_by_split"]}).to_dict()
+    elif layout == "matching-serialized-direct-projection":
+        direct = LegalIRSplitManifest.from_mapping({"samples_by_split": clean["samples_by_split"]}).to_dict()
+    elif layout == "conflicting-serialized-nested-projection":
+        nested = LegalIRSplitManifest.from_mapping({
+            "samples_by_split": {HOLDOUT_SPLIT: list(clean["assignments"])},
+        }).to_dict()
+    elif layout == "invalid-direct-assignment-carrier":
+        direct["assignments"] = list(clean["assignments"])
+        direct.pop("samples_by_split")
+    elif layout == "saved-refusal-with-agreement":
+        direct["legal_ir_split_guard"] = {"passed": False}
+
+    payload = {"applied_count": 2, "quality_gate": "pass", **direct, "legal_ir_split_manifest": nested}
+    assert split_guard_blocks_operation(payload, REPRESENTATION_PROMOTION_OPERATION) is blocked
+    result = compiler_guidance_promotion_gate(payload)
+    assert result["promotion_allowed"] is (not blocked)
+    if blocked:
+        assert result["promotion_block_reason"] == "split_guard_blocked"

@@ -1545,6 +1545,49 @@ class AgentTurnObservationCheckpointCliTests(unittest.TestCase):
                 self.assertIs(result['requires_durable_checkpoint_before_claim'], True)
                 self.assertEqual((source.read_bytes(), event_path.read_bytes()), original_bytes)
 
+    def test_checkpoint_status_summarizes_only_the_durable_checkpoint(self):
+        import hashlib
+
+        for held, cleanup in ((True, False), (True, True), (False, True)):
+            with self.subTest(held=held, cleanup=cleanup), tempfile.TemporaryDirectory() as directory:
+                source, event_path, output = self.inputs(Path(directory))
+                event = json.loads(event_path.read_bytes())
+                event['cleanup_confirmed'] = cleanup
+                event['turn']['error'] = {'code': 'policy_refusal', 'details': {'private': 'original'}} if held else None
+                event_path.write_text(json.dumps(event))
+                code, stdout, stderr = self.invoke(self.argv(source, event_path, output) + ['--checkpoint-status'])
+                self.assertEqual((code, stderr), (0, ''))
+                raw = output.read_bytes()
+                result = json.loads(raw)
+                checkpoint = result['observation_checkpoint']
+                self.assertEqual(result['selected_task_ids'], ['independent'])
+                self.assertEqual(checkpoint['event'], event)
+                self.assertEqual(json.loads(stdout), {
+                    'schema': 'legal-ir-agent-turn-checkpoint-status/v1',
+                    'checkpoint_bytes': len(raw),
+                    'checkpoint_sha256': hashlib.sha256(raw).hexdigest(),
+                    'input_frontier_sha256': checkpoint['input_frontier_sha256'],
+                    'event_sha256': checkpoint['event_sha256'],
+                    'next_frontier_sha256': checkpoint['next_frontier_sha256'],
+                    'observed_turn_status': 'failed',
+                    'policy_hold_retained': held,
+                    'cleanup_confirmed': cleanup,
+                    'dispatch_authorized': False,
+                    'retries_authorized': False,
+                })
+                other = output.with_name('default-checkpoint.json')
+                self.assertEqual(self.invoke(self.argv(source, event_path, other)), (0, '', ''))
+                self.assertEqual(other.read_bytes(), raw)
+
+    def test_checkpoint_status_requires_observation_before_any_input_read(self):
+        with patch.object(self.cli, '_read_handoff_metadata_v2') as read:
+            with redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as stopped:
+                self.cli.main(['agent-turn-recovery', '--inputs', 'frontier.json',
+                               '--output', 'checkpoint.json', '--checkpoint-status'])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn('--checkpoint-status requires --observation', stderr.getvalue())
+        read.assert_not_called()
+
     def test_observation_mode_requires_output_before_any_input_read(self):
         with patch.object(self.cli, '_read_handoff_metadata_v2') as read:
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:
@@ -1555,7 +1598,7 @@ class AgentTurnObservationCheckpointCliTests(unittest.TestCase):
     def test_existing_checkpoint_is_not_overwritten(self):
         with tempfile.TemporaryDirectory() as directory:
             source, event, output = self.inputs(Path(directory)); output.write_bytes(b'original evidence')
-            code, stdout, stderr = self.invoke(self.argv(source, event, output))
+            code, stdout, stderr = self.invoke(self.argv(source, event, output) + ['--checkpoint-status'])
             self.assertEqual((code, stdout), (2, ''))
             self.assertEqual(output.read_bytes(), b'original evidence')
             self.assertIs(json.loads(stderr)['workers_started'], False)
@@ -1572,7 +1615,7 @@ class AgentTurnObservationCheckpointCliTests(unittest.TestCase):
             source, event, output = self.inputs(Path(directory))
             data = json.loads(event.read_bytes()); data['turn']['id'] = 'wrong-turn'
             event.write_text(json.dumps(data))
-            code, stdout, stderr = self.invoke(self.argv(source, event, output))
+            code, stdout, stderr = self.invoke(self.argv(source, event, output) + ['--checkpoint-status'])
             self.assertEqual((code, stdout), (2, '')); self.assertFalse(output.exists())
 
     def test_file_or_directory_sync_failure_preserves_partial_and_refuses_success(self):
@@ -1585,7 +1628,7 @@ class AgentTurnObservationCheckpointCliTests(unittest.TestCase):
                     calls += 1
                     if calls == failure: raise OSError('injected checkpoint sync failure')
                 with patch.object(self.cli.os, 'fsync', side_effect=fail_at):
-                    code, stdout, stderr = self.invoke(self.argv(source, event, output))
+                    code, stdout, stderr = self.invoke(self.argv(source, event, output) + ['--checkpoint-status'])
                 self.assertEqual((code, stdout), (2, '')); self.assertTrue(output.exists())
                 self.assertIn('injected checkpoint sync failure', json.loads(stderr)['error'])
                 self.assertEqual(len(json.loads(output.read_bytes())['policy_holds']), 1)
@@ -1622,6 +1665,6 @@ class AgentTurnObservationCheckpointCliTests(unittest.TestCase):
                             output.rename(parent/'retained-checkpoint.json')
                         output.write_bytes(b'replacement must not be acknowledged')
                 with patch.object(self.cli.os, 'fsync', side_effect=replace_at_sync):
-                    code, stdout, stderr = self.invoke(self.argv(source, event, output))
+                    code, stdout, stderr = self.invoke(self.argv(source, event, output) + ['--checkpoint-status'])
                 self.assertEqual((code, stdout), (2, ''))
                 self.assertIn('changed during directory sync', json.loads(stderr)['error'])
