@@ -5822,6 +5822,28 @@
         "publication_status": "local_uncommitted",
         "task_and_component_population_unchanged": true
       },
+      "agent_authenticated_checkpoint_continuation_v1": {
+        "api": "summarize_agent_turn_recovery_v1",
+        "cli": "agent-turn-recovery --checkpoint-input --expected-checkpoint-sha256 EXACT_RAW_SHA256",
+        "input": "Authenticated prior observation/operation checkpoint; exact original frontier and holds preserved.",
+        "status_schemas": [
+          "legal-ir-agent-turn-checkpoint-status/v3",
+          "legal-ir-agent-operation-checkpoint-status/v2"
+        ],
+        "qualification": {
+          "tests": 157,
+          "subtests": 297,
+          "failures": 0,
+          "errors": 0,
+          "skips": 0,
+          "path": "/tmp/legal-agent-operation-handoff-t08md0qs/checkpoint-input-o7ml759q/worktree/workspace/test-logs/agent-operation-handoff/final-checkpoint-chain-157/qualification.json",
+          "bytes": 21229,
+          "sha256": "92686970997fea5f02003e87952f56717ea7862d149b9f60837559bc1dc14838"
+        },
+        "implementation_status": "isolated_private_pending_canonical_and_live_integration",
+        "limits": "Bounded saved-state planning and durable metadata chaining only. Existing atomic claim/admission and fresh observations remain required; no held-operation retry, owner replacement, runtime, host-goal mutation or legal authority.",
+        "historical_populations_and_evidence_preserved": true
+      },
       "agent_owned_operation_handoff_v1": {
         "api": [
           "prepare_agent_operation_checkpoint_v1",

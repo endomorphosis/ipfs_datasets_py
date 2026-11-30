@@ -4,11 +4,19 @@
 
 New accepted Lean receipts and current proof-cache reuse require `lean-kernel-verification/v3`. The receipt wire remains `lean-kernel-receipt/v3` and the adapter interface remains `LeanKernelBackend@1`; these are separate version identifiers. The dated November 16 verifier-v2 observations below retain their original evidence and identities and do not establish current acceptance or reuse. See [Evidence610](docs/HANDOFF.md#evidence610--current-lean-verifier-profile) for the profile transition and its recorded qualification.
 
+## Authenticated checkpoint continuation — local software implementation
+
+The existing recovery CLI accepts `--checkpoint-input --expected-checkpoint-sha256` to use a saved checkpoint directly for the next observation or owned-operation event. It authenticates the exact bytes, validates the saved state, and retains the consumed checkpoint reference. Automation no longer needs to manually extract `next_frontier`.
+
+A bounded `continuation` summary recomputes independent candidates, original-owner poll targets, policy holds and unresolved custody from the existing planner. Candidates still require fresh observations, atomic claim and resource/source admission. Policy-held operations, unknown custody, pauses and spent budgets remain barriers; this metadata starts no work and changes no host goal. The isolated suite passes **157 tests and 297 subtests**. See [the checkpoint workflow](docs/HANDOFF.md#authenticated-checkpoint-continuation--local-software-implementation).
+
 ## Durable owned-operation handoffs — isolated implementation
 
 The existing supervisor can checkpoint an operation's original owner, generation, typed handle and absolute closeout path. Another agent can inspect that saved checkpoint by its exact SHA-256, without replaying the event or polling a foreign process. A stopped agent retains incomplete custody; recording closeout metadata alone does not clear cleanup requirements or policy holds.
 
 The isolated owning unit/CLI suite passes **143 tests and 258 subtests**. Canonical integration and live scheduler wiring remain pending while the earlier Native custody is unresolved. See [the handoff contract](docs/HANDOFF.md#durable-owned-operation-handoffs--isolated-implementation). Historical evidence and task/component identities remain unchanged.
+
+That paragraph retains its original local cutoff. The handoff code was subsequently integrated and published at `31ee4383`; its local result does not establish present runtime custody or live scheduler deployment. The checkpoint-continuation extension above has its own later isolated qualification.
 
 ## Structured provider policy-stop recovery
 

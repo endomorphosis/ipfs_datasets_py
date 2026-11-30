@@ -4297,17 +4297,25 @@ def agent_turn_recovery_main_v1(argv: list[str]) -> int:
                         help="durably register an owned operation or record independently verified closeout metadata")
     events.add_argument("--inspect-checkpoint", action="store_true",
                         help="inspect one authenticated saved checkpoint without replaying an event")
+    parser.add_argument("--checkpoint-input", action="store_true",
+                        help="use an authenticated saved checkpoint as the frontier for metadata planning or the next event")
     parser.add_argument("--expected-checkpoint-sha256")
     parser.add_argument("--checkpoint-status", action="store_true",
                         help="emit limited JSON status after a durable observation or operation checkpoint")
     args = parser.parse_args(argv)
+    if args.checkpoint_input and (args.inspect_checkpoint or args.expected_checkpoint_sha256 is None):
+        parser.error("checkpoint input requires --expected-checkpoint-sha256 and cannot combine with inspection")
     if args.inspect_checkpoint and (args.output is not None
             or args.expected_checkpoint_sha256 is None):
         parser.error("checkpoint inspection requires --expected-checkpoint-sha256 and forbids --output")
-    if args.expected_checkpoint_sha256 is not None and (not args.inspect_checkpoint
+    if args.expected_checkpoint_sha256 is not None and (not (args.inspect_checkpoint or args.checkpoint_input)
             or len(args.expected_checkpoint_sha256) != 64
             or any(char not in "0123456789abcdef" for char in args.expected_checkpoint_sha256)):
-        parser.error("an exact lowercase checkpoint SHA256 is required only for inspection")
+        parser.error("an exact lowercase checkpoint SHA256 is required only for checkpoint inspection or input")
+    checkpoint_input_path = os.path.abspath(args.inputs) if args.checkpoint_input else None
+    if checkpoint_input_path is not None and (not 0 < len(checkpoint_input_path) <= 4096
+            or any(ord(char) < 32 for char in checkpoint_input_path)):
+        parser.error("checkpoint input requires a bounded path without control characters")
     if args.checkpoint_status and args.observation is None and args.operation_event is None and not args.inspect_checkpoint:
         parser.error("--checkpoint-status requires --observation or --operation-event")
     if args.observation is not None and args.output is None:
@@ -4322,6 +4330,7 @@ def agent_turn_recovery_main_v1(argv: list[str]) -> int:
     from ipfs_datasets_py.logic.autoformal.supervisor_loop import (
         _handoff_reconciliation_bytes_v2,
         inspect_agent_turn_checkpoint_v1,
+        summarize_agent_turn_recovery_v1,
         prepare_agent_operation_checkpoint_v1,
         prepare_agent_turn_recovery_checkpoint_v1,
         plan_agent_turn_recovery_v1,
@@ -4335,6 +4344,12 @@ def agent_turn_recovery_main_v1(argv: list[str]) -> int:
                                         "sha256": args.expected_checkpoint_sha256}
             print(json.dumps(result, sort_keys=True), flush=True)
             return 0
+        input_checkpoint_ref = None
+        if args.checkpoint_input:
+            inspect_agent_turn_checkpoint_v1(snapshot)
+            input_checkpoint_ref = {"path": checkpoint_input_path,
+                                    "sha256": args.expected_checkpoint_sha256}
+            snapshot = snapshot["next_frontier"]
         if args.operation_event is not None:
             result = prepare_agent_operation_checkpoint_v1(
                 snapshot, _read_handoff_metadata_v2(args.operation_event))
@@ -4345,6 +4360,9 @@ def agent_turn_recovery_main_v1(argv: list[str]) -> int:
             planner = (plan_agent_turn_recovery_v2 if snapshot.get("schema") == "legal-ir-agent-turn-frontier/v2"
                        else plan_agent_turn_recovery_v1)
             result = planner(snapshot)
+        if input_checkpoint_ref is not None:
+            result["input_checkpoint_ref"] = input_checkpoint_ref
+            result["continuation"] = summarize_agent_turn_recovery_v1(result.get("next_frontier", snapshot))
         raw = _handoff_reconciliation_bytes_v2(result)
         if args.output is None:
             sys.stdout.write(raw.decode("utf-8"))
@@ -4382,6 +4400,12 @@ def agent_turn_recovery_main_v1(argv: list[str]) -> int:
                                                 "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
                     if not operation_event:
                         status["schema"] = "legal-ir-agent-turn-checkpoint-status/v2"
+                if input_checkpoint_ref is not None:
+                    status.update(input_checkpoint_ref=input_checkpoint_ref, continuation=result["continuation"],
+                                  checkpoint_ref={"path": os.path.abspath(args.output), "bytes": len(raw),
+                                                  "sha256": hashlib.sha256(raw).hexdigest()})
+                    status["schema"] = ("legal-ir-agent-operation-checkpoint-status/v2" if operation_event
+                                        else "legal-ir-agent-turn-checkpoint-status/v3")
                 print(json.dumps(status, sort_keys=True), flush=True)
         else:
             _write_handoff_metadata_v2(args.output, raw)
