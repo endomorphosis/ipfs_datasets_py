@@ -1374,6 +1374,8 @@ class UnifiedProofEntry:
 
     def age_seconds(self, *, now: float | None = None) -> float:
         current = time.time() if now is None else float(now)
+        if not math.isfinite(current):
+            raise DuckDBProofStoreError("observation time must be finite")
         return max(0.0, current - self.created_at)
 
     def is_expired(
@@ -1388,6 +1390,8 @@ class UnifiedProofEntry:
             if self.polarity is CachePolarity.NEGATIVE
             else positive_ttl_seconds
         )
+        if type(ttl) is not int and not math.isfinite(ttl):
+            raise DuckDBProofStoreError("selected TTL must be finite")
         if ttl <= 0:
             return False
         return self.age_seconds(now=now) > ttl

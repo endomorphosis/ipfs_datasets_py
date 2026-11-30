@@ -1226,3 +1226,111 @@ def test_verification_cache_entry_still_validates_int_subclass_finiteness():
             positive_ttl_seconds=NonfiniteTTL(10), negative_ttl_seconds=5, now=111.0,
         )
     assert entry.to_dict() == before
+
+
+# Direct unified-entry time helpers mirror the verification-entry contract.
+@pytest.mark.parametrize("operation", ["age_seconds", "is_expired"])
+@pytest.mark.parametrize(
+    "bad_now",
+    [float("nan"), float("inf"), -float("inf")],
+    ids=["nan", "positive_infinity", "negative_infinity"],
+)
+def test_unified_proof_entry_direct_rejects_nonfinite_observation_time(operation, bad_now):
+    entry = UnifiedProofEntry.from_typed_result(
+        _unified_key(), _theorem(), created_at=100,
+    )
+    before = entry.to_dict()
+    with pytest.raises(DuckDBProofStoreError, match="observation time must be finite"):
+        if operation == "age_seconds":
+            entry.age_seconds(now=bad_now)
+        else:
+            entry.is_expired(
+                now=bad_now, positive_ttl_seconds=10, negative_ttl_seconds=5,
+            )
+    assert entry.to_dict() == before
+
+
+@pytest.mark.parametrize(
+    "bad_ttl",
+    [float("nan"), float("inf"), -float("inf")],
+    ids=["nan", "positive_infinity", "negative_infinity"],
+)
+def test_unified_proof_entry_direct_rejects_nonfinite_selected_ttl(bad_ttl):
+    entry = UnifiedProofEntry.from_typed_result(
+        _unified_key(), _theorem(), created_at=100,
+    )
+    before = entry.to_dict()
+    with pytest.raises(DuckDBProofStoreError, match="selected TTL must be finite"):
+        entry.is_expired(
+            now=111, positive_ttl_seconds=bad_ttl, negative_ttl_seconds=5,
+        )
+    assert entry.to_dict() == before
+
+
+def test_unified_proof_entry_direct_preserves_finite_age_strict_expiry_and_zero_ttl():
+    entry = UnifiedProofEntry.from_typed_result(
+        _unified_key(), _theorem(), created_at=100,
+    )
+    before = entry.to_dict()
+    assert entry.age_seconds(now=99) == 0
+    assert entry.age_seconds(now=100) == 0
+    assert entry.age_seconds(now=110) == 10
+    assert entry.age_seconds(now=111) == 11
+    assert entry.is_expired(
+        now=110, positive_ttl_seconds=10, negative_ttl_seconds=5,
+    ) is False
+    assert entry.is_expired(
+        now=111, positive_ttl_seconds=10, negative_ttl_seconds=5,
+    ) is True
+    assert entry.is_expired(
+        now=1_000_000, positive_ttl_seconds=0, negative_ttl_seconds=5,
+    ) is False
+    assert entry.to_dict() == before
+
+
+@pytest.mark.parametrize(
+    "ttl",
+    [pytest.param(10**400, id="large-positive"),
+     pytest.param(-(10**400), id="large-negative")],
+)
+def test_unified_proof_entry_direct_preserves_large_finite_integer_ttl(ttl):
+    entry = UnifiedProofEntry.from_typed_result(
+        _unified_key(), _theorem(), created_at=100.0,
+    )
+    before = entry.to_dict()
+    assert entry.is_expired(
+        positive_ttl_seconds=ttl, negative_ttl_seconds=5, now=111.0,
+    ) is False
+    assert entry.to_dict() == before
+
+
+def test_unified_proof_entry_direct_still_validates_int_subclass_finiteness():
+    class NonfiniteTTL(int):
+        def __float__(self):
+            return float("nan")
+
+    entry = UnifiedProofEntry.from_typed_result(
+        _unified_key(), _theorem(), created_at=100.0,
+    )
+    before = entry.to_dict()
+    with pytest.raises(DuckDBProofStoreError, match="selected TTL must be finite"):
+        entry.is_expired(
+            positive_ttl_seconds=NonfiniteTTL(10), negative_ttl_seconds=5, now=111.0,
+        )
+    assert entry.to_dict() == before
+
+
+@pytest.mark.parametrize(
+    "unobserved_now",
+    [float("nan"), float("inf"), -float("inf"), None],
+    ids=["nan", "positive_infinity", "negative_infinity", "clock_default"],
+)
+def test_unified_proof_entry_direct_zero_ttl_keeps_observation_short_circuit(unobserved_now):
+    entry = UnifiedProofEntry.from_typed_result(
+        _unified_key(), _theorem(), created_at=100,
+    )
+    before = entry.to_dict()
+    assert entry.is_expired(
+        now=unobserved_now, positive_ttl_seconds=0, negative_ttl_seconds=5,
+    ) is False
+    assert entry.to_dict() == before
