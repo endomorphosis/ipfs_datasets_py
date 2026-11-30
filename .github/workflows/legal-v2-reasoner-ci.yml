@@ -10,6 +10,7 @@ on:
       - develop
     paths:
       - "ipfs_datasets_py/logic/**"
+      - "ipfs_datasets_py/utils/cid_utils.py"
       - "tests/unit/logic/**"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
@@ -60,6 +61,7 @@ on:
       - develop
     paths:
       - "ipfs_datasets_py/logic/**"
+      - "ipfs_datasets_py/utils/cid_utils.py"
       - "tests/unit/logic/**"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
@@ -835,15 +837,41 @@ jobs:
           -v --tb=short --junitxml=native-preservation-junit.xml
         python - <<'WHOLE_NORM_JUNIT'
         import xml.etree.ElementTree as ET
-        module = "test_legal_corpus_definition_use_native_v2"
-        prefix = "test_whole_norm_definition_application_installed_lean_checks_all30_and_original_models"
-        expected = {prefix + "[default]", prefix + "[source-use]"}
-        cases = [case for case in ET.parse("native-preservation-junit.xml").getroot().iter("testcase")
-                 if case.get("classname", "").rsplit(".", 1)[-1] == module]
+
+        preservation_names = {
+            "test_installed_lean_legacy_unary_preservation",
+            "test_installed_lean_relational_preservation[O]",
+            "test_installed_lean_relational_preservation[P]",
+            "test_installed_lean_relational_preservation[F]",
+            "test_installed_lean_counted_preservation",
+            "test_installed_lean_mixed_reviewed_graph_preservation",
+            "test_installed_lean_mixed_complete_grammar_preservation[O]",
+            "test_installed_lean_mixed_complete_grammar_preservation[P]",
+            "test_installed_lean_mixed_complete_grammar_preservation[F]",
+            "test_installed_lean_mixed_retained_unreviewed_hypothesis_preservation[0]",
+            "test_installed_lean_mixed_retained_unreviewed_hypothesis_preservation[1]",
+            "test_installed_lean_quantity_preservation[at_least-0]",
+            "test_installed_lean_quantity_preservation[at_least-2]",
+            "test_installed_lean_quantity_preservation[exactly-0]",
+            "test_installed_lean_quantity_preservation[exactly-2]",
+            "test_installed_lean_threshold_preservation[0-None]",
+            "test_installed_lean_threshold_preservation[5-None]",
+            "test_installed_lean_threshold_preservation[10-counted-nat-expanded-capacity/v1]",
+            "test_installed_lean_threshold_preservation[13-counted-nat-expanded-capacity/v1]",
+        }
+        whole_norm = "test_whole_norm_definition_application_installed_lean_checks_all30_and_original_models"
+        expected = {
+            ("test_legal_native_ast_preservation_native", name) for name in preservation_names
+        } | {
+            ("test_legal_corpus_definition_use_native_v2", f"{whole_norm}[{profile}]")
+            for profile in ("default", "source-use")
+        }
+        cases = list(ET.parse("native-preservation-junit.xml").getroot().iter("testcase"))
+        observed = {(case.get("classname", "").rsplit(".", 1)[-1], case.get("name")) for case in cases}
         outcomes = ("failure", "error", "skipped")
-        if (len(cases) != 2 or {case.get("name") for case in cases} != expected
+        if (len(cases) != len(expected) or observed != expected
                 or any(child.tag in outcomes for case in cases for child in case)):
-            raise SystemExit("expected both whole-norm installed Lean cases to pass without skips")
+            raise SystemExit("expected all selected installed Lean preservation and whole-norm cases to pass exactly once")
         WHOLE_NORM_JUNIT
       if: ${{ matrix.group == 'native' }}
     - name: Retain validation evidence for ${{ matrix.lane }}
