@@ -704,7 +704,8 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
         "provenance_kind": report["provenance_kind"], "permitted_uses": report["permitted_uses"],
         "semantic_admission_replayed": True, "semantic_use_eligible": report["semantic_use_eligible"],
         "fictional_fixture_allowed": allow_fictional_fixture,
-        "training_mask": report.get("training_mask", 0), "evaluation_gold_mask": report.get("evaluation_gold_mask", 0),
+        "training_mask": 0 if blocked else report.get("training_mask", 0),
+        "evaluation_gold_mask": 0 if blocked else report.get("evaluation_gold_mask", 0),
         "proof_authority": False, "lean_corpus_authority": False, "corpus_admitted": False,
         "training_executed": False, "implementation": implementation,
         "exposure_declaration_only": True,
@@ -791,6 +792,7 @@ def _validate_reviewed_source_span_consumer_binding(binding, rows, *, split_mani
         receipt["status"] = "blocked"
         receipt["ready_row_count"] = 0
         receipt["blocked_row_count"] = receipt["row_count"]
+        receipt["training_mask"] = receipt["evaluation_gold_mask"] = 0
         receipt["blockers"].append({"reason": "reviewed_admission_identity_changed"})
         for record in receipt["rows"]:
             record["status"] = "blocked"

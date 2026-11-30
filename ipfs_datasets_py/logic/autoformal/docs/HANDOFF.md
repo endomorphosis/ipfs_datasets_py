@@ -4887,3 +4887,10 @@ The selected fictional `lean-kernel-verification/v3` cache case passed on Datase
 The existing retention evaluator compares reviewed V2 and V3 single-context records and V4 aggregate-context records. The comparison fixes the saved TRAIN commitments and full examples, source rows, context receipts, encoder and compiler inputs, and budgets across both sides. It checks both saved admissions and their row and cache commitments before scoring either side, then recomputes the reported metrics. The emitted flags remain `current_training_admission_replayed=False` and `training_review_signatures_reverified=False`.
 
 The unchanged evaluator refused the new aggregate case after fixture setup. On the candidate, 36 rich-context cases and 34 source-only regressions passed in two ordinary validation cohorts using fictional signed review fixtures and authored callbacks. This run supplies software test evidence only. Model training and evaluation, legal meaning, Native proofs, and corpus qualification remain outside its scope. [Qualification receipt](/tmp/LegalIR-6b46-rich-retention-ordinary-QOekJ4Vn/actual-rich-context-candidate-qualification-closed.json)
+
+
+## Phase 2 masks on blocked reviewed consumer receipts
+
+The shared V2 and V3 consumer receipt paths clear both the training and gold evaluation masks when a batch is blocked, including a refusal after admission identity changes. The underlying admission assessment and the ready receipt rules remain intact. A refusal on exit still does not undo callback effects.
+
+The unchanged consumer passed the ready control and failed all three blocked-mask controls. The candidate passed all 26 selected cases, including the same four controls and 22 retained fictional signed-review regressions. The nonzero mask controls exercise the consumer interface with a stubbed admission assessment. The run establishes no statutory meaning or production admission. [Qualification receipt](/tmp/LegalIR-33c602-P2-blocked-consumer-masks-qh11c6rg/actual-blocked-consumer-masks-ordinary26-closed.json)

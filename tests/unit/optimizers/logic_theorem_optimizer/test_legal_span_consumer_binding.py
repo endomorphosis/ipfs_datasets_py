@@ -605,6 +605,53 @@ def reviewed_consume(binding, rows, options, consumer):
         **reviewed_validation_inputs(options), consumer=consumer)
 
 
+@pytest.mark.parametrize("disposition", ["ready", "exposure_mismatch", "use_not_permitted", "identity_changed"])
+def test_reviewed_blocked_consumer_receipt_withholds_admission_masks(monkeypatch, disposition):
+    # Model the admission interface's nonzero masks without claiming any real statutory review.
+    rows, options, _ = reviewed_case(monkeypatch, provenance="statutory")
+    replay = options["admission_inputs"]
+    report = replay["test_report"]
+    report.update(permitted_uses=["training", "heldout_evaluation"], training_mask=1, evaluation_gold_mask=1)
+    if disposition == "exposure_mismatch":
+        options["exposure_records"][0]["target_exposure"] = "unknown"
+        options["expected_exposure_sha256"] = digest(options["exposure_records"])
+    if disposition == "use_not_permitted":
+        report.update(permitted_uses=["heldout_evaluation"], training_mask=0)
+    options["expected_admission_inputs_sha256"] = owner.reviewed_admission_inputs_sha256(replay)
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+    before = binding.receipt()
+    calls = []
+
+    if disposition == "ready":
+        reviewed_consume(binding, rows, options, calls.append)
+        assert calls == [rows] and before["status"] == "ready"
+        assert (before["training_mask"], before["evaluation_gold_mask"]) == (1, 1)
+        return
+
+    if disposition == "identity_changed":
+        assert before["status"] == "ready"
+        replay["expected_registry_sha256"] = "f" * 64
+        fresh_options = {**options, "expected_admission_inputs_sha256": owner.reviewed_admission_inputs_sha256(replay)}
+        fresh = owner.prepare_reviewed_source_span_consumer_binding_v2(rows, **fresh_options).receipt()
+        assert fresh["status"] == "ready" and fresh["admission_identity_sha256"] != before["admission_identity_sha256"]
+        reason = "reviewed_admission_identity_changed"
+    elif disposition == "exposure_mismatch":
+        reason = "exposure_declaration_does_not_match_operation"
+    else:
+        reason = "operation_not_reviewed_permitted"
+
+    with pytest.raises(owner.SourceSpanConsumerBindingError) as refusal:
+        reviewed_consume(binding, rows, options, calls.append)
+    receipt = refusal.value.receipt
+    assert calls == [] and receipt["status"] == "blocked" and receipt["ready_row_count"] == 0
+    assert receipt["semantic_use_eligible"] is True
+    assert any(blocker["reason"] == reason for blocker in receipt["blockers"])
+    if disposition != "identity_changed":
+        assert (before["training_mask"], before["evaluation_gold_mask"]) == (0, 0)
+    assert (receipt["training_mask"], receipt["evaluation_gold_mask"]) == (0, 0)
+    assert binding.receipt() == before and report["evaluation_gold_mask"] == 1
+
+
 @pytest.mark.parametrize("operation", ["training", "hparam_selection"])
 def test_reviewed_complete_target_is_preserved_and_admission_replayed_at_dispatch(monkeypatch, operation):
     rows, options, replays = reviewed_case(monkeypatch, operation=operation)
