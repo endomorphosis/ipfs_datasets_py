@@ -4875,3 +4875,8 @@ The counted and parent profiles now pin the current canonical graph dependency. 
 ## Evidence690 — Validate direct unified proof cache time inputs
 
 Direct unified proof-entry age and expiry checks now reject nonfinite inputs. Disabled TTL still avoids reading the clock, and large finite integer TTLs keep their existing behavior. All 145 owning cases passed, including 128 retained cases and 17 additions. [Exact qualification evidence](/tmp/Guide689-P1-unified-entry-ordinary-rv89hcus/actual-composed-qualification-Evidence690.json)
+
+
+## Current managed Lean proof-cache replay
+
+The selected fictional `lean-kernel-verification/v3` cache case passed on Datasets `92767195` with Lean 4.34.1. The run made one version probe and two compiler calls. It reopened the cache, reused the exact record, and refused three artifact and six context mismatches with zero additional Native calls. The Native and parent processes were reaped, and the recorded Source and resource custody closed. [Managed cache qualification](/tmp/LegalIR-D927-current-managed-cache-Native1-6FEDQDH7/actual-current-D927-native-proof-cache-qualified-closed.json)
