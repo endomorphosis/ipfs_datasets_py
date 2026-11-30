@@ -1,5 +1,11 @@
 # Current handoff
 
+## Reconcile durable proof-cache selectors on reload
+
+Reload refuses conflicting explicit selections for the same source and profile before replacing any verified indexes. A single explicit selection in a partial legacy index also supplies its matching inferred selector. Other source selections and exact historical CID reads retain their behavior.
+
+The same 22 guarded local ordinary cases went from 18 passes and four expected failures to 22 passes. The four failures covered both explicit conflict orientations and both partial legacy selector layouts. Collection, call and JUnit order matched, with unchanged source fences and closed custody. [Qualification](/tmp/LegalIR-current-proof-index-consistency-VxbP2dUS/actual-proof-cache-index-consistency-ordinary22-local-closed.json)
+
 The reviewed graph adapter detaches its inputs once, then recomputes the same bounded commitment at both custody checkpoints without constructing more input copies. The source-bound input and producer checks remain separate. In a fictional V3 replay, the observed full-envelope snapshot count fell from five to one. Eight software cases passed across V2, V3 and source-bound V4, including the five existing custody mutations. The mixed release suite and its elapsed time remain unqualified.
 
 ## Graph dependency invalidation observation consistency

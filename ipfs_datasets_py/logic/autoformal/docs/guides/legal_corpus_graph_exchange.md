@@ -282,3 +282,5 @@ The dependency owner captures each caller-supplied observation map before using 
 ## Reviewed graph custody commitments
 
 The reviewed graph adapter detaches its inputs once, then recomputes the same bounded commitment at both custody checkpoints without constructing more input copies. The source-bound input and producer checks remain separate. In a fictional V3 replay, the observed full-envelope snapshot count fell from five to one. Eight software cases passed across V2, V3 and source-bound V4, including the five existing custody mutations. The mixed release suite and its elapsed time remain unqualified.
+
+One unprofiled serial case-41 comparison passed on `e78985f8` and `1e570e50`. Test-loop CPU time was 143.45 and 141.74 seconds. Wall time was 158.69 and 156.92 seconds. The 53-case release budget still requires its own qualification. [Timing evidence](/tmp/LegalIR-matched-case41-zdWHfKQn/actual-matched-case41-timing-closed.json)
