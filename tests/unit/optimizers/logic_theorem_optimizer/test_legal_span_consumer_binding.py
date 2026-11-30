@@ -1131,7 +1131,8 @@ def test_reviewed_v3_current_trust_source_and_resealed_ir_mutations_block_old_re
     assert callbacks == []
 
 
-def test_reviewed_v3_changed_governing_definition_dependency_blocks_old_ready_binding():
+@pytest.mark.parametrize("change", ["bytes", "version", "bytes_and_version"])
+def test_reviewed_v3_changed_governing_definition_dependency_blocks_old_ready_binding(change):
     helper, admission, current, _, _ = reviewed_public_mixed_consumer_case()
     declaration = current["declaration"]
     definition = next(unit for unit in declaration["units"] if unit["kind"] == "definition")
@@ -1176,15 +1177,31 @@ def test_reviewed_v3_changed_governing_definition_dependency_blocks_old_ready_bi
     relational_before = deepcopy(current["relational_inputs"])
     declaration_before = deepcopy(declaration)
     previous_pin = reference["dependency_sha256"]
-    dependency = b"Second version of a fictional governing-definition dependency."
-    reference["dependency_sha256"] = helper.fixture.sha(dependency)
-    reference["version"] += ":successor"
-    current["evidence"][dependency_id] = dependency
-    assert reference["dependency_sha256"] != previous_pin
+    previous_version = reference["version"]
+    previous_dependency = current["evidence"][dependency_id]
+    if change in {"bytes", "bytes_and_version"}:
+        dependency = b"Second version of a fictional governing-definition dependency."
+        reference["dependency_sha256"] = helper.fixture.sha(dependency)
+        current["evidence"][dependency_id] = dependency
+    if change in {"version", "bytes_and_version"}:
+        reference["version"] += ":successor"
+    if change == "version":
+        assert current["evidence"][dependency_id] == previous_dependency
+        assert reference["dependency_sha256"] == previous_pin
+    else:
+        assert current["evidence"][dependency_id] != previous_dependency
+        assert reference["dependency_sha256"] != previous_pin
+    if change == "bytes":
+        assert reference["version"] == previous_version
+    else:
+        assert reference["version"] == previous_version + ":successor"
     expected_declaration = deepcopy(declaration_before)
     expected_reference = next(row for row in expected_declaration["cross_references"]
                               if row["dependency_artifact_id"] == dependency_id)
-    expected_reference.update(dependency_sha256=reference["dependency_sha256"], version=reference["version"])
+    if change in {"bytes", "bytes_and_version"}:
+        expected_reference["dependency_sha256"] = reference["dependency_sha256"]
+    if change in {"version", "bytes_and_version"}:
+        expected_reference["version"] = reference["version"]
     current["preparation"] = helper.prepare(admission, current)
     helper.refresh_signed_reviews(current, admission)
     helper.assert_signatures_valid(current)
@@ -1196,7 +1213,11 @@ def test_reviewed_v3_changed_governing_definition_dependency_blocks_old_ready_bi
     assert current["relational_inputs"] == relational_before
     assert dependency_id in current["preparation"]["subject"]["required_dependency_ids"]
     dependency = next(row for row in current["manifest"]["artifacts"] if row["artifact_id"] == dependency_id)
-    assert dependency["artifact_sha256"] == reference["dependency_sha256"] != previous_pin
+    assert dependency["artifact_sha256"] == reference["dependency_sha256"]
+    if change == "version":
+        assert dependency["artifact_sha256"] == previous_pin
+    else:
+        assert dependency["artifact_sha256"] != previous_pin
     selected = next(unit for unit in current["preparation"]["units"] if unit["unit_id"] == selected_id)
     assert selected["source_text"] == rows[0]["source_text"]
     assert selected["canonical_ir"] == rows[0]["canonical_ir"]
