@@ -1,5 +1,25 @@
 # Current handoff
 
+## Durable owned-operation handoffs — isolated implementation
+
+`supervisor_loop.prepare_agent_operation_checkpoint_v1` extends the existing recovery owner. Each already charged task can retain up to 64 append-only `owned_operations`. An immutable handoff binds the task/operation key, original thread/turn, generation, exact exclusive scopes, typed scheduler/exec/native handle (or explicit unknown) and normalized absolute closeout path/schema. Operation identities and typed handles cannot acquire another task owner, including through retained history. A stopped owner cannot register another operation; a duplicate exact event is idempotent.
+
+Use the existing `agent-turn-recovery` CLI with `--inputs frontier.json --operation-event event.json --output checkpoint.json --checkpoint-status`. The event schema is `legal-ir-agent-operation-event/v1`, action `register` or `record_closeout`; its payload is respectively `handoff` or `closeout`. Registration uses `legal-ir-owned-operation-handoff/v1`. Retain the returned checkpoint reference and digest before making a handoff claim. Acknowledgement follows exclusive creation, file and directory fsync, and identity checks. A known closeout path can be registered before launch; unknown handles remain explicitly unknown. This command does not launch or poll the operation.
+
+After lost agent context, inspect the exact saved checkpoint:
+
+```sh
+python -I -B scripts/ops/legal_ir/run_autoformal_supervisor.py agent-turn-recovery \
+  --inputs /absolute/saved/checkpoint.json --inspect-checkpoint \
+  --expected-checkpoint-sha256 EXACT_SAVED_SHA256
+```
+
+Inspection authenticates raw bytes, checks saved event/frontier commitments and returns the retained owner and closeout locator. It opens no referenced receipt, observes no current runtime and writes no checkpoint. Saved status never establishes current process closure.
+
+Closeout schema `legal-ir-owned-operation-closeout/v1` binds the exact handoff digest, generation and receipt descriptor, with independent operation/owner/Source/compute/storage checks. The existing operation owner/verifier authenticates those bytes and checks before submission. This adapter validates supplied metadata, not receipt truth. Status is `closure_metadata_recorded`; separate provider cleanup evidence is still required. Partial closeouts retain occupancy. Policy holds, dependencies, original errors, charged attempts and admission remain effective. Retry, owner resume, goal mutation, budget reset and dispatch flags stay false.
+
+Isolated qualification passed **143 tests and 258 subtests, zero failures/errors/skips**, against the published `d0354907` owner/helper/CLI with namespace bootstrap. [Exact local result](/tmp/legal-agent-operation-handoff-t08md0qs/worktree/workspace/test-logs/agent-operation-handoff/final-143-adversarial/qualification.json). The original missing-handoff and cross-task collision failures, and the later parser-test assumption failure, remain recorded. Package initialization, live scheduler/provider integration and canonical adoption remain unqualified. The earlier unknown Native custody is not reclassified; the full eight-phase objective remains active.
+
 ## Canonical CID parsing for corpus digest checks
 
 Legal corpus digest checks reuse the result of canonical CID parsing for the independent SHA-256 comparison. The parser still checks spelling, codec, hash and digest width. The original string return and dependency and field error order are preserved. Both owning test files passed 57 cases. The existing loaded-owner registry test also passed. Archived span audit pins retain their original source revisions. [Software qualification](/tmp/LegalIR-canonical-cid-reuse-LON73xX9/actual-cid-final-compatibility-qualification-closed.json)

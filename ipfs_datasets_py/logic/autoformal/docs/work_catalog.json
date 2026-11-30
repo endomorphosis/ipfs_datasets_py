@@ -5822,6 +5822,24 @@
         "publication_status": "local_uncommitted",
         "task_and_component_population_unchanged": true
       },
+      "agent_owned_operation_handoff_v1": {
+        "api": [
+          "prepare_agent_operation_checkpoint_v1",
+          "inspect_agent_turn_checkpoint_v1"
+        ],
+        "cli": "scripts/ops/legal_ir/run_autoformal_supervisor.py agent-turn-recovery --operation-event | --inspect-checkpoint",
+        "implementation_status": "isolated_private_pending_canonical_and_live_integration",
+        "qualification": {
+          "tests": 143,
+          "subtests": 258,
+          "failures": 0,
+          "errors": 0,
+          "skips": 0,
+          "path": "/tmp/legal-agent-operation-handoff-t08md0qs/worktree/workspace/test-logs/agent-operation-handoff/final-143-adversarial/qualification.json"
+        },
+        "scope": "Durable original-owner handoff and authenticated saved-checkpoint inspection only. Caller authenticates closeouts. No current runtime observation, retry, dispatch, goal mutation, budget reset or legal admission.",
+        "preserved": "Original errors, policy holds, charged attempts, task scopes and histories. All task/component/selected-evidence populations unchanged."
+      },
       "agent_turn_observation_checkpoint_v1": {
         "api": "prepare_agent_turn_recovery_checkpoint_v1",
         "structured_provider_policy_recovery": {

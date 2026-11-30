@@ -1668,3 +1668,603 @@ class AgentTurnObservationCheckpointCliTests(unittest.TestCase):
                     code, stdout, stderr = self.invoke(self.argv(source, event, output) + ['--checkpoint-status'])
                 self.assertEqual((code, stdout), (2, ''))
                 self.assertIn('changed during directory sync', json.loads(stderr)['error'])
+
+
+class AgentOwnedOperationHandoffTests(unittest.TestCase):
+    def snapshot(self):
+        return AgentTurnObservationCheckpointTests().snapshot()
+
+    def handoff(self, snapshot=None):
+        snapshot = self.snapshot() if snapshot is None else snapshot
+        owner = next(row for row in snapshot['tasks'] if row['task_id'] == 'owner')
+        return {
+            'schema': 'legal-ir-owned-operation-handoff/v1',
+            'operation_id': 'native:original', 'generation': 1,
+            'task_id': 'owner', 'operation_key': owner['operation_key'],
+            'thread_id': 'original-thread:owner', 'turn_id': 'original-turn:owner',
+            'exclusive_keys': deepcopy(owner['exclusive_keys']),
+            'handle': {'kind': 'scheduler_job', 'id': 'run:original'},
+            'closeout_ref': {'path': '/owned-runs/original/closeout.json',
+                             'schema': 'owned-native-closeout/v1'},
+        }
+
+    def with_operation(self):
+        snapshot = self.snapshot()
+        snapshot['tasks'][0]['owned_operations'] = [
+            {'handoff': self.handoff(snapshot), 'closeout': None}]
+        return snapshot
+
+    def operation_event(self, action='register', payload=None, snapshot=None):
+        if payload is None:
+            payload = self.handoff(snapshot)
+        return {
+            'schema': 'legal-ir-agent-operation-event/v1', 'action': action,
+            'task_id': 'owner', 'thread_id': 'original-thread:owner', 'turn_id': 'original-turn:owner',
+            'handoff' if action == 'register' else 'closeout': deepcopy(payload),
+        }
+
+    def register(self, snapshot=None, handoff=None):
+        snapshot = self.snapshot() if snapshot is None else snapshot
+        return supervisor_loop.prepare_agent_operation_checkpoint_v1(
+            snapshot, self.operation_event(payload=handoff, snapshot=snapshot))
+
+    def closeout(self, handoff=None):
+        handoff = self.handoff() if handoff is None else handoff
+        return {
+            'schema': 'legal-ir-owned-operation-closeout/v1',
+            'operation_id': handoff['operation_id'], 'generation': handoff['generation'],
+            'handoff_sha256': hashlib.sha256(
+                supervisor_loop._handoff_reconciliation_bytes_v2(handoff)).hexdigest(),
+            'receipt_ref': {**handoff['closeout_ref'], 'bytes': 512, 'sha256': 'c' * 64},
+            'checks': {key: True for key in ('operation_terminal', 'owner_and_children_closed',
+                       'source_custody_closed', 'compute_custody_closed', 'storage_accounting_closed')},
+        }
+
+    def record_closeout(self, snapshot, closeout=None):
+        return supervisor_loop.prepare_agent_operation_checkpoint_v1(
+            snapshot, self.operation_event('record_closeout', self.closeout() if closeout is None else closeout))
+
+    def test_stopped_turn_keeps_typed_operation_and_closeout_locator_visible(self):
+        result = supervisor_loop.prepare_agent_turn_recovery_checkpoint_v1(
+            self.with_operation(), AgentTurnObservationCheckpointTests().event(cleanup=False))
+        rows = result.get('owned_operation_status', [])
+        self.assertEqual([row['operation_id'] for row in rows], ['native:original'])
+        self.assertEqual(rows[0]['custody_status'], 'unverified')
+        self.assertEqual(rows[0]['closeout_ref']['path'], '/owned-runs/original/closeout.json')
+        self.assertEqual(rows[0]['handle'], {'kind': 'scheduler_job', 'id': 'run:original'})
+        self.assertEqual(result['occupied_slots'], 1)
+        self.assertEqual(result['cleanup_required'], ['owner'])
+        self.assertIs(result['dispatch_authorized'], False)
+
+    def test_task_stop_cannot_claim_cleanup_of_unclosed_owned_operation(self):
+        with self.assertRaises(ValueError):
+            supervisor_loop.prepare_agent_turn_recovery_checkpoint_v1(
+                self.with_operation(), AgentTurnObservationCheckpointTests().event(cleanup=True))
+
+    def test_retained_owned_handoff_cannot_be_replaced(self):
+        snapshot = self.with_operation()
+        first = supervisor_loop.plan_agent_turn_recovery_v2(snapshot)
+        snapshot['operation_history'] = first['operation_history']
+        changed = deepcopy(snapshot)
+        changed['tasks'][0]['owned_operations'][0]['handoff']['closeout_ref']['path'] = 'saved/replaced.json'
+        with self.assertRaises(ValueError):
+            supervisor_loop.plan_agent_turn_recovery_v2(changed)
+
+    def test_owned_operation_and_handle_cannot_acquire_another_task_owner(self):
+        for collision, omit_original in [('identity', False), ('handle', False), ('handle', True)]:
+            snapshot = self.with_operation()
+            prior = supervisor_loop.plan_agent_turn_recovery_v2(snapshot)
+            other = task('other', keys=['different-root'], used=1)
+            handoff = self.handoff()
+            handoff.update(task_id='other', operation_key=other['operation_key'],
+                           thread_id='original-thread:other', turn_id='original-turn:other',
+                           exclusive_keys=other['exclusive_keys'])
+            if collision == 'identity':
+                handoff['handle']['id'] = 'different-handle'
+            else:
+                handoff['operation_id'] = 'different-operation'
+            other['owned_operations'] = [{'handoff': handoff, 'closeout': None}]
+            snapshot['tasks'].append(other)
+            snapshot['observations'].append(observation('other', status='inProgress', cleanup=False))
+            if omit_original:
+                snapshot['operation_history'] = prior['operation_history']
+                snapshot['tasks'] = [row for row in snapshot['tasks'] if row['task_id'] != 'owner']
+                snapshot['observations'] = [row for row in snapshot['observations'] if row['task_id'] != 'owner']
+            with self.subTest(collision=collision, omit_original=omit_original), self.assertRaises(ValueError):
+                supervisor_loop.plan_agent_turn_recovery_v2(snapshot)
+
+    def test_registration_preserves_inputs_order_budgets_and_no_authority(self):
+        snapshot = self.snapshot()
+        snapshot['tasks'][0]['max_attempts'] = 7
+        event = self.operation_event(snapshot=snapshot)
+        original = deepcopy((snapshot, event))
+        result = supervisor_loop.prepare_agent_operation_checkpoint_v1(snapshot, event)
+        self.assertEqual((snapshot, event), original)
+        self.assertEqual([row['task_id'] for row in result['next_frontier']['tasks']],
+                         [row['task_id'] for row in snapshot['tasks']])
+        owner = next(row for row in result['next_frontier']['tasks'] if row['task_id'] == 'owner')
+        self.assertEqual((owner['attempts_used'], owner['max_attempts']), (1, 7))
+        self.assertEqual(result['operation_checkpoint']['event'], event)
+        for key in ('dispatch_authorized', 'retries_authorized', 'attempt_budgets_reset',
+                    'workers_started', 'owner_resume_authorized', 'goal_mutation_authorized',
+                    'goal_complete', 'admitted'):
+            self.assertIs(result[key], False, key)
+        self.assertIs(result['requires_durable_checkpoint_before_claim'], True)
+        result['next_frontier']['tasks'][0]['task_id'] = 'changed-output'
+        self.assertEqual((snapshot, event), original)
+
+    def test_duplicate_registration_is_idempotent_without_spending_attempt(self):
+        first = self.register()
+        second = self.register(first['next_frontier'])
+        self.assertEqual(first['next_frontier'], second['next_frontier'])
+        self.assertEqual(len(second['owned_operation_status']), 1)
+
+    def test_new_operation_after_owner_stop_is_rejected_but_exact_handoff_survives(self):
+        first = self.register()
+        stopped = supervisor_loop.prepare_agent_turn_recovery_checkpoint_v1(
+            first['next_frontier'], AgentTurnObservationCheckpointTests().event(cleanup=False))
+        repeated = self.register(stopped['next_frontier'])
+        self.assertEqual(repeated['next_frontier'], stopped['next_frontier'])
+        self.assertEqual(repeated['policy_holds'], stopped['policy_holds'])
+        changed = self.handoff()
+        changed['operation_id'] = 'new'
+        changed['handle']['id'] = 'run:new'
+        with self.assertRaises(ValueError): self.register(stopped['next_frontier'], changed)
+
+    def test_wrong_owner_scope_and_generation_fail_closed(self):
+        for field, value in [('task_id', 'different-task'), ('operation_key', 'different-operation'),
+                             ('thread_id', 'other-thread'), ('turn_id', 'other-turn'),
+                             ('exclusive_keys', ['different-root']), ('generation', False),
+                             ('generation', 0), ('generation', 2 ** 31)]:
+            with self.subTest(field=field, value=value):
+                handoff = self.handoff()
+                handoff[field] = value
+                with self.assertRaises(ValueError): self.register(handoff=handoff)
+        for field in ('task_id', 'thread_id', 'turn_id'):
+            with self.subTest(event_field=field):
+                event = self.operation_event()
+                event[field] = 'wrong'
+                with self.assertRaises(ValueError):
+                    supervisor_loop.prepare_agent_operation_checkpoint_v1(self.snapshot(), event)
+
+    def test_handoff_requires_charged_attempt_and_explicit_unknown_handle(self):
+        snapshot = self.snapshot()
+        snapshot['tasks'][0]['attempts_used'] = 0
+        with self.assertRaises(ValueError): self.register(snapshot)
+        handoff = self.handoff()
+        handoff['handle'] = None
+        result = self.register(handoff=handoff)
+        self.assertIsNone(result['owned_operation_status'][0]['handle'])
+        self.assertEqual(result['owned_operation_status'][0]['custody_status'], 'unverified')
+        self.assertEqual(result['occupied_slots'], 1)
+
+    def test_malformed_handoff_and_duplicate_handle_fail_closed(self):
+        for mutation in ('missing_reference', 'extra_authority', 'bad_handle', 'unknown_schema'):
+            handoff = self.handoff()
+            if mutation == 'missing_reference': del handoff['closeout_ref']
+            elif mutation == 'extra_authority': handoff['cleanup_confirmed'] = True
+            elif mutation == 'bad_handle': handoff['handle'] = {'kind': 'shell_command', 'id': 'opaque'}
+            else: handoff['schema'] = 'unsupported/v1'
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                self.register(handoff=handoff)
+        first = self.register()
+        second = self.handoff()
+        second['operation_id'] = 'different-operation'
+        with self.assertRaises(ValueError): self.register(first['next_frontier'], second)
+
+    def test_omitted_owner_keeps_handoff_and_occupied_capacity(self):
+        first = self.register()
+        omitted = deepcopy(first['next_frontier'])
+        omitted['tasks'] = [row for row in omitted['tasks'] if row['task_id'] != 'owner']
+        omitted['observations'] = []
+        result = supervisor_loop.plan_agent_turn_recovery_v2(omitted)
+        self.assertEqual(result['occupied_slots'], 1)
+        self.assertEqual(result['poll_targets'][0]['thread_id'], 'original-thread:owner')
+        self.assertEqual(result['owned_operation_status'][0]['operation_id'], 'native:original')
+
+    def test_legacy_missing_observation_is_unknown_not_free_capacity(self):
+        snapshot = self.with_operation()
+        legacy = {key: snapshot[key] for key in ('frontier_id', 'max_parallel', 'tasks', 'policy_holds')}
+        legacy.update(schema='legal-ir-agent-turn-frontier/v1', observations=[])
+        result = supervisor_loop.plan_agent_turn_recovery_v1(legacy)
+        self.assertEqual(result['occupied_slots'], 1)
+        self.assertEqual(result['poll_targets'][0]['status'], 'observation_unavailable')
+        self.assertNotIn('owner', result['selected_task_ids'])
+
+    def test_closeout_metadata_does_not_auto_confirm_turn_cleanup(self):
+        closed = self.record_closeout(self.register()['next_frontier'])
+        self.assertEqual(closed['owned_operation_status'][0]['custody_status'], 'closure_metadata_recorded')
+        self.assertEqual(closed['occupied_slots'], 1)
+        self.assertEqual(closed['cleanup_required'], ['owner'])
+        self.assertIs(closed['next_frontier']['observations'][0]['cleanup_confirmed'], False)
+
+    def test_closeout_binds_generation_receipt_and_every_custody_check(self):
+        first = self.register()
+        changes = [
+            (('operation_id',), 'different'), (('generation',), 2), (('generation',), True),
+            (('handoff_sha256',), 'd' * 64), (('receipt_ref', 'path'), 'saved/stale.json'),
+            (('receipt_ref', 'schema'), 'wrong/v1'), (('receipt_ref', 'bytes'), 0),
+            (('receipt_ref', 'sha256'), 'not-a-digest'),
+        ]
+        for key in self.closeout()['checks']:
+            changes += [(('checks', key), False), (('checks', key), 1)]
+        for path, value in changes:
+            with self.subTest(path=path, value=value):
+                closeout = self.closeout()
+                selected = closeout
+                for key in path[:-1]: selected = selected[key]
+                selected[path[-1]] = value
+                with self.assertRaises(ValueError): self.record_closeout(first['next_frontier'], closeout)
+        closeout = self.closeout()
+        del closeout['checks']['source_custody_closed']
+        with self.assertRaises(ValueError): self.record_closeout(first['next_frontier'], closeout)
+
+    def test_references_are_not_opened_and_no_process_or_network_is_polled(self):
+        first = self.register()
+        with ExitStack() as stack:
+            guards = [stack.enter_context(patch.object(Path, name,
+                      side_effect=AssertionError('receipt IO'))) for name in ('open', 'read_bytes')]
+            guards += [stack.enter_context(patch.object(subprocess, name,
+                       side_effect=AssertionError('process IO'))) for name in ('Popen', 'run')]
+            guards.append(stack.enter_context(patch.object(socket, 'create_connection',
+                          side_effect=AssertionError('network IO'))))
+            self.record_closeout(first['next_frontier'])
+            for guard in guards: guard.assert_not_called()
+
+    def test_closeout_is_idempotent_and_cannot_be_replaced_or_dropped(self):
+        first = self.record_closeout(self.register()['next_frontier'])
+        repeated = self.record_closeout(first['next_frontier'])
+        self.assertEqual(first['next_frontier'], repeated['next_frontier'])
+        changed = self.closeout()
+        changed['receipt_ref']['sha256'] = 'd' * 64
+        with self.assertRaises(ValueError): self.record_closeout(first['next_frontier'], changed)
+        for drop in ('closeout', 'operations'):
+            snapshot = deepcopy(first['next_frontier'])
+            owner = next(row for row in snapshot['tasks'] if row['task_id'] == 'owner')
+            if drop == 'closeout': owner['owned_operations'][0]['closeout'] = None
+            else: owner.pop('owned_operations')
+            with self.subTest(drop=drop), self.assertRaises(ValueError):
+                supervisor_loop.plan_agent_turn_recovery_v2(snapshot)
+
+    def test_terminal_observation_cannot_backdate_new_operation(self):
+        first = self.register()
+        changed = deepcopy(first['next_frontier'])
+        second = self.handoff()
+        second['operation_id'] = 'late'
+        second['handle']['id'] = 'run:late'
+        changed['tasks'][0]['owned_operations'].append({'handoff': second, 'closeout': None})
+        changed['observations'][0].update(status='failed', error=None, cleanup_confirmed=False)
+        with self.assertRaises(ValueError): supervisor_loop.plan_agent_turn_recovery_v2(changed)
+
+    def test_mixed_partial_closeout_holds_scope_and_complete_closeout_retains_policy(self):
+        snapshot = self.snapshot()
+        snapshot['tasks'] += [task('alias', operation='operation:owner'),
+                              task('dependent', dependencies=['owner']),
+                              task('overlap', keys=snapshot['tasks'][0]['exclusive_keys'])]
+        first = self.register(snapshot)
+        second = self.handoff()
+        second.update(operation_id='native:second', handle={'kind': 'native_run', 'id': 'run:second'})
+        second['closeout_ref']['path'] = '/owned-runs/second/closeout.json'
+        registered = self.register(first['next_frontier'], second)
+        failure = AgentTurnObservationCheckpointTests().event(cleanup=False)
+        stopped = supervisor_loop.prepare_agent_turn_recovery_checkpoint_v1(registered['next_frontier'], failure)
+        partial = self.record_closeout(stopped['next_frontier'])
+        done_event = deepcopy(failure)
+        done_event['cleanup_confirmed'] = True
+        with self.assertRaises(ValueError):
+            supervisor_loop.prepare_agent_turn_recovery_checkpoint_v1(partial['next_frontier'], done_event)
+        all_closed = self.record_closeout(partial['next_frontier'], self.closeout(second))
+        result = supervisor_loop.prepare_agent_turn_recovery_checkpoint_v1(all_closed['next_frontier'], done_event)
+        self.assertEqual(result['occupied_slots'], 0)
+        self.assertEqual(result['policy_holds'], stopped['policy_holds'])
+        self.assertIn('policy_refusal_requires_review', decision(result, 'alias')['reasons'])
+        self.assertEqual(decision(result, 'dependent')['unaccepted_dependencies'], ['owner'])
+        self.assertEqual(result['selected_task_ids'], ['independent', 'overlap'])
+        self.assertIs(result['dispatch_authorized'], False)
+        self.assertEqual(result['next_frontier']['tasks'][0]['attempts_used'], 1)
+
+    def test_pause_runwide_hold_and_capacity_remain_barriers(self):
+        for kind in ('pause', 'hold', 'capacity'):
+            snapshot = self.snapshot()
+            if kind == 'pause': snapshot['goal_control']['intent']['state'] = 'paused'
+            elif kind == 'hold':
+                snapshot['execution_hold'] = {'kind': 'operator', 'reason': 'original hold', 'evidence_refs': []}
+            else: snapshot['max_parallel'] = 1
+            result = self.register(snapshot)
+            with self.subTest(kind=kind):
+                self.assertEqual(result['selected_task_ids'], [])
+                self.assertIs(result['owner_resume_authorized'], False)
+                self.assertIs(result['goal_mutation_authorized'], False)
+
+    def test_operation_count_is_bounded(self):
+        snapshot = self.with_operation()
+        original = snapshot['tasks'][0]['owned_operations'][0]
+        snapshot['tasks'][0]['owned_operations'] = []
+        for i in range(65):
+            row = deepcopy(original)
+            row['handoff']['operation_id'] = 'operation:' + str(i)
+            row['handoff']['handle']['id'] = 'run:' + str(i)
+            snapshot['tasks'][0]['owned_operations'].append(row)
+        with self.assertRaises(ValueError): supervisor_loop.plan_agent_turn_recovery_v2(snapshot)
+
+
+class AgentOwnedOperationCheckpointCliTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        AgentTurnRecoveryCliTests.setUpClass()
+        cls.cli = AgentTurnRecoveryCliTests.cli
+
+    invoke = AgentTurnRecoveryCliTests.invoke
+
+    def inputs(self, root):
+        fixture = AgentOwnedOperationHandoffTests()
+        source, event, output = root/'frontier.json', root/'operation.json', root/'checkpoint.json'
+        source.write_text(json.dumps(fixture.snapshot()))
+        event.write_text(json.dumps(fixture.operation_event()))
+        return source, event, output
+
+    def argv(self, source, event, output):
+        return ['agent-turn-recovery', '--inputs', str(source), '--operation-event', str(event),
+                '--output', str(output), '--checkpoint-status']
+
+    def test_registration_acknowledges_only_durable_exact_checkpoint(self):
+        import os
+        with tempfile.TemporaryDirectory() as directory:
+            source, event, output = self.inputs(Path(directory))
+            original = (source.read_bytes(), event.read_bytes())
+            with patch.object(self.cli.os, 'fsync', wraps=os.fsync) as synced:
+                code, stdout, stderr = self.invoke(self.argv(source, event, output))
+            self.assertEqual((code, stderr), (0, ''))
+            self.assertEqual(synced.call_count, 2)
+            raw = output.read_bytes()
+            result, status = json.loads(raw), json.loads(stdout)
+            self.assertEqual(status['schema'], 'legal-ir-agent-operation-checkpoint-status/v1')
+            self.assertEqual(status['checkpoint_sha256'], hashlib.sha256(raw).hexdigest())
+            self.assertEqual(status['checkpoint_bytes'], len(raw))
+            self.assertEqual(status['checkpoint_ref'], {
+                'path': str(output), 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()})
+            self.assertEqual(status['next_frontier_sha256'], result['operation_checkpoint']['next_frontier_sha256'])
+            self.assertEqual(status['operation_action'], 'register')
+            self.assertEqual(status['owned_operations'][0]['closeout_ref']['path'], '/owned-runs/original/closeout.json')
+            self.assertEqual(status['owned_operations'][0]['custody_status'], 'unverified')
+            self.assertEqual(status['observed_turn_status'], 'inProgress')
+            self.assertIs(status['cleanup_confirmed'], False)
+            self.assertIs(status['dispatch_authorized'], False)
+            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+            self.assertEqual((source.read_bytes(), event.read_bytes()), original)
+
+    def test_stop_ack_exposes_closeout_locator_without_private_error_body(self):
+        fixture = AgentOwnedOperationHandoffTests()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, event, output = self.inputs(root)
+            source.write_text(json.dumps(fixture.register()['next_frontier']))
+            observation_path = root/'turn.json'
+            observed = AgentTurnObservationCheckpointTests().event(cleanup=False)
+            observed['turn']['error']['details']['private'] = 'PRIVATE_ERROR_BODY'
+            observation_path.write_text(json.dumps(observed))
+            argv = ['agent-turn-recovery', '--inputs', str(source), '--observation', str(observation_path),
+                    '--output', str(output), '--checkpoint-status']
+            code, stdout, stderr = self.invoke(argv)
+            self.assertEqual((code, stderr), (0, ''))
+            status = json.loads(stdout)
+            self.assertEqual(status['schema'], 'legal-ir-agent-turn-checkpoint-status/v2')
+            self.assertEqual(status['observed_turn_status'], 'failed')
+            self.assertIs(status['policy_hold_retained'], True)
+            self.assertIs(status['cleanup_confirmed'], False)
+            self.assertEqual(status['owned_operations'][0]['handle']['id'], 'run:original')
+            self.assertNotIn('PRIVATE_ERROR_BODY', stdout)
+            self.assertNotIn('saved/owner-turn.json', stdout)
+
+    def test_closeout_ack_keeps_turn_cleanup_separate(self):
+        fixture = AgentOwnedOperationHandoffTests()
+        registered = fixture.register()
+        stopped = supervisor_loop.prepare_agent_turn_recovery_checkpoint_v1(
+            registered['next_frontier'], AgentTurnObservationCheckpointTests().event(cleanup=False))
+        with tempfile.TemporaryDirectory() as directory:
+            source, event, output = self.inputs(Path(directory))
+            source.write_text(json.dumps(stopped['next_frontier']))
+            event.write_text(json.dumps(fixture.operation_event('record_closeout', fixture.closeout())))
+            code, stdout, stderr = self.invoke(self.argv(source, event, output))
+            self.assertEqual((code, stderr), (0, ''))
+            status, result = json.loads(stdout), json.loads(output.read_bytes())
+            self.assertEqual(status['operation_action'], 'record_closeout')
+            self.assertEqual(status['owned_operations'][0]['custody_status'], 'closure_metadata_recorded')
+            self.assertIs(status['cleanup_confirmed'], False)
+            self.assertIs(status['policy_hold_retained'], True)
+            self.assertEqual(result['occupied_slots'], 1)
+
+    def test_output_is_required_and_events_are_exclusive_before_input_read(self):
+        for extra in ([], ['--observation', 'turn.json']):
+            with self.subTest(extra=extra), patch.object(self.cli, '_read_handoff_metadata_v2') as read:
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    self.cli.main(['agent-turn-recovery', '--inputs', 'frontier.json',
+                                   '--operation-event', 'operation.json', *extra])
+                read.assert_not_called()
+
+    def test_operation_input_cannot_alias_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, event, output = self.inputs(Path(directory))
+            original = event.read_bytes()
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.cli.main(self.argv(source, event, event))
+            self.assertEqual(event.read_bytes(), original)
+
+    def test_bad_generation_creates_no_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, event, output = self.inputs(Path(directory))
+            data = json.loads(event.read_bytes())
+            data['handoff']['generation'] = False
+            event.write_text(json.dumps(data))
+            code, stdout, stderr = self.invoke(self.argv(source, event, output))
+            self.assertEqual((code, stdout), (2, ''))
+            self.assertFalse(output.exists())
+
+    def test_sync_failures_preserve_partial_without_success_ack(self):
+        for fail_at in (1, 2):
+            with self.subTest(fail_at=fail_at), tempfile.TemporaryDirectory() as directory:
+                source, event, output = self.inputs(Path(directory))
+                calls = 0
+                def fail(fd):
+                    nonlocal calls
+                    calls += 1
+                    if calls == fail_at: raise OSError('injected operation checkpoint sync failure')
+                with patch.object(self.cli.os, 'fsync', side_effect=fail):
+                    code, stdout, stderr = self.invoke(self.argv(source, event, output))
+                self.assertEqual((code, stdout), (2, ''))
+                self.assertTrue(output.exists())
+                self.assertIn('sync failure', json.loads(stderr)['error'])
+                self.assertEqual(json.loads(output.read_bytes())['owned_operation_status'][0]['operation_id'],
+                                 'native:original')
+
+    def test_existing_output_and_symlink_input_are_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, event, output = self.inputs(Path(directory))
+            output.write_bytes(b'original record')
+            code, stdout, stderr = self.invoke(self.argv(source, event, output))
+            self.assertEqual((code, stdout), (2, ''))
+            self.assertEqual(output.read_bytes(), b'original record')
+            link = event.with_name('operation-link.json')
+            link.symlink_to(event)
+            other = output.with_name('other.json')
+            code, stdout, stderr = self.invoke(self.argv(source, link, other))
+            self.assertEqual((code, stdout), (2, ''))
+            self.assertFalse(other.exists())
+
+
+class AgentOperationCheckpointInspectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        AgentTurnRecoveryCliTests.setUpClass()
+        cls.cli = AgentTurnRecoveryCliTests.cli
+
+    invoke = AgentTurnRecoveryCliTests.invoke
+
+    def checkpoint(self, *, stopped=False):
+        fixture = AgentOwnedOperationHandoffTests()
+        registered = fixture.register()
+        if not stopped:
+            return registered
+        event = AgentTurnObservationCheckpointTests().event(cleanup=False)
+        event['turn']['error']['details']['private'] = 'PRIVATE_ERROR_BODY'
+        return supervisor_loop.prepare_agent_turn_recovery_checkpoint_v1(registered['next_frontier'], event)
+
+    def write_checkpoint(self, root, document):
+        path = root/'saved-checkpoint.json'
+        raw = supervisor_loop._handoff_reconciliation_bytes_v2(document)
+        path.write_bytes(raw)
+        return path, hashlib.sha256(raw).hexdigest()
+
+    def argv(self, path, digest):
+        return ['agent-turn-recovery', '--inputs', str(path), '--inspect-checkpoint',
+                '--expected-checkpoint-sha256', digest]
+
+    def test_inspection_recovers_owned_locator_without_replaying_or_writing(self):
+        for stopped in (False, True):
+            with self.subTest(stopped=stopped), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source, digest = self.write_checkpoint(root, self.checkpoint(stopped=stopped))
+                before = source.read_bytes()
+                with patch.object(self.cli, '_write_agent_turn_checkpoint_v1') as write:
+                    code, stdout, stderr = self.invoke(self.argv(source, digest))
+                self.assertEqual((code, stderr), (0, ''))
+                write.assert_not_called()
+                result = json.loads(stdout)
+                self.assertEqual(result['schema'], 'legal-ir-agent-turn-checkpoint-inspection/v1')
+                self.assertEqual(result['checkpoint_ref'], {'path': str(source), 'sha256': digest})
+                self.assertEqual(result['owned_operations'][0]['closeout_ref']['path'],
+                                 '/owned-runs/original/closeout.json')
+                self.assertEqual(result['observed_turn_status'], 'failed' if stopped else 'inProgress')
+                self.assertEqual(result['policy_hold_retained'], stopped)
+                for key in ('current_runtime_observed', 'cleanup_confirmed', 'dispatch_authorized',
+                            'retries_authorized', 'goal_mutation_authorized', 'owner_resume_authorized'):
+                    self.assertIs(result[key], False)
+                self.assertNotIn('PRIVATE_ERROR_BODY', stdout)
+                self.assertEqual(source.read_bytes(), before)
+                self.assertEqual(list(root.iterdir()), [source])
+
+    def test_raw_sha_mismatch_precedes_json_parse_and_produces_no_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)/'checkpoint.json'
+            source.write_bytes(b'not JSON')
+            code, stdout, stderr = self.invoke(self.argv(source, '0'*64))
+            self.assertEqual((code, stdout), (2, ''))
+            self.assertIn('checkpoint bytes differ', json.loads(stderr)['error'])
+
+    def test_inspection_arguments_are_validated_before_any_input_read(self):
+        base = ['agent-turn-recovery', '--inputs', 'checkpoint.json']
+        for extra in (['--inspect-checkpoint'],
+                      ['--inspect-checkpoint', '--expected-checkpoint-sha256', 'not-a-digest'],
+                      ['--expected-checkpoint-sha256', 'a'*64],
+                      ['--inspect-checkpoint', '--expected-checkpoint-sha256', 'a'*64, '--output', 'copy.json'],
+                      ['--inspect-checkpoint', '--expected-checkpoint-sha256', 'a'*64, '--operation-event', 'event.json']):
+            with self.subTest(extra=extra), patch.object(self.cli, '_read_handoff_metadata_v2') as read:
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    self.cli.main(base + extra)
+                read.assert_not_called()
+
+    def test_internal_commitment_or_authority_changes_refuse_even_with_new_file_digest(self):
+        mutations = [
+            lambda doc: doc['operation_checkpoint']['event']['handoff'].update(operation_id='another'),
+            lambda doc: doc['next_frontier']['tasks'][0].update(attempts_used=2),
+            lambda doc: doc.update(dispatch_authorized=True),
+            lambda doc: doc['owned_operation_status'][0].update(custody_status='closed'),
+        ]
+        for mutate in mutations:
+            with self.subTest(mutate=mutate), tempfile.TemporaryDirectory() as directory:
+                document = self.checkpoint(); mutate(document)
+                source, digest = self.write_checkpoint(Path(directory), document)
+                code, stdout, stderr = self.invoke(self.argv(source, digest))
+                self.assertEqual((code, stdout), (2, ''))
+                self.assertEqual(json.loads(stderr)['workers_started'], False)
+
+    def test_recommitted_event_cannot_disagree_with_saved_frontier(self):
+        document = self.checkpoint()
+        marker = document['operation_checkpoint']
+        marker['event']['handoff']['operation_id'] = 'another'
+        marker['event']['handoff']['handle']['id'] = 'run:another'
+        marker['event_sha256'] = hashlib.sha256(
+            supervisor_loop._handoff_reconciliation_bytes_v2(marker['event'])).hexdigest()
+        with self.assertRaises(ValueError):
+            supervisor_loop.inspect_agent_turn_checkpoint_v1(document)
+
+    def test_plain_frontier_and_malformed_observation_are_not_checkpoints(self):
+        with self.assertRaises(ValueError):
+            supervisor_loop.inspect_agent_turn_checkpoint_v1(AgentOwnedOperationHandoffTests().snapshot())
+        document = self.checkpoint(stopped=True)
+        marker = document['observation_checkpoint']
+        marker['event']['turn'] = 'not-a-turn'
+        marker['event_sha256'] = hashlib.sha256(
+            supervisor_loop._handoff_reconciliation_bytes_v2(marker['event'])).hexdigest()
+        with self.assertRaises(ValueError):
+            supervisor_loop.inspect_agent_turn_checkpoint_v1(document)
+
+    def test_closeout_locator_requires_normalized_absolute_path(self):
+        fixture = AgentOwnedOperationHandoffTests()
+        for path in ('saved/closeout.json', '/owned-runs/../other.json', '/owned-runs//closeout.json', ''):
+            with self.subTest(path=path):
+                handoff = fixture.handoff(); handoff['closeout_ref']['path'] = path
+                with self.assertRaises(ValueError): fixture.register(handoff=handoff)
+
+    def test_direct_inspection_rejects_non_object_metadata(self):
+        for value in (None, [], 'checkpoint', 7):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                supervisor_loop.inspect_agent_turn_checkpoint_v1(value)
+
+    def test_deep_authenticated_json_returns_structured_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)/'checkpoint.json'
+            raw = b'{"nested":' + b'['*5000 + b'0' + b']'*5000 + b'}'
+            source.write_bytes(raw)
+            code, stdout, stderr = self.invoke(self.argv(source, hashlib.sha256(raw).hexdigest()))
+            self.assertEqual((code, stdout), (2, ''))
+            self.assertIs(json.loads(stderr)['workers_started'], False)
+
+    def test_json_reader_recursion_failure_is_normalized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)/'checkpoint.json'
+            source.write_bytes(b'{}')
+            with patch.object(self.cli.json, 'loads', side_effect=RecursionError('decoder depth')):
+                code, stdout, stderr = self.invoke(self.argv(source, hashlib.sha256(b'{}').hexdigest()))
+            self.assertEqual((code, stdout), (2, ''))
+            self.assertIn('nesting', json.loads(stderr)['error'])
