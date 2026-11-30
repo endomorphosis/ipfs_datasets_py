@@ -1262,6 +1262,23 @@ class LegalProofCache:
                             )
                         source_index.setdefault(source_digest, {})[profile] = cid
 
+                # A put selects the same revision in both indexes for its
+                # source and profile. Legacy indexes may store only one view.
+                for profile, cid in profile_index.items():
+                    source_digest = loaded[cid].source_digest
+                    by_profile = source_index[source_digest]
+                    source_cid = by_profile[profile]
+                    if source_cid == cid:
+                        continue
+                    if profile not in profiles:
+                        profile_index[profile] = source_cid
+                    elif profile not in sources.get(source_digest, {}):
+                        by_profile[profile] = cid
+                    else:
+                        raise LegalProofIntegrityError(
+                            "proof index selections disagree for the same source and profile"
+                        )
+
             self._records = loaded
             self._profile_index = profile_index
             self._source_index = source_index

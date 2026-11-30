@@ -2655,3 +2655,77 @@ def test_bound_cache_translation_shape_preserves_untranslated_reuse(translation_
     assert record.theorem_receipt_results(
         expected_context=context, obligation_id=receipt.obligation_id,
     ) == (receipt,)
+
+
+@pytest.mark.parametrize("changed_selector", ["profile", "source"])
+def test_reload_rejects_disagreeing_proof_index_selections(
+    tmp_path: Path, changed_selector: str,
+) -> None:
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    historical = cache.put(artifact, profile="legal-strict", jurisdiction="fictional")
+    current = cache.put(artifact, profile=historical.profile, jurisdiction="fictional-revision")
+    source, profile = current.source_digest, current.profile
+    assert historical.source_digest == source
+    assert historical.content_cid != current.content_cid
+
+    index_path = tmp_path / "index.json"
+    index = _load_json(index_path)
+    if changed_selector == "profile":
+        index["profiles"][profile] = historical.content_cid
+    else:
+        index["source_digests"][source][profile] = historical.content_cid
+    contradictory = json.dumps(index).encode("utf-8")
+    index_path.write_bytes(contradictory)
+
+    with pytest.raises(LegalProofIntegrityError, match="proof index selections disagree"):
+        cache.reload()
+
+    assert index_path.read_bytes() == contradictory
+    assert cache.get_by_profile(profile).content_cid == current.content_cid
+    assert cache.get_by_source_digest(source, profile=profile).content_cid == current.content_cid
+    assert cache.get(historical.content_cid).to_dict() == historical.to_dict()
+
+
+@pytest.mark.parametrize("missing_selector", ["profiles", "source_digests"])
+def test_reload_legacy_partial_proof_index_preserves_explicit_selection(
+    tmp_path: Path, missing_selector: str,
+) -> None:
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    first = cache.put(artifact, profile="legal-strict", jurisdiction="fictional")
+    second = cache.put(artifact, profile=first.profile, jurisdiction="fictional-revision")
+    selected = min((first, second), key=lambda record: record.content_cid)
+    source, profile = selected.source_digest, selected.profile
+    index_path = tmp_path / "index.json"
+    index = _load_json(index_path)
+    index["profiles"][profile] = selected.content_cid
+    index["source_digests"][source][profile] = selected.content_cid
+    del index[missing_selector]
+    legacy = json.dumps(index).encode("utf-8")
+    index_path.write_bytes(legacy)
+
+    reopened = LegalProofCache(root=tmp_path)
+    assert index_path.read_bytes() == legacy
+    assert reopened.get_by_profile(profile).content_cid == selected.content_cid
+    assert reopened.get_by_source_digest(source, profile=profile).content_cid == selected.content_cid
+
+    reopened.export_index_json_compat()
+    exported = LegalProofCache(root=tmp_path)
+    assert exported.get_by_profile(profile).content_cid == selected.content_cid
+    assert exported.get_by_source_digest(source, profile=profile).content_cid == selected.content_cid
+
+
+def test_reload_keeps_a_separate_selection_for_another_source(tmp_path: Path) -> None:
+    cache = LegalProofCache(root=tmp_path)
+    older = cache.put(_legal_artifact(), profile="legal-strict")
+    newer = cache.put(
+        _legal_artifact(_reviewed_fixture(text="Agency shall publish revised notices.")),
+        profile=older.profile,
+    )
+    assert older.source_digest != newer.source_digest
+
+    reopened = LegalProofCache(root=tmp_path)
+    assert reopened.get_by_profile(newer.profile).content_cid == newer.content_cid
+    assert reopened.get_by_source_digest(older.source_digest, profile=older.profile).content_cid == older.content_cid
+    assert reopened.get_by_source_digest(newer.source_digest, profile=newer.profile).content_cid == newer.content_cid
