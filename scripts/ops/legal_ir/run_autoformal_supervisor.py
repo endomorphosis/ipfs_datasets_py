@@ -589,10 +589,14 @@ def execute_goal_loop(
     }
 
 
-def _read_handoff_metadata_v2(path: Path) -> dict:
+def _read_handoff_metadata_v2(path: Path, *, expected_sha256: str | None = None) -> dict:
     """Read one bounded ordinary metadata file without native constructors."""
     import stat
 
+    if expected_sha256 is not None and (type(expected_sha256) is not str
+            or len(expected_sha256) != 64
+            or any(char not in "0123456789abcdef" for char in expected_sha256)):
+        raise ValueError("exact lowercase checkpoint SHA256 required")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         before = os.fstat(fd)
@@ -610,6 +614,8 @@ def _read_handoff_metadata_v2(path: Path) -> dict:
             raise ValueError("handoff metadata changed during read")
     finally:
         os.close(fd)
+    if expected_sha256 is not None and hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ValueError("checkpoint bytes differ from the authenticated descriptor")
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -619,7 +625,10 @@ def _read_handoff_metadata_v2(path: Path) -> dict:
         return result
     def constant(_):
         raise ValueError("nonfinite handoff metadata")
-    value = json.loads(raw, object_pairs_hook=unique, parse_constant=constant)
+    try:
+        value = json.loads(raw, object_pairs_hook=unique, parse_constant=constant)
+    except RecursionError as exc:
+        raise ValueError("handoff metadata nesting exceeds the JSON reader limit") from exc
     if type(value) is not dict:
         raise ValueError("handoff metadata root must be an object")
     return value
@@ -4282,28 +4291,54 @@ def agent_turn_recovery_main_v1(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=agent_turn_recovery_main_v1.__doc__)
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--observation", type=Path)
+    events = parser.add_mutually_exclusive_group()
+    events.add_argument("--observation", type=Path)
+    events.add_argument("--operation-event", type=Path,
+                        help="durably register an owned operation or record independently verified closeout metadata")
+    events.add_argument("--inspect-checkpoint", action="store_true",
+                        help="inspect one authenticated saved checkpoint without replaying an event")
+    parser.add_argument("--expected-checkpoint-sha256")
     parser.add_argument("--checkpoint-status", action="store_true",
-                        help="emit a limited JSON status after a durable observation checkpoint")
+                        help="emit limited JSON status after a durable observation or operation checkpoint")
     args = parser.parse_args(argv)
-    if args.checkpoint_status and args.observation is None:
-        parser.error("--checkpoint-status requires --observation")
+    if args.inspect_checkpoint and (args.output is not None
+            or args.expected_checkpoint_sha256 is None):
+        parser.error("checkpoint inspection requires --expected-checkpoint-sha256 and forbids --output")
+    if args.expected_checkpoint_sha256 is not None and (not args.inspect_checkpoint
+            or len(args.expected_checkpoint_sha256) != 64
+            or any(char not in "0123456789abcdef" for char in args.expected_checkpoint_sha256)):
+        parser.error("an exact lowercase checkpoint SHA256 is required only for inspection")
+    if args.checkpoint_status and args.observation is None and args.operation_event is None and not args.inspect_checkpoint:
+        parser.error("--checkpoint-status requires --observation or --operation-event")
     if args.observation is not None and args.output is None:
         parser.error("provider observation ingestion requires a durable --output checkpoint")
-    paths = [p.resolve() for p in (args.inputs, args.observation, args.output) if p is not None]
+    if args.operation_event is not None and args.output is None:
+        parser.error("operation handoff ingestion requires a durable --output checkpoint")
+    paths = [p.resolve() for p in (args.inputs, args.observation, args.operation_event, args.output) if p is not None]
     if len(paths) != len(set(paths)):
         parser.error("agent frontier, observation and output must be distinct")
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from ipfs_datasets_py.logic.autoformal.supervisor_loop import (
         _handoff_reconciliation_bytes_v2,
+        inspect_agent_turn_checkpoint_v1,
+        prepare_agent_operation_checkpoint_v1,
         prepare_agent_turn_recovery_checkpoint_v1,
         plan_agent_turn_recovery_v1,
         plan_agent_turn_recovery_v2,
     )
     try:
-        snapshot = _read_handoff_metadata_v2(args.inputs)
-        if args.observation is not None:
+        snapshot = _read_handoff_metadata_v2(args.inputs, expected_sha256=args.expected_checkpoint_sha256)
+        if args.inspect_checkpoint:
+            result = inspect_agent_turn_checkpoint_v1(snapshot)
+            result["checkpoint_ref"] = {"path": os.path.abspath(args.inputs),
+                                        "sha256": args.expected_checkpoint_sha256}
+            print(json.dumps(result, sort_keys=True), flush=True)
+            return 0
+        if args.operation_event is not None:
+            result = prepare_agent_operation_checkpoint_v1(
+                snapshot, _read_handoff_metadata_v2(args.operation_event))
+        elif args.observation is not None:
             result = prepare_agent_turn_recovery_checkpoint_v1(
                 snapshot, _read_handoff_metadata_v2(args.observation))
         else:
@@ -4313,27 +4348,41 @@ def agent_turn_recovery_main_v1(argv: list[str]) -> int:
         raw = _handoff_reconciliation_bytes_v2(result)
         if args.output is None:
             sys.stdout.write(raw.decode("utf-8"))
-        elif args.observation is not None:
+        elif args.observation is not None or args.operation_event is not None:
             _write_agent_turn_checkpoint_v1(args.output, raw)
             if args.checkpoint_status:
-                checkpoint = result["observation_checkpoint"]
+                operation_event = args.operation_event is not None
+                checkpoint = result["operation_checkpoint" if operation_event else "observation_checkpoint"]
                 event = checkpoint["event"]
-                print(json.dumps({
-                    "schema": "legal-ir-agent-turn-checkpoint-status/v1",
+                status = {
+                    "schema": ("legal-ir-agent-operation-checkpoint-status/v1" if operation_event
+                               else "legal-ir-agent-turn-checkpoint-status/v1"),
                     "checkpoint_bytes": len(raw),
                     "checkpoint_sha256": hashlib.sha256(raw).hexdigest(),
                     "input_frontier_sha256": checkpoint["input_frontier_sha256"],
                     "event_sha256": checkpoint["event_sha256"],
                     "next_frontier_sha256": checkpoint["next_frontier_sha256"],
-                    "observed_turn_status": event["turn"]["status"],
+                    "observed_turn_status": (checkpoint["observed_turn_status"] if operation_event
+                                             else event["turn"]["status"]),
                     "policy_hold_retained": any(
                         hold["operation_key"] == checkpoint["operation_key"]
                         for hold in result["policy_holds"]
                     ),
-                    "cleanup_confirmed": event["cleanup_confirmed"],
+                    "cleanup_confirmed": checkpoint["cleanup_confirmed"] if operation_event else event["cleanup_confirmed"],
                     "dispatch_authorized": False,
                     "retries_authorized": False,
-                }, sort_keys=True), flush=True)
+                }
+                owned = [row for row in result.get("owned_operation_status", [])
+                         if row["task_id"] == event["task_id"]]
+                if operation_event:
+                    status["operation_action"] = event["action"]
+                if owned:
+                    status["owned_operations"] = owned
+                    status["checkpoint_ref"] = {"path": os.path.abspath(args.output),
+                                                "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+                    if not operation_event:
+                        status["schema"] = "legal-ir-agent-turn-checkpoint-status/v2"
+                print(json.dumps(status, sort_keys=True), flush=True)
         else:
             _write_handoff_metadata_v2(args.output, raw)
     except (OSError, ValueError) as exc:
