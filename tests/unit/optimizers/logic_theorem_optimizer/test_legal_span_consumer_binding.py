@@ -1131,6 +1131,96 @@ def test_reviewed_v3_current_trust_source_and_resealed_ir_mutations_block_old_re
     assert callbacks == []
 
 
+def test_reviewed_v3_changed_governing_definition_dependency_blocks_old_ready_binding():
+    helper, admission, current, _, _ = reviewed_public_mixed_consumer_case()
+    declaration = current["declaration"]
+    definition = next(unit for unit in declaration["units"] if unit["kind"] == "definition")
+    dependency_id = "fixture:consumer-governing-definition-dependency"
+    dependency = b"First version of a fictional governing-definition dependency."
+    process_id = helper.fixture.REVIEWED_PROCESS_ID
+    reference = {"from_unit_id": definition["unit_id"], "dependency_artifact_id": dependency_id,
+                 "dependency_sha256": helper.fixture.sha(dependency), "version": "fictional-v1",
+                 "evidence_refs": [{"artifact_id": process_id,
+                                    "sha256": helper.fixture.sha(current["evidence"][process_id])}]}
+    declaration["cross_references"].append(reference)
+    current["evidence"][dependency_id] = dependency
+    assert sum(row["dependency_artifact_id"] == dependency_id
+               for row in declaration["cross_references"]) == 1
+    current["preparation"] = helper.prepare(admission, current)
+    helper.refresh_signed_reviews(current, admission)
+    helper.assert_signatures_valid(current)
+    helper, admission, current, all_rows, options = reviewed_public_mixed_consumer_case(current=current)
+    selected_use = next(use for use in declaration["definition_uses"]
+                        if use["definition_unit_id"] == definition["unit_id"])
+    selected_id = selected_use["use_unit_id"]
+    rows = [deepcopy(row) for row in all_rows if row["unit_id"] == selected_id]
+    assert len(rows) == 1 and rows[0]["unit_id"] != definition["unit_id"]
+    manifest = manifest_for(rows, "train")
+    options.update(expected_rows_sha256=digest(rows), split_manifest=manifest,
+                   expected_split_manifest_sha256=digest(manifest))
+    options["exposure_records"] = [row for row in options["exposure_records"]
+                                   if row["id"] == rows[0]["id"]]
+    options["expected_exposure_sha256"] = digest(options["exposure_records"])
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options)
+    original_receipt = binding.receipt()
+    assert original_receipt["status"] == "ready"
+    assert dependency_id in current["preparation"]["subject"]["required_dependency_ids"]
+    before = []
+    owner.consume_reviewed_source_span_binding_v3(binding, rows,
+        **reviewed_validation_inputs(options), consumer=lambda batch: before.append(deepcopy(batch)))
+    assert before == [rows]
+
+    # Only the unconsumed governing definition's reviewed dependency changes.
+    # Source, IR, permissions, trust, split and exposure remain unchanged.
+    sources_before = deepcopy(current["source_inputs"])
+    relational_before = deepcopy(current["relational_inputs"])
+    declaration_before = deepcopy(declaration)
+    previous_pin = reference["dependency_sha256"]
+    dependency = b"Second version of a fictional governing-definition dependency."
+    reference["dependency_sha256"] = helper.fixture.sha(dependency)
+    reference["version"] += ":successor"
+    current["evidence"][dependency_id] = dependency
+    assert reference["dependency_sha256"] != previous_pin
+    expected_declaration = deepcopy(declaration_before)
+    expected_reference = next(row for row in expected_declaration["cross_references"]
+                              if row["dependency_artifact_id"] == dependency_id)
+    expected_reference.update(dependency_sha256=reference["dependency_sha256"], version=reference["version"])
+    current["preparation"] = helper.prepare(admission, current)
+    helper.refresh_signed_reviews(current, admission)
+    helper.assert_signatures_valid(current)
+    fresh_admission = helper.assess(admission, current)
+    assert fresh_admission["semantic_use_eligible"] is fresh_admission["fixture_only"] is True
+    assert fresh_admission["blockers"] == []
+    assert declaration == expected_declaration
+    assert current["source_inputs"] == sources_before
+    assert current["relational_inputs"] == relational_before
+    assert dependency_id in current["preparation"]["subject"]["required_dependency_ids"]
+    dependency = next(row for row in current["manifest"]["artifacts"] if row["artifact_id"] == dependency_id)
+    assert dependency["artifact_sha256"] == reference["dependency_sha256"] != previous_pin
+    selected = next(unit for unit in current["preparation"]["units"] if unit["unit_id"] == selected_id)
+    assert selected["source_text"] == rows[0]["source_text"]
+    assert selected["canonical_ir"] == rows[0]["canonical_ir"]
+    _reviewed_mixed_refresh(helper, admission, current, options)
+
+    callbacks = []
+    with pytest.raises(owner.SourceSpanConsumerBindingError) as captured:
+        owner.consume_reviewed_source_span_binding_v3(binding, rows,
+            **reviewed_validation_inputs(options), consumer=callbacks.append)
+    assert callbacks == []
+    assert any(item["reason"] == "reviewed_admission_identity_changed"
+               for item in captured.value.receipt["blockers"])
+    assert binding.receipt() == original_receipt
+    fresh = owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options)
+    assert fresh.receipt()["status"] == "ready"
+    assert fresh.receipt()["training_mask"] == fresh.receipt()["evaluation_gold_mask"] == 0
+    assert all(fresh.receipt()[flag] is False for flag in (
+        "proof_authority", "lean_corpus_authority", "corpus_admitted", "training_executed"))
+    after = []
+    owner.consume_reviewed_source_span_binding_v3(fresh, rows,
+        **reviewed_validation_inputs(options), consumer=lambda batch: after.append(deepcopy(batch)))
+    assert after == [rows]
+
+
 @pytest.mark.parametrize("damage", ["revoked", "source_bytes", "ordered_roles", "typed_ast", "contract_tag"])
 def test_reviewed_v3_consumer_rechecks_current_inputs_and_detached_rows_on_callback_exit(damage):
     helper, admission, current, rows, options = reviewed_public_mixed_consumer_case()
