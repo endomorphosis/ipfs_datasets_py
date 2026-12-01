@@ -449,7 +449,8 @@ def test_retrieved_payloads_retain_abstentions_and_absent_counterparts_without_f
     joint=report['methods']['joint'];assert joint['abstention_count']==1
     assert joint['cutoffs']['1']['metric_numerators']['full_nine_payload_exact']==1
     assert joint['cutoffs']['1']['denominator']==2
-    assert joint['cutoffs']['1']['eligible_index_match_counts']['full_nine_payload_exact']==1
+    assert joint['cutoffs']['1']['eligible_index_match_counts']['full_nine_payload_exact'] is None
+    assert joint['cutoffs']['1']['eligible_candidate_bank_match_counts']['full_nine_payload_exact']==1
     for row in references:row['canonical_ir']['source_binding']['source_version_cid']='absent-entirely'
     report=owner.evaluate_complete_norm_retrieval_rankings(rankings,references,candidates,**options())
     assert report['methods']['joint']['cutoffs']['1']['conditional_exact_match_rates']['full_nine_payload_exact'] is None
@@ -888,8 +889,10 @@ def test_retrieved_payloads_score_all_abstentions_when_depth_exceeds_the_bank(ra
         for cutoff in result["cutoffs"].values():
             assert cutoff["denominator"] == 2
             assert not any(cutoff["metric_numerators"].values())
-            assert cutoff["eligible_index_match_counts"]["full_nine_payload_exact"] == 2
-            assert cutoff["conditional_exact_match_rates"]["full_nine_payload_exact"] == 0
+            assert cutoff["eligible_index_match_counts"]["full_nine_payload_exact"] is None
+            assert cutoff["conditional_exact_match_rates"]["full_nine_payload_exact"] is None
+            assert cutoff["eligible_candidate_bank_match_counts"]["full_nine_payload_exact"] == 2
+            assert cutoff["candidate_bank_conditional_exact_match_rates"]["full_nine_payload_exact"] == 0
 
 
 @pytest.mark.parametrize(
@@ -1045,3 +1048,79 @@ def test_temporal_comparison_withholds_explicit_unmeasured_deadline_credit(
     assert gate.accepted is measured
     if not measured:
         assert "deontic:semantic_equivalence_evidence_missing" in gate.block_reasons
+
+
+
+def test_retrieved_payloads_keep_unbound_bank_availability_separate_from_index_evidence():
+    import hashlib
+
+    owner, rankings, references, original_bank, options = _retrieved_payload_case()
+    for producer in rankings.values():
+        for row in producer["rows"]:
+            row.update(
+                status="abstained",
+                abstention_reasons=["insufficient_permitted_training_examples"],
+                context=None,
+                retrieved_ids=[],
+            )
+            del row["retrieved_endpoint_refs"]
+
+    different_bank = deepcopy(original_bank)
+    for entry in different_bank:
+        entry["canonical_ir"]["typed_expression"]["root"]["arguments"][0]["arguments"][1] = (
+            "fictional-different-filing-object"
+        )
+
+    kwargs = options()
+    kwargs.update(ranking_depth=4, cutoffs=(1, 4))
+    original = owner.evaluate_complete_norm_retrieval_rankings(
+        rankings, references, original_bank, **kwargs,
+    )
+    different_kwargs = {
+        **kwargs,
+        "expected_candidate_rows_sha256": hashlib.sha256(
+            owner._complete_norm_payload_wire(different_bank)
+        ).hexdigest(),
+    }
+    different = owner.evaluate_complete_norm_retrieval_rankings(
+        rankings, references, different_bank, **different_kwargs,
+    )
+
+    assert original["input_commitments"]["rankings"] == different["input_commitments"]["rankings"]
+    assert original["input_commitments"]["references"] == different["input_commitments"]["references"]
+    assert original["input_commitments"]["candidates"] != different["input_commitments"]["candidates"]
+    assert original["frozen_producer_identities"] == different["frozen_producer_identities"]
+    assert original["frozen_producer_identities"]["current_index_handoff_sha256"] == "b" * 64
+    assert original["candidate_view_count"] == different["candidate_view_count"] == 3
+
+    metric = "full_nine_payload_exact"
+    for method in rankings:
+        assert original["methods"][method]["abstention_count"] == 2
+        assert different["methods"][method]["abstention_count"] == 2
+        for cutoff in ("1", "4"):
+            left = original["methods"][method]["cutoffs"][cutoff]
+            right = different["methods"][method]["cutoffs"][cutoff]
+            assert left["denominator"] == right["denominator"] == 2
+            assert left["metric_numerators"][metric] == right["metric_numerators"][metric] == 0
+            assert (left["eligible_index_match_counts"][metric],
+                    right["eligible_index_match_counts"][metric]) == (None, None)
+            assert (left["conditional_exact_match_rates"][metric],
+                    right["conditional_exact_match_rates"][metric]) == (None, None)
+            assert (left["eligible_candidate_bank_match_counts"][metric],
+                    right["eligible_candidate_bank_match_counts"][metric]) == (2, 0)
+            assert (left["candidate_bank_conditional_exact_match_rates"][metric],
+                    right["candidate_bank_conditional_exact_match_rates"][metric]) == (0, None)
+
+    for report in (original, different):
+        assert report["candidate_bank_bound_to_producer_index"] is False
+        assert report["producer_authenticity_verified"] is False
+        assert report["semantic_relevance_metrics"] is report["legal_applicability_metrics"] is None
+
+
+@pytest.mark.parametrize("missing", ("handoff", "digest"))
+def test_retrieved_payload_metrics_require_an_independent_index_handoff_pair(missing):
+    owner, rankings, references, bank, options = _retrieved_payload_case()
+    offered = {"current_index_handoff": {}} if missing == "digest" else {
+        "expected_current_index_handoff_sha256": "a" * 64}
+    with pytest.raises(ValueError, match="index handoff and independent digest must be supplied together"):
+        owner.evaluate_complete_norm_retrieval_rankings(rankings, references, bank, **options(), **offered)

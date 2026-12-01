@@ -5744,3 +5744,27 @@ existing resource owner. The fixture is fictional and confers no
 statutory or corpus admission.
 
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-native-warm-proof-cache-qualification.json.DATA) · [Native report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-native-warm-proof-cache-report.json.DATA)
+
+
+### Pin retrieval availability to the complete V4 index
+
+The posthoc scorer accepts the complete reviewed V4 index handoff and
+its independently selected checkpoint-wire SHA-256 together. It checks
+the digest against each frozen ranking and verifies every formal
+endpoint against the independently offered candidate bank. The check
+includes unranked and excluded endpoints, even when all methods
+abstain. It keeps the index handoff out of the inference path and
+uses the frozen rankings' reported query exclusions.
+
+Without index evidence, reports leave index availability and
+index-conditioned rates unset. The same arithmetic is available as
+explicit candidate-bank-relative diagnostics. A regression reproduced
+an alleged index availability change from two matches to zero with
+the same rankings and a different separately pinned bank.
+
+All 157 selected local cases passed, including 15 signed fictional
+V4 controls with fixed vectors. These checks establish saved artifact
+consistency. Legal relevance, producer authenticity, statutory review,
+and new learned model performance remain independently evaluated.
+
+[Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-retrieval-index-binding-qualification.json.DATA)

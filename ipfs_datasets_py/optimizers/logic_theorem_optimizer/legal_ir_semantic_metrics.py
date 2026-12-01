@@ -2444,7 +2444,8 @@ __all__ += ["COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA", "evaluate_complete_norm_payl
 
 def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidate_rows, *,
         expected_rankings_sha256, expected_reference_rows_sha256, expected_candidate_rows_sha256,
-        ranking_depth, cutoffs=(1, 3)):
+        ranking_depth, cutoffs=(1, 3), current_index_handoff=None,
+        expected_current_index_handoff_sha256=None):
     """Posthoc exact payload diagnostics over frozen reviewed-retriever DATA.
 
     Input commitments use this owner's existing complete-payload JSON wire.
@@ -2453,6 +2454,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     reference, legal relationship, syntax family, split or governing definition.
     V4 requires one shared reviewed context-set commitment and checks the
     selected endpoint scopes against the independent formal payloads.
+    Index-conditioned availability requires the complete V4 handoff and its
+    independently selected checkpoint-wire digest. Without the handoff,
+    availability is measured relative to the supplied candidate bank.
+    Query eligibility uses the frozen producer's reported exclusions.
     Absent exact counterparts have no conditional-match denominator. Unknown
     semantic relevance remains unscored, even when payload fields match.
     """
@@ -2471,8 +2476,16 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
          'explicit bounded cutoff configuration and ranking depth required')
     # Keep a caller-owned list in the closing fence; compute only from its
     # detached snapshot. Canonical comparison also separates 1/True/1.0.
-    original=[rankings,reference_rows,candidate_rows,cutoffs if type(cutoffs) is list else list(cutoffs)]
-    frozen=_complete_norm_payload_copy(original);ranked,references,candidates,cutoffs=frozen
+    has_index = current_index_handoff is not None
+    need(has_index == (expected_current_index_handoff_sha256 is not None),
+         'complete index handoff and independent digest must be supplied together')
+    if has_index:
+        need(type(current_index_handoff) is dict and pin(expected_current_index_handoff_sha256),
+             'complete index handoff and independent digest required')
+    original = [rankings, reference_rows, candidate_rows,
+                cutoffs if type(cutoffs) is list else list(cutoffs), current_index_handoff]
+    frozen = _complete_norm_payload_copy(original)
+    ranked, references, candidates, cutoffs, index = frozen
     need(all(type(k) is int and 1<=k<=ranking_depth for k in cutoffs)
          and cutoffs==sorted(set(cutoffs)), 'explicit increasing integer cutoffs required')
     for value,pinned in zip(frozen[:3],(expected_rankings_sha256,expected_reference_rows_sha256,expected_candidate_rows_sha256),strict=True):
@@ -2485,6 +2498,52 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             result[row['id']]=row['canonical_ir']
         return result
     refs=table(references,'reference');bank=table(candidates,'candidate')
+    def formal_pin(value):
+        wire = json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
+        return hashlib.sha256(wire.encode('utf-8')).hexdigest()
+
+    formal_hashes = {key: formal_pin(value) for key, value in bank.items()}
+
+    def check_v4_context(endpoint, candidate, label):
+        scope_fields = ('governing_context', 'interpretation_id', 'assumptions')
+        need(type(candidate) is dict and set(scope_fields) <= candidate.keys(),
+             label + ' V4 candidate requires complete context fields')
+        scope = {field: candidate[field] for field in scope_fields}
+        need(endpoint.get('split') == 'train'
+             and endpoint.get('context_sha256') == formal_pin(scope)
+             and _complete_norm_payload_wire(endpoint.get('scope')) == _complete_norm_payload_wire(scope),
+             label + ' context differs from independent TRAIN candidate')
+
+    indexed_endpoints = {}
+    if has_index:
+        # The producer uses the same sorted compact ASCII checkpoint wire.
+        # Its internal content_sha256 is a different commitment.
+        need(sha(index) == expected_current_index_handoff_sha256,
+             'independent current index handoff digest differs')
+        need(index.get('schema') == 'alignment-reviewed-train-relation-mask-handoff/v4'
+             and index.get('endpoint_admission_version') == 'v3'
+             and index.get('status') == 'reviewed_objective_mask_ready'
+             and index.get('reviewed_objective_mask_ready') is True
+             and index.get('reviewed_pair_labels_authenticated') is True
+             and index.get('legal_applicability_verified') is False
+             and index.get('controlling_authority') is False
+             and pin(index.get('context_set_sha256')),
+             'ready reviewed V4 index handoff required')
+        endpoints = index.get('formal_endpoints')
+        need(type(endpoints) is list and len(endpoints) == len(bank)
+             and type(index.get('formal_row_count')) is int
+             and index['formal_row_count'] == len(endpoints),
+             'complete index endpoint roster required')
+        for endpoint in endpoints:
+            need(type(endpoint) is dict and identity(endpoint.get('id'))
+                 and endpoint['id'] in bank and endpoint['id'] not in indexed_endpoints,
+                 'unique index endpoint roster must match the independent candidate bank')
+            key = endpoint['id']
+            need(endpoint.get('formal_view_sha256') == formal_hashes[key],
+                 'index endpoint formal payload differs from independent candidate')
+            check_v4_context(endpoint, bank[key], 'index endpoint')
+            indexed_endpoints[key] = endpoint
+
     pair_cases=[dict(case_id='pair:'+str(i)+':'+str(j),reference=ref,candidate=candidate,outcome='complete')
                 for i,ref in enumerate(refs.values()) for j,candidate in enumerate(bank.values())]
     pairs=evaluate_complete_norm_payloads(pair_cases);metric_names=list(pairs['metric_numerators'])
@@ -2494,11 +2553,6 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         for j,cid in enumerate(bank):
             pair=pairs['cases'][i*n+j];grid[qid][cid]=pair['scores']
             details.append(dict(query_id=qid,candidate_id=cid,candidate_payload_shape_supported=pair['candidate_payload_shape_supported'],scores=pair['scores']))
-    def formal_pin(value):
-        wire = json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
-        return hashlib.sha256(wire.encode('utf-8')).hexdigest()
-
-    formal_hashes = {key: formal_pin(value) for key, value in bank.items()}
     common=None;order=None;methods={};eligible_by_query={}
     identity_fields=('checkpoint_sha256','current_index_handoff_sha256','query_input_sha256','query_lane_bundle_sha256')
     v4_schema = 'legal-joint-retrieval-result/v4'
@@ -2527,6 +2581,12 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                     if v4 or 'context_set_sha256' in common
                     else 'retrieval methods have different checkpoint, index or query identities')
         need(offered == common, mismatch)
+        if has_index:
+            need(v4, 'reviewed V4 index handoff requires V4 rankings')
+            need(offered['current_index_handoff_sha256'] == expected_current_index_handoff_sha256,
+                 'producer current index handoff digest differs')
+            need(offered['context_set_sha256'] == index['context_set_sha256'],
+                 'producer context-set digest differs from current index handoff')
         rows=producer.get('rows');need(type(rows) is list and len(rows)==len(refs),'complete enrolled query denominator required')
         ids=[row.get('id') if type(row) is dict else None for row in rows]
         need(all(identity(key) for key in ids) and len(ids)==len(set(ids)) and set(ids)==set(refs),'unique complete query population required')
@@ -2554,15 +2614,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                 need(type(link) is dict and link.get('id')==key and link.get('formal_view_sha256')==formal_hashes[key],
                      'ranked producer formal payload differs from independent candidate')
                 if v4:
-                    candidate = bank[key]
-                    scope_fields = ('governing_context', 'interpretation_id', 'assumptions')
-                    need(type(candidate) is dict and set(scope_fields) <= candidate.keys(),
-                         'ranked V4 candidate requires complete context fields')
-                    scope = {field: candidate[field] for field in scope_fields}
-                    need(link.get('split') == 'train'
-                         and link.get('context_sha256') == formal_pin(scope)
-                         and _complete_norm_payload_wire(link.get('scope')) == _complete_norm_payload_wire(scope),
-                         'ranked producer context differs from independent TRAIN candidate')
+                    check_v4_context(link, bank[key], 'ranked producer')
+                if has_index:
+                    need(_complete_norm_payload_wire(link) == _complete_norm_payload_wire(indexed_endpoints[key]),
+                         'ranked producer endpoint differs from committed index endpoint')
             need((status=='abstained' and not chosen) or (status=='retrieved' and len(chosen)==ranking_depth),
                  'fixed ranking depth or explicit abstention required')
             abstentions+=int(status=='abstained')
@@ -2576,19 +2631,32 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                 hits[str(k)]=hit
                 for metric,value in hit.items():totals[str(k)][metric]+=value
             case_details.append(dict(id=qid,status=status,ranked_candidate_ids=chosen,eligible_candidate_count=len(eligible),cutoff_matches=hits))
-        methods[method]=dict(query_count=len(refs),retrieved_count=len(refs)-abstentions,abstention_count=abstentions,
-            cutoffs={str(k):dict(denominator=len(refs),metric_numerators=totals[str(k)],
-                population_exact_match_rates={name:value/len(refs) for name,value in totals[str(k)].items()},
-                eligible_index_match_counts=dict(available),
-                conditional_exact_match_rates={name:totals[str(k)][name]/available[name] if available[name] else None for name in metric_names}) for k in cutoffs},
-            cases=case_details)
+        by_cutoff = {}
+        for k in cutoffs:
+            numerators = totals[str(k)]
+            conditional = {name: numerators[name] / count if count else None
+                           for name, count in available.items()}
+            by_cutoff[str(k)] = dict(
+                denominator=len(refs), metric_numerators=numerators,
+                population_exact_match_rates={name: value / len(refs) for name, value in numerators.items()},
+                eligible_candidate_bank_match_counts=dict(available),
+                candidate_bank_conditional_exact_match_rates=conditional,
+                eligible_index_match_counts=dict(available) if has_index else dict.fromkeys(metric_names),
+                conditional_exact_match_rates=dict(conditional) if has_index else dict.fromkeys(metric_names))
+        methods[method] = dict(query_count=len(refs), retrieved_count=len(refs)-abstentions,
+            abstention_count=abstentions, cutoffs=by_cutoff, cases=case_details)
     need(_complete_norm_payload_wire(_complete_norm_payload_copy(original))==_complete_norm_payload_wire(frozen),
          'retrieval comparison input changed during scoring')
+    commitments = dict(rankings=expected_rankings_sha256, references=expected_reference_rows_sha256,
+                       candidates=expected_candidate_rows_sha256)
+    if has_index:
+        commitments['current_index_handoff'] = expected_current_index_handoff_sha256
     return dict(schema='complete-norm-retrieved-example-payload-diagnostics/v1',
+        candidate_bank_bound_to_producer_index=has_index,
         scope='posthoc_literal_structural_and_custody_payload_comparison_only',reference_count=len(refs),
         candidate_view_count=len(bank),unique_candidate_payload_count=len({sha(value) for value in bank.values()}),
         ranking_depth=ranking_depth,cutoffs=list(cutoffs),methods=methods,pair_diagnostics=details,
-        input_commitments=dict(rankings=expected_rankings_sha256,references=expected_reference_rows_sha256,candidates=expected_candidate_rows_sha256),
+        input_commitments=commitments,
         frozen_producer_identities=common,
         semantic_relevance_metrics=None,legal_applicability_metrics=None,producer_authenticity_verified=False,
         reference_authenticity_verified=False,source_or_dependency_split_verified=False,
