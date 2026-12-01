@@ -62,6 +62,7 @@ RESULT_SCHEMA = "owned-validation-result/v1"
 MAX_REQUEST_BYTES = 1_048_576
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
 MAX_SOURCE_PINS = 256
+MAX_ORDINARY_SCRATCH_SOURCE_PINS = 512
 MAX_DURABILITY_ENTRIES = 20_000
 OUTPUT_NAMES = ("pytest", "tmp", "cache", "db", "exports", "logs")
 GROUP_SCOPE = "isolated_process_group"
@@ -407,7 +408,8 @@ class ValidationResourceReservation(host.DaemonResourceReservation):
               and request["expected_scheduler_policy_sha256"] == self._expected_scheduler_policy_sha256,
               "frozen validation scheduler identity differs")
         sources = request["source_sha256"]
-        _need(type(sources) is dict and 0 < len(sources) <= MAX_SOURCE_PINS,
+        source_pin_limit = MAX_ORDINARY_SCRATCH_SOURCE_PINS if scratch else MAX_SOURCE_PINS
+        _need(type(sources) is dict and 0 < len(sources) <= source_pin_limit,
               "nonempty validation source pins required")
         for spelling, digest in sources.items():
             _need(type(spelling) is str and Path(spelling).is_absolute()

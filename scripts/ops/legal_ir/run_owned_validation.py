@@ -176,7 +176,8 @@ def _ordinary_scratch_no_child_request_shape(value, raw):
         projected['live_inventory_profile'] = {
             'schema': 'owned-validation-live-census/v1', 'max_complete_resamples': 1}
         return _live_no_child_request_shape(projected,
-            json.dumps(projected, sort_keys=True, allow_nan=False).encode())
+            json.dumps(projected, sort_keys=True, allow_nan=False).encode(),
+            _source_pin_limit=512)
     except BaseException:
         return False
 
@@ -495,13 +496,15 @@ def _startup_clock_no_child_observation(value, reservation, expected_request_sha
     return clock
 
 
-def _live_no_child_request_shape(value, raw):
+def _live_no_child_request_shape(value, raw, *, _source_pin_limit=256):
     """Pure strict v4 shape gate before any Path, owner import or filesystem IO.
 
     This supports only the explicit native-timeout no-grant classifier below.
     It neither admits a workload nor calls the stateful SDK constructor/parser.
     The current pinned SDK decoder and validator identities are checked later.
     """
+    if type(_source_pin_limit) is not int or _source_pin_limit not in (256, 512):
+        return False
     fields = {'schema', 'argv', 'cwd', 'selected_checks', 'source_sha256',
         'timeout_seconds', 'storage_bytes', 'memory_mb', 'cpu_slots',
         'child_process_slots', 'attempt_directory', 'outputs',
@@ -569,7 +572,7 @@ def _live_no_child_request_shape(value, raw):
     sources = value['source_sha256']
     required = [__file__, *(str(ROOT) + '/ipfs_datasets_py/optimizers/logic_theorem_optimizer/' + name
                              for name in _LIFECYCLE_OWNER_NAMES)]
-    return (type(sources) is dict and 0 < len(sources) <= 256
+    return (type(sources) is dict and 0 < len(sources) <= _source_pin_limit
         and all(absolute(path) and digest(pin) for path, pin in sources.items())
         and all(path in sources for path in required))
 
@@ -737,6 +740,8 @@ def _ordinary_scratch_no_native_sdk_receipt(value, request_raw, expected_request
          and sdk.ORDINARY_SCRATCH_PROFILE_SCHEMA == 'owned-validation-ordinary-scratch-live/v1'
          and sdk.TRACKED_SCOPE == 'sampled_birth_bound_descendants'
          and sdk.MAX_SOURCE_PINS == 256 and type(sdk.MAX_SOURCE_PINS) is int
+         and sdk.MAX_ORDINARY_SCRATCH_SOURCE_PINS == 512
+         and type(sdk.MAX_ORDINARY_SCRATCH_SOURCE_PINS) is int
          and sdk.OUTPUT_NAMES == ('pytest', 'tmp', 'cache', 'db', 'exports', 'logs'))
     decoder, validator = sdk._decode, sdk.ValidationResourceReservation._validate_request
     need(decoder.__module__ == parser_name and validator.__module__ == parser_name
@@ -1556,7 +1561,8 @@ def _no_child_native_closed_profile(terminal, request_raw, *, request_version,
     need(len(set(value['selected_checks'])) == len(value['selected_checks'])
         and type(value['roots']) is list and 0 < len(value['roots']) <= (64 if request_version in ('v5','v6') else 16)
         and len(set(value['roots'])) == len(value['roots']) and all(absolute(item) for item in value['roots'])
-        and type(value['source_sha256']) is dict and 0 < len(value['source_sha256']) <= 256
+        and type(value['source_sha256']) is dict
+        and 0 < len(value['source_sha256']) <= (512 if request_version == 'v5' else 256)
         and all(absolute(path) and digest(pin) for path, pin in value['source_sha256'].items()))
     budgets = ('cpu_slots', 'memory_mb', 'child_process_slots', 'storage_bytes')
     need(all(type(value[key]) is int and 0 < value[key] < 2**63 for key in budgets)

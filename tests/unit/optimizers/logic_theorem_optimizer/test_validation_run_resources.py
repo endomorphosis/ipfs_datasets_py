@@ -10940,3 +10940,294 @@ class TestCLIV1InitialReadRefusalControls(_pre_entry_unittest.TestCase):
 
     def test_v1_consumer_requires_actual_failure_exit(self):
         self.assert_unknown(self.fx.reference(), returncode=0)
+
+
+# Ordinary-v5 source-capacity controls. These use the maintained SDK/controller
+# and existing owning fixtures. A constructor or pure gate accepting source pins
+# is not resource admission, an executed check, or an actual Native receipt.
+def _ordinary_v5_capacity_add_real_sources(request, directory, count):
+    directory.mkdir(exist_ok=True)
+    sources = request['source_sha256']
+    assert len(sources) <= count
+    while len(sources) < count:
+        path = directory / ('pin-%04d.py' % len(sources))
+        assert not path.exists()
+        path.write_bytes(('capacity fixture %d\n' % len(sources)).encode())
+        sources[str(path)] = _sha(path)
+    assert len(sources) == count
+
+
+def _ordinary_v5_capacity_prepare(control, count):
+    module, _, attempt, manifest, request, kwargs = _prepare_no_child_lifecycle(control)
+    request['schema'] = 'owned-validation-request/v5'
+    request['ordinary_scratch_profile'] = {
+        'schema': 'owned-validation-ordinary-scratch-live/v1'}
+    _ordinary_v5_capacity_add_real_sources(request,
+        control['source'].parent / (attempt.name + '-capacity-pins'), count)
+    _write_json(manifest, request)
+    kwargs['frozen_validation_manifest_sha256'] = _sha(manifest)
+    return module, attempt, manifest, request, kwargs
+
+
+def _ordinary_v5_capacity_pure_request(module, count):
+    request = _live_no_child_pure_request(module)
+    request['schema'] = 'owned-validation-request/v5'
+    request.pop('live_inventory_profile')
+    request['ordinary_scratch_profile'] = {
+        'schema': 'owned-validation-ordinary-scratch-live/v1'}
+    sources = request['source_sha256']
+    while len(sources) < count:
+        sources['/fictional-no-IO/capacity-pin-%04d.py' % len(sources)] = 'a' * 64
+    assert len(sources) == count
+    return request
+
+
+def _ordinary_v5_capacity_rebind_terminal(terminal, caller, request):
+    raw = json.dumps(request, sort_keys=True, allow_nan=False).encode()
+    pin = hashlib.sha256(raw).hexdigest()
+    caller['expected_request_sha256'] = pin
+    for record in (terminal, terminal['failure'], terminal['source_custody_lifecycle']):
+        record['request_sha256'] = pin
+    if 'ordinary_scratch_profile' in terminal['reservation']:
+        terminal['reservation']['ordinary_scratch_profile']['request_sha256'] = pin
+    return raw
+
+
+@pytest.mark.parametrize('source_count', [256, 257, 306, 512, 513])
+def test_ordinary_v5_capacity_sdk_boundaries_are_pre_admission(
+        private_control, monkeypatch, source_count):
+    control = private_control
+    module, attempt, _, request, kwargs = _ordinary_v5_capacity_prepare(control, source_count)
+    before = control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()
+    def forbidden(*args, **kw):
+        raise AssertionError('source-capacity validation must not admit or persist resources')
+    monkeypatch.setattr(native.GlobalResourceScheduler, 'acquire', forbidden)
+    monkeypatch.setattr(native_disk.DaemonResourceReservation, '_write', forbidden)
+    monkeypatch.setattr(validation.ValidationResourceReservation, 'open', forbidden)
+    assert validation.MAX_SOURCE_PINS == 256
+    assert type(validation.MAX_SOURCE_PINS) is int
+    assert validation.MAX_ORDINARY_SCRATCH_SOURCE_PINS == 512
+    assert type(validation.MAX_ORDINARY_SCRATCH_SOURCE_PINS) is int
+    raw = json.dumps(request, sort_keys=True).encode()
+    assert module._ordinary_scratch_no_child_request_shape(request, raw) is (source_count <= 512)
+    if source_count <= 512:
+        owned = _owner(control, kwargs)
+        assert owned.request == request
+        assert set(owned._source_identities) == set(request['source_sha256'])
+        assert owned._entered is False and owned._opened is False
+        assert owned._record is None and owned._lease is None and owned._child is None
+    else:
+        with pytest.raises(validation.ValidationResourceError,
+                match='nonempty validation source pins required'):
+            _owner(control, kwargs)
+    assert (control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()) == before
+    assert next(attempt.iterdir(), None) is None
+
+
+@pytest.mark.parametrize('source_count', [256, 257, 306, 512, 513])
+def test_ordinary_v5_capacity_controller_shape_has_no_io_or_resource_authority(
+        monkeypatch, source_count):
+    module, _ = _lifecycle_launcher_module()
+    request = _ordinary_v5_capacity_pure_request(module, source_count)
+    original = deepcopy(request)
+    raw = json.dumps(request, sort_keys=True).encode()
+    def forbidden(*args, **kwargs):
+        raise AssertionError('a pure source-capacity gate must not read or admit resources')
+    monkeypatch.setattr(module, 'snapshot', forbidden)
+    monkeypatch.setattr(validation.ValidationResourceReservation, '__init__', forbidden)
+    monkeypatch.setattr(native.GlobalResourceScheduler, 'acquire', forbidden)
+    monkeypatch.setattr(native_disk.DaemonResourceReservation, '_write', forbidden)
+    assert module._ordinary_scratch_no_child_request_shape(request, raw) is (source_count <= 512)
+    assert request == original and json.dumps(request, sort_keys=True).encode() == raw
+
+
+@pytest.mark.parametrize('fault', [
+    'missing-request-schema', 'wrong-request-schema', 'nonstring-request-schema',
+    'missing-profile', 'empty-profile', 'extra-profile', 'wrong-profile',
+    'empty-sources', 'source-list', 'relative-source', 'bad-digest', 'capacity-override',
+])
+def test_ordinary_v5_capacity_does_not_relax_closed_profile_or_pin_shape(private_control, fault):
+    control = private_control
+    module, attempt, manifest, request, kwargs = _ordinary_v5_capacity_prepare(control, 306)
+    if fault == 'missing-request-schema': request.pop('schema')
+    elif fault == 'wrong-request-schema': request['schema'] = 'owned-validation-request/v4'
+    elif fault == 'nonstring-request-schema': request['schema'] = 5
+    elif fault == 'missing-profile': request.pop('ordinary_scratch_profile')
+    elif fault == 'empty-profile': request['ordinary_scratch_profile'] = {}
+    elif fault == 'extra-profile': request['ordinary_scratch_profile']['max_source_pins'] = 512
+    elif fault == 'wrong-profile': request['ordinary_scratch_profile']['schema'] = 'owned-validation-live-census/v1'
+    elif fault == 'empty-sources': request['source_sha256'] = {}
+    elif fault == 'source-list': request['source_sha256'] = list(request['source_sha256'].items())
+    elif fault == 'relative-source': request['source_sha256'] = {'relative.py': 'a' * 64}
+    elif fault == 'bad-digest': request['source_sha256'][str(control['source'])] = 'A' * 64
+    elif fault == 'capacity-override': request['max_source_pins'] = 512
+    _write_json(manifest, request)
+    kwargs['frozen_validation_manifest_sha256'] = _sha(manifest)
+    before = control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()
+    assert module._ordinary_scratch_no_child_request_shape(request, manifest.read_bytes()) is False
+    with pytest.raises(validation.ValidationResourceError):
+        _owner(control, kwargs)
+    assert (control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()) == before
+    assert next(attempt.iterdir(), None) is None
+
+
+@pytest.mark.parametrize('fault', [
+    'missing', 'wrong-hash', 'file-symlink', 'parent-symlink', 'hardlink', 'directory',
+])
+def test_ordinary_v5_capacity_still_requires_each_exact_unaliased_regular_source(
+        private_control, fault):
+    control = private_control
+    module, attempt, manifest, request, kwargs = _ordinary_v5_capacity_prepare(control, 306)
+    sources = request['source_sha256']
+    victim = Path(next(reversed(sources)))
+    if fault == 'missing':
+        victim.unlink()
+    elif fault == 'wrong-hash':
+        sources[str(victim)] = '0' * 64
+    elif fault == 'hardlink':
+        os.link(victim, victim.parent / 'extra-hardlink.py')
+        assert victim.stat().st_nlink == 2
+    else:
+        digest = sources.pop(str(victim))
+        if fault == 'file-symlink':
+            alias = victim.parent / 'alias.py'
+            alias.symlink_to(victim)
+        elif fault == 'parent-symlink':
+            parent_alias = victim.parent.with_name(victim.parent.name + '-alias')
+            parent_alias.symlink_to(victim.parent, target_is_directory=True)
+            alias = parent_alias / victim.name
+        else:
+            alias = victim.parent
+            assert alias.is_dir()
+        sources[str(alias)] = digest
+    assert len(sources) == 306
+    _write_json(manifest, request)
+    kwargs['frozen_validation_manifest_sha256'] = _sha(manifest)
+    before = control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()
+    # A syntactically valid pin is still checked against the actual file body
+    # and identity; a directory pin never stands in for all of its members.
+    assert module._ordinary_scratch_no_child_request_shape(request, manifest.read_bytes()) is True
+    with pytest.raises((OSError, ValueError)):
+        module.source_guard(request)
+    with pytest.raises((OSError, native_disk.DaemonResourceError)):
+        _owner(control, kwargs)
+    assert (control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()) == before
+    assert next(attempt.iterdir(), None) is None
+
+
+@pytest.mark.parametrize('version', ['v1', 'v2', 'v4', 'v6'])
+def test_ordinary_v5_capacity_keeps_other_sdk_schemas_at_256(private_control, version):
+    control = private_control
+    if version == 'v1': prepared = control['prepare']()
+    elif version == 'v2': prepared = _physical_core_prepare(control)
+    elif version == 'v4': prepared = _live_census_prepare(control)
+    else: prepared = _startup_clock_v6_prepare(control)
+    attempt, manifest, request, kwargs = prepared
+    directory = control['source'].parent / (attempt.name + '-legacy-capacity-pins')
+    _ordinary_v5_capacity_add_real_sources(request, directory, 256)
+    _write_json(manifest, request)
+    kwargs['frozen_validation_manifest_sha256'] = _sha(manifest)
+    before = control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()
+    baseline = _owner(control, kwargs)
+    assert len(baseline._source_identities) == 256
+    assert baseline._record is None and baseline._lease is None and baseline._opened is False
+    _ordinary_v5_capacity_add_real_sources(request, directory, 257)
+    _write_json(manifest, request)
+    kwargs['frozen_validation_manifest_sha256'] = _sha(manifest)
+    with pytest.raises(validation.ValidationResourceError,
+            match='nonempty validation source pins required'):
+        _owner(control, kwargs)
+    assert (control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()) == before
+    assert next(attempt.iterdir(), None) is None
+
+
+@pytest.mark.parametrize('version', ['v4', 'v6'])
+def test_ordinary_v5_capacity_keeps_other_controller_shapes_at_256(version):
+    module, _ = _lifecycle_launcher_module()
+    for count in (256, 257):
+        request = _ordinary_v5_capacity_pure_request(module, count)
+        request.pop('ordinary_scratch_profile')
+        request['schema'] = 'owned-validation-request/' + version
+        request['live_inventory_profile'] = {
+            'schema': 'owned-validation-live-census/v1', 'max_complete_resamples': 1}
+        if version == 'v6':
+            request['startup_clock_profile'] = deepcopy(module.STARTUP_CLOCK_PROFILE)
+            request['timeout_seconds'] = 180
+        raw = json.dumps(request, sort_keys=True).encode()
+        gate = (module._live_no_child_request_shape if version == 'v4'
+                else module._startup_clock_no_child_request_shape)
+        assert gate(request, raw) is (count == 256)
+
+
+@pytest.mark.parametrize('constant, stale_value', [
+    ('MAX_ORDINARY_SCRATCH_SOURCE_PINS', 256),
+    ('MAX_ORDINARY_SCRATCH_SOURCE_PINS', 513),
+    ('MAX_ORDINARY_SCRATCH_SOURCE_PINS', 512.0),
+    ('MAX_SOURCE_PINS', 512),
+])
+def test_ordinary_v5_capacity_receipt_refuses_sdk_controller_disagreement(
+        monkeypatch, constant, stale_value):
+    module, _ = _lifecycle_launcher_module()
+    request = _ordinary_v5_capacity_pure_request(module, 306)
+    raw = json.dumps(request, sort_keys=True).encode()
+    pin = hashlib.sha256(raw).hexdigest()
+    reservation = {'ordinary_scratch_profile': dict(
+        schema='owned-validation-ordinary-scratch-live/v1', request_sha256=pin,
+        ordinary_absences_observed=0, live_exception_active=False,
+        unseen_leaf_ownership_attested=False, whole_census_resampling=False)}
+    original = deepcopy(request), deepcopy(reservation)
+    def need(condition):
+        assert condition, 'ordinary SDK identity or capacity differs'
+    assert module._ordinary_scratch_no_native_sdk_receipt(
+        request, raw, pin, reservation, need) is None
+    with monkeypatch.context() as patch:
+        patch.setattr(validation, constant, stale_value)
+        with pytest.raises(AssertionError, match='ordinary SDK identity or capacity differs'):
+            module._ordinary_scratch_no_native_sdk_receipt(request, raw, pin, reservation, need)
+    assert module._ordinary_scratch_no_native_sdk_receipt(
+        request, raw, pin, reservation, need) is None
+    assert (request, reservation) == original
+
+
+@pytest.mark.parametrize('source_count', [306, 512, 513])
+def test_ordinary_v5_capacity_reaches_shared_no_child_terminal_gate(private_control, source_count):
+    # This is the existing fictional terminal fixture's binding control, not an
+    # actual native grant/receipt, current inspection, or permission to replay.
+    control = private_control
+    module, terminal, raw, caller, attempt = _closed_pre_child_v5_deadline_fixture(control)
+    request = json.loads(raw)
+    _ordinary_v5_capacity_add_real_sources(request,
+        control['source'].parent / (attempt.name + '-terminal-capacity-pins'), source_count)
+    raw = _ordinary_v5_capacity_rebind_terminal(terminal, caller, request)
+    original = deepcopy(terminal), deepcopy(caller), raw
+    before = control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()
+    if source_count <= 512:
+        value, witness, reservation, row, lease = module._no_child_native_closed_profile_v5(
+            terminal, raw, **caller)
+        assert value == request and len(value['source_sha256']) == source_count
+        assert witness == terminal['source_custody_lifecycle']
+        assert row == reservation['record'] and lease['released'] is True
+        assert terminal['admitted'] is False and terminal['Lean_admitted'] is False
+        assert terminal['failure']['authority_granted'] is False
+        assert witness['storage']['release_authorized'] is False
+    else:
+        with pytest.raises(ValueError):
+            module._no_child_native_closed_profile_v5(terminal, raw, **caller)
+    assert (terminal, caller, raw) == original
+    assert (control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()) == before
+
+
+def test_ordinary_v5_capacity_keeps_shared_v1_terminal_gate_at_256(private_control):
+    control = private_control
+    module, terminal, raw, caller, attempt = _closed_pre_child_postgrant_lock_fixture(control)
+    request = json.loads(raw)
+    directory = control['source'].parent / (attempt.name + '-v1-terminal-capacity-pins')
+    _ordinary_v5_capacity_add_real_sources(request, directory, 256)
+    raw = _ordinary_v5_capacity_rebind_terminal(terminal, caller, request)
+    assert len(module._no_child_native_closed_profile_v1(terminal, raw, **caller)[0]['source_sha256']) == 256
+    _ordinary_v5_capacity_add_real_sources(request, directory, 257)
+    raw = _ordinary_v5_capacity_rebind_terminal(terminal, caller, request)
+    before = control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()
+    with pytest.raises(ValueError):
+        module._no_child_native_closed_profile_v1(terminal, raw, **caller)
+    assert (control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()) == before
