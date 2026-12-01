@@ -4929,3 +4929,10 @@ All 155 CID cases and 231 proof-cache cases passed locally. The guarded renderer
 Pushes and pull requests that change the CID owning tests now trigger the Legal V2 workflow. The focused proof, cache and storage step runs those tests with the original proof and storage contracts. The local invocation passed 1,049 cases, including all 155 CID cases, with the four existing Native deselections. Collection, execution, and JUnit agreed in order. [Local qualification](/tmp/LegalIR-aea9-CID-proof-contracts1049-04Y2PwvX/actual-aea9-proof-contracts-with-CID-1049-closed.json)
 
 The separate admission step collected the same 639 cases on the published CID renderer. Its local run reached the existing 540-second CPU limit and did not produce a final JUnit report. [Admission attempt](/tmp/LegalIR-aea9-admission639-4nn8aj0x/actual-aea9-admission639-SIGXCPU-original-limits-closed-v01.json)
+
+
+## CID digest validation during reviewed admission
+
+The shared CID validator still requires the library decoder and checks the exact canonical spelling. A decoded SHA-256 multihash with the exact full-size wire header and length reuses the decoder's length check. Other shapes continue through library unwrapping.
+
+All 390 focused CID and cache tests and the 1,053 local proof/cache/storage workflow tests passed. The workflow retained four Native deselections. Median CPU time for 2,048 stock SHA-256 CID validations was 0.367 seconds versus 0.494 on the prior code. The same three signed V3 handoff cases passed in 271.35 seconds versus 282.72 on the prior code. The exact 639-case admission step collected the same roster and reached its existing resource limit with 538 progress markers and no final JUnit. [Qualification receipt](/tmp/LegalIR-a3fb-cid-validated-digest-advJni8u/actual-current-cid-digest-qualification-closed.json)

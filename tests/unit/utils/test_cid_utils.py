@@ -446,3 +446,59 @@ def test_cid_formatting_and_validation_follow_a_registered_base32_override() -> 
 
     assert cid_for_bytes(payload) == canonical
     assert validate_cid(canonical, codecs=("raw",)) == canonical
+
+
+@pytest.mark.parametrize("codec", ["raw", "dag-json"])
+def test_full_sha256_cid_uses_the_existing_library_parse_once(
+    monkeypatch: pytest.MonkeyPatch, codec: str,
+) -> None:
+    from multiformats import CID
+
+    value = _cid_multiformats_reference(b"validated wire bytes", codec=codec)
+    real_decode = CID.decode
+    real_raw_digest = CID.raw_digest
+    decoded = []
+    unwrapped = []
+
+    def decode(text):
+        decoded.append(text)
+        return real_decode(text)
+
+    def raw_digest(parsed):
+        unwrapped.append(parsed)
+        return real_raw_digest.fget(parsed)
+
+    monkeypatch.setattr(CID, "decode", staticmethod(decode))
+    monkeypatch.setattr(CID, "raw_digest", property(raw_digest))
+
+    assert validate_cid(value, codecs=(codec,)) == value
+    assert decoded == [value]
+    assert unwrapped == []
+
+
+def test_cid_validation_still_refuses_an_oversized_sha256_digest() -> None:
+    from base64 import b32encode
+
+    # SHA-256 declares 33 bytes, and the wire actually contains all 33.
+    # That is a parseable multihash envelope but exceeds the hash maximum.
+    malformed = "b" + b32encode(b"\x01\x55\x12\x21" + bytes(33)).decode().rstrip("=").lower()
+    with pytest.raises(ValueError, match="max digest size 32"):
+        validate_cid(malformed)
+
+
+def test_cid_validation_still_rejects_a_library_decoder_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from multiformats import CID
+
+    value = _cid_multiformats_reference(b"valid CID before library refusal")
+    failure = ValueError("the CID parser did not accept the wire")
+
+    def refuse(text):
+        assert text == value
+        raise failure
+
+    monkeypatch.setattr(CID, "decode", staticmethod(refuse))
+    with pytest.raises(ValueError, match="CID is not decodable") as raised:
+        validate_cid(value)
+    assert raised.value.__cause__ is failure

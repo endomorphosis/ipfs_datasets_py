@@ -148,6 +148,17 @@ def cid_for_dag_json(
     )
 
 
+def _matches_digest_size(parsed, expected_size):
+    # CID.decode already checks the declared multihash size against the
+    # remaining wire bytes. The exact SHA-256 header and length establish
+    # its full-size digest without running the same unwrap a second time.
+    if parsed.hashfun.name == "sha2-256" and expected_size == 32:
+        wrapped = parsed.digest
+        if len(wrapped) == 34 and wrapped.startswith(b"\x12\x20"):
+            return True
+    return len(parsed.raw_digest) == expected_size
+
+
 def _parse_canonical_cid(
     value: Any,
     *,
@@ -172,7 +183,7 @@ def _parse_canonical_cid(
         parsed.version != version
         or parsed.codec.name not in allowed_codecs
         or parsed.hashfun.name != mh_type
-        or (expected_digest_size is not None and len(parsed.raw_digest) != expected_digest_size)
+        or (expected_digest_size is not None and not _matches_digest_size(parsed, expected_digest_size))
         or parsed.base.name != base
         or _cid_string(parsed) != value
     ):
