@@ -4915,3 +4915,10 @@ On the published baseline, nine controls returned a version observation where re
 Decoder input preparation now rereads its BOS, EOS, and vocabulary integer attributes after the last registry and admission checks. The comparison bypasses descriptors and requires exact plain integers. A late change can no longer publish token wires under stale scalar settings. The full tokenizer serialization, source context, admitted target, and token budget checks still apply.
 
 The published baseline accepted eight late-ID changes across both maintained fixture layouts. The candidate passed 29 ordinary cases. After naming the regression for the existing decoder CI selector and adding two descriptor controls, the final twelve regression cases passed. The 19 retained declarations are unchanged. These runs use fictional reviewed inputs and tokenizer fixtures without fitting a model. [Qualification receipt](/tmp/LegalIR-0afc-final-tokenizer-identity-0iboaxj9/actual-final-tokenizer-ordinary31-closed.json)
+
+
+## CID rendering during reviewed admission
+
+The shared CID utility renders stock CIDv1 base32 through the standard library after the existing multiformats library constructs and validates the wire bytes. Canonical validation still decodes and checks the entire CID and compares its exact spelling. Alternate encodings and registered raw encoder overrides retain library rendering.
+
+All 155 CID cases and 231 proof-cache cases passed locally. The guarded renderer produced identical strings for 2,048 synthetic CIDs, with median CPU time of 0.297 seconds versus 0.585 seconds on the published code. Two existing checkpoint-isolation cases passed in both matched local runs, with pytest wall time of 99.880 seconds versus 117.710 seconds. The 639-case admission step remains unqualified after its earlier timeout. [Qualification receipt](/tmp/LegalIR-6dc-admission-cid-performance-CckuuwLJ/actual-final-guarded-CID-386-and-checkpoint2-closed.json)

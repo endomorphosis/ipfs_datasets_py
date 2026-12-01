@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from base64 import b32encode
+from functools import cache
 import json
 import math
 from typing import Any, Iterable
@@ -67,6 +69,28 @@ def _validate_dag_json_value(value: Any, *, path: str = "$") -> None:
     raise TypeError(f"{path} is not JSON serializable as DAG-JSON: {type(value).__name__}")
 
 
+@cache
+def _standard_base32():
+    from bases import base32
+
+    return base32.nopad().lower()
+
+
+def _cid_string(cid) -> str:
+    base = cid.base
+    if cid.version == 1 and base.name == "base32" and base.code == "b":
+        from multiformats.multibase import Multibase, raw
+
+        if type(base) is Multibase:
+            encoding = raw.get(base.name)
+            standard = _standard_base32()
+            if (type(encoding) is type(standard)
+                    and type(encoding.alphabet) is type(standard.alphabet)
+                    and encoding == standard):
+                return "b" + b32encode(bytes(cid)).rstrip(b"=").lower().decode("ascii")
+    return str(cid)
+
+
 def cid_for_bytes(
     data: bytes,
     *,
@@ -84,7 +108,7 @@ def cid_for_bytes(
 
     mh = multihash.digest(data, mh_type)
     cid = CID(base, version, codec, mh)
-    return str(cid)
+    return _cid_string(cid)
 
 
 def cid_for_obj(
@@ -150,7 +174,7 @@ def _parse_canonical_cid(
         or parsed.hashfun.name != mh_type
         or (expected_digest_size is not None and len(parsed.raw_digest) != expected_digest_size)
         or parsed.base.name != base
-        or str(parsed) != value
+        or _cid_string(parsed) != value
     ):
         raise ValueError("CID must use the requested canonical version/base/codec/multihash")
     return parsed
