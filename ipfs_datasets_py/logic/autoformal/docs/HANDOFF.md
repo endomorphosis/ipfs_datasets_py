@@ -5701,3 +5701,27 @@ This removes repeated per-job coordinator-return configuration assembly. The ope
 
 On the current source revision, 151 focused cases passed with the normal pytest configuration. The additional case checks that deeply nested invalid JSON produces a typed refusal. The operator still needs to seed the worker environment with its approved binding. This test run excluded decoder execution and live worker admission.
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-operator-binding-qualification.json.DATA)
+
+
+### Refresh current selections in a warm proof cache
+
+Profile and source lookups now detect changes to the committed legacy
+disk index and revalidate the selected generation. A malformed changed
+index refuses those current lookups. The last verified records and
+selector snapshot are retained, and exact content-ID lookups can still
+read a verified historical record. The existing compatibility-index
+policy controls whether live reads look for legacy index changes.
+
+Six current-selection controls failed on the old code. The first complete
+run with the change exposed nine assertions with stale-read expectations.
+The recovery tests now check both preserved records and refusal after
+index drift. All 240 owning tests passed.
+
+### Include explicit qualifiers and round-trip scoring in the contracts CI lane
+
+The existing source-withheld contracts step now runs the full explicit
+qualifier and round-trip scorer modules. Its six-file local replay passed
+612 tests and 26 subtests. The new selectors run with the step's existing
+non-Native settings. This result covers the local step.
+
+[Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-proof-cache-and-roundtrip-ci-qualification.json.DATA)

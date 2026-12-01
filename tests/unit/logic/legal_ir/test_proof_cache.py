@@ -2160,11 +2160,21 @@ def test_reload_rejects_renamed_record_without_losing_verified_indexes(
     assert cache.profiles() == before_profiles
     assert cache.source_digests() == before_sources
     assert cache.get(record.content_cid).to_dict() == before_wire
-    assert cache.get_by_profile("legal-strict").to_dict() == before_wire
-    assert cache.get_by_source_digest(record.source_digest).to_dict() == before_wire
-    assert cache.get_by_source_digest(
-        record.source_digest, profile="legal-strict"
-    ).to_dict() == before_wire
+    assert cache._profile_index == {"legal-strict": record.content_cid}
+    assert cache._source_index == {record.source_digest: {"legal-strict": record.content_cid}}
+    if with_index:
+        assert cache.get_by_profile("legal-strict").to_dict() == before_wire
+        assert cache.get_by_source_digest(record.source_digest).to_dict() == before_wire
+        assert cache.get_by_source_digest(
+            record.source_digest, profile="legal-strict"
+        ).to_dict() == before_wire
+    else:
+        with pytest.raises(LegalProofIntegrityError, match="filename"):
+            cache.get_by_profile("legal-strict")
+        with pytest.raises(LegalProofIntegrityError, match="filename"):
+            cache.get_by_source_digest(record.source_digest)
+        with pytest.raises(LegalProofIntegrityError, match="filename"):
+            cache.get_by_source_digest(record.source_digest, profile="legal-strict")
     assert renamed_path.read_bytes() == original_bytes
     assert (index_path.read_bytes() if with_index else None) == index_bytes
     assert index_path.exists() is with_index
@@ -2528,8 +2538,16 @@ def test_duplicate_disk_json_keys_refuse_reload_without_replacing_proof_indexes(
     with pytest.raises(LegalProofIntegrityError, match="duplicate proof cache JSON key"):
         cache.reload()
     assert cache.stats() == before
-    assert cache.get_by_profile(record.profile).theorem_receipt_results(
+    assert cache._profile_index == {record.profile: record.content_cid}
+    assert cache._source_index == {record.source_digest: {record.profile: record.content_cid}}
+    assert cache.get(record.content_cid).theorem_receipt_results(
         expected_context=context) == (receipt,)
+    if location == "index":
+        with pytest.raises(LegalProofIntegrityError, match="duplicate proof cache JSON key"):
+            cache.get_by_profile(record.profile)
+    else:
+        assert cache.get_by_profile(record.profile).theorem_receipt_results(
+            expected_context=context) == (receipt,)
     assert target.read_text(encoding="utf-8") == text
 
     if location != "index":
@@ -2588,15 +2606,22 @@ def test_persisted_cache_json_value_validation(tmp_path, value, error):
 
     if error is None:
         assert cache.reload() == 1
+        assert cache.get_by_profile(record.profile).theorem_receipt_results(
+            expected_context=context
+        ) == (receipt,)
     else:
         before = cache.stats()
         with pytest.raises(LegalProofIntegrityError, match=error):
             cache.reload()
         assert cache.stats() == before
+        assert cache._profile_index == {record.profile: record.content_cid}
+        assert cache._source_index == {record.source_digest: {record.profile: record.content_cid}}
+        with pytest.raises(LegalProofIntegrityError, match=error):
+            cache.get_by_profile(record.profile)
+        assert cache.get(record.content_cid).theorem_receipt_results(
+            expected_context=context
+        ) == (receipt,)
 
-    assert cache.get_by_profile(record.profile).theorem_receipt_results(
-        expected_context=context
-    ) == (receipt,)
     assert path.read_text(encoding="utf-8") == document
 
 
@@ -2682,8 +2707,13 @@ def test_reload_rejects_disagreeing_proof_index_selections(
         cache.reload()
 
     assert index_path.read_bytes() == contradictory
-    assert cache.get_by_profile(profile).content_cid == current.content_cid
-    assert cache.get_by_source_digest(source, profile=profile).content_cid == current.content_cid
+    assert cache._profile_index == {profile: current.content_cid}
+    assert cache._source_index == {source: {profile: current.content_cid}}
+    with pytest.raises(LegalProofIntegrityError, match="proof index selections disagree"):
+        cache.get_by_profile(profile)
+    with pytest.raises(LegalProofIntegrityError, match="proof index selections disagree"):
+        cache.get_by_source_digest(source, profile=profile)
+    assert cache.get(current.content_cid).to_dict() == current.to_dict()
     assert cache.get(historical.content_cid).to_dict() == historical.to_dict()
 
 
@@ -2784,3 +2814,70 @@ def test_durable_index_export_preserves_selection_from_another_cache_instance(tm
     assert reopened.get(current.content_cid).to_dict() == current.to_dict()
     assert reopened.get_by_profile(current.profile).content_cid == current.content_cid
     assert reopened.get_by_source_digest(current.source_digest, profile=current.profile).content_cid == current.content_cid
+
+
+@pytest.mark.parametrize("lookup", ("profile", "source-profile", "source", "new-profile"))
+def test_warm_disk_selector_observes_another_cache_commit(tmp_path: Path, lookup: str) -> None:
+    writer = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    historical = writer.put(artifact, profile="legal-strict", jurisdiction="fictional-original")
+    reader = LegalProofCache(root=tmp_path)
+    assert reader.get_by_profile(historical.profile).content_cid == historical.content_cid
+    assert reader.get_by_source_digest(historical.source_digest).content_cid == historical.content_cid
+
+    profile = "legal-new" if lookup == "new-profile" else historical.profile
+    current = writer.put(artifact, profile=profile, jurisdiction="fictional-current")
+    assert current.content_cid != historical.content_cid
+    committed = (tmp_path / "index.json").read_bytes()
+
+    if lookup in ("profile", "new-profile"):
+        selected = reader.get_by_profile(current.profile)
+    elif lookup == "source-profile":
+        selected = reader.get_by_source_digest(current.source_digest, profile=current.profile)
+    else:
+        selected = reader.get_by_source_digest(current.source_digest)
+
+    assert selected.to_dict() == current.to_dict()
+    assert reader.get(historical.content_cid).to_dict() == historical.to_dict()
+    assert (tmp_path / "index.json").read_bytes() == committed
+
+
+@pytest.mark.parametrize("lookup", ("profile", "source"))
+def test_warm_disk_selector_refuses_new_conflicting_commit(tmp_path: Path, lookup: str) -> None:
+    writer = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    historical = writer.put(artifact, profile="legal-strict", jurisdiction="fictional-original")
+    reader = LegalProofCache(root=tmp_path)
+    current = writer.put(artifact, profile=historical.profile, jurisdiction="fictional-current")
+    index_path = tmp_path / "index.json"
+    valid = index_path.read_bytes()
+    conflict = _load_json(index_path)
+    conflict["profiles"][current.profile] = historical.content_cid
+    index_path.write_text(json.dumps(conflict), encoding="utf-8")
+
+    if lookup == "profile":
+        select = reader.get_by_profile
+        key = current.profile
+    else:
+        select = reader.get_by_source_digest
+        key = current.source_digest
+    with pytest.raises(LegalProofIntegrityError, match="selections disagree"):
+        select(key)
+
+    assert reader.get(historical.content_cid).to_dict() == historical.to_dict()
+    index_path.write_bytes(valid)
+    assert select(key).to_dict() == current.to_dict()
+
+
+def test_warm_disk_selector_ignores_compatibility_index_after_cutover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cache = LegalProofCache(root=tmp_path)
+    writer = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    monkeypatch.setattr(cache, "_legacy_index_allowed", lambda: False)
+    selected = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-local")
+    writer.put(artifact, profile=selected.profile, jurisdiction="fictional-export")
+
+    assert cache.get_by_profile(selected.profile).content_cid == selected.content_cid
+    assert cache.get_by_source_digest(selected.source_digest).content_cid == selected.content_cid

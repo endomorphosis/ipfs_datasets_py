@@ -988,10 +988,14 @@ class LegalProofCache:
             # Retain legacy persistence when the repository guard is unavailable.
             return True
 
-    def _disk_selectors_are_stale(self, legacy_index: bool) -> bool:
-        return self._disk_selectors_need_reload or (
-            legacy_index and self._disk_index_stamp != self._current_disk_index_stamp()
-        )
+    def _disk_selectors_are_stale(self, legacy_index: bool | None = None) -> bool:
+        if self._disk_selectors_need_reload:
+            return True
+        if self.root is None:
+            return False
+        if legacy_index is None:
+            legacy_index = self._legacy_index_allowed()
+        return legacy_index and self._disk_index_stamp != self._current_disk_index_stamp()
 
     def _record_path(self, content_cid: str) -> Path | None:
         records_dir = self._records_dir()
@@ -1123,7 +1127,7 @@ class LegalProofCache:
 
         profile = _require_profile(profile)
         with self._lock:
-            if self._disk_selectors_need_reload:
+            if self._disk_selectors_are_stale():
                 self.reload()
             cid = self._profile_index.get(profile)
             if cid is None:
@@ -1148,7 +1152,7 @@ class LegalProofCache:
 
         source_digest = _require_digest(source_digest, "source_digest")
         with self._lock:
-            if self._disk_selectors_need_reload or not self._source_index.get(source_digest):
+            if self._disk_selectors_are_stale() or not self._source_index.get(source_digest):
                 self.reload()
             by_profile = self._source_index.get(source_digest)
             if not by_profile:
