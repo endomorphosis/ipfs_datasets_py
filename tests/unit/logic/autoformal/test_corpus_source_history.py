@@ -1121,6 +1121,21 @@ def test_native_history_detachment_rejects_callbacks_cycles_and_unsafe_shapes_be
         )
 
 
+def test_repeated_escaped_strings_are_charged_at_the_exact_byte_boundary(owner):
+    text = 'shared "line"\n雪'
+    shared = {text: text}
+    value = [shared, shared]
+    expected = len(json.dumps(value, ensure_ascii=False, sort_keys=True,
+                              separators=(",", ":")).encode("utf-8"))
+    bounds = {**owner._limits(None), "max_all_input_bytes": expected}
+
+    detached, usage = owner._clone(value, bounds)
+    assert detached == value and detached[0] is not detached[1]
+    assert usage == {"logical_input_bytes": expected, "native_input_nodes": 5}
+    with pytest.raises(contracts.CorpusContractError, match="byte"):
+        owner._clone(value, {**bounds, "max_all_input_bytes": expected - 1})
+
+
 def test_shared_native_aliases_are_charged_for_every_logical_occurrence_without_being_cycles(owner):
     shared = {"body": b"12345678"}
     bounds = owner._limits(None)

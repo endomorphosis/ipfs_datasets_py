@@ -971,9 +971,14 @@ def reviewed_norm_fixture_v2(owner, *, fixture_namespace="act-v1", source_texts=
     return case
 
 
-@pytest.fixture
-def reviewed_case_v2(owner):
+@pytest.fixture(scope="module")
+def reviewed_base_v2(owner):
     return reviewed_norm_fixture_v2(owner)
+
+
+@pytest.fixture
+def reviewed_case_v2(reviewed_base_v2):
+    return clone_source(reviewed_base_v2)
 
 
 def assess_reviewed_fixture_v2(owner, case, **overrides):

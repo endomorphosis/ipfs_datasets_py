@@ -4960,3 +4960,17 @@ assets. This establishes the current input and asset bindings. The current
 generation still needs its selected numerical admission. Historical receipts
 and checkpoints retain their original producer identities and dispositions.
 See the [compact binding guide](guides/legal_compact_content_source_binding_v1.md).
+
+
+### Scoped admission runtime checks
+
+Source history detachment now reuses encoded lengths for repeated short
+strings within one call. It still charges every logical occurrence and
+preserves independent mutable copies. Nine focused tests passed, including the
+exact escaped-string byte boundary and the existing cycle and hostile-type
+refusals.
+
+The V2 tests share one fictional signed baseline and detach it independently
+for each case. All 80 affected cases passed with their public validation and
+mutation checks intact. The first signed V3 consumer case also passed. These
+scoped results leave the single aggregate admission CI qualification open.

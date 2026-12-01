@@ -197,6 +197,21 @@ def validate_source_revision_declaration(record, *args, **kwargs):
 def _clone(value, bounds):
     """Detach the complete native input tree and charge logical occurrences first."""
     nodes, charged, active = 0, 0, set()
+    text_sizes = {}
+    byte_limit = bounds['max_all_input_bytes']
+
+    def scalar_size(item):
+        remaining = max(1, byte_limit - charged)
+        if type(item) is str and len(item) <= 256:
+            size = text_sizes.get(item)
+            if size is not None and size <= remaining:
+                return size
+            size = len(base._plain(item, remaining))
+            if len(text_sizes) < 4096:
+                text_sizes[item] = size
+            return size
+        return len(base._plain(item, remaining))
+
     def visit(item, depth):
         nonlocal nodes, charged
         nodes += 1
@@ -214,7 +229,7 @@ def _clone(value, bounds):
                 for key, child in item.items():
                     if type(key) is not str:
                         _fail('native source history JSON object keys must be strings')
-                    charged += len(base._plain(key, max(1,bounds['max_all_input_bytes']-charged)))+1
+                    charged += scalar_size(key)+1
                     result[key] = visit(child,depth+1)
             else:
                 result = [visit(child,depth+1) for child in item]
@@ -223,11 +238,11 @@ def _clone(value, bounds):
             charged += len(item)
             result = item
         elif item is None or kind in (str,int,bool,float):
-            charged += len(base._plain(item,max(1,bounds['max_all_input_bytes']-charged)))
+            charged += scalar_size(item)
             result = item
         else:
             _fail('closed native history values required; no callback or custom loader')
-        if charged > bounds['max_all_input_bytes']:
+        if charged > byte_limit:
             _fail('complete history input byte budget exceeded before hashing')
         return result
     result = visit(value,0)
