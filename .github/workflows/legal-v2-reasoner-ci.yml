@@ -303,6 +303,36 @@ jobs:
         - lane: parent-1
           group: parent
           shard: 1
+        - lane: parent-2
+          group: parent
+          shard: 2
+        - lane: parent-3
+          group: parent
+          shard: 3
+        - lane: parent-4
+          group: parent
+          shard: 4
+        - lane: parent-5
+          group: parent
+          shard: 5
+        - lane: parent-6
+          group: parent
+          shard: 6
+        - lane: parent-7
+          group: parent
+          shard: 7
+        - lane: parent-8
+          group: parent
+          shard: 8
+        - lane: parent-9
+          group: parent
+          shard: 9
+        - lane: parent-10
+          group: parent
+          shard: 10
+        - lane: parent-11
+          group: parent
+          shard: 11
         - lane: admission
           group: admission
           shard: 0
@@ -774,7 +804,7 @@ jobs:
 
         GROUP = os.environ["REVIEWED_VALIDATION_GROUP"]
         SHARD = int(os.environ["REVIEWED_VALIDATION_SHARD"])
-        SHARDS_BY_GROUP = {"cpu": 8, "parent": 2}
+        SHARDS_BY_GROUP = {"cpu": 8, "parent": 12}
         assert GROUP in SHARDS_BY_GROUP
         SHARDS = SHARDS_BY_GROUP[GROUP]
         assert 0 <= SHARD < SHARDS
@@ -971,7 +1001,7 @@ jobs:
         import json
 
         GROUPS = {"cpu": (8, "cpu-shard-coverage", "reviewed-decoder-cpu"),
-                  "parent": (2, "parent-shard-coverage", "reviewed-parent-route")}
+                  "parent": (12, "parent-shard-coverage", "reviewed-parent-route")}
         all_seen = set()
         for group, (count, directory, prefix) in GROUPS.items():
             files = sorted(Path(directory).rglob(f"{prefix}-*-collection.json"))
