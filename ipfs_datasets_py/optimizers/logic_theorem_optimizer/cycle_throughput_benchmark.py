@@ -997,6 +997,23 @@ class CycleThroughputBaseline:
         return cls(value)
 
 
+def _matched_cycle_comparison(
+    cold: CycleThroughputBaseline,
+    warm: CycleThroughputBaseline,
+) -> dict[str, float]:
+    cold_cycle = cold.measurements["cycle"]
+    warm_cycle = warm.measurements["cycle"]
+    cold_rate = float(cold_cycle["samples_per_second"])
+    warm_rate = float(warm_cycle["samples_per_second"])
+    cold_seconds = float(cold_cycle["mean_seconds"])
+    warm_seconds = float(warm_cycle["mean_seconds"])
+    return {
+        "throughput_ratio_warm_over_cold": round(warm_rate / cold_rate, 12) if cold_rate else 0.0,
+        "cycle_seconds_saved_warm": round(cold_seconds - warm_seconds, 9),
+        "cycle_speedup_ratio": round(cold_seconds / warm_seconds, 12) if warm_seconds else 0.0,
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class MatchedCycleThroughputBaseline:
     """Content-addressed matched cold/warm cycle evidence."""
@@ -1017,6 +1034,17 @@ class MatchedCycleThroughputBaseline:
         expected = content_digest(document)
         if supplied and supplied != expected:
             raise BaselineEvidenceError("matched baseline evidence digest does not match its body")
+        for name, child in (("cold", self.cold), ("warm", self.warm)):
+            if canonical_json(document.get(name)) != canonical_json(child.to_dict()):
+                raise BaselineEvidenceError(f"matched baseline {name} child evidence differs")
+        if document.get("canonical_sample_digest") != self.cold.canonical_sample_digest:
+            raise BaselineEvidenceError("matched baseline canonical sample digest differs from its children")
+        if document.get("complete") is not self.complete:
+            raise BaselineEvidenceError("matched baseline completeness differs from its children")
+        if canonical_json(document.get("comparison")) != canonical_json(
+            _matched_cycle_comparison(self.cold, self.warm)
+        ):
+            raise BaselineEvidenceError("matched baseline comparison differs from its children")
         document["evidence_digest"] = expected
         object.__setattr__(self, "_document", _deep_freeze(document))
 
@@ -1163,12 +1191,6 @@ def build_matched_cycle_throughput_baseline(
         expected_sample_ids=expected,
         strict=strict,
     )
-    cold_cycle = cold.measurements["cycle"]
-    warm_cycle = warm.measurements["cycle"]
-    cold_rate = float(cold_cycle["samples_per_second"])
-    warm_rate = float(warm_cycle["samples_per_second"])
-    cold_seconds = float(cold_cycle["mean_seconds"])
-    warm_seconds = float(warm_cycle["mean_seconds"])
     document: dict[str, Any] = {
         "schema_version": CYCLE_THROUGHPUT_BASELINE_SCHEMA_VERSION,
         "benchmark_kind": "matched_cold_warm_modal_autoencoder_cycle",
@@ -1176,13 +1198,7 @@ def build_matched_cycle_throughput_baseline(
         "canonical_sample_digest": cold.canonical_sample_digest,
         "cold": cold.to_dict(),
         "warm": warm.to_dict(),
-        "comparison": {
-            "throughput_ratio_warm_over_cold": round(warm_rate / cold_rate, 12)
-            if cold_rate
-            else 0.0,
-            "cycle_seconds_saved_warm": round(cold_seconds - warm_seconds, 9),
-            "cycle_speedup_ratio": round(cold_seconds / warm_seconds, 12) if warm_seconds else 0.0,
-        },
+        "comparison": _matched_cycle_comparison(cold, warm),
         "complete": cold.complete and warm.complete,
     }
     document["evidence_digest"] = content_digest(document)

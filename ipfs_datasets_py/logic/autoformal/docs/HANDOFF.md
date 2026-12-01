@@ -5768,3 +5768,18 @@ consistency. Legal relevance, producer authenticity, statutory review,
 and new learned model performance remain independently evaluated.
 
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-retrieval-index-binding-qualification.json.DATA)
+
+
+### Check saved cold/warm benchmark comparisons against their observations
+
+Reloading a matched cycle benchmark now derives its timing and throughput
+comparisons from the verified cold and warm child documents. The loader
+also checks the sample digest, completeness, and embedded child identities.
+The builder and loader share the same arithmetic and rounding.
+
+Five resealed inconsistent reports reproduced the old acceptance. Complete
+and incomplete diagnostic reports retain their original round trips. All
+15 owning cases passed. This qualification covers the saved evidence
+format. Cost per independently accepted formalization remains unmeasured.
+
+[Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-matched-cycle-throughput-qualification.json.DATA)

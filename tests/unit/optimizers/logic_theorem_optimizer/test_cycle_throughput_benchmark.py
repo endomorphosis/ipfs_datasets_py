@@ -230,3 +230,85 @@ def test_artifacts_are_immutable_content_addressed_and_idempotent(tmp_path: Path
         json.loads(first["matched"].read_text(encoding="utf-8"))["evidence_digest"]
         == baseline.evidence_digest
     )
+
+
+
+@pytest.mark.parametrize("strict", [True, False], ids=["complete", "diagnostic"])
+def test_matched_cycle_saved_report_roundtrips_original_child_projection(strict):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.cycle_throughput_benchmark import (
+        MatchedCycleThroughputBaseline,
+    )
+
+    cold = _summary("cold")
+    warm = _summary("warm")
+    if not strict:
+        del warm["io_telemetry"]
+    baseline = build_matched_cycle_throughput_baseline([cold], [warm], strict=strict)
+    document = baseline.to_dict()
+    saved = json.loads(json.dumps(document, allow_nan=False))
+    restored = MatchedCycleThroughputBaseline.from_dict(saved)
+
+    assert restored.to_dict() == document
+    assert restored.evidence_digest == baseline.evidence_digest
+    assert restored.cold.evidence_digest == baseline.cold.evidence_digest
+    assert restored.warm.evidence_digest == baseline.warm.evidence_digest
+    assert restored.complete is document["complete"] is strict
+    assert document["canonical_sample_digest"] == restored.cold.canonical_sample_digest
+    assert document["canonical_sample_digest"] == restored.warm.canonical_sample_digest
+    assert document["comparison"]["cycle_speedup_ratio"] == 2.0
+
+
+@pytest.mark.parametrize(("path", "replacement", "message"), [
+    (("comparison", "cycle_speedup_ratio"), 4.0, "comparison"),
+    (("comparison", "throughput_ratio_warm_over_cold"), 4.0, "comparison"),
+    (("comparison", "cycle_seconds_saved_warm"), 375.0, "comparison"),
+    (("complete",), True, "complet"),
+    (("canonical_sample_digest",), "0" * 64, "sample"),
+], ids=["speedup", "rate-ratio", "seconds-saved", "complete", "sample-pin"])
+def test_matched_cycle_saved_report_refuses_resealed_divergent_child_projection(path, replacement, message):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.cycle_throughput_benchmark import (
+        MatchedCycleThroughputBaseline,
+    )
+
+    cold = _summary("cold")
+    warm = _summary("warm")
+    strict = path != ("complete",)
+    if not strict:
+        del warm["io_telemetry"]
+    baseline = build_matched_cycle_throughput_baseline([cold], [warm], strict=strict)
+    original = baseline.to_dict()
+    offered = baseline.to_dict()
+    target = offered if len(path) == 1 else offered[path[0]]
+    assert target[path[-1]] != replacement
+    target[path[-1]] = replacement
+
+    offered.pop("evidence_digest")
+    offered["evidence_digest"] = content_digest(offered)
+    assert offered["evidence_digest"] != original["evidence_digest"]
+    assert offered["cold"] == original["cold"]
+    assert offered["warm"] == original["warm"]
+
+    with pytest.raises(BaselineEvidenceError, match=message):
+        MatchedCycleThroughputBaseline.from_dict(offered)
+
+
+
+def test_matched_cycle_constructor_refuses_different_embedded_child():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.cycle_throughput_benchmark import (
+        MatchedCycleThroughputBaseline,
+    )
+
+    cold, warm = _summary("cold"), _summary("warm")
+    baseline = build_matched_cycle_throughput_baseline([cold], [warm])
+    offered = baseline.to_dict()
+    replacement = build_cycle_throughput_baseline(
+        [{**cold, "latest_cycle_seconds": 400.0}], cache_state="cold",
+    )
+    assert replacement.canonical_sample_digest == baseline.cold.canonical_sample_digest
+    assert replacement.evidence_digest != baseline.cold.evidence_digest
+    offered["cold"] = replacement.to_dict()
+    offered.pop("evidence_digest")
+    offered["evidence_digest"] = content_digest(offered)
+
+    with pytest.raises(BaselineEvidenceError, match="cold child evidence differs"):
+        MatchedCycleThroughputBaseline(baseline.cold, baseline.warm, offered)
