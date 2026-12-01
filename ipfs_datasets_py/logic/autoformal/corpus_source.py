@@ -202,6 +202,15 @@ def build_source_occurrence(source_version, *, expected_raw_sha256, extracted_te
     """Create a source-bound occurrence without matching by literal text search."""
     parent = validate_source_version(source_version, expected_raw_sha256=expected_raw_sha256,
         extracted_text=extracted_text, expected_extracted_sha256=expected_extracted_sha256)
+    return _build_occurrence_for_validated_parent(
+        parent, extracted_text=extracted_text, start_char=start_char, end_char=end_char,
+        start_utf8=start_utf8, end_utf8=end_utf8, historical_aliases=historical_aliases,
+    )
+
+
+def _build_occurrence_for_validated_parent(parent, *, extracted_text, start_char, end_char,
+                                          start_utf8, end_utf8, historical_aliases=None):
+    """Build an occurrence using a detached parent verified in this operation."""
     for field, value in (("start_char", start_char), ("end_char", end_char),
                          ("start_utf8", start_utf8), ("end_utf8", end_utf8)):
         require_int(value, field, minimum=0, maximum=MAX_TEXT_BYTES)
@@ -214,9 +223,7 @@ def build_source_occurrence(source_version, *, expected_raw_sha256, extracted_te
         "span_cid": cid_for_bytes(encoded),
         "historical_aliases": [] if historical_aliases is None else historical_aliases,
     })
-    return validate_source_occurrence(record, source_version=parent,
-        expected_raw_sha256=expected_raw_sha256, extracted_text=extracted_text,
-        expected_extracted_sha256=expected_extracted_sha256)
+    return _bind_occurrence_to_parent(_occurrence_shape(record), parent, extracted_text)
 
 
 def validate_source_occurrence(record, *, source_version, expected_raw_sha256,
@@ -225,6 +232,10 @@ def validate_source_occurrence(record, *, source_version, expected_raw_sha256,
     result = _occurrence_shape(record)
     parent = validate_source_version(source_version, expected_raw_sha256=expected_raw_sha256,
         extracted_text=extracted_text, expected_extracted_sha256=expected_extracted_sha256)
+    return _bind_occurrence_to_parent(result, parent, extracted_text)
+
+
+def _bind_occurrence_to_parent(result, parent, extracted_text):
     if result["source_version_cid"] != parent["record_cid"]:
         _fail("source occurrence belongs to a different source version")
     start, end = result["start_char"], result["end_char"]
@@ -290,6 +301,15 @@ def build_context_declaration(source_occurrence, *, expected_occurrence_cid,
     require_cid(expected_occurrence_cid, "expected_occurrence_cid", codecs=("dag-json",))
     if target["record_cid"] != expected_occurrence_cid:
         _fail("context target differs from independently expected occurrence CID")
+    return _build_context_for_validated_occurrence(
+        target, availability=availability, reason=reason,
+        context_references=context_references, missing_requirements=missing_requirements,
+    )
+
+
+def _build_context_for_validated_occurrence(target, *, availability, reason,
+                                            context_references=None, missing_requirements=None):
+    """Seal a context declaration for an occurrence verified in this operation."""
     record = seal_record({
         "schema": CONTEXT_DECLARATION_SCHEMA,
         "source_occurrence_cid": target["record_cid"], "availability": availability,
@@ -297,8 +317,10 @@ def build_context_declaration(source_occurrence, *, expected_occurrence_cid,
         "missing_requirements": [] if missing_requirements is None else missing_requirements,
         "reason": reason, "dependency_verification": "declaration_only",
     })
-    return validate_context_declaration(record, source_occurrence=target,
-        expected_occurrence_cid=expected_occurrence_cid)
+    result = _context_shape(record)
+    if result["source_occurrence_cid"] != target["record_cid"]:
+        _fail("context declaration binds a different occurrence")
+    return result
 
 
 def validate_context_declaration(record, *, source_occurrence, expected_occurrence_cid):

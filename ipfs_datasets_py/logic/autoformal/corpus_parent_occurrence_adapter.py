@@ -437,15 +437,14 @@ def build_parent_occurrence_corpus(report_bytes, *, expected_report_pins, replay
         start_utf8, end_utf8 = selector["utf8byte_start"], selector["utf8byte_end"]
         key = (version["record_cid"], start, end, start_utf8, end_utf8)
         if key not in occurrence_cache:
-            digest = _sha(text.encode("utf-8"))
-            item = put("source_occurrence", source.build_source_occurrence(
-                version, expected_raw_sha256=digest, extracted_text=text,
-                expected_extracted_sha256=digest, start_char=start, end_char=end,
+            # The version and text are private results of this parent's build.
+            item = put("source_occurrence", source._build_occurrence_for_validated_parent(
+                version, extracted_text=text, start_char=start, end_char=end,
                 start_utf8=start_utf8, end_utf8=end_utf8, historical_aliases=[],
             ))
             occurrence_cache[key] = item
-            context_cache[item["record_cid"]] = put("context", source.build_context_declaration(
-                item, expected_occurrence_cid=item["record_cid"], availability="required_unavailable",
+            context_cache[item["record_cid"]] = put("context", source._build_context_for_validated_occurrence(
+                item, availability="required_unavailable",
                 reason="Exact physical literal-field geometry supplies no qualified governing context.",
                 context_references=[{"record_cid": version["record_cid"], "record_kind": "source_version",
                                      "purpose": "complete exact parent field; governing roles and context remain unresolved"}],

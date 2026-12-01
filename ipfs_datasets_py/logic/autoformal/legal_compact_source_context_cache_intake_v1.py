@@ -53,7 +53,7 @@ _SOURCE_PINS = {
     "supervisor_todo": "e4443a7fa3826ba9709c97c00f4ea2db2c4ab48b24b4aa759eef53d1199ccf70",
     "corpus_contracts": "282630277d61381ac6c3c46313f1c6ede77ddebfd4ac81b264a20bfdbe96a3cd",
     "corpus_graph": "8a1dc03ee39962baf784ac780ed2c8286b8e2e3998ec6677db281e81adc04409",
-    "corpus_source": "6e4be77cfc27a750b11aa57bb92baa92617c57d5c4a26316e25563aa715ec257",
+    "corpus_source": "0452b10ed094b44accaea35be32d766a4625da333f684e4be279c595cc236081",
     "corpus_span_adapter": "ef648f0d67df228714977a09788aa60a4605487cd826ad3cc31a612bebdf5f48",
     "learned_formula_observation": "75f241160e1e09d8414fbf43d7effc0f615f821a5de91b91f0e8447eb7fe04ad",
 }

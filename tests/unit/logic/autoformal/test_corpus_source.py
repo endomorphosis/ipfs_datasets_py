@@ -2,7 +2,9 @@
 import copy
 import hashlib
 import unittest
+from unittest.mock import patch
 
+from ipfs_datasets_py.logic.autoformal import corpus_source as source_owner
 from ipfs_datasets_py.logic.autoformal.corpus_contracts import CorpusContractError, seal_record
 from ipfs_datasets_py.logic.autoformal.corpus_source import (
     COORDINATE_SYSTEM,
@@ -61,6 +63,29 @@ class SourceCorpusTests(unittest.TestCase):
                          extracted_text=self.text, expected_extracted_sha256=self.text_sha)
         arguments.update(overrides)
         return validate_source_occurrence(record, **arguments)
+
+    def test_constructor_reuses_only_its_own_validated_parent(self):
+        with patch.object(source_owner, "validate_source_version",
+                          wraps=source_owner.validate_source_version) as check:
+            record = self.occurrence()
+            self.assertEqual(check.call_count, 1)
+            self.assertEqual(self.validate_occurrence(record), record)
+            self.assertEqual(check.call_count, 2)
+
+    def test_context_constructor_reuses_its_validated_target(self):
+        target = self.occurrence()
+        with patch.object(source_owner, "_occurrence_shape",
+                          wraps=source_owner._occurrence_shape) as check:
+            context = build_context_declaration(
+                target, expected_occurrence_cid=target["record_cid"],
+                availability="required_unavailable", reason="Fixture requires independent context.",
+                missing_requirements=["definition"],
+            )
+            self.assertEqual(check.call_count, 1)
+            self.assertEqual(validate_context_declaration(
+                context, source_occurrence=target, expected_occurrence_cid=target["record_cid"]
+            ), context)
+            self.assertEqual(check.call_count, 2)
 
     def test_exact_unicode_view_and_distinct_repeated_occurrences(self):
         first = self.occurrence()

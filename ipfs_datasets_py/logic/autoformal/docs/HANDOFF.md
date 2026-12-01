@@ -4974,3 +4974,19 @@ The V2 tests share one fictional signed baseline and detach it independently
 for each case. All 80 affected cases passed with their public validation and
 mutation checks intact. The first signed V3 consumer case also passed. These
 scoped results leave the single aggregate admission CI qualification open.
+
+
+### Source occurrence and context construction
+
+The source constructors reuse the parent or occurrence validated within the
+same call. The parent adapter also reuses records it constructs within the
+current operation. Standalone validators still replay caller-provided records
+and independently expected pins. The compact cache intake and crosswalk bind
+the updated source producer.
+
+Local checks passed 27 cases and 22 subtests for source construction and
+adapter invariants, three compact integration cases, and two parent graph
+replay cases. The replay cases include refusal after a change to the original
+physical bytes. A separate comparison reproduced the same five record
+identifiers, canonical wire digest, and three refusal messages. These checks
+cover selected paths. The full admission CI job remains unqualified.
