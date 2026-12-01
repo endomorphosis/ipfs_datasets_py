@@ -1532,3 +1532,115 @@ def test_civil_deadline_same_due_date_preserves_statement_attachment(change, exp
     assert measurements["canonical_prose_exact"] is (change == "none")
     assert measurements["due_dates_exact"] is expected_due_dates_exact, measurements
     assert measurements["proof_validity_verified"] is measurements["source_correspondence_verified"] is False
+
+
+
+_QUOTED_ROUNDTRIP_PROFILE = "source-withheld-quoted-legal-clauses/v2"
+
+
+@pytest.fixture
+def actual_roundtrip_owner():
+    from ipfs_datasets_py.logic.formalization.autoencoder import ir_legal_text_roundtrip
+
+    return ir_legal_text_roundtrip
+
+
+def _score_actual_roundtrip(owner, bundle, **options):
+    return owner.score_legal_original_text_roundtrip(
+        bundle["pin"], bundle["inputs"], bundle["report"], **options)
+
+
+def test_rendering_collision_and_quoted_prose_preserve_complete_literal_slots(bundle, actual_roundtrip_owner):
+    rows = bundle["corpus"]["rows"]
+    for row, (action, object_) in zip(rows, (("file_notice", "with_board"), ("file", "notice_with_board")), strict=True):
+        row["target"]["rules"][0].update(actor="agency", action=action, object=object_,
+            conditions=["records_complete"], exceptions=["standing_order"], temporal=["within_ten_days"])
+    bundle["repin"]()
+    targets = [row["target"] for row in rows]
+    assert digest(targets[0]) != digest(targets[1])
+
+    baseline = _score_actual_roundtrip(actual_roundtrip_owner, bundle, render_canonical=True)
+    texts = [row["rendering"]["text"] for row in baseline["rows"]]
+    assert baseline["counts"]["rendered"] == baseline["counts"]["exact_ir"] == 2
+    assert texts[0] == texts[1]
+    assert "rendering_information" not in baseline
+    plain = _score_actual_roundtrip(actual_roundtrip_owner, bundle, render_canonical=True,
+        measure_rendering_collisions=True)
+    information = plain["rendering_information"]
+    assert information["rendered_row_count"] == information["collision_row_count"] == 2
+    assert information["distinct_rendered_text_count"] == information["collision_group_count"] == 1
+    group, = information["groups"]
+    assert group["rendered_utf8_sha256"] == hashlib.sha256(texts[0].encode("utf-8")).hexdigest()
+    assert group["row_ids"] == [row["id"] for row in rows]
+    assert group["distinct_predicted_ir_count"] == len(group["predicted_ir_sha256s"]) == 2
+    assert set(group["predicted_ir_sha256s"]) == {digest(target) for target in targets}
+    assert information["exact_predicted_ir_ceiling_count"] == 1
+    assert information["exact_predicted_ir_ceiling_rate"] == 0.5
+
+    quoted = _score_actual_roundtrip(actual_roundtrip_owner, bundle, render_canonical=True,
+        rendering_profile=_QUOTED_ROUNDTRIP_PROFILE, recompile_rendered=True,
+        measure_rendering_collisions=True)
+    assert quoted["counts"]["rendered"] == quoted["counts"]["exact_ir"] == 2
+    assert len({row["rendering"]["text"] for row in quoted["rows"]}) == 2
+    information = quoted["rendering_information"]
+    assert information["rendered_row_count"] == information["distinct_rendered_text_count"] == 2
+    assert information["collision_group_count"] == information["collision_row_count"] == 0
+    assert information["groups"] == []
+    assert information["exact_predicted_ir_ceiling_count"] == 2
+    assert information["exact_predicted_ir_ceiling_rate"] == 1.0
+    cycle = quoted["prose_recompilation"]
+    assert cycle["callback_is_caller_supplied"] is False
+    assert cycle["counts"]["recompiled"] == cycle["counts"]["exact_predicted_ir"] == 2
+    assert cycle["counts"]["exact_reference_ir"] == 2
+    assert [row["recompilation"]["output_ir"] for row in quoted["rows"]] == targets
+    assert all(row["recompilation"]["facets_predicted"] == dict.fromkeys(
+        ("modality", "actor", "action", "object", "conditions", "exceptions", "temporal"), True)
+        for row in quoted["rows"])
+    for field in ("renderer_is_caller_supplied", "renderer_uses_model", "model_inference_executed_by_scorer",
+            "retained_source_restoration_evaluated", "semantic_correctness_qualified", "proof_authority"):
+        assert quoted[field] is False
+    assert cycle["native_compiler_or_model_execution_authenticated"] is False
+    assert cycle["semantic_equivalence"] is cycle["legal_source_faithfulness"] is cycle["proof_validity"] is None
+
+
+@pytest.mark.parametrize("refusals", [0, 1, 2], ids=["same-ir", "partial", "empty"])
+def test_rendering_collision_diagnostic_excludes_refusals_and_repeated_ir(bundle, actual_roundtrip_owner, refusals):
+    for row in bundle["corpus"]["rows"][:refusals]:
+        row["target"]["rules"][0]["actor"] = "agency_must"
+    bundle["repin"]()
+    result = _score_actual_roundtrip(actual_roundtrip_owner, bundle, render_canonical=True,
+        measure_rendering_collisions=True)
+    assert result["counts"]["rendering_refused"] == refusals
+    information = result["rendering_information"]
+    assert information["rendered_row_count"] == information["exact_predicted_ir_ceiling_count"] == 2 - refusals
+    assert information["distinct_rendered_text_count"] == int(refusals < 2)
+    assert information["collision_group_count"] == information["collision_row_count"] == 0
+    assert information["groups"] == []
+    assert information["exact_predicted_ir_ceiling_rate"] == (None if refusals == 2 else 1.0)
+
+
+@pytest.mark.parametrize("options", [
+    {"rendering_profile": _QUOTED_ROUNDTRIP_PROFILE},
+    {"measure_rendering_collisions": True},
+    {"render_canonical": True, "rendering_profile": _QUOTED_ROUNDTRIP_PROFILE, "renderer": render_first},
+    {"render_canonical": True, "rendering_profile": _QUOTED_ROUNDTRIP_PROFILE,
+        "recompile_rendered": True, "recompiler": render_first},
+], ids=["profile-without-rendering", "diagnostic-without-rendering", "caller-renderer", "caller-inverse"])
+def test_quoted_profile_and_rendering_diagnostic_refuse_conflicting_selection(bundle, actual_roundtrip_owner, options):
+    with pytest.raises(actual_roundtrip_owner.LegalTextRoundTripError):
+        _score_actual_roundtrip(actual_roundtrip_owner, bundle, **options)
+
+
+def test_quoted_profile_refuses_blank_object_without_inventing_slot(bundle, actual_roundtrip_owner):
+    bundle["corpus"]["rows"][0]["target"]["rules"][0]["object"] = " "
+    bundle["repin"]()
+    result = _score_actual_roundtrip(actual_roundtrip_owner, bundle, render_canonical=True,
+        rendering_profile=_QUOTED_ROUNDTRIP_PROFILE, recompile_rendered=True,
+        measure_rendering_collisions=True)
+    refused, accepted = result["rows"]
+    assert refused["outcome"] == "decoded" and refused["exact_ir"] is True
+    assert refused["rendering"]["status"] == "refused" and refused["rendering"]["text"] is None
+    assert refused["recompilation"]["output_ir"] is None
+    assert refused["recompilation"]["exact_predicted_ir"] is False
+    assert accepted["recompilation"]["exact_predicted_ir"] is True
+    assert result["rendering_information"]["rendered_row_count"] == 1

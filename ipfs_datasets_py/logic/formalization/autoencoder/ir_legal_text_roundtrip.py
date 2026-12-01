@@ -196,6 +196,87 @@ def _render_predicted_ir(predicted_ir, request_id):
     return {"status": "rendered", "text": result.text, "reason": None}
 
 
+
+def _render_quoted_predicted_ir(predicted_ir, _request_id):
+    """Render the exact intersection of the canonical and quoted norm contracts."""
+    from ...legal_ir.canonical_contracts import CanonicalRoundTripIR
+    from ...legal_ir.extended_contracts import ExtendedLegalIR, NormV2
+    from ...legal_ir.extended_decompiler import EXTENDED_REALIZER_PROFILE, decompile_extended
+
+    try:
+        canonical = CanonicalRoundTripIR.from_dict(predicted_ir)
+        if len(canonical.rules) != 1 or canonical.to_dict() != predicted_ir:
+            raise ValueError("quoted profile requires one exact canonical rule")
+        rule = canonical.rules[0]
+        norm = NormV2(rule.modality, rule.actor, rule.action, rule.object,
+                      conditions=rule.conditions, exceptions=rule.exceptions, temporal=rule.temporal)
+        text = decompile_extended(ExtendedLegalIR((norm,)), profile=EXTENDED_REALIZER_PROFILE)
+    except ValueError:
+        return {"status": "refused", "text": None, "reason": "canonical_rule_outside_quoted_profile"}
+    return {"status": "rendered", "text": text, "reason": None}
+
+
+def _recompile_quoted_prose(text, _request_id):
+    """Reconstruct the canonical payload using only the existing literal inverse."""
+    from ...legal_ir.canonical_contracts import CanonicalRoundTripIR
+    from ...legal_ir.extended_contracts import NormV2
+    from ...legal_ir.extended_compiler import compile_extended
+    from ...legal_ir.extended_decompiler import EXTENDED_REALIZER_PROFILE
+
+    unsupported = {"status": "unsupported", "candidate_ir": None, "reason": "outside_quoted_norm_profile"}
+    parsed = compile_extended(text, profile=EXTENDED_REALIZER_PROFILE)
+    if parsed is None or len(parsed.statements) != 1:
+        return unsupported
+    statement = parsed.statements[0]
+    if type(statement) is not NormV2 or statement.scope:
+        return unsupported
+    candidate = {"rules": [{
+        "modality": statement.modality, "actor": statement.actor,
+        "action": statement.action, "object": statement.object,
+        "conditions": list(statement.conditions), "exceptions": list(statement.exceptions),
+        "temporal": list(statement.temporal),
+    }]}
+    try:
+        canonical = CanonicalRoundTripIR.from_dict(candidate)
+    except ValueError:
+        return unsupported
+    if canonical.to_dict() != candidate:
+        return unsupported
+    return {"status": "recompiled", "candidate_ir": candidate, "reason": None}
+
+
+def _rendering_collisions(rows):
+    """Measure distinct predicted payloads sharing exact rendered UTF-8."""
+    by_text = defaultdict(list)
+    for row in rows:
+        if row["rendering"]["status"] == "rendered":
+            by_text[row["rendering"]["text"]].append(row)
+
+    groups = []
+    rendered, ceiling = 0, 0
+    for text, members in by_text.items():
+        digests = Counter(row["candidate_ir_sha256"] for row in members)
+        rendered += len(members)
+        ceiling += max(digests.values())
+        if len(digests) > 1:
+            groups.append({
+                "rendered_utf8_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                "row_ids": [row["id"] for row in members],
+                "distinct_predicted_ir_count": len(digests),
+                "predicted_ir_sha256s": sorted(digests),
+            })
+    return {
+        "scope": "measured_exact_utf8_groups_of_successfully_rendered_predicted_ir",
+        "rendered_row_count": rendered,
+        "distinct_rendered_text_count": len(by_text),
+        "collision_group_count": len(groups),
+        "collision_row_count": sum(len(group["row_ids"]) for group in groups),
+        "groups": groups,
+        "exact_predicted_ir_ceiling_count": ceiling,
+        "exact_predicted_ir_ceiling_rate": ceiling / rendered if rendered else None,
+    }
+
+
 def _distance(left, right, budget):
     """Exact Levenshtein distance, or an explicit unscored bounded outcome."""
     cells = len(left) * len(right)
@@ -285,7 +366,8 @@ def _recompile_selected_prose(rendering, predicted_ir, reference_ir, recompiler)
 
 def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_report, *,
         render_canonical=False, renderer=None, max_edit_cells=2_000_000, max_reference_bytes=_MAX_JSON,
-        recompile_rendered=False, recompiler=None):
+        recompile_rendered=False, recompiler=None, rendering_profile=None,
+        measure_rendering_collisions=False):
     """Score an explicit cached cohort; never invoke its numerical decoder.
 
     Captured rows must be exactly ``{id, source_text, embedding}``. Gold remains
@@ -298,13 +380,28 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     constant non-source request ID to the supplied callback. Its outputs receive
     exact seven-facet CanonicalRoundTripIR@1 comparisons, not complete TypedAST,
     semantic-equivalence, legal-faithfulness or proof credit. Callback behavior,
-    including hidden closure state, remains unauthenticated. Defaults are unchanged.
+    including hidden closure state, remains unauthenticated. An explicit quoted
+    rendering profile uses the existing literal grammar for rules both contracts
+    represent exactly. In that profile, selected recompilation uses its built-in
+    inverse. The optional collision diagnostic observes exact UTF-8 equality
+    across successfully rendered predicted IR payloads. Defaults are unchanged.
     """
     _require(type(render_canonical) is bool and (renderer is None or render_canonical and callable(renderer)),
              "renderer requires explicit canonical-rendering selection")
+    _require(type(measure_rendering_collisions) is bool
+             and (not measure_rendering_collisions or render_canonical),
+             "rendering collision measurement requires explicit rendering selection")
+    inverse = recompiler
+    render = renderer or _render_predicted_ir
+    if rendering_profile is not None:
+        _require(type(rendering_profile) is str and render_canonical and renderer is None and recompiler is None,
+                 "an explicit rendering profile requires the built-in renderer and inverse")
+        from ...legal_ir.extended_decompiler import EXTENDED_REALIZER_PROFILE
+        _require(rendering_profile == EXTENDED_REALIZER_PROFILE, "unsupported explicit rendering profile")
+        render, inverse = _render_quoted_predicted_ir, _recompile_quoted_prose
     _require(type(recompile_rendered) is bool
         and (recompiler is None or recompile_rendered and callable(recompiler))
-        and (not recompile_rendered or render_canonical and callable(recompiler)),
+        and (not recompile_rendered or render_canonical and callable(inverse)),
         "prose recompilation requires explicit rendering selection and a text-only callback")
     _require(type(max_edit_cells) is int and 1 <= max_edit_cells <= 4_000_000
         and type(max_reference_bytes) is int and 1 <= max_reference_bytes <= _MAX_JSON, "finite scoring budgets required")
@@ -339,7 +436,6 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     duplicate = {key: len(values) for key, values in sorted(indexed.items()) if len(values) > 1}
     coverage_ok = not (missing or unexpected or duplicate or invalid_ids)
     results, budget = [], [max_edit_cells]
-    render = renderer or _render_predicted_ir
     for expected in gold:
         row_id, matches = expected["id"], indexed.get(expected["id"], [])
         result = {"id": row_id, "source_sha256": expected["source_sha256"], "embedding_sha256": expected["embedding_sha256"],
@@ -402,7 +498,7 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
             predicted = (indexed[result["id"]][0]["candidate_ir"]
                 if result["outcome"] == "decoded" else None)
             result["recompilation"] = _recompile_selected_prose(
-                result["rendering"], predicted, expected["target"], recompiler)
+                result["rendering"], predicted, expected["target"], inverse)
     # Reread the complete corpus after optional caller-owned rendering. This
     # observes endpoint stability; no atomic multi-file/current-model claim.
     _read_pin(pin, max_reference_bytes)
@@ -460,6 +556,10 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
         "learned_original_prose_head_evaluated": False, "retained_source_restoration_evaluated": False,
         "semantic_correctness_qualified": False, "proof_authority": False}
 
+    if rendering_profile is not None:
+        scored["rendering_profile"] = rendering_profile
+    if measure_rendering_collisions:
+        scored["rendering_information"] = _rendering_collisions(results)
     if recompile_rendered:
         recompilations = [row["recompilation"] for row in results]
         statuses = {name: sum(row["status"] == name for row in recompilations)
@@ -479,7 +579,7 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
             "facets_reference": {key: {"matched": sum(row["facets_reference"][key]
                 for row in recompilations), "total": total} for key in _FACETS},
             "callback_boundary": "selected_prose_and_constant_non_source_request_id_only",
-            "callback_is_caller_supplied": True, "callback_behavior_authenticated": False,
+            "callback_is_caller_supplied": recompiler is not None, "callback_behavior_authenticated": False,
             "hidden_source_or_target_copying_ruled_out": False,
             "native_compiler_or_model_execution_authenticated": False,
             "complete_typed_AST_fidelity": None, "semantic_equivalence": None,

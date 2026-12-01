@@ -5447,3 +5447,26 @@ cases. The pre-change runs reproduced 3 qualifier, 8 duplicate-key, and
 The fixtures establish software behavior without model execution,
 new native proof evidence, or substantive statutory review.
 [Qualification](/tmp/LegalIR-0497-feedback-ingress-yUUiQei1/actual-preservation-feedback-retention-qualification.json)
+
+
+### Measure prose collisions and preserve literal rule boundaries
+
+The detached Legal384 evaluator can report exact UTF-8 collisions across
+distinct predicted IR payloads. The opt-in quoted V2 profile uses the
+existing literal renderer and text-only inverse. It preserves the seven
+canonical rule fields in their shared representable subset. The frozen V1
+renderer and default report keep their existing behavior.
+
+A fixture with two action/object splits renders to one phrase in V1 and
+two distinct phrases in V2. Quoted recompilation preserves both exact rule
+payloads. All 191 owning cases passed, including nine new cases whose
+baseline lacked the selected options.
+
+Replaying the same 60 saved predictions retained the complete historical
+V1 report. Neither renderer collided on this cohort. Quoted recompilation
+recovered 60 predicted IRs and matched 3 reference IRs. Both renderers
+restored zero original UTF-8 rows. No predictions were regenerated. The
+cohort had been evaluated previously and the result measures formatting
+fidelity within the supported rule contract.
+[Guide](../../../../docs/autoencoders/legal_original_text_roundtrip.md)
+[Qualification](/tmp/LegalIR-6cf-prose-roundtrip-j7zhm7b4/actual-quoted-prose-qualification.json)

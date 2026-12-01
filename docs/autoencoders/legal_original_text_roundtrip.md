@@ -54,3 +54,45 @@ The measured 60-row cohort contains 30 semantic target groups. For one output pe
 The original 8D donor's two retained training diagnostics remain useful compatibility checks, not heldout teacher evidence. The inherited 768D initializer remains reusable, but native 768D replay needs authentic same-source cached vectors and its exact source/interface capsule; 384D vectors cannot be padded or relabeled. Later retained 768D span/interface checkpoints do not establish compatibility with these 60 sources by their dimensions alone.
 
 This completed operation read only the original saved predictions and the selected cache under original owned admission; it did not open the checkpoint, regenerate predictions, train a surface head, qualify a teacher or promote a model. A separate future numerical replay would still need the exact checkpoint, captured rows and source/interface capsule, including the historical UI decoder SHA `d7be6bff3a1f1464d4783567b90942258ef718bc1c2b7e02938698ed4e619e57` in an isolated capsule. That restore is unnecessary for reusing this saved measurement. Original-source byte recovery through retained surface data and learned source-free prose reconstruction remain different tasks.
+
+
+## Exact rendered text and the quoted rule profile
+
+The flat V1 renderer can render different action/object splits as the
+same sentence. Select `measure_rendering_collisions=True` with
+`render_canonical=True` to report this separately. The diagnostic groups
+only successful renders by exact UTF-8 text and lists groups that contain
+at least two distinct predicted IR payloads. The ceiling is the sum of
+the largest identical-IR count in each exact-text group, divided by the
+number of rendered rows for the rate. It measures how many rows one fixed
+prediction per observed text could recover on the selected cohort. An
+empty rendered population has an unmeasured rate. Original-text and
+reference-IR accuracy still use all selected input rows.
+
+Select the existing literal V2 profile to preserve action and object as
+separate quoted values. The renderer receives the detached predicted rule
+and the inverse receives its rendered text. The profile refuses values
+outside the exact overlap of the two rule contracts. The scorer keeps its
+existing 16,384-character rendering limit.
+
+```python
+measurement = score_legal_original_text_roundtrip(
+    corpus_pin, captured_inputs, candidate_report,
+    render_canonical=True,
+    rendering_profile="source-withheld-quoted-legal-clauses/v2",
+    recompile_rendered=True,
+    measure_rendering_collisions=True,
+    max_edit_cells=4_000_000,
+)
+```
+
+A fresh offline replay of the same 60 saved predictions rendered all rows
+in both profiles. Each profile yielded eight distinct texts and zero
+observed collisions. The quoted inverse recovered all 60 predicted IRs
+exactly. Three matched the frozen reference IR and zero recovered the
+original UTF-8. The V1 report was identical to its retained historical
+report after removing the opt-in diagnostic. An authored two-rule control
+separately reproduced a V1 action/object collision and exact recovery
+through the quoted V2 profile. The saved cohort was evaluated before this
+replay. Neither model inference nor training was rerun.
+[Replay evidence](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/legal384-quoted-prose-cycle.json.DATA)
