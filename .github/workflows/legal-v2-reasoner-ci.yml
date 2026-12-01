@@ -467,12 +467,33 @@ jobs:
       env:
         PYTHONPATH: ${{ github.workspace }}
       run: |
-        python -m pytest -c /dev/null --noconftest \
+        set -euo pipefail
+        python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v2_expected_type_and_dependency_policy \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v3_proof_cache_round_trip_and_exact_reuse_context \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_quoted_identifier_preserves_expected_goal \
           --basetemp=native-lean-cases \
           -v --tb=short --junitxml=native-lean-v3-junit.xml
+        python - <<'NATIVE_LEAN_V3_JUNIT'
+        from collections import Counter
+        import xml.etree.ElementTree as ET
+
+        expected = Counter({
+            "test_lean_native_v2_expected_type_and_dependency_policy": 1,
+            "test_lean_native_v3_proof_cache_round_trip_and_exact_reuse_context": 1,
+            "test_lean_native_quoted_identifier_preserves_expected_goal": 1,
+        })
+        root = ET.parse("native-lean-v3-junit.xml").getroot()
+        cases = list(root.iter("testcase"))
+        if (len(cases) != 3
+                or Counter(case.get("name") for case in cases) != expected
+                or any(case.get("classname") != "tests.integration.logic.backends.test_kernel_backends" for case in cases)
+                or any(element.tag in ("failure", "error", "skipped") for element in root.iter())
+                or any(element.get(field, "0") != "0"
+                       for element in root.iter() if element.tag in ("testsuite", "testsuites")
+                       for field in ("failures", "errors", "skipped"))):
+            raise SystemExit("expected the three native Lean declaration, type and dependency cases to pass exactly once without skips")
+        NATIVE_LEAN_V3_JUNIT
       if: ${{ matrix.group == 'native' }}
     - name: Run the native namespaced Lean declaration regression
       env:

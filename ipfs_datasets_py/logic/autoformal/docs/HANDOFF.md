@@ -5043,3 +5043,19 @@ The largest assigned planning weight is 519, down from 3,113. These weights
 estimate workload from saved timings. Actual original-parent execution still
 requires the existing authenticated model fixture inputs and admitted runtime
 profiles. The collection result is separate from that qualification.
+
+
+### Require all three generic Lean CI controls
+
+The existing native step now requires the three declared generic Lean cases
+to appear exactly once from their owning module, with no failures, errors,
+or skips. All three previously skipped with exit zero when native execution
+was disabled. The new checker rejected that actual XML and passed twelve
+isolated XML controls.
+
+The same three cases then passed using installed Lean 4.34.1 through the
+existing local validation owner. The cache test performed no extra compiler
+commands during exact reuse or mismatch checks. The quoted-identifier test
+passed by refusing before compiler launch. This records local engineering
+qualification. Hosted CI, statutory meaning, and model evidence remain
+separate. [Local qualification](/tmp/LegalIR-978e-generic-native-guard-1ALLlwKu/actual-current-generic-native-three-guard-closed.json)
