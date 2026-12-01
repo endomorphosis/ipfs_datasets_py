@@ -5405,3 +5405,40 @@ def test_physical_v4_law_viewer_rejects_physical_replacement_during_verification
         )
     assert seen == [(selected["receipt_raw"], selected["expected_receipt_sha256"])]
     assert path.read_bytes() == retained
+
+
+@pytest.mark.parametrize("selected", [
+    pytest.param("unit-2", id="exact-captured-entry"),
+    pytest.param("unit-1", id="different-captured-entry"),
+])
+def test_physical_v4_binds_fictional_reviewed_provision_alias_to_law_row(tmp_path, selected):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    prefix = "fixture:physical-crosswalk/"
+    reviewed_id = prefix + selected
+    material = _mixed_physical_material(tmp_path / "material",
+        provision_ids=["usc:us:999:1", reviewed_id, "usc:us:999:3"])
+    version = material["units"][1]["source_version"]
+    documents = material["capture"]["documents"]
+    document = documents[1]
+    assert version["provision_id"] == reviewed_id
+    assert document["entry_cid"] == prefix + "unit-2"
+    assert document["legal_id"] == "usc:us:999:2"
+    assert version["raw_artifact"]["sha256"] == document["source_witness"]["raw_text_sha256"]
+
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    options = dict(expected_request_sha256=control["physical_request_sha256"])
+    if selected == "unit-1":
+        assert reviewed_id == documents[0]["entry_cid"] != document["entry_cid"]
+        with pytest.raises(release.ReleaseCoordinatorError,
+                           match="fictional reviewed provision identity differs from the captured law row"):
+            release.validate_uscode_release_closure_v4(control["physical_request_raw"], **options)
+        return
+
+    report = release.validate_uscode_release_closure_v4(control["physical_request_raw"], **options)
+    assert_release_v3_byte_authority_only(report)
+    assert report["fixture_only"] is True
+    assert report["independent_reviewed_crosswalk_verified"] is True
+    binding = report["physical_crosswalk"]["unit_bindings"][1]
+    assert binding["legal_id"] == document["legal_id"]
+    assert binding["source_version_cid"] == version["record_cid"]

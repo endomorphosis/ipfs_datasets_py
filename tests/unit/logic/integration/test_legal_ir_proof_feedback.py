@@ -721,3 +721,21 @@ def test_positive_reconstruction_cannot_relabel_an_unrelated_routed_result(
     assert record.kernel_reconstruction.verified
     assert record.eligible_for_training
     assert record.receipt_ids == (record.kernel_reconstruction.receipt_id,)
+
+
+@pytest.mark.parametrize("read", ["get", "replay"])
+def test_store_rejects_feedback_at_a_different_record_address(tmp_path, read) -> None:
+    first = _trusted_record(obligation_id="record-first")
+    second = _trusted_record(obligation_id="record-second")
+    store = ProofFeedbackStore(tmp_path / "proof-feedback")
+    assert store.put_many([first, second]) == 2
+    first_path = store.records_path / f"{first.record_id}.json"
+    second_path = store.records_path / f"{second.record_id}.json"
+    first_path.write_bytes(second_path.read_bytes())
+    assert store.get(second.record_id) == second
+
+    with pytest.raises(ProofFeedbackIntegrityError, match="filename does not match content"):
+        if read == "get":
+            store.get(first.record_id)
+        else:
+            store.replay()

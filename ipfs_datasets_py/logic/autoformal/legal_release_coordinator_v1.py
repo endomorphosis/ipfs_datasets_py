@@ -1339,6 +1339,11 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                         raise ReleaseCoordinatorError("invalid U.S. Code provision or physical law row identity") from error
                     _need(reviewed_identity == physical_identity,
                           "reviewed U.S. Code provision identity differs from the captured law row")
+                elif reviewed_version == 4:
+                    _need(declaration["provenance_kind"] == "fictional_fixture",
+                          "canonical U.S. Code provision identity required for physical V4")
+                    _need(provision_id == document["entry_cid"],
+                          "fictional reviewed provision identity differs from the captured law row")
                 source_input = unit_inputs[unit["unit_id"]]
                 view = version["extracted_view"]
                 _need(view["extraction_profile"] == view["normalization_profile"] == "identity/v1"

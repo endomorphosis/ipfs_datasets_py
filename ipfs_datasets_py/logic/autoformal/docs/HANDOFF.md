@@ -5166,3 +5166,18 @@ selected ordinary cases passed, including the retained capacity, legacy
 and post-attachment lock controls. These fixtures supplied no live decoder
 binding or execution result.
 [Local qualification](/tmp/LegalIR-ff3c-existing-job-binding-9ywlg7j7/actual-current-job-binding-116-closed.json)
+
+
+### Check physical law-row and proof-feedback record identities
+
+Physical U.S. Code V4 replay now requires a canonical legal identity or an
+exact captured entry alias in a fictional fixture. A reviewed alias for a
+separate row previously passed even with the source text comparison intact.
+The exact alias, canonical normalization, current review and legacy release
+controls all passed in the 12 selected release cases.
+
+Direct proof-feedback lookup now checks the requested content address using
+the same record reader as replay. A valid record saved under another address
+previously returned from direct lookup. All 76 owning cases passed after the
+repair. Both qualification cohorts used local isolated pytest invocations.
+[Local qualification](/tmp/LegalIR-33a9-identity-closures-5jjf8vsg/actual-current-physical-and-feedback-identity-closures.json)

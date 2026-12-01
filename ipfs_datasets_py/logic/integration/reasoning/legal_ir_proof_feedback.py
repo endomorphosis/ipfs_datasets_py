@@ -1541,21 +1541,22 @@ class ProofFeedbackStore:
     def put_many(self, records: Iterable[LegalIRProofFeedbackRecord]) -> int:
         return sum(1 for record in records if self.put(record))
 
+    @staticmethod
+    def _read_record(path: Path, expected_record_id: str) -> LegalIRProofFeedbackRecord:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        record = LegalIRProofFeedbackRecord.from_dict(value)
+        if record.record_id != expected_record_id:
+            raise ProofFeedbackIntegrityError(f"record filename does not match content at {path}")
+        return record
+
     def get(self, record_id: str) -> LegalIRProofFeedbackRecord:
-        value = json.loads(self._path(record_id).read_text(encoding="utf-8"))
-        return LegalIRProofFeedbackRecord.from_dict(value)
+        return self._read_record(self._path(record_id), record_id)
 
     def __iter__(self) -> Iterator[LegalIRProofFeedbackRecord]:
         if not self.records_path.exists():
             return
         for path in sorted(self.records_path.glob("legal-ir-proof-feedback-*.json")):
-            value = json.loads(path.read_text(encoding="utf-8"))
-            record = LegalIRProofFeedbackRecord.from_dict(value)
-            if path.stem != record.record_id:
-                raise ProofFeedbackIntegrityError(
-                    f"record filename does not match content at {path}"
-                )
-            yield record
+            yield self._read_record(path, path.stem)
 
     def replay(
         self,
