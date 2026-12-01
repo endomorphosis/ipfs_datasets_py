@@ -5213,3 +5213,27 @@ both existing readers and a signed crosswalk that binds both view identities
 and both selectors. Governing scope, independent review, paired-cache and
 entity custody still require their own evidence.
 [Retained dual-view replay](/tmp/LegalIR-97c4-canonical-inverse-recovered-8api71ui/actual-title10-dual-view-retained-replay.json)
+
+
+### Replay signed reviewed and physical HTML views in V4
+
+The optional V4 crosswalk `official-html-dual-view-complete-reviewed-graph/v1`
+reads the separately pinned retained-law artifact with the existing parent
+Parquet reader. It authenticates the reviewed and physical views from the
+same HTML and keeps their release identities and exact selectors separate.
+A quote must occur uniquely in both views. Cache coverage uses the physical
+selector and the original reviewed coordinates remain in the report. The
+current realization-context owner preserves both through its existing V2
+contract. The retained descriptor binds the original local law pathname.
+
+The signed fictional control failed on the previous V4 role list. The new
+cohort passed the signed exact, signed shifted, and repeated-quote checks.
+The twelve retained identity-profile cases also passed, including V2/V3
+replay, current V4 observation, and the existing detached replay option.
+Both were isolated ordinary pytest runs.
+
+The source helpers replayed all three retained Title 10 rows and five exact
+occurrences. Five altered UTF-8 coordinates were refused. The retained
+source observation supplies neither independent meaning review nor the
+signed law/cache/entity component required for statutory release.
+[Qualification](/tmp/LegalIR-a7b4-retained-title10-crosswalk-7eh20xkt/actual-current-v4-dual-view-15-closed.json)

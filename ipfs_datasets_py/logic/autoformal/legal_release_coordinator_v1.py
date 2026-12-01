@@ -899,6 +899,80 @@ CLOSURE_SCHEMA_V2 = "legal-uscode-release-closure-report/v2"
 CLOSURE_PROFILE_V2 = "reviewed-norm-v2-physical-three-cache-replay/v1"
 REVIEWED_PHYSICAL_CROSSWALK_SCHEMA = "legal-reviewed-physical-source-crosswalk/v1"
 REVIEWED_PHYSICAL_CROSSWALK_PROFILE = "identity-text-complete-reviewed-graph/v1"
+REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA = "legal-reviewed-physical-source-crosswalk/v2"
+REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE = "official-html-dual-view-complete-reviewed-graph/v1"
+
+
+def _retained_law_rows(parent, law_path, law_selection, pages):
+    """Replay the explicit retained parent without synthesizing legacy row IDs."""
+    descriptor = parent["descriptor"]
+    _need(type(descriptor) is dict and descriptor.get("local_path") == str(law_path)
+          and descriptor.get("path_in_repo") == law_selection["artifact_path"]
+          and descriptor.get("sha256") == law_selection["file_sha256"]
+          and descriptor.get("bytes") == law_selection["file_bytes"],
+          "retained law descriptor differs from the exact held law selection")
+    pin = parent["descriptor_sha256"]
+    preflight = pages.preflight_parent_pages(descriptor, expected_descriptor_sha256=pin)
+    start = law_selection["row_offset"]
+    ordinals = list(range(start, start + law_selection["rows"]))
+    selected = pages.read_selected_parent_rows(descriptor, expected_descriptor_sha256=pin,
+        preflight_report=preflight, expected_preflight_sha256=parent["preflight_sha256"],
+        row_ordinals=ordinals, expected_row_sha256s=parent["expected_row_sha256s"])
+    fields = {"legal_id", "title", "section", "law_name", "source_url", "raw_html_sha256", "cohort_id", "text"}
+    documents, witnesses = [], []
+    for row in selected["rows"]:
+        doc = row["raw_row"]
+        _need(set(doc) == fields and all(type(value) is str for value in doc.values()),
+              "exact retained eight-column law row required")
+        documents.append(doc)
+        witnesses.append({"schema": "legal-retained-parent-law-row/v1", "descriptor_sha256": pin,
+            "physical_row_ordinal": row["row_ordinal"], "raw_row_sha256": row["raw_row_sha256"],
+            "raw_text_sha256": hashlib.sha256(doc["text"].encode("utf-8")).hexdigest()})
+    return {"documents": documents, "witnesses": witnesses}
+
+
+def _official_physical_selector(unit, source, document, expected, selector, review_views, physical_views):
+    """Authenticate both views before using a signed physical occurrence address."""
+    version, occurrence = unit["source_version"], unit["occurrence"]
+    source_view, raw, raw_artifact = version["extracted_view"], source["raw_bytes"], version["raw_artifact"]
+    edition = version["edition"]
+    _need(type(edition) is str and len(edition) == 4 and edition.isascii() and edition.isdecimal()
+          and raw_artifact["media_type"] == "text/html"
+          and version["release_id"] == "sha256:" + raw_artifact["sha256"]
+          and source_view["extraction_profile"] == review_views.SCHEMA
+          and source_view["normalization_profile"] == review_views.NORMALIZATION_PROFILE,
+          "explicit reviewed official HTML source profile required")
+    descriptor = expected["descriptor"]
+    _need(type(descriptor) is dict
+          and (descriptor.get("url"), descriptor.get("edition"), descriptor.get("legal_id"))
+               == (version["source_id"], int(edition), document["legal_id"])
+          and document["source_url"] == version["source_id"]
+          and raw_artifact["sha256"] == document["raw_html_sha256"]
+          and descriptor.get("raw_sha256") == document["raw_html_sha256"],
+          "reviewed HTML and retained physical law identity differ")
+    reviewed = review_views.extract_document(raw, url=version["source_id"], edition=int(edition),
+                                             legal_id=document["legal_id"])
+    _need(reviewed["document_text"] == source["extracted_text"]
+          and reviewed["document_text_sha256"] == source_view["sha256"],
+          "original reviewed HTML extraction differs")
+    report = physical_views.prepare_official_document_view(raw, descriptor=descriptor,
+        expected_descriptor_sha256=expected["descriptor_sha256"],
+        expected_raw_sha256=raw_artifact["sha256"], expected_raw_bytes=descriptor["raw_bytes"],
+        limits=expected["limits"])
+    _need(physical_views.document_view_report_sha256(report) == expected["report_sha256"]
+          and report["status"] == "comparison_view_extracted"
+          and report["document"]["document_text"] == document["text"],
+          "pinned full physical HTML view differs from the retained law row")
+    physical_views.occurrence_region_intersections(report, selector)
+    _need(selector["text"] == occurrence["span_text"] and selector["text_sha256"] == occurrence["span_sha256"],
+          "physical occurrence text differs from the reviewed source occurrence")
+    quotation = occurrence["span_text"]
+    for text, start in ((reviewed["document_text"], occurrence["start_char"]),
+                        (document["text"], selector["char_start"])):
+        _need(quotation and text.find(quotation) == start and text.find(quotation, start + 1) == -1,
+              "reviewed quotation requires one unambiguous occurrence in each complete HTML view")
+    return {"start_char": selector["char_start"], "end_char": selector["char_end"],
+            "start_utf8": selector["utf8_byte_start"], "end_utf8": selector["utf8_byte_end"]}
 
 
 def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_request_sha256: str,
@@ -998,12 +1072,14 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
 
     core_validator = selected_core()
 
-    # These are the added physical delegates, not a complete execution/library
-    # attestation. Selected reviewed owners retain their own opening/closing pins.
+    # Selected reviewed owners retain their own opening and closing pins.
     def physical_owner_snapshot():
         result = {}
-        for source_path in (Path(__file__), Path(law_owner.__file__), Path(identity_owner.__file__),
-                            Path(coordinates.__file__), Path(entity_owner.__file__)):
+        paths = (Path(__file__), Path(law_owner.__file__), Path(identity_owner.__file__),
+                 Path(coordinates.__file__), Path(entity_owner.__file__))
+        if dual_view:
+            paths += tuple(Path(owner.__file__) for owner in (parent_pages, review_views, physical_views))
+        for source_path in paths:
             source_path = source_path.resolve(strict=True)
             info = source_path.lstat()
             _need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
@@ -1018,17 +1094,20 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 and len(raw) == info.st_size, "physical delegate source changed during snapshot")
             result[str(source_path)] = {"sha256": hashlib.sha256(raw).hexdigest(), "identity": identity}
         return result
-    physical_generation = physical_owner_snapshot()
-    physical_callbacks = (law_owner.capture_uscode_source_documents_from_parquet,
-        identity_owner.parse_legal_id, coordinates.validate_uscode_source_coordinates,
-        entity_owner.iter_observed_rows, core_validator, _validate_uscode_release_byte_closure)
-    physical_callback_states = (_release_callback_states_v3(physical_callbacks) if reviewed_version in (3, 4) else None)
+    def selected_physical_callbacks():
+        callbacks = (law_owner.capture_uscode_source_documents_from_parquet,
+            identity_owner.parse_legal_id, coordinates.validate_uscode_source_coordinates,
+            entity_owner.iter_observed_rows, selected_core(), _validate_uscode_release_byte_closure)
+        if dual_view:
+            retained_callbacks = _dual_view_callbacks()
+            _release_callback_fence_v3(retained_callbacks, _DUAL_VIEW_CALLBACK_STATES)
+            callbacks += retained_callbacks
+        return callbacks
+
     def physical_owner_fence():
         _need(physical_owner_snapshot() == physical_generation,
               "physical delegate source generation changed during complete replay")
-        current = (law_owner.capture_uscode_source_documents_from_parquet,
-            identity_owner.parse_legal_id, coordinates.validate_uscode_source_coordinates,
-            entity_owner.iter_observed_rows, selected_core(), _validate_uscode_release_byte_closure)
+        current = selected_physical_callbacks()
         if reviewed_version in (3, 4):
             _release_v3_policy()
         _need(all(left is right for left, right in zip(current, physical_callbacks, strict=True)),
@@ -1075,7 +1154,16 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             _need(path.anchor == os.sep and ".." not in path.parts,
                   "literal absolute original physical path required")
     component, pins = request["component"], request["pins"]
+    dual_view = type(component) is dict and "retained_law" in component
     extra_roles = {"reviewed_crosswalk", "entity_parquet"}
+    if dual_view:
+        _need(reviewed_version == 4 and not replay_retained_artifacts,
+              "official dual-view crosswalk requires V4 and the original retained law descriptor")
+        parent_pages, review_views, physical_views = _DUAL_VIEW_OWNER_MODULES
+        extra_roles.add("retained_law")
+    physical_generation = physical_owner_snapshot()
+    physical_callbacks = selected_physical_callbacks()
+    physical_callback_states = (_release_callback_states_v3(physical_callbacks) if reviewed_version in (3, 4) else None)
     base_roles = {"admission", "graph", "dependency", "preservation", "replay", "hf_package", "source_span_entity_join"}
     keys(component, base_roles | extra_roles, "physical component roles")
     _need(all(type(value) is str for value in component.values())
@@ -1118,19 +1206,35 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     _need(_canonical(crosswalk) == crosswalk_raw, "exact canonical reviewed crosswalk bytes required")
     keys(crosswalk, {"schema", "profile", "datasets", "law", "entity", "units", "span_rows", "entity_rows"},
          "reviewed physical crosswalk")
-    _need(crosswalk["schema"] == REVIEWED_PHYSICAL_CROSSWALK_SCHEMA
-          and crosswalk["profile"] == REVIEWED_PHYSICAL_CROSSWALK_PROFILE,
+    crosswalk_schema, crosswalk_profile = (
+        (REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA, REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE) if dual_view
+        else (REVIEWED_PHYSICAL_CROSSWALK_SCHEMA, REVIEWED_PHYSICAL_CROSSWALK_PROFILE))
+    _need(crosswalk["schema"] == crosswalk_schema and crosswalk["profile"] == crosswalk_profile,
           "unsupported reviewed physical crosswalk profile")
     _need(same(crosswalk["datasets"], request["datasets"]), "crosswalk law/span/entity revision namespace differs")
     law_selection, entity_selection = crosswalk["law"], crosswalk["entity"]
-    keys(law_selection, {"artifact_path", "file_sha256", "file_bytes", "row_offset", "rows",
-        "release_id", "coordinate_report_sha256"}, "physical law selection")
+    law_fields = {"artifact_path", "file_sha256", "file_bytes", "row_offset", "rows",
+                  "release_id", "coordinate_report_sha256"}
+    if dual_view:
+        law_fields.add("retained_parent")
+    keys(law_selection, law_fields, "physical law selection")
     keys(entity_selection, {"file_sha256", "file_bytes", "rows", "projection"}, "physical entity selection")
     for selection in (law_selection, entity_selection):
         contracts.require_sha256(selection["file_sha256"], "selected physical file SHA256")
         integer(selection["file_bytes"], 1, _MAX_ARTIFACT_BYTES, "selected physical file bytes")
     integer(law_selection["row_offset"], 0, 10_000_000, "law row offset")
     integer(law_selection["rows"], 1, law_owner.RAW_USCODE_MAX_ROWS, "complete selected law rows")
+    if dual_view:
+        retained_parent = law_selection["retained_parent"]
+        keys(retained_parent, {"descriptor", "descriptor_sha256", "preflight_sha256",
+            "expected_row_sha256s", "official_views"}, "retained physical parent selection")
+        official_views = retained_parent["official_views"]
+        _need(type(official_views) is list and len(official_views) == law_selection["rows"],
+              "complete ordered physical HTML view selection required")
+        for view in official_views:
+            keys(view, {"descriptor", "descriptor_sha256", "report_sha256", "limits"}, "official physical view selection")
+            for name in ("descriptor_sha256", "report_sha256"):
+                contracts.require_sha256(view[name], name)
     integer(entity_selection["rows"], 1, 12_288, "complete selected entity rows")
     contracts.require_sha256(law_selection["coordinate_report_sha256"], "complete coordinate report SHA256")
     text(law_selection["release_id"], "source-coordinate release")
@@ -1188,23 +1292,30 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     references = [ref for ref in declaration["cross_references"] if ref["dependency_artifact_id"] == crosswalk_id]
     _need([ref["from_unit_id"] for ref in references] == unit_ids
           and all(ref["dependency_sha256"] == pins["reviewed_crosswalk"]
-              and ref["version"] == REVIEWED_PHYSICAL_CROSSWALK_PROFILE for ref in references),
+              and ref["version"] == crosswalk_profile for ref in references),
           "each complete reviewed unit must bind the exact versioned crosswalk dependency once")
     _need(kwargs["evidence_artifacts"].get(crosswalk_id) == crosswalk_raw
           and kwargs["observed_artifact_sha256s"].get(crosswalk_id) == pins["reviewed_crosswalk"],
           "reviewed crosswalk body/current dependency observation absent or changed")
-    package = decoded("hf_package", "hf_package")
-    release = hf.UscodeHuggingFaceRelease(**package["metadata"],
-        configs=tuple(hf.ViewerConfig(**row) for row in package["configs"]),
-        artifacts=tuple(hf.ReleaseArtifact(**row) for row in package["artifacts"]))
-    law_artifact = release.artifact(text(law_selection["artifact_path"], "law package artifact path"))
-    _need(law_artifact.relative_path == law_owner.USCODE_LAWS_PARQUET
-          and law_artifact.family == "receipt" and law_artifact.config_name == hf.LEGACY_CONFIG_NAME
-          and law_artifact.schema_id == "uscode-legacy-parquet/v1"
-          and law_artifact.media_type == hf.PARQUET_MEDIA_TYPE
-          and law_artifact.sha256 == law_selection["file_sha256"]
-          and len(law_artifact.content) == law_selection["file_bytes"],
-          "selected physical law must be the existing descriptor-bound legacy laws artifact")
+    if dual_view:
+        law_raw = artifact("retained_law", "retained_law")
+        _need(hashlib.sha256(law_raw).hexdigest() == law_selection["file_sha256"]
+              and len(law_raw) == law_selection["file_bytes"],
+              "separately selected retained law artifact bytes differ")
+    else:
+        package = decoded("hf_package", "hf_package")
+        release = hf.UscodeHuggingFaceRelease(**package["metadata"],
+            configs=tuple(hf.ViewerConfig(**row) for row in package["configs"]),
+            artifacts=tuple(hf.ReleaseArtifact(**row) for row in package["artifacts"]))
+        law_artifact = release.artifact(text(law_selection["artifact_path"], "law package artifact path"))
+        _need(law_artifact.relative_path == law_owner.USCODE_LAWS_PARQUET
+              and law_artifact.family == "receipt" and law_artifact.config_name == hf.LEGACY_CONFIG_NAME
+              and law_artifact.schema_id == "uscode-legacy-parquet/v1"
+              and law_artifact.media_type == hf.PARQUET_MEDIA_TYPE
+              and law_artifact.sha256 == law_selection["file_sha256"]
+              and len(law_artifact.content) == law_selection["file_bytes"],
+              "selected physical law must be the existing descriptor-bound legacy laws artifact")
+        law_raw = law_artifact.content
 
     @contextmanager
     def held_file(spelling, expected):
@@ -1272,14 +1383,14 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 directory = Path(stack.enter_context(
                     TemporaryDirectory(prefix="legal-v4-retained-physical-"))).resolve(strict=True)
                 paths = {}
-                for role, filename, content in (("law_path", "laws.parquet", law_artifact.content),
+                for role, filename, content in (("law_path", "laws.parquet", law_raw),
                                                  ("entity_path", "entity.parquet", entity_raw)):
                     path = directory / filename
                     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
                     with os.fdopen(fd, "wb") as stream:
                         stream.write(content)
                     paths[role] = str(path)
-            law_path, law_fence = stack.enter_context(held_file(paths["law_path"], law_artifact.content))
+            law_path, law_fence = stack.enter_context(held_file(paths["law_path"], law_raw))
             entity_path, entity_fence = stack.enter_context(held_file(paths["entity_path"], entity_raw))
             captured_context = []
             if _observe_checked_context is None:
@@ -1299,11 +1410,16 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 expected_sha256=carrier["report_artifact_sha256"])
             _need(carrier["report_sha256"] == law_selection["coordinate_report_sha256"],
                   "joined complete coordinate report differs from reviewed crosswalk")
-            capture_args = dict(source_revision=request["datasets"][0]["revision"],
-                source_path_in_repo=law_artifact.relative_path, expected_sha256=law_artifact.sha256,
-                expected_bytes=len(law_artifact.content), offset=law_selection["row_offset"],
-                limit=law_selection["rows"], release_id=law_selection["release_id"])
-            captured = law_owner.capture_uscode_source_documents_from_parquet(law_path, **capture_args)
+            def capture_law():
+                if dual_view:
+                    return _retained_law_rows(retained_parent, law_path, law_selection, parent_pages)
+                return law_owner.capture_uscode_source_documents_from_parquet(law_path,
+                    source_revision=request["datasets"][0]["revision"],
+                    source_path_in_repo=law_artifact.relative_path, expected_sha256=law_artifact.sha256,
+                    expected_bytes=len(law_raw), offset=law_selection["row_offset"],
+                    limit=law_selection["rows"], release_id=law_selection["release_id"])
+
+            captured = capture_law()
             def coordinate_replay():
                 coordinates.validate_uscode_source_coordinates(coordinate_report, captured["documents"],
                     expected_report_sha256=law_selection["coordinate_report_sha256"],
@@ -1316,20 +1432,25 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             document_use = set()
             unit_lookup, unit_bindings = {}, []
             for unit, selected in zip(declaration["units"], unit_maps, strict=True):
-                keys(selected, {"unit_id", "source_version_cid", "source_occurrence_cid", "document_revision",
-                    "input_document_ordinal", "law_row_ordinal"}, "reviewed physical unit binding")
+                unit_fields = {"unit_id", "source_version_cid", "source_occurrence_cid", "document_revision",
+                               "input_document_ordinal", "law_row_ordinal"}
+                if dual_view:
+                    unit_fields.add("physical_selector")
+                keys(selected, unit_fields, "reviewed physical unit binding")
                 ordinal = integer(selected["input_document_ordinal"], 0, len(captured["documents"]) - 1, "law document ordinal")
                 document = captured["documents"][ordinal]
+                witness = captured["witnesses"][ordinal] if dual_view else document["source_witness"]
                 integer(selected["law_row_ordinal"], 0, 10_000_000, "physical law row ordinal")
                 _need(same({key: selected[key] for key in ("unit_id", "document_revision")},
                           {key: unit[key] for key in ("unit_id", "document_revision")})
                       and selected["source_version_cid"] == unit["source_version"]["record_cid"]
                       and selected["source_occurrence_cid"] == unit["occurrence"]["record_cid"]
-                      and selected["law_row_ordinal"] == document["source_witness"]["physical_row_ordinal"],
+                      and selected["law_row_ordinal"] == witness["physical_row_ordinal"],
                       "reviewed unit source/version/occurrence/revision or physical row differs")
                 version = unit["source_version"]
-                _need(version["release_id"] == document["release_id"],
-                      "reviewed source release identity differs from the captured law release")
+                if not dual_view:
+                    _need(version["release_id"] == document["release_id"],
+                          "reviewed source release identity differs from the captured law release")
                 provision_id = version["provision_id"]
                 if provision_id.lstrip().lower().startswith("usc:"):
                     try:
@@ -1340,23 +1461,27 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                     _need(reviewed_identity == physical_identity,
                           "reviewed U.S. Code provision identity differs from the captured law row")
                 elif reviewed_version == 4:
-                    _need(declaration["provenance_kind"] == "fictional_fixture",
+                    _need(not dual_view and declaration["provenance_kind"] == "fictional_fixture",
                           "canonical U.S. Code provision identity required for physical V4")
                     _need(provision_id == document["entry_cid"],
                           "fictional reviewed provision identity differs from the captured law row")
                 source_input = unit_inputs[unit["unit_id"]]
-                view = version["extracted_view"]
-                _need(view["extraction_profile"] == view["normalization_profile"] == "identity/v1"
-                      and source_input["raw_bytes"] == document["text"].encode("utf-8")
-                      and source_input["extracted_text"] == document["text"],
-                      "supported identity raw/view source must exactly match the complete captured law text")
-                # Existing reviewed admission already validated both UTF8 and character
-                # selectors. Keep the full occurrence, including delimiter whitespace.
                 occurrence = unit["occurrence"]
-                unit_lookup[unit["unit_id"]] = (ordinal, occurrence)
+                if dual_view:
+                    physical_occurrence = _official_physical_selector(unit, source_input, document,
+                        official_views[ordinal], selected["physical_selector"], review_views, physical_views)
+                else:
+                    view = version["extracted_view"]
+                    _need(view["extraction_profile"] == view["normalization_profile"] == "identity/v1"
+                          and source_input["raw_bytes"] == document["text"].encode("utf-8")
+                          and source_input["extracted_text"] == document["text"],
+                          "supported identity raw/view source must exactly match the complete captured law text")
+                    physical_occurrence = occurrence
+                # Preserve reviewed coordinates in the public binding; coverage is physical.
+                unit_lookup[unit["unit_id"]] = (ordinal, physical_occurrence)
                 document_use.add(ordinal)
                 unit_bindings.append({**selected, "legal_id": document["legal_id"],
-                    "source_witness": document["source_witness"], "start_char": occurrence["start_char"],
+                    "source_witness": witness, "start_char": occurrence["start_char"],
                     "end_char": occurrence["end_char"], "start_utf8": occurrence["start_utf8"],
                     "end_utf8": occurrence["end_utf8"]})
             _need(document_use == set(range(len(captured["documents"]))),
@@ -1492,7 +1617,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 # Close the original generation, not a freshly repinned replacement.
                 if reviewed_version in (3, 4):
                     physical_owner_fence()
-                _need(same(captured, law_owner.capture_uscode_source_documents_from_parquet(law_path, **capture_args)),
+                _need(same(captured, capture_law()),
                       "physical law capture changed during complete crosswalk traversal")
                 coordinate_replay()
                 law_fence()
@@ -1511,7 +1636,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                     entity_fence()
                     context["physical_files"] = (
                         (str(law_path), tuple(getattr(law_path.lstat(), key) for key in identity_keys),
-                         law_artifact.content),
+                         law_raw),
                         (str(entity_path), tuple(getattr(entity_path.lstat(), key) for key in identity_keys),
                          entity_raw))
                     context_snapshot = _physical_replay_context_snapshot(context)
@@ -1519,7 +1644,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
 
                 def close_law():
                     observer_owner_fence()
-                    _need(same(captured, law_owner.capture_uscode_source_documents_from_parquet(law_path, **capture_args)),
+                    _need(same(captured, capture_law()),
                           "physical law capture changed during complete crosswalk traversal")
 
                 def close_coordinates():
@@ -1577,9 +1702,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 local_source_cache_entity_bindings_verified=True,
                 independent_reviewed_crosswalk_verified=True,
                 physical_owner_pins={path: row["sha256"] for path, row in physical_generation.items()},
-                physical_owner_pin_scope="four_named_physical_delegate_sources_only_not_complete_execution_attestation",
+                physical_owner_pin_scope=("named_physical_and_dual_view_sources_only_not_complete_execution_attestation"
+                    if dual_view else "four_named_physical_delegate_sources_only_not_complete_execution_attestation"),
                 reviewed_crosswalk_sha256=pins["reviewed_crosswalk"],
-                physical_crosswalk={"profile": REVIEWED_PHYSICAL_CROSSWALK_PROFILE,
+                physical_crosswalk={"profile": crosswalk_profile,
                     "scope": "complete_declared_reviewed_component_and_selected_physical_cache_population",
                     "law": law_selection, "entity": entity_selection, "unit_bindings": unit_bindings,
                     "span_bindings": span_bindings, "entity_bindings": entity_bindings,
@@ -2985,7 +3111,7 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
         and [ref["from_unit_id"] for ref in references] == unit_ids
         and all(ref["dependency_artifact_id"] == crosswalk_id
             and ref["dependency_sha256"] == pins["reviewed_crosswalk"]
-            and ref["version"] == REVIEWED_PHYSICAL_CROSSWALK_PROFILE for ref in references),
+            and ref["version"] == physical["physical_crosswalk"]["profile"] for ref in references),
         "only the complete ordered physical evidence dependencies are supported")
     admission = _reviewed_json_artifact_v3(rows[component["admission"]]["payload"])
     context = contracts.seal_record(dict(
@@ -3189,6 +3315,24 @@ from . import legal_entity_index_intake as _joined_entity_owner_v1
 from . import constitution_inventory as _joined_sentence_owner_v1
 from . import legal_parent_text_views as _joined_byte_owner_v1
 from . import meta_ontology as _joined_meta_owner_v1
+from . import legal_parent_parquet_pages as _retained_law_pages
+from . import legal_statutory_context as _review_html_views
+from . import legal_official_document_views as _physical_html_views
+
+_DUAL_VIEW_OWNER_MODULES = (_retained_law_pages, _review_html_views, _physical_html_views)
+
+
+def _dual_view_callbacks():
+    _need(all(_sys.modules.get(module.__name__) is module for module in _DUAL_VIEW_OWNER_MODULES),
+          "retained physical view owner module identity changed")
+    return (_retained_law_rows, _official_physical_selector, _retained_law_pages.preflight_parent_pages,
+        _retained_law_pages.read_selected_parent_rows, _review_html_views.extract_document,
+        _physical_html_views.prepare_official_document_view, _physical_html_views.document_view_report_sha256,
+        _physical_html_views.occurrence_region_intersections)
+
+
+_DUAL_VIEW_CALLBACK_STATES = _release_callback_states_v3(_dual_view_callbacks())
+
 
 _JOIN_RELEASE_OWNER_MODULES_V1 = (
     _sys.modules[__name__], _joined_owner_contracts_v1, _joined_law_owner_v1,
@@ -3213,11 +3357,12 @@ _JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_g
         "CLOSURE_REQUEST_SCHEMA_V3", "CLOSURE_SCHEMA_V3", "CLOSURE_PROFILE_V3",
         "CLOSURE_REQUEST_SCHEMA_V4", "CLOSURE_SCHEMA_V4", "CLOSURE_PROFILE_V4",
         "_BYTE_REQUEST_SCHEMA_V4", "_BYTE_SCHEMA_V4", "_BYTE_PROFILE_V4",
-        "REVIEWED_PHYSICAL_CROSSWALK_SCHEMA",
-        "REVIEWED_PHYSICAL_CROSSWALK_PROFILE", "CLOSURE_PROFILE_V3_DIRECT", "_BYTE_PROFILE_V3_DIRECT", "_BYTE_REQUEST_SCHEMA_V3", "_BYTE_SCHEMA_V3", "_BYTE_PROFILE_V3", "NATIVE_PACKET_INDEX_SCHEMA_V3", "NATIVE_PACKET_INDEX_PROFILE_V3", "NATIVE_PACKET_CODEC_V3", 'CLOSURE_PARENT_PROFILE_V3', '_BYTE_PARENT_PROFILE_V3'),
+        "REVIEWED_PHYSICAL_CROSSWALK_SCHEMA", "REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA",
+        "REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE", "REVIEWED_PHYSICAL_CROSSWALK_PROFILE", "CLOSURE_PROFILE_V3_DIRECT", "_BYTE_PROFILE_V3_DIRECT", "_BYTE_REQUEST_SCHEMA_V3", "_BYTE_SCHEMA_V3", "_BYTE_PROFILE_V3", "NATIVE_PACKET_INDEX_SCHEMA_V3", "NATIVE_PACKET_INDEX_PROFILE_V3", "NATIVE_PACKET_CODEC_V3", 'CLOSURE_PARENT_PROFILE_V3', '_BYTE_PARENT_PROFILE_V3'),
     alias_names=("hashlib", "json", "Path", "_sys", "_types", "__builtins__", "__loader__", "__spec__",
         "_joined_owner_contracts_v1", "_joined_law_owner_v1", "_joined_coordinate_owner_v1",
         "_joined_entity_owner_v1", "_joined_sentence_owner_v1", "_joined_byte_owner_v1",
-        "_joined_meta_owner_v1", "_JOIN_RELEASE_OWNER_MODULES_V1",
+        "_joined_meta_owner_v1", "_JOIN_RELEASE_OWNER_MODULES_V1", "_DUAL_VIEW_OWNER_MODULES",
+        "_DUAL_VIEW_CALLBACK_STATES", "_retained_law_pages", "_review_html_views", "_physical_html_views",
         "_JOIN_RELEASE_BINDING_HELPER_V1", "_JOIN_RELEASE_REGISTRY_HELPER_V1",
         "_JOIN_RELEASE_REGISTRY_ANCHOR_V1", "_JOIN_RELEASE_EXTERNAL_BINDINGS_V1", '_RELEASE_ORIGINAL_PARENT_ENTRY_CODE_V3', '_RELEASE_ORIGINAL_PARENT_ENTRY_GUARD_V3', '_RELEASE_ORIGINAL_PARENT_ENTRY_NAMES_V3', '_RELEASE_ORIGINAL_PARENT_ENTRY_STATES_V3'))

@@ -515,8 +515,67 @@ def _physical_wire(value):
                       ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
+def _fictional_dual_view_document(quote, *, unit_id, section, release_id):
+    from html import escape
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source as source,
+        legal_official_document_views as physical_views,
+        legal_statutory_context as review_views,
+    )
+    from tests.unit.logic.autoformal.test_legal_official_document_views import inputs
+
+    legal_id = "usc:us:999:" + section
+    raw = ('<html><head><meta charset="utf-8"><title>Fictional title</title></head><body>'
+           '<span style="font-size:10pt">Édition metadata</span><br>'
+           '<!-- field-start:head -->' + f'<h3 class="section-head">§{section} Fictional section</h3>'
+           '<!-- field-end:head --><!-- field-start:statute -->'
+           + f'<p class="statutory-body">{escape(quote)}</p>'
+           '<!-- field-end:statute --></body></html>').encode("utf-8")
+    trusted = inputs(raw, legal_id=legal_id)
+    descriptor = trusted["descriptor"]
+    review_document = review_views.extract_document(raw, url=descriptor["url"],
+        edition=descriptor["edition"], legal_id=legal_id)
+    reviewed_text = review_document["document_text"]
+    assert reviewed_text == quote
+    raw_sha = trusted["expected_raw_sha256"]
+    reviewed_sha = hashlib.sha256(reviewed_text.encode("utf-8")).hexdigest()
+    version = source.build_source_version(source_id=descriptor["url"],
+        release_id="sha256:" + raw_sha, edition=str(descriptor["edition"]), provision_id=legal_id,
+        raw_bytes=raw, expected_raw_sha256=raw_sha, extracted_text=reviewed_text,
+        expected_extracted_sha256=reviewed_sha, extraction_profile=review_views.SCHEMA,
+        normalization_profile=review_views.NORMALIZATION_PROFILE, media_type="text/html")
+    occurrence = source.build_source_occurrence(version, expected_raw_sha256=raw_sha,
+        extracted_text=reviewed_text, expected_extracted_sha256=reviewed_sha,
+        start_char=0, end_char=len(reviewed_text), start_utf8=0,
+        end_utf8=len(reviewed_text.encode("utf-8")))
+    report = physical_views.prepare_official_document_view(raw, **trusted)
+    report_sha = physical_views.document_view_report_sha256(report)
+    physical_text = report["document"]["document_text"]
+    selector, = physical_views.exact_view_occurrences(report, raw,
+        expected_report_sha256=report_sha, text=quote, **trusted)
+    assert selector["char_start"] > occurrence["start_char"]
+    assert selector["utf8_byte_start"] > selector["char_start"]
+    # Shift a well-formed physical selector by one character. Its hashes and
+    # UTF-8 coordinates remain internally valid in the physical view.
+    shifted_text = physical_text[selector["char_start"] - 1:selector["char_end"] - 1]
+    shifted, = physical_views.exact_view_occurrences(report, raw,
+        expected_report_sha256=report_sha, text=shifted_text, **trusted)
+    assert shifted["text_sha256"] != selector["text_sha256"]
+    return dict(unit=dict(unit_id=unit_id, source_version=version, occurrence=occurrence),
+        source_binding=dict(source_version=version, occurrence=occurrence,
+                            raw_bytes=raw, extracted_text=reviewed_text),
+        law=dict(legal_id=legal_id, title="999", section=section,
+            law_name="Entirely fictional provision", source_url=descriptor["url"],
+            raw_html_sha256=raw_sha, cohort_id=release_id, text=physical_text),
+        official_view=dict(descriptor=descriptor, descriptor_sha256=trusted["expected_descriptor_sha256"],
+                           report_sha256=report_sha, limits=report["limits"]),
+        selector=selector, shifted=shifted)
+
+
 def _physical_source_material(directory, *, source_texts=None, shared_normative_row=False,
-        with_foreign_dependency=False, provision_ids=None, source_release_ids=None):
+        with_foreign_dependency=False, provision_ids=None, source_release_ids=None,
+        official_dual_view=False):
     import shutil
     from copy import deepcopy
     import pyarrow as pa
@@ -541,6 +600,9 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         texts = list(source_texts)
     assert type(shared_normative_row) is bool
     assert type(with_foreign_dependency) is bool
+    assert type(official_dual_view) is bool
+    if official_dual_view:
+        assert not shared_normative_row and provision_ids is None and source_release_ids is None
     # The two normative units share the complete second law row. Their
     # occurrence selectors, rather than document/IR labels, distinguish uses.
     law_texts = [texts[0], texts[1] + "\n\n" + texts[2]] if shared_normative_row else texts
@@ -551,8 +613,16 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         assert len(source_release_ids) == len(law_texts)
     units = []
     laws = []
+    dual_documents = []
     for index, text in enumerate(law_texts):
-        identity = instrument + "/unit-" + str(index + 1)
+        section = str(index + 1)
+        identity = instrument + "/unit-" + section
+        if official_dual_view:
+            dual = _fictional_dual_view_document(text, unit_id=identity, section=section, release_id=instrument)
+            dual_documents.append(dual)
+            units.append(dual["unit"])
+            laws.append(dual["law"])
+            continue
         source_raw = text.encode("utf-8")
         provision_id = identity if provision_ids is None else provision_ids[index]
         release_id = instrument if source_release_ids is None else source_release_ids[index]
@@ -588,7 +658,10 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         units.append(dict(unit_id=instrument + "/unit-3", source_version=deepcopy(version),
             occurrence=selected(first_end + 2, len(complete))))
     source_bindings = None
-    if shared_normative_row or provision_ids is not None or source_release_ids is not None:
+    if official_dual_view:
+        source_bindings = {dual["unit"]["unit_id"]: deepcopy(dual["source_binding"])
+                           for dual in dual_documents}
+    elif shared_normative_row or provision_ids is not None or source_release_ids is not None:
         source_bindings = {unit["unit_id"]: dict(source_version=deepcopy(unit["source_version"]),
             occurrence=deepcopy(unit["occurrence"]),
             raw_bytes=law_texts[unit_document_ordinals[index]].encode("utf-8"),
@@ -600,11 +673,31 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     law_path = directory / "laws.parquet"
     law_path.write_bytes(law_bytes)
     law_revision, span_revision, entity_revision = "a" * 40, "b" * 40, "c" * 40
-    artifact_path = "uscode_parquet/laws.parquet"
-    capture = dataset.capture_uscode_source_documents_from_parquet(law_path,
-        source_revision=law_revision, source_path_in_repo=artifact_path,
-        expected_sha256=hashlib.sha256(law_bytes).hexdigest(), expected_bytes=len(law_bytes),
-        limit=len(laws), offset=0, release_id=instrument)
+    retained_parent = None
+    if official_dual_view:
+        from ipfs_datasets_py.logic.autoformal import legal_parent_parquet_pages as parent_pages
+
+        artifact_path = "source-documents.parquet"
+        parent = dict(repository="justicedao/ipfs_uscode", revision=law_revision,
+            path_in_repo=artifact_path, local_path=str(law_path),
+            sha256=hashlib.sha256(law_bytes).hexdigest(), bytes=len(law_bytes),
+            row_count=len(laws), profile=parent_pages.PARENT_PROFILE)
+        parent_sha = hashlib.sha256(_physical_wire(parent)).hexdigest()
+        preflight = parent_pages.preflight_parent_pages(parent, expected_descriptor_sha256=parent_sha)
+        row_hashes = [hashlib.sha256(_physical_wire(law)).hexdigest() for law in laws]
+        retained_parent = dict(descriptor=parent, descriptor_sha256=parent_sha,
+            preflight_sha256=parent_pages.parent_page_report_sha256(preflight),
+            expected_row_sha256s=row_hashes, official_views=[dual["official_view"] for dual in dual_documents])
+        capture = {"documents": laws}
+        physical_occurrences = [dual["selector"] for dual in dual_documents]
+    else:
+        artifact_path = "uscode_parquet/laws.parquet"
+        capture = dataset.capture_uscode_source_documents_from_parquet(law_path,
+            source_revision=law_revision, source_path_in_repo=artifact_path,
+            expected_sha256=hashlib.sha256(law_bytes).hexdigest(), expected_bytes=len(law_bytes),
+            limit=len(laws), offset=0, release_id=instrument)
+        physical_occurrences = [dict(char_start=unit["occurrence"]["start_char"],
+                                     char_end=unit["occurrence"]["end_char"]) for unit in units]
     coordinates = ingest.inventory_uscode_source_coordinates(capture["documents"],
         query="fictional-complete-physical-crosswalk", release_id=instrument)
     coordinate_pin = ingest.uscode_source_coordinates_sha256(coordinates)
@@ -644,8 +737,8 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         coordinate = coordinates["spans"][index]
         overlapping_units = [unit["unit_id"] for unit_index, unit in enumerate(units)
             if unit_document_ordinals[unit_index] == coordinate["input_document_ordinal"]
-            and max(unit["occurrence"]["start_char"], coordinate["source_char_start"])
-                < min(unit["occurrence"]["end_char"], coordinate["source_char_end"])]
+            and max(physical_occurrences[unit_index]["char_start"], coordinate["source_char_start"])
+                < min(physical_occurrences[unit_index]["char_end"], coordinate["source_char_end"])]
         assert overlapping_units
         span_rows.append(dict(physical_identity_sha256=hashlib.sha256(_physical_wire(physical)).hexdigest(),
             row_sha256=row["row_sha256"], source_coordinate_span_index=index,
@@ -731,13 +824,20 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             input_document_ordinal=unit_document_ordinals[index],
             law_row_ordinal=unit_document_ordinals[index]) for index, unit in enumerate(units)],
         span_rows=span_rows, entity_rows=bindings)
+    if official_dual_view:
+        mapping["schema"] = "legal-reviewed-physical-source-crosswalk/v2"
+        mapping["profile"] = "official-html-dual-view-complete-reviewed-graph/v1"
+        mapping["law"]["retained_parent"] = retained_parent
+        for unit, selector in zip(mapping["units"], physical_occurrences, strict=True):
+            unit["physical_selector"] = selector
     return dict(namespace=namespace, instrument=instrument, texts=texts, units=units,
         laws=laws, law_bytes=law_bytes, law_path=law_path, capture=capture, datasets=datasets,
         coordinate_report=coordinates, coordinate_pin=coordinate_pin, paired_location=location,
         paired_written=written, retained=retained, original_payload=original_payload,
         entity_bytes=entity_bytes, entity_path=entity_path, entity_rows=entity_rows, mapping=mapping,
         source_bindings=source_bindings, unit_document_ordinals=unit_document_ordinals,
-        law_texts=law_texts, with_foreign_dependency=with_foreign_dependency)
+        law_texts=law_texts, with_foreign_dependency=with_foreign_dependency,
+        official_dual_view=official_dual_view, dual_documents=dual_documents)
 
 
 def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, return_control=False,
@@ -849,7 +949,9 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                 expected_admission_sha256=control["admission_sha"], toolchain=shared_fixture.TOOLCHAIN,
                 instance_identity_profile=whole_norm_profiles["instance_identity_profile"], **control["kwargs"])
 
-    corpus_rows = [dict(entry_cid=law["ipfs_cid"], legal_id=document["legal_id"], text=law["text"],
+    corpus_rows = [dict(entry_cid=(unit["source_version"]["raw_artifact"]["cid"]
+                        if material["official_dual_view"] else law["ipfs_cid"]),
+        legal_id=document["legal_id"], text=law["text"],
         source_cid=unit["source_version"]["raw_artifact"]["cid"],
         release_point=hf.DEFAULT_APPROVED_RELEASE_POINT)
         for law, document, unit in zip(material["laws"], material["capture"]["documents"], material["units"])]
@@ -885,7 +987,8 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
     elif packaged_graph_variant is not None:
         raise AssertionError("unknown authored package graph variant")
     legacy = hf.fixture_legacy_files()
-    legacy["uscode_parquet/laws.parquet"] = material["law_bytes"]
+    if not material["official_dual_view"]:
+        legacy["uscode_parquet/laws.parquet"] = material["law_bytes"]
     package = hf.build_uscode_hf_release(family_rows, legacy_files=legacy, dry_run=True,
         source_revision="d" * 40, metadata_profile=hf.WIRE_METADATA_PROFILE)
     metadata = {name: package.artifact(name).content for name in source.FILES}
@@ -947,6 +1050,8 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
     roles = ("admission", "graph", "dependency", "preservation", "replay", "hf_package",
              "source_span_entity_join", "reviewed_crosswalk", "entity_parquet")
     component = {role: map_id if role == "reviewed_crosswalk" else "fixture:physical:" + role for role in roles}
+    if material["official_dual_view"]:
+        component["retained_law"] = "fixture:physical:retained-law"
     artifacts = []
     def add(identity, family, payload):
         artifacts.append(dict(artifact_id=identity, family=family, payload=payload,
@@ -962,6 +1067,8 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
     add(component["source_span_entity_join"], "source_span_entity_join", _physical_wire(joined))
     add(component["reviewed_crosswalk"], "reviewed_crosswalk", map_raw)
     add(component["entity_parquet"], "entity_parquet", material["entity_bytes"])
+    if material["official_dual_view"]:
+        add(component["retained_law"], "retained_law", material["law_bytes"])
     for unit in case["declaration"]["units"]:
         add(unit["source_artifact_id"], "source_version", _physical_wire(unit["source_version"]))
         add(unit["ir_artifact_id"], "ir", case["relational_inputs"][unit["unit_id"]]["request_raw"])
@@ -1137,14 +1244,14 @@ def test_physical_closure_late_equal_byte_entity_replacement_cannot_change_held_
 
 # V3 successors use the same physical owners and independently signed fiction.
 # Authored compiler observations exercise contracts, never actual Lean/parent proof.
-def _mixed_physical_material(directory, *, provision_ids=None, source_release_ids=None):
+def _mixed_physical_material(directory, *, provision_ids=None, source_release_ids=None, official_dual_view=False):
     texts = [
         "For this fictional Act, a covered officer means an officer appointed by the Board. Café.",
         "Every covered officer must file a report unless the Board expressly excuses that officer.",
         "For every officer, supervisor, event, and time, if both people are covered officers, that officer may inspect the register under that supervisor at that event and time.",
     ]
     return _physical_source_material(directory, source_texts=texts, provision_ids=provision_ids,
-        source_release_ids=source_release_ids)
+        source_release_ids=source_release_ids, official_dual_view=official_dual_view)
 
 
 @pytest.fixture(scope="module")
@@ -5442,3 +5549,71 @@ def test_physical_v4_binds_fictional_reviewed_provision_alias_to_law_row(tmp_pat
     binding = report["physical_crosswalk"]["unit_bindings"][1]
     assert binding["legal_id"] == document["legal_id"]
     assert binding["source_version_cid"] == version["record_cid"]
+
+
+@pytest.mark.parametrize("shifted", [False, True], ids=["exact", "shifted-selector"])
+def test_physical_v4_replays_independently_signed_official_html_dual_view(tmp_path, shifted):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material = _mixed_physical_material(tmp_path / "material", official_dual_view=True)
+    unit = material["units"][0]
+    dual = material["dual_documents"][0]
+    assert unit["occurrence"]["span_text"] == dual["selector"]["text"]
+    assert unit["source_version"]["extracted_view"]["sha256"] != hashlib.sha256(
+        dual["law"]["text"].encode("utf-8")).hexdigest()
+    assert unit["source_version"]["release_id"] != material["mapping"]["law"]["release_id"]
+    if shifted:
+        # Change the selector before the helper constructs the signed reviews.
+        material["mapping"]["units"][0]["physical_selector"] = dual["shifted"]
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    request = control["physical_request_raw"]
+    pin = control["physical_request_sha256"]
+    if shifted:
+        with pytest.raises(ValueError, match="selector|occurrence|quotation"):
+            release.validate_uscode_release_closure_v4(request, expected_request_sha256=pin)
+        return
+    report = release.validate_uscode_release_closure_v4(request, expected_request_sha256=pin)
+    assert_release_v3_byte_authority_only(report)
+    assert report["local_source_cache_entity_bindings_verified"] is True
+    assert report["independent_reviewed_crosswalk_verified"] is True
+    crosswalk = report["physical_crosswalk"]
+    assert crosswalk["profile"] == "official-html-dual-view-complete-reviewed-graph/v1"
+    assert crosswalk["counts"]["law_rows"] == crosswalk["counts"]["reviewed_units"] == 3
+    binding, = [row for row in crosswalk["unit_bindings"] if row["unit_id"] == unit["unit_id"]]
+    assert binding["source_occurrence_cid"] == unit["occurrence"]["record_cid"]
+    assert binding["physical_selector"] == dual["selector"]
+    assert binding["source_coordinate_span_indices"]
+    context = release.validate_reviewed_physical_realization_context_v2(request, expected_request_sha256=pin)
+    assert context["physical_source_bindings"] == crosswalk
+    assert context["proof_verified"] is context["release_ready"] is context["admitted"] is False
+    with pytest.raises(ValueError, match="original retained law descriptor"):
+        release.validate_uscode_release_closure_v4(request, expected_request_sha256=pin,
+                                                 replay_retained_artifacts=True)
+
+
+def test_official_dual_view_rejects_repeated_quotation_with_a_valid_selector():
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source, legal_official_document_views as physical_views,
+        legal_release_coordinator_v1 as release, legal_statutory_context as review_views,
+    )
+
+    quotation = "Fictional example"
+    dual = _fictional_dual_view_document(quotation + " and " + quotation,
+        unit_id="fixture:repeat", section="1", release_id="fixture:release")
+    unit, source, view = dual["unit"], dual["source_binding"], dual["official_view"]
+    version, raw = unit["source_version"], source["raw_bytes"]
+    raw_sha = version["raw_artifact"]["sha256"]
+    unit["occurrence"] = corpus_source.build_source_occurrence(version, expected_raw_sha256=raw_sha,
+        extracted_text=source["extracted_text"], expected_extracted_sha256=version["extracted_view"]["sha256"],
+        start_char=0, end_char=len(quotation), start_utf8=0, end_utf8=len(quotation.encode("utf-8")))
+    trusted = dict(descriptor=view["descriptor"], expected_descriptor_sha256=view["descriptor_sha256"],
+        expected_raw_sha256=raw_sha, expected_raw_bytes=len(raw), limits=view["limits"])
+    report = physical_views.prepare_official_document_view(raw, **trusted)
+    first, second = physical_views.exact_view_occurrences(report, raw,
+        expected_report_sha256=view["report_sha256"], text=quotation, **trusted)
+    assert first["text_sha256"] == second["text_sha256"]
+    assert first["occurrence_id"] != second["occurrence_id"]
+    for selector in (first, second):
+        with pytest.raises(ValueError, match="one unambiguous occurrence"):
+            release._official_physical_selector(unit, source, dual["law"], view, selector,
+                                                review_views, physical_views)
