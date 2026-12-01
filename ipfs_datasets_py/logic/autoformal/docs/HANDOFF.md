@@ -26,6 +26,40 @@ The current published `31ee4383` baseline passed 143 tests and 258 subtests. The
 
 Current qualification on the `af675c91` base passed 157 checkpoint unit tests and 297 subtests. The isolated direct CLI accepted authenticated read-only planning and refused a wrong digest. Live deployment remains pending. The separate V3 consumer regression passed all 20 selected ordinary tests with the current fixture helper. It verifies that changing a governing-definition dependency invalidates an old binding before callbacks, while a freshly signed fictional binding consumes the same selected source and typed IR. [Checkpoint unit results](/tmp/LegalIR-af675-checkpoint-continuation-Ljco6KAw/exact-function-v02/worktree/workspace/test-logs/agent-operation-handoff/current-af675-checkpoint-continuation-157/qualification.json) [Direct CLI results](/tmp/LegalIR-af675-checkpoint-continuation-Ljco6KAw/exact-function-v02/direct-cli-fixture/actual-direct-authenticated-checkpoint-CLI-closed.json) [Consumer qualification](/tmp/LegalIR-af675-governing-definition-consumer20-hdmetc00/actual-current-af675-definition-consumer-ordinary20-qualified-closed.json)
 
+## Requesting-lane recovery
+
+The existing agent-turn recovery command can plan for a known requesting
+task. A lane with a live or unavailable owned operation gets its original
+observation target. A terminal lane with unresolved custody gets its cleanup
+dependency. Closed lanes receive the existing planner's eligible candidates
+or the exact pending dependency, policy hold, capacity, or scope blocker.
+Use the lane-scoped continuation when supplied. It keeps the global status
+available separately for context.
+
+Use `requesting_task_id` in a V2 frontier or add `--requesting-task-id TASK_ID`
+to metadata-only planning. With an older saved checkpoint, supply
+`--checkpoint-input` and its exact `--expected-checkpoint-sha256`. The
+selected lane is evaluated after checkpoint authentication. The checkpoint and
+its existing requester, custody, policy holds, and attempt counters retain
+their original identities.
+
+When `stop_status_only_turn` is true, the caller ends its status-only turn.
+Compare `wake_key` with the previous key for the same goal and requester.
+A changed key calls for a fresh plan. The key excludes elapsed time and
+incidental observation or policy-hold metadata. Every candidate still needs
+fresh authoritative observations, the existing atomic claim, and admission.
+The command emits metadata only. It grants no launch, retry, owner
+replacement, goal mutation, or legal admission.
+
+The current owning suite passed 171 tests, including 14 lane and CLI cases.
+The original loop lacked a lane decision. Three further controls reproduced
+the private candidate's missing blocker details, unobserved ownership, and
+unstable wake key before passing on the integrated code. Direct CLI checks
+confirmed a stable wait key across repeated observations, authenticated
+planning for the original owner, and refusal of a wrong checkpoint digest.
+Live service activation remains separate.
+[Local qualification](/tmp/LegalIR-1ee8-supervisor-lane-handoff-D3qYXi93/actual-current-lane-handoff-171-closed.json)
+
 ## Complete Lean version responses
 
 The generic Lean backend rejects a truncated version response before caching the Lean identity or launching compilation. The reproduced false acceptance now returns UNAVAILABLE. The nine focused cases and all 462 ordinary backend cases passed. Four installed-Lean cases remain separate from that ordinary run. [Qualification](/tmp/LegalIR-Lean-version-truncation-VojNTSqz/actual-isolated-Lean-version-truncation-red-green-and-ordinary462-closed.json)

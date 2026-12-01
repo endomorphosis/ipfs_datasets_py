@@ -2700,3 +2700,256 @@ class AgentAuthenticatedCheckpointInputAdversarialTests(unittest.TestCase):
                     self.assertEqual(retained['input_checkpoint_ref'], {'path': str(source), 'sha256': digest})
                     self.assert_metadata_only(retained)
                     self.assertEqual((source.read_bytes(), event.read_bytes()), original)
+
+
+class AgentRequestingLaneTests(unittest.TestCase):
+    def snapshot(self, *, width=4):
+        value = AgentTurnObservationCheckpointTests().snapshot()
+        value["max_parallel"] = width
+        value["tasks"] = [value["tasks"][0], task("finished-lane", used=1)]
+        value["observations"].append(observation(
+            "finished-lane", status="completed", accepted=True))
+        value["requesting_task_id"] = "finished-lane"
+        return value
+
+    def plan(self, snapshot):
+        before = deepcopy(snapshot)
+        result = plan_agent_turn_recovery_v2(snapshot)
+        self.assertEqual((snapshot, result["preserved_snapshot"]), (before, before))
+        for record in (result, result["lane_scheduling"]):
+            PausedOwnerRecoveryV2Tests.assert_metadata_only(self, record)
+        return result
+
+    def test_completed_lane_stops_status_only_turns_for_a_foreign_owner(self):
+        snapshot = self.snapshot()
+        result = self.plan(snapshot)
+        self.assertEqual(result["status"], "poll_existing")
+        lane = result["lane_scheduling"]
+        self.assertEqual(lane["action"], "await_dependency_change")
+        self.assertIs(lane["stop_status_only_turn"], True)
+        owner, = lane["dependencies"]
+        self.assertEqual((owner["task_id"], owner["thread_id"], owner["turn_id"]),
+                         ("owner", "original-thread:owner", "original-turn:owner"))
+        self.assertEqual(len(lane["wake_key"]), 64)
+        summary = supervisor_loop.summarize_agent_turn_recovery_v1(snapshot)
+        self.assertEqual(summary["planning_status"], "await_dependency_change")
+        self.assertEqual(summary["global_planning_status"], "poll_existing")
+        self.assertEqual(summary["owner_poll_targets"]["items"], [])
+        self.assertEqual(summary["cleanup_required"]["items"], [])
+        self.assertIs(summary["custody_resolution_required"], False)
+
+    def test_handoff_uses_existing_authorized_disjoint_selection(self):
+        snapshot = self.snapshot()
+        snapshot["tasks"] += [
+            task("not-authorized", authorized=False),
+            task("conflict", keys=["scope:owner"]),
+            task("spent", used=2),
+            task("ready"),
+        ]
+        result = self.plan(snapshot)
+        self.assertEqual(result["selected_task_ids"], ["ready"])
+        lane = result["lane_scheduling"]
+        self.assertEqual(lane["action"], "handoff_authorized_candidates")
+        self.assertEqual(lane["candidate_task_ids"], ["ready"])
+        self.assertFalse(lane["stop_status_only_turn"])
+        blocked = {row["task_id"]: row["reasons"] for row in lane["blockers"]}
+        self.assertIn("not_authorized", blocked["not-authorized"])
+        self.assertIn("exclusive_scope_held", blocked["conflict"])
+        self.assertIn("attempt_budget_exhausted", blocked["spent"])
+        summary = supervisor_loop.summarize_agent_turn_recovery_v1(snapshot)
+        self.assertEqual(summary["independent_candidates"]["items"], ["ready"])
+        self.assertEqual(summary["owner_poll_targets"]["items"], [])
+
+    def test_owned_observation_and_terminal_cleanup_have_precedence(self):
+        for status, expected in (
+            ("inProgress", "observe_owned_operation"),
+            ("observation_unavailable", "observe_owned_operation"),
+            ("failed", "resolve_owned_custody"),
+        ):
+            with self.subTest(status=status):
+                snapshot = self.snapshot()
+                snapshot["requesting_task_id"] = "owner"
+                snapshot["observations"][0] = observation("owner", status=status, cleanup=False)
+                snapshot["tasks"].append(task("ready"))
+                summary = supervisor_loop.summarize_agent_turn_recovery_v1(snapshot)
+                self.assertEqual(summary["planning_status"], expected)
+                self.assertEqual(summary["independent_candidates"]["items"], [])
+                self.assertEqual(summary["cleanup_required"]["items"], ["owner"])
+                self.assertTrue(summary["custody_resolution_required"])
+                self.assertEqual(len(summary["owner_poll_targets"]["items"]), int(status != "failed"))
+
+    def test_missing_observation_does_not_drop_durable_operation_custody(self):
+        snapshot = self.snapshot()
+        snapshot["tasks"][0]["owned_operations"] = AgentOwnedOperationHandoffTests().with_operation()["tasks"][0]["owned_operations"]
+        snapshot["goal_control"]["owner_task_id"] = "finished-lane"
+        snapshot["observations"] = snapshot["observations"][1:]
+        result = self.plan(snapshot)
+        lane = result["lane_scheduling"]
+        self.assertEqual(lane["action"], "await_dependency_change")
+        owner, = lane["dependencies"]
+        self.assertEqual((owner["task_id"], owner["status"], owner["turn_id"]),
+                         ("owner", "observation_unavailable", "original-turn:owner"))
+        snapshot["requesting_task_id"] = "owner"
+        lane = self.plan(snapshot)["lane_scheduling"]
+        self.assertEqual(lane["action"], "observe_owned_operation")
+        self.assertEqual(lane["dependencies"], [owner])
+
+    def test_policy_hold_and_spent_attempt_are_retained_by_handoff(self):
+        snapshot = self.snapshot()
+        snapshot["observations"][1] = observation("finished-lane", error=POLICY_ERROR)
+        snapshot["tasks"] += [
+            task("alias", operation="operation:finished-lane"), task("spent", used=2)]
+        result = self.plan(snapshot)
+        self.assertEqual(result["lane_scheduling"]["candidate_task_ids"], [])
+        self.assertEqual(len(result["policy_holds"]), 1)
+        self.assertEqual(result["policy_holds"][0]["error"], POLICY_ERROR)
+        self.assertIn("policy_refusal_requires_review", decision(result, "alias")["reasons"])
+        self.assertIn("attempt_budget_exhausted", decision(result, "spent")["reasons"])
+
+    def test_pause_and_execution_hold_preserve_custody_without_handoff(self):
+        for paused in (False, True):
+            with self.subTest(paused=paused):
+                snapshot = self.snapshot()
+                snapshot["tasks"].append(task("ready"))
+                if paused:
+                    snapshot["goal_control"]["intent"]["state"] = "paused"
+                else:
+                    snapshot["execution_hold"] = {
+                        "kind": "source-owner", "reason": "original custody pending",
+                        "evidence_refs": ["original hold"],
+                    }
+                lane = self.plan(snapshot)["lane_scheduling"]
+                self.assertEqual(lane["action"], "blocked")
+                self.assertEqual(lane["reason"], "explicit_goal_pause" if paused else "execution_hold")
+                self.assertEqual(lane["candidate_task_ids"], [])
+                snapshot["requesting_task_id"] = "owner"
+                lane = self.plan(snapshot)["lane_scheduling"]
+                self.assertEqual(lane["action"], "observe_owned_operation")
+
+    def test_bounded_blockers_identify_missing_dependency_and_conflicting_scope(self):
+        snapshot = self.snapshot()
+        snapshot["tasks"] += [
+            task("dependency-blocked", dependencies=["source:missing-capture"]),
+            task("scope-blocked", keys=["scope:owner"]),
+        ]
+        lane = supervisor_loop.summarize_agent_turn_recovery_v1(snapshot)["lane_scheduling"]
+        blockers = {row["task_id"]: row for row in lane["blockers"]["items"]}
+        self.assertEqual(blockers["dependency-blocked"]["unaccepted_dependencies"], ["source:missing-capture"])
+        self.assertEqual(blockers["scope-blocked"]["conflicting_keys"], ["scope:owner"])
+
+    def test_wake_key_ignores_observation_and_policy_hold_bookkeeping(self):
+        snapshot = self.snapshot()
+        snapshot["observations"][1] = observation("finished-lane", error=POLICY_ERROR)
+        first = self.plan(snapshot)
+        snapshot["policy_holds"] = deepcopy(first["policy_holds"])
+        snapshot["policy_holds"][0]["observed_at"] = "later"
+        snapshot["policy_holds"][0]["evidence_refs"].append({"path": "new-observation.json"})
+        snapshot["observations"][0]["elapsed_seconds"] = 1
+        snapshot["observations"][0]["evidence_refs"].append({"path": "later-observation.json"})
+        snapshot["goal_control"]["observed"]["observed_at"] = "later"
+        snapshot["frontier_id"] = "frontier:later"
+        second = self.plan(snapshot)
+        self.assertEqual(first["lane_scheduling"]["wake_key"], second["lane_scheduling"]["wake_key"])
+        self.assertEqual(second["policy_holds"], snapshot["policy_holds"])
+
+    def test_wake_key_changes_on_scheduling_state_and_closed_owner(self):
+        snapshot = self.snapshot(width=2)
+        snapshot["tasks"] += [task("first"), task("second")]
+        first = self.plan(snapshot)["lane_scheduling"]
+        snapshot["tasks"][-2:] = list(reversed(snapshot["tasks"][-2:]))
+        second = self.plan(snapshot)["lane_scheduling"]
+        self.assertEqual((first["candidate_task_ids"], second["candidate_task_ids"]), (["first"], ["second"]))
+        self.assertNotEqual(first["wake_key"], second["wake_key"])
+        snapshot["tasks"][1]["attempts_used"] += 1
+        third = self.plan(snapshot)["lane_scheduling"]
+        self.assertNotEqual(second["wake_key"], third["wake_key"])
+        del snapshot["tasks"][2:]
+        snapshot["observations"][0] = observation("owner", status="completed", accepted=True)
+        final = self.plan(snapshot)["lane_scheduling"]
+        self.assertEqual(final["action"], "blocked")
+        self.assertEqual(final["dependencies"], [])
+        self.assertNotEqual(third["wake_key"], final["wake_key"])
+
+    def test_invalid_lane_ids_are_rejected_and_legacy_results_are_unscoped(self):
+        snapshot = self.snapshot()
+        snapshot["tasks"].append(task("unobserved"))
+        for invalid in (None, "", True, "unknown", "unobserved"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                plan_agent_turn_recovery_v2({**snapshot, "requesting_task_id": invalid})
+        with self.assertRaisesRegex(ValueError, "requires frontier/v2"):
+            plan_agent_turn_recovery_v1({**frontier([task("known")]), "requesting_task_id": "known"})
+        del snapshot["requesting_task_id"]
+        report = plan_agent_turn_recovery_v2(snapshot)
+        summary = supervisor_loop.summarize_agent_turn_recovery_v1(snapshot)
+        self.assertNotIn("lane_scheduling", report)
+        self.assertNotIn("lane_scheduling", summary)
+        self.assertEqual(summary["planning_status"], report["status"])
+
+    def test_bounded_summary_keeps_counts_and_dependencies(self):
+        snapshot = self.snapshot(width=64)
+        for i in range(4):
+            name = f"foreign-{i}"
+            snapshot["tasks"].append(task(name, used=1))
+            snapshot["observations"].append(observation(
+                name, status="observation_unavailable", cleanup=False))
+        lane = supervisor_loop.summarize_agent_turn_recovery_v1(snapshot, max_items=2)["lane_scheduling"]
+        self.assertEqual(lane["dependencies"]["total"], 5)
+        self.assertEqual(len(lane["dependencies"]["items"]), 2)
+        self.assertTrue(lane["dependencies"]["truncated"])
+
+
+class AgentRequestingLaneCliTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        AgentTurnRecoveryCliTests.setUpClass()
+        cls.cli = AgentTurnRecoveryCliTests.cli
+
+    invoke = AgentTurnRecoveryCliTests.invoke
+    write_checkpoint = AgentOperationCheckpointInspectionTests.write_checkpoint
+
+    def test_raw_frontier_preserves_embedded_requester(self):
+        snapshot = AgentRequestingLaneTests().snapshot()
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "frontier.json"
+            source.write_text(json.dumps(snapshot))
+            code, stdout, stderr = self.invoke(["agent-turn-recovery", "--inputs", str(source)])
+            self.assertEqual((code, stderr), (0, ""))
+            lane = json.loads(stdout)["lane_scheduling"]
+            self.assertEqual(lane["requesting_task_id"], "finished-lane")
+            self.assertTrue(lane["stop_status_only_turn"])
+
+    def test_requester_can_read_old_authenticated_checkpoint_without_rewriting_it(self):
+        snapshot = AgentRequestingLaneTests().snapshot()
+        del snapshot["requesting_task_id"]
+        fixture = AgentOwnedOperationHandoffTests()
+        checkpoint = fixture.register(snapshot)
+        with tempfile.TemporaryDirectory() as directory:
+            source, digest = self.write_checkpoint(Path(directory), checkpoint)
+            before = source.read_bytes()
+            args = ["agent-turn-recovery", "--inputs", str(source), "--checkpoint-input",
+                    "--expected-checkpoint-sha256", digest, "--requesting-task-id", "finished-lane"]
+            code, stdout, stderr = self.invoke(args)
+            self.assertEqual((code, stderr), (0, ""))
+            report = json.loads(stdout)
+            self.assertEqual(report["input_checkpoint_ref"], {"path": str(source), "sha256": digest})
+            self.assertEqual(report["continuation"]["planning_status"], "await_dependency_change")
+            self.assertTrue(report["continuation"]["stop_status_only_turn"])
+            self.assertEqual(report["continuation"]["owner_poll_targets"]["items"], [])
+            self.assertEqual(source.read_bytes(), before)
+            self.assertEqual(list(Path(directory).iterdir()), [source])
+            code, stdout, stderr = self.invoke([item if item != digest else "0"*64 for item in args])
+            self.assertEqual((code, stdout), (2, ""))
+            self.assertIn("authenticated descriptor", json.loads(stderr)["error"])
+
+    def test_requester_override_can_neither_ingest_events_nor_replace_identity(self):
+        snapshot = AgentRequestingLaneTests().snapshot()
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "frontier.json"
+            source.write_text(json.dumps(snapshot))
+            args = ["agent-turn-recovery", "--inputs", str(source), "--requesting-task-id", "owner"]
+            code, stdout, stderr = self.invoke(args)
+            self.assertEqual((code, stdout), (2, ""))
+            self.assertIn("requesting task", json.loads(stderr)["error"])
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:
+                self.invoke([*args, "--observation", str(source), "--output", str(source)])
+            self.assertEqual(stopped.exception.code, 2)

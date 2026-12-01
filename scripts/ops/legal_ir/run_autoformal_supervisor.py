@@ -4316,7 +4316,12 @@ def agent_turn_recovery_main_v1(argv: list[str]) -> int:
     parser.add_argument("--expected-checkpoint-sha256")
     parser.add_argument("--checkpoint-status", action="store_true",
                         help="emit limited JSON status after a durable observation or operation checkpoint")
+    parser.add_argument("--requesting-task-id",
+                        help="select a known requester for read-only V2 frontier or authenticated checkpoint planning")
     args = parser.parse_args(argv)
+    if args.requesting_task_id is not None and (args.inspect_checkpoint
+            or args.observation is not None or args.operation_event is not None):
+        parser.error("--requesting-task-id is only available for metadata planning")
     if args.checkpoint_input and (args.inspect_checkpoint or args.expected_checkpoint_sha256 is None):
         parser.error("checkpoint input requires --expected-checkpoint-sha256 and cannot combine with inspection")
     if args.inspect_checkpoint and (args.output is not None
@@ -4364,6 +4369,12 @@ def agent_turn_recovery_main_v1(argv: list[str]) -> int:
             input_checkpoint_ref = {"path": checkpoint_input_path,
                                     "sha256": args.expected_checkpoint_sha256}
             snapshot = snapshot["next_frontier"]
+        if args.requesting_task_id is not None:
+            if snapshot.get("schema") != "legal-ir-agent-turn-frontier/v2":
+                raise ValueError("a requesting task requires a V2 frontier")
+            if "requesting_task_id" in snapshot and snapshot["requesting_task_id"] != args.requesting_task_id:
+                raise ValueError("requesting task differs from the saved requester")
+            snapshot = {**snapshot, "requesting_task_id": args.requesting_task_id}
         if args.operation_event is not None:
             result = prepare_agent_operation_checkpoint_v1(
                 snapshot, _read_handoff_metadata_v2(args.operation_event))

@@ -4338,8 +4338,8 @@ def plan_agent_turn_recovery_v1(snapshot: Mapping[str, Any]) -> dict[str, Any]:
         return (type(value) is list and all(identifier(item) for item in value)
                 and len(value) == len(set(value)))
 
-    need(type(frame) is dict and not {"goal_control", "operation_history", "reconciliation_history", "execution_hold"} & frame.keys(),
-         "goal-aware recovery requires frontier/v2")
+    goal_fields = {"goal_control", "operation_history", "reconciliation_history", "execution_hold", "requesting_task_id"}
+    need(type(frame) is dict and not goal_fields & frame.keys(), "goal-aware recovery requires frontier/v2")
     need(type(frame) is dict and frame.get("schema") == "legal-ir-agent-turn-frontier/v1",
          "agent frontier schema required")
     need(identifier(frame.get("frontier_id")), "frontier_id required")
@@ -4527,6 +4527,11 @@ def plan_agent_turn_recovery_v2(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     no provider, mutates no goal and grants no dispatch or retry authority.
     A newer active directive can identify a stale saved pause; an explicit
     pause, unknown ordering or run-wide execution hold cannot be bypassed.
+    Optional requesting-lane scheduling describes the next planning dependency;
+    it grants no authority and still requires fresh observations, atomic claim
+    and existing admission before any candidate can execute.
+    Stable wake keys use validated scheduling fields and exclude frontier
+    nonces and arbitrary elapsed-time or observation bookkeeping extras.
     """
     raw = _handoff_reconciliation_bytes_v2(snapshot)
     frame = json.loads(raw)
@@ -4760,6 +4765,94 @@ def plan_agent_turn_recovery_v2(snapshot: Mapping[str, Any]) -> dict[str, Any]:
         "snapshot_sha256": hashlib.sha256(raw).hexdigest(),
         "goal_mutation_authorized": False, "owner_resume_authorized": False,
     })
+
+    if "requesting_task_id" in frame:
+        requester_id = frame["requesting_task_id"]
+        lane_observations = dict(current)
+        # V1 already validated these registered operations and retained their
+        # original owner as observation_unavailable when fresh readback was absent.
+        for target in report["poll_targets"]:
+            if target["task_id"] not in lane_observations:
+                lane_observations[target["task_id"]] = {
+                    **target, "cleanup_confirmed": False, "accepted": False, "error": None,
+                }
+        need(text(requester_id) and requester_id in lane_observations,
+             "exact current or retained requesting task observation required")
+        requester = lane_observations[requester_id]
+        dependency_ids = []
+        candidates = []
+        if requester["status"] in ("inProgress", "observation_unavailable"):
+            action, reason = "observe_owned_operation", "poll_existing_owner"
+            dependency_ids = [requester_id]
+        elif not requester["cleanup_confirmed"]:
+            action, reason = "resolve_owned_custody", "owner_cleanup_required"
+            dependency_ids = [requester_id]
+        elif hold is not None or goal_block is not None:
+            action, reason = "blocked", "execution_hold" if hold is not None else goal_block
+        elif report["selected_task_ids"]:
+            action, reason = "handoff_authorized_candidates", "independent_authorized_work_available"
+            candidates = list(report["selected_task_ids"])
+        else:
+            occupied_tasks = {row["task_id"] for row in report["poll_targets"]}
+            occupied_tasks.update(report["cleanup_required"])
+            dependency_ids = occupied_tasks - {requester_id}
+            action, reason = (("await_dependency_change", "dependency_owner_or_custody_pending")
+                              if dependency_ids else
+                              ("blocked", reconciliation_reason or "no_eligible_authorized_work"))
+        dependencies = [
+            {"task_id": task_id, "operation_key": by_task[task_id]["operation_key"],
+             **{name: lane_observations[task_id][name] for name in
+                ("thread_id", "turn_id", "status", "cleanup_confirmed")},
+             "observation_sha256": hashlib.sha256(
+                 _handoff_reconciliation_bytes_v2(lane_observations[task_id])).hexdigest()}
+            for task_id in sorted(dependency_ids)
+        ]
+        wake_state = {
+            "goal_control": {
+                **{name: control[name] for name in ("goal_id", "authority_id", "owner_task_id")},
+                **{name: {field: control[name][field] for field in
+                           ("goal_id", "authority_id", "directive_id", "revision", "state")}
+                   for name in ("intent", "observed")},
+            },
+            "execution_hold": None if hold is None else {
+                name: hold[name] for name in ("kind", "reason")},
+            "action": action, "reason": reason,
+            "pending_owner_reconciliation_ids": sorted(pending_requests),
+            "max_parallel": frame["max_parallel"], "requesting_task_id": requester_id,
+            "tasks": [{name: by_task[task_id][name] for name in (
+                "task_id", "operation_key", "depends_on", "exclusive_keys",
+                "ready", "authorized", "attempts_used", "max_attempts")}
+                for task_id in sorted(by_task)],
+            "observations": [
+                {name: lane_observations[task_id][name] for name in
+                 ("task_id", "thread_id", "turn_id", "status", "cleanup_confirmed", "accepted")}
+                for task_id in sorted(lane_observations)],
+            "policy_holds": sorted(tuple(hold[name] for name in (
+                "operation_key", "task_id", "thread_id", "turn_id")) for hold in report["policy_holds"]),
+            "owned_operation_status": sorted((row["handoff_sha256"], row["custody_status"])
+                                             for row in report.get("owned_operation_status", [])),
+            "selected_task_ids": list(report["selected_task_ids"]),
+        }
+        report["lane_scheduling"] = {
+            "schema": "legal-ir-agent-lane-scheduling/v1",
+            "requesting_task_id": requester_id, "action": action, "reason": reason,
+            "candidate_task_ids": candidates, "dependencies": dependencies,
+            "blockers": [
+                {"task_id": row["task_id"], "reasons": list(row["reasons"]),
+                 "unaccepted_dependencies": list(row["unaccepted_dependencies"]),
+                 "conflicting_keys": list(row["conflicting_keys"])}
+                for row in report["task_decisions"] if not row["selected"]
+            ],
+            "wake_key": hashlib.sha256(_handoff_reconciliation_bytes_v2(wake_state)).hexdigest(),
+            "stop_status_only_turn": action in ("await_dependency_change", "blocked"),
+            "requires_existing_atomic_claim_and_admission": True,
+            "requires_fresh_authoritative_observations": True,
+            "current_runtime_observed": False, "dispatch_authorized": False,
+            "retries_authorized": False, "attempt_budgets_reset": False,
+            "workers_started": False, "goal_mutation_authorized": False,
+            "owner_resume_authorized": False, "owner_replacement_authorized": False,
+            "goal_complete": False, "admitted": False,
+        }
     return report
 
 
@@ -5017,6 +5110,8 @@ def summarize_agent_turn_recovery_v1(snapshot: Mapping[str, Any], *, max_items: 
     Recompute from the validated V2 frontier, never a saved selection list.
     A caller still needs fresh observations, the existing atomic claim and
     admission. Unknown custody, policy holds and spent attempts stay intact.
+    A requesting lane exposes its own next action in the existing summary
+    fields and retains global planning and cleanup separately for context.
     """
     if type(max_items) is not int or not 1 <= max_items <= 64:
         raise ValueError("continuation max_items must be an integer from 1 to 64")
@@ -5027,7 +5122,7 @@ def summarize_agent_turn_recovery_v1(snapshot: Mapping[str, Any], *, max_items: 
                 "total": len(items), "truncated": len(items) > max_items}
 
     held = list(dict.fromkeys(row["operation_key"] for row in report["policy_holds"]))
-    return {
+    summary = {
         "schema": "legal-ir-agent-turn-continuation-summary/v1", "max_items": max_items,
         "frontier_sha256": report["snapshot_sha256"], "planning_status": report["status"],
         "independent_candidates": bounded(report["selected_task_ids"]),
@@ -5046,3 +5141,24 @@ def summarize_agent_turn_recovery_v1(snapshot: Mapping[str, Any], *, max_items: 
         "owner_resume_authorized": False, "owner_replacement_authorized": False,
         "goal_complete": False, "admitted": False,
     }
+    if "lane_scheduling" in report:
+        lane = json.loads(_handoff_reconciliation_bytes_v2(report["lane_scheduling"]))
+        requester_id = lane["requesting_task_id"]
+        summary.update({
+            "global_planning_status": report["status"],
+            "global_cleanup_required": bounded(report["cleanup_required"]),
+            "planning_status": lane["action"],
+            "independent_candidates": bounded(lane["candidate_task_ids"]),
+            "owner_poll_targets": bounded(
+                [row for row in report["poll_targets"] if row["task_id"] == requester_id]
+                if lane["action"] == "observe_owned_operation" else []),
+            "cleanup_required": bounded(
+                [task_id for task_id in report["cleanup_required"] if task_id == requester_id]),
+            "custody_resolution_required": lane["action"] in (
+                "observe_owned_operation", "resolve_owned_custody"),
+            "stop_status_only_turn": lane["stop_status_only_turn"],
+        })
+        for name in ("dependencies", "candidate_task_ids", "blockers"):
+            lane[name] = bounded(lane[name])
+        summary["lane_scheduling"] = lane
+    return summary
