@@ -188,9 +188,12 @@ def _json_ready(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if isinstance(value, Mapping):
+        items = tuple(value.items())
+        if any(not isinstance(key, str) for key, _ in items):
+            raise LegalProofIntegrityError("proof cache JSON mapping keys must be strings")
         return {
-            str(key): _json_ready(item)
-            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+            key: _json_ready(item)
+            for key, item in sorted(items, key=lambda pair: pair[0])
         }
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return [_json_ready(item) for item in value]

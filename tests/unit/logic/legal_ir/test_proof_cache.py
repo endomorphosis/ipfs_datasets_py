@@ -2881,3 +2881,16 @@ def test_warm_disk_selector_ignores_compatibility_index_after_cutover(
 
     assert cache.get_by_profile(selected.profile).content_cid == selected.content_cid
     assert cache.get_by_source_digest(selected.source_digest).content_cid == selected.content_cid
+
+
+@pytest.mark.parametrize("malformed_profile", [
+    pytest.param({1: "fixture"}, id="non-text-key"),
+    pytest.param({1: "different", "1": "fixture"}, id="colliding-keys"),
+])
+def test_proof_reuse_rejects_nontext_toolchain_mapping_keys(malformed_profile: dict) -> None:
+    record, _, receipt, _, context = _bound_record(native_resource_profile={"1": "fixture"})
+    assert record.theorem_receipt_results(expected_context=context) == (receipt,)
+    changed = deepcopy(context)
+    changed["toolchain"]["metadata"]["native_resource_profile"] = malformed_profile
+    with pytest.raises(LegalProofIntegrityError, match="mapping keys"):
+        record.theorem_receipt_results(expected_context=changed)

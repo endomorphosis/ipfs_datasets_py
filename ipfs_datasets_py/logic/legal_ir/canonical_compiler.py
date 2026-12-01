@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-window-calendar-direction/v5"
-"""Version source-window, calendar-direction, and Unicode identity matching."""
+ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-window-named-calendar-date/v6"
+"""Version source-window, complete named-date, and Unicode identity matching."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -438,8 +438,13 @@ def _readable_atom_key(atom: str) -> str:
     return _clean_text(atom.replace("_", " ")).casefold()
 
 
+def _named_calendar_atom_key(atom: str) -> str:
+    """Treat the comma before a named date's year as presentation punctuation."""
+    return re.sub(r",\s*(?=\d{4}$)", " ", _readable_atom_key(atom))
+
+
 def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
-    """Bind source windows and structured before/after dates to the complete phrase."""
+    """Bind source windows and structured named dates to the complete phrase."""
     pieces = _flatten_strings(item)
     if not pieces:
         return ""
@@ -447,9 +452,11 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
     surface = raw if isinstance(raw, str) and raw.strip() else next(
         (piece for piece in pieces if piece.strip()), ""
     )
-    key = _readable_atom_key(surface)
     kind = item.get("temporal_kind") if isinstance(item, Mapping) else None
-    if kind in ("before_date", "after_date"):
+    named_date = kind in ("before_date", "after_date", "by_date", "on_date")
+    atom_key = _named_calendar_atom_key if named_date else _readable_atom_key
+    key = atom_key(surface)
+    if named_date:
         required_prefix = kind.removesuffix("_date") + " "
     elif kind == "within_duration" or key.startswith("within "):
         required_prefix = "within "
@@ -462,7 +469,7 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
         exact = _clean_text(surface)
         return min((atom for atom in candidates if _clean_text(atom) == exact), default="")
     return min(
-        (atom for atom in candidates if atom.isascii() and _readable_atom_key(atom) == key),
+        (atom for atom in candidates if atom.isascii() and atom_key(atom) == key),
         default="",
     )
 

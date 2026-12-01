@@ -5844,3 +5844,36 @@ incomplete, and the evaluation nodes are assigned to smaller local scopes.
 Eight pinned GTE cases still require an asset-capable operator binding.
 
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-temporal-and-retrieval-ci-qualification.json.DATA)
+
+### Preserve complete named calendar deadlines
+
+The existing temporal parser now retains the optional year for named
+dates after “before”, “after”, “by”, and “on”. Canonical projection v6
+requires an exact relation and date. It treats the comma before the year
+as presentation punctuation, while the parser keeps the original text
+and span. Round trips preserve the complete qualifier. Changed years,
+omitted years and substituted relations produce the existing
+unmapped-temporal abstention.
+
+The source-withheld CI step now runs the canonical compiler suite and
+triggers when either frozen parity input changes. The local workflow
+invocation passed 704 cases and 26 subtests, including all 24 new date
+cases. In the wider normal-config run, 396 cases passed. The remaining
+enumerated-obligation decoder-validation assertion failed identically
+on the published base. The original 12 reproduced failures and four
+compact-comma failures are retained in the qualification record.
+
+### Require text keys in proof-cache wire mappings
+
+The proof-cache canonicalizer rejects non-text mapping keys before
+sorting or comparing context. Valid context dictionaries retain their
+exact wire identities. The two baseline regressions reproduced
+acceptance of a non-text key and a string-key collision, respectively.
+After the fix, all 242 owning cache cases passed, including the temporary
+DuckDB fixtures. The native fixture loader binds the updated owning test
+file by its exact digest. All three selected cases passed on installed
+Lean 4.34.1 through the existing resource-admitted runner, including
+cold and warm cache replay with three observed native commands.
+The native cache qualification uses a fictional source.
+
+[Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/named-calendar-and-proof-cache-key-qualification.json.DATA)

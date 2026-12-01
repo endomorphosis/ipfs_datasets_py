@@ -153,6 +153,7 @@ _DIGIT_DURATION = rf"\d+\s+{_DURATION_UNIT}"
 _CALENDAR_MONTH = (
     r"january|february|march|april|may|june|july|august|september|october|november|december"
 )
+_NAMED_CALENDAR_DATE = rf"(?:{_CALENDAR_MONTH})\s+\d{{1,2}}(?:st|nd|rd|th)?(?:(?:,\s*|\s+)\d{{4}})?"
 _PARENTHETICAL_LABEL = r"(?:\s*\([A-Za-z0-9]+\))*"
 _ACTION_TEMPORAL_CUT = (
     rf"before\s+(?:{_CALENDAR_MONTH}|\d)"
@@ -457,12 +458,12 @@ _TEMPORAL_PATTERNS = [
     (
         "deadline",
         "by_date",
-        r"\bby\s+((?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?)",
+        rf"\bby\s+({_NAMED_CALENDAR_DATE})",
     ),
     (
         "deadline",
         "on_date",
-        rf"\bon\s+((?:{_CALENDAR_MONTH})\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?)",
+        rf"\bon\s+({_NAMED_CALENDAR_DATE})",
     ),
     ("deadline", "by_numeric_date", r"\bby\s+(\d{1,2}/\d{1,2}/\d{2,4})"),
     ("deadline", "by_numeric_date", r"\bby\s+(\d{1,2}-\d{1,2}-\d{2,4})"),
@@ -509,12 +510,12 @@ _TEMPORAL_PATTERNS = [
     (
         "deadline",
         "before_date",
-        r"\bbefore\s+((?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2})",
+        rf"\bbefore\s+({_NAMED_CALENDAR_DATE})",
     ),
     (
         "deadline",
         "after_date",
-        r"\bafter\s+((?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2})",
+        rf"\bafter\s+({_NAMED_CALENDAR_DATE})",
     ),
     (
         "procedure",

@@ -33,6 +33,8 @@ on:
       - "tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_embedding_runtime.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_embedding_production.py"
       - "tests/fixtures/legal_ir/joint_retrieval/**"
+      - "tests/fixtures/semantic_roundtrip/pilot_cases.json"
+      - "benchmarks/semantic_roundtrip/constructors/typed_deontic.py"
       - "ipfs_datasets_py/logic/integration/reasoning/**"
       - "tests/unit/logic/integration/test_hammer.py"
       - "tests/unit/logic/integration/test_legal_ir_*.py"
@@ -85,6 +87,8 @@ on:
       - "tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_embedding_runtime.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_embedding_production.py"
       - "tests/fixtures/legal_ir/joint_retrieval/**"
+      - "tests/fixtures/semantic_roundtrip/pilot_cases.json"
+      - "benchmarks/semantic_roundtrip/constructors/typed_deontic.py"
       - "ipfs_datasets_py/logic/integration/reasoning/**"
       - "tests/unit/logic/integration/test_hammer.py"
       - "tests/unit/logic/integration/test_legal_ir_*.py"
@@ -593,6 +597,7 @@ jobs:
       run: |
         python -m pytest -c /dev/null --noconftest \
           tests/unit/logic/legal_ir/test_extended_decompiler.py \
+          tests/unit/logic/legal_ir/test_canonical_compiler.py \
           tests/unit/logic/legal_ir/test_canonical_decompiler.py \
           tests/unit/logic/legal_ir/test_canonical_decompiler_reconstruction.py \
           tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py \

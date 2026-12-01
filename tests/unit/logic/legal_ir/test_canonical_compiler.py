@@ -808,3 +808,53 @@ def test_canonical_compiler_reports_unsupported_calendar_relation_substitution()
     assert any(item.code == "typed_deontic.unmapped_temporal"
                and item.disposition is UnsupportedDisposition.ABSTAIN
                for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize("relation", ["before", "after", "by", "on"])
+@pytest.mark.parametrize("date_separator", [", ", " ", ","], ids=["comma", "space", "compact-comma"])
+def test_named_calendar_deadline_retains_year_through_prose_round_trip(relation, date_separator):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_temporal_constraint_details
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
+
+    phrase = f"{relation} January 1{date_separator}2030"
+    source = f"Company A shall submit backup report {phrase}."
+    [detail] = extract_temporal_constraint_details(source)
+    assert detail["temporal_kind"] == f"{relation}_date"
+    start, end = detail["span"]
+    assert detail["raw_text"] == source[start:end] == phrase
+
+    atom = f"{relation}_january_1_2030"
+    vocabulary = _vocabulary(qualifiers=(atom,))
+    compiler = TypedDeonticCanonicalCompiler()
+    result = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    [rule] = result.canonical_ir.rules
+    assert rule.temporal == (atom,)
+
+    rendered = decompile_rule(rule)
+    assert f"{relation} january 1 2030" in rendered.casefold()
+    round_trip = compiler.compile(_request(rendered, vocabulary=vocabulary))
+    assert round_trip.status is OperationStatus.SUCCESS
+    assert round_trip.canonical_ir == result.canonical_ir
+
+
+@pytest.mark.parametrize(("relation", "other_relation"), [
+    ("before", "after"), ("after", "before"), ("by", "on"), ("on", "by"),
+])
+@pytest.mark.parametrize("mutation", ["omit-year", "change-year", "change-relation"])
+def test_named_calendar_deadline_refuses_different_temporal_atom(relation, other_relation, mutation):
+    source = f"Company A shall submit backup report {relation} January 1, 2030."
+    offered = {
+        "omit-year": f"{relation}_january_1",
+        "change-year": f"{relation}_january_1_2031",
+        "change-relation": f"{other_relation}_january_1_2030",
+    }[mutation]
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=_vocabulary(qualifiers=(offered,)))
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert any(item.code == "typed_deontic.unmapped_temporal"
+               and item.disposition is UnsupportedDisposition.ABSTAIN
+               for item in result.unsupported_semantics)
