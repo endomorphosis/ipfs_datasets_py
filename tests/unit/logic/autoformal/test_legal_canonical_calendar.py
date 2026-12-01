@@ -624,3 +624,43 @@ def test_real_lake_refuses_false_effective_date_at_preceding_ordinal(tmp_path):
     assert result.returncode != 0
     assert "error:" in diagnostics
     assert f"CalendarWitness.lean:{claim_line}:" in diagnostics
+
+
+@pytest.mark.parametrize("clause", [
+    pytest.param("Temporal: effective from 1900-02-29.", id="invalid-date"),
+    pytest.param("Temporal: effective from next Tuesday.", id="implicit-relative-date"),
+    pytest.param('Temporal: "before 2000-03-01"; effective from 1900-02-29.',
+                 id="invalid-date-after-first-temporal-atom"),
+    pytest.param("Temporal: effective from.", id="missing-date"),
+])
+@pytest.mark.parametrize("entry", ["skeleton", "preparation"])
+def test_explicit_effective_date_never_falls_back_when_replay_abstains(clause, entry):
+    row = candidate(None)
+    row["source_text"] = _EFFECTIVE_NORM + " " + clause
+    row["source_sha256"] = hashlib.sha256(row["source_text"].encode()).hexdigest()
+    # Supply the date-free, structurally valid candidate and legacy sidecar
+    # that the fallback would otherwise accept.
+    sidecar = previous.interpretation_skeleton(row)
+    for declaration in sidecar["formulas"]:
+        declaration.update(
+            activation_scope="all_conditions_at_evaluation_origin",
+            exception_scope="activation_time_waiver",
+        )
+    with pytest.raises(ValueError, match="exact controlled effective-date source required"):
+        if entry == "skeleton":
+            calendar.interpretation_skeleton(row)
+        else:
+            calendar.prepare_canonical_qualified(row, sidecar)
+
+
+@pytest.mark.parametrize("literal", [
+    "Recorded text says Temporal: effective from next Tuesday",
+    'Records quote "a label"; effective from next Tuesday',
+])
+def test_quoted_effective_date_markers_keep_structural_route(literal):
+    row = candidate(None, conditions=(literal,))
+    row["source_text"] = _EFFECTIVE_NORM + " Conditions: " + json.dumps(literal) + "."
+    row["source_sha256"] = hashlib.sha256(row["source_text"].encode()).hexdigest()
+    sidecar = interpreted(row)
+    assert sidecar["schema"] == previous.INTERPRETATION_SCHEMA
+    assert calendar.prepare_canonical_qualified(row, sidecar) == previous.prepare_canonical_qualified(row, sidecar)

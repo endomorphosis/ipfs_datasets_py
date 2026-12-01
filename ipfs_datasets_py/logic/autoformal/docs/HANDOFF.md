@@ -5122,3 +5122,19 @@ owning cases and 60 downstream promotion-gate cases passed locally after
 the repair. This records benchmark scoring behavior. The evaluation-only
 restriction remains in force.
 [Local qualification](/tmp/LegalIR-922d-external-decompiler-reading-Vc5xZRx4/actual-current-external-decompiler-benchmark142-closed.json)
+
+
+### Preserve explicit effective-date clauses in calendar routing
+
+The canonical calendar bridge routes an unquoted effective-date marker
+in controlled source to its existing typed replay. Unsupported or malformed
+dates refuse even when the supplied canonical IR omits the clause. Quoted
+text that mentions the same words keeps its original structural route.
+
+The previous bridge fell back to date-free structural preparation on all
+eight refusal controls. Both quoted controls and all 310 ordinary cases
+passed after the repair. Under the existing managed validation owner,
+installed Lean 4.34.1 accepted the inclusive start fixture and rejected
+the assertion at the preceding day. These are fictional preservation
+fixtures with all statutory review and release boundaries intact.
+[Qualification](/tmp/LegalIR-8bd2-effective-date-routing-KbnkvPdN/actual-current-effective-date-routing-310-native2-closed.json)

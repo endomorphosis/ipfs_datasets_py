@@ -34,6 +34,7 @@ _CALENDAR_CHOICES = {"temporal_kind": "before_calendar_date", "calendar": "prole
     "upper_inclusive": False, "expired_deadline_policy": "empty_witness_interval"}
 _EFFECTIVE_LITERAL = re.compile(r"effective from ([0-9]{4}-[0-9]{2}-[0-9]{2})")
 _EFFECTIVE_PREFIX = re.compile(r"\s*effective(?:\s+|[-_])from\b", re.IGNORECASE)
+_EFFECTIVE_SOURCE_MARKER = re.compile(r"(?: Temporal: |; )effective from\b")
 _EFFECTIVE_CHOICES = {"placement": "activation_at_evaluation_origin_before_modality",
                       "lower_inclusive": True}
 digest = previous.digest
@@ -127,13 +128,23 @@ def _has_effective_date(candidate):
         for rule in rules
     ):
         return True
-    # A start omitted from the supplied canonical IR must still take the typed
-    # replay route. Parse only a possible explicit controlled date clause.
+    # Select typed replay for an explicit marker even when the date is malformed
+    # or the supplied canonical IR omits it. Skip quoted atoms using their JSON
+    # boundaries so text mentioning a marker stays in its original profile.
     text = candidate.get("source_text")
-    if (type(text) is str and text.startswith(("Norm: ", "Definition: ", "Policy: "))
-            and len(text) <= previous.MAX_SOURCE_BYTES
-            and (" Temporal: effective from " in text or "; effective from " in text)):
-        return _compile_effective_source(text) is not None
+    if (type(text) is not str or len(text) > previous.MAX_SOURCE_BYTES
+            or not text.startswith(("Norm: ", "Definition: ", "Policy: "))):
+        return False
+    decoder = json.JSONDecoder()
+    position = 0
+    for marker in _EFFECTIVE_SOURCE_MARKER.finditer(text):
+        while (quote := text.find('"', position, marker.start())) != -1:
+            try:
+                _, position = decoder.raw_decode(text, quote)
+            except ValueError:
+                return True  # Typed replay must check a malformed controlled span with a marker.
+        if position <= marker.start():
+            return True
     return False
 
 
