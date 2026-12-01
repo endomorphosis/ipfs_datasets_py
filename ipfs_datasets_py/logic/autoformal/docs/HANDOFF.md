@@ -4945,3 +4945,18 @@ A private V3 experiment reused identical four-coordinate intervals only within o
 ## Attachment accounting lock refusal
 
 The test-only resource control injects an accounting lock refusal after child identity is persisted. It verifies that the private child remains behind its startup barriers, cleanup closes the private compute lease, and the storage claim stays retained. All 46 selected tests passed, covering the new test, three adjacent attachment controls and 42 retained tests. [Lock qualification](/tmp/LegalIR-8c-attachment-lock-ordinary-JtC3HreD/actual-current-8c-attachment-lock-ordinary46-qualified-closed.json)
+
+
+### Compact producer custody in the contracts lane
+
+The existing source-withheld and canonical regression step now collects the
+five installed compact producer binding checks. Local replay of that step on
+the repaired producer generation passed 341 tests and 26 subtests, including all
+five binding checks.
+
+The separate file-only readiness check verified the retained four embedding
+requests against three exact source artifacts and all nine pinned GTE snapshot
+assets. This establishes the current input and asset bindings. The current
+generation still needs its selected numerical admission. Historical receipts
+and checkpoints retain their original producer identities and dispositions.
+See the [compact binding guide](guides/legal_compact_content_source_binding_v1.md).

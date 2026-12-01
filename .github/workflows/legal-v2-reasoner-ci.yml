@@ -524,6 +524,7 @@ jobs:
           tests/unit/logic/legal_ir/test_extended_decompiler.py \
           tests/unit/logic/legal_ir/test_canonical_decompiler.py \
           tests/unit/logic/legal_ir/test_canonical_decompiler_reconstruction.py \
+          tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py \
           -q --tb=short --junitxml=legal-source-withheld-cycle-junit.xml
       if: ${{ matrix.group == 'contracts' }}
     - name: Run complete reviewed retrieval controls
