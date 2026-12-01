@@ -604,6 +604,7 @@ jobs:
           tests/unit/logic/legal_ir/test_canonical_decompiler_reconstruction.py \
           tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py \
           tests/unit/logic/legal_ir/test_canonical_explicit_qualifiers.py \
+          tests/unit/logic/legal_ir/test_canonical_source_grounding.py \
           tests/unit/logic/test_deontic_ir.py \
           tests/unit/logic/test_deontic_reference_readiness_integration.py \
           tests/unit/logic/test_temporal_constraint_inventory.py \

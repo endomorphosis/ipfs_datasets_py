@@ -18,6 +18,7 @@ from .canonical_decoder_preflight import analyze_decoder_source, validate_decode
 SCHEMA = "canonical-decoder-source-grounding/v1"
 TRANSPORT_SCHEMA = "canonical-decoder-proposal-transport/v1"
 PROFILE = "explicit-qualifier-exact-source-anchors/v1"
+CALENDAR_DATE_GROUNDING_PROFILE = "explicit-qualifier-named-calendar-source-anchors/v2"
 DECODER_PROFILES = (
     "retained-native768-literal-span/v1",
     "retained-native768-fixed-codec/v1",
@@ -113,7 +114,7 @@ def _make_anchor(source, offsets, field_path, facet, symbol, start, end):
             "offset_unit": "unicode_character_half_open"}
 
 
-def _qualifier_anchors(source, body, offsets, region, facet, atoms):
+def _qualifier_anchors(source, body, offsets, region, facet, atoms, *, named_calendar_dates=False):
     if not atoms:
         _require(region is None or not body[region[0]:region[1]], "unaccounted qualifier source")
         return []
@@ -126,9 +127,14 @@ def _qualifier_anchors(source, body, offsets, region, facet, atoms):
         parts.append(_trim(body, cursor, boundary))
         cursor = start + match.end()
     parts.append(_trim(body, cursor, end))
+    surfaces = {
+        atom: (grammar._named_calendar_surfaces(atom, source_commas=True) if named_calendar_dates else ())
+        or grammar._surfaces(atom, facet)
+        for atom in atoms
+    }
     anchors, seen = [], set()
     for left, right in parts:
-        matches = [atom for atom in atoms if body[left:right] in grammar._surfaces(atom, facet)]
+        matches = [atom for atom in atoms if body[left:right] in surfaces[atom]]
         _require(len(matches) == 1 and matches[0] not in seen, "ambiguous qualifier grounding")
         atom = matches[0]
         seen.add(atom)
@@ -138,7 +144,7 @@ def _qualifier_anchors(source, body, offsets, region, facet, atoms):
     return anchors
 
 
-def _anchors(source, rule):
+def _anchors(source, rule, *, named_calendar_dates=False):
     body, offsets = _normalize_with_offsets(source)
     regions = _regions(body)
     core_start, core_end = regions["core"]
@@ -156,7 +162,10 @@ def _anchors(source, rule):
                     temporal = _trim(body, object_end, core_end)
                     temporal_region = temporal if temporal[0] < temporal[1] else None
                     try:
-                        extra = _qualifier_anchors(source, body, offsets, temporal_region, "temporal", list(rule.temporal))
+                        extra = _qualifier_anchors(
+                            source, body, offsets, temporal_region, "temporal", list(rule.temporal),
+                            named_calendar_dates=named_calendar_dates,
+                        )
                     except ValueError:
                         continue
                     core = [
@@ -179,6 +188,21 @@ def _anchors(source, rule):
 
 def construct_grounded_source(request, *, context_text="", requires_context_resolution=False):
     """Construct a grammar proposal from source and caller-declared vocabulary only."""
+    return _construct_grounded_source(
+        request, context_text=context_text, requires_context_resolution=requires_context_resolution,
+        named_calendar_dates=False,
+    )
+
+
+def construct_named_calendar_grounded_source(request, *, context_text="", requires_context_resolution=False):
+    """Ground complete declared calendar qualifiers in the original source."""
+    return _construct_grounded_source(
+        request, context_text=context_text, requires_context_resolution=requires_context_resolution,
+        named_calendar_dates=True,
+    )
+
+
+def _construct_grounded_source(request, *, context_text, requires_context_resolution, named_calendar_dates):
     _require(isinstance(request, CompilerRequest), "bound CompilerRequest required")
     _require(not dict(request.config) and request.allow_explicit_partial is False,
              "grounding accepts no overrides or partial projection")
@@ -186,32 +210,45 @@ def construct_grounded_source(request, *, context_text="", requires_context_reso
                                        requires_context_resolution=requires_context_resolution)
     result, anchors, candidate, outcome = None, [], None, "source_blocked"
     if preflight["outcome"] == "unassessed":
-        result = grammar.ExplicitQualifierCanonicalCompiler().compile(request)
+        if named_calendar_dates:
+            compiler = grammar.ExplicitQualifierCanonicalCompiler(profile=grammar.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE)
+        else:
+            compiler = grammar.ExplicitQualifierCanonicalCompiler()
+        result = compiler.compile(request)
         outcome = "proposal_unavailable"
         if result.status is OperationStatus.SUCCESS:
             _require(len(result.canonical_ir.rules) == 1, "single-rule source profile required")
-            anchors = _anchors(request.source_text, result.canonical_ir.rules[0])
+            anchors = _anchors(request.source_text, result.canonical_ir.rules[0], named_calendar_dates=named_calendar_dates)
             candidate = result.canonical_ir.to_dict()
             outcome = "grounded_candidate"
-    return _seal({"schema": SCHEMA, "profile": PROFILE, "request": request.to_dict(),
-                  "explicit_compiler_config_cid": grammar.EXPLICIT_QUALIFIER_CONFIG_CID,
+    profile = CALENDAR_DATE_GROUNDING_PROFILE if named_calendar_dates else PROFILE
+    config_cid = (grammar.CALENDAR_DATE_SOURCE_QUALIFIER_CONFIG_CID if named_calendar_dates
+                  else grammar.EXPLICIT_QUALIFIER_CONFIG_CID)
+    normalization = ("declared_controlled_english_with_exact_named_calendar_source_surfaces" if named_calendar_dates
+                     else "existing_declared_controlled_english_atom_surfaces")
+    return _seal({"schema": SCHEMA, "profile": profile, "request": request.to_dict(),
+                  "explicit_compiler_config_cid": config_cid,
                   "preflight": preflight, "outcome": outcome,
                   "compiler_result": None if result is None else result.to_dict(),
                   "canonical_ir": candidate, "anchors": anchors,
                   "facet_operators": dict(_OPERATORS), "single_rule_scope": True,
                   "context_applied": False, "partial_projection": False,
-                  "normalization_scope": "existing_declared_controlled_english_atom_surfaces",
+                  "normalization_scope": normalization,
                   "semantic_scope": "opaque_named_atoms_with_explicit_flat_connectives", **_FALSE})
 
 
 def validate_grounded_source(record):
     """Replay the deterministic source construction, including exact anchor offsets."""
     _require(type(record) is dict and record.get("schema") == SCHEMA, "grounding schema required")
+    profile = record.get("profile")
+    _require(profile in (PROFILE, CALENDAR_DATE_GROUNDING_PROFILE), "unknown grounding profile")
     request = CompilerRequest.from_dict(record.get("request"))
     validate_decoder_preflight(record.get("preflight"))
     context = record["preflight"]["context"]
-    expected = construct_grounded_source(request, context_text=context["text"],
-                                         requires_context_resolution=context["requires_resolution"])
+    expected = _construct_grounded_source(
+        request, context_text=context["text"], requires_context_resolution=context["requires_resolution"],
+        named_calendar_dates=profile == CALENDAR_DATE_GROUNDING_PROFILE,
+    )
     _require(_raw(record) == _raw(expected), "grounding differs from complete source construction")
     return expected
 

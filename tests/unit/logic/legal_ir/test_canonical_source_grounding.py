@@ -13,9 +13,14 @@ import pytest
 
 from ipfs_datasets_py.logic.legal_ir import canonical_source_grounding as subject
 from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
+    CALENDAR_DATE_DECOMPILER_CONFIG,
     CanonicalAtomVocabulary,
     CompilerRequest,
+    CompilerResult,
+    DecompilerRequest,
+    OperationStatus,
 )
+from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
 
 LITERAL, FIXED, ANCHORED = subject.DECODER_PROFILES
 FALSE_AUTHORITY_FIELDS = (
@@ -482,3 +487,144 @@ def test_transport_validation_returns_detached_recomputed_issues(vocabulary):
     assert checked["issues"] is not transport["issues"]
     transport["issues"][0]["code"] = "Caller mutation"
     assert checked["issues"][0]["code"] == "literal_span.atom_absent"
+
+
+def calendar_request(text, qualifier):
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("assessor",), actions=("retain",), objects=("evidence",),
+        qualifiers=(qualifier, "within_48_hours", "application_complete", "emergency", "legal_hold"),
+    )
+    return request(text, vocabulary)
+
+
+@pytest.mark.parametrize("qualifier,surface,legacy_sha", [
+    ("on_or_before_january_1_2030", "on\tOR  BEFORE January 1,\t2030",
+     "f6e2d44af5012578ed8f3fdcd478400a27e4dca88dca28aea78342f41fa17551"),
+    ("on_or_after_march_1_2031", "on or after March 1,2031",
+     "feada6b330db4adb01f69f713d2ab261021b4298493bd99b9a94e85281343f4e"),
+])
+def test_inclusive_calendar_anchor_covers_original_connective_day_comma_and_year(qualifier, surface, legacy_sha):
+    text = (f"If the application is complete, the assessor must retain evidence {surface} and within 48 hours, "
+            "unless an emergency or a legal hold applies.")
+    original = calendar_request(text, qualifier)
+    record = subject.construct_named_calendar_grounded_source(original)
+    assert record["outcome"] == "grounded_candidate"
+    assert record["profile"] == subject.CALENDAR_DATE_GROUNDING_PROFILE
+    assert record["explicit_compiler_config_cid"] == subject.grammar.CALENDAR_DATE_SOURCE_QUALIFIER_CONFIG_CID
+    assert record["request"] == original.to_dict()
+    compiled = CompilerResult.from_dict(record["compiler_result"])
+    assert compiled.request_cid == original.request_cid
+    assert compiled.component_trace[0].config_cid == record["explicit_compiler_config_cid"]
+    assert {span.source_cid for span in compiled.source_map} == {original.source_cid}
+    assert compiled.canonical_ir.rules[0].temporal == (qualifier, "within_48_hours")
+    assert record["facet_operators"] == {"conditions": "all", "exceptions": "any", "temporal": "all"}
+    assert anchor(record, "/rules/0/conditions/0")["source_text"] == "the application is complete"
+    assert anchor(record, "/rules/0/exceptions/0")["source_text"] == "an emergency"
+    assert anchor(record, "/rules/0/exceptions/1")["source_text"] == "a legal hold applies"
+    assert anchor(record, "/rules/0/temporal/1")["source_text"] == "within 48 hours"
+    date = anchor(record, "/rules/0/temporal/0")
+    assert date == {
+        "field_path": "/rules/0/temporal/0", "facet": "temporal", "canonical_symbol": qualifier,
+        "start": text.index(surface), "end": text.index(surface) + len(surface),
+        "source_text": surface, "offset_unit": "unicode_character_half_open",
+    }
+    assert all(item["source_text"] == text[item["start"]:item["end"]] for item in record["anchors"])
+    assert all(record[field] is False for field in FALSE_AUTHORITY_FIELDS)
+    assert subject.validate_grounded_source(record) == record
+    legacy = subject.construct_grounded_source(original)
+    assert legacy["outcome"] == "proposal_unavailable" and legacy["anchors"] == []
+    assert legacy["content_sha256"] == legacy_sha
+    assert subject.validate_grounded_source(legacy) == legacy
+
+
+@pytest.mark.parametrize("surface", [
+    "on or before January 1",
+    "on or before January 1, 203",
+    "on or before January 1, 20300",
+    "on or before January 1, 2030 extra",
+    "on or before January, 1 2030",
+    "on or after January 1, 2030",
+    "before January 1, 2030",
+    "on or before January 1, 2030 or within 48 hours",
+    "if on or before January 1, 2030",
+    "unless on or before January 1, 2030",
+])
+def test_named_calendar_grounding_refuses_partial_dates_different_relations_and_wrong_facets(surface):
+    bound = calendar_request(f"The assessor must retain evidence {surface}.", "on_or_before_january_1_2030")
+    record = subject.construct_named_calendar_grounded_source(bound)
+    assert record["outcome"] in {"source_blocked", "proposal_unavailable"}
+    assert record["canonical_ir"] is None and record["anchors"] == []
+    assert subject.validate_grounded_source(record) == record
+    assert subject.assess_decoder_transport(record, decoder_profile=ANCHORED)["outcome"] == record["outcome"]
+
+
+@pytest.mark.parametrize("change", ["connective", "year", "raw_text", "legacy_profile", "legacy_configuration",
+                                    "unregistered_profile", "different_source"])
+def test_named_calendar_grounding_rejects_resealed_source_and_pins(change):
+    bound = calendar_request("The assessor must retain evidence on or before January 1, 2030.",
+                             "on_or_before_january_1_2030")
+    record = subject.construct_named_calendar_grounded_source(bound)
+    date = anchor(record, "/rules/0/temporal/0")
+    if change == "connective":
+        date["start"] += len("on or ")
+        date["source_text"] = bound.source_text[date["start"]:date["end"]]
+    elif change == "year":
+        date["end"] -= len(", 2030")
+        date["source_text"] = bound.source_text[date["start"]:date["end"]]
+    elif change == "raw_text":
+        date["source_text"] = date["source_text"].replace(", ", " ")
+    elif change == "legacy_profile":
+        record["profile"] = subject.PROFILE
+    elif change == "legacy_configuration":
+        record["explicit_compiler_config_cid"] = subject.grammar.EXPLICIT_QUALIFIER_CONFIG_CID
+    elif change == "unregistered_profile":
+        record["profile"] = "unknown"
+    else:
+        record["request"] = calendar_request(bound.source_text.replace(", ", " "),
+                                             "on_or_before_january_1_2030").to_dict()
+    with pytest.raises(ValueError):
+        subject.validate_grounded_source(reseal(record))
+
+
+def test_named_calendar_context_is_rejected_before_constructing_a_compiler(monkeypatch):
+    def forbid_compiler(*args, **kwargs):
+        raise AssertionError("context must be screened first")
+
+    monkeypatch.setattr(subject.grammar, "ExplicitQualifierCanonicalCompiler", forbid_compiler)
+    bound = calendar_request("The assessor must retain evidence on or after March 1, 2031.",
+                             "on_or_after_march_1_2031")
+    record = subject.construct_named_calendar_grounded_source(bound, context_text="Assessor means the tax office.")
+    assert record["outcome"] == "source_blocked"
+    assert record["compiler_result"] is None and record["anchors"] == []
+    assert subject.validate_grounded_source(record) == record
+
+
+@pytest.mark.parametrize("direction", ["before", "after"])
+def test_named_calendar_grounding_keeps_original_and_rendered_source_distinct(direction):
+    qualifier = f"on_or_{direction}_february_29_2000"
+    original = calendar_request(f"The assessor must retain evidence on OR {direction} February 29, 2000.",
+                                qualifier)
+    grounded_original = subject.construct_named_calendar_grounded_source(original)
+    ir = CompilerResult.from_dict(grounded_original["compiler_result"]).canonical_ir
+    render_request = DecompilerRequest(ir, "calendar-source-test", config=CALENDAR_DATE_DECOMPILER_CONFIG)
+    rendered = SourceWithheldCanonicalDecompiler(profile=render_request.profile).decompile(render_request)
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text != original.source_text
+    rendered_bound = calendar_request(rendered.text, qualifier)
+    grounded_rendered = subject.construct_named_calendar_grounded_source(rendered_bound)
+    assert CompilerResult.from_dict(grounded_rendered["compiler_result"]).canonical_ir.ir_cid == ir.ir_cid
+    assert grounded_original["request"]["source_cid"] != grounded_rendered["request"]["source_cid"]
+    path = "/rules/0/temporal/0"
+    assert "," in anchor(grounded_original, path)["source_text"]
+    assert "," not in anchor(grounded_rendered, path)["source_text"]
+
+    transport = subject.assess_decoder_transport(grounded_original, decoder_profile=ANCHORED)
+    assert transport["outcome"] == "transport_compatible"
+    assert transport["grounding_sha256"] == grounded_original["content_sha256"]
+    assert all(transport[field] is False for field in FALSE_AUTHORITY_FIELDS)
+    assert subject.validate_decoder_transport(transport, grounded_original) == transport
+    with pytest.raises(ValueError):
+        subject.validate_decoder_transport(transport, grounded_rendered)
+    literal = subject.assess_decoder_transport(grounded_original, decoder_profile=LITERAL)
+    assert literal["outcome"] == "unsupported_transport"
+    assert literal["issues"] == [{"code": "literal_span.atom_absent", "field_path": path}]

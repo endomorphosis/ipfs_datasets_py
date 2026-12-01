@@ -36,6 +36,7 @@ from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
 PROFILE = "explicit-qualifier-single-rule/v1"
 EXPLICIT_PARAPHRASE_PROFILE = "explicit-qualifier-modal-paraphrases/v2"
 CALENDAR_DATE_QUALIFIER_PROFILE = "explicit-qualifier-named-calendar-dates/v3"
+CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE = "explicit-qualifier-named-calendar-source-dates/v4"
 MAX_SOURCE_CHARS = 16_384
 MAX_VOCABULARY_ATOMS = 256
 MAX_PARSE_ATTEMPTS = 4096
@@ -47,6 +48,7 @@ _MODALS = (("must not", "F"), ("shall not", "F"), ("must", "O"), ("shall", "O"),
 _MODAL_SURFACES = {
     PROFILE: _MODALS,
     CALENDAR_DATE_QUALIFIER_PROFILE: _MODALS,
+    CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE: _MODALS,
     EXPLICIT_PARAPHRASE_PROFILE: _MODALS + (
         ("is required to", "O"),
         ("is allowed to", "P"),
@@ -77,8 +79,10 @@ def explicit_qualifier_configuration(profile=PROFILE):
             "max_parse_attempts": MAX_PARSE_ATTEMPTS, "partial_projection": False,
             "fallback_allowed": False, "model_calls": 0, "native_proof": False,
             "benchmark_admitted": False, "default_compiler_replaced": False}
-    if profile == CALENDAR_DATE_QUALIFIER_PROFILE:
+    if profile in (CALENDAR_DATE_QUALIFIER_PROFILE, CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE):
         configuration["named_calendar_temporal_grammar"] = NAMED_CALENDAR_TEMPORAL_GRAMMAR
+    if profile == CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE:
+        configuration["named_calendar_source_punctuation"] = "optional-comma-between-day-and-four-digit-year/v1"
     return configuration
 
 
@@ -87,6 +91,7 @@ _CONFIG_CIDS = {
     for profile in _MODAL_SURFACES
 }
 EXPLICIT_QUALIFIER_CONFIG_CID = _CONFIG_CIDS[PROFILE]
+CALENDAR_DATE_SOURCE_QUALIFIER_CONFIG_CID = _CONFIG_CIDS[CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE]
 
 
 class _ParseError(ValueError):
@@ -109,7 +114,18 @@ def _surfaces(atom, facet):
     return forms
 
 
-def _tables(vocabulary, *, calendar_dates=False):
+def _named_calendar_surfaces(atom: str, *, source_commas: bool = False) -> tuple[str, ...]:
+    """Return exact temporal surfaces for a complete named date atom."""
+    bare = canonical_named_date_surface(atom)
+    if bare is None:
+        return ()
+    prefix, _, year = bare.rpartition(" ")
+    if source_commas and len(year) == 4 and year.isdigit():
+        return bare, f"{prefix}, {year}", f"{prefix},{year}"
+    return (bare,)
+
+
+def _tables(vocabulary, *, calendar_dates=False, source_commas=False):
     tables = {}
     for facet, atoms in (("actor", vocabulary.actors), ("action", vocabulary.actions), ("object", vocabulary.objects),
                          ("conditions", vocabulary.qualifiers), ("exceptions", vocabulary.qualifiers), ("temporal", vocabulary.qualifiers)):
@@ -117,16 +133,18 @@ def _tables(vocabulary, *, calendar_dates=False):
             raise _ParseError("explicit_qualifier.vocabulary_bound", "Caller vocabulary exceeds the declared slot bound.")
         table = {}
         for atom in atoms:
-            date_surface = (canonical_named_date_surface(atom)
-                            if calendar_dates and facet in {"conditions", "exceptions", "temporal"} else None)
+            date_surfaces = (
+                _named_calendar_surfaces(atom, source_commas=source_commas and facet == "temporal")
+                if calendar_dates and facet in {"conditions", "exceptions", "temporal"} else ()
+            )
             reserved = set(atom.split("_")) & _RESERVED
-            if not _ATOM.fullmatch(atom) or (reserved and (reserved != {"or"} or date_surface is None)):
+            if not _ATOM.fullmatch(atom) or (reserved and (reserved != {"or"} or not date_surfaces)):
                 raise _ParseError("explicit_qualifier.unsupported_atom_surface", "An atom spelling conflicts with the controlled grammar.")
             # An intrinsic "or" belongs only to this complete temporal atom.
             if reserved and facet != "temporal":
                 continue
-            if facet == "temporal" and date_surface is not None:
-                surfaces = (date_surface,)
+            if facet == "temporal" and date_surfaces:
+                surfaces = date_surfaces
             else:
                 if facet == "temporal" and (
                     atom.split("_", 1)[0] not in _TIMES
@@ -171,16 +189,16 @@ def _qualifiers(text, facet, table, *, calendar_dates=False):
     return tuple(sorted(values))
 
 
-def _split_clauses(text):
+def _split_clauses(text, *, source_commas=False):
     leading = ""
     if text.startswith("if "):
         if "," not in text:
             raise _ParseError("explicit_qualifier.leading_condition_delimiter", "A leading condition requires its separating comma.")
         leading, text = text[3:].split(",", 1)
         text = text.strip()
-    # Commas may only delimit the suffix exception clause; never erase them.
+    # Preserve any date comma for exact consumption by the v4 temporal table.
     text = text.replace(", unless ", " unless ")
-    if "," in text or "," in leading:
+    if not source_commas and ("," in text or "," in leading):
         raise _ParseError("explicit_qualifier.unsupported_punctuation", "Only declared clause-separating commas are supported.")
     markers = list(re.finditer(r"\b(if|unless)\b", text))
     if len(markers) > 2 or [match.group() for match in markers] not in ([], ["if"], ["unless"], ["if", "unless"]):
@@ -198,10 +216,12 @@ def _split_clauses(text):
             conditions = clause
         else:
             exceptions = clause
+    if source_commas and ("," in conditions or "," in exceptions):
+        raise _ParseError("explicit_qualifier.unsupported_punctuation", "Date commas are supported only in temporal qualifiers.")
     return core, conditions, exceptions
 
 
-def _parse(source, vocabulary, modal_surfaces, *, calendar_dates=False):
+def _parse(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_commas=False):
     if len(source) > MAX_SOURCE_CHARS or any(ord(character) > 127 for character in source):
         raise _ParseError("explicit_qualifier.source_bound_or_alphabet", "The source must fit the bounded ASCII grammar.")
     body = " ".join(source.lower().split())
@@ -209,8 +229,8 @@ def _parse(source, vocabulary, modal_surfaces, *, calendar_dates=False):
         body = body[:-1].rstrip()
     if not body or re.search(r"[^a-z0-9 ,]", body):
         raise _ParseError("explicit_qualifier.unsupported_punctuation", "The complete source must be one controlled sentence.")
-    tables = _tables(vocabulary, calendar_dates=calendar_dates)
-    core, condition_text, exception_text = _split_clauses(body)
+    tables = _tables(vocabulary, calendar_dates=calendar_dates, source_commas=source_commas)
+    core, condition_text, exception_text = _split_clauses(body, source_commas=source_commas)
     conditions = _qualifiers(condition_text, "conditions", tables["conditions"])
     exceptions = _qualifiers(exception_text, "exceptions", tables["exceptions"], calendar_dates=calendar_dates)
     rules, attempts, last_error = {}, 0, None
@@ -307,7 +327,8 @@ class ExplicitQualifierCanonicalCompiler:
                 request.source_text,
                 request.atom_vocabulary,
                 self._modal_surfaces,
-                calendar_dates=self.profile == CALENDAR_DATE_QUALIFIER_PROFILE,
+                calendar_dates=self.profile in (CALENDAR_DATE_QUALIFIER_PROFILE, CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE),
+                source_commas=self.profile == CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE,
             )
         except _ParseError as error:
             return _abstain(self, request, error.code, str(error))

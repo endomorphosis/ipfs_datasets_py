@@ -5968,8 +5968,8 @@ its measured outputs and keep its historical receipt identities.
 The local canonical contract suite passed 345 cases, and the updated
 checkout passed the existing source-withheld workflow step with 827
 cases and 26 subtests. Initial fixture-projection failures and the
-legacy diagnostic regression are recorded. Exact source grounding
-still uses its original v1 grammar.
+legacy diagnostic regression are recorded. This qualification used the
+original v1 grounding grammar.
 
 ### Check heldout permission before saved retention scoring
 
@@ -5983,3 +5983,31 @@ continues to report its original evidence scope. Current statutory
 admission and independent legal review remain separate.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/inclusive-controlled-prose-and-heldout-permission-qualification.json.DATA)
+
+### Ground named calendar deadlines in the original source
+
+Call `canonical_source_grounding.construct_named_calendar_grounded_source`
+with the original `CompilerRequest` and its declared vocabulary. This
+opts into grounding profile `explicit-qualifier-named-calendar-source-anchors/v2`
+and compiler profile `explicit-qualifier-named-calendar-source-dates/v4`.
+The temporal anchor covers the whole named qualifier, including the
+inclusive connective, day, optional date comma, internal whitespace,
+and full year when declared. A date comma is supported immediately after
+the day and before a four-digit year. Original character offsets and
+the request and source CIDs are retained.
+
+The existing validator replays the recorded profile and checks the
+complete sealed record. The round-trip control recompiles the canonical
+rendering to the same IR CID while giving that rendering its own source
+CID and anchors. Existing anchored proposal transport binds the original
+grounding receipt. Its compatibility result covers the static proposal
+contract. Literal span transport continues to require the canonical
+symbols themselves to appear as unique source spans.
+
+The canonical contract suite passed 393 local cases. The amended
+source-withheld CI step passed 1,009 cases and 26 subtests. The tests
+include both inclusive directions, context preflight, malformed and
+misplaced dates, and resealed changes to anchors and profile pins.
+Statutory review and native proof authority remain pending.
+
+[Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/inclusive-calendar-source-grounding-qualification.json.DATA)
