@@ -5059,3 +5059,16 @@ commands during exact reuse or mismatch checks. The quoted-identifier test
 passed by refusing before compiler launch. This records local engineering
 qualification. Hosted CI, statutory meaning, and model evidence remain
 separate. [Local qualification](/tmp/LegalIR-978e-generic-native-guard-1ALLlwKu/actual-current-generic-native-three-guard-closed.json)
+
+
+### Collect the existing Hybrid V2 refusal regressions
+
+Two tests were nested inside the optimizer drift test and did not collect.
+Moving their unchanged bodies to module scope restores checks for a knowledge
+graph callback that changes a frame predicate and a prover callback that
+omits required certificate fields.
+
+The local Hybrid V2 job previously collected and passed 77 tests. After
+restoring the two controls, all 79 declared cases collected and passed
+without failures, errors, or skips. The existing selector, fixtures and
+product implementation are unchanged. [Local qualification](/tmp/LegalIR-f66d-reasoner-nested-tests-private-6uwTd0Qb/actual-f66d-HybridV2-restore-two-owning-tests-ordinary79-closed.json)

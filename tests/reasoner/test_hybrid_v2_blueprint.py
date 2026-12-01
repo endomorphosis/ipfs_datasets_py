@@ -429,56 +429,58 @@ def test_run_v2_pipeline_rejects_optimizer_on_high_drift() -> None:
     )
     assert out["optimizer_report"]["decision_id"].startswith("opt_")
 
-    def test_run_v2_pipeline_rejects_kg_semantic_mutation() -> None:
-        class _MutatingKG:
-            def enrich_ir(self, ir):
-                frame = next(iter(ir.frames.values()))
-                frame.predicate = "mutated_predicate"
-                return ir, {"kg": "mutating", "accepted": True, "rejection_reasons": []}
 
-        out = run_v2_pipeline(
-            "Controller shall report breach within 48 hours.",
-            kg_hook=_MutatingKG(),
-        )
+def test_run_v2_pipeline_rejects_kg_semantic_mutation() -> None:
+    class _MutatingKG:
+        def enrich_ir(self, ir):
+            frame = next(iter(ir.frames.values()))
+            frame.predicate = "mutated_predicate"
+            return ir, {"kg": "mutating", "accepted": True, "rejection_reasons": []}
 
-        assert out["kg_report"]["applied"] is False
-        assert out["kg_report"]["rejected"] is True
-        assert "frame_predicate_changed" in out["kg_report"]["rejected_reason_codes"]
-        assert "frame_predicate_changed" in out["kg_report"]["invariant_failures"]
+    out = run_v2_pipeline(
+        "Controller shall report breach within 48 hours.",
+        kg_hook=_MutatingKG(),
+    )
 
-    def test_run_v2_pipeline_rejects_invalid_prover_envelope_payload() -> None:
-        class _BadProver:
-            def prove(self, formulas, assumptions=None):
-                return {
-                    "schema_version": "1.0",
-                    "backend": "mock_smt",
-                    "status": "ok",
-                    "theorem": " and ".join(formulas),
-                    "assumptions": list(assumptions or []),
-                    "certificate": {
-                        "certificate_id": "cert_bad",
+    assert out["kg_report"]["applied"] is False
+    assert out["kg_report"]["rejected"] is True
+    assert "frame_predicate_changed" in out["kg_report"]["rejected_reason_codes"]
+    assert "frame_predicate_changed" in out["kg_report"]["invariant_failures"]
+
+
+def test_run_v2_pipeline_rejects_invalid_prover_envelope_payload() -> None:
+    class _BadProver:
+        def prove(self, formulas, assumptions=None):
+            return {
+                "schema_version": "1.0",
+                "backend": "mock_smt",
+                "status": "ok",
+                "theorem": " and ".join(formulas),
+                "assumptions": list(assumptions or []),
+                "certificate": {
+                    "certificate_id": "cert_bad",
+                    "format": "smt-certificate-v1",
+                    "normalized_hash": "0" * 64,
+                    "payload": {
+                        "backend": "mock_smt",
                         "format": "smt-certificate-v1",
-                        "normalized_hash": "0" * 64,
-                        "payload": {
-                            "backend": "mock_smt",
-                            "format": "smt-certificate-v1",
-                            # Intentionally omit required keys: solver, theorem_hash_hint
-                        },
+                        # Intentionally omit required keys: solver, theorem_hash_hint
                     },
-                }
+                },
+            }
 
-        try:
-            run_v2_pipeline(
-                "Controller shall report breach within 48 hours.",
-                prover_hook=_BadProver(),
-            )
-        except ValueError as exc:
-            msg = str(exc)
-            assert "invalid_prover_envelope:" in msg
-            assert "prover_certificate_payload_missing_key:solver" in msg
-            assert "prover_certificate_payload_missing_key:theorem_hash_hint" in msg
-        else:
-            raise AssertionError("Expected prover envelope validation failure")
+    try:
+        run_v2_pipeline(
+            "Controller shall report breach within 48 hours.",
+            prover_hook=_BadProver(),
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        assert "invalid_prover_envelope:" in msg
+        assert "prover_certificate_payload_missing_key:solver" in msg
+        assert "prover_certificate_payload_missing_key:theorem_hash_hint" in msg
+    else:
+        raise AssertionError("Expected prover envelope validation failure")
 
 
 def test_run_v2_pipeline_accepts_optimizer_on_drift_threshold_boundary() -> None:
