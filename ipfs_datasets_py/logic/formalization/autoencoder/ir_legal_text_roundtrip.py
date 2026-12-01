@@ -153,9 +153,11 @@ def _rule_ir(value):
         return False
     rule = value["rules"][0]
     return (type(rule) is dict and set(rule) == set(_FACETS) and rule["modality"] in ("O", "P", "F")
-        and all(_text(rule[key], 4096) for key in ("actor", "action", "object"))
+        and _text(rule["object"], 4096)
+        and all(_text(rule[key], 4096) and rule[key].strip() for key in ("actor", "action"))
         and all(type(rule[key]) is list and len(rule[key]) <= 64
-            and all(_text(atom, 4096) for atom in rule[key]) for key in ("conditions", "exceptions", "temporal")))
+            and all(_text(atom, 4096) and atom.strip() for atom in rule[key])
+            for key in ("conditions", "exceptions", "temporal")))
 
 
 def _corpus(pin, maximum):

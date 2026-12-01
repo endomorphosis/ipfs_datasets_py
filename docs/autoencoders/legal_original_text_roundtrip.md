@@ -150,3 +150,15 @@ reproduced its 3 exact matches. This comparison is a retrospective
 diagnostic of the authored wording families and supplies no independent
 evaluation on statutory sources.
 [Archived comparison](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/legal384-modal-paraphrases.json.DATA)
+
+
+
+
+## Refuse blank required rule facets
+
+Actor and action strings require non-whitespace text. Each supplied
+condition, exception, or temporal atom has the same requirement. The
+scorer applies the shared rule check to pinned references, decoder
+predictions, and supported inverse candidates before awarding credit.
+The existing object constraint remains separate so that optional-object
+cases continue to use the selected renderer's representational checks.

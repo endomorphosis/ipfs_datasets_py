@@ -5626,3 +5626,21 @@ passed. Fixtures supply no numerical execution or model evidence.
 Existing envelopes keep their recorded producer identities and use
 their authenticated retained source capsules.
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/checkpoint-runtime-handoff-qualification.json.DATA)
+
+
+
+
+### Refuse whitespace-only required rule facets before awarding credit
+
+The closed Legal384 scorer now checks that each actor, action, and
+supplied qualifier atom contains non-whitespace text. Invalid predictions
+are refused before rendering. Invalid pinned references fail before
+scoring. The check preserves exact spelling of valid facets and the
+existing optional-object behavior.
+
+Four controls reproduced the faulty acceptance. All 265 parser and
+scorer tests passed after the fix. The exact saved 60-row authored
+Legal384 comparison reproduced its prior rows, facets, and scores.
+That replay used retained predictions and supplied no new inference,
+statutory review, or proof evidence.
+[Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/roundtrip-required-facets-qualification.json.DATA)

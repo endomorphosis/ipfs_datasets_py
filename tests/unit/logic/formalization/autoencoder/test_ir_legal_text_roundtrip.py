@@ -1792,3 +1792,43 @@ def test_deterministic_source_baseline_modal_paraphrases_reject_unknown_profile(
     with pytest.raises(actual_roundtrip_owner.LegalTextRoundTripError, match="unsupported source baseline profile"):
         _score_actual_roundtrip(actual_roundtrip_owner, bundle,
                                 training_vocabulary_corpus_pin={}, source_baseline_profile="unknown")
+
+
+
+@pytest.mark.parametrize(("facet", "value"), [
+    ("actor", " "),
+    ("action", "\t"),
+    ("conditions", [" \t"]),
+], ids=["actor", "action", "qualifier"])
+def test_whitespace_only_required_prediction_facets_refuse_before_render(bundle, facet, value):
+    candidate, healthy = bundle["report"]["rows"]
+    candidate["candidate_ir"]["rules"][0][facet] = value
+    calls = []
+
+    def render(predicted, request_id):
+        calls.append(predicted)
+        return render_first(predicted, request_id)
+
+    result = score(bundle, render_canonical=True, renderer=render)
+    refused, rendered = result["rows"]
+    assert refused["id"] == candidate["id"] and refused["outcome"] == "refused"
+    assert refused["exact_ir"] is False and refused["candidate_ir_sha256"] is None
+    assert not any(refused["facets"].values())
+    assert refused["rendering"]["status"] == "unavailable" and refused["rendering"]["text"] is None
+    assert rendered["id"] == healthy["id"] and rendered["outcome"] == "decoded"
+    assert result["counts"]["refused"] == result["counts"]["decoded"] == result["counts"]["exact_ir"] == 1
+    assert calls == [healthy["candidate_ir"]]
+
+
+def test_whitespace_only_required_gold_facet_refuses_pinned_reference_before_scoring(bundle):
+    bundle["corpus"]["rows"][0]["target"]["rules"][0]["actor"] = " \t"
+    bundle["repin"]()
+    calls = []
+
+    def render(predicted, request_id):
+        calls.append(predicted)
+        return render_first(predicted, request_id)
+
+    with pytest.raises(scorer.LegalTextRoundTripError, match="closed original source-v2 row required"):
+        score(bundle, render_canonical=True, renderer=render)
+    assert calls == []
