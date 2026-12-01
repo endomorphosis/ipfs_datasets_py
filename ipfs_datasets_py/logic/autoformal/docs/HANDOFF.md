@@ -5357,3 +5357,33 @@ qualifies the coordinate reader. Independent review and the matching
 paired-cache and entity artifacts remain prerequisites for an actual
 Title 10 release.
 [Qualification](/tmp/LegalIR-d548-complete-coordinate-transport-jm2487i6/actual-complete-coordinate-transport-qualification.json)
+
+
+### Preserve Title 10 documentary spans before producer observation
+
+`build_paired_census(source_only=True)` accepts exact coordinate rows
+and requires the independent pin for the complete coordinate report.
+Both producers retain `not_observed`. The v3 bundle contains typed
+Parquet tables, including an empty goals table. The mode refuses offered
+producer results, receipts, and goal rows. Existing producer callers
+retain their default behavior and the Arrow schema is unchanged.
+
+The retained sections 101, 7213, and 7214 produced four physical rows
+for five exact documentary occurrences. The two section 101 occurrences
+that overlap the same coordinate row share one row. Intake replayed
+the complete 1,649-span coordinate report. The local acquisition revision
+and manifest were verified. Intake returned four unbound candidates,
+zero interpretations and zero work items. Its compact coordinate
+artifact has a different byte digest and the same canonical report pin
+as the archived original.
+
+Eighty-six selected local cases passed, including ten new source-only
+cases, the quality audit, and signed large-report transport. The
+qualification retains the pre-change failure and the missing-import
+attempt. Nineteen learned-runtime cases were deselected. The original
+root-bound historical migration still needs qualification at that root.
+Independent substantive review, a selected release roster and matching
+entity data are still required before signing a real release crosswalk.
+
+[Qualification](/tmp/LegalIR-0bce-title10-source-only-lSLDGn0F/actual-source-only-census-qualification.json)
+[Retained documentary bundle](https://github.com/endomorphosis/lift_coding/tree/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank)

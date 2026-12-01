@@ -528,3 +528,103 @@ def test_abstained_capture_rejects_malformed_token_evidence(actual_formula_runti
     capture["inference_sha256"] = _sha(json.dumps(capture["inference"], sort_keys=True, separators=(",", ":"), ensure_ascii=True))
     with pytest.raises(ValueError, match="token evidence"):
         validate_learned_formula_observation(capture, text)
+
+
+
+@pytest.fixture
+def source_only_coordinate_input():
+    from ipfs_datasets_py.logic.autoformal import span_cache, uscode_ingest
+
+    report = uscode_ingest.inventory_uscode_source_coordinates([{
+        "legal_id": "usc:us:999:1", "title": "999", "section": "1",
+        "text": "A fictional authority keeps a record. An unselected fictional sentence remains in the report.",
+    }], query="fictional-source-only-census", release_id="fictional-source-only-release")
+    pin = uscode_ingest.uscode_source_coordinates_sha256(report)
+    _, spans = span_cache._coordinate_replay(report, pin)
+    assert len(spans) == 2
+    selected = spans[0]
+    provenance = span_cache._coordinate_wire(
+        span_cache._coordinate_reference(report, spans, pin, 0),
+        span_cache.MAX_SOURCE_COORDINATE_REFERENCE_BYTES).decode("utf-8")
+    row = {"source_span_id": selected["source_span_id"], "text": selected["text"],
+           "legal_id": selected["legal_id"], "source_provenance_json": provenance}
+    return row, dict(source_coordinate_report=report, expected_source_coordinate_report_sha256=pin,
+                     release_id=report["release_id"])
+
+
+def test_source_only_paired_census_roundtrips_without_inventing_attempts(source_only_coordinate_input, tmp_path):
+    from ipfs_datasets_py.logic.autoformal.paired_span_census import validate_paired_source_coordinates
+
+    row, options = source_only_coordinate_input
+    default = _build([row], **options)
+    default_span, = default["paired_spans"]
+    assert default_span["compiler"]["status"] == default_span["autoencoder"]["status"] == "not_observed"
+    assert any(goal["record_kind"] == "repair_packet" and goal["issue"] == "compiler_abstain"
+               for goal in default["goals"])
+    assert default_span["goal_ids"]
+
+    bundle = _build([row], source_only=True, **options)
+    span, = bundle["paired_spans"]
+    assert span == {**default_span, "goal_ids": []}
+    assert span["compiler"]["formal_outputs"] == span["compiler"]["canonical_formal_outputs"] == []
+    assert span["autoencoder"]["formal_outputs"] == []
+    assert span["compiler"]["roundtrip_ok"] is span["autoencoder"]["source_binding_verified"] is False
+    assert span["admitted"] is span["formalized"] is span["lake"]["admitted"] is False
+    assert bundle["admitted"] is bundle["formalized"] is bundle["enqueued"] is False
+    assert bundle["goals"] == []
+    assert bundle["original_receipt_artifact_sha256"] is None
+    assert {item["kind"] for item in bundle["artifacts"]} == {"source_coordinate_report", "source_coordinate_index"}
+
+    written = write_paired_census_bundle(bundle, tmp_path)
+    loaded = load_paired_census_bundle(written["manifest"]["path"])
+    assert loaded["paired_spans"] == bundle["paired_spans"]
+    assert loaded["goals"] == loaded["portable_goal_rows"] == []
+    assert loaded["original_receipt"] is None
+    assert loaded["admitted"] is loaded["formalized"] is loaded["enqueued"] is False
+    report = options["source_coordinate_report"]
+    pin = options["expected_source_coordinate_report_sha256"]
+    assert validate_paired_source_coordinates(loaded, expected_report_sha256=pin) == loaded["source_coordinates"] == {
+        "report": report, "report_sha256": pin, "rows": [row],
+    }
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("compiler_result", {}),
+    ("model_formal_outputs", []),
+    ("goal_ids", []),
+    ("admitted", False),
+])
+def test_source_only_paired_census_refuses_non_source_fields(source_only_coordinate_input, field, value):
+    row, options = source_only_coordinate_input
+    with pytest.raises(PairedCensusError, match="closed source-coordinate rows"):
+        _build([{**row, field: value}], source_only=True, **options)
+
+
+@pytest.mark.parametrize("changed", ["text", "pin"])
+def test_source_only_paired_census_refuses_changed_source_or_pin(source_only_coordinate_input, changed):
+    row, options = source_only_coordinate_input
+    if changed == "text":
+        row = {**row, "text": row["text"] + " Extra."}
+    else:
+        options = {**options, "expected_source_coordinate_report_sha256": "0" * 64}
+    with pytest.raises(PairedCensusError, match="complete source-coordinate occurrence replay differs"):
+        _build([row], source_only=True, **options)
+
+
+@pytest.mark.parametrize("supplied", ["goal_rows", "original_receipt"])
+def test_source_only_paired_census_refuses_work_or_producer_receipt(source_only_coordinate_input, supplied):
+    row, options = source_only_coordinate_input
+    if supplied == "goal_rows":
+        options = {**options, "goal_rows": [{"source_span_id": row["source_span_id"]}]}
+    else:
+        options = {**options, "original_receipt": {"rows": [row]}}
+    with pytest.raises(PairedCensusError, match="deferred work|producer receipt"):
+        _build([row], source_only=True, **options)
+
+
+def test_source_only_paired_census_requires_explicit_boolean_and_complete_coordinates(source_only_coordinate_input):
+    row, options = source_only_coordinate_input
+    with pytest.raises(PairedCensusError, match="literal boolean"):
+        _build([row], source_only=1, **options)
+    with pytest.raises(PairedCensusError, match="coordinate report"):
+        _build([row], source_only=True, release_id=options["release_id"])

@@ -453,6 +453,7 @@ def build_paired_census(
     original_receipt: Mapping | None = None, release_id: str = "ipfs-uscode-5016b86a",
     source_coordinate_report: Mapping | None = None,
     expected_source_coordinate_report_sha256: str | None = None,
+    source_only: bool = False,
 ) -> dict:
     """Build bounded tables from runner ``exchange_rows`` or raw legacy rows.
 
@@ -461,6 +462,8 @@ def build_paired_census(
     independence, target conditioning and syntax status. Source-derived targets
     are retained only as artifacts. Existing supervisor packet/task bytes are
     preserved exactly; their import authority remains with the existing importer.
+    Set ``source_only`` for exact coordinate rows with no producer observation.
+    Requires a separately pinned complete coordinate report and emits no work.
     """
     if type(max_rows) is not int or max_rows < 1 or type(max_bytes) is not int or max_bytes < 1:
         raise PairedCensusError("positive row and byte bounds required")
@@ -469,6 +472,14 @@ def build_paired_census(
     coordinate_opt_in = source_coordinate_report is not None or expected_source_coordinate_report_sha256 is not None
     if coordinate_opt_in and (source_coordinate_report is None or expected_source_coordinate_report_sha256 is None):
         raise PairedCensusError("coordinate report and independent complete-report pin are both required")
+    if type(source_only) is not bool:
+        raise PairedCensusError("source_only requires a literal boolean")
+    if source_only and not coordinate_opt_in:
+        raise PairedCensusError("source-only census requires the complete coordinate report and pin")
+    if source_only and original_receipt is not None:
+        raise PairedCensusError("source-only census cannot include a producer receipt")
+    coordinate_fields = {"source_span_id", "text", "legal_id", "source_provenance_json"}
+    optional_source_fields = {"source_text_sha256", "release_id"}
     artifacts = _Artifacts(max_bytes)
     receipt_ref = artifacts.add(original_receipt, "original_producer_receipt") if original_receipt is not None else None
     receipt_rows = {row.get("source_span_id"): index for index, row in enumerate(original_receipt.get("rows", []))} if original_receipt is not None else {}
@@ -477,6 +488,11 @@ def build_paired_census(
     for original in observations:
         if len(paired) >= max_rows or not isinstance(original, Mapping):
             raise PairedCensusError("observation row count or type exceeds contract")
+        if source_only and (type(original) is not dict
+                or not coordinate_fields <= original.keys()
+                or not original.keys() <= coordinate_fields | optional_source_fields
+                or any(type(value) is not str or not value for value in original.values())):
+            raise PairedCensusError("source-only census requires only closed source-coordinate rows")
         observed = _mapping(original.get("autoencoder_observation")) or original
         span_id = original.get("source_span_id", observed.get("source_span_id"))
         text = original.get("text", original.get("source_text", observed.get("text")))
@@ -617,7 +633,7 @@ def build_paired_census(
         retained_size += len(_json(row))
         if retained_size + artifacts.decoded_bytes > max_bytes:
             raise PairedCensusError("bundle decoded bytes exceed bound")
-        if not ae_formal and not guided_route and learned_row is None:
+        if not source_only and not ae_formal and not guided_route and learned_row is None:
             contract = {"model_identity": model_identity, "decoder_contract": "independent_symbolic_output/v1"}
             identifier = "CAPABILITY-" + _sha(_json(contract))
             goal = goals.setdefault(identifier, _goal_base(identifier,
@@ -628,10 +644,12 @@ def build_paired_census(
             row["goal_ids"].append(identifier)
     pending_goals = []
     for goal in goal_rows:
+        if source_only:
+            raise PairedCensusError("source-only census cannot include deferred work")
         if len(pending_goals) >= max_rows * 2:
             raise PairedCensusError("portable goal count exceeds bound")
         pending_goals.append(goal)
-    if not pending_goals:
+    if not source_only and not pending_goals:
         pending_goals = _portable_repairs(paired, repository_id=repository_id, agent_id=agent_id,
                                            release_id=release_id, code_identity=code_identity, model_identity=model_identity)
     for legacy in pending_goals:
@@ -683,7 +701,7 @@ def build_paired_census(
             span["goal_ids"].append(task_id)
     # Even callers without a legacy packet exporter retain actionable census
     # gaps. These descriptive review goals have no native execution authority.
-    for span in paired:
+    for span in (() if source_only else paired):
         status = span["comparison"]["status"]
         existing_repair = any(goals[x]["record_kind"] == "repair_packet" for x in span["goal_ids"])
         needs_review = (status in {"disagree", "diagnostic_disagree"}
