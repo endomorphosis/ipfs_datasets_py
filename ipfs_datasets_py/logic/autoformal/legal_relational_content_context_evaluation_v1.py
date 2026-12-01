@@ -46,11 +46,11 @@ _SELF_PATH = Path(__file__).absolute()
 _ROOT = _SELF_PATH.parents[2]
 _DIRECT_SPECS = (
     ("logic/autoformal/legal_relational_batch_evaluation_v1.py",
-     "663af1184aeb73d10213e9953fee501303119de076886fa526dabff2b16d2138"),
+     "6644fee5fa3797efdf0778056fa204edb26b30dbb337bcd1db95dca196cb4488"),
     ("logic/formalization/autoencoder/legal_compact_content_tokens_v1.py",
-     "145e4598616100c58b01f0e38ffbb378ee2938d091e98834fe2b01f4b348486e"),
+     "e32ed5143f8bb4d388ba7bf0bddf4891bf886c5be5d02da3288d0bbcaa01448c"),
     ("logic/autoformal/legal_compact_content_v1.py",
-     "de6495ed91d6842071d0892c4410dfb9243fab658eb22d19635a8db599b4b25e"),
+     "13707c6833ab3f097756f68883a5e6d36713219c10f4af8eb0c7a3cb2c7aca11"),
 )
 _OPERATION_SNAPSHOTS = None
 _AUTHORITY = dict.fromkeys(("source_semantics_verified", "source_bound", "source_commitments_verified",

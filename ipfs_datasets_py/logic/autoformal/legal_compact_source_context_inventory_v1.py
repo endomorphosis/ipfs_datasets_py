@@ -43,13 +43,13 @@ _BASE = "ipfs_datasets_py."
 _SOURCE_SPECS = (
     ("lexical", "logic.autoformal.legal_compact_source_context_v1",
      "logic/autoformal/legal_compact_source_context_v1.py",
-     "efaa7e3ccc73d572561569e05d02270625076ac9e5708fea2d62d60f7f294dc2"),
+     "f41adafd7ed43f2156ddcc1fa12ac1d89aa408062f4cb200661a5ea3d73825fb"),
     ("compact", "logic.autoformal.legal_compact_content_v1",
      "logic/autoformal/legal_compact_content_v1.py",
-     "de6495ed91d6842071d0892c4410dfb9243fab658eb22d19635a8db599b4b25e"),
+     "13707c6833ab3f097756f68883a5e6d36713219c10f4af8eb0c7a3cb2c7aca11"),
     ("codec", "optimizers.logic_theorem_optimizer.autoencoder_embedding_production",
      "optimizers/logic_theorem_optimizer/autoencoder_embedding_production.py",
-     "735ca0597186e094d736ef58435c82956c4ab805a68fc7a6adbfc0ee21ee889f"),
+     "9a269fab7e5f65cd34e45132e23fa15dbae133b28d605575fdfd9b8dfe1bc048"),
     ("partitions", "optimizers.logic_theorem_optimizer.autoencoder_source_partitions",
      "optimizers/logic_theorem_optimizer/autoencoder_source_partitions.py",
      "d696c3af565d09be1825a00bdbf979ff97c12bb1a6ab1054564a9946b824875a"),
@@ -63,9 +63,9 @@ _SOURCE_SPECS = (
     (None, None, "optimizers/logic_theorem_optimizer/autoencoder_corpus_manifest.py",
      "b067f05b3cfc28cb213a83519530f7148b2a5fa7d5b25809e87e1f7c286f9a5d"),
     (None, None, "optimizers/logic_theorem_optimizer/autoencoder_training_worker.py",
-     "bde3bd327df59f2e7557eac8aa2e0989ceb1128bc39918bf8cf46011e7bd9415"),
+     "fb06a23e7165cb9f6a463ff6bebf50ebcf45a9b459ff1e7d969b9ba16cf00442"),
     (None, None, "optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py",
-     "495a988ea30679187a8b695f5ec50e2fa24729064ebccc3d623cd90c78240dce"),
+     "5d118d78779d6c1068815eb95013a5c252ad0d5c5f19865267a6465ff2b2d6e7"),
 )
 _AUTHORITY = dict.fromkeys(("source_semantics_verified", "legal_roles_verified",
     "cache_revision_authenticated", "cache_records_reverified", "reviewer_authenticated",
@@ -122,14 +122,15 @@ def _raw_pin(raw, expected, maximum, label):
     _need(hashlib.sha256(raw).hexdigest() == expected, "independent " + label + " SHA256 mismatch")
 
 
-def _source_pin(path, expected):
+def _source_pin(path, expected, *, maximum_bytes=512 * 1024):
     _need(path.is_absolute() and path.resolve(strict=True) == path
           and all(stat.S_ISDIR(parent.lstat().st_mode) for parent in path.parents),
           "canonical unaliased producer source required")
     before = path.lstat()
-    _need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and 0 < before.st_size <= 512 * 1024,
+    _need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and 0 < before.st_size <= maximum_bytes,
           "bounded single-link producer source required")
-    raw = path.read_bytes()
+    with path.open("rb") as stream:
+        raw = stream.read(maximum_bytes + 1)
     after = path.lstat()
     witness = lambda item: (item.st_dev, item.st_ino, item.st_mode, item.st_size,
                             item.st_mtime_ns, item.st_ctime_ns)
@@ -150,7 +151,10 @@ def _sources(root=None):
     _need(root is not None and root.resolve(strict=True) == root, "canonical existing owner tree required")
     sources = {str(_SELF_PATH): _source_pin(_SELF_PATH, _SELF_SHA)}
     for _, _, relative, expected in _SOURCE_SPECS:
-        sources[str(root / relative)] = _source_pin(root / relative, expected)
+        maximum_bytes = 640 * 1024 if relative == (
+            "optimizers/logic_theorem_optimizer/autoencoder_training_worker.py"
+        ) else 512 * 1024
+        sources[str(root / relative)] = _source_pin(root / relative, expected, maximum_bytes=maximum_bytes)
     return root, sources
 
 

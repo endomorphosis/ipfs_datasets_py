@@ -25,8 +25,8 @@ MAX_CHECKPOINT_BYTES = base.MAX_CHECKPOINT_BYTES
 _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _DEPENDENCIES = {
-    "legal_compact_content_training_v2.py": "3ff34b8094a8bb19315741a03873c95f7d809654b35717fd4cee97e074fd2b59",
-    "decoder_distillation_experiment.py": "76252ad397492762d4fc41915afd1051a93a11b74994655326fe56fa722e3b61",
+    "legal_compact_content_training_v2.py": "d830570314cd8132a71f9321a4d8b7bd2b4cd51f169febda6e8821516d4e2e10",
+    "decoder_distillation_experiment.py": "e792ea797ffd847534e0e4831c0b4041b3affdd3359fcc6eaf06625f5173f999",
     "decoder_distillation_experiment_v2.py": "0352c392a518c9ea6ff215c32e5ddd6345d776e2bb32f22fd137b5e34d93c6c6",
 }
 _AUTHORITY = dict(base._AUTHORITY)

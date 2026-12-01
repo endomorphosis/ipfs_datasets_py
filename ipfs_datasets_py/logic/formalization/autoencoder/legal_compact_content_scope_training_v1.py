@@ -34,9 +34,9 @@ _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _SPECS = (
     ("weighted", "logic/formalization/autoencoder/legal_compact_content_weighted_training_v1.py",
-     "3646b831d73338a2bc93f4ca414f8e3cf317b576d404244be4089fbe736168cc"),
+     "730fa9da1b3d94c99dfca878e77ccd6278b6af586409b03174d9dee1effaa6a0"),
     ("scope", "logic/formalization/autoencoder/legal_compact_content_scope_filter_v1.py",
-     "7b77e5d71012f9394ec0eb9fa05a70310644a3ed5e334f8e91904354b6a187b9"),
+     "f2ca3f57d1da91ada0f33717ab682c6b68c1e8d935ca750b84105ac2fde30d9d"),
 )
 _FIELDS = {
     "schema", "profile", "architecture", "input_dimension", "vocabulary_size", "max_total_ids",

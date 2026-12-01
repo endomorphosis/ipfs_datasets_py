@@ -87,7 +87,7 @@ The adapter uses the existing receipt loader, `EmbeddingInput.from_dict`,
   manifest hash is
   `def8d7e04c05560b1d0dd1fa9317be7a59a1ba8399ca725be0ac807a9a264edc`.
 - The current pinned producer implementation, with source SHA
-  `ce80ed6294009e04580051e6eb06a817d74a8a56f04814ad0a698e3d27dd0d41`.
+  `527475a17c876519dad61f6faf4df8142279ccffe22a35393dba01ecc4c6f75e`.
 - Exact source selectors, full untruncated token records and the selected
   result's existing normalized float32 bits.
 
@@ -116,6 +116,11 @@ remain separately linked in the conditioning report.
 Historical receipts with obsolete producer source identities refuse. This
 version does not replace their producer hashes or introduce a compatibility
 exception. Injected fixtures remain ineligible for the native lane.
+
+The original native receipt retains producer source SHA `ce80ed6294009e04580051e6eb06a817d74a8a56f04814ad0a698e3d27dd0d41`.
+Current source preflight and replay of that unmodified receipt verify that
+the obsolete producer is refused. Model execution with the current producer
+requires its own qualification and current checkpoint provenance.
 
 ## Available and unavailable results
 

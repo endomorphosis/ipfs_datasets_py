@@ -56,7 +56,7 @@ _AUTHORITY = dict.fromkeys((
 _OWNER_SPECS = (
     ("ipfs_datasets_py.logic.autoformal.legal_relational_norm_v1",
      "logic/autoformal/legal_relational_norm_v1.py",
-     "6af97bbe5bb729fc6218b77bc32551aaca5d2ed2ba89d61312937a3109032614"),
+     "83a80a60f026e8b1aaac44330a5ca65f9cf32d9854ecffabddba823ef6673a2e"),
     ("ipfs_datasets_py.logic.syntax_core.ast", "logic/syntax_core/ast.py",
      "4709513f18ab270858fe9595d88a847ddc52092606c52c7802947abed1ab9ac4"),
     ("ipfs_datasets_py.logic.syntax_core.signatures", "logic/syntax_core/signatures.py",

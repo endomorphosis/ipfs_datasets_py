@@ -87,9 +87,9 @@ _CONTENT_OPERATION_SNAPSHOTS = None
 # No descriptor returned by an offered artifact may extend these source paths.
 _CONTENT_DIRECT_SPECS = (
     ("logic/formalization/autoencoder/legal_compact_content_tokens_v1.py",
-     "145e4598616100c58b01f0e38ffbb378ee2938d091e98834fe2b01f4b348486e"),
+     "e32ed5143f8bb4d388ba7bf0bddf4891bf886c5be5d02da3288d0bbcaa01448c"),
     ("logic/autoformal/legal_compact_content_v1.py",
-     "de6495ed91d6842071d0892c4410dfb9243fab658eb22d19635a8db599b4b25e"),
+     "13707c6833ab3f097756f68883a5e6d36713219c10f4af8eb0c7a3cb2c7aca11"),
 )
 _CONTENT_PREDICTION_SOURCE_RELS = (
     "logic/autoformal/legal_compact_content_v1.py",

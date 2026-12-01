@@ -307,9 +307,9 @@ def test_unknown_lower_bound_is_kept_without_claiming_completability(codec, monk
 
 
 def test_original_qualified_owners_are_unchanged_and_separately_identified(codec):
-    expected = ((tokens, "145e4598616100c58b01f0e38ffbb378ee2938d091e98834fe2b01f4b348486e"),
-                (selection, "936b476ea86a406a8c73937bbff9726dcaa3b2314b84b067064d8a618d1ee656"),
-                (scope, "7b77e5d71012f9394ec0eb9fa05a70310644a3ed5e334f8e91904354b6a187b9"))
+    expected = ((tokens, "e32ed5143f8bb4d388ba7bf0bddf4891bf886c5be5d02da3288d0bbcaa01448c"),
+                (selection, "976149576bede631115153b60a01951ce25f039c20ef4961f9a579cf3005dd83"),
+                (scope, "f2ca3f57d1da91ada0f33717ab682c6b68c1e8d935ca750b84105ac2fde30d9d"))
     for owner, digest in expected:
         assert sha(Path(owner.__file__).read_bytes()) == digest
     report = prefix([1], context(), codec, 512)

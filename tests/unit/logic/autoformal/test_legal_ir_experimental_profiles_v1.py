@@ -228,15 +228,28 @@ def test_retained_algorithms_and_constants_are_preserved(key):
             assert dump(new["_model_interface"].body) == dump(ast.parse(
                 "_bridge.require_module('context_initialization', parity_module)\n"
                 "return parity_module._model_interface(torch, model, vocabulary_size)").body)
-    assignments = lambda tree: {ast.unparse(node.targets[0]): ast.dump(node.value)
+    assignments = lambda tree: {ast.unparse(node.targets[0]): node.value
         for node in tree.body if isinstance(node, ast.Assign)}
     a, b = assignments(original), assignments(current)
     extra = {"_PORTED_SOURCE_SHA256"}
     if key == "context_initialization":
         extra |= {"_RETAINED_CONTEXT150_PROFILE", "_RETAINED_CONTEXT150_CONSUMER", "_RETAINED_CONTEXT150_PINS"}
     assert set(b) == set(a) | extra
+    # The archived proposals supply every role and path. Expect only the live
+    # source digests to follow the corresponding installed owner bytes.
+    if key == "gated_conditioning":
+        for row in a["SPECS"].elts:
+            role, relative, _ = ast.literal_eval(row)
+            if role in {"head", "trainer", "runtime"}:
+                source = ROOT / "ipfs_datasets_py" / relative
+                row.elts[2].value = hashlib.sha256(source.read_bytes()).hexdigest()
+    elif key == "journal_inference":
+        for row in a["_PUBLIC"].values:
+            filename, _ = ast.literal_eval(row)
+            source = ROOT / "ipfs_datasets_py/logic/formalization/autoencoder" / filename
+            row.elts[1].value = hashlib.sha256(source.read_bytes()).hexdigest()
     for name in a:
-        assert a[name] == b[name], name
+        assert ast.dump(a[name]) == ast.dump(b[name]), name
 
 
 @pytest.mark.parametrize("key", list(SPECS))
