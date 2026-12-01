@@ -13,12 +13,11 @@ and replay policy and records all of the following:
 * successful native reconstruction and its receipt.
 
 The filesystem cache is keyed by both obligation content and the complete
-current execution policy.  Cache records are content checked before use and
-written atomically.  Consequently an interrupted replay is resumable, while a
-policy, timeout, compiler, translator, solver, theorem registry, or trust-root
-change necessarily creates a new cache namespace. The fixed exact-boolean
-validation profile also participates in this fingerprint: pre-strict cache rows
-remain immutable, but cannot supply a current replay result without execution.
+current execution policy. Cache records are content checked before use and
+written atomically. Changes to policy, bounds, tools or trust create a new
+cache namespace. The authority profile also versions this fingerprint.
+Earlier cache rows retain their bytes and require fresh execution to supply
+current feedback because their flattened flags cannot prove alias agreement.
 
 Only bounded categorical fields and digests are serialized.  In particular,
 statements, decoded text, prompts, proof scripts, solver output, historical
@@ -84,7 +83,7 @@ LEGAL_IR_HISTORICAL_HAMMER_EXECUTION_RESULT_SCHEMA_VERSION = (
 
 # This fixed profile versions the authority-validation contract, independently
 # of preserved transport schemas and historical receipt/source identities.
-LEGAL_IR_HISTORICAL_HAMMER_AUTHORITY_PROFILE = "strict-proof-boolean-authority-v2"
+LEGAL_IR_HISTORICAL_HAMMER_AUTHORITY_PROFILE = "strict-proof-boolean-authority-v3"
 
 
 CANONICAL_HISTORICAL_CYCLE_FILE_COUNT = 115
@@ -959,13 +958,27 @@ class ReplayExecutorResult:
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "ReplayExecutorResult":
-        receipt = _mapping(
-            value.get("reconstruction_receipt")
-            or value.get("receipt")
-            or value.get("fresh_receipt")
-        )
+        def supplied_sections(*names: str) -> tuple[dict[str, Any], ...]:
+            return tuple(_mapping(raw) for name in names if (raw := value.get(name)))
+
+        receipts = supplied_sections("reconstruction_receipt", "receipt", "fresh_receipt")
+        proofs = supplied_sections("proof_receipt", "proof")
         reconstruction = _mapping(value.get("reconstruction"))
-        proof = _mapping(value.get("proof_receipt") or value.get("proof"))
+        receipt = receipts[0] if receipts else {}
+        proof = proofs[0] if proofs else {}
+
+        def agreed_boolean(field: str, *groups, default: bool = False) -> bool:
+            claims = [_strict_proof_bool(value[field], field)] if field in value else []
+            claims.extend(
+                _strict_proof_bool(section[key], field)
+                for sections, keys in groups for section in sections for key in keys
+                if key in section
+            )
+            if not claims:
+                return default
+            if any(claim is not claims[0] for claim in claims[1:]):
+                raise ValueError(f"conflicting executor authority flags for {field}")
+            return claims[0]
 
         def first(*items: Any, default: Any = "") -> Any:
             return next((item for item in items if item is not None and item != ""), default)
@@ -1029,24 +1042,12 @@ class ReplayExecutorResult:
             backend=_safe_identifier(
                 first(value.get("backend"), receipt.get("backend"), default="unknown")
             ),
-            backend_proved=first(
-                value.get("backend_proved"),
-                receipt.get("backend_proved"),
-                proof.get("proved"),
-                default=False,
+            backend_proved=agreed_boolean(
+                "backend_proved", (receipts, ("backend_proved",)), (proofs, ("proved",)),
             ),
-            proof_checked=first(
-                value.get("proof_checked"),
-                proof.get("proof_checked"),
-                proof.get("verified"),
-                default=False,
-            ),
-            trusted=first(value.get("trusted"), receipt.get("trusted"), default=False),
-            draft=first(
-                value.get("draft"),
-                proof.get("draft"),
-                default=status in _DRAFT_STATUSES,
-            ),
+            proof_checked=agreed_boolean("proof_checked", (proofs, ("proof_checked", "verified"))),
+            trusted=agreed_boolean("trusted", (receipts, ("trusted",))),
+            draft=agreed_boolean("draft", (proofs, ("draft",)), default=status in _DRAFT_STATUSES),
             proof_receipt_id=_safe_identifier(
                 first(
                     value.get("proof_receipt_id"),
@@ -1063,17 +1064,13 @@ class ReplayExecutorResult:
                 ),
                 fallback="",
             ),
-            reconstruction_attempted=first(
-                value.get("reconstruction_attempted"),
-                receipt.get("native_reconstruction"),
-                reconstruction.get("attempted"),
-                default=False,
+            reconstruction_attempted=agreed_boolean(
+                "reconstruction_attempted", (receipts, ("native_reconstruction",)),
+                ((reconstruction,), ("attempted",)),
             ),
-            reconstruction_verified=first(
-                value.get("reconstruction_verified"),
-                receipt.get("native_reconstruction_verified"),
-                reconstruction.get("verified"),
-                default=False,
+            reconstruction_verified=agreed_boolean(
+                "reconstruction_verified", (receipts, ("native_reconstruction_verified",)),
+                ((reconstruction,), ("verified",)),
             ),
             reconstruction_status=reconstruction_status,
             checker=checker,

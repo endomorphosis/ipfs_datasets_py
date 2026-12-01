@@ -50,6 +50,16 @@ rather than omit requests. Larger profiles require separate qualification.
 bounds the complete offered preparation, repeats fixed-source replay once, and
 compares every component against the regenerated result.
 
+## Official occurrences and extraction views
+
+`prepare_official_source_review_requests_v2` requires one extracted-text
+digest for each exact raw document digest in the selected population.
+Offsets from different extraction views cannot establish two physical
+occurrences in this intake. Keep genuinely distinct ranges in the same
+view, or use the existing alignment and reviewed source-use contracts
+to establish identity across views. These requests remain pending
+source/context evidence and carry no meaning or admission decision.
+
 ## Question scope and signing domain
 
 Every request retains **16 distinct pending questions**: all six existing context

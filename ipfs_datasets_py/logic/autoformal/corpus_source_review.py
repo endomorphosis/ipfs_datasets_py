@@ -756,6 +756,7 @@ def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations
         _fail("complete bounded official occurrence population required")
     # Bound and detach every non-byte input before validation or retention.
     documents, bindings, by_version, total = [], [], {}, 0
+    extracted_by_raw: dict[str, str] = {}
     fields = {"source_version", "raw_bytes", "extracted_text", "expected_raw_sha256", "expected_extracted_sha256"}
     for original in document_inputs:
         contracts.require_keys(original, fields, "original official source input")
@@ -773,6 +774,11 @@ def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations
             expected_extracted_sha256=item["expected_extracted_sha256"], raw_bytes=raw)
         if version["record_cid"] in by_version:
             _fail("duplicate official source version in declared population")
+        # Byte offsets are comparable only within the same extracted view.
+        raw_sha = item["expected_raw_sha256"]
+        extracted_sha = item["expected_extracted_sha256"]
+        if extracted_by_raw.setdefault(raw_sha, extracted_sha) != extracted_sha:
+            _fail("same raw official source has a different extracted view without alignment")
         by_version[version["record_cid"]] = item
         documents.append(item)
         bindings.append({k: item[k] for k in fields - {"raw_bytes", "extracted_text"}})

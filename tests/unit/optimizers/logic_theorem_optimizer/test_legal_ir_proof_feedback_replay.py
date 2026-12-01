@@ -500,9 +500,11 @@ def test_mutated_executor_authority_is_rechecked_before_cache_or_feedback(tmp_pa
     assert list((tmp_path / "state").rglob("results/*.json")) == []
 
 
-def test_pre_strict_boolean_cache_cannot_supply_current_training_feedback(tmp_path):
-    # Explicitly fictional legacy wire: the old adapter persisted bool("false")
-    # as True. Hash consistency cannot recover the original malformed value.
+@pytest.mark.parametrize("legacy_profile", [None, "strict-proof-boolean-authority-v2"],
+                         ids=["pre-strict", "v2-flattened-aliases"])
+def test_pre_strict_boolean_cache_cannot_supply_current_training_feedback(tmp_path, legacy_profile):
+    # Flattening discarded the original invalid value or conflicting aliases.
+    # The historical positive record cannot recover that provenance.
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_proof_feedback_replay as owner
 
     cycles, inventory = _inventory(tmp_path)
@@ -530,6 +532,8 @@ def test_pre_strict_boolean_cache_cannot_supply_current_training_feedback(tmp_pa
         "use_global_solver_budget": policy.use_global_solver_budget,
         "versions": policy.versions.to_dict(),
     }
+    if legacy_profile is not None:
+        legacy_policy["authority_boolean_profile"] = legacy_profile
     legacy_fingerprint = owner.replay_content_digest(legacy_policy)
     legacy_key = owner._digest_identifier({
         "obligation_content_address": candidate.content_address,
@@ -552,3 +556,100 @@ def test_pre_strict_boolean_cache_cannot_supply_current_training_feedback(tmp_pa
     assert report.feedback_replay.records == ()
     assert report.to_dict()["trusted_feedback_count"] == 0
     assert legacy_path.read_bytes() == original_legacy_bytes
+
+
+@pytest.mark.parametrize("swap_values", [False, True], ids=["preferred-positive", "preferred-negative"])
+@pytest.mark.parametrize(
+    "field, first_section, first_alias, second_section, second_alias",
+    [
+        pytest.param("backend_proved", None, "backend_proved", "reconstruction_receipt", "backend_proved", id="proved-outer-reconstruction"),
+        pytest.param("backend_proved", None, "backend_proved", "proof_receipt", "proved", id="proved-outer-proof"),
+        pytest.param("backend_proved", "reconstruction_receipt", "backend_proved", "proof_receipt", "proved", id="proved-nested"),
+        pytest.param("proof_checked", None, "proof_checked", "proof_receipt", "proof_checked", id="checked-outer-nested"),
+        pytest.param("proof_checked", None, "proof_checked", "proof_receipt", "verified", id="checked-outer-verified"),
+        pytest.param("proof_checked", "proof_receipt", "proof_checked", "proof_receipt", "verified", id="checked-nested"),
+        pytest.param("trusted", None, "trusted", "reconstruction_receipt", "trusted", id="trusted-outer-nested"),
+        pytest.param("draft", None, "draft", "proof_receipt", "draft", id="draft-outer-nested"),
+        pytest.param("reconstruction_attempted", None, "reconstruction_attempted", "reconstruction_receipt", "native_reconstruction", id="attempted-outer-receipt"),
+        pytest.param("reconstruction_attempted", None, "reconstruction_attempted", "reconstruction", "attempted", id="attempted-outer-reconstruction"),
+        pytest.param("reconstruction_attempted", "reconstruction_receipt", "native_reconstruction", "reconstruction", "attempted", id="attempted-nested"),
+        pytest.param("reconstruction_verified", None, "reconstruction_verified", "reconstruction_receipt", "native_reconstruction_verified", id="verified-outer-receipt"),
+        pytest.param("reconstruction_verified", None, "reconstruction_verified", "reconstruction", "verified", id="verified-outer-reconstruction"),
+        pytest.param("reconstruction_verified", "reconstruction_receipt", "native_reconstruction_verified", "reconstruction", "verified", id="verified-nested"),
+        pytest.param("trusted", "reconstruction_receipt", "trusted", "receipt", "trusted", id="trusted-receipt-alias"),
+        pytest.param("trusted", "receipt", "trusted", "fresh_receipt", "trusted", id="trusted-fresh-receipt-alias"),
+        pytest.param("proof_checked", "proof_receipt", "verified", "proof", "proof_checked", id="checked-proof-alias"),
+        pytest.param("draft", "proof_receipt", "draft", "proof", "draft", id="draft-proof-alias"),
+    ],
+)
+def test_conflicting_executor_mapping_authority_never_enters_feedback_or_cache(
+    tmp_path, field, first_section, first_alias, second_section, second_alias, swap_values,
+):
+    cycles, _ = _inventory(tmp_path)
+    state_dir = tmp_path / "state"
+
+    def executor(candidate, context):
+        values = _fresh(candidate, context).to_cache_dict()
+        preferred = values.pop(field)
+        if swap_values:
+            preferred = not preferred
+        first_owner = values if first_section is None else values.setdefault(first_section, {})
+        second_owner = values.setdefault(second_section, {})
+        first_owner[first_alias] = preferred
+        second_owner[second_alias] = not preferred
+        return values
+
+    report = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=state_dir, policy=_policy(),
+    ).run([cycles])
+    (outcome,) = report.outcomes
+    assert outcome.failure_class == ReplayFailureClass.EXECUTOR_ERROR
+    assert outcome.cache_hit is False
+    assert outcome.feedback_record is None
+    assert outcome.trusted_feedback_emitted is False
+    assert report.feedback_replay.records == ()
+    assert report.to_dict()["trusted_feedback_count"] == 0
+    assert list(state_dir.rglob("results/*.json")) == []
+
+
+def test_agreeing_executor_mapping_authority_aliases_retain_feedback_and_cache(tmp_path):
+    cycles, _ = _inventory(tmp_path)
+    calls = []
+
+    def executor(candidate, context):
+        calls.append(candidate.content_address)
+        values = _fresh(candidate, context).to_cache_dict()
+        values["reconstruction_receipt"] = {
+            "backend_proved": values["backend_proved"],
+            "trusted": values["trusted"],
+            "native_reconstruction": values["reconstruction_attempted"],
+            "native_reconstruction_verified": values["reconstruction_verified"],
+        }
+        values["proof_receipt"] = {
+            "proved": values["backend_proved"],
+            "proof_checked": values["proof_checked"],
+            "verified": values["proof_checked"],
+            "draft": values["draft"],
+        }
+        values["reconstruction"] = {
+            "attempted": values["reconstruction_attempted"],
+            "verified": values["reconstruction_verified"],
+        }
+        values["receipt"] = dict(values["reconstruction_receipt"])
+        values["fresh_receipt"] = dict(values["reconstruction_receipt"])
+        values["proof"] = dict(values["proof_receipt"])
+        return values
+
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state", policy=_policy(),
+    )
+    fresh = coordinator.run([cycles])
+    cached = coordinator.run([cycles])
+    assert len(calls) == 1
+    assert fresh.outcomes[0].cache_hit is False
+    assert cached.outcomes[0].cache_hit is True
+    for report in (fresh, cached):
+        (outcome,) = report.outcomes
+        assert outcome.failure_class == ReplayFailureClass.NONE
+        assert outcome.trusted_feedback_emitted is True
+        assert len(report.feedback_replay.records) == 1

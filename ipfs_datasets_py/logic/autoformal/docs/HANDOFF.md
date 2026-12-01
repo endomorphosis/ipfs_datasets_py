@@ -5783,3 +5783,36 @@ and incomplete diagnostic reports retain their original round trips. All
 format. Cost per independently accepted formalization remains unmeasured.
 
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-matched-cycle-throughput-qualification.json.DATA)
+
+
+### Keep physical official-review occurrences in one extraction view
+
+The official-source intake now binds one extracted-text digest per exact
+raw document digest in the selected population. The regression reproduces
+an alternate view that shifts offsets for the same quote and was accepted
+as a second group. Independent disjoint ranges in a common view still
+produce separate pending requests. Governing edition, legal meaning and
+all use and admission decisions stay pending.
+
+The retrieval size fixture now checks a real file at 16 MiB and reports
+one extra byte to the metadata check in a scoped test. The test process
+keeps its existing 16 MiB file limit. Ten legacy retrieval controls used
+the exact fixture already tracked by Git. With the normal pytest config,
+all 250 selected tests passed. The two baseline failures and the six
+focused confirmation passes are recorded separately. The full retrieval
+CI step and resource-bound encoder cases remain separate.
+
+### Require agreement across historical proof-feedback authority flags
+
+Replay now checks every supplied Boolean authority flag across the outer
+result and the existing proof and reconstruction receipt aliases. Conflicts
+stop before feedback or a cache write. Agreeing aliases still produce
+the same fictional feedback and support warm replay.
+
+The existing authority profile advances to v3. Earlier cache rows stay
+immutable and require current execution for reuse because flattened flags
+cannot establish original agreement. All 83 owning tests passed. The
+two baseline runs record 37 failures, including reuse of a v2 cache entry.
+These are injected software fixtures. No proof or training run follows.
+
+[Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-official-review-and-feedback-qualification.json.DATA)

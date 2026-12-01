@@ -1233,3 +1233,76 @@ def test_official_assessment_stops_at_first_excess_output_before_later_review_gr
     with pytest.raises(contracts.CorpusContractError):
         owner.assess_official_source_review_groups_v2(preparation, registry, policy, groups, **kwargs)
     assert calls == [preparation["requests"][0]["record_cid"]]
+
+
+
+def test_official_occurrence_same_raw_alternate_view_requires_alignment(owner):
+    from ipfs_datasets_py.logic.autoformal import corpus_source
+
+    arguments = official_occurrence_case()
+    document = arguments["document_inputs"][0]
+    first, second = (item["source_occurrence"] for item in arguments["occurrence_inputs"][:2])
+    prepared = owner.prepare_official_source_review_requests_v2(**arguments)
+    first_request, second_request = prepared["requests"][:2]
+    assert prepared["manifest"]["counts"]["requests"] == 4
+    assert first_request["source_version_cid"] == second_request["source_version_cid"] == first["source_version_cid"]
+    assert first_request["source_occurrence_cid"] != second_request["source_occurrence_cid"]
+    assert first["end_char"] <= second["start_char"]
+    assert first["end_utf8"] <= second["start_utf8"]
+
+    first_version = document["source_version"]
+    raw_bytes = document["raw_bytes"]
+    raw_sha256 = document["expected_raw_sha256"]
+    alternate_text = "\n" + document["extracted_text"]
+    alternate_sha256 = sha(alternate_text.encode("utf-8"))
+    version = corpus_source.build_source_version(
+        source_id=first_version["source_id"] + ":alternate-view",
+        release_id=first_version["release_id"],
+        edition=first_version["edition"],
+        provision_id=first_version["provision_id"],
+        raw_bytes=raw_bytes,
+        expected_raw_sha256=raw_sha256,
+        extracted_text=alternate_text,
+        expected_extracted_sha256=alternate_sha256,
+        extraction_profile="fixture-leading-newline-derived-view/v1",
+        normalization_profile="preserved-paragraph-leading-newline/v1",
+        media_type=first_version["raw_artifact"]["media_type"],
+    )
+    occurrence = corpus_source.build_source_occurrence(
+        version, expected_raw_sha256=raw_sha256, extracted_text=alternate_text,
+        expected_extracted_sha256=alternate_sha256,
+        start_char=first["start_char"] + 1,
+        end_char=first["end_char"] + 1,
+        start_utf8=first["start_utf8"] + 1,
+        end_utf8=first["end_utf8"] + 1,
+    )
+    original_item = arguments["occurrence_inputs"][0]
+    original_context = original_item["context"]
+    context = corpus_source.build_context_declaration(
+        occurrence, expected_occurrence_cid=occurrence["record_cid"],
+        availability=original_context["availability"], reason=original_context["reason"],
+        context_references=[
+            {**reference, "record_cid": version["record_cid"]}
+            for reference in original_context["context_references"]
+        ],
+        missing_requirements=original_context["missing_requirements"],
+    )
+    assert version["raw_artifact"] == first_version["raw_artifact"]
+    assert version["extracted_view"]["sha256"] != first_version["extracted_view"]["sha256"]
+    assert occurrence["span_text"] == first["span_text"]
+    assert occurrence["span_sha256"] == first["span_sha256"]
+    assert occurrence["record_cid"] != first["record_cid"]
+
+    arguments["document_inputs"].append(dict(
+        source_version=version, raw_bytes=raw_bytes, extracted_text=alternate_text,
+        expected_raw_sha256=raw_sha256, expected_extracted_sha256=alternate_sha256,
+    ))
+    arguments["occurrence_inputs"].append(dict(
+        source_occurrence=occurrence, context=context,
+        retained_unit_label=original_item["retained_unit_label"] + ":alternate-view",
+        unanswered_question_ids=original_item["unanswered_question_ids"],
+    ))
+    repin_official_inputs(arguments)
+
+    with pytest.raises(contracts.CorpusContractError, match=r"same raw.*different extracted view"):
+        owner.prepare_official_source_review_requests_v2(**arguments)

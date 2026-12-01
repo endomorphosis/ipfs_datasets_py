@@ -1,6 +1,8 @@
 """Source-only boundaries and diagnostic receipt integrity; no encoder loads."""
 import importlib
 import json
+import os
+import stat
 import subprocess
 import sys
 from copy import deepcopy
@@ -324,7 +326,7 @@ def test_small_spacy_package_binding_is_recomputable_and_ignores_bytecode(tmp_pa
 
 
 @pytest.mark.parametrize("kind", ["root", "file", "directory", "large"])
-def test_spacy_package_links_and_size_refused(tmp_path, kind):
+def test_spacy_package_links_and_size_refused(tmp_path, kind, monkeypatch):
     root = tmp_path / "package"
     root.mkdir()
     outside = tmp_path / "outside"
@@ -342,8 +344,28 @@ def test_spacy_package_links_and_size_refused(tmp_path, kind):
             link = root / "linked-directory"
             link.symlink_to(tmp_path, target_is_directory=True)
         else:
-            with (root / "model").open("wb") as stream:
-                stream.truncate(16 * 1024 * 1024 + 1)
+            model = root / "model"
+            limit = 16 * 1024 * 1024
+            with model.open("wb") as stream:
+                stream.truncate(limit)
+            assert subject._package_assets(root)["bytes"] == limit
+
+            # Model a one-byte excess at the metadata check without exceeding RLIMIT_FSIZE.
+            lstat = Path.lstat
+
+            def report_oversized_model(path):
+                info = lstat(path)
+                if path != model:
+                    return info
+                fields = list(info)
+                fields[stat.ST_SIZE] = limit + 1
+                return os.stat_result(fields)
+
+            with monkeypatch.context() as metadata:
+                metadata.setattr(Path, "lstat", report_oversized_model)
+                with pytest.raises(ValueError, match="package file must be bounded and regular"):
+                    subject._package_assets(root)
+            return
         with pytest.raises(ValueError):
             subject._package_assets(root)
     finally:
