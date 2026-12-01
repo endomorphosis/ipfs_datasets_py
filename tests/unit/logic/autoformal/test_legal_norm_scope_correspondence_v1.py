@@ -1104,3 +1104,45 @@ def test_scalar_wire_rejects_oversized_or_nul_string_before_escaping(monkeypatch
         for value, maximum in (("x" * 128, 8), ("x\x00", 128)):
             with pytest.raises(ValueError, match="bounded UTF8 strings required"):
                 subject._scalar_wire(value, maximum)
+
+
+def test_container_wire_keeps_one_encoder_for_canonical_nested_text(monkeypatch):
+    document = {"café": [{"a\"": "a\\b", "東京": ["", "plain", "😀", "\n\t"]}], "count": 3}
+    expected = wire(document)
+    original_encoder = json.JSONEncoder
+    constructions = []
+
+    class DelegatingEncoderSpy(original_encoder):
+        def __init__(self, *args, **kwargs):
+            constructions.append(1)
+            super().__init__(*args, **kwargs)
+
+    with monkeypatch.context() as scope:
+        scope.setattr(json, "JSONEncoder", DelegatingEncoderSpy)
+        actual = subject._wire(document, len(expected))
+
+    assert actual == expected
+    assert constructions == [1]
+
+
+@pytest.mark.parametrize(("value", "maximum", "message"), (
+    (["é"], 5, "complete JSON byte bound exceeded"),
+    (["a" * 48], 8, "bounded UTF8 strings required"),
+    (["nul\x00"], 32, "bounded UTF8 strings required"),
+    ({"key": "\ud800"}, 32, "ordinary UTF8 strings required"),
+))
+def test_container_wire_keeps_string_refusals_ahead_of_whole_document_serialization(
+        monkeypatch, value, maximum, message):
+    def unexpected_serialization(*args, **kwargs):
+        raise AssertionError("invalid input reached whole-document serialization")
+
+    original_dump = json.dumps
+
+    def guarded_dump(value, *args, **kwargs):
+        if type(value) in (list, dict):
+            unexpected_serialization(value)
+        return original_dump(value, *args, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", guarded_dump)
+    with pytest.raises(ValueError, match=message):
+        subject._wire(value, maximum)

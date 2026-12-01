@@ -4990,3 +4990,21 @@ replay cases. The replay cases include refusal after a change to the original
 physical bytes. A separate comparison reproduced the same five record
 identifiers, canonical wire digest, and three refusal messages. These checks
 cover selected paths. The full admission CI job remains unqualified.
+
+
+### Nested correspondence serialization
+
+The bounded correspondence encoder uses its existing string helper for
+nested keys and values. It checks the same early bounds and exact escaped UTF-8
+sizes before the final canonical document serialization. A focused control
+observed ten encoder allocations on the previous code and one after the
+change. The canonical bytes and refusal cases matched.
+
+All 142 correspondence cases and the signed fictional V3 heldout consumer
+case passed in the scoped validation. A synthetic 723,962-byte document also
+produced the same canonical bytes before and after the change.
+
+The preceding full 639-case admission attempt at the source-constructor
+commit ended at the unchanged CPU limit. Its log contains 563 completed calls
+and no final JUnit report. The nested encoder change has scoped qualification.
+The full admission suite remains open.

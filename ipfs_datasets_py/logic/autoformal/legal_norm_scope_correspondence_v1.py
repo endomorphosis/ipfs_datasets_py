@@ -101,11 +101,7 @@ def _wire(value, maximum):
             for child in item:
                 visit(child, depth + 1)
         elif type(item) is str:
-            _need("\x00" not in item and len(item) + 2 <= byte_budget, "bounded UTF8 strings required")
-            try:
-                charge(len(json.dumps(item, ensure_ascii=False).encode("utf-8")))
-            except UnicodeError as error:
-                raise ValueError("ordinary UTF8 strings required") from error
+            charge(len(_scalar_wire(item, byte_budget)))
         elif item is None or type(item) is bool:
             charge(4 if item is None or item is True else 5)
         elif type(item) is int:
