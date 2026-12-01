@@ -5278,3 +5278,25 @@ preflight, all three rows and five occurrence selectors. Independent review
 and the complete paired-cache and entity artifacts for the actual pilot
 remain required.
 [Qualification](/tmp/LegalIR-9ce5-detached-dual-view-_u8pdbds/actual-detached-dual-view-ordinary64-closed.json)
+
+
+### Preserve the committed proof selectors across independent cache writers
+
+Two open cache instances could replace the same legacy index from different
+in-memory generations. A put on an unrelated profile or a stale compatibility
+export to the durable index could restore a superseded selector. The durable
+path now serializes local POSIX access on the cache directory, verifies a
+changed committed generation before replacing it, and preserves exact record
+retrieval and the existing v1 index. An export to a separate path retains its
+selected instance snapshot. Promoted and export-only persistence rules stay
+in force. Platforms without fcntl use process-local serialization.
+
+Both failure controls reproduced on the unchanged owner. All 233 owning
+tests passed on the current projection, including the two new controls.
+The run used isolated local pytest with `-c /dev/null --noconftest`. An
+earlier restricted attempt encountered missing fixture files and a process
+crash during a SQL case. Its terminal evidence remains recorded. A separate
+two-process check observed the second writer wait while the first was held
+at replacement. A fresh cache retained both new selections and the older
+exact record. Native Lean and model qualification are separate.
+[Qualification](/tmp/LegalIR-4eaa-durable-proof-index-bm09ks3z/actual-current-proof-index-233-closed.json)

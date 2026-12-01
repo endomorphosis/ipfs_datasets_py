@@ -2729,3 +2729,58 @@ def test_reload_keeps_a_separate_selection_for_another_source(tmp_path: Path) ->
     assert reopened.get_by_profile(newer.profile).content_cid == newer.content_cid
     assert reopened.get_by_source_digest(older.source_digest, profile=older.profile).content_cid == older.content_cid
     assert reopened.get_by_source_digest(newer.source_digest, profile=newer.profile).content_cid == newer.content_cid
+
+
+
+def test_disk_put_preserves_selections_from_another_cache_instance(tmp_path: Path) -> None:
+    first = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    original = first.put(artifact, profile="legal-strict", jurisdiction="fictional")
+    second = LegalProofCache(root=tmp_path)
+
+    updated = first.put(artifact, profile=original.profile, jurisdiction="fictional-revision")
+    assert updated.content_cid != original.content_cid
+    assert updated.source_digest == original.source_digest
+    assert LegalProofCache(root=tmp_path).get_by_profile(updated.profile).content_cid == updated.content_cid
+
+    independent = second.put(
+        _legal_artifact(_reviewed_fixture(text="Agency shall publish revised notices.")),
+        profile="legal-independent",
+    )
+    assert independent.source_digest != updated.source_digest
+
+    reopened = LegalProofCache(root=tmp_path)
+    for record in (original, updated, independent):
+        assert reopened.get(record.content_cid).to_dict() == record.to_dict()
+
+    selected = {
+        record.profile: (
+            reopened.get_by_profile(record.profile).content_cid,
+            reopened.get_by_source_digest(record.source_digest, profile=record.profile).content_cid,
+        )
+        for record in (updated, independent)
+    }
+    assert selected == {
+        updated.profile: (updated.content_cid, updated.content_cid),
+        independent.profile: (independent.content_cid, independent.content_cid),
+    }
+
+
+def test_durable_index_export_preserves_selection_from_another_cache_instance(tmp_path: Path) -> None:
+    writer = LegalProofCache(root=tmp_path / "shared")
+    artifact = _legal_artifact()
+    original = writer.put(artifact, profile="legal-strict", jurisdiction="fictional-original")
+    exporter = LegalProofCache(root=writer.root)
+    current = writer.put(artifact, profile=original.profile, jurisdiction="fictional-current")
+    assert original.content_cid != current.content_cid
+
+    separate = tmp_path / "explicit-snapshot.json"
+    exporter.export_index_json_compat(separate)
+    assert _load_json(separate)["profiles"][original.profile] == original.content_cid
+
+    exporter.export_index_json_compat()
+    reopened = LegalProofCache(root=writer.root)
+    assert reopened.get(original.content_cid).to_dict() == original.to_dict()
+    assert reopened.get(current.content_cid).to_dict() == current.to_dict()
+    assert reopened.get_by_profile(current.profile).content_cid == current.content_cid
+    assert reopened.get_by_source_digest(current.source_digest, profile=current.profile).content_cid == current.content_cid

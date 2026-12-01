@@ -33,11 +33,17 @@ import os
 import re
 import tempfile
 import threading
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 from ..formalization.compiler import FormalizationArtifact
 from ..ir_core.identity import cid_v1_from_digest
@@ -50,6 +56,9 @@ from ..ir_core.protocols import (
     ProofResult,
     ResultStatus,
 )
+
+
+_FALLBACK_DISK_CACHE_LOCK = threading.RLock()
 
 
 LEGAL_PROOF_CACHE_INTERFACE: Final = "LegalProofCache@1"
@@ -818,6 +827,7 @@ class LegalProofCache:
         default_factory=dict, init=False, repr=False
     )
     _disk_selectors_need_reload: bool = field(default=False, init=False, repr=False)
+    _disk_index_stamp: tuple[int, ...] | None = field(default=None, init=False, repr=False)
     _hits: int = field(default=0, init=False, repr=False)
     _misses: int = field(default=0, init=False, repr=False)
     _lock: threading.RLock = field(
@@ -938,6 +948,51 @@ class LegalProofCache:
             return None
         return self.root / "index.json"
 
+    @contextmanager
+    def _disk_cache_lock(self, *, exclusive: bool) -> Iterator[None]:
+        if self.root is None:
+            yield
+        elif fcntl is None:
+            with _FALLBACK_DISK_CACHE_LOCK:
+                yield
+        else:
+            # The directory inode remains stable when index.json is replaced.
+            # Acquiring a read lock also works for a read-only archived cache.
+            descriptor = os.open(self.root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+                fcntl.flock(descriptor, mode)
+                yield
+            finally:
+                os.close(descriptor)
+
+    def _current_disk_index_stamp(self) -> tuple[int, ...] | None:
+        path = self._index_path()
+        if path is None:
+            return None
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            return None
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    def _legacy_index_allowed(self) -> bool:
+        try:
+            from ..common.proof_cache import get_shadow_repository, legacy_json_persistence_allowed
+
+            repo = self._shadow_repository
+            if repo is None:
+                repo = get_shadow_repository(create=False)
+            return legacy_json_persistence_allowed(repo)
+        except Exception:
+            # Retain legacy persistence when the repository guard is unavailable.
+            return True
+
+    def _disk_selectors_are_stale(self, legacy_index: bool) -> bool:
+        return self._disk_selectors_need_reload or (
+            legacy_index and self._disk_index_stamp != self._current_disk_index_stamp()
+        )
+
     def _record_path(self, content_cid: str) -> Path | None:
         records_dir = self._records_dir()
         if records_dir is None:
@@ -1009,37 +1064,30 @@ class LegalProofCache:
                     proof_bindings=proof_bindings,
                 )
 
-            prior_indexes = None
-            if self._disk_selectors_need_reload:
-                # Read the committed selection before the new record exists.
-                prior_indexes = self._records, self._profile_index, self._source_index
-                self.reload()
-            try:
-                self._persist_record(record)
-            except BaseException:
-                if prior_indexes is not None:
-                    self._records, self._profile_index, self._source_index = prior_indexes
-                    self._disk_selectors_need_reload = True
-                raise
-            self._index_record(record)
-            # DQK-067: skip mutable index.json when export-only/promoted;
-            # in-memory + DuckDB authority remain sufficient.
-            try:
-                from ..common.proof_cache import legacy_json_persistence_allowed
-
-                repo = self._shadow_repository
-                if repo is None:
-                    from ..common.proof_cache import get_shadow_repository
-
-                    repo = get_shadow_repository(create=False)
-                if legacy_json_persistence_allowed(repo):
-                    self._persist_index()
-            except Exception:
-                # Fail open to dual-write when guard import fails (legacy).
+            legacy_index = self._legacy_index_allowed()
+            with self._disk_cache_lock(exclusive=True):
+                prior_indexes = None
+                if self._disk_selectors_are_stale(legacy_index):
+                    # Load the current committed selection before the new record exists.
+                    prior_indexes = self._records, self._profile_index, self._source_index
+                    self._reload_disk_cache()
                 try:
-                    self._persist_index()
-                except Exception:
-                    pass
+                    self._persist_record(record)
+                except BaseException:
+                    if prior_indexes is not None:
+                        self._records, self._profile_index, self._source_index = prior_indexes
+                        self._disk_selectors_need_reload = True
+                    raise
+                self._index_record(record)
+                # DQK-067 leaves mutable JSON untouched after cutover.
+                if legacy_index:
+                    try:
+                        self._persist_index()
+                    except Exception:
+                        try:
+                            self._persist_index()
+                        except Exception:
+                            pass
         self._shadow_write(record)
         return record
 
@@ -1170,120 +1218,127 @@ class LegalProofCache:
                     self._records[cid] = verified
                 return len(self._records)
 
-            records_dir = self._records_dir()
-            assert records_dir is not None
-            loaded: dict[str, LegalProofRecord] = {}
-            profile_index: dict[str, str] = {}
-            source_index: dict[str, dict[str, str]] = {}
+            with self._disk_cache_lock(exclusive=False):
+                return self._reload_disk_cache()
 
-            for path in sorted(records_dir.glob("*.json")):
-                record = self._load_record_file(path)
-                if path != self._record_path(record.content_cid):
-                    raise LegalProofIntegrityError(
-                        "proof record filename does not match content CID"
-                    )
-                if record.content_cid in loaded:
-                    raise LegalProofIntegrityError(
-                        f"duplicate proof content_cid on disk: {record.content_cid}"
-                    )
-                loaded[record.content_cid] = record
-                profile_index[record.profile] = record.content_cid
-                source_index.setdefault(record.source_digest, {})[
-                    record.profile
-                ] = record.content_cid
+    def _reload_disk_cache(self) -> int:
+        # The caller holds the instance and directory locks.
+        records_dir = self._records_dir()
+        assert records_dir is not None
+        loaded: dict[str, LegalProofRecord] = {}
+        profile_index: dict[str, str] = {}
+        source_index: dict[str, dict[str, str]] = {}
 
-            index_path = self._index_path()
-            if index_path is not None and index_path.is_file():
-                try:
-                    index_payload = _decode_disk_json(
-                        index_path.read_text(encoding="utf-8")
-                    )
-                except (OSError, ValueError) as exc:
+        for path in sorted(records_dir.glob("*.json")):
+            record = self._load_record_file(path)
+            if path != self._record_path(record.content_cid):
+                raise LegalProofIntegrityError(
+                    "proof record filename does not match content CID"
+                )
+            if record.content_cid in loaded:
+                raise LegalProofIntegrityError(
+                    f"duplicate proof content_cid on disk: {record.content_cid}"
+                )
+            loaded[record.content_cid] = record
+            profile_index[record.profile] = record.content_cid
+            source_index.setdefault(record.source_digest, {})[
+                record.profile
+            ] = record.content_cid
+
+        index_path = self._index_path()
+        if index_path is not None and index_path.is_file():
+            try:
+                index_payload = _decode_disk_json(
+                    index_path.read_text(encoding="utf-8")
+                )
+            except (OSError, ValueError) as exc:
+                raise LegalProofIntegrityError(
+                    f"legal proof cache index is unreadable: {exc}"
+                ) from exc
+            index_payload = _as_mapping(index_payload, "legal proof cache index")
+            if (
+                index_payload.get("schema_version")
+                != LEGAL_PROOF_INDEX_SCHEMA_VERSION
+            ):
+                raise LegalProofIntegrityError(
+                    "unsupported legal proof cache index schema: "
+                    f"{index_payload.get('schema_version')!r}"
+                )
+            profiles = index_payload.get("profiles", {})
+            if not isinstance(profiles, Mapping):
+                raise LegalProofIntegrityError(
+                    "legal proof cache index profiles must be a mapping"
+                )
+            for profile, cid in profiles.items():
+                profile = _require_profile(profile)
+                cid = _require_text(cid, "index content_cid")
+                if cid not in loaded:
                     raise LegalProofIntegrityError(
-                        f"legal proof cache index is unreadable: {exc}"
-                    ) from exc
-                index_payload = _as_mapping(index_payload, "legal proof cache index")
-                if (
-                    index_payload.get("schema_version")
-                    != LEGAL_PROOF_INDEX_SCHEMA_VERSION
-                ):
-                    raise LegalProofIntegrityError(
-                        "unsupported legal proof cache index schema: "
-                        f"{index_payload.get('schema_version')!r}"
+                        f"index references missing proof record {cid!r}"
                     )
-                profiles = index_payload.get("profiles", {})
-                if not isinstance(profiles, Mapping):
+                if loaded[cid].profile != profile:
                     raise LegalProofIntegrityError(
-                        "legal proof cache index profiles must be a mapping"
+                        f"index profile {profile!r} points at record for "
+                        f"{loaded[cid].profile!r}"
                     )
-                for profile, cid in profiles.items():
+                profile_index[profile] = cid
+
+            sources = index_payload.get("source_digests", {})
+            if sources is None:
+                sources = {}
+            if not isinstance(sources, Mapping):
+                raise LegalProofIntegrityError(
+                    "legal proof cache index source_digests must be a mapping"
+                )
+            for source_digest, profile_map in sources.items():
+                source_digest = _require_digest(
+                    source_digest, "index source_digest"
+                )
+                if not isinstance(profile_map, Mapping):
+                    raise LegalProofIntegrityError(
+                        "source_digests entries must map profiles to CIDs"
+                    )
+                for profile, cid in profile_map.items():
                     profile = _require_profile(profile)
                     cid = _require_text(cid, "index content_cid")
                     if cid not in loaded:
                         raise LegalProofIntegrityError(
-                            f"index references missing proof record {cid!r}"
+                            f"source index references missing proof record {cid!r}"
+                        )
+                    if loaded[cid].source_digest != source_digest:
+                        raise LegalProofIntegrityError(
+                            "source index digest does not match record"
                         )
                     if loaded[cid].profile != profile:
                         raise LegalProofIntegrityError(
-                            f"index profile {profile!r} points at record for "
-                            f"{loaded[cid].profile!r}"
+                            "source index profile does not match record"
                         )
-                    profile_index[profile] = cid
+                    source_index.setdefault(source_digest, {})[profile] = cid
 
-                sources = index_payload.get("source_digests", {})
-                if sources is None:
-                    sources = {}
-                if not isinstance(sources, Mapping):
+            # A put selects the same revision in both indexes for its
+            # source and profile. Legacy indexes may store only one view.
+            for profile, cid in profile_index.items():
+                source_digest = loaded[cid].source_digest
+                by_profile = source_index[source_digest]
+                source_cid = by_profile[profile]
+                if source_cid == cid:
+                    continue
+                if profile not in profiles:
+                    profile_index[profile] = source_cid
+                elif profile not in sources.get(source_digest, {}):
+                    by_profile[profile] = cid
+                else:
                     raise LegalProofIntegrityError(
-                        "legal proof cache index source_digests must be a mapping"
+                        "proof index selections disagree for the same source and profile"
                     )
-                for source_digest, profile_map in sources.items():
-                    source_digest = _require_digest(
-                        source_digest, "index source_digest"
-                    )
-                    if not isinstance(profile_map, Mapping):
-                        raise LegalProofIntegrityError(
-                            "source_digests entries must map profiles to CIDs"
-                        )
-                    for profile, cid in profile_map.items():
-                        profile = _require_profile(profile)
-                        cid = _require_text(cid, "index content_cid")
-                        if cid not in loaded:
-                            raise LegalProofIntegrityError(
-                                f"source index references missing proof record {cid!r}"
-                            )
-                        if loaded[cid].source_digest != source_digest:
-                            raise LegalProofIntegrityError(
-                                "source index digest does not match record"
-                            )
-                        if loaded[cid].profile != profile:
-                            raise LegalProofIntegrityError(
-                                "source index profile does not match record"
-                            )
-                        source_index.setdefault(source_digest, {})[profile] = cid
 
-                # A put selects the same revision in both indexes for its
-                # source and profile. Legacy indexes may store only one view.
-                for profile, cid in profile_index.items():
-                    source_digest = loaded[cid].source_digest
-                    by_profile = source_index[source_digest]
-                    source_cid = by_profile[profile]
-                    if source_cid == cid:
-                        continue
-                    if profile not in profiles:
-                        profile_index[profile] = source_cid
-                    elif profile not in sources.get(source_digest, {}):
-                        by_profile[profile] = cid
-                    else:
-                        raise LegalProofIntegrityError(
-                            "proof index selections disagree for the same source and profile"
-                        )
-
-            self._records = loaded
-            self._profile_index = profile_index
-            self._source_index = source_index
-            self._disk_selectors_need_reload = False
-            return len(loaded)
+        stamp = self._current_disk_index_stamp()
+        self._records = loaded
+        self._profile_index = profile_index
+        self._source_index = source_index
+        self._disk_selectors_need_reload = False
+        self._disk_index_stamp = stamp
+        return len(loaded)
 
     def clear(self) -> None:
         """Drop in-memory state (does not delete on-disk files)."""
@@ -1336,7 +1391,11 @@ class LegalProofCache:
                     repo.assert_json_rewrite_allowed(
                         "legal_ir", path=str(path), backend=self._shadow_backend
                     )
-        payload = {
+        _atomic_write_json(path, self._index_snapshot())
+        self._disk_index_stamp = self._current_disk_index_stamp()
+
+    def _index_snapshot(self) -> dict[str, Any]:
+        return {
             "interface": LEGAL_PROOF_CACHE_INTERFACE,
             "profiles": {
                 profile: cid
@@ -1352,7 +1411,6 @@ class LegalProofCache:
                 for digest, profiles in sorted(self._source_index.items())
             },
         }
-        _atomic_write_json(path, payload)
 
     def export_index_json_compat(self, path: Path | str | None = None) -> dict[str, Any]:
         """Explicit legacy index.json export (DQK-067 compatibility only)."""
@@ -1368,31 +1426,18 @@ class LegalProofCache:
             and target.name == index_path.name
             and target.parent.resolve() == index_path.parent.resolve()
         )
-        with self._lock:
-            if self._disk_selectors_need_reload:
-                self.reload()
-            payload = {
-                "interface": LEGAL_PROOF_CACHE_INTERFACE,
-                "profiles": {
-                    profile: cid
-                    for profile, cid in sorted(self._profile_index.items())
-                },
-                "record_cids": sorted(self._records),
-                "schema_version": LEGAL_PROOF_INDEX_SCHEMA_VERSION,
-                "source_digests": {
-                    digest: {
-                        profile: cid
-                        for profile, cid in sorted(profiles.items())
-                    }
-                    for digest, profiles in sorted(self._source_index.items())
-                },
-                "export_only": True,
-                "legacy_file_authoritative": False,
-                "owner_task_id": "DQK-067",
-            }
+        disk_lock = self._disk_cache_lock(exclusive=True) if writes_durable_index else nullcontext()
+        with self._lock, disk_lock:
             if writes_durable_index:
-                # Keep the snapshot and replacement ordered with put().
+                if self._disk_selectors_are_stale(self._legacy_index_allowed()):
+                    self._reload_disk_cache()
+            elif self._disk_selectors_need_reload:
+                self.reload()
+            payload = self._index_snapshot()
+            payload.update(export_only=True, legacy_file_authoritative=False, owner_task_id="DQK-067")
+            if writes_durable_index:
                 _atomic_write_json(target, payload)
+                self._disk_index_stamp = self._current_disk_index_stamp()
         if not writes_durable_index:
             _atomic_write_json(target, payload)
         return {
