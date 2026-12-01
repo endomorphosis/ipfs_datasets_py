@@ -658,8 +658,6 @@ def _consume_reviewed_contexts(binding, training_rows, *, split_manifest,
         if heldout_evaluation is not None:
             payload.update(heldout_dependency_group_sha256=heldout_evaluation["dependency_group_sha256"],
                            training_dependency_manifest_sha256=training_dependency_manifest_sha256)
-        if _admission_version == "v2":
-            return consumer(json.loads(bound._preflight(payload)))
         try:
             return consumer(json.loads(bound._preflight(payload)))
         finally:

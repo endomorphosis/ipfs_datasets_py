@@ -918,6 +918,42 @@ def test_rich_v3_preserves_callback_error_when_inputs_remain_current():
     assert seen.value is error
 
 
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        pytest.param("queries", "queries content changed", id="queries"),
+        pytest.param("selections", "retrieval selections content changed", id="selections"),
+    ],
+)
+def test_rich_v2_checks_query_and_selection_changes_on_callback_exit(field, message):
+    case = _reviewed_rich_case(version="v2")
+    calls = []
+
+    def change(payload):
+        calls.append(payload)
+        if field == "queries":
+            case[-2][0]["source_text"] += " changed"
+        else:
+            case[-1][0]["retrieved_ids"].clear()
+        return "stale-context-must-not-return"
+
+    with pytest.raises(ValueError, match=message):
+        _consume_rich(case, change, version="v2")
+    assert len(calls) == 1
+
+
+def test_rich_v2_preserves_callback_error_when_inputs_remain_current():
+    case = _reviewed_rich_case(version="v2")
+    error = RuntimeError("original consumer failure")
+
+    def fail(payload):
+        raise error
+
+    with pytest.raises(RuntimeError) as seen:
+        _consume_rich(case, fail, version="v2")
+    assert seen.value is error
+
+
 @pytest.fixture(scope="module")
 def rich_v3_case(rich_fixture_owners):
     torch = pytest.importorskip("torch")

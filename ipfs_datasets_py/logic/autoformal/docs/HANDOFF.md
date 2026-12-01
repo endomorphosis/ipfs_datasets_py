@@ -5138,3 +5138,14 @@ installed Lean 4.34.1 accepted the inclusive start fixture and rejected
 the assertion at the preceding day. These are fictional preservation
 fixtures with all statutory review and release boundaries intact.
 [Qualification](/tmp/LegalIR-8bd2-effective-date-routing-KbnkvPdN/actual-current-effective-date-routing-310-native2-closed.json)
+
+
+### Check reviewed V2 retrieval inputs after the callback
+
+Reviewed V2 retrieval shares the V3 callback exit checks for the current
+query population, retrieval selections and implementation identity.
+Both mutation controls returned a stale result before this change. All
+19 V2 and 13 V3 controls passed after the change using fictional reviewed
+inputs. The separate source-bound and aggregate cohort reached its local
+time limit before writing JUnit. Its outcome remains unqualified.
+[Local qualification](/tmp/LegalIR-2638-rich-v2-closing-fence-qcew19kz/actual-current-rich-v2-callback-32-closed.json)
