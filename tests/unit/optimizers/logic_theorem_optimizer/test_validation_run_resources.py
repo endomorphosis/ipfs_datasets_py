@@ -11320,3 +11320,430 @@ def test_tracked_attachment_accounting_lock_failure_after_persistence_keeps_barr
     assert _json(c['scheduler'].state_path)['config'] == c['policy']
     assert manifest.read_bytes() == manifest_before and c['source'].read_bytes() == source_before
     assert request == request_before and kwargs == kwargs_before
+
+
+# Normal JOB/BINDING controls: private fixture state, no admission or Source credit.
+def _ordinary_job_binding_case(control):
+    module, _, attempt, manifest, legacy, kwargs = _prepare_no_child_lifecycle(control)
+    fields = ('argv', 'cwd', 'selected_checks', 'source_sha256', 'timeout_seconds',
+              'storage_bytes', 'memory_mb', 'cpu_slots', 'child_process_slots',
+              'attempt_directory', 'process_scope')
+    job = {'schema': 'owned-validation-job/v1', **{k: deepcopy(legacy[k]) for k in fields}}
+    stored = _json(control['ledger'])
+    binding = dict(schema='owned-validation-existing-binding/v1',
+        resource_ledger=str(control['ledger']), expected_roots=deepcopy(stored['roots']),
+        expected_ledger_limit_bytes=stored['limit_bytes'],
+        scheduler_state_path=str(control['scheduler'].state_path),
+        expected_scheduler_policy_sha256=control['policy_digest'])
+    parent = control['source'].parent
+    job_path, binding_path = (parent/(attempt.name+'-job.json'), parent/(attempt.name+'-binding.json'))
+    _write_json(job_path, job); _write_json(binding_path, binding)
+    return dict(module=module, attempt=attempt, job=job, binding=binding,
+        job_path=job_path, binding_path=binding_path, request_path=parent/(attempt.name+'-prepared.json'),
+        legacy=legacy, owner_kwargs=kwargs)
+
+
+def _ordinary_job_binding_prepare(case, **overrides):
+    options = dict(expected_job_sha256=_sha(case['job_path']), binding_path=case['binding_path'],
+        expected_binding_sha256=_sha(case['binding_path']), request_path=case['request_path'])
+    options.update(overrides)
+    return case['module'].prepare_ordinary_validation_request(case['job_path'], **options)
+
+
+def _ordinary_job_binding_expected(case):
+    request, binding = deepcopy(case['legacy']), case['binding']
+    request.update(schema='owned-validation-request/v5',
+        roots=[r['path'] for r in binding['expected_roots']],
+        scheduler_state_path=binding['scheduler_state_path'],
+        expected_scheduler_policy_sha256=binding['expected_scheduler_policy_sha256'],
+        expected_ledger_limit_bytes=binding['expected_ledger_limit_bytes'],
+        ordinary_scratch_profile={'schema':'owned-validation-ordinary-scratch-live/v1'})
+    return request
+
+
+def _ordinary_job_binding_errors():
+    return (ValueError, OSError, native.ResourceSchedulerError,
+            native_disk.DaemonResourceError, validation.ValidationResourceError)
+
+
+def _ordinary_job_binding_state(control):
+    return control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()
+
+
+def _ordinary_job_binding_cli(case):
+    return ['--job',str(case['job_path']),'--expected-job-sha256',_sha(case['job_path']),
+        '--binding',str(case['binding_path']),'--expected-binding-sha256',_sha(case['binding_path']),
+        '--prepared-request',str(case['request_path'])]
+
+
+def _ordinary_job_binding_sys(module, monkeypatch, *, fresh):
+    from types import SimpleNamespace
+    view = SimpleNamespace(**vars(sys))
+    view.modules = {} if fresh else {'ipfs_datasets_py':validation}
+    view.path = list(sys.path)
+    monkeypatch.setattr(module, 'sys', view)  # real sys.modules is untouched
+
+
+def test_ordinary_job_binding_matches_explicit_legacy_v5_request(private_control):
+    c = private_control; case = _ordinary_job_binding_case(c)
+    before = _ordinary_job_binding_state(c)
+    inputs = case['job_path'].read_bytes(), case['binding_path'].read_bytes()
+    result = _ordinary_job_binding_prepare(case)
+    expected = _ordinary_job_binding_expected(case)
+    assert result['request_path'] == str(case['request_path'])
+    assert result['request_sha256'] == _sha(case['request_path'])
+    assert result['resource_ledger'] == str(c['ledger'])
+    assert result['request'] == _json(case['request_path']) == expected
+    assert result['prepared'] is True
+    assert result['admitted'] is result['authority_granted'] is result['admission_attempted'] is False
+    assert result['job_sha256'] == _sha(case['job_path'])
+    assert result['binding_sha256'] == _sha(case['binding_path'])
+    assert len(result['request']['source_sha256']) == 7
+    assert case['request_path'].parent != case['attempt'] and not case['request_path'].is_symlink()
+    assert case['request_path'].stat().st_nlink == 1
+    owned = _owner(c, dict(case['owner_kwargs'], validation_manifest_path=case['request_path'],
+                          frozen_validation_manifest_sha256=result['request_sha256']))
+    assert type(owned) is validation.ValidationResourceReservation and owned.request == expected
+    assert owned._entered is False and owned._opened is False
+    assert owned._record is None and owned._lease is None and owned._child is None
+    assert _ordinary_job_binding_state(c) == before
+    assert (case['job_path'].read_bytes(),case['binding_path'].read_bytes()) == inputs
+    assert next(case['attempt'].iterdir(),None) is None
+
+
+def test_ordinary_job_binding_uses_readonly_existing_inspector_only(private_control, monkeypatch):
+    c = private_control; case = _ordinary_job_binding_case(c)
+    before = _ordinary_job_binding_state(c); old_clock = native.resource_operation_deadline()
+    original, calls = existing.open_existing_scheduler, []
+    def observe_existing_inspection(state_path, policy_sha256, *, inspection_only=False):
+        clock = native.resource_operation_deadline()
+        assert clock is not None and clock.cleanup_only is False
+        assert clock.work_deadline_monotonic == clock.native_deadline_monotonic
+        calls.append((Path(state_path),policy_sha256,inspection_only))
+        return original(state_path,policy_sha256,inspection_only=inspection_only)
+    def forbidden(*args,**kwargs):
+        raise AssertionError('preparation must not acquire, persist, or open a workload')
+    monkeypatch.setattr(existing,'open_existing_scheduler',observe_existing_inspection)
+    monkeypatch.setattr(native.GlobalResourceScheduler,'acquire',forbidden)
+    monkeypatch.setattr(native_disk.DaemonResourceReservation,'_write',forbidden)
+    monkeypatch.setattr(validation.ValidationResourceReservation,'open',forbidden)
+    assert _ordinary_job_binding_prepare(case)['admission_attempted'] is False
+    assert calls == [(c['scheduler'].state_path,c['policy_digest'],True)]
+    assert native.resource_operation_deadline() is old_clock
+    assert _ordinary_job_binding_state(c) == before
+    assert next(case['attempt'].iterdir(),None) is None
+
+
+@pytest.mark.parametrize('which,offered',[
+    ('job',None),('job','A'*64),('job','0'*64),
+    ('binding',None),('binding','A'*64),('binding','0'*64)])
+def test_ordinary_job_binding_requires_both_exact_hashes(private_control,which,offered):
+    c = private_control; case = _ordinary_job_binding_case(c); before = _ordinary_job_binding_state(c)
+    key = 'expected_job_sha256' if which == 'job' else 'expected_binding_sha256'
+    with pytest.raises(_ordinary_job_binding_errors()):
+        _ordinary_job_binding_prepare(case,**{key:offered})
+    assert not case['request_path'].exists() and _ordinary_job_binding_state(c) == before
+
+
+@pytest.mark.parametrize('offered',[0,True,float('nan'),61])
+def test_ordinary_job_binding_requires_bounded_inspection_window(private_control,offered):
+    c = private_control; case = _ordinary_job_binding_case(c); before = _ordinary_job_binding_state(c)
+    with pytest.raises(ValueError): _ordinary_job_binding_prepare(case,inspection_timeout_seconds=offered)
+    assert not case['request_path'].exists() and _ordinary_job_binding_state(c) == before
+
+
+@pytest.mark.parametrize('fault',[
+    'schema','extra-field','duplicate-field','argv-string','duplicate-check',
+    'cpu-zero','cpu-bool','memory-zero','child-zero','storage-zero','storage-above-limit',
+    'timeout-zero','timeout-nonfinite','process-scope','empty-sources','relative-source','changed-source-hash'])
+def test_ordinary_job_binding_closed_job_budget_and_source_guards(private_control,fault):
+    c = private_control; case = _ordinary_job_binding_case(c); job = case['job']
+    if fault == 'schema': job['schema'] = 'owned-validation-job/v2'
+    elif fault == 'extra-field': job['resource_ledger'] = str(c['ledger'])
+    elif fault == 'argv-string': job['argv'] = 'python check.py'
+    elif fault == 'duplicate-check': job['selected_checks'] *= 2
+    elif fault == 'cpu-zero': job['cpu_slots'] = 0
+    elif fault == 'cpu-bool': job['cpu_slots'] = True
+    elif fault == 'memory-zero': job['memory_mb'] = 0
+    elif fault == 'child-zero': job['child_process_slots'] = 0
+    elif fault == 'storage-zero': job['storage_bytes'] = 0
+    elif fault == 'storage-above-limit': job['storage_bytes'] = case['binding']['expected_ledger_limit_bytes']+1
+    elif fault == 'timeout-zero': job['timeout_seconds'] = 0
+    elif fault == 'timeout-nonfinite': job['timeout_seconds'] = float('nan')
+    elif fault == 'process-scope': job['process_scope'] = 'isolated_process_group'
+    elif fault == 'empty-sources': job['source_sha256'] = {}
+    elif fault == 'relative-source': job['source_sha256'] = {'relative.py':'a'*64}
+    elif fault == 'changed-source-hash': job['source_sha256'][str(c['source'])] = '0'*64
+    _write_json(case['job_path'],job)
+    if fault == 'duplicate-field':
+        raw = case['job_path'].read_bytes()
+        case['job_path'].write_bytes(b'{"schema":"owned-validation-job/v1",'+raw[1:])
+    before = _ordinary_job_binding_state(c)
+    with pytest.raises(_ordinary_job_binding_errors()): _ordinary_job_binding_prepare(case)
+    assert not case['request_path'].exists() and _ordinary_job_binding_state(c) == before
+    assert next(case['attempt'].iterdir(),None) is None
+
+
+@pytest.mark.parametrize('fault',[
+    'schema','extra-field','empty-roots','duplicate-roots','root-extra-field',
+    'root-device','root-inode','limit-zero','stale-limit','stale-policy'])
+def test_ordinary_job_binding_closed_binding_and_stale_identity_refuse(private_control,fault):
+    c = private_control; case = _ordinary_job_binding_case(c); binding = case['binding']
+    if fault == 'schema': binding['schema'] = 'owned-validation-existing-binding/v2'
+    elif fault == 'extra-field': binding['create_if_missing'] = True
+    elif fault == 'empty-roots': binding['expected_roots'] = []
+    elif fault == 'duplicate-roots': binding['expected_roots'] *= 2
+    elif fault == 'root-extra-field': binding['expected_roots'][0]['trusted'] = True
+    elif fault == 'root-device': binding['expected_roots'][0]['device'] += 1
+    elif fault == 'root-inode': binding['expected_roots'][0]['inode'] += 1
+    elif fault == 'limit-zero': binding['expected_ledger_limit_bytes'] = 0
+    elif fault == 'stale-limit': binding['expected_ledger_limit_bytes'] += 1
+    elif fault == 'stale-policy': binding['expected_scheduler_policy_sha256'] = '0'*64
+    _write_json(case['binding_path'],binding); before = _ordinary_job_binding_state(c)
+    with pytest.raises(_ordinary_job_binding_errors()): _ordinary_job_binding_prepare(case)
+    assert not case['request_path'].exists() and _ordinary_job_binding_state(c) == before
+    assert next(case['attempt'].iterdir(),None) is None
+
+
+@pytest.mark.parametrize('alias',['job-symlink','binding-symlink','job-hardlink',
+    'ledger-symlink','scheduler-symlink','root-symlink','request-parent-symlink'])
+def test_ordinary_job_binding_refuses_aliased_selected_paths(private_control,alias):
+    c = private_control; case = _ordinary_job_binding_case(c); parent = c['source'].parent
+    if alias in ('job-symlink','binding-symlink'):
+        key = 'job_path' if alias == 'job-symlink' else 'binding_path'
+        link = parent/(alias+'.json'); link.symlink_to(case[key]); case[key] = link
+    elif alias == 'job-hardlink': os.link(case['job_path'],parent/'extra-job-hardlink.json')
+    elif alias == 'request-parent-symlink':
+        link = parent/'request-parent-alias'; link.symlink_to(parent,target_is_directory=True)
+        case['request_path'] = link/case['request_path'].name
+    else:
+        key,target = {'ledger-symlink':('resource_ledger',c['ledger']),
+            'scheduler-symlink':('scheduler_state_path',c['scheduler'].state_path),
+            'root-symlink':('root',c['root'])}[alias]
+        link = parent/(alias+'-alias'); link.symlink_to(target,target_is_directory=alias=='root-symlink')
+        if key == 'root':
+            case['binding']['expected_roots'][0]['path'] = str(link)
+            case['job']['attempt_directory'] = case['job']['cwd'] = str(link/case['attempt'].name)
+            _write_json(case['job_path'],case['job'])
+        else: case['binding'][key] = str(link)
+        _write_json(case['binding_path'],case['binding'])
+    before = _ordinary_job_binding_state(c)
+    with pytest.raises(_ordinary_job_binding_errors()): _ordinary_job_binding_prepare(case)
+    assert not case['request_path'].exists() and _ordinary_job_binding_state(c) == before
+    assert next(case['attempt'].iterdir(),None) is None
+
+
+@pytest.mark.parametrize('fault',['nonempty-attempt','request-inside-attempt'])
+def test_ordinary_job_binding_preserves_attempt_and_external_export_boundary(private_control,fault):
+    c = private_control; case = _ordinary_job_binding_case(c)
+    if fault == 'nonempty-attempt': (case['attempt']/'retained.bin').write_bytes(b'keep fixture evidence')
+    else: case['request_path'] = case['attempt']/'request.json'
+    before = _ordinary_job_binding_state(c)
+    entries = {p.name:p.read_bytes() for p in case['attempt'].iterdir()}
+    with pytest.raises(_ordinary_job_binding_errors()): _ordinary_job_binding_prepare(case)
+    assert not case['request_path'].exists() and _ordinary_job_binding_state(c) == before
+    assert {p.name:p.read_bytes() for p in case['attempt'].iterdir()} == entries
+
+
+def test_ordinary_job_binding_export_is_exclusive(private_control):
+    c = private_control; case = _ordinary_job_binding_case(c); retained = b'original caller evidence\n'
+    case['request_path'].write_bytes(retained); before = _ordinary_job_binding_state(c)
+    with pytest.raises(_ordinary_job_binding_errors()): _ordinary_job_binding_prepare(case)
+    assert case['request_path'].read_bytes() == retained and _ordinary_job_binding_state(c) == before
+    assert next(case['attempt'].iterdir(),None) is None
+
+
+def test_ordinary_job_binding_unrelated_reservations_and_repeated_preparation(private_control):
+    c = private_control; case = _ordinary_job_binding_case(c)
+    first = _ordinary_job_binding_prepare(case)
+    root_count = sys.path.count(str(case['module'].ROOT))
+    state = _json(c['ledger']); added = deepcopy(state['reservations']['foreign-retained'])
+    added['reservation_id'] = 'another-unrelated-retained'
+    state['reservations'][added['reservation_id']] = added; _write_json(c['ledger'],state)
+    before = _ordinary_job_binding_state(c)
+    second = _ordinary_job_binding_prepare(case,request_path=case['request_path'].with_name('second-request.json'))
+    assert second['request'] == first['request']
+    assert second['admission_attempted'] is first['admission_attempted'] is False
+    assert sys.path.count(str(case['module'].ROOT)) == root_count
+    assert _ordinary_job_binding_state(c) == before
+    assert _json(c['ledger'])['reservations']['another-unrelated-retained'] == added
+    assert next(case['attempt'].iterdir(),None) is None
+
+
+def test_ordinary_job_binding_requires_existing_inspection_lock(private_control):
+    c = private_control; case = _ordinary_job_binding_case(c); state = c['scheduler'].state_path
+    lock = state.with_name(state.name+'.lock'); retained = lock.with_name(lock.name+'.retained')
+    assert lock.is_file(); lock.rename(retained); before = _ordinary_job_binding_state(c)
+    try:
+        with pytest.raises(_ordinary_job_binding_errors()): _ordinary_job_binding_prepare(case)
+        assert not lock.exists() and not case['request_path'].exists()
+        assert _ordinary_job_binding_state(c) == before
+    finally:
+        assert not lock.exists(); retained.rename(lock)
+    assert next(case['attempt'].iterdir(),None) is None
+
+
+
+def test_ordinary_job_binding_cli_prepare_only_has_no_owner_or_payload(private_control,monkeypatch):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    before = _ordinary_job_binding_state(c)
+    def forbidden(*args,**kwargs):
+        raise AssertionError('prepare-only must not construct/open an owner or execute a payload')
+    _ordinary_job_binding_sys(module,monkeypatch,fresh=True)
+    monkeypatch.setattr(validation.ValidationResourceReservation,'__init__',forbidden)
+    monkeypatch.setattr(native.GlobalResourceScheduler,'acquire',forbidden)
+    monkeypatch.setattr(native_disk.DaemonResourceReservation,'_write',forbidden)
+    monkeypatch.setattr(module.subprocess,'Popen',forbidden)
+    assert module.main(_ordinary_job_binding_cli(case)+['--prepare-only']) == 0
+    assert _json(case['request_path']) == _ordinary_job_binding_expected(case)
+    assert _ordinary_job_binding_state(c) == before
+    assert next(case['attempt'].iterdir(),None) is None
+
+
+@pytest.mark.parametrize('legacy_flags',[
+    ['--request','/unread-mixed/request.json'],['--expected-request-sha256','0'*64],
+    ['--resource-ledger','/unread-mixed/ledger.json'],['--_child']])
+def test_ordinary_job_binding_cli_mixed_flags_refuse_before_io(private_control,monkeypatch,legacy_flags):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    before = _ordinary_job_binding_state(c)
+    def forbidden(*args,**kwargs): raise AssertionError('mixed modes must refuse before input IO')
+    _ordinary_job_binding_sys(module,monkeypatch,fresh=True)
+    monkeypatch.setattr(module,'snapshot',forbidden)
+    monkeypatch.setattr(module,'prepare_ordinary_validation_request',forbidden)
+    with pytest.raises((SystemExit,ValueError)):
+        module.main(_ordinary_job_binding_cli(case)+legacy_flags)
+    assert not case['request_path'].exists() and _ordinary_job_binding_state(c) == before
+    assert next(case['attempt'].iterdir(),None) is None
+
+
+@pytest.mark.parametrize('route',['job','legacy'])
+def test_ordinary_job_binding_cli_preserves_fresh_package_boundary(private_control,monkeypatch,route):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    if route == 'legacy':
+        result = _ordinary_job_binding_prepare(case)
+        arguments = ['--request',result['request_path'],'--expected-request-sha256',
+                     result['request_sha256'],'--resource-ledger',result['resource_ledger']]
+    else: arguments = _ordinary_job_binding_cli(case)
+    before = _ordinary_job_binding_state(c)
+    def forbidden_owner(*args,**kwargs): raise AssertionError('nonfresh script must not construct an owner')
+    def forbidden_preparation(*args,**kwargs):
+        raise AssertionError('job freshness must precede preparation imports')
+    _ordinary_job_binding_sys(module,monkeypatch,fresh=False)
+    monkeypatch.setattr(validation.ValidationResourceReservation,'__init__',forbidden_owner)
+    if route == 'job': monkeypatch.setattr(module,'prepare_ordinary_validation_request',forbidden_preparation)
+    with pytest.raises(RuntimeError,match='fresh'): module.main(arguments)
+    if route == 'job': assert not case['request_path'].exists()
+    assert _ordinary_job_binding_state(c) == before
+    assert next(case['attempt'].iterdir(),None) is None
+
+
+@pytest.mark.parametrize('route',['job','legacy'])
+def test_ordinary_job_binding_cli_routes_to_same_actual_owner_open(private_control,monkeypatch,route):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    if route == 'legacy':
+        result = _ordinary_job_binding_prepare(case)
+        arguments = ['--request',result['request_path'],'--expected-request-sha256',
+                     result['request_sha256'],'--resource-ledger',result['resource_ledger']]
+    else: arguments = _ordinary_job_binding_cli(case)
+    before, observed = _ordinary_job_binding_state(c), []
+    class StopAtMaintainedOwnerOpen(RuntimeError): pass
+    sentinel = StopAtMaintainedOwnerOpen('modeled stop before resource admission')
+    def observe_maintained_owner_open(self):
+        assert type(self) is validation.ValidationResourceReservation
+        assert self.request == _ordinary_job_binding_expected(case)
+        assert self._entered is False and self._opened is False
+        assert self._record is None and self._lease is None and self._child is None
+        observed.append(self)
+        raise sentinel
+    def forbidden(*args,**kwargs): raise AssertionError('routing must stop before admission or payload')
+    _ordinary_job_binding_sys(module,monkeypatch,fresh=True)
+    monkeypatch.setattr(validation.ValidationResourceReservation,'open',observe_maintained_owner_open)
+    monkeypatch.setattr(native.GlobalResourceScheduler,'acquire',forbidden)
+    monkeypatch.setattr(native_disk.DaemonResourceReservation,'_write',forbidden)
+    monkeypatch.setattr(module.subprocess,'Popen',forbidden)
+    with pytest.raises(StopAtMaintainedOwnerOpen) as caught: module.main(arguments)
+    assert caught.value is sentinel and len(observed) == 1
+    assert _json(case['request_path']) == _ordinary_job_binding_expected(case)
+    assert _ordinary_job_binding_state(c) == before
+
+
+def test_ordinary_job_binding_indented_request_bound_precedes_source_io(private_control,monkeypatch):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']; limit = 1024*1024
+    original = deepcopy(case['job']['source_sha256']); missing = 512-len(original)
+    def fill(padding):
+        return dict(original, **{'/unopened-size-fixture/%04d-'%i+'x'*padding:'a'*64 for i in range(missing)})
+    # The maintained gate bounds its compact common projection as well as the
+    # job. Select the largest accepted padding without writing candidate jobs.
+    low, high, best = 0, 4000, None
+    for _ in range(12):
+        if low > high: break
+        padding = (low+high)//2
+        sources = fill(padding)
+        candidate = dict(case['job'],source_sha256=sources)
+        compact = json.dumps(candidate,sort_keys=True,separators=(',',':'),allow_nan=False).encode()+b'\n'
+        expected = _ordinary_job_binding_expected(case)
+        expected['source_sha256'] = sources
+        raw = json.dumps(expected,sort_keys=True,indent=2,allow_nan=False).encode()+b'\n'
+        if len(compact) <= limit and module._ordinary_scratch_no_child_request_shape(expected,raw):
+            best = sources, expected, raw, compact
+            low = padding+1
+        else:
+            high = padding-1
+    assert low > high and best is not None
+    sources, expected, raw, compact = best
+    assert len(compact) <= limit < len(raw)
+    case['job']['source_sha256'] = sources
+    _write_json(case['job_path'],case['job'])
+    assert len(case['job_path'].read_bytes()) <= limit < len(raw)
+    assert module._ordinary_scratch_no_child_request_shape(expected,raw) is True
+    before = _ordinary_job_binding_state(c)
+    def forbidden(*args,**kwargs): raise AssertionError('oversized export must fail before source IO or write')
+    monkeypatch.setattr(module,'_lifecycle_source_guard',forbidden)
+    monkeypatch.setattr(module,'_ordinary_preparation_resources',forbidden)
+    monkeypatch.setattr(module,'immutable_json',forbidden)
+    with pytest.raises(ValueError): _ordinary_job_binding_prepare(case)
+    assert not case['request_path'].exists() and _ordinary_job_binding_state(c) == before
+    assert next(case['attempt'].iterdir(),None) is None
+
+
+def test_ordinary_job_binding_cli_refuses_root_drift_before_owner_open(private_control, monkeypatch):
+    control = private_control
+    case = _ordinary_job_binding_case(control)
+    module = case['module']
+    root = control['root']
+    retired_root = root.with_name('retired-outputs')
+    original_ledger = _json(control['ledger'])
+    scheduler_before = control['scheduler'].state_path.read_bytes()
+    prepare = module.prepare_ordinary_validation_request
+    observed = []
+
+    def prepare_then_rotate_fixture_root(*args, **kwargs):
+        prepared = prepare(*args, **kwargs)
+        root.rename(retired_root)
+        root.mkdir(mode=0o700)
+        case['attempt'].mkdir(mode=0o700)
+        rotated_ledger = deepcopy(original_ledger)
+        rotated_ledger['roots'] = [native_disk._root_identity(root)]
+        assert rotated_ledger['roots'] != case['binding']['expected_roots']
+        _write_json(control['ledger'], rotated_ledger)
+        observed.append(control['ledger'].read_bytes())
+        return prepared
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('changed bound root must refuse before admission or payload')
+
+    _ordinary_job_binding_sys(module, monkeypatch, fresh=True)
+    monkeypatch.setattr(module, 'prepare_ordinary_validation_request', prepare_then_rotate_fixture_root)
+    monkeypatch.setattr(validation.ValidationResourceReservation, 'open', forbidden)
+    monkeypatch.setattr(native.GlobalResourceScheduler, 'acquire', forbidden)
+    monkeypatch.setattr(native_disk.DaemonResourceReservation, '_write', forbidden)
+    monkeypatch.setattr(module.subprocess, 'Popen', forbidden)
+    with pytest.raises(ValueError, match='selected existing root identity changed before admission'):
+        module.main(_ordinary_job_binding_cli(case))
+
+    assert [control['ledger'].read_bytes()] == observed
+    assert control['scheduler'].state_path.read_bytes() == scheduler_before
+    assert _json(control['ledger'])['reservations'] == original_ledger['reservations']
+    assert _json(case['request_path']) == _ordinary_job_binding_expected(case)
+    assert not tuple(case['attempt'].iterdir())
+    assert not tuple((retired_root / case['attempt'].name).iterdir())

@@ -2432,13 +2432,236 @@ def _report_validation_watchdog_shutdown(monitor, finished, state, *,
         pass
 
 
+
+ORDINARY_VALIDATION_JOB_SCHEMA = 'owned-validation-job/v1'
+ORDINARY_VALIDATION_EXISTING_BINDING_SCHEMA = 'owned-validation-existing-binding/v1'
+
+
+def _ordinary_preparation_need(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _ordinary_preparation_path(value, label):
+    _ordinary_preparation_need(isinstance(value, (str, Path)), label + ' path required')
+    spelling = str(value)
+    _ordinary_preparation_need(spelling.startswith('/') and '\x00' not in spelling
+        and 0 < len(spelling.encode('utf-8')) <= 4096
+        and (spelling == '/' or all(part not in ('', '.', '..')
+             for part in spelling[1:].split('/'))), label + ' must be an absolute plain path')
+    return Path(spelling)
+
+
+def _ordinary_preparation_decode(raw, label):
+    def pairs(items):
+        value = {}
+        for key, item in items:
+            _ordinary_preparation_need(key not in value, 'duplicate ' + label + ' field')
+            value[key] = item
+        return value
+    def nonfinite(_):
+        raise ValueError('nonfinite ' + label)
+    try:
+        return json.loads(raw, object_pairs_hook=pairs, parse_constant=nonfinite)
+    except (ValueError, UnicodeError) as error:
+        raise ValueError('invalid ' + label + ' JSON') from error
+
+
+def _ordinary_preparation_document(path, expected_sha256, label):
+    path = _ordinary_preparation_path(path, label)
+    _ordinary_preparation_need(type(expected_sha256) is str
+        and len(expected_sha256) == 64
+        and all(char in '0123456789abcdef' for char in expected_sha256),
+        'independent ' + label + ' SHA256 required')
+    raw = snapshot(path)
+    _ordinary_preparation_need(hashlib.sha256(raw).hexdigest() == expected_sha256,
+        label + ' SHA256 differs')
+    return path, raw, _ordinary_preparation_decode(raw, label)
+
+
+def _ordinary_preparation_resources():
+    """Import only the same source tree; module import itself stays stdlib-only."""
+    package = sys.modules.get('ipfs_datasets_py')
+    _ordinary_preparation_need(package is None or
+        list(getattr(package, '__path__', [])) == [str(ROOT/'ipfs_datasets_py')],
+        'different resource package already loaded')
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        autoencoder_daemon_resources as host,
+        existing_resource_scheduler as existing,
+        resource_scheduler as native,
+    )
+    for module, name in ((host, 'autoencoder_daemon_resources.py'),
+                         (existing, 'existing_resource_scheduler.py'),
+                         (native, 'resource_scheduler.py')):
+        expected = ROOT/'ipfs_datasets_py/optimizers/logic_theorem_optimizer'/name
+        filename = getattr(module, '__file__', None)
+        origin = getattr(getattr(module, '__spec__', None), 'origin', None)
+        _ordinary_preparation_need(type(filename) is str and type(origin) is str
+            and Path(filename).resolve() == expected and Path(origin).resolve() == expected,
+            'different existing resource owner loaded')
+    return host, existing, native
+
+
+def prepare_ordinary_validation_request(job_path, *, expected_job_sha256,
+        binding_path, expected_binding_sha256, request_path,
+        inspection_timeout_seconds=5):
+    """Freeze a normal V5 request from independently pinned job and binding DATA.
+
+    The binding selects an existing ledger/root/limit scope and an existing
+    scheduler policy. Its expected identities never come from observed state.
+    Preparation uses the existing read-only scheduler inspector, not admission;
+    it reserves no capacity and writes only the new request. Full validation,
+    accounting, acquisition and cleanup remain in the original main/SDK path.
+    """
+    _ordinary_preparation_need(type(inspection_timeout_seconds) in (int, float)
+        and math.isfinite(inspection_timeout_seconds)
+        and 0 < inspection_timeout_seconds <= 60,
+        'finite preparation inspection timeout required')
+    job_path, job_raw, job = _ordinary_preparation_document(
+        job_path, expected_job_sha256, 'job')
+    binding_path, binding_raw, binding = _ordinary_preparation_document(
+        binding_path, expected_binding_sha256, 'existing binding')
+    job_fields = {'schema', 'argv', 'cwd', 'selected_checks', 'source_sha256',
+        'timeout_seconds', 'storage_bytes', 'memory_mb', 'cpu_slots',
+        'child_process_slots', 'attempt_directory', 'process_scope'}
+    binding_fields = {'schema', 'resource_ledger', 'expected_roots',
+        'expected_ledger_limit_bytes', 'scheduler_state_path',
+        'expected_scheduler_policy_sha256'}
+    _ordinary_preparation_need(type(job) is dict and set(job) == job_fields
+        and job['schema'] == ORDINARY_VALIDATION_JOB_SCHEMA,
+        'closed ordinary validation job required')
+    _ordinary_preparation_need(type(binding) is dict and set(binding) == binding_fields
+        and binding['schema'] == ORDINARY_VALIDATION_EXISTING_BINDING_SCHEMA,
+        'closed existing resource binding required')
+    limit = binding['expected_ledger_limit_bytes']
+    _ordinary_preparation_need(type(limit) is int and 0 < limit < 2**63,
+        'expected existing ledger limit required')
+    roots = binding['expected_roots']
+    _ordinary_preparation_need(type(roots) is list and 1 <= len(roots) <= 64,
+        'expected existing root identities required')
+    root_paths = []
+    for identity in roots:
+        _ordinary_preparation_need(type(identity) is dict
+            and set(identity) == {'path', 'device', 'inode'}
+            and type(identity['device']) is int and identity['device'] >= 0
+            and type(identity['inode']) is int and identity['inode'] > 0,
+            'exact existing root identity required')
+        path = _ordinary_preparation_path(identity['path'], 'existing root')
+        _ordinary_preparation_need(not any(path == other or path in other.parents
+            or other in path.parents for other in root_paths),
+            'existing resource roots overlap')
+        root_paths.append(path)
+    ledger_path = _ordinary_preparation_path(binding['resource_ledger'], 'existing ledger')
+    state_path = _ordinary_preparation_path(binding['scheduler_state_path'], 'existing scheduler')
+    request_path = _ordinary_preparation_path(request_path, 'prepared request')
+    attempt = _ordinary_preparation_path(job['attempt_directory'], 'attempt')
+    _ordinary_preparation_need(request_path not in (job_path, binding_path, ledger_path, state_path)
+        and request_path != attempt and attempt not in request_path.parents,
+        'prepared request must be outside the attempt and selected inputs')
+    value = {key: item for key, item in job.items() if key != 'schema'}
+    value.update(schema='owned-validation-request/v5',
+        roots=[str(path) for path in root_paths],
+        scheduler_state_path=str(state_path),
+        expected_scheduler_policy_sha256=binding['expected_scheduler_policy_sha256'],
+        expected_ledger_limit_bytes=limit,
+        outputs={name: str(attempt/name) for name in ('pytest', 'tmp', 'cache', 'db', 'exports', 'logs')},
+        declared_external_writable_paths=[],
+        ordinary_scratch_profile={'schema': 'owned-validation-ordinary-scratch-live/v1'})
+    request_raw = json.dumps(value, sort_keys=True, indent=2, allow_nan=False).encode()+b'\n'
+    _ordinary_preparation_need(len(request_raw) <= 1024*1024,
+        'prepared request byte bound exceeded')
+    _ordinary_preparation_need(_ordinary_scratch_no_child_request_shape(value, request_raw),
+        'ordinary job or binding request fields differ')
+    _ordinary_preparation_need(job['storage_bytes'] <= limit,
+        'job storage promise exceeds selected ledger limit')
+    _lifecycle_source_guard(value)
+    host, existing, native = _ordinary_preparation_resources()
+    for path, identity in zip(root_paths, roots):
+        _ordinary_preparation_need(host._root_identity(host._safe_path(path, directory=True)) == identity,
+            'selected existing root identity differs')
+    host._safe_path(job['cwd'], directory=True)
+    host._safe_path(attempt, directory=True)
+    host._safe_path(request_path, missing=True)
+    _ordinary_preparation_need(any(root in attempt.parents for root in root_paths),
+        'attempt must be below a selected existing root')
+    attempt_identity = host._root_identity(attempt)
+    info = attempt.lstat()
+    _ordinary_preparation_need(info.st_uid == os.geteuid()
+        and not stat.S_IMODE(info.st_mode) & 0o077 and not any(attempt.iterdir()),
+        'private empty attempt required')
+    ledger = _ordinary_preparation_decode(snapshot(ledger_path, host.MAX_LEDGER_BYTES), 'existing ledger')
+    _ordinary_preparation_need(type(ledger) is dict
+        and set(ledger) == {'schema', 'roots', 'limit_bytes', 'reservations'}
+        and ledger['schema'] == host.SCHEMA and ledger['roots'] == roots
+        and type(ledger['limit_bytes']) is int and ledger['limit_bytes'] == limit
+        and type(ledger['reservations']) is dict,
+        'selected existing ledger root or limit scope differs')
+    deadline = time.monotonic()+float(inspection_timeout_seconds)
+    with native.resource_admission_deadline(
+            work_deadline_monotonic=deadline, native_deadline_monotonic=deadline):
+        existing.open_existing_scheduler(state_path,
+            binding['expected_scheduler_policy_sha256'], inspection_only=True)
+    _ordinary_preparation_need(snapshot(job_path) == job_raw
+        and snapshot(binding_path) == binding_raw,
+        'pinned preparation inputs changed')
+    _ordinary_preparation_need(host._root_identity(attempt) == attempt_identity
+        and not any(attempt.iterdir()), 'prepared attempt changed')
+    for path, identity in zip(root_paths, roots):
+        _ordinary_preparation_need(host._root_identity(path) == identity,
+            'selected existing root changed')
+    immutable_json(request_path, value)
+    frozen = snapshot(request_path)
+    digest = hashlib.sha256(frozen).hexdigest()
+    _ordinary_preparation_need(frozen == request_raw
+        and _ordinary_scratch_no_child_request_shape(value, frozen),
+        'frozen prepared request differs')
+    return {'request_path': str(request_path), 'request_sha256': digest,
+        'resource_ledger': str(ledger_path), 'request': value,
+        'prepared': True, 'admitted': False, 'authority_granted': False,
+        'admission_attempted': False, 'job_sha256': expected_job_sha256,
+        'binding_sha256': expected_binding_sha256}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--request',required=True,type=Path)
-    parser.add_argument('--expected-request-sha256',required=True)
+    parser.add_argument('--request',type=Path)
+    parser.add_argument('--expected-request-sha256')
     parser.add_argument('--resource-ledger',type=Path)
     parser.add_argument('--_child',action='store_true',help=argparse.SUPPRESS)
+    parser.add_argument('--job',type=Path)
+    parser.add_argument('--expected-job-sha256')
+    parser.add_argument('--binding',type=Path)
+    parser.add_argument('--expected-binding-sha256')
+    parser.add_argument('--prepared-request',type=Path)
+    parser.add_argument('--prepare-only',action='store_true')
     args = parser.parse_args(argv)
+    prepared_mode = any((args.job is not None, args.expected_job_sha256 is not None,
+        args.binding is not None, args.expected_binding_sha256 is not None,
+        args.prepared_request is not None, args.prepare_only))
+    legacy_mode = any((args.request is not None, args.expected_request_sha256 is not None,
+        args.resource_ledger is not None, args._child))
+    if prepared_mode and legacy_mode:
+        parser.error('job preparation and legacy request modes cannot be mixed')
+    if prepared_mode:
+        if any(value is None for value in (args.job, args.expected_job_sha256,
+                args.binding, args.expected_binding_sha256, args.prepared_request)):
+            parser.error('job, binding, their independent hashes and prepared-request are required')
+        if 'ipfs_datasets_py' in sys.modules:
+            raise RuntimeError('run owned validation in a fresh process')
+        prepared = prepare_ordinary_validation_request(args.job,
+            expected_job_sha256=args.expected_job_sha256, binding_path=args.binding,
+            expected_binding_sha256=args.expected_binding_sha256,
+            request_path=args.prepared_request)
+        if args.prepare_only:
+            print(json.dumps(prepared, sort_keys=True, allow_nan=False))
+            return 0
+        args.request = Path(prepared['request_path'])
+        args.expected_request_sha256 = prepared['request_sha256']
+        args.resource_ledger = Path(prepared['resource_ledger'])
+    elif args.request is None or args.expected_request_sha256 is None:
+        parser.error('--request and --expected-request-sha256 are required')
     if args._child:
         child_main(args.request,args.expected_request_sha256)
         return 0
@@ -2454,7 +2677,7 @@ def main(argv=None):
             raise ValueError('launcher source must be explicitly pinned')
     # Resolve the source tree from this script, before importing the package.
     # Never reuse a package imported from the editable HACC installation.
-    if 'ipfs_datasets_py' in sys.modules:
+    if 'ipfs_datasets_py' in sys.modules and not prepared_mode:
         raise RuntimeError('run owned validation in a fresh process')
     sys.path.insert(0,str(ROOT))
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.validation_run_resources import (
@@ -2471,6 +2694,11 @@ def main(argv=None):
             expected_scheduler_policy_sha256=value['expected_scheduler_policy_sha256'],
             validation_manifest_path=args.request,frozen_validation_manifest_sha256=args.expected_request_sha256,
             timeout_seconds=value['timeout_seconds'])
+        if prepared_mode:
+            _, _, binding = _ordinary_preparation_document(
+                args.binding, args.expected_binding_sha256, 'existing binding')
+            _ordinary_preparation_need(owner.root_identities == binding['expected_roots'],
+                'selected existing root identity changed before admission')
     except BaseException as error:
         # This branch precedes owner.open, signal handlers and every child path.
         # Keep the original exception/exit while publishing bounded typed facts.

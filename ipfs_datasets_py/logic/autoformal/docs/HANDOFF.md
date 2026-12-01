@@ -5149,3 +5149,20 @@ Both mutation controls returned a stale result before this change. All
 inputs. The separate source-bound and aggregate cohort reached its local
 time limit before writing JUnit. Its outcome remains unqualified.
 [Local qualification](/tmp/LegalIR-2638-rich-v2-closing-fence-qcew19kz/actual-current-rich-v2-callback-32-closed.json)
+
+
+### Prepare ordinary validation from a pinned job and existing binding
+
+The existing owned validation CLI accepts independently hashed JOB and BINDING
+files. Prepare-only freezes an ordinary V5 request through the existing
+read-only scheduler inspector. Automatic mode continues through the existing
+admission and cleanup owner with the same ledger limit and scheduler policy.
+It revalidates the bound root identities before opening admission.
+The explicit request and child modes remain available.
+
+A private root-rotation fixture reached the owner open boundary before the
+root identity check was added. It now refuses before admission. All 116
+selected ordinary cases passed, including the retained capacity, legacy
+and post-attachment lock controls. These fixtures supplied no live decoder
+binding or execution result.
+[Local qualification](/tmp/LegalIR-ff3c-existing-job-binding-9ywlg7j7/actual-current-job-binding-116-closed.json)
