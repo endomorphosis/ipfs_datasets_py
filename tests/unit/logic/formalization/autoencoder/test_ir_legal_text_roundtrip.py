@@ -1644,3 +1644,86 @@ def test_quoted_profile_refuses_blank_object_without_inventing_slot(bundle, actu
     assert refused["recompilation"]["exact_predicted_ir"] is False
     assert accepted["recompilation"]["exact_predicted_ir"] is True
     assert result["rendering_information"]["rendered_row_count"] == 1
+
+
+
+def _roundtrip_training_vocabulary_pin(tmp_path, bundle, *, contamination=None):
+    heldout = bundle["corpus"]["rows"][0]
+    training_row = {
+        **clone(heldout),
+        "id": "train-vocabulary-only",
+        "group_id": "train-vocabulary-group",
+        "split": "train",
+        "source_text": "A registrar must approve a notice.",
+        "target": rule(),
+    }
+    if contamination == "id":
+        training_row["id"] = heldout["id"]
+    elif contamination == "group":
+        training_row["group_id"] = heldout["group_id"]
+    elif contamination == "text":
+        training_row["source_text"] = heldout["source_text"]
+    training_row["source_sha256"] = hashlib.sha256(training_row["source_text"].encode("utf-8")).hexdigest()
+    rows = [training_row]
+    if contamination == "split":
+        extra = {
+            **clone(training_row),
+            "id": "validation-in-training-file",
+            "group_id": "validation-only-group",
+            "split": "validation",
+            "source_text": "The registrar may approve a notice.",
+        }
+        extra["source_sha256"] = hashlib.sha256(extra["source_text"].encode("utf-8")).hexdigest()
+        rows.append(extra)
+    training = {"rows": rows, "source_embeddings": clone(bundle["corpus"]["source_embeddings"])}
+    training_raw = raw(training)
+    path = tmp_path / "train-vocabulary.json"
+    path.write_bytes(training_raw)
+    pin = "0" * 64 if contamination == "pin" else hashlib.sha256(training_raw).hexdigest()
+    return {"path": str(path), "bytes": len(training_raw), "sha256": pin}
+
+
+def test_deterministic_source_baseline_uses_pinned_train_vocabulary_and_fixed_grammar(
+        bundle, tmp_path, actual_roundtrip_owner):
+    pin = _roundtrip_training_vocabulary_pin(tmp_path, bundle)
+    legacy = _score_actual_roundtrip(actual_roundtrip_owner, bundle)
+    assert "deterministic_source_baseline" not in legacy
+
+    result = _score_actual_roundtrip(actual_roundtrip_owner, bundle, training_vocabulary_corpus_pin=pin)
+    assert result["counts"] == legacy["counts"]
+    assert result["rows"] == legacy["rows"]
+    baseline = result["deterministic_source_baseline"]
+    expected = dict(attempted=2, compiled=1, exact_ir=1, abstained=1, failed=0, outside_single_rule_profile=0)
+    assert {name: baseline["counts"][name] for name in expected} == expected
+    assert [(row["id"], row["outcome"], row["exact_ir"]) for row in baseline["rows"]] == [
+        ("row-0", "compiled", True),
+        ("row-1", "abstained", False),
+    ]
+    assert result["proof_authority"] is result["semantic_correctness_qualified"] is False
+    assert result["model_inference_executed_by_scorer"] is False
+
+
+@pytest.mark.parametrize("contamination", ["id", "group", "text", "split", "pin"])
+def test_deterministic_source_baseline_refuses_contaminated_training_or_wrong_pin(
+        bundle, tmp_path, actual_roundtrip_owner, contamination):
+    pin = _roundtrip_training_vocabulary_pin(tmp_path, bundle, contamination=contamination)
+    with pytest.raises(actual_roundtrip_owner.LegalTextRoundTripError):
+        _score_actual_roundtrip(actual_roundtrip_owner, bundle, training_vocabulary_corpus_pin=pin)
+
+
+def test_deterministic_source_baseline_does_not_borrow_test_target_vocabulary(
+        bundle, tmp_path, actual_roundtrip_owner):
+    heldout = bundle["corpus"]["rows"][0]
+    heldout["source_text"] = "The inspector must approve the notice."
+    heldout["source_sha256"] = hashlib.sha256(heldout["source_text"].encode("utf-8")).hexdigest()
+    heldout["target"] = rule("inspector")
+    bundle["repin"]()
+    pin = _roundtrip_training_vocabulary_pin(tmp_path, bundle)
+
+    result = _score_actual_roundtrip(actual_roundtrip_owner, bundle, training_vocabulary_corpus_pin=pin)
+    assert result["rows"][0]["exact_ir"] is True
+    baseline = result["deterministic_source_baseline"]
+    assert baseline["counts"]["compiled"] == baseline["counts"]["exact_ir"] == 0
+    assert baseline["counts"]["abstained"] == 2
+    actual = baseline["rows"][0]
+    assert (actual["id"], actual["outcome"], actual["exact_ir"]) == (heldout["id"], "abstained", False)

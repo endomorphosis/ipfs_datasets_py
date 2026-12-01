@@ -96,3 +96,35 @@ separately reproduced a V1 action/object collision and exact recovery
 through the quoted V2 profile. The saved cohort was evaluated before this
 replay. Neither model inference nor training was rerun.
 [Replay evidence](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/legal384-quoted-prose-cycle.json.DATA)
+
+
+
+## Deterministic source baseline with a pinned training vocabulary
+
+Pass `training_vocabulary_corpus_pin` to compare the saved prediction
+arm with the existing `explicit-qualifier-single-rule/v1` compiler.
+The training pin uses the original corpus descriptor shape with path,
+byte count, and SHA-256. The scorer builds one vocabulary using only
+that train file, then verifies that its row IDs, group IDs, and source
+hashes are disjoint from the test file. The canonical compiler receives
+only the selected source text and that vocabulary. All references stay on
+the scorer side. The opt-in comparison returns a separate baseline
+report and keeps the saved prediction arm unchanged.
+
+```python
+comparison = score_legal_original_text_roundtrip(
+    corpus_pin, captured_inputs, candidate_report,
+    training_vocabulary_corpus_pin=train_pin,
+)
+```
+
+The archived comparison uses the original 180 training rows and the
+exact 60 test inputs and saved predictions. The fixed compiler reached
+30/60 exact IR matches and 30/60 abstentions. Its entire supported
+wording style compiled exactly and its other style was unsupported.
+The saved decoder reached 3/60 exact. The exact cases break down into
+two shared, 28 deterministic-only, one saved-decoder-only, and 29 neither.
+All selected rows remain in both denominators. Vocabulary derivation
+uses the stored training targets. This comparison uses no new predictions
+or fitting and measures historically evaluated, authored rules.
+[Archived comparison](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/legal384-deterministic-source-baseline.json.DATA)

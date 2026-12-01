@@ -185,6 +185,97 @@ def _corpus(pin, maximum):
     return value, indexed
 
 
+
+def _ir_agreement(candidate, reference):
+    return {
+        "exact_ir": candidate is not None and _raw(candidate) == _raw(reference),
+        "facets": {field: candidate is not None and candidate["rules"][0][field] == reference["rules"][0][field]
+                   for field in _FACETS},
+    }
+
+
+def _training_vocabulary(training_rows):
+    from ...legal_ir.canonical_contracts import CanonicalAtomVocabulary
+
+    rules = [row["target"]["rules"][0] for row in training_rows]
+    return CanonicalAtomVocabulary(
+        actors=tuple(sorted({rule["actor"] for rule in rules})),
+        actions=tuple(sorted({rule["action"] for rule in rules})),
+        objects=tuple(sorted({rule["object"] for rule in rules})),
+        qualifiers=tuple(sorted({atom for rule in rules
+                                 for facet in ("conditions", "exceptions", "temporal")
+                                 for atom in rule[facet]})),
+    )
+
+
+def _require_disjoint_baseline_splits(training_rows, test_rows):
+    _require(all(row["split"] == "test" for row in test_rows),
+             "baseline requires a separate test split")
+    for field in ("id", "group_id", "source_sha256"):
+        train = {row[field] for row in training_rows}
+        test = {row[field] for row in test_rows}
+        _require(train.isdisjoint(test), f"baseline train and test {field} overlap")
+
+
+def _compile_deterministic_baseline(source_texts, vocabulary):
+    """Compile detached source with the fixed vocabulary before scoring references."""
+    from ...legal_ir.canonical_contracts import CompilerRequest, OperationStatus
+    from ...legal_ir.canonical_explicit_qualifiers import PROFILE, ExplicitQualifierCanonicalCompiler
+
+    compiler = ExplicitQualifierCanonicalCompiler()
+    outputs = []
+    for text in source_texts:
+        request = CompilerRequest(text, "legal-source-only-deterministic-baseline", vocabulary)
+        result = compiler.compile(request)
+        _require(result.request_cid == request.request_cid, "baseline result differs from compiler request")
+        outcome, candidate = result.status.value, None
+        if result.status is OperationStatus.SUCCESS:
+            possible = result.canonical_ir.to_dict()
+            if _rule_ir(possible) and not result.unsupported_semantics:
+                outcome, candidate = "compiled", possible
+            else:
+                outcome = "outside_single_rule_profile"
+        outputs.append({
+            "request_cid": request.request_cid,
+            "source_cid": request.source_cid,
+            "outcome": outcome,
+            "candidate_ir": candidate,
+            "diagnostic_code": result.diagnostics[0].code if result.diagnostics else None,
+        })
+    return PROFILE, compiler.configuration_cid, outputs
+
+
+def _score_deterministic_baseline(training_pin, training_rows, vocabulary, reference_rows):
+    profile, config_cid, outputs = _compile_deterministic_baseline(
+        [row["source_text"] for row in reference_rows], vocabulary)
+    rows = []
+    for output, reference in zip(outputs, reference_rows, strict=True):
+        candidate = output["candidate_ir"]
+        rows.append({"id": reference["id"], **output,
+                     "candidate_ir_sha256": _digest(candidate) if candidate is not None else None,
+                     **_ir_agreement(candidate, reference["target"])})
+    outcomes = Counter(row["outcome"] for row in rows)
+    counts = {key: outcomes[key] for key in ("compiled", "abstained", "failed", "outside_single_rule_profile")}
+    _require(outcomes.keys() <= counts.keys(), "unknown baseline compiler outcome")
+    counts.update(attempted=len(rows), exact_ir=sum(row["exact_ir"] for row in rows))
+    atoms = vocabulary.to_dict()
+    return {
+        "profile": profile,
+        "compiler_configuration_cid": config_cid,
+        "training_corpus_pin": training_pin,
+        "training_rows": len(training_rows),
+        "vocabulary_sha256": _digest(atoms),
+        "vocabulary_slot_counts": {name: len(values) for name, values in atoms.items()},
+        "split_disjointness_fields": ["id", "group_id", "source_sha256"],
+        "denominator": "all_captured_input_rows",
+        "counts": counts,
+        "rates": {"exact_ir": counts["exact_ir"] / len(rows), "compiled": counts["compiled"] / len(rows)},
+        "facets": {key: {"matched": sum(row["facets"][key] for row in rows), "total": len(rows)} for key in _FACETS},
+        "rows": rows,
+    }
+
+
+
 def _render_predicted_ir(predicted_ir, request_id):
     """Explicit optional owner boundary: no source, gold, vector or lookup key."""
     from ...legal_ir.canonical_contracts import CanonicalRoundTripIR, DecompilerRequest, OperationStatus
@@ -367,7 +458,7 @@ def _recompile_selected_prose(rendering, predicted_ir, reference_ir, recompiler)
 def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_report, *,
         render_canonical=False, renderer=None, max_edit_cells=2_000_000, max_reference_bytes=_MAX_JSON,
         recompile_rendered=False, recompiler=None, rendering_profile=None,
-        measure_rendering_collisions=False):
+        measure_rendering_collisions=False, training_vocabulary_corpus_pin=None):
     """Score an explicit cached cohort; never invoke its numerical decoder.
 
     Captured rows must be exactly ``{id, source_text, embedding}``. Gold remains
@@ -384,7 +475,10 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     rendering profile uses the existing literal grammar for rules both contracts
     represent exactly. In that profile, selected recompilation uses its built-in
     inverse. The optional collision diagnostic observes exact UTF-8 equality
-    across successfully rendered predicted IR payloads. Defaults are unchanged.
+    across successfully rendered predicted IR payloads. The optional TRAIN
+    pin selects a separate source-only compiler baseline on the same test
+    roster. It derives one vocabulary from the pinned training targets before
+    opening the test corpus. Defaults are unchanged.
     """
     _require(type(render_canonical) is bool and (renderer is None or render_canonical and callable(renderer)),
              "renderer requires explicit canonical-rendering selection")
@@ -405,8 +499,19 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
         "prose recompilation requires explicit rendering selection and a text-only callback")
     _require(type(max_edit_cells) is int and 1 <= max_edit_cells <= 4_000_000
         and type(max_reference_bytes) is int and 1 <= max_reference_bytes <= _MAX_JSON, "finite scoring budgets required")
+    training_pin = None
+    if training_vocabulary_corpus_pin is not None:
+        training_pin = _copy(training_vocabulary_corpus_pin)
+        training, _ = _corpus(training_pin, max_reference_bytes)
+        training_rows = training["rows"]
+        _require(all(row["split"] == "train" for row in training_rows),
+                 "baseline requires a separate training split")
+        vocabulary = _training_vocabulary(training_rows)
+
     pin, inputs, report = _copy(corpus_pin), _copy(captured_inputs), _copy(candidate_report)
     corpus, by_id = _corpus(pin, max_reference_bytes)
+    if training_pin is not None:
+        _require_disjoint_baseline_splits(training_rows, corpus["rows"])
     _require(type(inputs) is list and 1 <= len(inputs) <= 64, "one to 64 captured inputs required")
     seen, gold = set(), []
     for row in inputs:
@@ -418,6 +523,8 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
                  "captured source or vector differs from retained corpus")
         seen.add(row["id"])
         gold.append(expected)
+    baseline = (_score_deterministic_baseline(training_pin, training_rows, vocabulary, gold)
+                if training_pin is not None else None)
     top_fields = {"schema", "domain_id", "dimension", "rows", *_FALSE}
     envelope_ok = (type(report) is dict and set(report) == top_fields
         and report.get("schema") == _SOURCE_SCHEMA and report.get("domain_id") == "legal_ir"
@@ -467,9 +574,8 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
                 result["reason"] = "invalid_or_incomplete_single_rule_candidate"
             else:
                 predicted = _copy(actual["candidate_ir"])
-                result.update(outcome="decoded", exact_ir=_raw(predicted) == _raw(expected["target"]),
-                    candidate_ir_sha256=_digest(predicted), facets={key: predicted["rules"][0][key] == expected["target"]["rules"][0][key]
-                                                               for key in _FACETS})
+                result.update(outcome="decoded", candidate_ir_sha256=_digest(predicted),
+                              **_ir_agreement(predicted, expected["target"]))
                 if render_canonical:
                     try:
                         rendered = _copy(render(_copy(predicted), "legal-original-text-roundtrip"))
@@ -502,6 +608,8 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     # Reread the complete corpus after optional caller-owned rendering. This
     # observes endpoint stability; no atomic multi-file/current-model claim.
     _read_pin(pin, max_reference_bytes)
+    if training_pin is not None:
+        _read_pin(training_pin, max_reference_bytes)
     total = len(gold)
     counts = {key: sum(row["outcome"] == key for row in results) for key in ("decoded", "abstained", "refused", "missing", "duplicate")}
     counts.update(attempted=total, exact_ir=sum(row["exact_ir"] for row in results),
@@ -556,6 +664,8 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
         "learned_original_prose_head_evaluated": False, "retained_source_restoration_evaluated": False,
         "semantic_correctness_qualified": False, "proof_authority": False}
 
+    if baseline is not None:
+        scored["deterministic_source_baseline"] = baseline
     if rendering_profile is not None:
         scored["rendering_profile"] = rendering_profile
     if measure_rendering_collisions:

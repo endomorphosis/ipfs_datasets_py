@@ -5470,3 +5470,28 @@ cohort had been evaluated previously and the result measures formatting
 fidelity within the supported rule contract.
 [Guide](../../../../docs/autoencoders/legal_original_text_roundtrip.md)
 [Qualification](/tmp/LegalIR-6cf-prose-roundtrip-j7zhm7b4/actual-quoted-prose-qualification.json)
+
+
+### Compare a train-only source compiler on the same saved predictions
+
+The Legal384 scorer optionally compiles the same captured source texts
+with the existing explicit qualifier grammar. It derives a single
+vocabulary from an independently pinned training corpus. It verifies
+separate train and test labels and disjoint row IDs, source hashes and
+groups. The compiler receives source text and the frozen vocabulary.
+Scoring joins against the references after all compilation calls.
+
+The original 180 training rows and 60 previously evaluated test rows
+were replayed. The deterministic route matched 30/60 reference IRs and
+abstained on all 30 rows in the other wording style. The saved decoder
+matched 3/60, including one case where the grammar abstained. Both
+matched two cases. The existing saved-prediction report is unchanged.
+All 198 owning tests passed, including seven new cases. The first
+baseline selector matched zero tests, and the corrected selector found
+all seven intended pre-change failures.
+
+This is an offline comparison on a previously evaluated authored corpus.
+The report preserves the full denominator and compiler diagnostics. It
+supplies no model retraining, statutory review, or proof evidence.
+[Guide](../../../../docs/autoencoders/legal_original_text_roundtrip.md)
+[Qualification](/tmp/LegalIR-8a5c-source-baseline-KehWw2ll/actual-deterministic-baseline-qualification.json)
