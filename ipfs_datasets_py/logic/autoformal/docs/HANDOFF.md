@@ -5008,3 +5008,23 @@ The preceding full 639-case admission attempt at the source-constructor
 commit ended at the unchanged CPU limit. Its log contains 563 completed calls
 and no final JUnit report. The nested encoder change has scoped qualification.
 The full admission suite remains open.
+
+
+### Local reviewed admission matrix qualification
+
+The existing validation matrix assigns the complete consumer module to the
+admission lane and the complete adjudication, V3 admission and graph modules
+to the admission-evidence lane. Each lane uploads its own JUnit artifact.
+The aggregate check still requires every validation lane. The ten-minute job
+timeout and the existing matrix concurrency limit are unchanged.
+
+The local run kept the existing one-CPU, 540 CPU-second and 600 wall-second
+test limits for each lane and ran the lanes serially. JUnit and independent
+collection and call records match all 639 original cases in order across
+192 consumer cases and 447 evidence cases. The earlier single-process
+timeout is retained. The separate
+source-withheld and canonical contracts lane passed 341 cases
+and 26 subtests on the same tested source.
+
+These are local engineering qualifications. The statutory-review, native
+proof, model and hosted CI evidence requirements retain their own records.
