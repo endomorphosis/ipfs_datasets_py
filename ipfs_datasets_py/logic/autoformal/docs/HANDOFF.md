@@ -5237,3 +5237,23 @@ occurrences. Five altered UTF-8 coordinates were refused. The retained
 source observation supplies neither independent meaning review nor the
 signed law/cache/entity component required for statutory release.
 [Qualification](/tmp/LegalIR-a7b4-retained-title10-crosswalk-7eh20xkt/actual-current-v4-dual-view-15-closed.json)
+
+
+### Enforce the caller's benchmark population through compiler promotion
+
+The compiler gate now replays the external benchmark against the explicit
+digest and ordered packet IDs supplied by the caller or an external-validity
+alias. An unversioned nested status summary can carry a population selection
+without becoming a replay input. A saved gate decision by itself cannot
+substantiate a selected population. Conflicting and malformed selections
+leave population reconciliation and benchmark completeness false. Legacy
+status summaries without a selected population keep their existing behavior.
+
+The unchanged gate failed 29 of 40 population checks, including acceptance
+of consistent subset and reordered reports. A separate candidate regression
+reproduced a malformed-input exception caused by checking a different report
+from the one replayed. The final isolated local pytest run passed 183 cases,
+including 41 population cases and all 142 retained producer and gate cases.
+These runs used `-c /dev/null --noconftest`. No actual model evaluation,
+independent statutory review, or native proof is covered by the fixture runs.
+[Qualification](/tmp/LegalIR-2e189-external-population-ks7yq5uz/actual-compiler-external-population-183-closed.json)

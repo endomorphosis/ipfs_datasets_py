@@ -2451,41 +2451,119 @@ def _compiler_system_external_validity_result(
     payload: Mapping[str, Any],
     cfg: CompilerSystemPromotionConfig,
 ) -> RolloutGateResult | None:
+    """Check every declared population against the replayed benchmark rows."""
     aliases = (
         "external_validity",
         "external_validity_promotion",
         "external_validity_gate",
         "external_validity_evidence",
     )
-    packets = [packet for key in aliases if isinstance(packet := payload.get(key), Mapping)]
+    top_packets = [packet for key in aliases if isinstance(packet := payload.get(key), Mapping)]
     evidence = payload.get("evidence")
-    if isinstance(evidence, Mapping):
-        # Replay typed gate packets wherever the compiler accepts domain evidence.
-        # Unversioned nested status summaries remain domain metadata.
-        packets.extend(
-            packet
-            for key in aliases
-            if isinstance(packet := evidence.get(key), Mapping)
-            and _schema_version(packet) == EXTERNAL_VALIDITY_PROMOTION_SCHEMA_VERSION
-        )
+    nested_packets = [
+        packet for key in aliases if isinstance(packet := evidence.get(key), Mapping)
+    ] if isinstance(evidence, Mapping) else []
+    packets = [*top_packets, *(
+        packet for packet in nested_packets
+        if _schema_version(packet) == EXTERNAL_VALIDITY_PROMOTION_SCHEMA_VERSION
+    )]
     if not packets and _schema_version(payload) == EXTERNAL_VALIDITY_PROMOTION_SCHEMA_VERSION:
         packets.append(payload)
-    if not packets:
+
+    # Nested status summaries supply domain metadata. An explicit population
+    # selection in a summary still constrains any replayable report.
+    expectation_key = "expected_external_benchmark"
+    expectations = [
+        packet[expectation_key] for packet in (payload, *top_packets, *nested_packets)
+        if expectation_key in packet
+    ]
+    if not packets and not expectations:
         return None
+
+    def refuse_population(
+        result: RolloutGateResult, failures: list[str], *, replay_required: bool = False,
+    ) -> RolloutGateResult:
+        def copy_mapping(parent: Mapping[str, Any], key: str) -> dict[str, Any]:
+            value = parent.get(key)
+            return dict(value) if isinstance(value, Mapping) else {}
+
+        metrics = dict(result.metrics)
+        metrics["evidence_complete"] = False
+        statuses = copy_mapping(metrics, "domain_status")
+        statuses["external_benchmark_scores"] = False
+        metrics["domain_status"] = statuses
+        domains = copy_mapping(metrics, "evidence_domains")
+        details = copy_mapping(domains, "external_benchmark_scores")
+        details["additional_population_failures"] = list(dict.fromkeys(failures))
+        details["selected_population_reconciled"] = False
+        if replay_required:
+            details["selected_population_replay_required"] = True
+        domains["external_benchmark_scores"] = details
+        metrics["evidence_domains"] = domains
+        return RolloutGateResult(
+            accepted=False, failures=list(dict.fromkeys([*result.failures, *failures])),
+            warnings=result.warnings, metrics=metrics,
+        )
 
     saved = []
     replayed = []
     for packet in packets:
         if _looks_like_gate_decision(packet, EXTERNAL_VALIDITY_PROMOTION_SCHEMA_VERSION):
             saved.append(_rollout_result_from_decision(packet))
+            if not expectations:
+                continue
+            _, benchmark = _external_validity_packet(packet, "external_benchmark_scores")
+            if benchmark is None:
+                continue
+            external = benchmark.get("external_validity")
+            if not isinstance(external, Mapping):
+                external = benchmark
+            if not isinstance(external.get("packet_results"), list):
+                continue
+
+        candidate = {**packet, expectation_key: expectations[0]} if expectations else packet
+        result = external_validity_promotion_gate(candidate)
+        if len(expectations) > 1:
+            # Use the same report as the gate, including its alias precedence.
+            _, benchmark = _external_validity_packet(candidate, "external_benchmark_scores")
         else:
-            replayed.append(external_validity_promotion_gate(packet))
+            benchmark = None
+        if benchmark is not None:
+            details = result.metrics["evidence_domains"]["external_benchmark_scores"]
+            failures = []
+            for expectation in expectations[1:]:
+                extra_failures, _ = _external_benchmark_population_failures(
+                    expectation, benchmark,
+                    packet_results_reconciled=details["packet_results_reconciled"],
+                )
+                failures.extend(extra_failures)
+            if failures:
+                result = refuse_population(result, failures)
+        replayed.append(result)
+
+    if expectations and not replayed:
+        if not saved:
+            saved.append(RolloutGateResult(
+                accepted=False, failures=[], warnings=[],
+                metrics={"schema_version": EXTERNAL_VALIDITY_PROMOTION_SCHEMA_VERSION},
+            ))
+        saved = [refuse_population(
+            result, ["external_benchmark_scores:selected_population_unreplayable"],
+            replay_required=True,
+        ) for result in saved]
+
     results = replayed + saved
     selected = results[0]
     if all(result.to_dict() == selected.to_dict() for result in results[1:]):
         return selected
 
     failures = [failure for result in results for failure in result.failures]
+    population_failures = [
+        failure for failure in failures
+        if failure.startswith("external_benchmark_scores:selected_population_")
+    ]
+    if population_failures:
+        selected = refuse_population(selected, population_failures)
     failures.append("external_validity_inputs_disagree")
     warnings = [warning for result in results for warning in result.warnings]
     return RolloutGateResult(

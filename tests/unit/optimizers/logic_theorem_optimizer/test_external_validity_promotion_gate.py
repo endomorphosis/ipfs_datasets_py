@@ -302,7 +302,7 @@ def test_external_validity_cli_writes_decision_and_report(tmp_path: Path) -> Non
     assert "Decision: `accepted`" in report_path.read_text(encoding="utf-8")
 
 
-def _actual_external_benchmark_report():
+def _actual_external_benchmark_report(selection="complete"):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
         evaluate_external_legal_expert_benchmark,
         load_external_expert_benchmark_packets,
@@ -311,6 +311,12 @@ def _actual_external_benchmark_report():
     packets = load_external_expert_benchmark_packets(
         ROOT / "tests" / "fixtures" / "legal_ir" / "external_expert_benchmark.jsonl"
     )
+    if selection == "subset":
+        packets = packets[:1]
+    elif selection == "reordered":
+        packets = list(reversed(packets))
+    elif selection != "complete":
+        raise ValueError(selection)
     predictions = [
         {
             "packet_id": packet.packet_id,
@@ -514,3 +520,224 @@ def test_external_validity_gate_refuses_unverifiable_selected_benchmark(case):
     result = external_validity_promotion_gate(evidence)
     assert result.accepted is False, result.to_dict()
     assert expected_blocker in result.failures
+
+
+# Compiler replay must retain the caller's independently selected population.
+from scripts.ops.legal_ir import hammer_leanstral_rollout_gate as _compiler_population_gate
+
+
+def _compiler_population_expected(selection="complete"):
+    from hashlib import sha256
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        load_external_expert_benchmark_packets,
+    )
+    packets = load_external_expert_benchmark_packets(
+        ROOT / "tests" / "fixtures" / "legal_ir" / "external_expert_benchmark.jsonl"
+    )
+    if selection == "subset":
+        packets = packets[:1]
+    elif selection == "reordered":
+        packets = list(reversed(packets))
+    elif selection != "complete":
+        raise ValueError(selection)
+    return {
+        "benchmark_digest": "sha256:" + sha256(
+            json.dumps([p.digest for p in packets], separators=(",", ":")).encode()
+        ).hexdigest(),
+        "packet_ids": [p.packet_id for p in packets],
+    }
+
+
+def _compiler_population_packet(selection="complete"):
+    packet = _complete_evidence()
+    packet["evidence"]["external_benchmark_scores"] = _bind(
+        _actual_external_benchmark_report(selection)
+    )
+    return packet
+
+
+def _compiler_population_replay(payload):
+    before = json.dumps(payload, sort_keys=True)
+    result = _compiler_population_gate._compiler_system_external_validity_result(
+        payload, _compiler_population_gate.CompilerSystemPromotionConfig()
+    )
+    assert json.dumps(payload, sort_keys=True) == before
+    return result
+
+
+@pytest.mark.parametrize("alias", [
+    "external_validity", "external_validity_promotion",
+    "external_validity_gate", "external_validity_evidence",
+])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("selection", ["complete", "subset", "reordered"])
+def test_compiler_replays_independently_selected_benchmark_population(alias, nested, selection):
+    packet = _compiler_population_packet(selection)
+    assert external_validity_promotion_gate(packet).accepted
+    payload = {"evidence": {alias: packet}} if nested else {alias: packet}
+    payload["expected_external_benchmark"] = _compiler_population_expected()
+    result = _compiler_population_replay(payload)
+    assert result.accepted is (selection == "complete")
+    if selection != "complete":
+        assert "external_benchmark_scores:selected_population_mismatch" in result.failures
+
+
+@pytest.mark.parametrize("outer", [False, True])
+def test_compiler_opaque_alias_cannot_hide_a_conflicting_population(outer):
+    packet = _compiler_population_packet()
+    expected = _compiler_population_expected()
+    accepted = external_validity_promotion_gate({
+        **packet, "expected_external_benchmark": expected,
+    })
+    assert accepted.accepted
+    saved = {
+        **accepted.to_dict(),
+        "schema_version": EXTERNAL_VALIDITY_PROMOTION_SCHEMA_VERSION,
+        "expected_external_benchmark": _compiler_population_expected("subset"),
+    }
+    payload = {"external_validity": packet, "external_validity_gate": saved}
+    if outer:
+        payload["expected_external_benchmark"] = expected
+    result = _compiler_population_replay(payload)
+    assert not result.accepted
+    scores = result.metrics["evidence_domains"]["external_benchmark_scores"]
+    assert scores["selected_population_reconciled"] is False
+    assert result.metrics["evidence_complete"] is False
+
+
+def test_compiler_saved_decision_needs_replayable_population_input():
+    packet = _compiler_population_packet()
+    expected = _compiler_population_expected()
+    accepted = external_validity_promotion_gate({
+        **packet, "expected_external_benchmark": expected,
+    })
+    assert accepted.accepted
+    saved = {**accepted.to_dict(), "schema_version": EXTERNAL_VALIDITY_PROMOTION_SCHEMA_VERSION}
+    result = _compiler_population_replay({
+        "external_validity": saved, "expected_external_benchmark": expected,
+    })
+    assert not result.accepted
+    assert "external_benchmark_scores:selected_population_unreplayable" in result.failures
+
+
+def test_compiler_coherent_saved_alias_may_share_genuine_raw_evidence():
+    packet = _compiler_population_packet()
+    expected = _compiler_population_expected()
+    accepted = external_validity_promotion_gate({
+        **packet, "expected_external_benchmark": expected,
+    })
+    assert accepted.accepted
+    saved = {
+        **accepted.to_dict(),
+        "schema_version": EXTERNAL_VALIDITY_PROMOTION_SCHEMA_VERSION,
+        "expected_external_benchmark": expected,
+    }
+    assert _compiler_population_replay({
+        "external_validity": packet, "external_validity_gate": saved,
+        "expected_external_benchmark": expected,
+    }).accepted
+
+
+def test_compiler_population_forwarding_keeps_legacy_no_contract_path():
+    assert _compiler_population_replay({"external_validity": _complete_evidence()}).accepted
+
+
+def test_compiler_invalid_embedded_contract_is_not_overwritten():
+    packet = _compiler_population_packet()
+    packet["expected_external_benchmark"] = None
+    result = _compiler_population_replay({
+        "external_validity": packet,
+        "expected_external_benchmark": _compiler_population_expected(),
+    })
+    assert not result.accepted
+    assert "external_benchmark_scores:selected_population_invalid" in result.failures
+
+
+def test_compiler_public_gate_propagates_actual_producer_subset_refusal():
+    result = _compiler_population_gate.compiler_system_promotion_gate({
+        "external_validity": _compiler_population_packet("subset"),
+        "expected_external_benchmark": _compiler_population_expected(),
+    })
+    assert not result.accepted
+    assert "external_validity:external_benchmark_scores:selected_population_mismatch" in result.failures
+
+
+@pytest.mark.parametrize(
+    ("selection", "failure"),
+    [
+        ("complete", None),
+        ("subset", "selected_population_mismatch"),
+        ("reordered", "selected_population_mismatch"),
+        ("invalid", "selected_population_invalid"),
+        ("legacy", None),
+    ],
+)
+def test_compiler_binds_explicit_population_in_nested_status_summary(selection, failure):
+    raw = _compiler_population_packet()
+    summary = {"accepted": True}
+    if selection != "legacy":
+        summary["expected_external_benchmark"] = (
+            None if selection == "invalid" else _compiler_population_expected(selection)
+        )
+    payload = {"external_validity_evidence": raw, "evidence": {"external_validity": summary}}
+    assert external_validity_promotion_gate(raw).accepted
+    result = _compiler_population_replay(payload)
+    assert result.accepted is (failure is None), result.failures
+    scores = result.metrics["evidence_domains"]["external_benchmark_scores"]
+    if failure:
+        assert f"external_benchmark_scores:{failure}" in result.failures
+        assert result.metrics["evidence_complete"] is False
+        assert scores["selected_population_reconciled"] is False
+    elif selection == "complete":
+        assert scores["selected_population_reconciled"] is True
+    else:
+        assert "selected_population_reconciled" not in scores
+
+
+@pytest.mark.parametrize("source", ["outer", "summary", "saved", "malformed-saved"])
+def test_compiler_refuses_explicit_population_without_replayable_report(source):
+    expected = _compiler_population_expected()
+    payload = {"expected_external_benchmark": expected} if source == "outer" else {
+        "evidence": {"external_validity": {"accepted": True, "expected_external_benchmark": expected}},
+    }
+    if source in {"saved", "malformed-saved"}:
+        raw = _compiler_population_packet()
+        accepted = external_validity_promotion_gate({
+            **raw, "expected_external_benchmark": expected,
+        })
+        assert accepted.accepted
+        saved = {**accepted.to_dict(), "schema_version": EXTERNAL_VALIDITY_PROMOTION_SCHEMA_VERSION}
+        if source == "malformed-saved":
+            saved["metrics"] = {"evidence_domains": 1, "domain_status": True}
+        payload["external_validity_evidence"] = saved
+    result = _compiler_population_gate._compiler_system_external_validity_result(
+        payload, _compiler_population_gate.CompilerSystemPromotionConfig(require_external_validity=False)
+    )
+    assert result is not None and not result.accepted
+    assert "external_benchmark_scores:selected_population_unreplayable" in result.failures
+    assert result.metrics["evidence_complete"] is False
+    scores = result.metrics["evidence_domains"]["external_benchmark_scores"]
+    assert scores["selected_population_replay_required"] is True
+    assert scores["selected_population_reconciled"] is False
+
+
+def test_compiler_checks_extra_populations_against_the_replayed_report():
+    raw = _compiler_population_packet()
+    report = raw["evidence"].pop("external_benchmark_scores")
+    raw["expected_external_benchmark"] = {
+        "unexpected_report": {**report, "external_validity": {"packet_results": [None]}},
+    }
+    raw["reports"] = {"submitted": report}
+    expected = _compiler_population_expected()
+    result = _compiler_population_replay({
+        "external_validity_evidence": raw,
+        "expected_external_benchmark": expected,
+        "evidence": {"external_validity": {
+            "accepted": True, "expected_external_benchmark": expected,
+        }},
+    })
+    assert not result.accepted
+    assert "external_benchmark_scores:selected_population_invalid" in result.failures
+    scores = result.metrics["evidence_domains"]["external_benchmark_scores"]
+    assert scores["packet_results_reconciled"] is True
+    assert scores["selected_population_reconciled"] is False
