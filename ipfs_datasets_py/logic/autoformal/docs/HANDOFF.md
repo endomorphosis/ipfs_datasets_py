@@ -5607,3 +5607,22 @@ The installed build reports supply conditional formal evidence for
 fictional source material. Statutory interpretation and corpus
 admission remain pending.
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank/physical-native-replay-qualification.json.DATA)
+
+
+
+
+### Keep the selected continuation envelope pinned through runtime handoff
+
+The source-checkpoint continuation loader now rechecks the selected
+envelope after donor resolution and before returning its runtime. A
+resolver that changes the selected file is refused before the runtime
+loader is called. A runtime callback that changes it causes the handoff
+to fail. Both checks rehash bounded bytes without reparsing the saved
+weights. The original donor still has its own closing pin check.
+
+The two synthetic regressions failed on the previous implementation
+and passed under the new guard. All 157 continuation software tests
+passed. Fixtures supply no numerical execution or model evidence.
+Existing envelopes keep their recorded producer identities and use
+their authenticated retained source capsules.
+[Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/checkpoint-runtime-handoff-qualification.json.DATA)

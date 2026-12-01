@@ -773,3 +773,49 @@ def test_detached_import_and_injected_path_never_load_numerical_or_package_owner
     finally:
         sys.meta_path.remove(guard)
     assert {name for name in sys.modules if name.split(".")[0] in forbidden} == before
+
+
+def test_selected_envelope_change_during_inert_runtime_load_is_detected(bundle):
+    envelope = fabricated_numeric_envelope(bundle)
+    reference = save_envelope(bundle, envelope)
+    selected_path = Path(reference["path"])
+    selected_before = selected_path.read_bytes()
+    donor_before = bundle["path"].read_bytes()
+    loaded = []
+
+    def loader(payload):
+        loaded.append(payload["weights_sha256"])
+        selected_path.write_bytes(selected_before + b"\n")
+        return object()
+
+    with pytest.raises(ValueError):
+        subject.load_runtime(reference, expected_domain="legal_ir", runtime_loader=loader)
+
+    assert loaded == [envelope["source_checkpoint"]["weights_sha256"]]
+    assert selected_path.read_bytes() == selected_before + b"\n"
+    assert bundle["path"].read_bytes() == donor_before
+
+
+def test_selected_envelope_change_during_parent_resolution_refuses_before_runtime_load(bundle):
+    envelope = fabricated_numeric_envelope(bundle)
+    reference = save_envelope(bundle, envelope)
+    selected_path = Path(reference["path"])
+    selected_before = selected_path.read_bytes()
+    donor_before = bundle["path"].read_bytes()
+    resolutions = []
+
+    def resolver(recorded_pin):
+        resolutions.append(recorded_pin)
+        selected_path.write_bytes(selected_before + b"\n")
+        return dict(bundle["pin"])
+
+    def forbidden_loader(payload):
+        pytest.fail("runtime loader called after the selected envelope changed")
+
+    with pytest.raises(ValueError):
+        subject.load_runtime(reference, expected_domain="legal_ir", parent_resolver=resolver,
+                             runtime_loader=forbidden_loader)
+
+    assert resolutions == [envelope["lineage"]["source_checkpoint_pin"]]
+    assert selected_path.read_bytes() == selected_before + b"\n"
+    assert bundle["path"].read_bytes() == donor_before

@@ -150,3 +150,18 @@ semantic reconstruction and lost legal wording remain separate problems:
 repair modality/actor/action/object fidelity and evaluate a separately learned
 prose decoder with sufficient retained surface information before using this
 decoder as a semantic teacher for the 768D path.
+
+
+
+
+## Keep the selected checkpoint stable through load
+
+When a caller provides `parent_resolver`, the loader checks the selected
+continuation file again before opening the resolved donor or invoking
+the runtime loader. The final handoff rechecks both the exact donor
+and the exact selected continuation file. A change to the caller's
+selected reference also causes the handoff to fail.
+
+The selected envelope stays pinned to its recorded producer and its
+bytes. Historical envelopes require the matching authenticated source
+capsule and retain their original identities.

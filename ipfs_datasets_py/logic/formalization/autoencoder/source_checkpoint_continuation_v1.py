@@ -68,7 +68,7 @@ def _witness(value):
             value.st_mtime_ns, value.st_ctime_ns)
 
 
-def _read_checkpoint(reference):
+def _read_checkpoint_bytes(reference):
     _require(type(reference) is dict and set(reference) == {"path", "sha256"},
              "closed source checkpoint reference required")
     _require(type(reference["path"]) is str and Path(reference["path"]).is_absolute(),
@@ -91,6 +91,11 @@ def _read_checkpoint(reference):
              and len(data) == before.st_size, "checkpoint changed during read")
     checksum = hashlib.sha256(data).hexdigest()
     _require(checksum == reference["sha256"], "checkpoint bytes differ")
+    return data, {"path": str(path), "bytes": len(data), "sha256": checksum}
+
+
+def _read_checkpoint(reference):
+    data, pin = _read_checkpoint_bytes(reference)
 
     def unique(pairs):
         value = {}
@@ -107,7 +112,7 @@ def _read_checkpoint(reference):
         _require(len(_raw(checkpoint)) <= MAX_BYTES, "checkpoint JSON exceeds bound")
     except RecursionError as exc:
         raise ValueError("checkpoint JSON nesting exceeds bound") from exc
-    return checkpoint, {"path": str(path), "bytes": len(data), "sha256": checksum}
+    return checkpoint, pin
 
 
 def _config(config, overrides):
@@ -429,7 +434,19 @@ def load_runtime(reference, *, expected_domain, expected_binding=None,
     ``parent_resolver`` can locate a retained local copy when the recorded donor
     path is unavailable; it returns a {path, sha256} reference with the same hash.
     """
-    envelope, _ = _read_checkpoint(reference)
+    selected_reference = reference.copy() if type(reference) is dict else reference
+    envelope, selected_pin = _read_checkpoint(selected_reference)
+
+    def check_selected_envelope():
+        try:
+            _, observed_pin = _read_checkpoint_bytes(selected_reference)
+        except (OSError, ValueError) as error:
+            raise ValueError("selected continuation checkpoint changed during runtime load") from error
+        observed_reference = reference.copy()
+        _require(observed_pin == selected_pin and all(type(value) is str for value in observed_reference.values())
+                 and observed_reference == selected_reference,
+                 "selected continuation checkpoint changed during runtime load")
+
     fields = {"schema", "binding", "source_checkpoint", "training", "numerical_execution",
               "producer", "lineage", *FALSE}
     _require(type(envelope) is dict and set(envelope) == fields and envelope["schema"] == SCHEMA,
@@ -478,6 +495,7 @@ def load_runtime(reference, *, expected_domain, expected_binding=None,
         parent_reference = parent_resolver(deepcopy(parent_pin))
         _require(type(parent_reference) is dict and set(parent_reference) == {"path", "sha256"}
                  and parent_reference["sha256"] == parent_pin["sha256"], "resolved parent pin differs")
+        check_selected_envelope()
     parent, observed_parent_pin = _read_checkpoint(parent_reference)
     _require(observed_parent_pin["sha256"] == parent_pin["sha256"]
              and observed_parent_pin["bytes"] == parent_pin["bytes"], "original parent checkpoint pin differs")
@@ -503,6 +521,7 @@ def load_runtime(reference, *, expected_domain, expected_binding=None,
     runtime = runtime_loader(deepcopy(envelope["source_checkpoint"]))
     _, after_parent_pin = _read_checkpoint(parent_reference)
     _require(after_parent_pin == observed_parent_pin, "original parent changed during runtime load")
+    check_selected_envelope()
     return runtime
 
 
