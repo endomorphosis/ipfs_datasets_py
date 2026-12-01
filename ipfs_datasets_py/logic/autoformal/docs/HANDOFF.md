@@ -5725,3 +5725,22 @@ qualifier and round-trip scorer modules. Its six-file local replay passed
 non-Native settings. This result covers the local step.
 
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-proof-cache-and-roundtrip-ci-qualification.json.DATA)
+
+
+### Recheck warm proof-cache selection with installed Lean
+
+The existing Lean 4.34.1 fixture now checks two cache readers opened
+before a writer commits the bound proof. Both readers follow the new
+selection and return the proof only for its exact reuse context. The
+historical record stays available by its content ID. Cache reuse added
+zero Lean commands after one version probe and two actual compiler runs.
+
+Three local fixture-loader cases initially failed on a stale full-body
+pin. The refreshed pin retains the same two fixture constructors and
+the existing before- and after-import checks. The full local proof,
+cache, and storage step passed 1,062 cases with its four native cases
+deselected. The separate installed-Lean warm-read case passed under the
+existing resource owner. The fixture is fictional and confers no
+statutory or corpus admission.
+
+[Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-native-warm-proof-cache-qualification.json.DATA) · [Native report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-native-warm-proof-cache-report.json.DATA)

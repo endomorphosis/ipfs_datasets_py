@@ -1187,7 +1187,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Current reviewed constructors explicitly bind the current verifier profile;
 # negative cache controls changed the complete owner. This pin never follows edits itself.
 # The two fixture constructors used below retain their exact previous ASTs.
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "1fd9873c92a0bf40bf01f90302e16fced8babcd3916007fdf33e8f518eed3963"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "424eb17dbd14a2096624fae297ac9989bfb51e2a8af5dabe82758ede321657fa"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -1512,6 +1512,26 @@ def _assert_lean_native_v3_proof_cache_round_trip(
     assert loaded.theorem_receipt_results(expected_context=context, obligation_id=obligation.obligation_id) == (receipt,)
     assert disk.cids() == (record.content_cid,)
     assert processes == original_process_results and len(processes) == before_reuse == 3
+    warm_root = tmp_path / "warm-native-proof-cache"
+    writer = LegalProofCache(root=warm_root)
+    historical = writer.put(artifact, profile=profile, jurisdiction="fictional")
+    assert historical.content_cid != loaded.content_cid
+    warm_profile = LegalProofCache(root=warm_root)
+    warm_source = LegalProofCache(root=warm_root)
+    assert warm_profile.get_by_profile(profile).content_cid == historical.content_cid
+    assert warm_source.get_by_source_digest(artifact.declaration_digest).content_cid == historical.content_cid
+    assert historical.theorem_receipt_results() == ()
+
+    assert writer.put(loaded).content_cid == loaded.content_cid
+    selected_profile = warm_profile.get_by_profile(profile)
+    selected_source = warm_source.get_by_source_digest(artifact.declaration_digest, profile=profile)
+    for reader, selected in ((warm_profile, selected_profile), (warm_source, selected_source)):
+        assert selected.to_dict() == loaded.to_dict()
+        assert selected.theorem_receipt_results(expected_context=context,
+            obligation_id=obligation.obligation_id) == (receipt,)
+        assert reader.get(historical.content_cid).to_dict() == historical.to_dict()
+    assert processes == original_process_results
+
     report = {"schema": "native-lean-v3-proof-cache-integration/v1", "native_Lean_executed": True,
         "compiler_output_mocked": False, "actual_process_results": processes,
         "profile_discovery_outcome": profile_outcome.to_dict(), "bound_outcome": outcome.to_dict(),
@@ -1520,6 +1540,14 @@ def _assert_lean_native_v3_proof_cache_round_trip(
         "claim": claim.to_dict(), "request": request.to_dict(), "attempt": attempt.to_dict(),
         "result": result.to_dict(), "receipt": receipt.to_dict(), "proof_binding": binding,
         "cache_record_cid": record.content_cid, "disk_round_trip_and_exact_reuse_passed": True,
+        "warm_selector_cross_instance": {
+            "previous_archive_cid": historical.content_cid,
+            "current_bound_cid": loaded.content_cid,
+            "profile_selected_cid": selected_profile.content_cid,
+            "source_profile_selected_cid": selected_source.content_cid,
+            "historical_exact_cid_access_retained": True,
+            "native_commands_added": len(processes) - before_reuse,
+        },
         "rejected_artifact_facets": rejected_artifact_facets, "rejected_context_facets": rejected_context_facets,
         "cache_source_profile_and_obligation_mismatches_rejected": True,
         "native_processes_during_reuse_or_mismatch_checks": len(processes) - before_reuse,
