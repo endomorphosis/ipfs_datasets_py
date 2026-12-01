@@ -5644,3 +5644,23 @@ Legal384 comparison reproduced its prior rows, facets, and scores.
 That replay used retained predictions and supplied no new inference,
 statutory review, or proof evidence.
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/roundtrip-required-facets-qualification.json.DATA)
+
+
+
+
+### Schedule each physical live replay as an exact pinned Lean CI case
+
+The existing Legal V2 validation matrix now selects the legacy success,
+changed-policy refusal, changed-compiled-artifact refusal, and official
+dual-view success in four separate lanes. Each lane keeps the existing
+10-minute limit and reuses the pinned Lean 4.34.1 setup and artifact
+upload. The fixtures install their pinned Parquet and HTML dependencies
+only in the new lanes.
+
+The workflow requires one passing JUnit case with the selected name and
+one closed native build receipt with 30 empty axiom dependency lists.
+Its local guard accepted all four actual saved results. All 257 repository
+inputs from each run matched the current base. Seven routing and result
+mutations were rejected. This is local routing evidence. Hosted job
+runtime and dependency installation remain unverified.
+[Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank/physical-native-ci-routing-qualification.json.DATA)

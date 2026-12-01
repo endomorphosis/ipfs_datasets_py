@@ -294,6 +294,18 @@ jobs:
         - lane: native-lean
           group: native
           shard: 0
+        - lane: physical-legacy
+          group: physical-replay
+          shard: 0
+        - lane: physical-review-policy
+          group: physical-replay
+          shard: 1
+        - lane: physical-compiled-artifact
+          group: physical-replay
+          shard: 2
+        - lane: physical-official-dual-view
+          group: physical-replay
+          shard: 3
         - lane: contracts
           group: contracts
           shard: 0
@@ -392,15 +404,19 @@ jobs:
         z3-solver transformers==5.19.0 tokenizers==0.23.3
     - name: Install pinned CPU retrieval test dependency
       run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+    - name: Install the physical replay fixture dependencies
+      if: ${{ matrix.group == 'physical-replay' }}
+      run: |
+        python -m pip install --only-binary=:all: pyarrow==23.0.1 beautifulsoup4==4.14.3
     - name: Restore pinned Lean toolchain
       id: lean-cache
       uses: actions/cache@v4
       with:
         path: ~/.elan/toolchains/leanprover--lean4---v4.34.1
         key: legal-autoformal-lean-4.34.1-${{ runner.os }}-${{ runner.arch }}
-      if: ${{ matrix.group == 'native' }}
+      if: ${{ matrix.group == 'native' || matrix.group == 'physical-replay' }}
     - name: Install the pinned Lean toolchain
-      if: ${{ matrix.group == 'native' && steps.lean-cache.outputs.cache-hit != 'true' }}
+      if: ${{ (matrix.group == 'native' || matrix.group == 'physical-replay') && steps.lean-cache.outputs.cache-hit != 'true' }}
       shell: bash
       run: |
         set -euo pipefail
@@ -412,7 +428,7 @@ jobs:
         "$RUNNER_TEMP/legal-ir-elan/elan-init" -y --no-modify-path \
           --default-toolchain leanprover/lean4:v4.34.1
     - name: Install the pinned native archive reader
-      if: ${{ matrix.group == 'native' }}
+      if: ${{ matrix.group == 'native' || matrix.group == 'physical-replay' }}
       shell: bash
       run: |
         set -euo pipefail
@@ -420,7 +436,7 @@ jobs:
         zstandard==0.23.0 --hash=sha256:72c68dda124a1a138340fb62fa21b9bf4848437d9ca60bd35db36f2d3345f373
         ZSTANDARD_WITNESS
     - name: Retain the pinned Lean archive for native binary witnesses
-      if: ${{ matrix.group == 'native' }}
+      if: ${{ matrix.group == 'native' || matrix.group == 'physical-replay' }}
       shell: bash
       run: |
         set -euo pipefail
@@ -439,7 +455,7 @@ jobs:
         printf '%s\n' "IPFS_DATASETS_LEAN_EXECUTABLE=$HOME/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lean" >> "$GITHUB_ENV"
         printf '%s\n' "IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE=$HOME/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake" >> "$GITHUB_ENV"
         printf '%s\n' "IPFS_DATASETS_BOUND_NORM_NATIVE_LAKE=$HOME/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake" >> "$GITHUB_ENV"
-      if: ${{ matrix.group == 'native' }}
+      if: ${{ matrix.group == 'native' || matrix.group == 'physical-replay' }}
     - name: Run focused proof, cache and storage contracts
       env:
         IPFS_DATASETS_RUN_NATIVE_LEAN: '0'
@@ -948,6 +964,55 @@ jobs:
             raise SystemExit("expected all selected installed Lean preservation and whole-norm cases to pass exactly once")
         WHOLE_NORM_JUNIT
       if: ${{ matrix.group == 'native' }}
+    - name: Run one installed Lean physical replay control
+      if: ${{ matrix.group == 'physical-replay' }}
+      env:
+        PYTHONPATH: ${{ github.workspace }}
+        PHYSICAL_REPLAY_SHARD: ${{ matrix.shard }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "$PHYSICAL_REPLAY_SHARD" in
+          0) EXPECTED_REPLAY_TEST=test_reviewed_physical_native_binds_planned_request_to_original_live_handle ;;
+          1) EXPECTED_REPLAY_TEST='test_reviewed_physical_native_refuses_changed_release_pins[review-policy]' ;;
+          2) EXPECTED_REPLAY_TEST='test_reviewed_physical_native_refuses_changed_release_pins[compiled-artifact]' ;;
+          3) EXPECTED_REPLAY_TEST=test_reviewed_official_dual_view_installed_native_checks_both_definition_uses ;;
+          *) printf 'Unknown physical replay shard: %s\n' "$PHYSICAL_REPLAY_SHARD" >&2
+             exit 2 ;;
+        esac
+        export EXPECTED_REPLAY_TEST
+        python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" --import-mode=importlib \
+          "tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::$EXPECTED_REPLAY_TEST" \
+          --basetemp=physical-native-replay-cases -q --tb=short --junitxml=physical-native-replay-junit.xml
+        python - <<'PHYSICAL_REPLAY_JUNIT'
+        import json
+        import os
+        from pathlib import Path
+        import xml.etree.ElementTree as ET
+
+        cases = list(ET.parse("physical-native-replay-junit.xml").getroot().iter("testcase"))
+        expected = ("test_legal_corpus_definition_use_native_v2", os.environ["EXPECTED_REPLAY_TEST"])
+        observed = [(case.get("classname", "").rsplit(".", 1)[-1], case.get("name")) for case in cases]
+        if observed != [expected] or any(
+                child.tag in {"failure", "error", "skipped"} for case in cases for child in case):
+            raise SystemExit("expected the exact selected installed Lean replay case to pass once")
+
+        receipts = [
+            path for path in Path("physical-native-replay-cases").glob("*/original-request-bound-physical-build/build-receipt.json")
+            if path.resolve() == path.absolute()
+        ]
+        if len(receipts) != 1:
+            raise SystemExit("expected one retained physical replay build receipt")
+        raw = receipts[0].read_bytes()
+        receipt = json.loads(raw)
+        axiom_lists = receipt["theorem_axiom_dependencies"]
+        if (receipt["backend_executed"] is not True or receipt["build_passed"] is not True
+                or receipt["returncode"] != 0 or receipt["workspace_cleaned"] is not True
+                or len(axiom_lists) != 30 or any(axioms != [] for axioms in axiom_lists.values())):
+            raise SystemExit("expected one closed native build with 30 conditional obligations")
+        with open("physical-native-replay-build-receipt.json", "xb") as stream:
+            stream.write(raw)
+        PHYSICAL_REPLAY_JUNIT
     - name: Retain validation evidence for ${{ matrix.lane }}
       if: ${{ always() && matrix.group != 'cpu' && matrix.group != 'parent' }}
       uses: actions/upload-artifact@v4
@@ -964,6 +1029,8 @@ jobs:
           legal-autoformal-contracts-junit.xml
           legal-preservation-contracts-junit.xml
           native-preservation-junit.xml
+          physical-native-replay-junit.xml
+          physical-native-replay-build-receipt.json
           legal-reviewed-retrieval-junit.xml
           legal-reviewed-parent-route-junit.xml
           legal-reviewed-admission-junit.xml

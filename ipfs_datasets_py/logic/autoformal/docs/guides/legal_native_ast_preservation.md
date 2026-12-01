@@ -441,3 +441,16 @@ pytest selects multiple legacy cases in one process, their module
 fixture shares the original build there. Independent owned runs each
 build and use their own handle. Nothing serializes or reuses a handle
 across processes.
+
+
+
+
+## Physical replay CI lanes
+
+The Legal V2 validation matrix runs each of the four installed Lean
+physical replay cases in a separate lane. Each lane selects one exact
+pytest node through the existing pinned Lean installation and emits
+JUnit and the retained native build receipt. The lane checks the
+selected name and the 30 conditional obligation reports before it
+publishes its evidence. The existing unary, relational, counted,
+and whole-norm roster runs in its original Native lane.
