@@ -346,3 +346,41 @@ def test_repetition_one_cannot_continue_an_empty_list_placeholder(tmp_path, monk
     monkeypatch.setattr(pages, "_selected_value", lambda *a, **kw: pytest.fail("invalid empty-list continuation materialized a value"))
     with pytest.raises(ValueError):
         pages.read_selected_parent_rows(descriptor, **args)
+
+
+def test_retained_parent_replays_original_preflight_and_selected_rows(tmp_path):
+    path, descriptor, expected = fixture(tmp_path, rows=7)
+    args = reader_inputs(descriptor, expected, [0, 3, 6])
+    original = pages.read_selected_parent_rows(descriptor, **args)
+    retained = path.rename(tmp_path / "retained-laws.parquet")
+    assert not path.exists()
+    preflight = pages.preflight_parent_pages(descriptor,
+        expected_descriptor_sha256=digest(descriptor), retained_path=retained)
+    assert preflight == args["preflight_report"]
+    assert pages.read_selected_parent_rows(descriptor, retained_path=retained, **args) == original
+    assert pages.validate_parent_page_preflight(preflight, descriptor,
+        expected_report_sha256=digest(preflight), expected_descriptor_sha256=digest(descriptor),
+        retained_path=retained)["all_authority_false"] is True
+    assert pages.validate_selected_parent_rows(original, descriptor,
+        expected_report_sha256=digest(original), retained_path=retained,
+        **args)["all_authority_false"] is True
+    assert original["descriptor"]["local_path"] == str(path)
+    assert not path.exists()
+
+
+def test_retained_parent_rejects_altered_bytes_and_aliased_paths(tmp_path):
+    path, descriptor, expected = fixture(tmp_path, rows=3)
+    args = reader_inputs(descriptor, expected, [0, 2])
+    retained = path.rename(tmp_path / "retained-laws.parquet")
+    alias = tmp_path / "alias.parquet"
+    alias.symlink_to(retained)
+    with pytest.raises(pages.ParentParquetPagesError, match="parent path is aliased"):
+        pages.read_selected_parent_rows(descriptor, retained_path=alias, **args)
+    exact = retained.read_bytes()
+    retained.write_bytes(exact[:-1] + bytes([exact[-1] ^ 1]))
+    with pytest.raises(pages.ParentParquetPagesError, match="independent complete parent SHA256 differs"):
+        pages.preflight_parent_pages(descriptor, expected_descriptor_sha256=digest(descriptor),
+                                     retained_path=retained)
+    with pytest.raises(pages.ParentParquetPagesError, match="independent complete parent SHA256 differs"):
+        pages.read_selected_parent_rows(descriptor, retained_path=retained, **args)
+    assert not path.exists()

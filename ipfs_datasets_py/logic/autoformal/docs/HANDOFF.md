@@ -5257,3 +5257,24 @@ including 41 population cases and all 142 retained producer and gate cases.
 These runs used `-c /dev/null --noconftest`. No actual model evaluation,
 independent statutory review, or native proof is covered by the fixture runs.
 [Qualification](/tmp/LegalIR-2e189-external-population-ks7yq5uz/actual-compiler-external-population-183-closed.json)
+
+
+### Replay retained dual-view requests after the local files disappear
+
+V4 detached replay now accepts the exact embedded retained law and entity
+Parquet files for the official dual-view crosswalk. The parent reader takes
+an explicit retained path and verifies the original complete file digest,
+preflight and ordered row hashes. The sealed original descriptor and the
+physical request digest are preserved. The original path in the request
+must still match the signed descriptor. Detached replay records fresh file
+custody and confers no original Native authority or statutory admission.
+
+The three baseline cases reproduced the missing replay route. The final
+isolated local run passed the 58 parent-reader cases and six physical release
+cases, including the signed current dual-view fixture and legacy detached
+replay. The tests used `-c /dev/null --noconftest`. A separate replay from an
+exact local copy of the retained Title 10 law reproduced the original
+preflight, all three rows and five occurrence selectors. Independent review
+and the complete paired-cache and entity artifacts for the actual pilot
+remain required.
+[Qualification](/tmp/LegalIR-9ce5-detached-dual-view-_u8pdbds/actual-detached-dual-view-ordinary64-closed.json)

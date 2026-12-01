@@ -119,8 +119,8 @@ def _descriptor(value, pin, limits):
 
 
 @contextmanager
-def _opened(descriptor):
-    path = Path(descriptor["local_path"])
+def _opened(descriptor, *, retained_path=None):
+    path = Path(descriptor["local_path"] if retained_path is None else retained_path)
     _need(path.resolve(strict=True) == path, "parent path is aliased")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     with os.fdopen(fd, "rb") as stream:
@@ -459,15 +459,19 @@ def _preflight(stream, descriptor, pin, limits):
     return report
 
 
-def preflight_parent_pages(descriptor, *, expected_descriptor_sha256, limits=None):
+def preflight_parent_pages(descriptor, *, expected_descriptor_sha256, limits=None, retained_path=None):
+    """Inventory the pinned parent, optionally reading an exact retained file."""
     bounds = _limits(limits); source = _descriptor(descriptor, expected_descriptor_sha256, bounds)
-    with _opened(source) as stream: return _preflight(stream, source, expected_descriptor_sha256, bounds)
+    with _opened(source, retained_path=retained_path) as stream:
+        return _preflight(stream, source, expected_descriptor_sha256, bounds)
 
 
-def validate_parent_page_preflight(report, descriptor, *, expected_report_sha256, expected_descriptor_sha256, limits=None):
+def validate_parent_page_preflight(report, descriptor, *, expected_report_sha256,
+        expected_descriptor_sha256, limits=None, retained_path=None):
     _sha(expected_report_sha256)
     _need(parent_page_report_sha256(report) == expected_report_sha256, "independent full page-preflight report differs")
-    expected = preflight_parent_pages(descriptor, expected_descriptor_sha256=expected_descriptor_sha256, limits=limits)
+    expected = preflight_parent_pages(descriptor, expected_descriptor_sha256=expected_descriptor_sha256,
+                                      limits=limits, retained_path=retained_path)
     _need(_wire(expected) == _wire(report), "page-preflight differs from complete source regeneration")
     return {"valid": True, "page_count": report["page_count"], "all_authority_false": True}
 
@@ -608,7 +612,8 @@ def _column_rows(stream, column, wanted, limits, accounting, witnesses, budget, 
 
 
 def read_selected_parent_rows(descriptor, *, expected_descriptor_sha256, preflight_report,
-        expected_preflight_sha256, row_ordinals, expected_row_sha256s, limits=None):
+        expected_preflight_sha256, row_ordinals, expected_row_sha256s, limits=None, retained_path=None):
+    """Replay selected rows while preserving the original sealed descriptor."""
     bounds = _limits(limits); source = _descriptor(descriptor, expected_descriptor_sha256, bounds)
     _sha(expected_preflight_sha256)
     _need(parent_page_report_sha256(preflight_report) == expected_preflight_sha256, "independent full page-preflight pin differs")
@@ -620,7 +625,7 @@ def read_selected_parent_rows(descriptor, *, expected_descriptor_sha256, preflig
     output = {}; row_evidence = {}; witnesses = {}; accounting = [0]
     budget = {"rows": {ordinal: 2 for ordinal in row_ordinals}, "total": 2 * len(row_ordinals)}
     _need(budget["total"] <= bounds["max_selected_bytes"] and 2 <= bounds["max_row_bytes"], "selected empty-row byte bounds exceeded")
-    with _opened(source) as stream:
+    with _opened(source, retained_path=retained_path) as stream:
         current = _preflight(stream, source, expected_descriptor_sha256, bounds)
         _need(_wire(current) == _wire(preflight_report), "page-preflight differs from complete pinned source regeneration")
         for group in current["row_groups"]:

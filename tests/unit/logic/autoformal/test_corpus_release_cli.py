@@ -5553,7 +5553,9 @@ def test_physical_v4_binds_fictional_reviewed_provision_alias_to_law_row(tmp_pat
 
 @pytest.mark.parametrize("shifted", [False, True], ids=["exact", "shifted-selector"])
 def test_physical_v4_replays_independently_signed_official_html_dual_view(tmp_path, shifted):
-    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_lake_v2 as wire, legal_release_coordinator_v1 as release,
+    )
 
     material = _mixed_physical_material(tmp_path / "material", official_dual_view=True)
     unit = material["units"][0]
@@ -5586,9 +5588,34 @@ def test_physical_v4_replays_independently_signed_official_html_dual_view(tmp_pa
     context = release.validate_reviewed_physical_realization_context_v2(request, expected_request_sha256=pin)
     assert context["physical_source_bindings"] == crosswalk
     assert context["proof_verified"] is context["release_ready"] is context["admitted"] is False
-    with pytest.raises(ValueError, match="original retained law descriptor"):
-        release.validate_uscode_release_closure_v4(request, expected_request_sha256=pin,
-                                                 replay_retained_artifacts=True)
+    law_path, entity_path = material["law_path"], material["entity_path"]
+    law_path.unlink()
+    entity_path.unlink()
+    assert not law_path.exists() and not entity_path.exists()
+
+    detached = release.validate_uscode_release_closure_v4(
+        request, expected_request_sha256=pin, replay_retained_artifacts=True)
+    assert_release_v3_byte_authority_only(detached)
+    assert detached["request_sha256"] == report["request_sha256"] == pin
+    assert detached["local_source_cache_entity_bindings_verified"] is True
+    assert detached["independent_reviewed_crosswalk_verified"] is True
+    assert detached["native_receipt_replayed"] is False
+    assert detached["physical_input_replay"] == "embedded-reviewed-artifacts"
+    assert detached["original_physical_custody_reestablished"] is False
+    assert detached["physical_crosswalk"] == crosswalk
+    assert detached["physical_crosswalk"]["law"]["retained_parent"]["descriptor"]["local_path"] == str(law_path)
+
+    original = control["physical_request"]
+    wrong_law_path = law_path.with_name("different-original-laws.parquet")
+    mismatched = {**original, "physical_inputs": {
+        **original["physical_inputs"], "law_path": str(wrong_law_path)}}
+    mismatched_raw = wire.encode_parent_replay_value_v1(
+        mismatched, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+    with pytest.raises(release.ReleaseCoordinatorError, match="retained law descriptor"):
+        release.validate_uscode_release_closure_v4(
+            mismatched_raw, expected_request_sha256=hashlib.sha256(mismatched_raw).hexdigest(),
+            replay_retained_artifacts=True)
+    assert not law_path.exists() and not entity_path.exists() and not wrong_law_path.exists()
 
 
 def test_official_dual_view_rejects_repeated_quotation_with_a_valid_selector():

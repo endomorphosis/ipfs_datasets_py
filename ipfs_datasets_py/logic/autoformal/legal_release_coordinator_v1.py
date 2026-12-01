@@ -903,21 +903,23 @@ REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA = "legal-reviewed-physical-source-crosswalk/
 REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE = "official-html-dual-view-complete-reviewed-graph/v1"
 
 
-def _retained_law_rows(parent, law_path, law_selection, pages):
-    """Replay the explicit retained parent without synthesizing legacy row IDs."""
+def _retained_law_rows(parent, law_path, law_selection, pages, *, original_law_path=None):
+    """Replay the exact parent descriptor and rows from the held law file."""
     descriptor = parent["descriptor"]
-    _need(type(descriptor) is dict and descriptor.get("local_path") == str(law_path)
+    descriptor_path = str(law_path) if original_law_path is None else original_law_path
+    _need(type(descriptor) is dict and descriptor.get("local_path") == descriptor_path
           and descriptor.get("path_in_repo") == law_selection["artifact_path"]
           and descriptor.get("sha256") == law_selection["file_sha256"]
           and descriptor.get("bytes") == law_selection["file_bytes"],
           "retained law descriptor differs from the exact held law selection")
     pin = parent["descriptor_sha256"]
-    preflight = pages.preflight_parent_pages(descriptor, expected_descriptor_sha256=pin)
+    parser_options = {} if original_law_path is None else {"retained_path": law_path}
+    preflight = pages.preflight_parent_pages(descriptor, expected_descriptor_sha256=pin, **parser_options)
     start = law_selection["row_offset"]
     ordinals = list(range(start, start + law_selection["rows"]))
     selected = pages.read_selected_parent_rows(descriptor, expected_descriptor_sha256=pin,
         preflight_report=preflight, expected_preflight_sha256=parent["preflight_sha256"],
-        row_ordinals=ordinals, expected_row_sha256s=parent["expected_row_sha256s"])
+        row_ordinals=ordinals, expected_row_sha256s=parent["expected_row_sha256s"], **parser_options)
     fields = {"legal_id", "title", "section", "law_name", "source_url", "raw_html_sha256", "cohort_id", "text"}
     documents, witnesses = [], []
     for row in selected["rows"]:
@@ -1157,8 +1159,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     dual_view = type(component) is dict and "retained_law" in component
     extra_roles = {"reviewed_crosswalk", "entity_parquet"}
     if dual_view:
-        _need(reviewed_version == 4 and not replay_retained_artifacts,
-              "official dual-view crosswalk requires V4 and the original retained law descriptor")
+        _need(reviewed_version == 4, "official dual-view crosswalk requires V4")
         parent_pages, review_views, physical_views = _DUAL_VIEW_OWNER_MODULES
         extra_roles.add("retained_law")
     physical_generation = physical_owner_snapshot()
@@ -1412,7 +1413,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                   "joined complete coordinate report differs from reviewed crosswalk")
             def capture_law():
                 if dual_view:
-                    return _retained_law_rows(retained_parent, law_path, law_selection, parent_pages)
+                    return _retained_law_rows(retained_parent, law_path, law_selection, parent_pages,
+                        original_law_path=physical_inputs["law_path"] if replay_retained_artifacts else None)
                 return law_owner.capture_uscode_source_documents_from_parquet(law_path,
                     source_revision=request["datasets"][0]["revision"],
                     source_path_in_repo=law_artifact.relative_path, expected_sha256=law_artifact.sha256,
@@ -1717,6 +1719,9 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                     "legacy_boolean_flags_used_as_admission": False,
                     "remote_revision_authenticated": False},
                 release_ready=False, closure_complete=False, admitted=False, formalized=False, proof_verified=False)
+            if dual_view and replay_retained_artifacts:
+                report.update(physical_input_replay="embedded-reviewed-artifacts",
+                              original_physical_custody_reestablished=False)
             wire.encode_parent_replay_value_v1(report, max_bytes=MAX_CLOSURE_REQUEST_BYTES)
             physical_owner_fence()
     except BaseException as error:
