@@ -634,3 +634,58 @@ def test_opaque_minimum_duration_requires_the_typed_temporal_facet(action, objec
     assert result.error.details == {"facet": "temporal", "delimiter": "opaque_minimum_duration"}
     assert result.text is None and result.text_cid is None
     assert result.component_trace == ()
+
+
+
+@pytest.mark.parametrize(
+    ("facet", "atom", "delimiter"),
+    [
+        pytest.param("conditions", "audit_or_emergency", "or", id="conditions-or"),
+        pytest.param("exceptions", "storm_and_flood", "and", id="exceptions-and"),
+        pytest.param("temporal", "after_approval_or_before_renewal", "or", id="temporal-or"),
+    ],
+)
+def test_opposite_boolean_connector_in_opaque_qualifier_abstains(facet, atom, delimiter):
+    request = _request(CanonicalRule("O", "agency", "file", "report", **{facet: (atom,)}))
+    result = SourceWithheldCanonicalDecompiler().decompile(request)
+
+    assert result.request_cid == request.request_cid
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error is not None
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": facet, "delimiter": delimiter}
+    assert result.text is None and result.text_cid is None
+    assert result.component_trace == ()
+
+
+@pytest.mark.parametrize(
+    ("facet", "atoms", "expected_text"),
+    [
+        pytest.param("conditions", ("assigned_clerk", "ordinary_audit"),
+                     "Agency must file report if assigned clerk and ordinary audit.", id="conditions"),
+        pytest.param("exceptions", ("flood", "standing_order"),
+                     "Agency must file report unless flood or standing order.", id="exceptions"),
+        pytest.param("temporal", ("after_notice", "before_ordinance"),
+                     "Agency must file report after notice and before ordinance.", id="temporal"),
+    ],
+)
+def test_split_qualifier_clauses_preserve_non_token_boolean_words(facet, atoms, expected_text):
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalAtomVocabulary, CompilerRequest
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import ExplicitQualifierCanonicalCompiler
+
+    rule = CanonicalRule("O", "agency", "file", "report", **{facet: atoms})
+    request = _request(rule)
+    result = SourceWithheldCanonicalDecompiler().decompile(request)
+
+    assert result.request_cid == request.request_cid
+    assert result.status is OperationStatus.SUCCESS
+    assert result.error is None
+    assert result.text == expected_text
+    assert result.text_cid == cid_for_bytes(expected_text.encode("utf-8"))
+    vocabulary = CanonicalAtomVocabulary(actors=("agency",), actions=("file",),
+                                         objects=("report",), qualifiers=atoms)
+    parsed = ExplicitQualifierCanonicalCompiler().compile(
+        CompilerRequest(result.text, "standalone-boolean-connectors-only", vocabulary)
+    )
+    assert parsed.status is OperationStatus.SUCCESS
+    assert parsed.canonical_ir.rules == (rule,)

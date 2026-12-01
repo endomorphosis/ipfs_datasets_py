@@ -132,7 +132,9 @@ def _require_unambiguous_qualifier_surface(
         SOURCE_WITHHELD_DECOMPILER_CONFIG["exception_connector"],
     )
     if conjunction is not None:
-        delimiters = (conjunction, *delimiters)
+        # The inverse reserves both Boolean connectives inside qualifier lists.
+        opposite = "or" if conjunction == "and" else "and"
+        delimiters = (conjunction, opposite, *delimiters)
     if facet in {"action", "object"}:
         delimiters = (*delimiters, "within", "before", "after", "during", "until")
     words = surface.casefold().split()

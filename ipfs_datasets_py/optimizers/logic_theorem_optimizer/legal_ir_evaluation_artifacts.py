@@ -2115,10 +2115,18 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                 and all(type(profile[field]) is int and profile[field] > 0 for field in
                         ("max_source_tokens", "max_context_tokens", "max_output_tokens")),
                 "complete declared retention token budgets required")
+        require(type(payload.get("producer_callback_count")) is int
+                and payload["producer_callback_count"] == 1,
+                "retention requires exactly one producer callback")
+        exception_type = payload.get("producer_exception_type")
+        outputs = payload.get("producer_outputs")
+        require("producer_exception_type" in payload and (exception_type is None
+                or (type(exception_type) is str and type(outputs) is list and len(outputs) == len(references)
+                    and all(type(output) is dict and output.get("outcome") == "error"
+                            and "candidate" in output and output["candidate"] is None for output in outputs))),
+                "retention producer exception differs from the complete error population")
         if rich_profile:
-            require(offered["metadata"].get("profile") == config["profile"]
-                    and type(payload.get("producer_callback_count")) is int
-                    and payload["producer_callback_count"] == 1,
+            require(offered["metadata"].get("profile") == config["profile"],
                     "retention requires one consistently labelled rich producer observation")
             capture_rich_training_context(payload, config, heldout, references)
         else:

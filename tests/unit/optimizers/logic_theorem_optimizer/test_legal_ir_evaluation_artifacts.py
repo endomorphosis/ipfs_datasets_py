@@ -5039,3 +5039,54 @@ def test_reviewed_aggregate_rich_retention_validates_both_saved_admissions_befor
         lambda *args, **kwargs: pytest.fail("malformed saved rich admission reached metric evaluation"))
     with pytest.raises(ValueError):
         _compare_reviewed_retention(*panels)
+
+
+def test_reviewed_source_only_retention_refuses_claimed_exception_with_successful_outputs(
+        reviewed_retention_artifacts):
+    before, after, _ = reviewed_retention_artifacts
+    baseline = _compare_reviewed_retention(before, after)
+    assert baseline["after_exact"] == 2
+
+    offered = after.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    assert payload["producer_exception_type"] is None
+    payload["producer_exception_type"] = "RuntimeError"
+    changed = _reseal_reviewed_retention(after, offered)
+    assert _producer_payload(changed)["producer_outputs"] == _producer_payload(after)["producer_outputs"]
+
+    with pytest.raises(ValueError, match="producer exception"):
+        _compare_reviewed_retention(before, changed)
+
+
+@pytest.mark.parametrize("callback_count", (0, True, 2), ids=("zero", "boolean", "two"))
+def test_reviewed_source_only_retention_refuses_invalid_producer_callback_count(
+        reviewed_retention_artifacts, callback_count):
+    before, after, _ = reviewed_retention_artifacts
+    offered = after.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    assert type(payload["producer_callback_count"]) is int and payload["producer_callback_count"] == 1
+    payload["producer_callback_count"] = callback_count
+    changed = _reseal_reviewed_retention(after, offered)
+
+    with pytest.raises(ValueError, match="producer callback"):
+        _compare_reviewed_retention(before, changed)
+
+
+def test_reviewed_source_only_retention_keeps_returned_all_error_outputs():
+    _, _, _, _, rows, _, options = _producer_public_heldout_case()
+    before = _producer_evaluate(options, lambda _: _producer_exact_outputs(rows))
+    calls = []
+
+    def producer(arguments):
+        calls.append(tuple(argument["id"] for argument in arguments))
+        return [{"id": argument["id"], "outcome": "error", "candidate": None} for argument in arguments]
+
+    after = _producer_evaluate(options, producer)
+    payload = _producer_payload(after)
+    assert calls == [tuple(row["id"] for row in rows)]
+    assert payload["producer_callback_count"] == 1
+    assert payload["producer_exception_type"] is None
+    report = _compare_reviewed_retention(before, after)
+    assert report["baseline_exact"] == report["denominator"] == len(rows)
+    assert report["after_exact"] == 0
+    assert report["after_outcome_counts"]["error"] == len(rows)

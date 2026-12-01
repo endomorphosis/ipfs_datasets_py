@@ -153,6 +153,15 @@ def _json_ready(value: Any) -> Any:
     return str(value)
 
 
+def _unique_feedback_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ProofFeedbackIntegrityError("duplicate JSON key in proof-feedback record")
+        result[key] = value
+    return result
+
+
 def canonical_proof_feedback_json(value: Any) -> str:
     """Return the canonical JSON representation used for every record digest."""
 
@@ -997,7 +1006,7 @@ class LegalIRProofFeedbackRecord:
         """Deserialize and integrity-check canonical or ordinary JSON."""
 
         try:
-            payload = json.loads(value)
+            payload = json.loads(value, object_pairs_hook=_unique_feedback_json_object)
         except json.JSONDecodeError as exc:
             raise ProofFeedbackIntegrityError(f"invalid proof-feedback JSON: {exc}") from exc
         if not isinstance(payload, Mapping):
@@ -1543,7 +1552,7 @@ class ProofFeedbackStore:
 
     @staticmethod
     def _read_record(path: Path, expected_record_id: str) -> LegalIRProofFeedbackRecord:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_feedback_json_object)
         record = LegalIRProofFeedbackRecord.from_dict(value)
         if record.record_id != expected_record_id:
             raise ProofFeedbackIntegrityError(f"record filename does not match content at {path}")
@@ -1625,7 +1634,7 @@ def load_proof_feedback_jsonl(
             if not line.strip():
                 continue
             try:
-                value = json.loads(line)
+                value = json.loads(line, object_pairs_hook=_unique_feedback_json_object)
                 record = LegalIRProofFeedbackRecord.from_dict(value)
             except (json.JSONDecodeError, ProofFeedbackError, TypeError) as exc:
                 raise ProofFeedbackIntegrityError(

@@ -739,3 +739,86 @@ def test_store_rejects_feedback_at_a_different_record_address(tmp_path, read) ->
             store.get(first.record_id)
         else:
             store.replay()
+
+
+
+def _proof_feedback_repeated_field_json(record, scope):
+    record_data = record.to_dict()
+    if scope == "top-level":
+        key, value = "record_id", record_data["record_id"]
+    else:
+        key, value = "compiler_version", record_data["versions"]["compiler_version"]
+    field = f"{json.dumps(key)}:{json.dumps(value)}"
+    canonical = record.to_json()
+    assert canonical.count(field) == 1
+    repeated = canonical.replace(field, f"{field},{field}", 1)
+    assert repeated != canonical
+    assert json.loads(repeated) == record_data
+    return repeated
+
+
+@pytest.mark.parametrize("formatted", [False, True], ids=["canonical", "formatted"])
+def test_proof_feedback_readers_accept_unique_json_fields(tmp_path, formatted):
+    record = _trusted_record()
+    durable = json.dumps(record.to_dict(), indent=2) if formatted else record.to_json()
+    assert LegalIRProofFeedbackRecord.from_json(durable) == record
+    assert LegalIRProofFeedbackRecord.from_json(durable.encode("utf-8")) == record
+
+    store = ProofFeedbackStore(tmp_path / "proof-feedback")
+    assert store.put(record) is True
+    record_path = store.records_path / f"{record.record_id}.json"
+    record_path.write_text(durable + "\n", encoding="utf-8")
+    assert store.get(record.record_id) == record
+    assert store.replay().records == (record,)
+
+    jsonl = tmp_path / "feedback.jsonl"
+    line = "  " + json.dumps(record.to_dict()) + "  " if formatted else record.to_json()
+    jsonl.write_text(line + "\n", encoding="utf-8")
+    assert load_proof_feedback_jsonl(jsonl) == (record,)
+    imported = ProofFeedbackStore(tmp_path / "imported")
+    assert imported.import_jsonl(jsonl).records == (record,)
+    assert imported.get(record.record_id) == record
+
+
+@pytest.mark.parametrize("scope", ["top-level", "nested"])
+def test_proof_feedback_direct_json_rejects_repeated_same_value_fields(scope):
+    record = _trusted_record()
+    with pytest.raises(ProofFeedbackIntegrityError, match="duplicate JSON key"):
+        LegalIRProofFeedbackRecord.from_json(_proof_feedback_repeated_field_json(record, scope))
+
+
+@pytest.mark.parametrize("scope", ["top-level", "nested"])
+@pytest.mark.parametrize("read", ["get", "replay"])
+def test_proof_feedback_store_rejects_repeated_same_value_fields(tmp_path, scope, read):
+    record = _trusted_record()
+    store = ProofFeedbackStore(tmp_path / "proof-feedback")
+    assert store.put(record) is True
+    path = store.records_path / f"{record.record_id}.json"
+    path.write_text(_proof_feedback_repeated_field_json(record, scope) + "\n", encoding="utf-8")
+    with pytest.raises(ProofFeedbackIntegrityError, match="duplicate JSON key"):
+        if read == "get":
+            store.get(record.record_id)
+        else:
+            store.replay()
+
+
+@pytest.mark.parametrize("scope", ["top-level", "nested"])
+def test_proof_feedback_jsonl_refuses_repeated_fields_without_partial_import(tmp_path, scope):
+    retained = _trusted_record(obligation_id="already-retained")
+    first = _trusted_record(obligation_id="new-clean-record")
+    second = _trusted_record(obligation_id="new-record-with-repeated-field")
+    store = ProofFeedbackStore(tmp_path / "proof-feedback")
+    assert store.put(retained) is True
+    before = {path.name: path.read_bytes() for path in store.records_path.iterdir()}
+
+    jsonl = tmp_path / "feedback.jsonl"
+    jsonl.write_text(
+        first.to_json() + "\n" + _proof_feedback_repeated_field_json(second, scope) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ProofFeedbackIntegrityError, match="duplicate JSON key"):
+        load_proof_feedback_jsonl(jsonl)
+    with pytest.raises(ProofFeedbackIntegrityError, match="duplicate JSON key"):
+        store.import_jsonl(jsonl)
+    assert {path.name: path.read_bytes() for path in store.records_path.iterdir()} == before
+    assert store.replay().records == (retained,)

@@ -5419,3 +5419,31 @@ artifacts are still required for actual release.
 
 [Qualification](/tmp/LegalIR-9e18-span-crosswalk-l1mehNbZ/actual-presign-span-crosswalk-qualification.json)
 [Restored documentary roster and coverage](https://github.com/endomorphosis/lift_coding/tree/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank)
+
+
+### Preserve qualifier syntax and reject contradictory feedback and evaluation records
+
+The canonical decompiler now abstains when an opaque qualifier contains
+either standalone Boolean connective. This matches the explicit inverse
+grammar and preserves existing split conjunctive conditions and temporal
+clauses, split disjunctive exceptions, and words that only contain the
+connective as a substring.
+
+Proof-feedback read paths reject repeated JSON keys before verifying the
+content address. This includes direct deserialization, exact-ID lookup,
+store replay, and JSONL loading and import. Whitespace and formatting
+remain accepted. A failed JSONL parse commits none of its records.
+
+The retention comparator now requires one recorded producer callback
+for both source-only and rich-context observations. A claimed exception
+must agree with a complete population of error rows with null candidates.
+Callbacks that return error rows normally keep that ordinary outcome.
+These checks validate saved evidence and grant no execution authority.
+
+The current isolated local runs passed 241 cases, including all 80
+decompiler cases, all 86 proof-feedback cases, and 75 selected retention
+cases. The pre-change runs reproduced 3 qualifier, 8 duplicate-key, and
+4 retention inconsistencies, with their positive controls passing.
+The fixtures establish software behavior without model execution,
+new native proof evidence, or substantive statutory review.
+[Qualification](/tmp/LegalIR-0497-feedback-ingress-yUUiQei1/actual-preservation-feedback-retention-qualification.json)
