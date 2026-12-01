@@ -5181,3 +5181,35 @@ the same record reader as replay. A valid record saved under another address
 previously returned from direct lookup. All 76 owning cases passed after the
 repair. Both qualification cohorts used local isolated pytest invocations.
 [Local qualification](/tmp/LegalIR-33a9-identity-closures-5jjf8vsg/actual-current-physical-and-feedback-identity-closures.json)
+
+
+### Reject unsupported native shapes during canonical reconstruction
+
+The canonical inverse now enforces the existing native predicate and
+qualifier checks before recovering the rule. A blank second argument, a
+scalar condition, an unsupported predicate role, opaque formula metadata,
+and an extra predicate field previously disappeared during reconstruction.
+All five reproduction cases now refuse. The existing null clause-role
+alias and generated mappings passed. The isolated ordinary runs passed
+134 canonical and calendar cases and 26 rule-composition cases. Seven
+native cases were deselected. Two preliminary collection errors were
+resolved by adding the exact eager dependencies to the isolated projection.
+[Qualification](/tmp/LegalIR-97c4-rule-composition-recovered-ddrwpkv1/actual-current-canonical-inverse-160-closed.json)
+
+### Replay both retained Title 10 source views
+
+The existing official extractors replayed two distinct views of the same
+three retained HTML files. The existing parent reader authenticated the
+three exact rows of the retained Parquet file. None of the full review
+views equals its physical row text. All five exact quotations have one
+match in their corresponding physical view, with both code-point and UTF-8
+coordinates recorded. Four match the historical crosswalk and the fifth
+is the separate section 101 clarifier.
+
+The current V4 physical reader refused the retained Parquet schema because
+it requires an `ipfs_cid` column. The retained cohort carries `legal_id`
+and independently pinned row hashes. The next source integration needs
+both existing readers and a signed crosswalk that binds both view identities
+and both selectors. Governing scope, independent review, paired-cache and
+entity custody still require their own evidence.
+[Retained dual-view replay](/tmp/LegalIR-97c4-canonical-inverse-recovered-8api71ui/actual-title10-dual-view-retained-replay.json)

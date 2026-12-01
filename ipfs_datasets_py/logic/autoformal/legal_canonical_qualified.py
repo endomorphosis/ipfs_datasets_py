@@ -182,12 +182,26 @@ def reconstruct_canonical(native_projection, reversible_mapping):
                     record["canonical_rule_index"] != index or record["native_formula_index"] != index or
                     native.digest(formula) != record["native_formula_sha256"]):
                 raise ValueError("ordered formula mapping or hash differs")
-            args, operator = formula["predicate"]["arguments"], formula["operator"]
+            _closed(formula, {"conditions", "exceptions", "formula_id", "metadata", "operator",
+                              "predicate", "provenance"}, "reversible formula")
+            _closed(formula["provenance"], {"source_id", "start_char", "end_char", "citation"},
+                    "reversible formula provenance")
+            qualified._text(formula["formula_id"], "formula_id")
+            predicate = formula["predicate"]
+            _closed(predicate, {"name", "arguments", "role"}, "reversible predicate")
+            if formula["metadata"] != {} or predicate["role"] not in (None, "clause"):
+                raise ValueError("uninterpreted metadata or unsupported predicate role in reversible formula")
+            qualified._predicate({"name": predicate["name"], "arguments": predicate["arguments"]})
+            conditions = qualified._list(formula["conditions"], "native_conditions", empty=True, bound=16)
+            exceptions = qualified._list(formula["exceptions"], "native_exceptions", empty=True, bound=8)
+            for literal in conditions + exceptions:
+                qualified._text(literal, "qualifier_literal")
+            args, operator = predicate["arguments"], formula["operator"]
             if type(args) is not list or len(args) not in (1, 2) or operator != {
                     "family": "deontic", "system": "D", "symbol": operator["symbol"],
                     "label": _MODALITIES.get(operator["symbol"])} or operator["symbol"] not in _MODALITIES:
                 raise ValueError("reversible deontic predicate/operator required")
-            rule = {"modality": operator["symbol"], "actor": args[0], "action": formula["predicate"]["name"],
+            rule = {"modality": operator["symbol"], "actor": args[0], "action": predicate["name"],
                     "object": args[1] if len(args) == 2 else "", "conditions": [], "exceptions": [], "temporal": []}
             origins, seen = record["qualifier_origins"], set()
             if type(origins) is not list:

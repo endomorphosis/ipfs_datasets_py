@@ -316,3 +316,41 @@ example : Guarded.qualifiedLegalFormula_0 (toy (fun name _ => name = "requested"
     result = run_lake(tmp_path, source)
     assert result.returncode != 0
     assert "error:" in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("damage", ["role", "metadata", "predicate-field", "condition-scalar", "blank-object-argument"])
+def test_reconstruction_requires_an_emittable_native_formula(damage):
+    row = candidate(conditions=("x",), exceptions=(), temporal=())
+    if damage == "blank-object-argument":
+        row["canonical_ir"]["rules"][0]["object"] = ""
+    result = bridge.prepare_canonical_qualified(row, declared(row))
+    projection = deepcopy(result["native_projection"])
+    mapping = deepcopy(result["reversible_mapping"])
+    formula, = projection["payload"]["formulas"]
+    assert bridge.reconstruct_canonical(projection, mapping) == row["canonical_ir"]
+
+    if damage == "role":
+        formula["predicate"]["role"] = "condition"
+    elif damage == "metadata":
+        formula["metadata"]["uninterpreted_qualifier"] = "depends on approval"
+    elif damage == "predicate-field":
+        formula["predicate"]["qualifier"] = "signed"
+    elif damage == "condition-scalar":
+        formula["conditions"] = "x"
+    else:
+        assert formula["predicate"]["arguments"] == ["agency"]
+        formula["predicate"]["arguments"].append("")
+    mapping["rules"][0]["native_formula_sha256"] = bridge.native.digest(formula)
+
+    with pytest.raises(ValueError):
+        bridge.reconstruct_canonical(projection, mapping)
+
+
+def test_reconstruction_accepts_the_existing_null_clause_role():
+    row = candidate()
+    result = bridge.prepare_canonical_qualified(row, declared(row))
+    projection, mapping = result["native_projection"], result["reversible_mapping"]
+    formula, = projection["payload"]["formulas"]
+    formula["predicate"]["role"] = None
+    mapping["rules"][0]["native_formula_sha256"] = bridge.native.digest(formula)
+    assert bridge.reconstruct_canonical(projection, mapping) == row["canonical_ir"]
