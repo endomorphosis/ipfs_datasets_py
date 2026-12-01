@@ -217,12 +217,10 @@ def _require_disjoint_baseline_splits(training_rows, test_rows):
         _require(train.isdisjoint(test), f"baseline train and test {field} overlap")
 
 
-def _compile_deterministic_baseline(source_texts, vocabulary):
+def _compile_deterministic_baseline(source_texts, vocabulary, compiler):
     """Compile detached source with the fixed vocabulary before scoring references."""
     from ...legal_ir.canonical_contracts import CompilerRequest, OperationStatus
-    from ...legal_ir.canonical_explicit_qualifiers import PROFILE, ExplicitQualifierCanonicalCompiler
 
-    compiler = ExplicitQualifierCanonicalCompiler()
     outputs = []
     for text in source_texts:
         request = CompilerRequest(text, "legal-source-only-deterministic-baseline", vocabulary)
@@ -242,12 +240,12 @@ def _compile_deterministic_baseline(source_texts, vocabulary):
             "candidate_ir": candidate,
             "diagnostic_code": result.diagnostics[0].code if result.diagnostics else None,
         })
-    return PROFILE, compiler.configuration_cid, outputs
+    return outputs
 
 
-def _score_deterministic_baseline(training_pin, training_rows, vocabulary, reference_rows):
-    profile, config_cid, outputs = _compile_deterministic_baseline(
-        [row["source_text"] for row in reference_rows], vocabulary)
+def _score_deterministic_baseline(training_pin, training_rows, vocabulary, reference_rows, compiler):
+    outputs = _compile_deterministic_baseline(
+        [row["source_text"] for row in reference_rows], vocabulary, compiler)
     rows = []
     for output, reference in zip(outputs, reference_rows, strict=True):
         candidate = output["candidate_ir"]
@@ -260,8 +258,8 @@ def _score_deterministic_baseline(training_pin, training_rows, vocabulary, refer
     counts.update(attempted=len(rows), exact_ir=sum(row["exact_ir"] for row in rows))
     atoms = vocabulary.to_dict()
     return {
-        "profile": profile,
-        "compiler_configuration_cid": config_cid,
+        "profile": compiler.profile,
+        "compiler_configuration_cid": compiler.configuration_cid,
         "training_corpus_pin": training_pin,
         "training_rows": len(training_rows),
         "vocabulary_sha256": _digest(atoms),
@@ -458,7 +456,8 @@ def _recompile_selected_prose(rendering, predicted_ir, reference_ir, recompiler)
 def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_report, *,
         render_canonical=False, renderer=None, max_edit_cells=2_000_000, max_reference_bytes=_MAX_JSON,
         recompile_rendered=False, recompiler=None, rendering_profile=None,
-        measure_rendering_collisions=False, training_vocabulary_corpus_pin=None):
+        measure_rendering_collisions=False, training_vocabulary_corpus_pin=None,
+        source_baseline_profile=None):
     """Score an explicit cached cohort; never invoke its numerical decoder.
 
     Captured rows must be exactly ``{id, source_text, embedding}``. Gold remains
@@ -478,7 +477,8 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     across successfully rendered predicted IR payloads. The optional TRAIN
     pin selects a separate source-only compiler baseline on the same test
     roster. It derives one vocabulary from the pinned training targets before
-    opening the test corpus. Defaults are unchanged.
+    opening the test corpus. An explicitly selected source_baseline_profile
+    requires that TRAIN pin and is recorded with its exact compiler identity.
     """
     _require(type(render_canonical) is bool and (renderer is None or render_canonical and callable(renderer)),
              "renderer requires explicit canonical-rendering selection")
@@ -499,8 +499,18 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
         "prose recompilation requires explicit rendering selection and a text-only callback")
     _require(type(max_edit_cells) is int and 1 <= max_edit_cells <= 4_000_000
         and type(max_reference_bytes) is int and 1 <= max_reference_bytes <= _MAX_JSON, "finite scoring budgets required")
+    _require(source_baseline_profile is None or training_vocabulary_corpus_pin is not None,
+             "source baseline profile requires a pinned training corpus")
     training_pin = None
     if training_vocabulary_corpus_pin is not None:
+        from ...legal_ir.canonical_contracts import CanonicalContractError
+        from ...legal_ir.canonical_explicit_qualifiers import PROFILE, ExplicitQualifierCanonicalCompiler
+
+        profile = PROFILE if source_baseline_profile is None else source_baseline_profile
+        try:
+            compiler = ExplicitQualifierCanonicalCompiler(profile=profile)
+        except CanonicalContractError as error:
+            raise LegalTextRoundTripError("unsupported source baseline profile") from error
         training_pin = _copy(training_vocabulary_corpus_pin)
         training, _ = _corpus(training_pin, max_reference_bytes)
         training_rows = training["rows"]
@@ -523,7 +533,7 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
                  "captured source or vector differs from retained corpus")
         seen.add(row["id"])
         gold.append(expected)
-    baseline = (_score_deterministic_baseline(training_pin, training_rows, vocabulary, gold)
+    baseline = (_score_deterministic_baseline(training_pin, training_rows, vocabulary, gold, compiler)
                 if training_pin is not None else None)
     top_fields = {"schema", "domain_id", "dimension", "rows", *_FALSE}
     envelope_ok = (type(report) is dict and set(report) == top_fields

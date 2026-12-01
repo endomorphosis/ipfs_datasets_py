@@ -1727,3 +1727,68 @@ def test_deterministic_source_baseline_does_not_borrow_test_target_vocabulary(
     assert baseline["counts"]["abstained"] == 2
     actual = baseline["rows"][0]
     assert (actual["id"], actual["outcome"], actual["exact_ir"]) == (heldout["id"], "abstained", False)
+
+
+
+@pytest.mark.parametrize(("ordinary", "alias", "modality"), [
+    ("must", "is required to", "O"),
+    ("must not", "is forbidden to", "F"),
+    ("may", "is allowed to", "P"),
+])
+def test_deterministic_source_baseline_modal_paraphrases_need_explicit_profile(
+        bundle, tmp_path, actual_roundtrip_owner, ordinary, alias, modality):
+    from ipfs_datasets_py.logic.legal_ir import canonical_explicit_qualifiers as compiler
+
+    rows = bundle["corpus"]["rows"]
+    for row, modal in zip(rows, (ordinary, alias), strict=True):
+        row["source_text"] = f"The registrar {modal} approve the notice."
+        row["source_sha256"] = hashlib.sha256(row["source_text"].encode("utf-8")).hexdigest()
+        row["target"]["rules"][0]["modality"] = modality
+    bundle["repin"]()
+
+    training = {**clone(rows[0]), "id": "train-modal-paraphrase", "group_id": "train-modal-group",
+                "split": "train", "source_text": f"A registrar {alias} approve a notice."}
+    training["source_sha256"] = hashlib.sha256(training["source_text"].encode("utf-8")).hexdigest()
+    training_raw = raw({"rows": [training], "source_embeddings": bundle["corpus"]["source_embeddings"]})
+    path = tmp_path / "train-modal-paraphrase.json"
+    path.write_bytes(training_raw)
+    pin = {"path": str(path), "bytes": len(training_raw), "sha256": hashlib.sha256(training_raw).hexdigest()}
+
+    legacy = _score_actual_roundtrip(actual_roundtrip_owner, bundle)
+    assert "deterministic_source_baseline" not in legacy
+    default = _score_actual_roundtrip(actual_roundtrip_owner, bundle, training_vocabulary_corpus_pin=pin)
+    previous = default["deterministic_source_baseline"]
+    assert previous["profile"] == compiler.PROFILE
+    assert [row["outcome"] for row in previous["rows"]] == ["compiled", "abstained"]
+
+    profile = compiler.EXPLICIT_PARAPHRASE_PROFILE
+    result = _score_actual_roundtrip(actual_roundtrip_owner, bundle,
+        training_vocabulary_corpus_pin=pin, source_baseline_profile=profile)
+    baseline = result["deterministic_source_baseline"]
+    assert result["rows"] == default["rows"] == legacy["rows"]
+    assert result["counts"] == default["counts"] == legacy["counts"]
+    assert baseline["profile"] == profile
+    assert baseline["compiler_configuration_cid"] == compiler.ExplicitQualifierCanonicalCompiler(
+        profile=profile).configuration_cid
+    assert baseline["compiler_configuration_cid"] != previous["compiler_configuration_cid"]
+    assert baseline["training_corpus_pin"] == previous["training_corpus_pin"] == pin
+    assert baseline["vocabulary_sha256"] == previous["vocabulary_sha256"]
+    assert baseline["counts"]["compiled"] == baseline["counts"]["exact_ir"] == 2
+    assert [(row["id"], row["outcome"], row["exact_ir"], row["candidate_ir"]) for row in baseline["rows"]] == [
+        (row["id"], "compiled", True, row["target"]) for row in rows
+    ]
+    assert result["proof_authority"] is result["semantic_correctness_qualified"] is False
+
+
+def test_selected_deterministic_source_baseline_modal_paraphrases_require_training_pin(bundle, actual_roundtrip_owner):
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import EXPLICIT_PARAPHRASE_PROFILE
+
+    with pytest.raises(actual_roundtrip_owner.LegalTextRoundTripError, match="requires a pinned training corpus"):
+        _score_actual_roundtrip(actual_roundtrip_owner, bundle, source_baseline_profile=EXPLICIT_PARAPHRASE_PROFILE)
+
+
+
+def test_deterministic_source_baseline_modal_paraphrases_reject_unknown_profile(bundle, actual_roundtrip_owner):
+    with pytest.raises(actual_roundtrip_owner.LegalTextRoundTripError, match="unsupported source baseline profile"):
+        _score_actual_roundtrip(actual_roundtrip_owner, bundle,
+                                training_vocabulary_corpus_pin={}, source_baseline_profile="unknown")

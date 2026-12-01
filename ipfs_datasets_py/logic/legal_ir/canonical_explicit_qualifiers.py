@@ -30,6 +30,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import analyze_cano
 from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
 
 PROFILE = "explicit-qualifier-single-rule/v1"
+EXPLICIT_PARAPHRASE_PROFILE = "explicit-qualifier-modal-paraphrases/v2"
 MAX_SOURCE_CHARS = 16_384
 MAX_VOCABULARY_ATOMS = 256
 MAX_PARSE_ATTEMPTS = 4096
@@ -38,10 +39,24 @@ _RESERVED = frozenset({"and", "or", "if", "unless", "must", "shall", "may", "not
                        "he", "she", "they", "it", "we", "you", "i", "that", "who", "every", "each", "exactly"})
 _TIMES = frozenset({"within", "before", "after", "during", "until"})
 _MODALS = (("must not", "F"), ("shall not", "F"), ("must", "O"), ("shall", "O"), ("may", "P"))
+_MODAL_SURFACES = {
+    PROFILE: _MODALS,
+    EXPLICIT_PARAPHRASE_PROFILE: _MODALS + (
+        ("is required to", "O"),
+        ("is allowed to", "P"),
+        ("is forbidden to", "F"),
+    ),
+}
 
 
-def explicit_qualifier_configuration():
-    return {"profile": PROFILE, "interface": CANONICAL_STRUCTURED_TEXT_COMPILER_INTERFACE,
+def _modal_surfaces(profile):
+    if type(profile) is not str or profile not in _MODAL_SURFACES:
+        raise CanonicalContractError("unsupported explicit qualifier profile")
+    return _MODAL_SURFACES[profile]
+
+
+def explicit_qualifier_configuration(profile=PROFILE):
+    return {"profile": profile, "interface": CANONICAL_STRUCTURED_TEXT_COMPILER_INTERFACE,
             "grammar": "one_named_actor_modal_action_object_temporal_if_unless",
             "leading_condition": "if_clause_comma", "conditions_connective": "and",
             "exceptions_connective": "or", "temporal_connective": "and",
@@ -51,14 +66,18 @@ def explicit_qualifier_configuration():
             "atom_spelling": "lowercase_ascii_alphanumeric_underscore",
             "reserved_atom_words": sorted(_RESERVED),
             "case_and_whitespace": "ascii_case_insensitive_whitespace_collapse",
-            "modal_surfaces": dict(_MODALS), "source_guard": "source-only-attributed-pronoun-pattern/v1",
+            "modal_surfaces": dict(_modal_surfaces(profile)), "source_guard": "source-only-attributed-pronoun-pattern/v1",
             "max_source_chars": MAX_SOURCE_CHARS, "max_vocabulary_atoms_per_slot": MAX_VOCABULARY_ATOMS,
             "max_parse_attempts": MAX_PARSE_ATTEMPTS, "partial_projection": False,
             "fallback_allowed": False, "model_calls": 0, "native_proof": False,
             "benchmark_admitted": False, "default_compiler_replaced": False}
 
 
-EXPLICIT_QUALIFIER_CONFIG_CID = cid_for_dag_json(explicit_qualifier_configuration())
+_CONFIG_CIDS = {
+    profile: cid_for_dag_json(explicit_qualifier_configuration(profile))
+    for profile in _MODAL_SURFACES
+}
+EXPLICIT_QUALIFIER_CONFIG_CID = _CONFIG_CIDS[PROFILE]
 
 
 class _ParseError(ValueError):
@@ -152,7 +171,7 @@ def _split_clauses(text):
     return core, conditions, exceptions
 
 
-def _parse(source, vocabulary):
+def _parse(source, vocabulary, modal_surfaces):
     if len(source) > MAX_SOURCE_CHARS or any(ord(character) > 127 for character in source):
         raise _ParseError("explicit_qualifier.source_bound_or_alphabet", "The source must fit the bounded ASCII grammar.")
     body = " ".join(source.lower().split())
@@ -166,7 +185,7 @@ def _parse(source, vocabulary):
     exceptions = _qualifiers(exception_text, "exceptions", tables["exceptions"])
     rules, attempts, last_error = {}, 0, None
     for actor, after_actor in _consume_prefix(core, tables["actor"]):
-        for surface, modality in _MODALS:
+        for surface, modality in modal_surfaces:
             if not after_actor.startswith(surface + " "):
                 continue
             tail = after_actor[len(surface):].strip()
@@ -192,10 +211,10 @@ def _parse(source, vocabulary):
     return next(iter(rules.values()))
 
 
-def _provenance(request, terminal_stage):
-    body = {"interface": CANONICAL_STRUCTURED_TEXT_COMPILER_INTERFACE, "profile": PROFILE,
+def _provenance(compiler, request, terminal_stage):
+    body = {"interface": CANONICAL_STRUCTURED_TEXT_COMPILER_INTERFACE, "profile": compiler.profile,
             "request_cid": request.request_cid, "source_cid": request.source_cid, "policy_cid": request.policy_cid,
-            "compiler_config_cid": EXPLICIT_QUALIFIER_CONFIG_CID, "terminal_stage": terminal_stage,
+            "compiler_config_cid": compiler.configuration_cid, "terminal_stage": terminal_stage,
             "complete_source_consumption": terminal_stage == "complete", "opt_in": True,
             "benchmark_admitted": False, "default_compiler_replaced": False,
             "deterministic": True, "fallback_allowed": False, "fallback_used": False,
@@ -203,11 +222,11 @@ def _provenance(request, terminal_stage):
     return {**body, "provenance_cid": cid_for_dag_json(body)}
 
 
-def _abstain(request, code, message, span=None):
+def _abstain(compiler, request, code, message, span=None):
     start, end = span if span is not None else (0, len(request.source_text))
     issue = UnsupportedSemantic(code, message, UnsupportedDisposition.ABSTAIN, request.source_cid, start, end)
     return CompilerResult(OperationStatus.ABSTAINED, request.request_cid, unsupported_semantics=(issue,),
-                          provenance=_provenance(request, "source_grammar_validation"),
+                          provenance=_provenance(compiler, request, "source_grammar_validation"),
                           diagnostics=(CanonicalDiagnostic(code, message, DiagnosticSeverity.ERROR,
                                                            source_cid=request.source_cid, start=start, end=end),),
                           error=CanonicalError(CanonicalErrorCode.UNSUPPORTED_SEMANTICS, message))
@@ -216,13 +235,21 @@ def _abstain(request, code, message, span=None):
 class ExplicitQualifierCanonicalCompiler:
     """An explicit alternative profile, never the frozen default compiler."""
 
+    def __init__(self, *, profile=PROFILE):
+        self._modal_surfaces = _modal_surfaces(profile)
+        self._profile = profile
+
+    @property
+    def profile(self):
+        return self._profile
+
     @property
     def identity(self):
         return CANONICAL_STRUCTURED_TEXT_COMPILER_INTERFACE
 
     @property
     def configuration_cid(self):
-        return EXPLICIT_QUALIFIER_CONFIG_CID
+        return _CONFIG_CIDS[self.profile]
 
     def compile(self, request):
         if not isinstance(request, CompilerRequest):
@@ -230,29 +257,29 @@ class ExplicitQualifierCanonicalCompiler:
         if dict(request.config) or request.allow_explicit_partial:
             message = "This opt-in profile accepts no request overrides or partial projection."
             return CompilerResult(OperationStatus.FAILED, request.request_cid,
-                                  provenance=_provenance(request, "request_validation"),
+                                  provenance=_provenance(self, request, "request_validation"),
                                   error=CanonicalError(CanonicalErrorCode.INVALID_REQUEST, message))
         if len(request.source_text) > MAX_SOURCE_CHARS:
-            return _abstain(request, "explicit_qualifier.source_bound", "Source exceeds the profile character bound; no truncation performed.")
+            return _abstain(self, request, "explicit_qualifier.source_bound", "Source exceeds the profile character bound; no truncation performed.")
         try:
             guard = analyze_canonical_source(request.source_text)
         except ValueError:
-            return _abstain(request, "explicit_qualifier.source_guard_bound", "Source guard could not analyze the complete input within its declared bounds.")
+            return _abstain(self, request, "explicit_qualifier.source_guard_bound", "Source guard could not analyze the complete input within its declared bounds.")
         if guard["requires_clarification"]:
             diagnostic = guard["diagnostics"][0]
-            return _abstain(request, diagnostic["code"], diagnostic["message"], (diagnostic["start"], diagnostic["end"]))
+            return _abstain(self, request, diagnostic["code"], diagnostic["message"], (diagnostic["start"], diagnostic["end"]))
         try:
-            rule = _parse(request.source_text, request.atom_vocabulary)
+            rule = _parse(request.source_text, request.atom_vocabulary, self._modal_surfaces)
         except _ParseError as error:
-            return _abstain(request, error.code, str(error))
+            return _abstain(self, request, error.code, str(error))
         ir = CanonicalRoundTripIR((rule,))
         source_map = tuple(SourceMapEntry(rule.rule_cid, "/rules/0/" + facet, request.source_cid, 0,
                                           len(request.source_text), "coarse:complete_single_rule_source")
                            for facet in ("modality", "actor", "action", "object", "conditions", "exceptions", "temporal"))
-        trace = ComponentTrace(PROFILE, self.identity, request.request_cid, "dag-json", ir.ir_cid, "dag-json",
+        trace = ComponentTrace(self.profile, self.identity, request.request_cid, "dag-json", ir.ir_cid, "dag-json",
                                self.configuration_cid, deterministic=True)
         return CompilerResult(OperationStatus.SUCCESS, request.request_cid, canonical_ir=ir, source_map=source_map,
-                              provenance=_provenance(request, "complete"), component_trace=(trace,),
+                              provenance=_provenance(self, request, "complete"), component_trace=(trace,),
                               diagnostics=(CanonicalDiagnostic("explicit_qualifier.complete_source_match",
                                                                "The complete controlled sentence matched caller-declared atoms and connectives.",
                                                                DiagnosticSeverity.INFO),))

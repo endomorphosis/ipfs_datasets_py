@@ -203,3 +203,56 @@ def test_authored_richer_cases_keep_train_only_vocabulary_and_oov_abstentions():
         else:
             negatives += 1
     assert exact == 22 and negatives == 8
+
+
+
+@pytest.mark.parametrize(("ordinary", "alias", "modality"), [
+    ("must", "is required to", "O"),
+    ("must not", "is forbidden to", "F"),
+    ("may", "is allowed to", "P"),
+])
+def test_explicit_modal_paraphrase_profile_preserves_complete_literal_rule(vocabulary, ordinary, alias, modality):
+    template = ("The agency {} file notice within 48 hours if public interest and public safety, "
+                "unless emergency or legal hold.")
+    previous = compile_text(template.format(ordinary), vocabulary)
+    old_alias = compile_text(template.format(alias), vocabulary)
+    assert old_alias.status is OperationStatus.ABSTAINED and old_alias.canonical_ir is None
+
+    profile = subject.EXPLICIT_PARAPHRASE_PROFILE
+    assert profile == "explicit-qualifier-modal-paraphrases/v2"
+    compiler = subject.ExplicitQualifierCanonicalCompiler(profile=profile)
+    assert compiler.configuration_cid != subject.ExplicitQualifierCanonicalCompiler().configuration_cid
+    assert subject.EXPLICIT_QUALIFIER_CONFIG_CID == "baguqeerab76qr5dc5l6tovougzmuhi74r7vomi47aolcl5vxfazyi5ocrwrq"
+    selected_ordinary = compiler.compile(CompilerRequest(template.format(ordinary), "ordinary-paraphrase", vocabulary))
+    selected_alias = compiler.compile(CompilerRequest(template.format(alias), "authored-paraphrase", vocabulary))
+    assert previous.status is selected_ordinary.status is selected_alias.status is OperationStatus.SUCCESS
+    assert previous.canonical_ir == selected_ordinary.canonical_ir == selected_alias.canonical_ir
+    assert selected_alias.canonical_ir.rules[0].modality == modality
+    assert selected_alias.provenance["profile"] == profile
+    assert selected_alias.provenance["source_cid"] == CompilerRequest(
+        template.format(alias), "authored-paraphrase", vocabulary).source_cid
+    assert selected_alias.provenance["compiler_config_cid"] == compiler.configuration_cid
+    assert selected_alias.component_trace[0].config_cid == compiler.configuration_cid
+    assert selected_alias.provenance["complete_source_consumption"] is True
+    assert selected_alias.provenance["fallback_used"] is False
+    assert selected_alias.provenance["benchmark_admitted"] is False
+
+
+@pytest.mark.parametrize("source", [
+    "The agency is required to file notice if public interest or public safety.",
+    "The agency is forbidden to not file notice.",
+    "The agency is not required to file notice.",
+    "The agency is allowed to file notice. The officer may retain record.",
+    "The agency is permitted to file notice.",
+    "The agency should file notice.",
+], ids=["condition-scope", "embedded-negation", "negated-obligation", "extra-statement", "unselected-paraphrase", "advisory"])
+def test_explicit_modal_paraphrase_profile_refuses_scope_polarity_and_unconsumed_text(vocabulary, source):
+    compiler = subject.ExplicitQualifierCanonicalCompiler(profile=subject.EXPLICIT_PARAPHRASE_PROFILE)
+    result = compiler.compile(CompilerRequest(source, "unsupported-paraphrase", vocabulary))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None and result.source_map == ()
+    assert result.unsupported_semantics
+    assert result.provenance["complete_source_consumption"] is False
+    assert result.provenance["fallback_used"] is False
+    assert result.provenance["profile"] == subject.EXPLICIT_PARAPHRASE_PROFILE
+    assert result.provenance["compiler_config_cid"] == compiler.configuration_cid

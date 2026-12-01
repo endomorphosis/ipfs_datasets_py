@@ -5495,3 +5495,27 @@ The report preserves the full denominator and compiler diagnostics. It
 supplies no model retraining, statutory review, or proof evidence.
 [Guide](../../../../docs/autoencoders/legal_original_text_roundtrip.md)
 [Qualification](/tmp/LegalIR-8a5c-source-baseline-KehWw2ll/actual-deterministic-baseline-qualification.json)
+
+
+
+### Exact modal paraphrases in the Legal384 source baseline
+
+The opt-in compiler profile `explicit-qualifier-modal-paraphrases/v2`
+adds `is required to` (obligation), `is allowed to` (permission), and
+`is forbidden to` (prohibition). The forms come from the pinned training
+split and its authored generator. The parser keeps the existing
+complete-sentence, exact-atom, polarity, and qualifier checks. It records
+the selected profile and configuration CID for success and refusal.
+
+On the same previously evaluated 60 authored rows, the new profile
+matched all 60 reference IRs. The default profile replayed its exact
+30 matches and 30 abstentions. The saved decoder report replayed its
+3 exact matches. All 261 parser and scorer tests passed, including
+14 new cases. The unchanged implementation lacked the new profile.
+The first broad attempt omitted the richer-panel fixture and parity
+policy resources. A complete isolated snapshot passed with the same
+code and test changes. [Guide](../../../../docs/autoencoders/legal_original_text_roundtrip.md)
+
+This retrospective result measures exact authored IR matches and abstention.
+Independent statutory review, native proof, and new model evaluation
+remain separate.

@@ -128,3 +128,25 @@ All selected rows remain in both denominators. Vocabulary derivation
 uses the stored training targets. This comparison uses no new predictions
 or fitting and measures historically evaluated, authored rules.
 [Archived comparison](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/legal384-deterministic-source-baseline.json.DATA)
+
+
+
+## Opt-in modal paraphrases
+
+Select `source_baseline_profile="explicit-qualifier-modal-paraphrases/v2"`
+with the existing `training_vocabulary_corpus_pin`. The selected profile
+adds exactly three source constructions seen in the authored training
+split. The terms “is required to,” “is allowed to,” and “is forbidden to”
+express obligation, permission, and prohibition in this controlled grammar.
+Unsupported wording outside the declared grammar still yields a diagnostic
+abstention. The profile retains the original source identity and records
+its own compiler configuration CID.
+
+The same 180 TRAIN rows provided the vocabulary for both profiles. The
+source-only compiler matched 30 of 60 authored references under the
+default grammar and 60 of 60 under the opt-in grammar. These are the
+same 60 previously evaluated rows in both runs. The saved decoder report
+reproduced its 3 exact matches. This comparison is a retrospective
+diagnostic of the authored wording families and supplies no independent
+evaluation on statutory sources.
+[Archived comparison](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/legal384-modal-paraphrases.json.DATA)
