@@ -5,9 +5,11 @@
       "__type__": "list",
       "items": "str"
     },
+    "claim_support_temporal_handoff": {},
     "proof_id": "str",
     "schema_version": "str",
     "status": "str",
+    "theorem_export_metadata": {},
     "time_context": {
       "at": "str"
     },
@@ -23,6 +25,7 @@
   },
   "explain_proof": {
     "api": "str",
+    "claim_support_temporal_handoff": {},
     "format": "str",
     "proof_id": "str",
     "root_conclusion": "str",
@@ -46,7 +49,8 @@
         },
         "step_id": "str"
       }
-    }
+    },
+    "theorem_export_metadata": {}
   },
   "find_violations": {
     "api": "str",
