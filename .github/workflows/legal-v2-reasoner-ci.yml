@@ -306,6 +306,9 @@ jobs:
         - lane: admission
           group: admission
           shard: 0
+        - lane: admission-evidence
+          group: admission
+          shard: 1
         - lane: cpu-0
           group: cpu
           shard: 0
@@ -818,17 +821,33 @@ jobs:
         PYTEST_SHARD
       if: ${{ matrix.group == 'cpu' || matrix.group == 'parent' }}
     - name: Run reviewed semantic admission controls
+      if: ${{ matrix.group == 'admission' }}
+      shell: bash
       env:
         IPFS_DATASETS_RUN_NATIVE_LEAN: '0'
         PYTHONPATH: ${{ github.workspace }}
+        ADMISSION_SHARD: ${{ matrix.shard }}
       run: |
-        python -m pytest -c /dev/null --noconftest \
-          tests/unit/optimizers/logic_theorem_optimizer/test_legal_span_consumer_binding.py \
-          tests/unit/logic/autoformal/test_legal_norm_content_adjudication_v1.py \
-          tests/unit/logic/autoformal/test_legal_reviewed_norm_admission_v3.py \
-          tests/unit/logic/autoformal/test_corpus_norm_definition_adapter.py \
+        case "$ADMISSION_SHARD" in
+          0)
+            tests=(
+              tests/unit/optimizers/logic_theorem_optimizer/test_legal_span_consumer_binding.py
+            )
+            ;;
+          1)
+            tests=(
+              tests/unit/logic/autoformal/test_legal_norm_content_adjudication_v1.py
+              tests/unit/logic/autoformal/test_legal_reviewed_norm_admission_v3.py
+              tests/unit/logic/autoformal/test_corpus_norm_definition_adapter.py
+            )
+            ;;
+          *)
+            printf 'Unknown semantic admission shard: %s\n' "$ADMISSION_SHARD" >&2
+            exit 2
+            ;;
+        esac
+        python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" "${tests[@]}" \
           -q --tb=short --junitxml=legal-reviewed-admission-junit.xml
-      if: ${{ matrix.group == 'admission' }}
     - name: Run actual unary, relational, counted and whole-norm preservation
       env:
         PYTHONPATH: ${{ github.workspace }}
