@@ -4922,3 +4922,10 @@ The published baseline accepted eight late-ID changes across both maintained fix
 The shared CID utility renders stock CIDv1 base32 through the standard library after the existing multiformats library constructs and validates the wire bytes. Canonical validation still decodes and checks the entire CID and compares its exact spelling. Alternate encodings and registered raw encoder overrides retain library rendering.
 
 All 155 CID cases and 231 proof-cache cases passed locally. The guarded renderer produced identical strings for 2,048 synthetic CIDs, with median CPU time of 0.297 seconds versus 0.585 seconds on the published code. Two existing checkpoint-isolation cases passed in both matched local runs, with pytest wall time of 99.880 seconds versus 117.710 seconds. The 639-case admission step remains unqualified after its earlier timeout. [Qualification receipt](/tmp/LegalIR-6dc-admission-cid-performance-CckuuwLJ/actual-final-guarded-CID-386-and-checkpoint2-closed.json)
+
+
+## CID contracts in local Legal V2 CI
+
+Pushes and pull requests that change the CID owning tests now trigger the Legal V2 workflow. The focused proof, cache and storage step runs those tests with the original proof and storage contracts. The local invocation passed 1,049 cases, including all 155 CID cases, with the four existing Native deselections. Collection, execution, and JUnit agreed in order. [Local qualification](/tmp/LegalIR-aea9-CID-proof-contracts1049-04Y2PwvX/actual-aea9-proof-contracts-with-CID-1049-closed.json)
+
+The separate admission step collected the same 639 cases on the published CID renderer. Its local run reached the existing 540-second CPU limit and did not produce a final JUnit report. [Admission attempt](/tmp/LegalIR-aea9-admission639-4nn8aj0x/actual-aea9-admission639-SIGXCPU-original-limits-closed-v01.json)

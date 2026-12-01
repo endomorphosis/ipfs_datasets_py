@@ -11,6 +11,7 @@ on:
     paths:
       - "ipfs_datasets_py/logic/**"
       - "ipfs_datasets_py/utils/cid_utils.py"
+      - "tests/unit/utils/test_cid_utils.py"
       - "tests/unit/logic/**"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
@@ -62,6 +63,7 @@ on:
     paths:
       - "ipfs_datasets_py/logic/**"
       - "ipfs_datasets_py/utils/cid_utils.py"
+      - "tests/unit/utils/test_cid_utils.py"
       - "tests/unit/logic/**"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
@@ -413,6 +415,7 @@ jobs:
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
           tests/integration/logic/backends/test_kernel_backends.py \
           tests/unit/logic/legal_ir/test_proof_cache.py \
+          tests/unit/utils/test_cid_utils.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_storage_capacity.py \
           tests/unit/logic/autoformal/test_corpus_graph.py \
           tests/unit/logic/autoformal/test_legal_graph_dependencies.py \
