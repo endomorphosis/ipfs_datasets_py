@@ -4908,3 +4908,10 @@ The unchanged dispatcher returned success on all four simulated profiles after t
 The original corpus toolchain probe and the retained build, preservation, parent-norm and elaboration readers share one check for a complete version banner matching the selected Lean toolchain. An additional version banner on either stream blocks qualification. An ordinary warning remains a diagnostic. Existing command, binary, dependency and packet pins still apply.
 
 On the published baseline, nine controls returned a version observation where refusal was expected. The candidate passed 32 focused tests, 11 build and preservation-packet cases, and two retained elaboration cases. Positive banner shapes were taken from the archived installed Lean 4.34.1 run. These ordinary tests qualify version parsing and receipt replay. They supply no fresh Native execution or statutory proof evidence. [Qualification receipt](/tmp/LegalIR-27d4-unambiguous-native-version-yu8uwrii/actual-unambiguous-version-ordinary45-closed.json)
+
+
+## Reviewed decoder tokenizer IDs after readback
+
+Decoder input preparation now rereads its BOS, EOS, and vocabulary integer attributes after the last registry and admission checks. The comparison bypasses descriptors and requires exact plain integers. A late change can no longer publish token wires under stale scalar settings. The full tokenizer serialization, source context, admitted target, and token budget checks still apply.
+
+The published baseline accepted eight late-ID changes across both maintained fixture layouts. The candidate passed 29 ordinary cases. After naming the regression for the existing decoder CI selector and adding two descriptor controls, the final twelve regression cases passed. The 19 retained declarations are unchanged. These runs use fictional reviewed inputs and tokenizer fixtures without fitting a model. [Qualification receipt](/tmp/LegalIR-0afc-final-tokenizer-identity-0iboaxj9/actual-final-tokenizer-ordinary31-closed.json)

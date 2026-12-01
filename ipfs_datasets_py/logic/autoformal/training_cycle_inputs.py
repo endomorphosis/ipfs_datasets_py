@@ -1821,6 +1821,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                        "plain bounded " + label + " token budget including BOS/EOS required")
     import hashlib
     import sys
+    from inspect import getattr_static
     from pathlib import Path
     from ...optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     from ...optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
@@ -2159,6 +2160,12 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                        "reviewed decoder preparation inputs, admission or named producers changed during final closure")
         _reviewed_decoder_need(_reviewed_decoder_source_target_wires(rows, contexts["rows"], selections, _target_codec=_target_codec) == wires,
                        "caller-known full input/target relation changed during preparation")
+        # Registry and admission callbacks can change these fields even when
+        # their returned data matches. Read the scalars without calling a descriptor.
+        for key in ("bos_token_id", "eos_token_id", "vocab_size"):
+            value = getattr_static(tokenizer, key, None)
+            _reviewed_decoder_need(type(value) is int and value == contract[key],
+                           "decoder tokenizer IDs changed during final closure")
         proof = {"schema": ("reviewed-decoder-training-input-receipt/v4" if _admission_version == "v3" else
                             "reviewed-decoder-training-input-receipt/v3" if component_cycle
                             else "reviewed-decoder-training-input-receipt/v2"),

@@ -1863,6 +1863,51 @@ def test_full_reviewed_decoder_refuses_inputs_or_registry_bytes_changed_during_t
         inputs.prepare_reviewed_decoder_training_inputs(registry, **kwargs)
 
 
+@pytest.mark.parametrize("wrapped", [False, True], ids=["fixed-byte", "maintained-wrapper"])
+@pytest.mark.parametrize("field, replacement", [
+    (None, None), ("bos_token_id", 0), ("eos_token_id", 0), ("vocab_size", 260), ("bos_token_id", True),
+    ("bos_token_id", "descriptor"),
+], ids=["unchanged", "bos", "eos", "vocabulary", "boolean-bos", "descriptor-bos"])
+def test_reviewed_tokenizer_special_ids_remain_bound_after_final_registry_read(
+        tmp_path, monkeypatch, wrapped, field, replacement):
+    _, registry, stage, kwargs = _reviewed_decoder_fixture(tmp_path)
+    if wrapped:
+        kwargs["tokenizer"] = worker.ReviewedPretrainedTokenizer(
+            _ReviewedDecoderLoadedByteTokenizer(), bos_token_id=1, eos_token_id=2,
+            vocab_size=259, allow_fictional_fixture=True,
+        )
+    tokenizer = kwargs["tokenizer"]
+    read = registry.read_artifact
+    stage_reads = []
+
+    def must_not_read_descriptor(_self):
+        pytest.fail("descriptor ran during the passive tokenizer ID check")
+
+    def read_with_late_observation(descriptor, *, max_bytes):
+        data = read(descriptor, max_bytes=max_bytes)
+        if descriptor["sha256"] == stage["sha256"]:
+            stage_reads.append(data)
+            if len(stage_reads) == 2 and field is not None:
+                if replacement == "descriptor":
+                    monkeypatch.setattr(type(tokenizer), field, property(must_not_read_descriptor), raising=False)
+                else:
+                    setattr(tokenizer, field, replacement)
+        return data
+
+    monkeypatch.setattr(registry, "read_artifact", read_with_late_observation)
+    if field is None:
+        prepared = inputs.prepare_reviewed_decoder_training_inputs(registry, **kwargs)
+        for row in prepared["records"]:
+            for key in ("source_token_ids", "target_token_ids"):
+                assert row[key][0] == 1 and row[key][-1] == 2
+        assert prepared["receipt"]["tokenizer_contract"]["vocab_size"] == 259
+    else:
+        with pytest.raises(inputs.ReviewedDecoderInputValidationError,
+                           match="decoder tokenizer IDs changed during final closure"):
+            inputs.prepare_reviewed_decoder_training_inputs(registry, **kwargs)
+    assert len(stage_reads) == 2 and stage_reads[0] == stage_reads[1]
+
+
 @pytest.mark.parametrize("unit_index", (0, 2), ids=("selected-definition", "unselected-linked-norm"))
 def test_full_reviewed_decoder_refuses_current_admitted_external_dependencies_before_tokenization(tmp_path, unit_index):
     data, registry, artifact, kwargs = _reviewed_decoder_fixture(
