@@ -113,6 +113,7 @@ def _decode_deontic_clause(norm: LegalNormIR) -> tuple[List[DecodedPhrase], List
     mental_state = _clean_text(norm.mental_state)
     modal = _modal_phrase(norm.modality)
     action_phrase = _action_without_leading_mental_state(action, mental_state)
+    leading_conditions, trailing_conditions = _decode_conditions(norm, action_phrase)
 
     for override in norm.overrides:
         override_text = _slot_text(override)
@@ -125,6 +126,7 @@ def _decode_deontic_clause(norm: LegalNormIR) -> tuple[List[DecodedPhrase], List
             phrases.append(_detail_phrase(override_text, "overrides", override, norm))
         phrases.append(_fixed_phrase(",", "override_punctuation"))
 
+    phrases.extend(leading_conditions)
     if actor:
         phrases.append(_phrase(actor, "actor", norm))
     else:
@@ -149,18 +151,8 @@ def _decode_deontic_clause(norm: LegalNormIR) -> tuple[List[DecodedPhrase], List
     elif recipient:
         phrases.append(_provenance_phrase(recipient, "recipient", _slot_spans(norm, "recipient")))
 
-    rendered_conditions = 0
-    for condition in norm.conditions:
-        condition_text = _condition_phrase_text(condition)
-        if condition_text:
-            phrases.append(
-                _fixed_phrase(
-                    _condition_connector(condition, rendered_conditions),
-                    "condition_connector",
-                )
-            )
-            phrases.append(_detail_phrase(condition_text, "conditions", condition, norm))
-            rendered_conditions += 1
+    phrases.extend(trailing_conditions)
+    rendered_conditions = sum(not row.fixed and not row.provenance_only for row in trailing_conditions)
 
     rendered_temporal = 0
     represented_temporal: List[tuple[Mapping[str, Any], str]] = []
@@ -219,7 +211,9 @@ def _decode_definition(norm: LegalNormIR) -> tuple[List[DecodedPhrase], List[str
     missing: List[str] = []
     term = _clean_text(norm.actor)
     body = _definition_body(norm)
+    leading_conditions, trailing_conditions = _decode_conditions(norm, body)
 
+    phrases.extend(leading_conditions)
     if term:
         phrases.append(_fixed_phrase("the term", "definition_connector"))
         phrases.append(_phrase(term, "actor", norm))
@@ -232,18 +226,7 @@ def _decode_definition(norm: LegalNormIR) -> tuple[List[DecodedPhrase], List[str
     else:
         missing.append("definition_body")
 
-    rendered_conditions = 0
-    for condition in norm.conditions:
-        condition_text = _condition_phrase_text(condition)
-        if condition_text:
-            phrases.append(
-                _fixed_phrase(
-                    _condition_connector(condition, rendered_conditions),
-                    "condition_connector",
-                )
-            )
-            phrases.append(_detail_phrase(condition_text, "conditions", condition, norm))
-            rendered_conditions += 1
+    phrases.extend(trailing_conditions)
 
     _append_cross_reference_provenance(phrases, norm)
     return phrases, missing
@@ -581,25 +564,57 @@ def _modal_phrase(modality: str) -> str:
     }.get(str(modality or "").upper(), "")
 
 
-def _condition_phrase_text(record: Mapping[str, Any]) -> str:
-    value = _slot_text(record)
-    return _strip_prefix(
-        value,
-        ("if", "when", "where", "provided that", "provided"),
-    )
+_CONDITION_PREAMBLES = frozenset({"subject to", "whenever", "until", "in case"})
+_CONDITION_CONNECTORS = {
+    "if": "if",
+    "when": "when",
+    "where": "where",
+    "provided": "provided that",
+    "provided that": "provided that",
+    **{connector: connector for connector in _CONDITION_PREAMBLES},
+}
 
 
-def _condition_connector(record: Mapping[str, Any], rendered_count: int) -> str:
-    clause_type = str(record.get("clause_type") or record.get("type") or "").strip().lower()
-    connector = {
-        "if": "if",
-        "when": "when",
-        "where": "where",
-        "provided": "provided that",
-        "provided_that": "provided that",
-        "condition": "if",
-    }.get(clause_type, "if")
-    return connector if rendered_count == 0 else f"and {connector}"
+def _condition_connector(record: Mapping[str, Any]) -> str:
+    clause_type = str(record.get("clause_type") or record.get("type") or "")
+    return _CONDITION_CONNECTORS.get(_clean_text(clause_type.lower().replace("_", " ")), "if")
+
+
+def _decode_conditions(
+    norm: LegalNormIR, action: str,
+) -> tuple[List[DecodedPhrase], List[DecodedPhrase]]:
+    leading: List[DecodedPhrase] = []
+    trailing: List[DecodedPhrase] = []
+    conditions = [(record, _condition_connector(record)) for record in norm.conditions]
+    # Keep these typed connectors before the operative clause so the parser
+    # will recover them as qualifiers instead of extending the action.
+    preamble = any(connector in _CONDITION_PREAMBLES for _, connector in conditions)
+    action_key = action.casefold()
+    action_spans = _slot_spans(norm, "action") if preamble else []
+    for record, connector in conditions:
+        body = _strip_prefix(
+            _slot_text(record), ("if", "when", "where", "provided that", "provided", connector),
+        )
+        if not body:
+            continue
+        detail = _detail_phrase(body, "conditions", record, norm)
+        if preamble:
+            clause_span = _coerce_span(record.get("clause_span") or record.get("span"))
+            if (clause_span and action_key.endswith(f" {connector} {body}".casefold())
+                    and any(start <= clause_span[0] < clause_span[1] <= end for start, end in action_spans)):
+                # Some archived parser rows also retain the terminal qualifier
+                # in the action. Keep its condition provenance without duplicating it.
+                trailing.append(_provenance_phrase(body, "conditions", detail.spans))
+                continue
+            leading.extend((
+                _fixed_phrase(connector, "condition_connector"), detail,
+                _fixed_phrase(",", "condition_punctuation"),
+            ))
+        else:
+            trailing.extend((
+                _fixed_phrase(f"and {connector}" if trailing else connector, "condition_connector"), detail,
+            ))
+    return leading, trailing
 
 
 def _exception_phrase_text(record: Mapping[str, Any]) -> str:

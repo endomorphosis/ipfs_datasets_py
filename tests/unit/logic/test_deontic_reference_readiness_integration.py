@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 
@@ -28,7 +29,7 @@ CASES = {
         "Subject to approval, subject to section 552, the Director shall issue a permit.",
         "formula_reference_condition_unresolved",
         "O(∀x (Director(x) ∧ Approval(x) → IssuePermit(x)))",
-        "Director shall issue a permit if approval and if section 552.",
+        "Subject to approval, subject to section 552, Director shall issue a permit.",
     ),
     "exception": (
         "The Director shall issue a permit unless approval is denied, except as provided in section 552.",
@@ -38,6 +39,52 @@ CASES = {
     ),
 }
 MARKERS = {case[1] for case in CASES.values()}
+
+
+@pytest.mark.parametrize(("connector", "body"), [
+    ("subject to", "section 552"),
+    ("whenever", "a notice arrives"),
+    ("until", "the approval expires"),
+    ("in case", "the approval expires"),
+])
+@pytest.mark.parametrize("leading", [True, False], ids=["leading", "trailing"])
+def test_typed_condition_connector_survives_source_withheld_reconstruction(connector, body, leading):
+    qualifier = f"{connector} {body}"
+    clause = "Clerk shall retain the record"
+    source = f"{qualifier.capitalize()}, {clause}." if leading else f"{clause} {qualifier}."
+    [element] = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(element)
+    assert [row["clause_type"] for row in norm.conditions] == [connector.replace(" ", "_")]
+
+    decoded = decode_legal_norm_ir(replace(norm, source_text="", support_text=""))
+    assert decoded.text == source
+    condition_spans = [span for row in decoded.phrases if row.slot == "conditions" for span in row.spans]
+    assert condition_spans == [norm.conditions[0]["span"]]
+    [round_trip] = extract_normative_elements(decoded.text)
+    rehydrated = LegalNormIR.from_parser_element(round_trip)
+    assert rehydrated.action == norm.action
+    assert rehydrated.conditions == norm.conditions
+
+
+def test_ordinary_if_condition_keeps_its_connector_and_position():
+    source = "Clerk shall retain the record if approval is granted."
+    [element] = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(element)
+    assert [row["clause_type"] for row in norm.conditions] == ["if"]
+    assert decode_legal_norm_ir(norm).text == source
+
+
+def test_equal_condition_text_in_distinct_source_positions_is_not_deduplicated():
+    source = "Subject to approval, Clerk shall file a copy subject to approval."
+    [element] = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(element)
+    assert len(norm.conditions) == 2
+
+    decoded = decode_legal_norm_ir(replace(norm, source_text="", support_text=""))
+    assert decoded.text == source
+    condition_rows = [row for row in decoded.phrases if row.slot == "conditions"]
+    assert [row.provenance_only for row in condition_rows] == [False, True]
+    assert [row.spans for row in condition_rows] == [[row["span"]] for row in norm.conditions]
 
 
 def source_element(kind):

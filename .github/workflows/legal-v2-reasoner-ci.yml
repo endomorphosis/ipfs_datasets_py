@@ -13,6 +13,7 @@ on:
       - "ipfs_datasets_py/utils/cid_utils.py"
       - "tests/unit/utils/test_cid_utils.py"
       - "tests/unit/logic/**"
+      - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
       - "ipfs_datasets_py/logic/autoformal/**"
@@ -67,6 +68,7 @@ on:
       - "ipfs_datasets_py/utils/cid_utils.py"
       - "tests/unit/utils/test_cid_utils.py"
       - "tests/unit/logic/**"
+      - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
       - "ipfs_datasets_py/logic/autoformal/**"
@@ -602,6 +604,10 @@ jobs:
           tests/unit/logic/legal_ir/test_canonical_decompiler_reconstruction.py \
           tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py \
           tests/unit/logic/legal_ir/test_canonical_explicit_qualifiers.py \
+          tests/unit/logic/test_deontic_ir.py \
+          tests/unit/logic/test_deontic_reference_readiness_integration.py \
+          tests/unit/logic/test_temporal_constraint_inventory.py \
+          tests/unit_tests/logic/deontic/test_legal_norm_ir.py \
           tests/unit/logic/formalization/autoencoder/test_ir_legal_text_roundtrip.py \
           -q --tb=short --junitxml=legal-source-withheld-cycle-junit.xml
       if: ${{ matrix.group == 'contracts' }}

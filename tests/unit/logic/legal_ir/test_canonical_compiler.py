@@ -858,3 +858,58 @@ def test_named_calendar_deadline_refuses_different_temporal_atom(relation, other
     assert any(item.code == "typed_deontic.unmapped_temporal"
                and item.disposition is UnsupportedDisposition.ABSTAIN
                for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(("source_relation", "qualifier"), [
+    ("on or before", "on_or_before_january_1_2030"),
+    ("on  or\tafter", "on_or_after_january_1_2030"),
+])
+def test_inclusive_named_calendar_date_preserves_exact_relation(source_relation, qualifier):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
+
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(f"Company A shall submit backup report {source_relation} January 1, 2030.",
+                 vocabulary=_vocabulary(qualifiers=(qualifier,)))
+    )
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    [rule] = result.canonical_ir.rules
+    assert (rule.actor, rule.action, rule.object) == ("company_a", "submit", "backup_report")
+    assert rule.temporal == (qualifier,)
+    # The current independent prose grammar reserves "or" in qualifier lists.
+    # Refusal preserves the typed relation until that grammar can represent it.
+    with pytest.raises(CanonicalContractError, match="structural delimiter"):
+        decompile_rule(rule)
+
+
+@pytest.mark.parametrize("direction", ["before", "after"])
+def test_inclusive_named_calendar_date_refuses_strict_substitution(direction):
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(f"Company A shall submit backup report on or {direction} January 1, 2030.",
+                 vocabulary=_vocabulary(qualifiers=(f"{direction}_january_1_2030",)))
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert any(item.code == "typed_deontic.unmapped_temporal"
+               and item.disposition is UnsupportedDisposition.ABSTAIN
+               for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(("phrase", "truncated", "malformed"), [
+    ("before January 1, 20300", "before_january_1_2030", "before_january_1_20300"),
+    ("after January 1 20300", "after_january_1_2030", "after_january_1_20300"),
+    ("by January 1,20300", "by_january_1_2030", "by_january_1_20300"),
+    ("on January 1, 20300", "on_january_1_2030", "on_january_1_20300"),
+    ("before January 123, 2030", "before_january_12", "before_january_123_2030"),
+    ("before January 1, 2030x", "before_january_1_2030", "before_january_1_2030x"),
+])
+def test_malformed_named_calendar_date_requires_temporal_abstention(phrase, truncated, malformed):
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(f"Company A shall submit backup report {phrase}.",
+                 vocabulary=_vocabulary(qualifiers=(truncated, malformed)))
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert any(item.code == "typed_deontic.unmapped_temporal"
+               and item.disposition is UnsupportedDisposition.ABSTAIN
+               for item in result.unsupported_semantics)

@@ -153,12 +153,18 @@ _DIGIT_DURATION = rf"\d+\s+{_DURATION_UNIT}"
 _CALENDAR_MONTH = (
     r"january|february|march|april|may|june|july|august|september|october|november|december"
 )
-_NAMED_CALENDAR_DATE = rf"(?:{_CALENDAR_MONTH})\s+\d{{1,2}}(?:st|nd|rd|th)?(?:(?:,\s*|\s+)\d{{4}})?"
+# Capture whole day and year tokens so an unsupported token cannot fall back
+# to an otherwise valid numeric prefix or to an omitted year.
+_NAMED_CALENDAR_DATE = (
+    rf"(?:{_CALENDAR_MONTH})\s+(?P<calendar_day>\d+)"
+    r"(?:st|nd|rd|th)?(?P<calendar_day_tail>\w*)"
+    r"(?:(?:,\s*|\s+)(?P<calendar_year>\d+)(?P<calendar_year_tail>\w*))?"
+)
 _PARENTHETICAL_LABEL = r"(?:\s*\([A-Za-z0-9]+\))*"
 _ACTION_TEMPORAL_CUT = (
     rf"before\s+(?:{_CALENDAR_MONTH}|\d)"
     rf"|after\s+(?:{_CALENDAR_MONTH}|\d|notice|consultation)"
-    rf"|on\s+(?:{_CALENDAR_MONTH})\s+\d{{1,2}}"
+    rf"|on\s+(?:or\s+(?:before|after)\s+)?(?:{_CALENDAR_MONTH})\s+\d"
     rf"|within\s+(?:{_DIGIT_DURATION}|every\s+subsequent\s+term\s+of\s+{_SPELLED_DURATION}|{_SPELLED_DURATION})"
 )
 _MODAL_RE = re.compile(
@@ -510,12 +516,12 @@ _TEMPORAL_PATTERNS = [
     (
         "deadline",
         "before_date",
-        rf"\bbefore\s+({_NAMED_CALENDAR_DATE})",
+        rf"\b(?:on\s+or\s+)?before\s+({_NAMED_CALENDAR_DATE})",
     ),
     (
         "deadline",
         "after_date",
-        rf"\bafter\s+({_NAMED_CALENDAR_DATE})",
+        rf"\b(?:on\s+or\s+)?after\s+({_NAMED_CALENDAR_DATE})",
     ),
     (
         "procedure",
@@ -6765,6 +6771,20 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
     for constraint_type, temporal_kind, pattern in _TEMPORAL_PATTERNS:
         for match in re.finditer(pattern, sentence, flags=re.IGNORECASE):
             value = match.group(1).strip().lower()
+            raw_text = match.group(0).strip()
+            kind = temporal_kind
+            if kind in ("before_date", "after_date", "by_date", "on_date"):
+                year = match["calendar_year"]
+                if (
+                    len(match["calendar_day"]) > 2
+                    or match["calendar_day_tail"]
+                    or (year is not None and len(year) != 4)
+                    or match["calendar_year_tail"]
+                ):
+                    kind = "unsupported_named_date"
+                elif kind in ("before_date", "after_date") and raw_text[:2].casefold() == "on":
+                    # The only "on" prefix in either pattern is the inclusive relation.
+                    kind = f"on_or_{kind}"
             # Preserve the deadline relation in every downstream open-vocabulary
             # atom. Normalize only its payload, leaving exact source spans and
             # raw text intact; tabs/newlines must not hide an explicit "after".
@@ -6782,6 +6802,8 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
                 display = f"on {display}"
             elif temporal_kind in {"not_later_than", "no_later_than"}:
                 display = f"{temporal_kind.replace('_', ' ')} {display}"
+            if kind in ("on_or_before_date", "on_or_after_date", "unsupported_named_date"):
+                display = raw_text.lower()
             key = (constraint_type, display, match.start(), match.end())
             if key in seen:
                 continue
@@ -6789,11 +6811,11 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
             details.append(
                 {
                     "type": constraint_type,
-                    "temporal_kind": temporal_kind,
+                    "temporal_kind": kind,
                     "value": display,
                     "anchor": anchor,
                     **normalize_temporal_value(value),
-                    "raw_text": match.group(0).strip(),
+                    "raw_text": raw_text,
                     "normalized_text": display,
                     "span": [match.start(), match.end()],
                 }

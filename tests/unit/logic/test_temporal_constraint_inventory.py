@@ -251,3 +251,18 @@ def test_partial_overlap_keeps_the_legacy_full_containment_policy(parser):
     assert inventory["retained"][0]["span"] == [18, 33]
     assert inventory["containers"][0]["span"] == [0, 28]
     assert inventory["retained"][0]["raw_text"] == "by June 1, 2027"
+
+
+@pytest.mark.parametrize(("phrase", "kind"), [
+    ("on or before January 1, 2030", "on_or_before_date"),
+    ("ON\tOR  AFTER January 1 2030", "on_or_after_date"),
+    ("before January 1, 20300", "unsupported_named_date"),
+    ("after January 1 2030x", "unsupported_named_date"),
+    ("on January 123, 2030", "unsupported_named_date"),
+])
+def test_named_calendar_inventory_preserves_complete_relation_and_date(parser, phrase, kind):
+    source = f"The clerk shall file a report {phrase}."
+    [detail] = parser.extract_temporal_constraint_details(source)
+    assert detail["temporal_kind"] == kind
+    start, end = detail["span"]
+    assert detail["raw_text"] == source[start:end] == phrase

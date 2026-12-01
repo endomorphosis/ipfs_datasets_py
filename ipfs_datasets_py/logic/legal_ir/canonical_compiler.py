@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-window-named-calendar-date/v6"
-"""Version source-window, complete named-date, and Unicode identity matching."""
+ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-window-complete-calendar-boundaries/v7"
+"""Version source-window, inclusive and complete named-date, and Unicode identity matching."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -453,11 +453,15 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
         (piece for piece in pieces if piece.strip()), ""
     )
     kind = item.get("temporal_kind") if isinstance(item, Mapping) else None
-    named_date = kind in ("before_date", "after_date", "by_date", "on_date")
+    if kind == "unsupported_named_date":
+        return ""
+    named_date = kind in (
+        "before_date", "after_date", "by_date", "on_date", "on_or_before_date", "on_or_after_date",
+    )
     atom_key = _named_calendar_atom_key if named_date else _readable_atom_key
     key = atom_key(surface)
     if named_date:
-        required_prefix = kind.removesuffix("_date") + " "
+        required_prefix = kind.removesuffix("_date").replace("_", " ") + " "
     elif kind == "within_duration" or key.startswith("within "):
         required_prefix = "within "
     else:

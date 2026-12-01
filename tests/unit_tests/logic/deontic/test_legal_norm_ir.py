@@ -271,7 +271,7 @@ def test_legal_norm_ir_decoder_validation_gate_distinguishes_cross_reference_war
     assert unresolved_exception_ir.decoder_requires_validation is True
 
 
-def test_legal_norm_ir_merges_persisted_formula_readiness_from_top_level_row() -> None:
+def test_legal_norm_ir_retains_persisted_readiness_without_resolving_the_reference() -> None:
     source_text = "The Secretary shall publish notice except as provided in section 552."
     exception_start = source_text.index("except")
     reference_start = source_text.index("section 552")
@@ -332,11 +332,13 @@ def test_legal_norm_ir_merges_persisted_formula_readiness_from_top_level_row() -
         "exception_requires_scope_review",
     ]
     assert ir.quality.export_readiness["formula_proof_ready"] is True
-    assert decoder_record["missing_slots"] == []
-    assert decoder_record["requires_validation"] is False
-    assert decoder_record["decoder_validation_resolution"]["type"] == (
-        "formula_deterministic_readiness"
+    assert ir.quality.export_readiness["deterministic_resolution"]["type"] == (
+        "resolved_same_document_reference_exception"
     )
+    assert decoder_record["missing_slots"] == []
+    assert decoder_record["requires_validation"] is True
+    assert decoder_record["proof_ready"] is False
+    assert decoder_record["decoder_validation_resolution"] == {}
 
 
 def test_legal_norm_ir_recovers_clipped_negative_action_from_field_span() -> None:

@@ -5901,3 +5901,47 @@ are retained. The retained Title 10 records still await governing
 context and independent substantive review.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/source-identity-and-compact-ownership-qualification.json.DATA)
+
+The two historical replays subsequently passed on published revision
+`12dd0e8` using all 13 authenticated original inputs. The intake verified
+16 physical records across two bundles with no source associations. The
+crosswalk rebuilt all 150 candidates with zero selected occurrences.
+Both fresh reports reproduced their replay bytes exactly. These results
+use the retained historical snapshot and original producer receipts.
+
+### Preserve typed condition connectors in reconstruction
+
+The deterministic decoder carries `subject to`, `whenever`, `until` and
+`in case` from typed condition slots into normalized text. The renderer
+uses a leading qualifier when the action has no matching terminal clause.
+If the parser already included that terminal clause in the action, the
+decoder emits it once and retains its condition provenance. An identical
+condition in a different source position still has its own realization.
+
+The eight source-withheld round trips preserve the condition type and
+the reconstructed action. Ordinary `if` retains its existing form.
+The enumerated obligation remains pending validation because subsection
+`(b)` is unresolved. The full local deontic suite passed 1,233 cases.
+The initial ten output mismatches and the first candidate's repeated
+condition mismatch remain in the qualification record.
+
+The legacy readiness fixture also confirms that saved readiness metadata
+survives loading while an unresolved reference still requires validation.
+The source-withheld workflow now selects the decoder, legacy readiness and
+temporal inventory tests. Its local invocation passed 789 cases and 26
+subtests. The separate deontic and temporal run passed all 1,338 cases.
+
+### Keep inclusive dates and refuse incomplete calendar tokens
+
+The parser retains the full `on or before` and `on or after` span. The
+canonical compiler v7 consumes either relation only as its exact typed
+qualifier. It rejects the corresponding strict `before` or `after` atom.
+The named-date extractor retains the whole day and year token so an
+overlong or suffixed token results in an explicit temporal abstention.
+
+The independent canonical prose renderer still abstains on inclusive
+dates because that grammar reserves `or` as a qualifier separator. All
+15 new date controls reproduced failures before the fix and passed with
+the corrected owners.
+
+[Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/condition-date-and-historical-replay-qualification.json.DATA)

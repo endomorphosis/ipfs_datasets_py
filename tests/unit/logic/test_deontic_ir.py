@@ -140,8 +140,12 @@ def test_enumerated_conditional_obligation_keeps_conditional_normative_family():
     assert norm.is_enumerated_child is True
     assert norm.semantic_family == "conditional_normative"
     assert capability["capability_family"] == "conditional_normative"
-    assert capability["decoded_slots"] == ["actor", "modality", "action", "conditions"]
-    assert capability["decoder_requires_validation"] is False
+    assert capability["decoded_slots"] == ["conditions", "actor", "modality", "action"]
+    assert capability["decoded_text"] == (
+        "Subject to subsection (b), the Secretary shall provide assistance to eligible veterans."
+    )
+    assert capability["decoder_requires_validation"] is True
+    assert "formula_reference_condition_unresolved" in capability["blockers"]
 
 
 def test_editorial_renumbered_and_transferred_notes_expose_lifecycle_targets():
