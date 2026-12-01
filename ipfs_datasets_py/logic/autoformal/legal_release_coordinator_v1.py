@@ -520,9 +520,59 @@ def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
     return historical
 
 
+def _dual_view_join_limit():
+    from . import legal_source_span_entity_join_v1 as joins
+
+    maximum = joins.MAX_REPORT_BYTES
+    _need(type(maximum) is int and maximum == 16 * 1024**2,
+          "existing complete coordinate join byte bound required")
+    return maximum
+
+
+def _closure_artifact_limit(artifact_id, family, *, direct, dual_view_join_id):
+    if direct and family == "native_packet":
+        return MAX_CLOSURE_NATIVE_PACKET_BYTES_V3
+    if artifact_id == dual_view_join_id and family == "source_span_entity_join":
+        return _dual_view_join_limit()
+    return _MAX_ARTIFACT_BYTES
+
+
+def _load_dual_view_join(raw, expected_sha256):
+    from . import legal_source_span_entity_join_v1 as joins
+
+    maximum = _dual_view_join_limit()
+    _need(type(raw) is bytes and 0 < len(raw) <= maximum
+          and hashlib.sha256(raw).hexdigest() == expected_sha256,
+          "exact bounded coordinate join bytes required")
+    value = joins._read_json(raw, maximum, "dual-view coordinate join")
+    _need(type(value) is dict and value.get("schema") == joins.SCHEMA_V3
+          and value.get("source_compatibility_profile") == joins.WIRE_COORDINATE_PROFILE
+          and joins._wire(value, maximum) == raw,
+          "exact canonical V3 coordinate join bytes required")
+    return value
+
+
+def _load_dual_view_coordinate_report(carrier, expected_report_sha256):
+    from . import span_cache
+
+    _need(type(carrier) is dict and set(carrier) == {
+        "report_raw_utf8", "report_bytes", "report_artifact_sha256", "report_sha256",
+    }, "closed coordinate report carrier required")
+    _need(carrier["report_sha256"] == expected_report_sha256
+          and type(carrier["report_raw_utf8"]) is str,
+          "joined complete coordinate report differs from reviewed crosswalk")
+    raw = carrier["report_raw_utf8"].encode("utf-8")
+    maximum = _dual_view_join_limit()
+    _need(type(carrier["report_bytes"]) is int and 0 < len(raw) == carrier["report_bytes"] <= maximum
+          and hashlib.sha256(raw).hexdigest() == carrier["report_artifact_sha256"],
+          "exact retained coordinate report bytes differ")
+    return span_cache.load_source_coordinate_report(
+        raw, expected_report_sha256=expected_report_sha256, max_bytes=maximum)
+
+
 def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_request_sha256: str, reviewed_version: int, _captured_native_context=None,
         _native_transport="chunk-index/v1", original_parent_handle=None, _original_parent_context=None,
-        _retained_paired_cache_files=None) -> dict:
+        _retained_paired_cache_files=None, _dual_view_join_id=None) -> dict:
     """Replay exact local package, source/IR/graph/dependency/Lean-text custody.
 
     The request uses the existing bounded plain-value replay codec, including
@@ -622,6 +672,11 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
               and row["role"] == role and row["repository_id"] == repository,
               "exact ordered law/span/entity repository identities required")
         require_immutable_revision(row["revision"], name=role + " revision")
+    if _dual_view_join_id is not None:
+        component = request["component"]
+        _need(reviewed_version == 4 and direct and type(_dual_view_join_id) is str
+              and type(component) is dict and component.get("source_span_entity_join") == _dual_view_join_id,
+              "extended coordinate join requires its selected physical V4 role")
     rows, expected = request["artifacts"], request["expected_artifact_ids"]
     _need(type(rows) is list and 1 <= len(rows) <= 64 and type(expected) is list
           and len(expected) == len(rows), "bounded exact artifact population required")
@@ -632,8 +687,8 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
         name, raw = row["artifact_id"], row["payload"]
         _need(type(name) is str and 0 < len(name.encode("utf-8")) <= 512 and name not in materials,
               "unique bounded artifact identity required")
-        artifact_limit = (MAX_CLOSURE_NATIVE_PACKET_BYTES_V3
-            if direct and row["family"] == "native_packet" else _MAX_ARTIFACT_BYTES)
+        artifact_limit = _closure_artifact_limit(name, row["family"], direct=direct,
+                                                 dual_view_join_id=_dual_view_join_id)
         _need(type(row["family"]) is str and type(raw) is bytes
               and 0 < len(raw) <= artifact_limit and type(row["bytes"]) is int
               and row["bytes"] == len(raw), "bounded exact artifact bytes required")
@@ -730,7 +785,11 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
         expected_preservation_sha256=pins["preservation"], expected_graph_sha256=pins["graph"],
         expected_admission_sha256=pins["admission"], toolchain=replay["toolchain"], **kwargs,
         **({"instance_identity_profile": selected_profiles["instance_identity_profile"]} if selected_profiles else {}))
-    join = ordinary(component["source_span_entity_join"], "source_span_entity_join")
+    join_id = component["source_span_entity_join"]
+    if _dual_view_join_id is not None:
+        join = _load_dual_view_join(payload(join_id, "source_span_entity_join"), materials[join_id]["sha256"])
+    else:
+        join = ordinary(join_id, "source_span_entity_join")
     _need(type(replay["join_args"]) is list and len(replay["join_args"]) == 6
           and type(replay["join_kwargs"]) is dict and set(replay["join_kwargs"]) == {"expected_request_sha256"},
           "complete explicit wire-coordinate join-v3 replay required")
@@ -1174,6 +1233,41 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         contracts.require_sha256(pin, "independent physical component SHA256")
     rows = request["artifacts"]
     _need(type(rows) is list and 1 <= len(rows) <= 64, "bounded complete physical artifact population required")
+
+    crosswalk_schema, crosswalk_profile = (
+        (REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA, REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE) if dual_view
+        else (REVIEWED_PHYSICAL_CROSSWALK_SCHEMA, REVIEWED_PHYSICAL_CROSSWALK_PROFILE))
+
+    def decode_crosswalk(crosswalk_raw):
+        _need(type(crosswalk_raw) is bytes and 0 < len(crosswalk_raw) <= _MAX_ARTIFACT_BYTES
+              and hashlib.sha256(crosswalk_raw).hexdigest() == pins["reviewed_crosswalk"],
+              "independent reviewed crosswalk pin differs")
+        crosswalk = contracts.load_json_bytes(crosswalk_raw, expected_sha256=pins["reviewed_crosswalk"])
+        _need(_canonical(crosswalk) == crosswalk_raw, "exact canonical reviewed crosswalk bytes required")
+        keys(crosswalk, {"schema", "profile", "datasets", "law", "entity", "units", "span_rows", "entity_rows"},
+             "reviewed physical crosswalk")
+        _need(crosswalk["schema"] == crosswalk_schema and crosswalk["profile"] == crosswalk_profile,
+              "unsupported reviewed physical crosswalk profile")
+        _need(same(crosswalk["datasets"], request["datasets"]), "crosswalk law/span/entity revision namespace differs")
+        return crosswalk
+
+    dual_view_join_id = None
+    if dual_view:
+        # Authenticate the crosswalk at its ordinary bound before selecting
+        # the larger transport for the separately declared join artifact.
+        crosswalk_rows = [row for row in rows if type(row) is dict
+                          and row.get("artifact_id") == component["reviewed_crosswalk"]]
+        _need(len(crosswalk_rows) == 1 and crosswalk_rows[0].get("family") == "reviewed_crosswalk",
+              "one exact physical reviewed crosswalk artifact required")
+        crosswalk_row = crosswalk_rows[0]
+        keys(crosswalk_row, {"artifact_id", "family", "sha256", "bytes", "payload"}, "physical artifact descriptor")
+        crosswalk_raw = crosswalk_row["payload"]
+        integer(crosswalk_row["bytes"], 1, _MAX_ARTIFACT_BYTES, "reviewed crosswalk bytes")
+        _need(type(crosswalk_raw) is bytes and crosswalk_row["bytes"] == len(crosswalk_raw)
+              and crosswalk_row["sha256"] == pins["reviewed_crosswalk"], "exact reviewed crosswalk descriptor required")
+        crosswalk = decode_crosswalk(crosswalk_raw)
+        dual_view_join_id = component["source_span_entity_join"]
+
     materials = {}
     total = 0
     for row in rows:
@@ -1181,9 +1275,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         identity = text(row["artifact_id"], "artifact identity")
         _need(len(identity.encode("utf-8")) <= 512, "existing bounded artifact identity required")
         raw = row["payload"]
-        artifact_limit = (MAX_CLOSURE_NATIVE_PACKET_BYTES_V3
-                          if direct and row["family"] == "native_packet"
-                          else _MAX_ARTIFACT_BYTES)
+        artifact_limit = _closure_artifact_limit(identity, row["family"], direct=direct,
+                                                 dual_view_join_id=dual_view_join_id)
         _need(identity not in materials and type(row["family"]) is str and type(raw) is bytes
               and 0 < len(raw) <= artifact_limit, "unique bounded physical artifact required")
         integer(row["bytes"], 1, artifact_limit, "artifact bytes")
@@ -1200,19 +1293,9 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         _need(row is not None and row["family"] == family, "physical component artifact omitted or family changed: " + role)
         return row["payload"]
 
-    crosswalk_raw = artifact("reviewed_crosswalk", "reviewed_crosswalk")
-    _need(hashlib.sha256(crosswalk_raw).hexdigest() == pins["reviewed_crosswalk"],
-          "independent reviewed crosswalk pin differs")
-    crosswalk = contracts.load_json_bytes(crosswalk_raw, expected_sha256=pins["reviewed_crosswalk"])
-    _need(_canonical(crosswalk) == crosswalk_raw, "exact canonical reviewed crosswalk bytes required")
-    keys(crosswalk, {"schema", "profile", "datasets", "law", "entity", "units", "span_rows", "entity_rows"},
-         "reviewed physical crosswalk")
-    crosswalk_schema, crosswalk_profile = (
-        (REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA, REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE) if dual_view
-        else (REVIEWED_PHYSICAL_CROSSWALK_SCHEMA, REVIEWED_PHYSICAL_CROSSWALK_PROFILE))
-    _need(crosswalk["schema"] == crosswalk_schema and crosswalk["profile"] == crosswalk_profile,
-          "unsupported reviewed physical crosswalk profile")
-    _need(same(crosswalk["datasets"], request["datasets"]), "crosswalk law/span/entity revision namespace differs")
+    if not dual_view:
+        crosswalk_raw = artifact("reviewed_crosswalk", "reviewed_crosswalk")
+        crosswalk = decode_crosswalk(crosswalk_raw)
     law_selection, entity_selection = crosswalk["law"], crosswalk["entity"]
     law_fields = {"artifact_path", "file_sha256", "file_bytes", "row_offset", "rows",
                   "release_id", "coordinate_report_sha256"}
@@ -1258,6 +1341,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     core_raw = wire.encode_parent_replay_value_v1(core, max_bytes=request_limit)
     core_sha = hashlib.sha256(core_raw).hexdigest()
 
+    join_transport = {"_dual_view_join_id": dual_view_join_id} if dual_view else {}
+
     def core_replay(capture=None):
         if parent_context is not None:
             return core_validator(core_raw, expected_request_sha256=core_sha,
@@ -1268,10 +1353,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                   "detached paired-cache files require physical V4 retained replay")
             return core_validator(core_raw, expected_request_sha256=core_sha,
                 _captured_native_context=capture, _native_transport=_native_transport,
-                _retained_paired_cache_files=_retained_paired_cache_files)
+                _retained_paired_cache_files=_retained_paired_cache_files, **join_transport)
         if reviewed_version in (3, 4):
             return core_validator(core_raw, expected_request_sha256=core_sha,
-                _captured_native_context=capture, _native_transport=_native_transport)
+                _captured_native_context=capture, _native_transport=_native_transport, **join_transport)
         return core_validator(core_raw, expected_request_sha256=core_sha)
 
     def decoded(role, family):
@@ -1399,7 +1484,11 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             else:
                 opened = core_replay(captured_context)
                 _need(len(captured_context) == 1, "one complete checked physical replay context required")
-            join = ordinary("source_span_entity_join", "source_span_entity_join")
+            if dual_view:
+                join = _load_dual_view_join(artifact("source_span_entity_join", "source_span_entity_join"),
+                                           materials[dual_view_join_id]["sha256"])
+            else:
+                join = ordinary("source_span_entity_join", "source_span_entity_join")
             graph = ordinary("graph", "graph")
             _need(join["source_repository"] == {key: request["datasets"][0][key] for key in ("repository_id", "revision")}
                   and same(join["entity_metadata"]["declared_rows"], entity_selection["rows"]),
@@ -1407,10 +1496,13 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             bundles = join["paired_bundles"]
             _need(type(bundles) is list and len(bundles) == 1, "one complete existing coordinate bundle required")
             carrier = bundles[0]["payload_intake"]["source_coordinates"]
-            coordinate_report = contracts.load_json_bytes(carrier["report_raw_utf8"].encode("utf-8"),
-                expected_sha256=carrier["report_artifact_sha256"])
-            _need(carrier["report_sha256"] == law_selection["coordinate_report_sha256"],
-                  "joined complete coordinate report differs from reviewed crosswalk")
+            if dual_view:
+                coordinate_report = _load_dual_view_coordinate_report(carrier, law_selection["coordinate_report_sha256"])
+            else:
+                coordinate_report = contracts.load_json_bytes(carrier["report_raw_utf8"].encode("utf-8"),
+                    expected_sha256=carrier["report_artifact_sha256"])
+                _need(carrier["report_sha256"] == law_selection["coordinate_report_sha256"],
+                      "joined complete coordinate report differs from reviewed crosswalk")
             def capture_law():
                 if dual_view:
                     return _retained_law_rows(retained_parent, law_path, law_selection, parent_pages,
@@ -1676,7 +1768,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                             "request_sha256": expected_request_sha256,
                             "hf_package": opened["hf_package"],
                             "datasets": opened["datasets"],
-                        })
+                        }, dual_view_join_id)
                 except BaseException as error:
                     observer_error = error
                 finally:
@@ -2340,13 +2432,14 @@ def _release_v4_policy():
 
 
 def _validate_uscode_release_byte_closure_v4(request_raw, *, expected_request_sha256,
-        _captured_native_context=None, _native_transport="direct-packet/v1", _retained_paired_cache_files=None):
+        _captured_native_context=None, _native_transport="direct-packet/v1", _retained_paired_cache_files=None,
+        _dual_view_join_id=None):
     _release_v4_policy()
     _need(_native_transport == "direct-packet/v1", "physical V4 direct transport required")
     return _validate_uscode_release_byte_closure(request_raw,
         expected_request_sha256=expected_request_sha256, reviewed_version=4,
         _captured_native_context=_captured_native_context, _native_transport=_native_transport,
-        _retained_paired_cache_files=_retained_paired_cache_files)
+        _retained_paired_cache_files=_retained_paired_cache_files, _dual_view_join_id=_dual_view_join_id)
 
 
 def _physical_v4_current_review_selection(current_review):
@@ -2631,7 +2724,7 @@ def _observe_physical_v4_checked_native(context, request_raw, selection, review,
 
 
 def _bind_physical_v4_law_viewer(request_raw, report, receipt_raw, receipt_sha256,
-        verify_original_readback):
+        verify_original_readback, *, _dual_view_join_id=None):
     from . import corpus_contracts as contracts, legal_corpus_definition_use_lake_v2 as wire
     from ...processors.legal_data import uscode_hf_release as hf
     from ...retrieval.hf_graphrag.resolver import ArtifactDescriptor
@@ -2641,7 +2734,12 @@ def _bind_physical_v4_law_viewer(request_raw, report, receipt_raw, receipt_sha25
         expected_payload_sha256=report["request_sha256"], max_bytes=MAX_CLOSURE_REQUEST_BYTES_V3)
     artifacts = {row["artifact_id"]: row for row in request["artifacts"]}
     join_row = artifacts[request["component"]["source_span_entity_join"]]
-    join = contracts.load_record_bytes(join_row["payload"], expected_sha256=join_row["sha256"])
+    if _dual_view_join_id is not None:
+        _need(join_row["artifact_id"] == _dual_view_join_id and join_row["family"] == "source_span_entity_join",
+              "law viewer requires the same replayed V4 coordinate join")
+        join = _load_dual_view_join(join_row["payload"], join_row["sha256"])
+    else:
+        join = contracts.load_record_bytes(join_row["payload"], expected_sha256=join_row["sha256"])
     intake = join["source_metadata_intake"]
     _need(report["hf_package"].get("metadata_profile") == hf.WIRE_METADATA_PROFILE
           and intake.get("metadata_profile") == hf.WIRE_METADATA_PROFILE,
@@ -2805,9 +2903,10 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     viewer_observer = None
     viewer_observations = []
     if law_viewer_readback is not None:
-        def viewer_observer(replayed):
+        def viewer_observer(replayed, dual_view_join_id):
             viewer_observations.append(_bind_physical_v4_law_viewer(
-                request_raw, replayed, viewer_raw, viewer_sha256, verify_original_law_viewer_readback
+                request_raw, replayed, viewer_raw, viewer_sha256, verify_original_law_viewer_readback,
+                _dual_view_join_id=dual_view_join_id,
             ))
 
     report = _validate_uscode_release_physical_closure(request_raw,
@@ -3330,7 +3429,9 @@ _DUAL_VIEW_OWNER_MODULES = (_retained_law_pages, _review_html_views, _physical_h
 def _dual_view_callbacks():
     _need(all(_sys.modules.get(module.__name__) is module for module in _DUAL_VIEW_OWNER_MODULES),
           "retained physical view owner module identity changed")
-    return (_retained_law_rows, _official_physical_selector, _retained_law_pages.preflight_parent_pages,
+    return (_retained_law_rows, _official_physical_selector, _dual_view_join_limit,
+        _closure_artifact_limit, _load_dual_view_join, _load_dual_view_coordinate_report,
+        _retained_law_pages.preflight_parent_pages,
         _retained_law_pages.read_selected_parent_rows, _review_html_views.extract_document,
         _physical_html_views.prepare_official_document_view, _physical_html_views.document_view_report_sha256,
         _physical_html_views.occurrence_region_intersections)

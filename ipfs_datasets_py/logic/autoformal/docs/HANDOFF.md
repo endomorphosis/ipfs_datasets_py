@@ -5330,3 +5330,30 @@ independent review, and the complete matching paired-cache and entity
 artifacts. Its complete 1,649-span coordinate report needs 1,315,975 bytes
 even as compact JSON. The V4 transport's current 1,000,000-byte generic
 artifact limit prevents carrying it inline. [Qualification](/tmp/LegalIR-77837-presign-entity-selectors-zxpa0n51/actual-presign-selectors-19-and-graph-parity-closed.json)
+
+
+### Carry complete coordinate reports through signed V4 dual-view release
+
+V4 uses the coordinate join owner's existing 16 MiB bound for the exact
+join selected by an independently pinned dual-view crosswalk. Other
+artifacts retain their original limits, as do the overall request and
+artifact population. The reader verifies both the original UTF-8 bytes
+and the crosswalk's independent report digest, then replays the report
+against the selected retained Parquet rows.
+
+Eleven selected local tests passed with `-c /dev/null --noconftest`. A
+fictional signed release replays a report above the prior generic limit
+both live and after removal of the original files. It also checks that
+wrong bytes, a wrong artifact family, and an unselected second join are
+refused. The previous implementation failed at the generic artifact
+bound. Two intermediate implementation failures are retained in the
+qualification record alongside the ten V3 and V4 regression cases. Six
+viewer cases required adding their unchanged retrieval and canary imports
+to the isolated checkout before their fixtures could start.
+
+The same reader verified all 1,649 spans in the original 1,526,931-byte
+Title 10 report against its three retained Parquet rows. That check
+qualifies the coordinate reader. Independent review and the matching
+paired-cache and entity artifacts remain prerequisites for an actual
+Title 10 release.
+[Qualification](/tmp/LegalIR-d548-complete-coordinate-transport-jm2487i6/actual-complete-coordinate-transport-qualification.json)

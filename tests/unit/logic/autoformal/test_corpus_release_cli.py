@@ -515,7 +515,7 @@ def _physical_wire(value):
                       ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def _fictional_dual_view_document(quote, *, unit_id, section, release_id):
+def _fictional_dual_view_document(quote, *, unit_id, section, release_id, nonoperative_text=""):
     from html import escape
 
     from ipfs_datasets_py.logic.autoformal import (
@@ -526,12 +526,13 @@ def _fictional_dual_view_document(quote, *, unit_id, section, release_id):
     from tests.unit.logic.autoformal.test_legal_official_document_views import inputs
 
     legal_id = "usc:us:999:" + section
+    layout = f"<div>{escape(nonoperative_text)}</div>" if nonoperative_text else ""
     raw = ('<html><head><meta charset="utf-8"><title>Fictional title</title></head><body>'
            '<span style="font-size:10pt">Édition metadata</span><br>'
            '<!-- field-start:head -->' + f'<h3 class="section-head">§{section} Fictional section</h3>'
            '<!-- field-end:head --><!-- field-start:statute -->'
            + f'<p class="statutory-body">{escape(quote)}</p>'
-           '<!-- field-end:statute --></body></html>').encode("utf-8")
+           '<!-- field-end:statute -->' + layout + '</body></html>').encode("utf-8")
     trusted = inputs(raw, legal_id=legal_id)
     descriptor = trusted["descriptor"]
     review_document = review_views.extract_document(raw, url=descriptor["url"],
@@ -575,7 +576,7 @@ def _fictional_dual_view_document(quote, *, unit_id, section, release_id):
 
 def _physical_source_material(directory, *, source_texts=None, shared_normative_row=False,
         with_foreign_dependency=False, provision_ids=None, source_release_ids=None,
-        official_dual_view=False):
+        official_dual_view=False, nonoperative_text=""):
     import shutil
     from copy import deepcopy
     import pyarrow as pa
@@ -601,6 +602,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     assert type(shared_normative_row) is bool
     assert type(with_foreign_dependency) is bool
     assert type(official_dual_view) is bool
+    assert type(nonoperative_text) is str and (official_dual_view or not nonoperative_text)
     if official_dual_view:
         assert not shared_normative_row and provision_ids is None and source_release_ids is None
     # The two normative units share the complete second law row. Their
@@ -618,7 +620,8 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         section = str(index + 1)
         identity = instrument + "/unit-" + section
         if official_dual_view:
-            dual = _fictional_dual_view_document(text, unit_id=identity, section=section, release_id=instrument)
+            dual = _fictional_dual_view_document(text, unit_id=identity, section=section,
+                release_id=instrument, nonoperative_text=nonoperative_text)
             dual_documents.append(dual)
             units.append(dual["unit"])
             laws.append(dual["law"])
@@ -702,8 +705,17 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         query="fictional-complete-physical-crosswalk", release_id=instrument)
     coordinate_pin = ingest.uscode_source_coordinates_sha256(coordinates)
     _, spans = span_cache._coordinate_replay(coordinates, coordinate_pin)
+    def overlapping_units(index):
+        coordinate = coordinates["spans"][index]
+        return [unit["unit_id"] for unit_index, unit in enumerate(units)
+            if unit_document_ordinals[unit_index] == coordinate["input_document_ordinal"]
+            and max(physical_occurrences[unit_index]["char_start"], coordinate["source_char_start"])
+                < min(physical_occurrences[unit_index]["char_end"], coordinate["source_char_end"])]
+
     observations = []
     for index, span in enumerate(spans):
+        if nonoperative_text and not overlapping_units(index):
+            continue
         reference = span_cache._coordinate_wire(
             span_cache._coordinate_reference(coordinates, spans, coordinate_pin, index),
             span_cache.MAX_SOURCE_COORDINATE_REFERENCE_BYTES).decode("utf-8")
@@ -734,15 +746,11 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             path_in_repo=table["path_in_repo"], file_sha256=table["sha256"],
             row_ordinal=row["row_ordinal"])
         index = row["source_coordinate_span_index"]
-        coordinate = coordinates["spans"][index]
-        overlapping_units = [unit["unit_id"] for unit_index, unit in enumerate(units)
-            if unit_document_ordinals[unit_index] == coordinate["input_document_ordinal"]
-            and max(physical_occurrences[unit_index]["char_start"], coordinate["source_char_start"])
-                < min(physical_occurrences[unit_index]["char_end"], coordinate["source_char_end"])]
-        assert overlapping_units
+        selected_units = overlapping_units(index)
+        assert selected_units
         span_rows.append(dict(physical_identity_sha256=hashlib.sha256(_physical_wire(physical)).hexdigest(),
             row_sha256=row["row_sha256"], source_coordinate_span_index=index,
-            unit_ids=overlapping_units))
+            unit_ids=selected_units))
 
     # Semantic selectors and arbitrary physical IDs are known before review.
     # Scope/admission-dependent graph CIDs are deliberately absent here.
@@ -1288,14 +1296,16 @@ def test_physical_closure_late_equal_byte_entity_replacement_cannot_change_held_
 
 # V3 successors use the same physical owners and independently signed fiction.
 # Authored compiler observations exercise contracts, never actual Lean/parent proof.
-def _mixed_physical_material(directory, *, provision_ids=None, source_release_ids=None, official_dual_view=False):
+def _mixed_physical_material(directory, *, provision_ids=None, source_release_ids=None,
+        official_dual_view=False, nonoperative_text=""):
     texts = [
         "For this fictional Act, a covered officer means an officer appointed by the Board. Café.",
         "Every covered officer must file a report unless the Board expressly excuses that officer.",
         "For every officer, supervisor, event, and time, if both people are covered officers, that officer may inspect the register under that supervisor at that event and time.",
     ]
     return _physical_source_material(directory, source_texts=texts, provision_ids=provision_ids,
-        source_release_ids=source_release_ids, official_dual_view=official_dual_view)
+        source_release_ids=source_release_ids, official_dual_view=official_dual_view,
+        nonoperative_text=nonoperative_text)
 
 
 @pytest.fixture(scope="module")
@@ -5699,3 +5709,76 @@ def test_official_dual_view_rejects_repeated_quotation_with_a_valid_selector():
         with pytest.raises(ValueError, match="one unambiguous occurrence"):
             release._official_physical_selector(unit, source, dual["law"], view, selector,
                                                 review_views, physical_views)
+
+
+def test_physical_v4_replays_large_complete_official_coordinate_report(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_lake_v2 as wire, legal_release_coordinator_v1 as release,
+    )
+
+    # The layout div is outside the reviewed statutory view. Its complete
+    # coordinate evidence still belongs to the independently replayed report.
+    layout = "Fictional layout marker " * 3_800 + "end."
+    material = _mixed_physical_material(tmp_path / "material",
+        official_dual_view=True, nonoperative_text=layout)
+    coordinates = material["coordinate_report"]
+    span_rows = material["mapping"]["span_rows"]
+    assert 0 < len(span_rows) < len(coordinates["spans"])
+    assert len(span_rows) <= 64
+    assert all(layout not in unit["occurrence"]["span_text"] for unit in material["units"])
+
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    request = control["physical_request"]
+    join_id = request["component"]["source_span_entity_join"]
+    join, = [row for row in request["artifacts"] if row["artifact_id"] == join_id]
+    source_coordinates = json.loads(join["payload"])["paired_bundles"][0]["payload_intake"]["source_coordinates"]
+    coordinate_raw = source_coordinates["report_raw_utf8"].encode("utf-8")
+    assert 1_000_000 < len(coordinate_raw) == source_coordinates["report_bytes"]
+    assert hashlib.sha256(coordinate_raw).hexdigest() == source_coordinates["report_artifact_sha256"]
+    assert json.loads(coordinate_raw) == coordinates
+    assert source_coordinates["report_sha256"] == material["coordinate_pin"]
+    assert [row["artifact_id"] for row in request["artifacts"] if row["bytes"] > 1_000_000] == [join_id]
+
+    report = release.validate_uscode_release_closure_v4(control["physical_request_raw"],
+        expected_request_sha256=control["physical_request_sha256"])
+    assert_release_v3_byte_authority_only(report)
+    assert report["local_source_cache_entity_bindings_verified"] is True
+    assert report["independent_reviewed_crosswalk_verified"] is True
+    assert report["native_receipt_replayed"] is False
+    crosswalk = report["physical_crosswalk"]
+    assert crosswalk["law"]["coordinate_report_sha256"] == material["coordinate_pin"]
+    assert crosswalk["counts"]["paired_cache_rows"] == len(span_rows)
+
+    changed_payload = join["payload"].replace(b"Fictional layout marker", b"Fictional layout Marker", 1)
+    assert changed_payload != join["payload"] and len(changed_payload) == join["bytes"]
+    changed = {**request, "artifacts": [
+        {**row, "payload": changed_payload} if row["artifact_id"] == join_id else row
+        for row in request["artifacts"]
+    ]}
+    changed_raw = wire.encode_parent_replay_value_v1(changed, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+    with pytest.raises(release.ReleaseCoordinatorError, match="physical artifact bytes differ"):
+        release.validate_uscode_release_closure_v4(changed_raw,
+            expected_request_sha256=hashlib.sha256(changed_raw).hexdigest())
+
+    wrong_family = {**request, "artifacts": [
+        {**row, "family": "dependency"} if row["artifact_id"] == join_id else row
+        for row in request["artifacts"]
+    ]}
+    wrong_id = join_id + "/unselected"
+    wrong_role = {**request, "artifacts": [*request["artifacts"], {**join, "artifact_id": wrong_id}],
+                  "expected_artifact_ids": [*request["expected_artifact_ids"], wrong_id]}
+    for incompatible in (wrong_family, wrong_role):
+        incompatible_raw = wire.encode_parent_replay_value_v1(
+            incompatible, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+        with pytest.raises(release.ReleaseCoordinatorError, match="unique bounded physical artifact required"):
+            release.validate_uscode_release_closure_v4(incompatible_raw,
+                expected_request_sha256=hashlib.sha256(incompatible_raw).hexdigest())
+
+    for path in (material["law_path"], material["entity_path"]):
+        path.unlink()
+    detached = release.validate_uscode_release_closure_v4(
+        control["physical_request_raw"], expected_request_sha256=control["physical_request_sha256"],
+        replay_retained_artifacts=True)
+    assert_release_v3_byte_authority_only(detached)
+    assert detached["original_physical_custody_reestablished"] is False
+    assert detached["physical_crosswalk"] == crosswalk
