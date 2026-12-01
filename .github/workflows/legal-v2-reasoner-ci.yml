@@ -583,6 +583,7 @@ jobs:
           tests/unit/logic/integration/test_hammer.py \
           tests/unit/logic/integration/test_legal_ir_hammer_translation.py \
           tests/unit/logic/integration/test_legal_ir_proof_feedback.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_proof_feedback_replay.py \
           -q --tb=short --junitxml=legal-proof-feedback-trust-junit.xml
       if: ${{ matrix.group == 'contracts' }}
     - name: Run source-withheld surface cycle and canonical regressions

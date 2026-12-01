@@ -750,3 +750,61 @@ def test_typed_temporal_window_preserves_independent_round_trip(source_window):
     )
     assert independent.status is OperationStatus.SUCCESS
     assert independent.canonical_ir == result.canonical_ir
+
+
+
+@pytest.mark.parametrize(("source_relation", "offered_relation", "offered_day"), [
+    pytest.param("before", "before", 1, id="before-preserved"),
+    pytest.param("after", "after", 1, id="after-preserved"),
+    pytest.param("before", "after", 1, id="before-cannot-become-after"),
+    pytest.param("after", "before", 1, id="after-cannot-become-before"),
+    pytest.param("before", "before", 11, id="before-rejects-wrong-day"),
+    pytest.param("after", "after", 11, id="after-rejects-wrong-day"),
+])
+def test_structured_calendar_date_projection_preserves_relation(source_relation, offered_relation, offered_day):
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_temporal_constraint_details
+
+    phrase = f"{source_relation} January 1"
+    source = f"Company A shall submit backup report {phrase}."
+    details = extract_temporal_constraint_details(source)
+    detail, = details
+    assert detail["temporal_kind"] == f"{source_relation}_date"
+    assert detail["raw_text"] == phrase
+    start, end = detail["span"]
+    assert source[start:end] == phrase
+
+    norm = LegalNormIR.from_parser_element({
+        "text": source,
+        "subject": "Company A",
+        "norm_type": "obligation",
+        "deontic_operator": "O",
+        "action": "submit backup report",
+        "action_verb": "submit",
+        "action_object": "backup report",
+        "slot_details_scoped": True,
+        "temporal_constraint_details": details,
+    })
+    assert [row["temporal_kind"] for row in norm.temporal_constraints] == [f"{source_relation}_date"]
+    atom = f"{offered_relation}_january_{offered_day}"
+    vocabulary = _vocabulary(qualifiers=(atom,))
+    if (source_relation, 1) == (offered_relation, offered_day):
+        [rule] = project_legal_norms([norm], vocabulary).rules
+        assert (rule.modality, rule.actor, rule.action, rule.object) == ("O", "company_a", "submit", "backup_report")
+        assert rule.temporal == (atom,)
+    else:
+        with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+            project_legal_norms([norm], vocabulary)
+
+
+def test_canonical_compiler_reports_unsupported_calendar_relation_substitution():
+    source = "Company A shall submit backup report before January 1."
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=_vocabulary(qualifiers=("after_january_1",)))
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert result.error is not None and result.error.code.value == "unsupported_semantics"
+    assert any(item.code == "typed_deontic.unmapped_temporal"
+               and item.disposition is UnsupportedDisposition.ABSTAIN
+               for item in result.unsupported_semantics)

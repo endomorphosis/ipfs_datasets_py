@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-within-window/v4"
-"""Version exact source windows and existing Unicode identity matching."""
+ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-window-calendar-direction/v5"
+"""Version source-window, calendar-direction, and Unicode identity matching."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -439,7 +439,7 @@ def _readable_atom_key(atom: str) -> str:
 
 
 def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
-    """Bind explicit within windows to the complete observed phrase."""
+    """Bind source windows and structured before/after dates to the complete phrase."""
     pieces = _flatten_strings(item)
     if not pieces:
         return ""
@@ -448,10 +448,14 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
         (piece for piece in pieces if piece.strip()), ""
     )
     key = _readable_atom_key(surface)
-    typed_window = isinstance(item, Mapping) and item.get("temporal_kind") == "within_duration"
-    if not typed_window and not key.startswith("within "):
+    kind = item.get("temporal_kind") if isinstance(item, Mapping) else None
+    if kind in ("before_date", "after_date"):
+        required_prefix = kind.removesuffix("_date") + " "
+    elif kind == "within_duration" or key.startswith("within "):
+        required_prefix = "within "
+    else:
         return _best_atom(item, candidates)
-    if not key.startswith("within "):
+    if not key.startswith(required_prefix):
         return ""
     if not surface.isascii():
         # Preserve the existing exact Unicode identity rule for a named anchor.

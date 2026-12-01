@@ -5816,3 +5816,31 @@ two baseline runs record 37 failures, including reuse of a v2 cache entry.
 These are injected software fixtures. No proof or training run follows.
 
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-official-review-and-feedback-qualification.json.DATA)
+
+
+### Preserve structured before/after dates in the canonical compiler
+
+A typed before/after deadline now binds the complete observed date phrase.
+Reversed directions and changed calendar days produce the existing
+unmapped-temporal abstention. Valid examples retain their exact atoms and
+the compiler projection identity advances to v5. The frozen five cases
+retain their existing L1 parity checks. All 206 compiler, decompiler and
+explicit-qualifier cases passed with the original parity fixtures restored
+to the local projection. The two reproduction runs and two earlier fixture
+projection failures remain in the qualification record.
+
+### Exercise historical proof feedback in legal CI
+
+The existing proof-feedback step now selects the historical replay suite.
+Its exact collected set grew from 178 to 261 and retained every earlier
+case. All 261 passed locally using the existing Z3 4.15.4 dependency.
+
+### Local reviewed-retrieval contracts
+
+The published retrieval step collected 1,148 tests. The first two local
+cohorts passed all 770 selected ordinary cases. The 370-case evaluation
+cohort reached its CPU bound before writing JUnit. It remains recorded as
+incomplete, and the evaluation nodes are assigned to smaller local scopes.
+Eight pinned GTE cases still require an asset-capable operator binding.
+
+[Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-temporal-and-retrieval-ci-qualification.json.DATA)
