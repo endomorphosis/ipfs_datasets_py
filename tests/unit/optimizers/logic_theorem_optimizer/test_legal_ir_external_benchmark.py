@@ -665,3 +665,65 @@ def test_external_benchmark_compares_canonical_unicode_decompiler_terms(
     assert retained.accepted
     assert report.to_dict()["external_validity"]["packet_count"] == 2
     assert report.external_validity_score == (1.0 if accepted else 0.5)
+
+
+@pytest.mark.parametrize(
+    ("output_field", "output", "block"),
+    [
+        pytest.param(None, None, "decompiler_output_missing", id="missing-output"),
+        pytest.param("decompiled_text", " \t", "decompiler_output_missing", id="blank-output"),
+        pytest.param("decompiled_text", 123, "decompiler_output_missing", id="non-text-output"),
+        pytest.param("decompiled_text", "The request is optional.", "decompiler_expected_reading_mismatch",
+                     id="unrelated-output"),
+        pytest.param("decompiled_text", "Avis expérimental. No notice is actually required.",
+                     "decompiler_expected_reading_mismatch", id="extra-contradictory-output"),
+        pytest.param("decompiled_text", "Avis expérimental.", None, id="exact-output"),
+        pytest.param("round_trip_text", " AVIS EXPE\u0301RIMENTAL. ", None, id="normalized-legacy-text-alias"),
+    ],
+)
+def test_external_benchmark_uses_expected_reading_without_term_rules(output_field, output, block):
+    from dataclasses import replace
+
+    packet, control = _packets()
+    expectation = replace(
+        packet.decompiler_expectations,
+        expected_reading="Avis expérimental.",
+        required_terms=(),
+        forbidden_terms=(),
+        round_trip_required=False,
+    )
+    packet = replace(packet, decompiler_expectations=expectation)
+    prediction = {**_prediction(packet), "packet_digest": packet.digest}
+    del prediction["decompiled_text"], prediction["round_trip_success"]
+    if output_field is not None:
+        prediction[output_field] = output
+
+    report = evaluate_external_legal_expert_benchmark((packet, control), [prediction, _prediction(control)])
+    result, retained = report.packet_results
+    assert result.accepted is (block is None)
+    assert result.block_reasons == (() if block is None else (block,))
+    assert result.scores["decompiler_expectations"] == (1.0 if block is None else pytest.approx(2 / 3))
+    assert result.detail["decompiler_expectations"]["expected_reading_matches"] is (block is None)
+    assert retained.accepted
+    assert report.external_validity_score == (1.0 if block is None else 0.5)
+
+
+def test_external_benchmark_cannot_check_forbidden_terms_without_decompiler_output():
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    packet = replace(packet, decompiler_expectations=replace(
+        packet.decompiler_expectations,
+        required_terms=(),
+        forbidden_terms=("optional",),
+        round_trip_required=False,
+    ))
+    prediction = {**_prediction(packet), "packet_digest": packet.digest}
+    del prediction["decompiled_text"], prediction["round_trip_success"]
+
+    report = evaluate_external_legal_expert_benchmark((packet,), [prediction])
+    result, = report.packet_results
+    assert not result.accepted
+    assert result.block_reasons == ("decompiler_output_missing",)
+    assert result.scores["decompiler_expectations"] == pytest.approx(2 / 3)
+    assert result.detail["decompiler_expectations"]["forbidden_terms_present"] == []

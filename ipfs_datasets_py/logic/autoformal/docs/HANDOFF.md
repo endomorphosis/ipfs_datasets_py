@@ -5106,3 +5106,19 @@ The local Hybrid V2 job previously collected and passed 77 tests. After
 restoring the two controls, all 79 declared cases collected and passed
 without failures, errors, or skips. The existing selector, fixtures and
 product implementation are unchanged. [Local qualification](/tmp/LegalIR-f66d-reasoner-nested-tests-private-6uwTd0Qb/actual-f66d-HybridV2-restore-two-owning-tests-ordinary79-closed.json)
+
+
+### External benchmark decompiler readings
+
+The external expert benchmark requires actual decompiler text. When a
+packet specifies an expected reading alone, the scorer compares the entire
+output after trimming, Unicode NFC normalization, and lowercasing. Explicit
+term rules retain their existing behavior for supplied text, and the
+packet's round-trip requirement still applies separately.
+
+The previous evaluator accepted all six negative controls, including
+absent text and a matching sentence followed by a contradiction. All 82
+owning cases and 60 downstream promotion-gate cases passed locally after
+the repair. This records benchmark scoring behavior. The evaluation-only
+restriction remains in force.
+[Local qualification](/tmp/LegalIR-922d-external-decompiler-reading-Vc5xZRx4/actual-current-external-decompiler-benchmark142-closed.json)
