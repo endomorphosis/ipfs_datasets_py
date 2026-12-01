@@ -2435,6 +2435,8 @@ def _report_validation_watchdog_shutdown(monitor, finished, state, *,
 
 ORDINARY_VALIDATION_JOB_SCHEMA = 'owned-validation-job/v1'
 ORDINARY_VALIDATION_EXISTING_BINDING_SCHEMA = 'owned-validation-existing-binding/v1'
+ORDINARY_VALIDATION_BINDING_PATH_ENV = 'IPFS_DATASETS_VALIDATION_BINDING_PATH'
+ORDINARY_VALIDATION_BINDING_SHA256_ENV = 'IPFS_DATASETS_VALIDATION_BINDING_SHA256'
 
 
 def _ordinary_preparation_need(condition, message):
@@ -2463,7 +2465,7 @@ def _ordinary_preparation_decode(raw, label):
         raise ValueError('nonfinite ' + label)
     try:
         return json.loads(raw, object_pairs_hook=pairs, parse_constant=nonfinite)
-    except (ValueError, UnicodeError) as error:
+    except (ValueError, RecursionError) as error:
         raise ValueError('invalid ' + label + ' JSON') from error
 
 
@@ -2504,6 +2506,88 @@ def _ordinary_preparation_resources():
     return host, existing, native
 
 
+def _ordinary_preparation_binding_fields(binding):
+    """Validate binding DATA without reading its ledger, roots or scheduler."""
+    fields = {'schema', 'resource_ledger', 'expected_roots',
+        'expected_ledger_limit_bytes', 'scheduler_state_path',
+        'expected_scheduler_policy_sha256'}
+    _ordinary_preparation_need(type(binding) is dict and set(binding) == fields
+        and binding['schema'] == ORDINARY_VALIDATION_EXISTING_BINDING_SCHEMA,
+        'closed existing resource binding required')
+    limit = binding['expected_ledger_limit_bytes']
+    _ordinary_preparation_need(type(limit) is int and 0 < limit < 2**63,
+        'expected existing ledger limit required')
+    roots = binding['expected_roots']
+    _ordinary_preparation_need(type(roots) is list and 1 <= len(roots) <= 64,
+        'expected existing root identities required')
+    root_paths = []
+    for identity in roots:
+        _ordinary_preparation_need(type(identity) is dict
+            and set(identity) == {'path', 'device', 'inode'}
+            and type(identity['device']) is int and identity['device'] >= 0
+            and type(identity['inode']) is int and identity['inode'] > 0,
+            'exact existing root identity required')
+        path = _ordinary_preparation_path(identity['path'], 'existing root')
+        _ordinary_preparation_need(not any(path == other or path in other.parents
+            or other in path.parents for other in root_paths),
+            'existing resource roots overlap')
+        root_paths.append(path)
+    ledger = _ordinary_preparation_path(binding['resource_ledger'], 'existing ledger')
+    state = _ordinary_preparation_path(binding['scheduler_state_path'], 'existing scheduler')
+    digest = binding['expected_scheduler_policy_sha256']
+    _ordinary_preparation_need(type(digest) is str and len(digest) == 64
+        and all(char in '0123456789abcdef' for char in digest),
+        'independent scheduler policy SHA256 required')
+    return root_paths, ledger, state, limit
+
+
+def resolve_ordinary_validation_binding(binding_path=None, expected_binding_sha256=None,
+        *, environment=None):
+    """Resolve a configured locator/pin, never infer one from live resources.
+
+    A complete explicit pair takes precedence. A partial explicit pair is never
+    combined with environment data. Otherwise the operator supplies the two
+    environment values once for all jobs in its existing worker configuration.
+    A resolved result validates only the pinned binding document; preparation
+    and the original owner still perform live checks and native admission.
+    """
+    explicit = binding_path is not None or expected_binding_sha256 is not None
+    result = {'schema': 'owned-validation-binding-resolution/v1',
+        'status': 'configuration_missing',
+        'selection_source': 'explicit' if explicit else 'operator_environment',
+        'binding_path': None, 'binding_sha256': None, 'missing_configuration': [],
+        'live_resources_verified': False, 'admitted': False,
+        'authority_granted': False, 'admission_attempted': False}
+    if explicit:
+        names = ('--binding', '--expected-binding-sha256')
+    else:
+        names = (ORDINARY_VALIDATION_BINDING_PATH_ENV, ORDINARY_VALIDATION_BINDING_SHA256_ENV)
+        if environment is not None and type(environment) is not dict:
+            result.update(status='configuration_invalid', error='environment dictionary required')
+            return result
+        values = dict(os.environ) if environment is None else environment.copy()
+        binding_path, expected_binding_sha256 = (values.get(name) for name in names)
+    result['missing_configuration'] = [name for name, value in
+        zip(names, (binding_path, expected_binding_sha256)) if value is None]
+    if result['missing_configuration']:
+        if len(result['missing_configuration']) != 2:
+            result['status'] = 'configuration_incomplete'
+        return result
+    try:
+        if not explicit:
+            _ordinary_preparation_need(type(binding_path) is str
+                and type(expected_binding_sha256) is str, 'environment values must be strings')
+        path, _, binding = _ordinary_preparation_document(
+            binding_path, expected_binding_sha256, 'existing binding')
+        _ordinary_preparation_binding_fields(binding)
+    except (ValueError, OSError) as error:
+        result.update(status='configuration_invalid', error=str(error)[:512])
+        return result
+    result.update(status='binding_resolved', binding_path=str(path),
+        binding_sha256=expected_binding_sha256)
+    return result
+
+
 def prepare_ordinary_validation_request(job_path, *, expected_job_sha256,
         binding_path, expected_binding_sha256, request_path,
         inspection_timeout_seconds=5):
@@ -2526,35 +2610,11 @@ def prepare_ordinary_validation_request(job_path, *, expected_job_sha256,
     job_fields = {'schema', 'argv', 'cwd', 'selected_checks', 'source_sha256',
         'timeout_seconds', 'storage_bytes', 'memory_mb', 'cpu_slots',
         'child_process_slots', 'attempt_directory', 'process_scope'}
-    binding_fields = {'schema', 'resource_ledger', 'expected_roots',
-        'expected_ledger_limit_bytes', 'scheduler_state_path',
-        'expected_scheduler_policy_sha256'}
     _ordinary_preparation_need(type(job) is dict and set(job) == job_fields
         and job['schema'] == ORDINARY_VALIDATION_JOB_SCHEMA,
         'closed ordinary validation job required')
-    _ordinary_preparation_need(type(binding) is dict and set(binding) == binding_fields
-        and binding['schema'] == ORDINARY_VALIDATION_EXISTING_BINDING_SCHEMA,
-        'closed existing resource binding required')
-    limit = binding['expected_ledger_limit_bytes']
-    _ordinary_preparation_need(type(limit) is int and 0 < limit < 2**63,
-        'expected existing ledger limit required')
+    root_paths, ledger_path, state_path, limit = _ordinary_preparation_binding_fields(binding)
     roots = binding['expected_roots']
-    _ordinary_preparation_need(type(roots) is list and 1 <= len(roots) <= 64,
-        'expected existing root identities required')
-    root_paths = []
-    for identity in roots:
-        _ordinary_preparation_need(type(identity) is dict
-            and set(identity) == {'path', 'device', 'inode'}
-            and type(identity['device']) is int and identity['device'] >= 0
-            and type(identity['inode']) is int and identity['inode'] > 0,
-            'exact existing root identity required')
-        path = _ordinary_preparation_path(identity['path'], 'existing root')
-        _ordinary_preparation_need(not any(path == other or path in other.parents
-            or other in path.parents for other in root_paths),
-            'existing resource roots overlap')
-        root_paths.append(path)
-    ledger_path = _ordinary_preparation_path(binding['resource_ledger'], 'existing ledger')
-    state_path = _ordinary_preparation_path(binding['scheduler_state_path'], 'existing scheduler')
     request_path = _ordinary_preparation_path(request_path, 'prepared request')
     attempt = _ordinary_preparation_path(job['attempt_directory'], 'attempt')
     _ordinary_preparation_need(request_path not in (job_path, binding_path, ledger_path, state_path)
@@ -2636,7 +2696,18 @@ def main(argv=None):
     parser.add_argument('--expected-binding-sha256')
     parser.add_argument('--prepared-request',type=Path)
     parser.add_argument('--prepare-only',action='store_true')
+    parser.add_argument('--binding-status',action='store_true',
+        help='Report the explicit or configured binding without opening resources')
     args = parser.parse_args(argv)
+    if args.binding_status:
+        if any((args.request is not None, args.expected_request_sha256 is not None,
+                args.resource_ledger is not None, args._child, args.job is not None,
+                args.expected_job_sha256 is not None, args.prepared_request is not None,
+                args.prepare_only)):
+            parser.error('binding-status cannot be mixed with job or execution modes')
+        selection = resolve_ordinary_validation_binding(args.binding, args.expected_binding_sha256)
+        print(json.dumps(selection, sort_keys=True, allow_nan=False))
+        return 0 if selection['status'] == 'binding_resolved' else 78
     prepared_mode = any((args.job is not None, args.expected_job_sha256 is not None,
         args.binding is not None, args.expected_binding_sha256 is not None,
         args.prepared_request is not None, args.prepare_only))
@@ -2646,10 +2717,19 @@ def main(argv=None):
         parser.error('job preparation and legacy request modes cannot be mixed')
     if prepared_mode:
         if any(value is None for value in (args.job, args.expected_job_sha256,
-                args.binding, args.expected_binding_sha256, args.prepared_request)):
-            parser.error('job, binding, their independent hashes and prepared-request are required')
+                args.prepared_request)):
+            parser.error('job, its independent hash and prepared-request are required')
+        if (args.binding is None) != (args.expected_binding_sha256 is None):
+            parser.error('explicit binding and its independent hash must be supplied together')
         if 'ipfs_datasets_py' in sys.modules:
             raise RuntimeError('run owned validation in a fresh process')
+        if args.binding is None:
+            selection = resolve_ordinary_validation_binding()
+            if selection['status'] != 'binding_resolved':
+                print(json.dumps(selection, sort_keys=True, allow_nan=False))
+                return 78
+            args.binding = Path(selection['binding_path'])
+            args.expected_binding_sha256 = selection['binding_sha256']
         prepared = prepare_ordinary_validation_request(args.job,
             expected_job_sha256=args.expected_job_sha256, binding_path=args.binding,
             expected_binding_sha256=args.expected_binding_sha256,

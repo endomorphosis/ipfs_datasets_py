@@ -11747,3 +11747,290 @@ def test_ordinary_job_binding_cli_refuses_root_drift_before_owner_open(private_c
     assert _json(case['request_path']) == _ordinary_job_binding_expected(case)
     assert not tuple(case['attempt'].iterdir())
     assert not tuple((retired_root / case['attempt'].name).iterdir())
+
+
+# Operator configuration discovery: same owner and normal preparation path.
+def _operator_binding_environment(case, monkeypatch):
+    values = {'IPFS_DATASETS_VALIDATION_BINDING_PATH': str(case['binding_path']),
+        'IPFS_DATASETS_VALIDATION_BINDING_SHA256': _sha(case['binding_path'])}
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+    return values
+
+
+def _operator_binding_job_arguments(case):
+    return ['--job', str(case['job_path']), '--expected-job-sha256', _sha(case['job_path']),
+        '--prepared-request', str(case['request_path'])]
+
+
+def _assert_operator_binding_no_admission(result):
+    assert result['schema'] == 'owned-validation-binding-resolution/v1'
+    assert result['live_resources_verified'] is False
+    assert result['admitted'] is result['authority_granted'] is result['admission_attempted'] is False
+
+
+def test_operator_binding_environment_prepares_same_request(private_control, monkeypatch, capsys):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    _operator_binding_environment(case, monkeypatch)
+    _ordinary_job_binding_sys(module, monkeypatch, fresh=True)
+    before = _ordinary_job_binding_state(c)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('configured preparation must not admit or launch')
+    monkeypatch.setattr(validation.ValidationResourceReservation, 'open', forbidden)
+    monkeypatch.setattr(native.GlobalResourceScheduler, 'acquire', forbidden)
+    monkeypatch.setattr(native_disk.DaemonResourceReservation, '_write', forbidden)
+    monkeypatch.setattr(module.subprocess, 'Popen', forbidden)
+    capsys.readouterr()
+    assert module.main(_operator_binding_job_arguments(case) + ['--prepare-only']) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['request'] == _json(case['request_path']) == _ordinary_job_binding_expected(case)
+    assert result['binding_sha256'] == _sha(case['binding_path'])
+    assert result['admitted'] is result['authority_granted'] is result['admission_attempted'] is False
+    assert _ordinary_job_binding_state(c) == before and not tuple(case['attempt'].iterdir())
+
+
+def test_operator_binding_reused_without_per_job_handoff(private_control, monkeypatch):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    environment = _operator_binding_environment(case, monkeypatch)
+    _ordinary_job_binding_sys(module, monkeypatch, fresh=True)
+    before = _ordinary_job_binding_state(c)
+    outputs = [case['request_path'], case['request_path'].with_name('second-configured-request.json')]
+    inputs = case['job_path'].read_bytes(), case['binding_path'].read_bytes()
+    for output in outputs:
+        arguments = _operator_binding_job_arguments(case)
+        arguments[-1] = str(output)
+        assert module.main(arguments + ['--prepare-only']) == 0
+        assert _json(output) == _ordinary_job_binding_expected(case)
+    assert outputs[0].read_bytes() == outputs[1].read_bytes()
+    assert module.resolve_ordinary_validation_binding(environment=environment)['status'] == 'binding_resolved'
+    assert (case['job_path'].read_bytes(), case['binding_path'].read_bytes()) == inputs
+    assert _ordinary_job_binding_state(c) == before
+
+
+def test_operator_binding_explicit_pair_overrides_environment(private_control, monkeypatch):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    monkeypatch.setenv(module.ORDINARY_VALIDATION_BINDING_PATH_ENV, '/not/a/selected/binding')
+    monkeypatch.setenv(module.ORDINARY_VALIDATION_BINDING_SHA256_ENV, 'invalid')
+    _ordinary_job_binding_sys(module, monkeypatch, fresh=True)
+    before = _ordinary_job_binding_state(c)
+    assert module.main(_ordinary_job_binding_cli(case) + ['--prepare-only']) == 0
+    assert _json(case['request_path']) == _ordinary_job_binding_expected(case)
+    assert _ordinary_job_binding_state(c) == before
+
+
+@pytest.mark.parametrize('partial', ['path', 'sha256'])
+def test_operator_binding_never_combines_partial_explicit_pair(private_control, monkeypatch, partial):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    _operator_binding_environment(case, monkeypatch)
+    _ordinary_job_binding_sys(module, monkeypatch, fresh=True)
+    before = _ordinary_job_binding_state(c)
+    arguments = _operator_binding_job_arguments(case)
+    arguments += (['--binding', str(case['binding_path'])] if partial == 'path'
+        else ['--expected-binding-sha256', _sha(case['binding_path'])])
+    def forbidden(*args, **kwargs):
+        raise AssertionError('partial explicit selection must refuse before I/O')
+    monkeypatch.setattr(module, 'snapshot', forbidden)
+    with pytest.raises(SystemExit) as caught:
+        module.main(arguments)
+    assert caught.value.code == 2 and not case['request_path'].exists()
+    assert _ordinary_job_binding_state(c) == before
+
+
+@pytest.mark.parametrize('offered,status,missing', [
+    ('absent', 'configuration_missing', 2),
+    ('path', 'configuration_incomplete', 1),
+    ('sha256', 'configuration_incomplete', 1),
+    ('empty', 'configuration_invalid', 0),
+    ('bad-digest', 'configuration_invalid', 0)])
+def test_operator_binding_status_missing_configuration_has_no_io(
+        private_control, monkeypatch, capsys, offered, status, missing):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    path_key, hash_key = module.ORDINARY_VALIDATION_BINDING_PATH_ENV, module.ORDINARY_VALIDATION_BINDING_SHA256_ENV
+    monkeypatch.delenv(path_key, raising=False); monkeypatch.delenv(hash_key, raising=False)
+    if offered in ('path', 'empty', 'bad-digest'):
+        monkeypatch.setenv(path_key, '' if offered == 'empty' else '/must/not/be/opened')
+    if offered in ('sha256', 'empty', 'bad-digest'):
+        monkeypatch.setenv(hash_key, '' if offered == 'empty' else 'A' * 64)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('incomplete or malformed selection must not perform I/O')
+    monkeypatch.setattr(module, 'snapshot', forbidden)
+    monkeypatch.setattr(module, '_ordinary_preparation_resources', forbidden)
+    capsys.readouterr()
+    assert module.main(['--binding-status']) == 78
+    result = json.loads(capsys.readouterr().out)
+    assert result['status'] == status and len(result['missing_configuration']) == missing
+    _assert_operator_binding_no_admission(result)
+
+
+def test_operator_binding_status_reads_only_pinned_document(private_control, monkeypatch, capsys):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    _operator_binding_environment(case, monkeypatch)
+    before = _ordinary_job_binding_state(c)
+    snapshot, seen = module.snapshot, []
+    def document_only(path, *args, **kwargs):
+        assert Path(path) == case['binding_path']
+        seen.append(Path(path))
+        return snapshot(path, *args, **kwargs)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('status must not import or inspect live resource owners')
+    monkeypatch.setattr(module, 'snapshot', document_only)
+    monkeypatch.setattr(module, '_ordinary_preparation_resources', forbidden)
+    _ordinary_job_binding_sys(module, monkeypatch, fresh=False)
+    capsys.readouterr()
+    assert module.main(['--binding-status']) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['status'] == 'binding_resolved' and result['selection_source'] == 'operator_environment'
+    assert result['binding_path'] == str(case['binding_path'])
+    assert result['binding_sha256'] == _sha(case['binding_path'])
+    assert seen == [case['binding_path']]
+    _assert_operator_binding_no_admission(result)
+    assert _ordinary_job_binding_state(c) == before and not case['request_path'].exists()
+
+
+@pytest.mark.parametrize('fault', ['duplicate-json', 'malformed-json', 'unknown-field',
+    'missing-root-field', 'boolean-inode', 'overlapping-roots', 'policy-pin',
+    'relative-ledger', 'nonfinite', 'wrong-digest', 'symlink', 'hardlink', 'oversize'])
+def test_operator_binding_status_refuses_invalid_pinned_configuration(private_control, monkeypatch, fault):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    binding, path = case['binding'], case['binding_path']
+    if fault == 'duplicate-json':
+        path.write_text('{"schema":"ignored",' + path.read_text().lstrip()[1:])
+    elif fault == 'malformed-json': path.write_text('{')
+    elif fault == 'nonfinite': path.write_text('{"number":NaN}')
+    elif fault == 'oversize': path.write_bytes(b' ' * (1024 * 1024 + 1))
+    elif fault not in ('wrong-digest', 'symlink', 'hardlink'):
+        if fault == 'unknown-field': binding['unknown'] = True
+        elif fault == 'missing-root-field': binding['expected_roots'][0].pop('device')
+        elif fault == 'boolean-inode': binding['expected_roots'][0]['inode'] = True
+        elif fault == 'overlapping-roots': binding['expected_roots'].append(deepcopy(binding['expected_roots'][0]))
+        elif fault == 'policy-pin': binding['expected_scheduler_policy_sha256'] = 'not-a-policy-pin'
+        elif fault == 'relative-ledger': binding['resource_ledger'] = 'relative.json'
+        _write_json(path, binding)
+    if fault == 'symlink':
+        link = path.with_name('binding-link.json'); link.symlink_to(path); path = link
+    elif fault == 'hardlink':
+        import os
+        os.link(path, path.with_name('binding-hardlink.json'))
+    environment = {module.ORDINARY_VALIDATION_BINDING_PATH_ENV: str(path),
+        module.ORDINARY_VALIDATION_BINDING_SHA256_ENV: '0' * 64 if fault == 'wrong-digest' else _sha(path)}
+    before = _ordinary_job_binding_state(c)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('invalid configuration must not import resource owners')
+    monkeypatch.setattr(module, '_ordinary_preparation_resources', forbidden)
+    result = module.resolve_ordinary_validation_binding(environment=environment)
+    assert result['status'] == 'configuration_invalid'
+    _assert_operator_binding_no_admission(result)
+    assert _ordinary_job_binding_state(c) == before and not case['request_path'].exists()
+
+
+@pytest.mark.parametrize('fault', ['root', 'policy', 'ledger-limit'])
+def test_operator_binding_live_drift_still_refuses_preparation(private_control, monkeypatch, fault):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    if fault == 'root': case['binding']['expected_roots'][0]['inode'] += 1
+    elif fault == 'policy': case['binding']['expected_scheduler_policy_sha256'] = '0' * 64
+    else: case['binding']['expected_ledger_limit_bytes'] += 1
+    _write_json(case['binding_path'], case['binding'])
+    environment = _operator_binding_environment(case, monkeypatch)
+    _ordinary_job_binding_sys(module, monkeypatch, fresh=True)
+    before = _ordinary_job_binding_state(c)
+    result = module.resolve_ordinary_validation_binding(environment=environment)
+    assert result['status'] == 'binding_resolved'  # Document selection grants no live-resource claim.
+    _assert_operator_binding_no_admission(result)
+    with pytest.raises(_ordinary_job_binding_errors()):
+        module.main(_operator_binding_job_arguments(case) + ['--prepare-only'])
+    assert not case['request_path'].exists() and _ordinary_job_binding_state(c) == before
+
+
+def test_operator_binding_change_after_resolution_is_not_adopted(private_control, monkeypatch):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    _operator_binding_environment(case, monkeypatch)
+    _ordinary_job_binding_sys(module, monkeypatch, fresh=True)
+    original = module.resolve_ordinary_validation_binding
+    def rotate_after_resolution(*args, **kwargs):
+        result = original(*args, **kwargs)
+        assert result['status'] == 'binding_resolved'
+        case['binding']['expected_ledger_limit_bytes'] += 1
+        _write_json(case['binding_path'], case['binding'])
+        return result
+    monkeypatch.setattr(module, 'resolve_ordinary_validation_binding', rotate_after_resolution)
+    before = _ordinary_job_binding_state(c)
+    with pytest.raises(ValueError, match='existing binding SHA256 differs'):
+        module.main(_operator_binding_job_arguments(case) + ['--prepare-only'])
+    assert not case['request_path'].exists() and _ordinary_job_binding_state(c) == before
+
+
+@pytest.mark.parametrize('flags', [['--request', '/not-opened'], ['--resource-ledger', '/not-opened'],
+    ['--job', '/not-opened'], ['--prepare-only'], ['--_child']])
+def test_operator_binding_status_refuses_execution_flags_before_io(private_control, monkeypatch, flags):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    def forbidden(*args, **kwargs):
+        raise AssertionError('mixed status and execution modes must not perform I/O')
+    monkeypatch.setattr(module, 'snapshot', forbidden)
+    with pytest.raises(SystemExit) as caught:
+        module.main(['--binding-status'] + flags)
+    assert caught.value.code == 2 and not case['request_path'].exists()
+
+
+def test_operator_binding_configured_execution_routes_to_actual_owner(private_control, monkeypatch):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    _operator_binding_environment(case, monkeypatch)
+    _ordinary_job_binding_sys(module, monkeypatch, fresh=True)
+    before, observed = _ordinary_job_binding_state(c), []
+    class StopAtConfiguredOwnerOpen(RuntimeError): pass
+    sentinel = StopAtConfiguredOwnerOpen('modeled stop before resource admission')
+    def observe(self):
+        assert type(self) is validation.ValidationResourceReservation
+        assert self.request == _ordinary_job_binding_expected(case)
+        assert self._record is self._lease is self._child is None
+        observed.append(self)
+        raise sentinel
+    def forbidden(*args, **kwargs):
+        raise AssertionError('routing must stop before admission or payload')
+    monkeypatch.setattr(validation.ValidationResourceReservation, 'open', observe)
+    monkeypatch.setattr(native.GlobalResourceScheduler, 'acquire', forbidden)
+    monkeypatch.setattr(native_disk.DaemonResourceReservation, '_write', forbidden)
+    monkeypatch.setattr(module.subprocess, 'Popen', forbidden)
+    with pytest.raises(StopAtConfiguredOwnerOpen) as caught:
+        module.main(_operator_binding_job_arguments(case))
+    assert caught.value is sentinel and len(observed) == 1
+    assert _json(case['request_path']) == _ordinary_job_binding_expected(case)
+    assert _ordinary_job_binding_state(c) == before
+
+
+def test_operator_binding_missing_job_configuration_is_machine_readable(private_control, monkeypatch, capsys):
+    c = private_control; case = _ordinary_job_binding_case(c); module = case['module']
+    monkeypatch.delenv(module.ORDINARY_VALIDATION_BINDING_PATH_ENV, raising=False)
+    monkeypatch.delenv(module.ORDINARY_VALIDATION_BINDING_SHA256_ENV, raising=False)
+    _ordinary_job_binding_sys(module, monkeypatch, fresh=True)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('missing selection must not read job/source data or resource owners')
+    monkeypatch.setattr(module, 'snapshot', forbidden)
+    monkeypatch.setattr(module, '_ordinary_preparation_resources', forbidden)
+    capsys.readouterr()
+    assert module.main(_operator_binding_job_arguments(case)) == 78
+    result = json.loads(capsys.readouterr().out)
+    assert result['status'] == 'configuration_missing'
+    assert result['missing_configuration'] == [module.ORDINARY_VALIDATION_BINDING_PATH_ENV,
+        module.ORDINARY_VALIDATION_BINDING_SHA256_ENV]
+    _assert_operator_binding_no_admission(result)
+    assert not case['request_path'].exists()
+
+
+def test_operator_binding_status_reports_excess_json_nesting(private_control, monkeypatch, capsys):
+    case = _ordinary_job_binding_case(private_control)
+    path = case['binding_path']
+    depth = 10_000
+    path.write_bytes(b'[' * depth + b'0' + b']' * depth)
+    _operator_binding_environment(case, monkeypatch)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('binding status must not import resource owners')
+
+    module = case['module']
+    monkeypatch.setattr(module, '_ordinary_preparation_resources', forbidden)
+    assert module.main(['--binding-status']) == 78
+    result = json.loads(capsys.readouterr().out)
+    assert result['status'] == 'configuration_invalid'
+    assert result['error'] == 'invalid existing binding JSON'
+    _assert_operator_binding_no_admission(result)
+    assert not case['request_path'].exists()

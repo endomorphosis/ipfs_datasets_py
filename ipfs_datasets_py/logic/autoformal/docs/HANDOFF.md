@@ -5664,3 +5664,40 @@ inputs from each run matched the current base. Seven routing and result
 mutations were rejected. This is local routing evidence. Hosted job
 runtime and dependency installation remain unverified.
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank/physical-native-ci-routing-qualification.json.DATA)
+
+
+## Configure local validation once per worker environment
+
+The existing `scripts/ops/legal_ir/run_owned_validation.py` supports an operator-configured pinned binding. Set these two values together in the existing supervisor/worker environment:
+
+```sh
+export IPFS_DATASETS_VALIDATION_BINDING_PATH=/absolute/path/to/approved-binding.json
+export IPFS_DATASETS_VALIDATION_BINDING_SHA256='<independently-approved-binding-sha256>'
+```
+
+The file remains the existing `owned-validation-existing-binding/v1` document. It names the existing resource ledger, exact root identities and limit, scheduler state path and independently selected policy digest. This extension does not initialize or select a new scheduler, ledger, storage root or policy.
+
+Agents can inspect configuration without importing project resource owners or opening live resources:
+
+```sh
+python -B scripts/ops/legal_ir/run_owned_validation.py --binding-status
+```
+
+The JSON schema is `owned-validation-binding-resolution/v1`. A resolved pinned document returns `binding_resolved` and exit code 0. Missing, incomplete or invalid configuration returns its precise status, missing configuration names or bounded error, and exit code 78. Every status reports `live_resources_verified=false`, `admission_attempted=false`, `admitted=false` and `authority_granted=false`. The status command reads the binding document only; it does not verify that referenced live resources are currently usable. It does not modify the task board or impose a global scheduler hold.
+
+Once configured, agents can reuse the normal job interface without binding arguments on each job:
+
+```sh
+python -B scripts/ops/legal_ir/run_owned_validation.py \
+  --job /absolute/path/to/job.json \
+  --expected-job-sha256 <independently-approved-job-sha256> \
+  --prepared-request /absolute/path/to/new-request.json \
+  --prepare-only
+```
+
+Omit `--prepare-only` to continue through the existing resource admission path. Job/source validation, current root/ledger/policy verification, exclusive request publication, owner-construction root recheck, resource accounting and process cleanup still apply. The binding is reread under its original pin; changed data is refused. Complete explicit `--binding` and `--expected-binding-sha256` arguments retain precedence; a partial explicit pair is never completed from environment values. Legacy request mode ignores these environment values.
+
+This removes repeated per-job coordinator-return configuration assembly. The operator must seed its approved binding once. Missing configuration produces machine-readable facts for existing owner-input/retry handling; this CLI does not create another queue, dispatch a model run, modify legal admission, or grant authority from observed/default scheduler state. Live worker configuration and decoder51 remain separate deployment selections.
+
+On the current source revision, 151 focused cases passed with the normal pytest configuration. The additional case checks that deeply nested invalid JSON produces a typed refusal. The operator still needs to seed the worker environment with its approved binding. This test run excluded decoder execution and live worker admission.
+[Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-operator-binding-qualification.json.DATA)
