@@ -31,12 +31,12 @@ _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _RELATIVE = "logic/autoformal/"
 _SOURCE_PINS = {
-    "legal_compact_source_context_cache_intake_v1": "a11e655bdbd4aad48d5a8ca0adef55be85140022faf3cfdfc476738fb1f1d8d0",
-    "legal_source_span_entity_join_v1": "246a7e0599f175e695f9c98c0d04d3f4decb312dd075dc7b09acad9d5f64dc13",
+    "legal_compact_source_context_cache_intake_v1": "0689f6897e9954bc86af44f71f11a7e4685c2bbcb3d69d64c5aa9620ed7d7bad",
+    "legal_source_span_entity_join_v1": "283c56b496efed3414c789b6e802be13fe0198e21149668d3424cc4f6bd21833",
     "corpus_legacy_source_join": "120b27eed761228e67e9c560777ff355818ceb59855f1d9ffed237cfc9480609",
     "legal_paired_manifest_inventory_v1": "f5778bbb6f2fef41a45057ce45ca2f409f0f27647c39e538b21909dd38a1990b",
     "corpus_contracts": "282630277d61381ac6c3c46313f1c6ede77ddebfd4ac81b264a20bfdbe96a3cd",
-    "corpus_source": "0452b10ed094b44accaea35be32d766a4625da333f684e4be279c595cc236081",
+    "corpus_source": "24d6e2d6b3db0dc0f71fb4ef450e2ef68a167783cdc2846f890bb29cddc91923",
     "legal_statutory_context": "96bfd59e00771c77cfc045b9594f284a1ce95e968805764eb613a5b35ce065da",
 }
 _CACHE_KEYS = {"cache_request_raw", "cache_bindings_raw", "expected_cache_request_sha256",

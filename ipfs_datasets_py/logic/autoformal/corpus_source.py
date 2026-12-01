@@ -115,8 +115,10 @@ def build_source_version(*, source_id, release_id, edition, provision_id,
                          historical_aliases=None):
     """Bind one exact raw artifact and extracted view to caller-declared metadata.
 
-    Use ``normalization_profile='identity/v1'`` explicitly when no text
-    normalization occurred. No raw-to-extracted offset map is inferred.
+    Two ``identity/v1`` profiles require the raw artifact to equal the exact
+    UTF-8 bytes of the extracted view. With a nonidentity extraction profile,
+    ``normalization_profile='identity/v1'`` describes just the normalization.
+    No raw-to-extracted offset map is inferred.
     """
     if type(raw_bytes) is not bytes or len(raw_bytes) > MAX_RAW_BYTES:
         _fail("raw_bytes must be bounded immutable bytes")
@@ -173,6 +175,10 @@ def validate_source_version(record, *, expected_raw_sha256, extracted_text,
         if (_digest(raw_bytes) != expected_raw_sha256
                 or cid_for_bytes(raw_bytes) != result["raw_artifact"]["cid"]):
             _fail("raw artifact bytes do not match expected binding")
+    if (view["extraction_profile"] == view["normalization_profile"] == "identity/v1"
+            and (expected_raw_sha256 != expected_extracted_sha256
+                 or (raw_bytes is not None and raw_bytes != encoded))):
+        _fail("identity extraction and normalization require identical UTF8 bytes")
     return result
 
 

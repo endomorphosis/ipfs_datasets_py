@@ -128,6 +128,42 @@ class SourceCorpusTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             validate_source_version(self.version, extracted_text=self.text)
 
+    def test_identity_profiles_accept_the_same_exact_utf8_bytes(self):
+        raw = self.text.encode("utf-8")
+        version = build_source_version(**dict(self.version_arguments, raw_bytes=raw,
+            expected_raw_sha256=self.text_sha, extraction_profile="identity/v1",
+            normalization_profile="identity/v1", media_type="text/plain"))
+        for raw_bytes in (raw, None):
+            with self.subTest(raw_supplied=raw_bytes is not None):
+                self.assertEqual(self.validate_version(version, expected_raw_sha256=self.text_sha,
+                    raw_bytes=raw_bytes), version)
+
+    def test_transformed_extraction_can_preserve_its_extracted_text_unchanged(self):
+        version = build_source_version(**dict(self.version_arguments,
+            normalization_profile="identity/v1"))
+        self.assertEqual(self.validate_version(version, raw_bytes=self.raw), version)
+
+    def test_constructor_refuses_different_bytes_under_two_identity_profiles(self):
+        raw = "The fictional clerk must publish the report. Café.".encode("utf-8")
+        text = "The fictional clerk may publish the report. Café."
+        self.assertNotEqual(raw, text.encode("utf-8"))
+        with self.assertRaisesRegex(CorpusContractError, "identity extraction and normalization require identical UTF8 bytes"):
+            build_source_version(**dict(self.version_arguments, raw_bytes=raw,
+                expected_raw_sha256=digest(raw), extracted_text=text,
+                expected_extracted_sha256=digest(text.encode("utf-8")), extraction_profile="identity/v1",
+                normalization_profile="identity/v1", media_type="text/plain"))
+
+    def test_validator_refuses_resealed_different_bytes_under_two_identity_profiles(self):
+        offered = copy.deepcopy(self.version)
+        offered["extracted_view"]["extraction_profile"] = "identity/v1"
+        offered["extracted_view"]["normalization_profile"] = "identity/v1"
+        offered = reseal(offered)
+        for raw_bytes in (self.raw, None):
+            with self.subTest(raw_supplied=raw_bytes is not None), self.assertRaisesRegex(
+                CorpusContractError, "identity extraction and normalization require identical UTF8 bytes"
+            ):
+                self.validate_version(offered, raw_bytes=raw_bytes)
+
     def test_constructor_refuses_stale_source_digest(self):
         with self.assertRaises(CorpusContractError):
             build_source_version(**dict(self.version_arguments, expected_raw_sha256=digest(b"old")))

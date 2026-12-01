@@ -5877,3 +5877,27 @@ cold and warm cache replay with three observed native commands.
 The native cache qualification uses a fictional source.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/named-calendar-and-proof-cache-key-qualification.json.DATA)
+
+### Require exact bytes for identity statutory source profiles
+
+When both extraction and normalization declare `identity/v1`, source
+construction and replay now require the raw SHA-256 to match the exact
+UTF-8 view. With raw bytes present, replay also checks direct equality.
+The existing nonidentity extraction path can still use unchanged
+normalization and keeps its separate raw and extracted hashes.
+
+Cache intake and the candidate crosswalk bind the current compatible
+source, census, and physical-join producers. The refreshed census keeps
+the default contract and adds a guarded opt-in. The physical-join
+producer keeps the same row commitment. The historical request,
+report, and producer identities remain preserved.
+
+All 114 source, cache-intake and crosswalk cases passed, with 26
+subtests. Two historical 16-row cases lacked configured inputs and
+were skipped. All 64 reviewed-admission V3 cases passed, including
+signed fictional acceptance and revoked-trust controls. Three original
+source-identity failures and the earlier cache-intake producer mismatch
+are retained. The retained Title 10 records still await governing
+context and independent substantive review.
+
+[Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/source-identity-and-compact-ownership-qualification.json.DATA)
