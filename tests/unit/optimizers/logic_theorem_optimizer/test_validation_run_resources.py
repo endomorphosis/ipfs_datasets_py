@@ -11231,3 +11231,92 @@ def test_ordinary_v5_capacity_keeps_shared_v1_terminal_gate_at_256(private_contr
     with pytest.raises(ValueError):
         module._no_child_native_closed_profile_v1(terminal, raw, **caller)
     assert (control['ledger'].read_bytes(), control['scheduler'].state_path.read_bytes()) == before
+
+
+
+def test_tracked_attachment_accounting_lock_failure_after_persistence_keeps_barrier_closed(private_control, monkeypatch):
+    """Inject the later SDK lock refusal; no controller or contention timing."""
+    from contextlib import contextmanager
+    c = private_control
+    attempt, manifest, request, kwargs = _tracked_fixture(c, child_process_slots=1)
+    request_before, kwargs_before = deepcopy(request), deepcopy(kwargs)
+    manifest_before, source_before = manifest.read_bytes(), c['source'].read_bytes()
+    storage_limit_before = _json(c['ledger'])['limit_bytes']
+    owned = _owner(c, kwargs).open()
+    lease_id = owned.to_dict()['resource_lease']['lease_id']
+    prior_usage = deepcopy(owned._record['last_usage'])
+    attachment_error = native_disk.DaemonResourceError('disk ledger lock unavailable')
+    process, refusals = None, []
+    try:
+        process = subprocess.Popen(
+            request['argv'], cwd=request['cwd'], env=owned.environment(os.environ),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, start_new_session=True,
+        )
+        actual = _wait_for(lambda: native_disk._process(process.pid), 'blocked child identity unavailable')
+        expected_child = {'pid': process.pid, 'birth': actual['birth']}
+        assert actual['parent_pid'] == os.getpid() and actual['group_pid'] == process.pid
+        original_locked = owned._locked
+
+        @contextmanager
+        def fail_accounting_lock(*args, **options):
+            # The initial child update must acquire its genuine lock and persist.
+            if owned._record['child'] is not None and not refusals:
+                assert owned._record['child'] == expected_child
+                persisted = _json(c['ledger'])['reservations'][owned.reservation_id]
+                assert persisted['child'] == expected_child
+                assert owned._record['last_usage'] == persisted['last_usage'] == prior_usage
+                refusals.append({
+                    'child': deepcopy(owned._record['child']),
+                    'persisted_child': deepcopy(persisted['child']),
+                })
+                raise attachment_error
+            with original_locked(*args, **options) as locked:
+                yield locked
+
+        with monkeypatch.context() as fault:
+            fault.setattr(owned, '_locked', fail_accounting_lock)
+            with pytest.raises(native_disk.DaemonResourceError, match='disk ledger lock unavailable') as caught:
+                owned.attach_child(process.pid)
+            assert caught.value is attachment_error
+        assert refusals == [{'child': expected_child, 'persisted_child': expected_child}]
+        assert owned._child == owned._record['child'] == expected_child
+        persisted = _json(c['ledger'])['reservations'][owned.reservation_id]
+        assert persisted['child'] == expected_child
+        assert owned._record['last_usage'] == persisted['last_usage'] == prior_usage
+        tracker = owned._descendants
+        assert tracker is not None and tracker.enabled and tracker.error == ''
+        assert tracker.records[process.pid][0] == int(expected_child['birth'])
+        assert (process.pid, int(expected_child['birth'])) in tracker.history
+        observed = owned.observe_processes()
+        assert observed['scope'] == validation.TRACKED_SCOPE and observed['tracking_error'] == ''
+        assert observed['live_processes'] == observed['group_rss']['live_processes'] == 1
+        assert observed['out_of_group_live_identities'] == []
+        assert any(row['pid'] == process.pid and str(row['birth_ticks']) == expected_child['birth']
+                   for row in observed['observed_identities'])
+        # No stdin handshake is written; the original real child stays blocked.
+        assert process.poll() is None and process.stdin is not None and not process.stdin.closed
+        assert not (attempt / 'logs/nested.pid').exists()
+        assert not (attempt / 'logs/nested-ready').exists()
+        assert not (attempt / 'exports/checked.json').exists()
+        assert lease_id in _json(c['scheduler'].state_path)['leases']
+        assert owned.to_dict()['resource_lease']['released'] is False
+    finally:
+        try:
+            if process is not None:
+                _finish_tracked(owned, process)
+        finally:
+            owned.__exit__(RuntimeError, attachment_error, None)
+    assert process.returncode is not None
+    assert lease_id not in _json(c['scheduler'].state_path)['leases']
+    assert owned.to_dict()['resource_lease']['released'] is True
+    assert owned.to_dict()['cleanup_error'] is None and not owned._opened
+    row = _json(c['ledger'])['reservations'][owned.reservation_id]
+    assert row['status'] == 'retained' and row['retention_reason'] == 'context_failed'
+    assert row['storage_bytes'] == kwargs['storage_bytes']
+    assert row['child'] == expected_child and row['process_scope'] == validation.TRACKED_SCOPE
+    assert _json(c['ledger'])['limit_bytes'] == storage_limit_before
+    assert _json(c['ledger'])['reservations']['foreign-retained'] == c['foreign']
+    assert _json(c['scheduler'].state_path)['config'] == c['policy']
+    assert manifest.read_bytes() == manifest_before and c['source'].read_bytes() == source_before
+    assert request == request_before and kwargs == kwargs_before

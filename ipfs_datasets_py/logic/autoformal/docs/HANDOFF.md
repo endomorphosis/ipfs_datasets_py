@@ -4936,3 +4936,12 @@ The separate admission step collected the same 639 cases on the published CID re
 The shared CID validator still requires the library decoder and checks the exact canonical spelling. A decoded SHA-256 multihash with the exact full-size wire header and length reuses the decoder's length check. Other shapes continue through library unwrapping.
 
 All 390 focused CID and cache tests and the 1,053 local proof/cache/storage workflow tests passed. The workflow retained four Native deselections. Median CPU time for 2,048 stock SHA-256 CID validations was 0.367 seconds versus 0.494 on the prior code. The same three signed V3 handoff cases passed in 271.35 seconds versus 282.72 on the prior code. The exact 639-case admission step collected the same roster and reached its existing resource limit with 538 progress markers and no final JUnit. [Qualification receipt](/tmp/LegalIR-a3fb-cid-validated-digest-advJni8u/actual-current-cid-digest-qualification-closed.json)
+
+
+## Exact repeated typed coverage intervals in V3 admission
+
+A private V3 experiment reused identical four-coordinate intervals only within one validated source unit. The experiment remains unadopted, preserving the published V3 producer and signing subject. The baseline rebuilt 41 intervals for three distinct unit spans. The two new controls verify reuse and refusal of a changed UTF-8 endpoint. The focused suite passed 81 tests and 22 subtests. The three signed V3 handoff cases took 273.42 seconds, compared with 271.35 on the previous code. The unchanged admission workflow collected all 641 cases and reached its existing limit after 540 progress markers. Final JUnit was unavailable. [Qualification receipt](/tmp/LegalIR-8c494c92-v3-coverage-O6efVYls/actual-v3-coverage-and-attachment-lock-qualified-closed.json)
+
+## Attachment accounting lock refusal
+
+The test-only resource control injects an accounting lock refusal after child identity is persisted. It verifies that the private child remains behind its startup barriers, cleanup closes the private compute lease, and the storage claim stays retained. All 46 selected tests passed, covering the new test, three adjacent attachment controls and 42 retained tests. [Lock qualification](/tmp/LegalIR-8c-attachment-lock-ordinary-JtC3HreD/actual-current-8c-attachment-lock-ordinary46-qualified-closed.json)
