@@ -731,6 +731,163 @@ def _reviewed_graph_pins(owner):
     return pins
 
 
+def _reviewed_graph_schedule(*, component_id, interpretation_id, units, definition_uses,
+                             cross_reference_unit_ids):
+    """Schedule stable addresses and the companion records that support them."""
+    nodes, edges = [], []
+
+    def node(node_type, stable_id, record_key, *, occurrence=None, interpreted=False):
+        nodes.append((node_type, stable_id, record_key, occurrence, interpreted))
+        return len(nodes) - 1
+
+    def edge(source, target, relation, *evidence, ordinal=None):
+        edges.append((source, target, relation, ordinal, evidence))
+
+    admission_key = ("admission", None)
+    scope = node("scope", None, ("scope", None))
+    interpretation = node("interpretation", interpretation_id, ("interpretation", None))
+    versions, occurrences, assertions = {}, {}, {}
+    for unit in units:
+        identity = unit["unit_id"]
+        version_cid = unit["source_version_cid"]
+        occurrence_cid = unit["source_occurrence_cid"]
+        if version_cid not in versions:
+            versions[version_cid] = node("source_version", version_cid, ("version", version_cid))
+        if occurrence_cid not in occurrences:
+            occurrences[occurrence_cid] = node("occurrence", occurrence_cid, ("occurrence", occurrence_cid))
+        occurrence = occurrences[occurrence_cid]
+        expression = node("expression", identity + ":complete-IR", ("ast", identity),
+                          occurrence=occurrence_cid, interpreted=True)
+        unit_key = ("unit", identity)
+        kind = "definition_assertion" if unit["kind"] == "definition" else "norm_assertion"
+        assertion = node(kind, identity, unit_key, occurrence=occurrence_cid, interpreted=True)
+        assertions[identity] = assertion
+        edge(versions[version_cid], occurrence, "CONTAINS", unit_key)
+        edge(assertion, occurrence, "HAS_SOURCE", unit_key)
+        edge(assertion, expression, "DERIVED_FROM", unit_key)
+        edge(assertion, scope, "APPLIES_WITHIN", unit_key)
+        edge(interpretation, assertion, "CONTAINS", admission_key)
+
+    terms = set()
+    for ordinal, use in enumerate(definition_uses):
+        definition = use["definition_unit_id"]
+        predicate = use["defined_predicate"]
+        key = (definition, predicate)
+        use_key = ("use", ordinal)
+        if key not in terms:
+            terms.add(key)
+            term = node("term_sense", definition + ":" + predicate, ("term", key), interpreted=True)
+            edge(assertions[definition], term, "DEFINES", use_key)
+        edge(assertions[use["use_unit_id"]], assertions[definition],
+             "USES_DEFINITION", use_key, admission_key, ordinal=ordinal)
+
+    for ordinal, origin in enumerate(cross_reference_unit_ids):
+        cross_key = ("cross_reference", ordinal)
+        target = node("expression", component_id + ":cross-reference:" + str(ordinal),
+                      cross_key, interpreted=True)
+        edge(assertions[origin], target, "CITES", cross_key, admission_key, ordinal=ordinal)
+
+    for unit in units:
+        for parent in unit["parent_unit_ids"]:
+            edge(assertions[parent], assertions[unit["unit_id"]], "CONTAINS", admission_key)
+    return nodes, edges
+
+
+def prepare_reviewed_norm_graph_entity_selectors_v1(*, component_id, interpretation_id, units,
+                                                      definition_uses, cross_reference_unit_ids):
+    """Prepare unsigned entity selectors from a caller's proposed graph structure.
+
+    Node indices address the returned node list. The scope singleton uses a
+    null stable ID until admission supplies its record identity. Citations
+    retain their declared origin order without needing the future signed
+    crosswalk digest. The result carries no source, review or admission record.
+    """
+    from . import legal_graph_dependencies as dependencies
+    from . import legal_graph_review as review
+
+    def identity(value, label):
+        try:
+            review._id(value, label)
+        except ValueError as error:
+            raise contracts.CorpusContractError(str(error)) from error
+        return value
+
+    _check_pure()
+    proposal = contracts.clone_json({"component_id": component_id, "interpretation_id": interpretation_id,
+        "units": units, "definition_uses": definition_uses, "cross_reference_unit_ids": cross_reference_unit_ids})
+    units, definition_uses = proposal["units"], proposal["definition_uses"]
+    cross_reference_unit_ids = proposal["cross_reference_unit_ids"]
+    _need(type(units) is list and 3 <= len(units) <= 16, "bounded proposed unit population required")
+    _need(type(definition_uses) is list and 2 <= len(definition_uses) <= 64,
+          "bounded proposed definition-use population required")
+    _need(type(cross_reference_unit_ids) is list and len(cross_reference_unit_ids) <= 64,
+          "bounded proposed cross-reference order required")
+    for key in ("component_id", "interpretation_id"):
+        identity(proposal[key], key)
+
+    by_id, version_cids, occurrence_cids = {}, set(), set()
+    for unit in units:
+        contracts.require_keys(unit, {"unit_id", "kind", "source_version_cid",
+                                      "source_occurrence_cid", "parent_unit_ids"}, "proposed unit")
+        unit_id = identity(unit["unit_id"], "unit_id")
+        _need(unit_id not in by_id, "duplicate proposed unit identity")
+        _need(unit["kind"] in ("norm", "definition"), "supported proposed unit kind required")
+        for key in ("source_version_cid", "source_occurrence_cid"):
+            contracts.require_cid(unit[key], key, codecs=("dag-json",))
+        occurrence = unit["source_occurrence_cid"]
+        _need(occurrence not in occurrence_cids, "duplicate proposed source occurrence")
+        occurrence_cids.add(occurrence)
+        version_cids.add(unit["source_version_cid"])
+        by_id[unit_id] = unit["kind"]
+    _need(version_cids.isdisjoint(occurrence_cids), "source version and occurrence identities must be distinct")
+
+    dependency_edges = []
+    for unit in units:
+        unit_id, parents = unit["unit_id"], unit["parent_unit_ids"]
+        _need(type(parents) is list and len(parents) < len(by_id), "bounded proposed parent list required")
+        _need(all(type(parent) is str and parent in by_id and parent != unit_id for parent in parents)
+              and len(set(parents)) == len(parents), "invalid or duplicate proposed parent unit")
+        dependency_edges.extend({"dependent_id": unit_id, "dependency_id": parent} for parent in parents)
+
+    applied, definition_symbols = set(), {}
+    for use in definition_uses:
+        contracts.require_keys(use, {"definition_unit_id", "defined_predicate", "use_unit_id"},
+                               "proposed definition use")
+        definition = identity(use["definition_unit_id"], "definition_unit_id")
+        target = identity(use["use_unit_id"], "use_unit_id")
+        symbol = contracts.require_text(use["defined_predicate"], "defined_predicate")
+        _need(definition_symbols.setdefault(definition, symbol) == symbol,
+              "conflicting predicate symbols for one proposed definition")
+        _need(by_id.get(definition) == "definition" and by_id.get(target) == "norm",
+              "proposed definition use requires definition and norm endpoints")
+        _need((definition, target) not in applied, "duplicate proposed definition use")
+        applied.add((definition, target))
+        dependency_edges.append({"dependent_id": target, "dependency_id": definition})
+    definitions = {identity for identity, kind in by_id.items() if kind == "definition"}
+    norms = set(by_id) - definitions
+    _need(len(norms) >= 2 and definitions == {definition for definition, _ in applied}
+          and norms == {target for _, target in applied},
+          "complete proposed definition and distinct normative uses required")
+    _need(not dependencies._cycles(by_id, dependency_edges), "cyclic proposed governing dependency")
+    _need(all(type(origin) is str and origin in by_id for origin in cross_reference_unit_ids),
+          "proposed cross reference names another source unit")
+
+    nodes, edges = _reviewed_graph_schedule(**proposal)
+    addresses = [(kind, stable_id) for kind, stable_id, _, _, _ in nodes]
+    for _, stable_id in addresses:
+        if stable_id is not None:
+            contracts.require_text(stable_id, "derived stable_id")
+    positions = [edge[:4] for edge in edges]
+    _need(len(addresses) <= graphs.MAX_NODES and len(positions) <= graphs.MAX_EDGES,
+          "proposed physical graph exceeds the existing graph bounds")
+    _need(len(set(addresses)) == len(addresses), "ambiguous proposed physical node address")
+    _need(len(set(positions)) == len(positions), "ambiguous proposed physical edge address")
+    _check_pure()
+    return {"nodes": [{"node_type": kind, "stable_id": stable_id} for kind, stable_id in addresses],
+            "edges": [{"src_node": source, "dst_node": target, "relation": relation, "ordinal": ordinal}
+                      for source, target, relation, ordinal in positions]}
+
+
 def _reviewed_graph_project(admission, assessment_inputs, admission_sha256, pins, *,
                            graph_version=2, source_custody=None):
     """Lossless bounded candidate projection; complete replay precedes this seam."""
@@ -766,25 +923,13 @@ def _reviewed_graph_project(admission, assessment_inputs, admission_sha256, pins
         "declaration_sha256": admission["declaration_sha256"], "scope_record_cid": scope["record_cid"],
         "admission_record_cid": admission_record["record_cid"], "assumptions": declaration["assumptions"]})
     source_versions, source_occurrences, unit_records, ast_records = [], [], [], []
-    use_records, term_records, cross_records, nodes, edges = [], [], [], {}, []
-    assertions, declarations, admitted_units = {}, {}, {row["unit_id"]: row for row in admission["units"]}
-
-    def node(kind, identity, record, *, occurrences=(), interpreted=False):
-        result = graphs.build_node(node_type=kind, stable_id=identity, content_cid=record["record_cid"],
-            scope_cid=scope["record_cid"], source_occurrence_cids=list(occurrences),
-            interpretation_cids=[interpretation["record_cid"]] if interpreted else [])
-        nodes[result["record_cid"]] = result
-        return result
-
-    def edge(left, right, relation, evidence, ordinal=None):
-        edges.append(graphs.build_edge(src_cid=left["record_cid"], dst_cid=right["record_cid"],
-            relation=relation, ordinal=ordinal, evidence_cids=[record["record_cid"] for record in evidence]))
-
-    scope_node = node("scope", scope["record_cid"], scope)
-    interpretation_node = node("interpretation", declaration["interpretation_id"], interpretation)
+    use_records, term_records, cross_records = [], [], []
+    admitted_units = {row["unit_id"]: row for row in admission["units"]}
+    records = {("admission", None): admission_record, ("scope", None): scope,
+               ("interpretation", None): interpretation}
+    units = []
     for unit in declaration["units"]:
         identity, version, occurrence = unit["unit_id"], unit["source_version"], unit["occurrence"]
-        declarations[identity] = unit
         current = admitted_units[identity]
         ir = current["canonical_ir"]
         # Rich typed ASTs remain in their existing canonical JSON companion
@@ -804,22 +949,16 @@ def _reviewed_graph_project(admission, assessment_inputs, admission_sha256, pins
             "scope_record_cid": scope["record_cid"], "interpretation_record_cid": interpretation["record_cid"],
             "admission_record_cid": admission_record["record_cid"],
             **({"relational_profile": current["relational_profile"]} if graph_version == 3 else {})})
-        version_node = node("source_version", version["record_cid"], version)
-        occurrence_node = node("occurrence", occurrence["record_cid"], occurrence)
-        expression_node = node("expression", identity + ":complete-IR", ast_record,
-            occurrences=[occurrence["record_cid"]], interpreted=True)
-        assertion = node("definition_assertion" if unit["kind"] == "definition" else "norm_assertion",
-            identity, unit_record, occurrences=[occurrence["record_cid"]], interpreted=True)
-        assertions[identity] = assertion
-        source_versions.append(version); source_occurrences.append(occurrence)
-        unit_records.append(unit_record); ast_records.append(ast_record)
-        edge(version_node, occurrence_node, "CONTAINS", [unit_record])
-        edge(assertion, occurrence_node, "HAS_SOURCE", [unit_record])
-        edge(assertion, expression_node, "DERIVED_FROM", [unit_record])
-        edge(assertion, scope_node, "APPLIES_WITHIN", [unit_record])
-        edge(interpretation_node, assertion, "CONTAINS", [admission_record])
+        version_cid, occurrence_cid = version["record_cid"], occurrence["record_cid"]
+        units.append({"unit_id": identity, "kind": unit["kind"], "source_version_cid": version_cid,
+                      "source_occurrence_cid": occurrence_cid, "parent_unit_ids": unit["parent_unit_ids"]})
+        source_versions.append(version)
+        source_occurrences.append(occurrence)
+        unit_records.append(unit_record)
+        ast_records.append(ast_record)
+        records.update({("version", version_cid): version, ("occurrence", occurrence_cid): occurrence,
+                        ("ast", identity): ast_record, ("unit", identity): unit_record})
     _need(len(admitted_units) == len(unit_records), "reviewed graph cannot omit or duplicate an admitted unit")
-    defined_terms = {}
     for ordinal, use in enumerate(declaration["definition_uses"]):
         record = seal({"schema": "legal-corpus-reviewed-norm-definition-use/" + record_version, "ordinal": ordinal,
             **use, "admission_record_cid": admission_record["record_cid"],
@@ -828,28 +967,38 @@ def _reviewed_graph_project(admission, assessment_inputs, admission_sha256, pins
             "use_unit_record_cid": next(row["record_cid"] for row in unit_records
                 if row["unit_id"] == use["use_unit_id"])})
         use_records.append(record)
+        records["use", ordinal] = record
         key = (use["definition_unit_id"], use["defined_predicate"])
-        if key not in defined_terms:
+        if ("term", key) not in records:
             term = seal({"schema": "legal-corpus-reviewed-defined-predicate/" + record_version,
                 "definition_unit_id": key[0], "defined_predicate": key[1],
                 "scope_record_cid": scope["record_cid"], "interpretation_record_cid": interpretation["record_cid"],
                 "admission_record_cid": admission_record["record_cid"]})
-            defined_terms[key] = node("term_sense", key[0] + ":" + key[1], term, interpreted=True)
+            records["term", key] = term
             term_records.append(term)
-            edge(assertions[key[0]], defined_terms[key], "DEFINES", [record])
-        edge(assertions[use["use_unit_id"]], assertions[use["definition_unit_id"]],
-            "USES_DEFINITION", [record, admission_record], ordinal)
     for ordinal, ref in enumerate(declaration["cross_references"]):
         record = seal({"schema": "legal-corpus-reviewed-norm-cross-reference/" + record_version, "ordinal": ordinal,
             **ref, "admission_record_cid": admission_record["record_cid"]})
         cross_records.append(record)
-        target = node("expression", declaration["component_id"] + ":cross-reference:" + str(ordinal), record,
-                      interpreted=True)
-        edge(assertions[ref["from_unit_id"]], target, "CITES", [record, admission_record], ordinal)
-    for unit in declaration["units"]:
-        for parent in unit["parent_unit_ids"]:
-            edge(assertions[parent], assertions[unit["unit_id"]], "CONTAINS", [admission_record])
-    snapshot = graphs.build_graph_snapshot(list(nodes.values()), edges)
+        records["cross_reference", ordinal] = record
+    node_schedule, edge_schedule = _reviewed_graph_schedule(
+        component_id=declaration["component_id"], interpretation_id=declaration["interpretation_id"],
+        units=units, definition_uses=declaration["definition_uses"],
+        cross_reference_unit_ids=[ref["from_unit_id"] for ref in declaration["cross_references"]])
+    nodes = [
+        graphs.build_node(node_type=kind,
+            stable_id=scope["record_cid"] if stable_id is None else stable_id,
+            content_cid=records[key]["record_cid"], scope_cid=scope["record_cid"],
+            source_occurrence_cids=[] if occurrence is None else [occurrence],
+            interpretation_cids=[interpretation["record_cid"]] if interpreted else [])
+        for kind, stable_id, key, occurrence, interpreted in node_schedule
+    ]
+    edges = [
+        graphs.build_edge(src_cid=nodes[left]["record_cid"], dst_cid=nodes[right]["record_cid"],
+            relation=relation, ordinal=ordinal, evidence_cids=[records[key]["record_cid"] for key in evidence])
+        for left, right, relation, ordinal, evidence in edge_schedule
+    ]
+    snapshot = graphs.build_graph_snapshot(nodes, edges)
     return seal({"schema": graph_schema, "profile": graph_profile,
         "admission_record": admission_record, "scope_record": scope, "interpretation_record": interpretation,
         "source_versions": source_versions, "source_occurrences": source_occurrences,
@@ -966,7 +1115,7 @@ def validate_reviewed_norm_graph_v3(record, admission, *args, expected_graph_sha
 
 
 __all__ += ["REVIEWED_GRAPH_SCHEMA_V3", "REVIEWED_GRAPH_PROFILE_V3", "build_reviewed_norm_graph_v3",
-    "validate_reviewed_norm_graph_v3"]
+    "validate_reviewed_norm_graph_v3", "prepare_reviewed_norm_graph_entity_selectors_v1"]
 
 
 def build_reviewed_source_bound_norm_graph_v4(admission, *args, expected_admission_sha256,

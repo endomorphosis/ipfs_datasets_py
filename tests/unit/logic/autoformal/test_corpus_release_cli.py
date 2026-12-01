@@ -768,38 +768,66 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             row_sha256=hashlib.sha256(_physical_wire(raw_row)).hexdigest(),
             selector=dict(kind="edge", src_node_id=node_ids[left], dst_node_id=node_ids[right],
                           relation=relation, ordinal=ordinal)))
-    node("scope", "scope", None)
-    node("interpretation", "interpretation", instrument + "/selected-interpretation")
-    for index, unit in enumerate(units):
-        identity = unit["unit_id"]
-        version_key = ("version", unit_document_ordinals[index])
-        if version_key not in node_ids:
-            node(version_key, "source_version", unit["source_version"]["record_cid"])
-        node(("occurrence", index), "occurrence", unit["occurrence"]["record_cid"])
-        node(("expression", index), "expression", identity + ":complete-IR")
-        node(("assertion", index), "definition_assertion" if index == 0 else "norm_assertion", identity)
-    node("term", "term_sense", units[0]["unit_id"] + ":CoveredOfficer")
-    for index in range(len(units)):
-        node(("cross-reference", index), "expression",
-             "fixture:reviewed-" + namespace + ":cross-reference:" + str(index))
-    for index in range(len(units)):
-        edge(("version", unit_document_ordinals[index]), ("occurrence", index), "CONTAINS")
-        edge(("assertion", index), ("occurrence", index), "HAS_SOURCE")
-        edge(("assertion", index), ("expression", index), "DERIVED_FROM")
-        edge(("assertion", index), "scope", "APPLIES_WITHIN")
-        edge("interpretation", ("assertion", index), "CONTAINS")
-    edge(("assertion", 0), "term", "DEFINES")
-    for index in range(1, len(units)):
-        edge(("assertion", index), ("assertion", 0), "USES_DEFINITION", index - 1)
-    for index in range(len(units)):
-        edge(("assertion", index), ("cross-reference", index), "CITES", index)
-    if with_foreign_dependency:
-        # Independently declared fictional legal dependency, represented in
-        # physical rows before crosswalk bytes and detached reviews are made.
-        ordinal = len(units)
-        node(("cross-reference", ordinal), "expression",
-             "fixture:reviewed-" + namespace + ":cross-reference:" + str(ordinal))
-        edge(("assertion", 0), ("cross-reference", ordinal), "CITES", ordinal)
+    selector_inputs = None
+    if official_dual_view:
+        from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+
+        unit_ids = [unit["unit_id"] for unit in units]
+        selector_inputs = dict(
+            component_id="fixture:reviewed-" + namespace,
+            interpretation_id=instrument + "/selected-interpretation",
+            units=[
+                dict(unit_id=unit["unit_id"], kind="definition" if index == 0 else "norm",
+                    source_version_cid=unit["source_version"]["record_cid"],
+                    source_occurrence_cid=unit["occurrence"]["record_cid"],
+                    parent_unit_ids=[unit_ids[1]] if index == 2 else [])
+                for index, unit in enumerate(units)
+            ],
+            definition_uses=[
+                dict(definition_unit_id=unit_ids[0], use_unit_id=unit_id,
+                    defined_predicate="CoveredOfficer")
+                for unit_id in unit_ids[1:]
+            ],
+            cross_reference_unit_ids=unit_ids + ([unit_ids[0]] if with_foreign_dependency else []),
+        )
+        selectors = graphs.prepare_reviewed_norm_graph_entity_selectors_v1(**selector_inputs)
+        for index, selected in enumerate(selectors["nodes"]):
+            node(index, selected["node_type"], selected["stable_id"])
+        for selected in selectors["edges"]:
+            edge(selected["src_node"], selected["dst_node"], selected["relation"], selected["ordinal"])
+    else:
+        node("scope", "scope", None)
+        node("interpretation", "interpretation", instrument + "/selected-interpretation")
+        for index, unit in enumerate(units):
+            identity = unit["unit_id"]
+            version_key = ("version", unit_document_ordinals[index])
+            if version_key not in node_ids:
+                node(version_key, "source_version", unit["source_version"]["record_cid"])
+            node(("occurrence", index), "occurrence", unit["occurrence"]["record_cid"])
+            node(("expression", index), "expression", identity + ":complete-IR")
+            node(("assertion", index), "definition_assertion" if index == 0 else "norm_assertion", identity)
+        node("term", "term_sense", units[0]["unit_id"] + ":CoveredOfficer")
+        for index in range(len(units)):
+            node(("cross-reference", index), "expression",
+                 "fixture:reviewed-" + namespace + ":cross-reference:" + str(index))
+        for index in range(len(units)):
+            edge(("version", unit_document_ordinals[index]), ("occurrence", index), "CONTAINS")
+            edge(("assertion", index), ("occurrence", index), "HAS_SOURCE")
+            edge(("assertion", index), ("expression", index), "DERIVED_FROM")
+            edge(("assertion", index), "scope", "APPLIES_WITHIN")
+            edge("interpretation", ("assertion", index), "CONTAINS")
+        edge(("assertion", 0), "term", "DEFINES")
+        for index in range(1, len(units)):
+            edge(("assertion", index), ("assertion", 0), "USES_DEFINITION", index - 1)
+        for index in range(len(units)):
+            edge(("assertion", index), ("cross-reference", index), "CITES", index)
+        if with_foreign_dependency:
+            # Independently declared fictional legal dependency, represented in
+            # physical rows before crosswalk bytes and detached reviews are made.
+            ordinal = len(units)
+            node(("cross-reference", ordinal), "expression",
+                 "fixture:reviewed-" + namespace + ":cross-reference:" + str(ordinal))
+            edge(("assertion", 0), ("cross-reference", ordinal), "CITES", ordinal)
     entity_schema = pa.schema([(key, pa.bool_() if key in ("in_formula", "admitted", "formalized")
                                 else pa.string()) for key in entity_rows[0]])
     sink = pa.BufferOutputStream()
@@ -837,7 +865,8 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         entity_bytes=entity_bytes, entity_path=entity_path, entity_rows=entity_rows, mapping=mapping,
         source_bindings=source_bindings, unit_document_ordinals=unit_document_ordinals,
         law_texts=law_texts, with_foreign_dependency=with_foreign_dependency,
-        official_dual_view=official_dual_view, dual_documents=dual_documents)
+        official_dual_view=official_dual_view, dual_documents=dual_documents,
+        graph_entity_selector_inputs=selector_inputs)
 
 
 def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, return_control=False,
@@ -923,6 +952,21 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         for unit in case["declaration"]["units"]:
             unit["relational_profile"] = mixed_fixture.relational.PROFILE
         mixed_fixture.set_mixed_ir(case)
+        selector_inputs = material.get("graph_entity_selector_inputs")
+        if selector_inputs is not None:
+            declaration = case["declaration"]
+            assert declaration["component_id"] == selector_inputs["component_id"]
+            assert declaration["interpretation_id"] == selector_inputs["interpretation_id"]
+            for unit, selected in zip(declaration["units"], selector_inputs["units"], strict=True):
+                assert unit["unit_id"] == selected["unit_id"] and unit["kind"] == selected["kind"]
+                assert unit["source_version"]["record_cid"] == selected["source_version_cid"]
+                assert unit["occurrence"]["record_cid"] == selected["source_occurrence_cid"]
+                unit["parent_unit_ids"] = list(selected["parent_unit_ids"])
+            keys = ("definition_unit_id", "use_unit_id", "defined_predicate")
+            assert [{key: use[key] for key in keys} for use in declaration["definition_uses"]] == (
+                selector_inputs["definition_uses"])
+            assert [ref["from_unit_id"] for ref in declaration["cross_references"]] == (
+                selector_inputs["cross_reference_unit_ids"])
         case["preparation"] = mixed_fixture.prepare(admission_v3, case)
         mixed_fixture.refresh_signed_reviews(case, admission_v3)
         mixed_fixture.assert_signatures_valid(case)
@@ -5585,6 +5629,17 @@ def test_physical_v4_replays_independently_signed_official_html_dual_view(tmp_pa
     assert binding["source_occurrence_cid"] == unit["occurrence"]["record_cid"]
     assert binding["physical_selector"] == dual["selector"]
     assert binding["source_coordinate_span_indices"]
+    physical_assertions = {
+        row["selector"]["stable_id"]: row["physical_node_id"]
+        for row in crosswalk["entity_bindings"]
+        if row["selector"].get("node_type") == "norm_assertion"
+    }
+    parent_id = physical_assertions[material["units"][1]["unit_id"]]
+    child_id = physical_assertions[material["units"][2]["unit_id"]]
+    assert [row["selector"] for row in crosswalk["entity_bindings"]
+            if row["selector"].get("src_node_id") in (parent_id, child_id)
+            and row["selector"].get("dst_node_id") in (parent_id, child_id)] == [
+        dict(kind="edge", src_node_id=parent_id, dst_node_id=child_id, relation="CONTAINS", ordinal=None)]
     context = release.validate_reviewed_physical_realization_context_v2(request, expected_request_sha256=pin)
     assert context["physical_source_bindings"] == crosswalk
     assert context["proof_verified"] is context["release_ready"] is context["admitted"] is False

@@ -1159,3 +1159,106 @@ def test_reviewed_graph_v3_reuses_input_fingerprint_for_custody_checks(
     monkeypatch.setattr(norm, "_snapshot", observe_snapshot)
     assert validate_reviewed_graph_fixture_v3(baseline, reviewed_graph_record_v3) == reviewed_graph_record_v3
     assert len(graph_envelopes) == 1
+
+
+
+def reviewed_graph_entity_selector_inputs(declaration):
+    return {
+        "component_id": declaration["component_id"],
+        "interpretation_id": declaration["interpretation_id"],
+        "units": [
+            {
+                "unit_id": unit["unit_id"],
+                "kind": unit["kind"],
+                "source_version_cid": unit["source_version"]["record_cid"],
+                "source_occurrence_cid": unit["occurrence"]["record_cid"],
+                "parent_unit_ids": list(unit["parent_unit_ids"]),
+            }
+            for unit in declaration["units"]
+        ],
+        "definition_uses": [
+            {key: use[key] for key in ("definition_unit_id", "defined_predicate", "use_unit_id")}
+            for use in declaration["definition_uses"]
+        ],
+        "cross_reference_unit_ids": [
+            reference["from_unit_id"] for reference in declaration["cross_references"]
+        ],
+    }
+
+
+def test_reviewed_graph_entity_selectors_match_genuine_canonical_projection(
+        reviewed_graph_baseline_v3, reviewed_graph_record_v3):
+    from collections import Counter
+
+    declaration = reviewed_graph_baseline_v3["case"]["declaration"]
+    canonical = reviewed_graph_record_v3["graph"]
+    selectors = owner.prepare_reviewed_norm_graph_entity_selectors_v1(
+        **reviewed_graph_entity_selector_inputs(declaration)
+    )
+    canonical_nodes = {
+        node["record_cid"]: (node["node_type"], None if node["node_type"] == "scope" else node["stable_id"])
+        for node in canonical["nodes"]
+    }
+    selected_nodes = [(node["node_type"], node["stable_id"]) for node in selectors["nodes"]]
+    assert Counter(selected_nodes) == Counter(canonical_nodes.values())
+    for edge in selectors["edges"]:
+        assert all(type(edge[key]) is int and 0 <= edge[key] < len(selected_nodes)
+                   for key in ("src_node", "dst_node"))
+        assert edge["ordinal"] is None or type(edge["ordinal"]) is int
+    assert Counter(
+        (selected_nodes[edge["src_node"]], selected_nodes[edge["dst_node"]], edge["relation"], edge["ordinal"])
+        for edge in selectors["edges"]
+    ) == Counter(
+        (canonical_nodes[edge["src_cid"]], canonical_nodes[edge["dst_cid"]], edge["relation"], edge["ordinal"])
+        for edge in canonical["edges"]
+    )
+
+
+@pytest.mark.parametrize("damage", [
+    "duplicate-occurrence", "wrong-definition-direction", "parent-cycle", "mixed-dependency-cycle",
+    "unknown-citation-origin", "repeated-use", "extra-field", "conflicting-defined-predicate",
+    "record-role-alias", "component-id-case", "interpretation-id-space", "unit-id-case",
+])
+def test_reviewed_graph_entity_selectors_refuse_invalid_populations(reviewed_graph_baseline_v3, damage):
+    inputs = reviewed_graph_entity_selector_inputs(reviewed_graph_baseline_v3["case"]["declaration"])
+    definition, first, second = inputs["units"]
+    uses = inputs["definition_uses"]
+    assert [unit["kind"] for unit in inputs["units"]] == ["definition", "norm", "norm"]
+    assert uses[0]["definition_unit_id"] == definition["unit_id"]
+    assert uses[0]["use_unit_id"] == first["unit_id"]
+
+    if damage == "duplicate-occurrence":
+        first["source_occurrence_cid"] = definition["source_occurrence_cid"]
+    elif damage == "wrong-definition-direction":
+        uses[0]["use_unit_id"], uses[0]["definition_unit_id"] = (
+            uses[0]["definition_unit_id"], uses[0]["use_unit_id"]
+        )
+    elif damage == "parent-cycle":
+        first["parent_unit_ids"] = [second["unit_id"]]
+        second["parent_unit_ids"] = [first["unit_id"]]
+    elif damage == "mixed-dependency-cycle":
+        definition["parent_unit_ids"] = [first["unit_id"]]
+    elif damage == "unknown-citation-origin":
+        inputs["cross_reference_unit_ids"].append("fixture:unselected-citation-origin")
+    elif damage == "repeated-use":
+        uses.append(dict(uses[0]))
+    elif damage == "conflicting-defined-predicate":
+        uses[1]["defined_predicate"] = "OtherPredicate"
+    elif damage == "record-role-alias":
+        first["source_version_cid"] = definition["source_occurrence_cid"]
+    elif damage == "component-id-case":
+        inputs["component_id"] = "Fixture:component"
+    elif damage == "interpretation-id-space":
+        inputs["interpretation_id"] = "fixture:invalid interpretation"
+    elif damage == "unit-id-case":
+        old_id = definition["unit_id"]
+        definition["unit_id"] = old_id.upper()
+        for use in uses:
+            use["definition_unit_id"] = definition["unit_id"]
+        inputs["cross_reference_unit_ids"] = [definition["unit_id"] if origin == old_id else origin
+                                              for origin in inputs["cross_reference_unit_ids"]]
+    else:
+        definition["unexpected"] = None
+
+    with pytest.raises(contracts.CorpusContractError):
+        owner.prepare_reviewed_norm_graph_entity_selectors_v1(**inputs)

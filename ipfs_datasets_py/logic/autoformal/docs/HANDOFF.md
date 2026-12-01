@@ -5300,3 +5300,33 @@ two-process check observed the second writer wait while the first was held
 at replacement. A fresh cache retained both new selections and the older
 exact record. Native Lean and model qualification are separate.
 [Qualification](/tmp/LegalIR-4eaa-durable-proof-index-bm09ks3z/actual-current-proof-index-233-closed.json)
+
+
+### Prepare physical entity selectors before a crosswalk is signed
+
+The reviewed graph adapter exposes
+`prepare_reviewed_norm_graph_entity_selectors_v1`. It uses explicit unit and
+source IDs, definition uses, parent links, and ordered citation origins. It
+returns stable node selectors and ordered edge indices. The scope selector
+is a singleton until admission supplies its CID. This lets callers prepare
+entity Parquet and pin the crosswalk before collecting review signatures.
+
+Selectors and reviewed graphs share the same node and edge schedule. The
+fictional dual-view fixture writes entity rows from the schedule, then signs
+and replays the crosswalk and verifies the parent edge's exact direction.
+The preparer enforces canonical identifiers, distinct source record roles,
+consistent definition symbols, and acyclic dependencies. It issues no source,
+review, or admission record.
+
+Nineteen selected local cases passed, including thirteen selector cases,
+five physical release cases, and a canonical V2/V3/V4 comparison. The
+comparison reproduced the graph snapshots and every companion record from
+the same fixture inputs. The adapter pin and outer graph CID record the new
+producer generation. Two preliminary broad runs reached the wall limit and
+remain recorded separately. These isolated tests used `-c /dev/null --noconftest`.
+
+The retained Title 10 pilot still requires a selected interpretation,
+independent review, and the complete matching paired-cache and entity
+artifacts. Its complete 1,649-span coordinate report needs 1,315,975 bytes
+even as compact JSON. The V4 transport's current 1,000,000-byte generic
+artifact limit prevents carrying it inline. [Qualification](/tmp/LegalIR-77837-presign-entity-selectors-zxpa0n51/actual-presign-selectors-19-and-graph-parity-closed.json)
