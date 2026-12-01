@@ -5580,3 +5580,30 @@ its one passing Native case. The other separated replay cases remain
 pending. The diff is retained for later qualification and is separate
 from this preservation change.
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank/preservation-report-custody-qualification.json.DATA)
+
+
+
+
+### Separate installed-Lean physical replay controls while preserving custody
+
+The legacy native control compared selected-only and whole-project
+observations from the same original handle, then ran two more full release
+replays to check refusals. Its Lean build completed, and the enclosing
+validation reached the existing resource deadline.
+
+The existing success test now retains both positive report checks on
+the same handle and the wrong, omitted, and substituted plan controls.
+Separate selections exercise the changed current review policy and
+changed compiled artifact digest against freshly issued live handles.
+Each of the three legacy cases and the official dual-view case passed
+under independent existing 300-second validation selections. Each
+Lean 4.34.1 build checked 30 conditional obligations with empty axiom
+dependency sets. With the installed toolchain opt-in omitted, all four
+cases skip before signed source and project fixtures are prepared.
+
+These fixtures preserve the explicit source-definition premise,
+the proof-pending boundary and zero admission and production masks.
+The installed build reports supply conditional formal evidence for
+fictional source material. Statutory interpretation and corpus
+admission remain pending.
+[Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank/physical-native-replay-qualification.json.DATA)

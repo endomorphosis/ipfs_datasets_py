@@ -420,3 +420,24 @@ Generation uses a separate snapshot. At close, the owner compares the
 caller report, detached input, validator return, and project input
 with the entry commitment. The original report SHA-256 therefore
 cannot accompany a different emitted Lean body.
+
+
+
+
+## Local qualification of physical live replay
+
+Use the existing installed Lean 4.34.1 fixture and resource owner.
+Select each of these four nodes under its own bounded invocation.
+
+- `test_reviewed_physical_native_binds_planned_request_to_original_live_handle`
+- `test_reviewed_physical_native_refuses_changed_release_pins[review-policy]`
+- `test_reviewed_physical_native_refuses_changed_release_pins[compiled-artifact]`
+- `test_reviewed_official_dual_view_installed_native_checks_both_definition_uses`
+
+The legacy success node compares the selected-only and whole-project
+results on one original handle. The two pin refusals independently
+open the exact live domain and submit one changed input each. When
+pytest selects multiple legacy cases in one process, their module
+fixture shares the original build there. Independent owned runs each
+build and use their own handle. Nothing serializes or reuses a handle
+across processes.
