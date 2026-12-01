@@ -407,3 +407,16 @@ projects and proof-cache references, preserving exact statement, interpretation,
 source, dependency and toolchain identities. A general emitter theorem, raw JSON
 byte-parser correctness, independently reviewed law-to-AST correspondence,
 broader logic constructors and model convergence remain separate work.
+
+
+
+
+## Exact report custody in relational and fixed-three preparation
+
+The relational and fixed-three counted project owners detach the
+complete pinned report before replay. A fresh validator return must
+match those canonical bytes before the owner generates Lean source.
+Generation uses a separate snapshot. At close, the owner compares the
+caller report, detached input, validator return, and project input
+with the entry commitment. The original report SHA-256 therefore
+cannot accompany a different emitted Lean body.

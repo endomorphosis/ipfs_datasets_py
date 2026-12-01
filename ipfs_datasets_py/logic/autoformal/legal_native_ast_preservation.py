@@ -835,13 +835,15 @@ def prepare_relational_ast_preservation(report, request_raw: bytes, *,
     """
     _pin(expected_report_sha256, "complete relational report")
     _pin(expected_request_sha256, "complete relational request")
-    report_raw = _wire(report, 8 * MAX_RECORD_BYTES)
+    report_limit = 8 * MAX_RECORD_BYTES
+    report_raw = _wire(report, report_limit)
     _need(_sha(report_raw) == expected_report_sha256, "independent relational report pin differs")
+    detached_report = _parse(report_raw, report_limit)
     _need(type(request_raw) is bytes and 0 < len(request_raw) <= MAX_RECORD_BYTES // 2
           and _sha(request_raw) == expected_request_sha256,
           "independent bounded relational request pin differs")
     request = _parse(request_raw, MAX_RECORD_BYTES // 2)
-    _need(type(request) is dict and type(report) is dict,
+    _need(type(request) is dict and type(detached_report) is dict,
           "ordinary complete relational report/request required")
     _need(type(toolchain) is str and len(toolchain) <= 128 and _TOOLCHAIN.fullmatch(toolchain) is not None,
           "exact version-pinned Lean toolchain required")
@@ -851,16 +853,19 @@ def prepare_relational_ast_preservation(report, request_raw: bytes, *,
     identity_validator_code = identity_validator.__code__
     identity_raw, source_identity = identity_validator(source_use_binding, expected_source_use_binding_sha256)
     selected_profile = RELATIONAL_PROFILE if identity_raw is None else RELATIONAL_SOURCE_USE_PROFILE
-    fragment = report.get("native_fragment")
+    fragment = detached_report.get("native_fragment")
     _keys(fragment, _FRAGMENT_FIELDS, "original relational native fragment")
     _need(fragment["schema"] == "legal-native-family-route/v1" and fragment["family"] == "deontic_fol",
           "existing deontic_fol relational fragment required")
     typed, count, symbols = _relational_native_syntax(fragment["native_ast"])
     # No operation import precedes independent input hashes and bounded shape.
     from . import legal_relational_norm_v1 as relational
-    checked = relational.validate_relational_norm_v1(report, request_raw,
+    replayed = relational.validate_relational_norm_v1(detached_report, request_raw,
         expected_report_sha256=expected_report_sha256,
         expected_request_sha256=expected_request_sha256)
+    _need(_wire(replayed, report_limit) == report_raw, "validated relational replay differs from the pinned report")
+    # Build from the pinned bytes, keeping the validator's return under the closing fence.
+    checked = _parse(report_raw, report_limit)
     owners = _owners()
     _, emitter, contracts = owners
     def source_identity_fence():
@@ -978,6 +983,8 @@ def prepare_relational_ast_preservation(report, request_raw: bytes, *,
     preparation = NativeAstPreservationPreparation(_wire(manifest, MAX_RECORD_BYTES).decode(), tuple(sorted(files.items())))
     preparation_sha256(preparation)
     source_identity_fence()
+    _need(all(_wire(value, report_limit) == report_raw for value in (report, detached_report, replayed, checked)),
+          "relational report changed during preservation")
     return preparation
 
 
@@ -1527,20 +1534,23 @@ def prepare_counted_ast_preservation(report, request_raw: bytes, *,
     _pin(expected_request_sha256, "complete counted request")
     report_raw = _wire(report, MAX_RECORD_BYTES)
     _need(_sha(report_raw) == expected_report_sha256, "independent counted report pin differs")
+    detached_report = _parse(report_raw, MAX_RECORD_BYTES)
     _need(type(request_raw) is bytes and 0 < len(request_raw) <= MAX_RECORD_BYTES // 8
           and _sha(request_raw) == expected_request_sha256,
           "independent bounded counted request pin differs")
     request = _parse(request_raw, MAX_RECORD_BYTES // 8)
-    _need(type(request) is dict and type(report) is dict, "ordinary complete counted report/request required")
+    _need(type(request) is dict and type(detached_report) is dict, "ordinary complete counted report/request required")
     _need(type(toolchain) is str and len(toolchain) <= 128 and _TOOLCHAIN.fullmatch(toolchain) is not None,
           "exact version-pinned Lean toolchain required")
     _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN,
           "native AST preservation owner changed since import")
     # No operation import precedes the complete independent input commitments.
     from . import legal_counted_frame_v1 as counted
-    checked = counted.validate_counted_frame(report, request_raw,
+    replayed = counted.validate_counted_frame(detached_report, request_raw,
         expected_report_sha256=expected_report_sha256,
         expected_request_sha256=expected_request_sha256)
+    _need(_wire(replayed, MAX_RECORD_BYTES) == report_raw, "validated counted replay differs from the pinned report")
+    checked = _parse(report_raw, MAX_RECORD_BYTES)
     _need(checked["request"] == request and checked["maximum"] == 3
           and checked["profile"] == "authored-at-most-three-distinct-per-event-and-time/v1"
           and checked["source_binding"] is None and checked["native_TDFOL_route_used"] is False,
@@ -1646,13 +1656,13 @@ def prepare_counted_ast_preservation(report, request_raw: bytes, *,
         "preparation_only": True, "authority": dict(AUTHORITY),
         "training_mask": 0, "evaluation_gold_mask": 0, **FALSE_FLAGS,
     })
-    _need(_wire(report, MAX_RECORD_BYTES) == report_raw,
-          "caller counted report changed during preservation preparation")
     _need(_counted_pins(owners, counted, checked) == producers,
           "counted preservation producers changed during preparation")
     preparation = NativeAstPreservationPreparation(
         _wire(manifest, MAX_RECORD_BYTES).decode(), tuple(sorted(files.items())))
     preparation_sha256(preparation)
+    _need(all(_wire(value, MAX_RECORD_BYTES) == report_raw for value in (report, detached_report, replayed, checked)),
+          "counted report changed during preservation preparation")
     return preparation
 
 

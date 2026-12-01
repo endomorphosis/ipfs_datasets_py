@@ -2114,3 +2114,64 @@ def test_expanded_threshold_shares_exact_independent_value_and_constructs_table_
     assert "thresholdFinForallDecision" in proof and "@of_decide_eq_true" in proof
     assert proof.count("#print axioms threshold_collision_equivalence") == 1
     assert _validate_parametric_counted((report, raw), candidate) == candidate
+
+
+@pytest.mark.parametrize("changed_report", ["fresh_return", "caller"])
+def test_relational_preservation_refuses_report_drift_after_genuine_validation(
+        relational_preservation_base, monkeypatch, changed_report):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_norm_v1 as relational
+
+    original_capture, preparation = relational_preservation_base
+    captured = deepcopy(original_capture)
+    assert _prepare_relational_preservation(captured) == preparation
+    expected_report_sha256 = sha(canonical(captured[0]))
+    original_validator = relational.validate_relational_norm_v1
+    mutations = []
+
+    def change_after_validation(offered, request_raw, **pins):
+        checked = original_validator(offered, request_raw, **pins)
+        assert sha(canonical(checked)) == expected_report_sha256
+        target = checked if changed_report == "fresh_return" else captured[0]
+        fragment = target["native_fragment"]
+        body = fragment["lean_body"]
+        changed_body = body.replace('"deontic:P"', '"deontic:O"', 1)
+        assert changed_body != body
+        fragment["lean_body"] = changed_body
+        mutations.append(changed_report)
+        return checked
+
+    monkeypatch.setattr(relational, "validate_relational_norm_v1", change_after_validation)
+    with pytest.raises(ValueError, match=r"relational (?:report|replay)"):
+        _prepare_relational_preservation(captured, expected_report_sha256=expected_report_sha256)
+
+    assert mutations == [changed_report]
+    assert (captured[0] == original_capture[0]) is (changed_report == "fresh_return")
+
+
+def test_counted_preservation_refuses_changed_report_after_genuine_validation(
+        counted_preservation_base, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_counted_frame_v1 as counted
+
+    original_capture, preparation = counted_preservation_base
+    captured = deepcopy(original_capture)
+    assert _prepare_counted_preservation(captured) == preparation
+    expected_report_sha256 = sha(canonical(captured[0]))
+    original_validator = counted.validate_counted_frame
+    marker = "\n-- Fictional counted report drift after validation.\n"
+    observations = []
+
+    def change_after_validation(offered, request_raw, **pins):
+        checked = original_validator(offered, request_raw, **pins)
+        assert checked is not offered
+        assert sha(canonical(checked)) == expected_report_sha256
+        assert marker not in checked["lean_body"]
+        checked["lean_body"] += marker
+        observations.append(checked["lean_body"])
+        return checked
+
+    monkeypatch.setattr(counted, "validate_counted_frame", change_after_validation)
+    with pytest.raises(ValueError, match=r"counted (?:report|replay)"):
+        _prepare_counted_preservation(captured, expected_report_sha256=expected_report_sha256)
+
+    assert observations == [original_capture[0]["lean_body"] + marker]
+    assert captured == original_capture

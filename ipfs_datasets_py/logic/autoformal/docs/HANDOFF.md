@@ -5552,3 +5552,31 @@ admission claims remain pending.
 The legacy identity-view test was selected separately. Its Lean build
 completed and its full test hit the existing resource deadline. Its
 saved receipt records the partial execution.
+
+
+
+
+### Bind relational and counted Lean preparation to exact replayed reports
+
+Both preservation paths now replay detached copies of the originally
+pinned reports. A complete validator return must match the original
+bytes before Lean generation. Generation uses an independent snapshot.
+At close, each path checks the caller's report, the detached input, the
+validator return, and the project input against the entry commitment.
+
+Three test cases reproduced acceptance of changed reports before the
+respective guards landed. All 336 preservation software tests then
+passed. Installed Lean 4.34.1 passed the affected relational O/P/F and
+fixed-three counted cases. These fixtures preserve their authored
+argument roles, binders, exceptions, and cardinality obligations. The
+formal evidence is scoped to the authored inputs and leaves statutory
+review and corpus admission pending.
+
+A separate fixture-only replay experiment on the incoming commit
+passed the focused legacy success case within the existing deadline.
+It compares the selected and whole-project release views on the same
+original handle. The archived experiment includes the private diff and
+its one passing Native case. The other separated replay cases remain
+pending. The diff is retained for later qualification and is separate
+from this preservation change.
+[Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank/preservation-report-custody-qualification.json.DATA)
