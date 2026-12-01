@@ -5028,3 +5028,18 @@ and 26 subtests on the same tested source.
 
 These are local engineering qualifications. The statutory-review, native
 proof, model and hosted CI evidence requirements retain their own records.
+
+
+### Original-parent CI shard coverage
+
+The existing parent workflow now distributes its complete selector over
+twelve shards. The deterministic weight calculation, ten-minute job timeout
+and two-job concurrency limit are unchanged. The same 479 cases collected
+locally on the new workflow. The twelve manifests form one disjoint complete
+set. The existing checker accepted those parent manifests and rejected a
+missing manifest using separate synthetic CPU inputs for its checker test.
+
+The largest assigned planning weight is 519, down from 3,113. These weights
+estimate workload from saved timings. Actual original-parent execution still
+requires the existing authenticated model fixture inputs and admitted runtime
+profiles. The collection result is separate from that qualification.
