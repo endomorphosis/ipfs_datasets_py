@@ -5782,3 +5782,91 @@ def test_physical_v4_replays_large_complete_official_coordinate_report(tmp_path)
     assert_release_v3_byte_authority_only(detached)
     assert detached["original_physical_custody_reestablished"] is False
     assert detached["physical_crosswalk"] == crosswalk
+
+
+
+@pytest.fixture(scope="module")
+def review_free_physical_span_crosswalk_material(tmp_path_factory):
+    return _mixed_physical_material(
+        tmp_path_factory.mktemp("official-physical-span-crosswalk") / "material",
+        official_dual_view=True,
+    )
+
+
+def _physical_span_unit_selection_v4(material):
+    rows = []
+    for unit in material["mapping"]["units"]:
+        selector = unit["physical_selector"]
+        rows.append(dict(unit_id=unit["unit_id"],
+            input_document_ordinal=unit["input_document_ordinal"],
+            start_char=selector["char_start"], end_char=selector["char_end"],
+            start_utf8=selector["utf8_byte_start"], end_utf8=selector["utf8_byte_end"],
+            text_sha256=selector["text_sha256"]))
+    return rows
+
+
+def test_prepare_physical_span_crosswalk_v4_replays_actual_paired_rows_without_review(
+        review_free_physical_span_crosswalk_material):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material = review_free_physical_span_crosswalk_material
+    selection = _physical_span_unit_selection_v4(material)
+    raw = _physical_wire(selection)
+    result = release.prepare_physical_span_crosswalk_v4(raw,
+        expected_unit_selection_sha256=hashlib.sha256(raw).hexdigest(),
+        paired_payload_inputs=material["paired_location"])
+
+    expected_rows = material["mapping"]["span_rows"]
+    assert result["span_rows"] == expected_rows
+    assert result["review_authenticated"] is result["release_ready"] is False
+    covered = [[row["source_coordinate_span_index"] for row in expected_rows
+                if unit["unit_id"] in row["unit_ids"]] for unit in selection]
+    assert [len(indices) for indices in covered] == [2, 1, 1]
+    left, right = [material["coordinate_report"]["spans"][index] for index in covered[0]]
+    start, end = left["source_char_end"], right["source_char_start"]
+    first_document = material["laws"][0]["text"]
+    assert first_document[start:end] == " "
+    gaps = [[dict(start_char=start, end_char=end, utf8_bytes=1)], [], []]
+    assert result["unit_coverage"] == [
+        dict(unit_id=unit["unit_id"], source_coordinate_span_indices=indices,
+            exact_unspanned_whitespace=whitespace)
+        for unit, indices, whitespace in zip(selection, covered, gaps, strict=True)
+    ]
+
+
+@pytest.mark.parametrize("mutation", [
+    "request-digest", "text-digest", "utf8", "drop-unit", "drop-second-span",
+    "duplicate-interval", "duplicate-unit",
+])
+def test_prepare_physical_span_crosswalk_v4_refuses_inexact_selection(
+        review_free_physical_span_crosswalk_material, mutation):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material = review_free_physical_span_crosswalk_material
+    selection = _physical_span_unit_selection_v4(material)
+    first = selection[0]
+    if mutation == "text-digest":
+        first["text_sha256"] = "0" * 64
+    elif mutation == "utf8":
+        assert first["start_utf8"] > first["start_char"]
+        first["start_utf8"] += 1
+        first["end_utf8"] += 1
+    elif mutation == "drop-unit":
+        selection.pop()
+    elif mutation == "drop-second-span":
+        first_span = material["coordinate_report"]["spans"][0]
+        assert first["start_char"] < first_span["source_char_end"] < first["end_char"]
+        first["end_char"] = first_span["source_char_end"]
+        first["end_utf8"] = first_span["source_utf8_byte_end"]
+        text = material["laws"][0]["text"][first["start_char"]:first["end_char"]]
+        first["text_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    elif mutation == "duplicate-interval":
+        selection.append({**first, "unit_id": first["unit_id"] + ":duplicate"})
+    elif mutation == "duplicate-unit":
+        selection[-1]["unit_id"] = first["unit_id"]
+
+    raw = _physical_wire(selection)
+    pin = "0" * 64 if mutation == "request-digest" else hashlib.sha256(raw).hexdigest()
+    with pytest.raises(release.ReleaseCoordinatorError):
+        release.prepare_physical_span_crosswalk_v4(raw,
+            expected_unit_selection_sha256=pin, paired_payload_inputs=material["paired_location"])

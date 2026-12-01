@@ -570,6 +570,113 @@ def _load_dual_view_coordinate_report(carrier, expected_report_sha256):
         raw, expected_report_sha256=expected_report_sha256, max_bytes=maximum)
 
 
+
+def _coordinate_span_overlaps(ordinal, occurrence, span):
+    return (span["input_document_ordinal"] == ordinal
+            and max(occurrence["start_char"], span["source_char_start"])
+            < min(occurrence["end_char"], span["source_char_end"]))
+
+
+def _coordinate_unit_ids(span, unit_lookup):
+    return [unit_id for unit_id, (ordinal, occurrence) in unit_lookup.items()
+            if _coordinate_span_overlaps(ordinal, occurrence, span)]
+
+
+def _coordinate_span_coverage(ordinal, occurrence, text_body, spans, selected_spans):
+    expected = [index for index, span in enumerate(spans)
+                if _coordinate_span_overlaps(ordinal, occurrence, span)]
+    _need(expected and set(expected) <= selected_spans, "reviewed source occurrence has an uncached span or omitted clause")
+    frontier = occurrence["start_char"]
+    gaps = []
+    for index in expected:
+        span = spans[index]
+        start = max(occurrence["start_char"], span["source_char_start"])
+        end = min(occurrence["end_char"], span["source_char_end"])
+        if start > frontier:
+            gap = text_body[frontier:start]
+            _need(gap.isspace(), "nonwhitespace reviewed source clause is not covered by cache spans")
+            gaps.append({"start_char": frontier, "end_char": start, "utf8_bytes": len(gap.encode("utf-8"))})
+        frontier = max(frontier, end)
+    if frontier < occurrence["end_char"]:
+        gap = text_body[frontier:occurrence["end_char"]]
+        _need(gap.isspace(), "nonwhitespace reviewed source suffix is not covered by cache spans")
+        gaps.append({"start_char": frontier, "end_char": occurrence["end_char"], "utf8_bytes": len(gap.encode("utf-8"))})
+    return {"source_coordinate_span_indices": expected, "exact_unspanned_whitespace": gaps}
+
+
+def prepare_physical_span_crosswalk_v4(unit_selection_raw, *, expected_unit_selection_sha256,
+                                        paired_payload_inputs):
+    """Prepare span rows for an explicit unsigned physical occurrence roster.
+
+    The independent selection digest commits to the ordered roster. The paired
+    intake replays the exact v3 manifest and complete coordinate report. The
+    resulting rows are inputs to crosswalk authoring; source interpretation,
+    signatures and release eligibility remain with the existing V4 validator.
+    """
+    from . import corpus_contracts as contracts
+    from . import legal_paired_payload_intake_v1 as payload, legal_source_span_entity_join_v1 as joins
+
+    _need(type(unit_selection_raw) is bytes and 0 < len(unit_selection_raw) <= _MAX_ARTIFACT_BYTES
+          and hashlib.sha256(unit_selection_raw).hexdigest() == expected_unit_selection_sha256,
+          "physical unit selection SHA256 differs")
+    units = contracts.load_json_bytes(unit_selection_raw, expected_sha256=expected_unit_selection_sha256)
+    _need(type(units) is list and 1 <= len(units) <= 16 and _canonical(units) == unit_selection_raw,
+          "bounded canonical physical unit selection required")
+    required = {"repository_root", "repository_id", "revision", "manifest_path_in_repo",
+                "expected_manifest_sha256", "expected_source_coordinate_report_sha256"}
+    _need(type(paired_payload_inputs) is dict and required <= paired_payload_inputs.keys()
+          and paired_payload_inputs.keys() <= required | {"limits"},
+          "exact local paired manifest and coordinate report pins required")
+    intake = payload.prepare_paired_payload_intake_v2(**paired_payload_inputs)
+    report = _load_dual_view_coordinate_report(
+        intake["source_coordinates"], paired_payload_inputs["expected_source_coordinate_report_sha256"])
+    spans = report["spans"]
+    document_texts = [document["source_text"] for document in report["documents"]]
+    fields = {"unit_id", "input_document_ordinal", "start_char", "end_char", "start_utf8", "end_utf8", "text_sha256"}
+    unit_lookup, occurrence_ranges = {}, set()
+    for occurrence in units:
+        _need(type(occurrence) is dict and occurrence.keys() == fields, "closed physical occurrence selector required")
+        unit_id, ordinal = occurrence["unit_id"], occurrence["input_document_ordinal"]
+        _need(type(unit_id) is str and 0 < len(unit_id.encode("utf-8")) <= 512
+              and type(ordinal) is int and 0 <= ordinal < len(document_texts),
+              "bounded physical unit ID and document ordinal required")
+        text = document_texts[ordinal]
+        start, end = occurrence["start_char"], occurrence["end_char"]
+        start_utf8, end_utf8 = occurrence["start_utf8"], occurrence["end_utf8"]
+        _need(type(start) is int and type(end) is int and 0 <= start < end <= len(text)
+              and type(start_utf8) is int and type(end_utf8) is int,
+              "bounded physical occurrence coordinates required")
+        quote = text[start:end].encode("utf-8")
+        _need(start_utf8 == len(text[:start].encode("utf-8"))
+              and end_utf8 == start_utf8 + len(quote)
+              and occurrence["text_sha256"] == hashlib.sha256(quote).hexdigest(),
+              "physical occurrence character, UTF-8 or text digest differs")
+        anchor = (ordinal, start, end)
+        _need(unit_id not in unit_lookup and anchor not in occurrence_ranges, "duplicate physical unit ID or occurrence range")
+        unit_lookup[unit_id] = (ordinal, occurrence)
+        occurrence_ranges.add(anchor)
+
+    span_rows, selected_spans = [], set()
+    table = intake["tables"]["paired_spans"]
+    for row in intake["rows"]:
+        index = row["source_coordinate_span_index"]
+        unit_ids = _coordinate_unit_ids(spans[index], unit_lookup)
+        _need(unit_ids, "paired-cache row does not overlap any selected physical occurrence")
+        _, physical_sha256 = joins._physical_paired_row_identity(
+            intake["repository_id"], intake["revision"], table, row["row_ordinal"])
+        span_rows.append({"physical_identity_sha256": physical_sha256, "row_sha256": row["row_sha256"],
+                          "source_coordinate_span_index": index, "unit_ids": unit_ids})
+        selected_spans.add(index)
+    coverage = [{"unit_id": unit_id, **_coordinate_span_coverage(
+        ordinal, occurrence, document_texts[ordinal], spans, selected_spans)}
+        for unit_id, (ordinal, occurrence) in unit_lookup.items()]
+    return {"span_rows": span_rows, "unit_coverage": coverage,
+            "unit_selection_sha256": expected_unit_selection_sha256,
+            "paired_manifest_sha256": intake["manifest_sha256"],
+            "source_coordinate_report_sha256": intake["source_coordinates"]["report_sha256"],
+            "review_authenticated": False, "release_ready": False}
+
+
 def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_request_sha256: str, reviewed_version: int, _captured_native_context=None,
         _native_transport="chunk-index/v1", original_parent_handle=None, _original_parent_context=None,
         _retained_paired_cache_files=None, _dual_view_join_id=None) -> dict:
@@ -1601,10 +1708,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                     "original source-coordinate span index")
                 _need(index == ref["source_coordinate_span_index"], "paired-cache original coordinate occurrence differs")
                 span = coordinate_report["spans"][index]
-                expected_units = [unit_id for unit_id in unit_ids
-                    if unit_lookup[unit_id][0] == span["input_document_ordinal"]
-                    and max(unit_lookup[unit_id][1]["start_char"], span["source_char_start"])
-                        < min(unit_lookup[unit_id][1]["end_char"], span["source_char_end"])]
+                expected_units = _coordinate_unit_ids(span, unit_lookup)
                 _need(expected_units and same(selected["unit_ids"], expected_units),
                       "paired-cache row must bind every exact overlapping reviewed occurrence")
                 selected_spans.add(index)
@@ -1612,27 +1716,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                     "physical_identity": physical["physical_identity"]})
             for binding in unit_bindings:
                 ordinal, occurrence = unit_lookup[binding["unit_id"]]
-                expected = [index for index, span in enumerate(coordinate_report["spans"])
-                    if span["input_document_ordinal"] == ordinal
-                    and max(occurrence["start_char"], span["source_char_start"])
-                        < min(occurrence["end_char"], span["source_char_end"])]
-                _need(expected and set(expected) <= selected_spans, "reviewed source occurrence has an uncached span or omitted clause")
-                text_body = captured["documents"][ordinal]["text"]
-                frontier = occurrence["start_char"]
-                gaps = []
-                for index in expected:
-                    span = coordinate_report["spans"][index]
-                    start, end = max(occurrence["start_char"], span["source_char_start"]), min(occurrence["end_char"], span["source_char_end"])
-                    if start > frontier:
-                        gap = text_body[frontier:start]
-                        _need(gap.isspace(), "nonwhitespace reviewed source clause is not covered by cache spans")
-                        gaps.append({"start_char": frontier, "end_char": start, "utf8_bytes": len(gap.encode("utf-8"))})
-                    frontier = max(frontier, end)
-                if frontier < occurrence["end_char"]:
-                    gap = text_body[frontier:occurrence["end_char"]]
-                    _need(gap.isspace(), "nonwhitespace reviewed source suffix is not covered by cache spans")
-                    gaps.append({"start_char": frontier, "end_char": occurrence["end_char"], "utf8_bytes": len(gap.encode("utf-8"))})
-                binding.update(source_coordinate_span_indices=expected, exact_unspanned_whitespace=gaps)
+                binding.update(_coordinate_span_coverage(ordinal, occurrence,
+                    captured["documents"][ordinal]["text"], coordinate_report["spans"], selected_spans))
 
             entity_maps = crosswalk["entity_rows"]
             _need(type(entity_maps) is list and len(entity_maps) == entity_selection["rows"],
@@ -3395,6 +3480,7 @@ _RELEASE_ORIGINAL_PARENT_ENTRY_NAMES_V3 = (
     "_need", "_release_v3_policy", "_release_callback_states_v3", "_release_callback_fence_v3",
     "_release_original_parent_context_v3", "_release_original_parent_fence_v3",
     "_release_original_parent_authentication_v3", "_validate_uscode_release_byte_closure",
+    "_coordinate_span_overlaps", "_coordinate_unit_ids", "_coordinate_span_coverage",
     "_validate_uscode_release_physical_closure", "_validate_uscode_release_byte_closure_v3",
     "validate_uscode_release_closure_v3")
 
@@ -3431,6 +3517,7 @@ def _dual_view_callbacks():
           "retained physical view owner module identity changed")
     return (_retained_law_rows, _official_physical_selector, _dual_view_join_limit,
         _closure_artifact_limit, _load_dual_view_join, _load_dual_view_coordinate_report,
+        _coordinate_span_overlaps, _coordinate_unit_ids, _coordinate_span_coverage,
         _retained_law_pages.preflight_parent_pages,
         _retained_law_pages.read_selected_parent_rows, _review_html_views.extract_document,
         _physical_html_views.prepare_official_document_view, _physical_html_views.document_view_report_sha256,

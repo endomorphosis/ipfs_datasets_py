@@ -371,6 +371,13 @@ def prepare_source_span_entity_join_manifest_v2(request_raw, source_request_raw,
         coordinate=True)
 
 
+def _physical_paired_row_identity(repository_id, revision, table, row_ordinal):
+    physical = {"repository_id": repository_id, "revision": revision,
+                "path_in_repo": table["path_in_repo"], "file_sha256": table["sha256"],
+                "row_ordinal": row_ordinal}
+    return physical, _sha(_wire(physical, 4096))
+
+
 def _assemble_join(request, joins, info, source_report, source_identity, span_report, owners,
                    request_raw, entity_info_raw, expected_request_sha256, *, coordinate=False,
                    coordinate_pins=None, file_witnesses=None, wire_source=False):
@@ -430,10 +437,9 @@ def _assemble_join(request, joins, info, source_report, source_identity, span_re
             if row["disposition"] == "adapter_rejected":
                 disposition = "paired_candidate_adapter_rejected"
             _need(row["disposition"] in {"candidate_unbound", "adapter_rejected"}, "unexpected source-bound payload")
-            physical = {"repository_id": span_report["repository_id"], "revision": span_report["revision"],
-                        "path_in_repo": table["path_in_repo"], "file_sha256": table["sha256"],
-                        "row_ordinal": row["row_ordinal"]}
-            entry = {"physical_identity": physical, "physical_identity_sha256": _sha(_wire(physical, 4096)),
+            physical, physical_sha256 = _physical_paired_row_identity(
+                span_report["repository_id"], span_report["revision"], table, row["row_ordinal"])
+            entry = {"physical_identity": physical, "physical_identity_sha256": physical_sha256,
                 "manifest_path_in_repo": path, "bank": selected["bank"],
                 "row_sha256": row["row_sha256"], "observation_id": row["observation_id"],
                 "producer_source_revision_label": observed["source"]["revision"],

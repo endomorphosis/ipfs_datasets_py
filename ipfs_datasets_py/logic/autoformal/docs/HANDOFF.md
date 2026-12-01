@@ -5387,3 +5387,35 @@ entity data are still required before signing a real release crosswalk.
 
 [Qualification](/tmp/LegalIR-0bce-title10-source-only-lSLDGn0F/actual-source-only-census-qualification.json)
 [Retained documentary bundle](https://github.com/endomorphosis/lift_coding/tree/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank)
+
+
+### Prepare the physical span crosswalk before review signatures
+
+`prepare_physical_span_crosswalk_v4` takes an explicitly selected,
+digest-pinned physical occurrence roster and the exact local paired-cache
+manifest, revision, and coordinate report pins. It returns paired table
+row identities and each occurrence's complete span coverage. Character
+ranges, UTF-8 ranges, and quote digests must agree with the coordinate
+report. A cache row can cover multiple distinct occurrences. Every
+selected row must overlap an occurrence, every occurrence must have all
+its overlapping rows, and gaps may contain whitespace only.
+
+Preparation and signed V4 share the overlap and gap checks. The paired
+join and preparation also share the physical row identity calculation.
+The preparation result carries no review or release authority and leaves
+the signed validator's review and entity checks in place.
+
+All eight new cases and 56 retained cases passed in isolated local pytest.
+The retained cases cover the paired join, signed crosswalk mutations,
+and legacy and dual-view V4 replay. A separate restore of the exact
+archived Title 10 bundle reproduced all four rows and five documentary
+occurrences. Its first driver attempt used the law-witness list order and
+correctly refused. The corrected driver uses the coordinate report's
+document order and refuses an omitted occurrence that leaves a row
+unassociated. The restored input roster and report are retained alongside
+the bundle. This roster is for documentary coverage. Independent
+substantive review, an explicit release roster and matching entity
+artifacts are still required for actual release.
+
+[Qualification](/tmp/LegalIR-9e18-span-crosswalk-l1mehNbZ/actual-presign-span-crosswalk-qualification.json)
+[Restored documentary roster and coverage](https://github.com/endomorphosis/lift_coding/tree/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank)
