@@ -12,22 +12,30 @@ import pytest
 
 from ipfs_datasets_py.logic.legal_ir import canonical_decompiler as module
 from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
+    CALENDAR_DATE_DECOMPILER_CONFIG,
+    CALENDAR_DATE_DECOMPILER_CONFIG_CID,
+    CALENDAR_DATE_REALIZER_INTERFACE,
+    CALENDAR_DATE_RENDERING_SPEC_CID,
     CANONICAL_PARITY_POLICY_CID,
     SELECTED_REALIZER_ADAPTER_RAW_CID,
     SELECTED_REALIZER_INTERFACE,
     SOURCE_WITHHELD_DECOMPILER_CONFIG,
     SOURCE_WITHHELD_DECOMPILER_CONFIG_CID,
     SOURCE_WITHHELD_RENDERING_SPEC_CID,
+    CanonicalAtomVocabulary,
     CanonicalContractError,
     CanonicalErrorCode,
     CanonicalRoundTripIR,
     CanonicalRule,
     CanonicalStructuredTextDecompiler,
+    CompilerRequest,
     DecompilerRequest,
     DecompilerResult,
     OperationStatus,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import (
+    CALENDAR_DATE_ATTRIBUTION_INTERFACE,
+    CALENDAR_DATE_ATTRIBUTION_SCHEMA,
     CANONICAL_DECOMPILER_ATTRIBUTION_INTERFACE,
     CANONICAL_DECOMPILER_ATTRIBUTION_SCHEMA,
     CANONICAL_DECOMPILER_COMPONENT_ID,
@@ -61,6 +69,103 @@ def _request(*rules: CanonicalRule) -> DecompilerRequest:
         canonical_ir=CanonicalRoundTripIR(tuple(rules)),
         request_id="decompiler-conformance",
     )
+
+
+def _calendar_request(ir: CanonicalRoundTripIR) -> DecompilerRequest:
+    return DecompilerRequest(ir, "named-calendar-conformance", config=CALENDAR_DATE_DECOMPILER_CONFIG)
+
+
+@pytest.mark.parametrize("direction", ["before", "after"])
+def test_calendar_round_trip_uses_exact_inclusive_ir_and_profile_evidence(direction):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import (
+        CALENDAR_DATE_QUALIFIER_PROFILE,
+        ExplicitQualifierCanonicalCompiler,
+    )
+
+    atom = f"on_or_{direction}_january_1_2030"
+    vocabulary = CanonicalAtomVocabulary(("company_a",), ("submit",), ("backup_report",), (atom,))
+    source = f"Company A shall submit backup report on or {direction} January 1, 2030."
+    initial = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(source, "named-calendar-source", atom_vocabulary=vocabulary)
+    )
+    assert initial.status is OperationStatus.SUCCESS and initial.canonical_ir is not None
+    assert initial.canonical_ir.rules[0].temporal == (atom,)
+    frozen = SourceWithheldCanonicalDecompiler().decompile(_request(*initial.canonical_ir.rules))
+    assert frozen.status is OperationStatus.ABSTAINED and frozen.text is None
+
+    request = _calendar_request(initial.canonical_ir)
+    wire = request.to_dict()
+    assert wire["config_cid"] == CALENDAR_DATE_DECOMPILER_CONFIG_CID
+    assert wire["rendering_spec_cid"] == CALENDAR_DATE_RENDERING_SPEC_CID
+    assert DecompilerRequest.from_dict(wire) == request
+    owner = SourceWithheldCanonicalDecompiler(profile=request.profile)
+    result, receipt = owner.decompile_with_receipt(DecompilerRequest.from_dict(wire))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == f"Company a must submit backup report on or {direction} january 1 2030."
+    assert result.component_trace[0].config_cid == request.config_cid
+    assert result.component_trace[0].component_interface == owner.identity == CALENDAR_DATE_REALIZER_INTERFACE
+    assert receipt is not None
+    assert receipt["interface"] == CALENDAR_DATE_ATTRIBUTION_INTERFACE
+    assert receipt["schema_version"] == CALENDAR_DATE_ATTRIBUTION_SCHEMA
+    assert receipt["benchmark_selected"] is False and "selected_adapter_raw_cid" not in receipt
+    assert receipt["rendering_spec_cid"] == request.rendering_spec_cid
+    assert receipt["input_attribution"]["public_request_cid"] == request.request_cid
+    assert receipt["receipt_cid"] == cid_for_dag_json({k: v for k, v in receipt.items() if k != "receipt_cid"})
+
+    rebuilt = ExplicitQualifierCanonicalCompiler(profile=CALENDAR_DATE_QUALIFIER_PROFILE).compile(
+        CompilerRequest(result.text, "named-calendar-independent-replay", atom_vocabulary=vocabulary)
+    )
+    assert rebuilt.status is OperationStatus.SUCCESS and rebuilt.canonical_ir is not None
+    assert rebuilt.canonical_ir.ir_cid == initial.canonical_ir.ir_cid
+    assert rebuilt.canonical_ir == initial.canonical_ir
+
+
+@pytest.mark.parametrize(("field", "wrong_cid"), [
+    ("config_cid", SOURCE_WITHHELD_DECOMPILER_CONFIG_CID),
+    ("rendering_spec_cid", SOURCE_WITHHELD_RENDERING_SPEC_CID),
+])
+def test_calendar_request_wire_refuses_legacy_profile_pins_even_if_resealed(field, wrong_cid):
+    rule = CanonicalRule("O", "clerk", "file", "notice", temporal=("on_or_before_january_1_2030",))
+    request = _calendar_request(CanonicalRoundTripIR((rule,)))
+    legacy_owner_result = SourceWithheldCanonicalDecompiler().decompile(request)
+    assert legacy_owner_result.status is OperationStatus.FAILED
+    assert legacy_owner_result.error.code is CanonicalErrorCode.POLICY_MISMATCH
+    wire = {**request.to_dict(), field: wrong_cid}
+    wire["request_cid"] = cid_for_dag_json({**request.identity_payload(), field: wrong_cid})
+    with pytest.raises(CanonicalContractError, match="CID changed"):
+        DecompilerRequest.from_dict(wire)
+
+
+@pytest.mark.parametrize(("facet", "atom", "delimiter"), [
+    ("temporal", "on_or_before_january_1_20300", "malformed_named_date"),
+    ("temporal", "on_January_1_2030", "malformed_named_date"),
+    ("temporal", "before_january_1_2030x", "malformed_named_date"),
+    ("temporal", "within_10_days_or_after_approval", "or"),
+    ("conditions", "on_or_before_january_1_2030", "or"),
+    ("exceptions", "on_or_before_january_1_2030", "or"),
+])
+def test_calendar_renderer_refuses_malformed_disjoined_or_misplaced_date_atoms(facet, atom, delimiter):
+    rule = CanonicalRule("O", "clerk", "file", "notice", **{facet: (atom,)})
+    request = _calendar_request(CanonicalRoundTripIR((rule,)))
+    result = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile(request)
+    assert result.status is OperationStatus.ABSTAINED and result.text is None
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": facet, "delimiter": delimiter}
+
+
+@pytest.mark.parametrize(("facet", "atom"), [
+    ("actor", "clerk_on_january_1_2030"),
+    ("action", "file_by_january_1_2030"),
+    ("object", "notice_on_january_1_2030"),
+])
+def test_calendar_renderer_refuses_date_absorbed_into_a_core_atom(facet, atom):
+    fields = {"modality": "O", "actor": "clerk", "action": "file", "object": "notice"}
+    rule = CanonicalRule(**{**fields, facet: atom})
+    request = _calendar_request(CanonicalRoundTripIR((rule,)))
+    result = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile(request)
+    assert result.status is OperationStatus.ABSTAINED and result.text is None
+    assert result.error.details == {"facet": facet, "delimiter": "opaque_calendar_date"}
 
 
 def test_all_frozen_t1_outputs_match_selected_benchmark_adapter() -> None:

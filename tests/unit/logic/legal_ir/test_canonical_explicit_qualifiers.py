@@ -256,3 +256,143 @@ def test_explicit_modal_paraphrase_profile_refuses_scope_polarity_and_unconsumed
     assert result.provenance["fallback_used"] is False
     assert result.provenance["profile"] == subject.EXPLICIT_PARAPHRASE_PROFILE
     assert result.provenance["compiler_config_cid"] == compiler.configuration_cid
+
+
+def _calendar_request(source, qualifiers, *, actions=("file",)):
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("agency",),
+        actions=actions,
+        objects=("notice",),
+        qualifiers=qualifiers,
+    )
+    return CompilerRequest(source, "explicit-calendar-profile-fixture", vocabulary)
+
+
+@pytest.mark.parametrize(("surface", "atom"), [
+    ("before January 1 2030", "before_january_1_2030"),
+    ("after March 4th 2030", "after_march_4th_2030"),
+    ("by February 3rd", "by_february_3rd"),
+    ("on April 2nd 2031", "on_april_2nd_2031"),
+    ("on or before January 1 2030", "on_or_before_january_1_2030"),
+    ("ON\tOR  AFTER January 1 2030", "on_or_after_january_1_2030"),
+])
+def test_calendar_profile_requires_complete_declared_date_atoms(surface, atom):
+    profile = "explicit-qualifier-named-calendar-dates/v3"
+    compiler = subject.ExplicitQualifierCanonicalCompiler(profile=profile)
+    request = _calendar_request(
+        f"The agency must file notice {surface} and within 48 hours "
+        "if public interest and public safety, unless emergency or legal hold.",
+        (atom, "within_48_hours", "public_interest", "public_safety", "emergency", "legal_hold"),
+    )
+    result = compiler.compile(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    [rule] = result.canonical_ir.rules
+    assert (rule.modality, rule.actor, rule.action, rule.object) == ("O", "agency", "file", "notice")
+    assert rule.conditions == ("public_interest", "public_safety")
+    assert rule.exceptions == ("emergency", "legal_hold")
+    assert rule.temporal == tuple(sorted((atom, "within_48_hours")))
+    assert result.provenance["profile"] == profile
+    assert result.provenance["complete_source_consumption"] is True
+    assert result.provenance["benchmark_admitted"] is False
+    assert result.component_trace[0].config_cid == compiler.configuration_cid
+    assert CompilerResult.from_dict(result.to_dict()) == result
+
+
+@pytest.mark.parametrize(("clause", "qualifiers"), [
+    ("on or before January 1 2030", ("before_january_1_2030",)),
+    ("on or before January 1", ("on_or_before_january_1_2030",)),
+    ("before January 1 20300", ("before_january_1_2030", "before_january_1_20300")),
+    ("before January 123 2030", ("before_january_12", "before_january_123_2030")),
+    ("before January 1 2030x", ("before_january_1_2030", "before_january_1_2030x")),
+    ("on or before January 1, 2030", ("on_or_before_january_1_2030",)),
+    ("on or before January 1 2030 or on or after January 2 2030",
+     ("on_or_before_january_1_2030", "on_or_after_january_2_2030")),
+    ("on or before January 1 2030 or within 48 hours",
+     ("on_or_before_january_1_2030", "within_48_hours")),
+    ("on or before January 1 2030 if public interest or public safety",
+     ("on_or_before_january_1_2030", "public_interest", "public_safety")),
+    ("on or before January 1 2030 unless emergency and legal hold",
+     ("on_or_before_january_1_2030", "emergency", "legal_hold")),
+    ("if on or before January 1 2030", ("on_or_before_january_1_2030",)),
+    ("unless on or before January 1 2030",
+     ("on_or_before_january_1_2030", "on", "before_january_1_2030")),
+    ("unless on or before January 1 2030", ("on", "before_january_1_2030")),
+])
+def test_calendar_profile_refuses_temporal_substitution_or_wrong_connective(clause, qualifiers):
+    compiler = subject.ExplicitQualifierCanonicalCompiler(
+        profile="explicit-qualifier-named-calendar-dates/v3",
+    )
+    result = compiler.compile(_calendar_request(f"The agency must file notice {clause}.", qualifiers))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None and result.source_map == ()
+    assert result.provenance["complete_source_consumption"] is False
+
+
+def test_calendar_profile_keeps_multiple_complete_core_parses_visible():
+    compiler = subject.ExplicitQualifierCanonicalCompiler(
+        profile="explicit-qualifier-named-calendar-dates/v3",
+    )
+    request = _calendar_request(
+        "The agency must file notice on or before January 1 2030.",
+        ("on_or_before_january_1_2030",),
+        actions=("file", "file_notice"),
+    )
+    result = compiler.compile(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert result.diagnostics[0].code == "explicit_qualifier.ambiguous_complete_parse"
+
+
+def test_calendar_profile_has_its_own_identity_and_keeps_both_frozen_profiles():
+    profile = "explicit-qualifier-named-calendar-dates/v3"
+    assert subject.CALENDAR_DATE_QUALIFIER_PROFILE == profile
+    default = subject.ExplicitQualifierCanonicalCompiler()
+    paraphrase = subject.ExplicitQualifierCanonicalCompiler(profile=subject.EXPLICIT_PARAPHRASE_PROFILE)
+    compiler = subject.ExplicitQualifierCanonicalCompiler(profile=profile)
+    assert default.configuration_cid == "baguqeerab76qr5dc5l6tovougzmuhi74r7vomi47aolcl5vxfazyi5ocrwrq"
+    assert paraphrase.configuration_cid == "baguqeeraq2whzxvvqjgx5x5krlde4ahhjmisykmslw66ohkur4v35lyobltq"
+    config = subject.explicit_qualifier_configuration(profile)
+    assert config["named_calendar_temporal_grammar"] == "whole-ascii-named-calendar-boundary/v1"
+    assert compiler.configuration_cid == cid_for_dag_json(config)
+    assert len({default.configuration_cid, paraphrase.configuration_cid, compiler.configuration_cid}) == 3
+    request = _calendar_request(
+        "The agency must file notice on or before January 1 2030.",
+        ("on_or_before_january_1_2030",),
+    )
+    for legacy in (default, paraphrase):
+        refusal = legacy.compile(request)
+        assert refusal.status is OperationStatus.ABSTAINED and refusal.canonical_ir is None
+    alias = _calendar_request(
+        "The agency is required to file notice on or before January 1 2030.",
+        ("on_or_before_january_1_2030",),
+    )
+    refusal = compiler.compile(alias)
+    assert refusal.status is OperationStatus.ABSTAINED and refusal.canonical_ir is None
+
+
+@pytest.mark.parametrize(("date", "opaque", "qualifiers", "diagnostic"), [
+    ("January 1 20300", "notice_before_january_1_20300",
+     ("before_january_1_2030", "before_january_1_20300"), "opaque_calendar_date"),
+    ("January", "notice_before_january", ("before_january_1_2030",), "opaque_calendar_date"),
+    ("January 1 2030", "notice_before_january_1_2030", (), "opaque_calendar_date"),
+    ("January 1 2030", "notice_before_january_1_2030",
+     ("before_january_1_2030",), "ambiguous_complete_parse"),
+])
+def test_calendar_profile_core_cannot_absorb_date_boundary(date, opaque, qualifiers, diagnostic):
+    compiler = subject.ExplicitQualifierCanonicalCompiler(
+        profile="explicit-qualifier-named-calendar-dates/v3",
+    )
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("agency",),
+        actions=("file",),
+        objects=("notice", opaque),
+        qualifiers=qualifiers,
+    )
+    request = CompilerRequest(
+        f"The agency must file notice before {date}.", "explicit-calendar-overlap-fixture", vocabulary,
+    )
+    result = compiler.compile(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None and result.source_map == ()
+    assert result.diagnostics[0].code == f"explicit_qualifier.{diagnostic}"

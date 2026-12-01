@@ -9,6 +9,8 @@ recovers, or infers originating source text.
 
 Opaque predicate text cannot stand in for a typed qualifier. Ambiguous
 temporal clause surfaces abstain instead of silently erasing a facet.
+The opt-in calendar profile recognizes an intrinsic inclusive connective in
+exact named-date temporal atoms.
 
 The selected profile uses no model.  A successful result therefore contains
 one deterministic component trace with no model receipt.  Any future learned
@@ -24,13 +26,13 @@ from types import MappingProxyType
 from typing import Final
 
 from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
+    CALENDAR_DATE_DECOMPILER_CONFIG,
+    CALENDAR_DATE_REALIZER_INTERFACE,
     CANONICAL_PARITY_POLICY_CID,
     CANONICAL_STRUCTURED_TEXT_DECOMPILER_INTERFACE,
     SELECTED_REALIZER_ADAPTER_RAW_CID,
     SELECTED_REALIZER_INTERFACE,
     SOURCE_WITHHELD_DECOMPILER_CONFIG,
-    SOURCE_WITHHELD_DECOMPILER_CONFIG_CID,
-    SOURCE_WITHHELD_RENDERING_SPEC_CID,
     CanonicalContractError,
     CanonicalError,
     CanonicalErrorCode,
@@ -41,6 +43,10 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     DecompilerRequest,
     DecompilerResult,
     OperationStatus,
+    _source_withheld_profile,
+    canonical_named_date_surface,
+    contains_named_calendar_date,
+    has_named_calendar_date_prefix,
 )
 from ipfs_datasets_py.utils.cid_utils import cid_for_bytes, cid_for_dag_json
 
@@ -48,6 +54,10 @@ from ipfs_datasets_py.utils.cid_utils import cid_for_bytes, cid_for_dag_json
 CANONICAL_DECOMPILER_COMPONENT_ID: Final = "source_withheld_paraphrase"
 CANONICAL_DECOMPILER_ATTRIBUTION_INTERFACE: Final = "CanonicalDecompilerAttribution@1"
 CANONICAL_DECOMPILER_ATTRIBUTION_SCHEMA: Final = "ipfs-datasets.canonical-decompiler-attribution.v1"
+CALENDAR_DATE_ATTRIBUTION_INTERFACE: Final = "CanonicalDecompilerAttribution@2"
+CALENDAR_DATE_ATTRIBUTION_SCHEMA: Final = "ipfs-datasets.canonical-decompiler-attribution.v2"
+_DEFAULT_PROFILE: Final = SOURCE_WITHHELD_DECOMPILER_CONFIG["profile"]
+_CALENDAR_PROFILE: Final = CALENDAR_DATE_DECOMPILER_CONFIG["profile"]
 
 _PUBLIC_ADAPTER_INPUT_FIELDS: Final = (
     "canonical_ir",
@@ -70,26 +80,37 @@ _MODAL_PHRASES: Final[Mapping[str, str]] = MappingProxyType(
 )
 
 
-def _rendering_spec_payload() -> dict[str, object]:
-    """Return the exact selected adapter rendering specification."""
+def _realizer_interface(profile: str) -> str:
+    return CALENDAR_DATE_REALIZER_INTERFACE if profile == _CALENDAR_PROFILE else SELECTED_REALIZER_INTERFACE
 
-    return {
-        "interface": SELECTED_REALIZER_INTERFACE,
-        "replacement_config_cid": SOURCE_WITHHELD_DECOMPILER_CONFIG_CID,
+
+def _rendering_spec_payload(profile: str = _DEFAULT_PROFILE) -> dict[str, object]:
+    """Return the exact rendering specification for the selected configuration."""
+
+    config, config_cid, _ = _source_withheld_profile(profile)
+    calendar_profile = profile == _CALENDAR_PROFILE
+    spec: dict[str, object] = {
+        "interface": _realizer_interface(profile),
+        ("configuration_cid" if calendar_profile else "replacement_config_cid"): config_cid,
         "accepted_input_fields": list(_PUBLIC_ADAPTER_INPUT_FIELDS),
         "excluded_input_channels": list(_EXCLUDED_ADAPTER_INPUT_CHANNELS),
         "stateless": True,
         "deterministic": True,
     }
+    if calendar_profile:
+        spec.update(
+            named_calendar_date_grammar=config["named_calendar_date_grammar"],
+            benchmark_selected=False,
+        )
+    return spec
 
 
-if (
-    cid_for_dag_json(dict(SOURCE_WITHHELD_DECOMPILER_CONFIG))
-    != SOURCE_WITHHELD_DECOMPILER_CONFIG_CID
-):
-    raise RuntimeError("canonical decompiler frozen configuration CID drifted")
-if cid_for_dag_json(_rendering_spec_payload()) != SOURCE_WITHHELD_RENDERING_SPEC_CID:
-    raise RuntimeError("canonical decompiler rendering specification CID drifted")
+for _profile in (_DEFAULT_PROFILE, _CALENDAR_PROFILE):
+    _config, _config_cid, _spec_cid = _source_withheld_profile(_profile)
+    if cid_for_dag_json(dict(_config)) != _config_cid:
+        raise RuntimeError("canonical decompiler frozen configuration CID drifted")
+    if cid_for_dag_json(_rendering_spec_payload(_profile)) != _spec_cid:
+        raise RuntimeError("canonical decompiler rendering specification CID drifted")
 
 
 _INVALID_REQUEST_CID: Final = cid_for_dag_json(
@@ -144,11 +165,19 @@ def _require_unambiguous_qualifier_surface(
 
 
 def _join_atoms(
-    atoms: tuple[str, ...], conjunction: str, *, facet: str | None = None
+    atoms: tuple[str, ...], conjunction: str, *, facet: str | None = None,
+    named_calendar_dates: bool = False,
 ) -> str:
     surfaces = tuple(_readable_atom(atom) for atom in atoms)
     if facet is not None:
-        for surface in surfaces:
+        for atom, surface in zip(atoms, surfaces, strict=True):
+            if (named_calendar_dates and facet == "temporal"
+                    and has_named_calendar_date_prefix(surface.casefold().replace(" ", "_"))):
+                if canonical_named_date_surface(atom) != surface:
+                    raise _UnsupportedQualifierSurface(
+                        facet, "malformed_named_date", message="named date must match the complete boundary grammar",
+                    )
+                continue
             _require_unambiguous_qualifier_surface(surface, facet, conjunction=conjunction)
     return f" {conjunction} ".join(surfaces)
 
@@ -198,8 +227,20 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
 def decompile_rule(rule: CanonicalRule) -> str:
     """Render every v1 rule facet using the frozen polarity-safe grammar."""
 
+    return _decompile_rule(rule, named_calendar_dates=False)
+
+
+def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
     if not isinstance(rule, CanonicalRule):
         raise CanonicalContractError("rule must be CanonicalRule")
+
+    if named_calendar_dates:
+        for facet in ("actor", "action", "object"):
+            core_atom = _readable_atom(getattr(rule, facet)).casefold().replace(" ", "_")
+            if contains_named_calendar_date(core_atom):
+                raise _UnsupportedQualifierSurface(
+                    facet, "opaque_calendar_date", message="named date requires a separate temporal atom",
+                )
 
     # A nonblank IR atom must survive the frozen underscore-to-space surface.
     # Optional raw-blank objects keep their existing v1 behavior.
@@ -235,7 +276,9 @@ def decompile_rule(rule: CanonicalRule) -> str:
     sentence = " ".join(parts)
     temporal = _temporal_not_already_in_object(rule)
     if temporal:
-        temporal_surface = _join_atoms(temporal, "and", facet="temporal")
+        temporal_surface = _join_atoms(
+            temporal, "and", facet="temporal", named_calendar_dates=named_calendar_dates,
+        )
         sentence += " " + temporal_surface
     if rule.conditions:
         sentence += f" {SOURCE_WITHHELD_DECOMPILER_CONFIG['condition_connector']} " + _join_atoms(
@@ -270,7 +313,7 @@ def _failure(
     )
 
 
-def _request_drift(request: DecompilerRequest) -> tuple[str, str] | None:
+def _request_drift(request: DecompilerRequest, profile: str) -> tuple[str, str] | None:
     """Return a safe reason for post-construction request drift, if any."""
 
     if request.policy_cid != CANONICAL_PARITY_POLICY_CID:
@@ -278,15 +321,15 @@ def _request_drift(request: DecompilerRequest) -> tuple[str, str] | None:
             "policy_cid",
             "decompiler request policy CID does not match the frozen policy",
         )
-    if (
-        dict(request.config) != dict(SOURCE_WITHHELD_DECOMPILER_CONFIG)
-        or cid_for_dag_json(dict(request.config)) != SOURCE_WITHHELD_DECOMPILER_CONFIG_CID
+    config, config_cid, spec_cid = _source_withheld_profile(profile)
+    if request.profile != profile or dict(request.config) != dict(config) or (
+        cid_for_dag_json(dict(request.config)) != config_cid
     ):
         return (
             "config_cid",
             "decompiler request configuration does not match the frozen profile",
         )
-    if cid_for_dag_json(_rendering_spec_payload()) != (SOURCE_WITHHELD_RENDERING_SPEC_CID):
+    if cid_for_dag_json(_rendering_spec_payload(profile)) != spec_cid:
         return (
             "rendering_spec_cid",
             "decompiler rendering specification does not match the frozen profile",
@@ -306,19 +349,26 @@ def _attribution_receipt(
         or result.text_cid is None
     ):
         raise CanonicalContractError("attribution requires a successful decompiler result")
+    calendar_profile = request.profile == _CALENDAR_PROFILE
     body: dict[str, object] = {
-        "interface": CANONICAL_DECOMPILER_ATTRIBUTION_INTERFACE,
-        "schema_version": CANONICAL_DECOMPILER_ATTRIBUTION_SCHEMA,
-        "realizer_identity": SELECTED_REALIZER_INTERFACE,
-        "selected_adapter_raw_cid": SELECTED_REALIZER_ADAPTER_RAW_CID,
-        "rendering_spec_cid": SOURCE_WITHHELD_RENDERING_SPEC_CID,
+        "interface": (
+            CALENDAR_DATE_ATTRIBUTION_INTERFACE if calendar_profile else CANONICAL_DECOMPILER_ATTRIBUTION_INTERFACE
+        ),
+        "schema_version": (
+            CALENDAR_DATE_ATTRIBUTION_SCHEMA if calendar_profile else CANONICAL_DECOMPILER_ATTRIBUTION_SCHEMA
+        ),
+        "realizer_identity": _realizer_interface(request.profile),
+        **({"benchmark_selected": False} if calendar_profile else {
+            "selected_adapter_raw_cid": SELECTED_REALIZER_ADAPTER_RAW_CID,
+        }),
+        "rendering_spec_cid": request.rendering_spec_cid,
         "deterministic": True,
         "source_withheld": True,
         "input_attribution": {
             "public_request_cid": request.request_cid,
             "canonical_ir_cid": request.canonical_ir.ir_cid,
             "policy_cid": request.policy_cid,
-            "frozen_config_cid": SOURCE_WITHHELD_DECOMPILER_CONFIG_CID,
+            "frozen_config_cid": request.config_cid,
         },
         "output_attribution": {
             "text_cid": result.text_cid,
@@ -330,15 +380,19 @@ def _attribution_receipt(
 
 
 class SourceWithheldCanonicalDecompiler:
-    """Stateless implementation of the selected canonical decompiler."""
+    """Source-withheld canonical decompiler with a pinned rendering profile."""
 
-    __slots__ = ()
+    __slots__ = ("_profile",)
+
+    def __init__(self, *, profile: str = _DEFAULT_PROFILE) -> None:
+        _source_withheld_profile(profile)
+        self._profile = profile
 
     @property
     def identity(self) -> str:
         """Return the exact selected realizer interface."""
 
-        return SELECTED_REALIZER_INTERFACE
+        return _realizer_interface(self._profile)
 
     @property
     def deterministic(self) -> bool:
@@ -373,7 +427,7 @@ class SourceWithheldCanonicalDecompiler:
             )
 
         try:
-            drift = _request_drift(request)
+            drift = _request_drift(request, self._profile)
         except Exception:
             drift = (
                 "config_cid",
@@ -396,7 +450,12 @@ class SourceWithheldCanonicalDecompiler:
             )
 
         try:
-            text = " ".join(decompile_rule(rule) for rule in request.canonical_ir.rules)
+            if self._profile == _CALENDAR_PROFILE:
+                text = " ".join(
+                    _decompile_rule(rule, named_calendar_dates=True) for rule in request.canonical_ir.rules
+                )
+            else:
+                text = " ".join(decompile_rule(rule) for rule in request.canonical_ir.rules)
         except _UnsupportedQualifierSurface as exc:
             return _failure(
                 request_cid,
@@ -429,12 +488,12 @@ class SourceWithheldCanonicalDecompiler:
         text_cid = cid_for_bytes(text.encode("utf-8"))
         trace = ComponentTrace(
             component_id=CANONICAL_DECOMPILER_COMPONENT_ID,
-            component_interface=SELECTED_REALIZER_INTERFACE,
+            component_interface=self.identity,
             input_cid=request.canonical_ir.ir_cid,
             input_codec="dag-json",
             output_cid=text_cid,
             output_codec="raw",
-            config_cid=SOURCE_WITHHELD_DECOMPILER_CONFIG_CID,
+            config_cid=request.config_cid,
             deterministic=True,
             model_receipt_cid=None,
         )
@@ -469,6 +528,8 @@ SourceWithheldCanonicalParaphraser = SourceWithheldCanonicalDecompiler
 
 
 __all__ = [
+    "CALENDAR_DATE_ATTRIBUTION_INTERFACE",
+    "CALENDAR_DATE_ATTRIBUTION_SCHEMA",
     "CANONICAL_DECOMPILER_ATTRIBUTION_INTERFACE",
     "CANONICAL_DECOMPILER_ATTRIBUTION_SCHEMA",
     "CANONICAL_DECOMPILER_COMPONENT_ID",

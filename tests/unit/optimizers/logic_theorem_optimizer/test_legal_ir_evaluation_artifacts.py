@@ -1902,7 +1902,8 @@ def test_reviewed_retention_counts_every_failed_candidate_as_lost(reviewed_reten
     assert metrics["outcome_counts"]["complete" if outcome == "malformed" else outcome] == 3
 
 
-@pytest.mark.parametrize("damage", ("source_digest", "target_digest", "ready_count", "exposure"))
+@pytest.mark.parametrize("damage", ("source_digest", "target_digest", "ready_count", "exposure",
+    "withheld_use", "missing_uses", "string_uses", "duplicate_use", "unknown_use", "nontext_use"))
 def test_reviewed_retention_rechecks_both_pinned_observed_admission_rows(
         reviewed_retention_artifacts, damage, monkeypatch):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
@@ -1917,6 +1918,19 @@ def test_reviewed_retention_rechecks_both_pinned_observed_admission_rows(
                 admission["ready_row_count"] -= 1
             elif damage == "exposure":
                 admission["rows"][0]["exposure"]["target_exposure"] = "declared_supervised_training"
+            elif damage == "withheld_use":
+                assert "heldout_evaluation" in admission["permitted_uses"]
+                admission["permitted_uses"].remove("heldout_evaluation")
+            elif damage == "missing_uses":
+                del admission["permitted_uses"]
+            elif damage == "string_uses":
+                admission["permitted_uses"] = "heldout_evaluation"
+            elif damage == "duplicate_use":
+                admission["permitted_uses"].append("heldout_evaluation")
+            elif damage == "unknown_use":
+                admission["permitted_uses"].append("fixture:unknown-purpose")
+            elif damage == "nontext_use":
+                admission["permitted_uses"].append({"use": "heldout_evaluation"})
             else:
                 admission["rows"][0]["source_text_sha256" if damage == "source_digest"
                                      else "canonical_ir_sha256"] = "a" * 64
@@ -1924,7 +1938,8 @@ def test_reviewed_retention_rechecks_both_pinned_observed_admission_rows(
     monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
         lambda *_: pytest.fail("inconsistent admission reached comparison scoring"))
     with pytest.raises(ValueError, match="retention artifact differs from its observed heldout admission|"
-                                        "retention references differ from observed reviewed admission rows"):
+                                        "retention references differ from observed reviewed admission rows|"
+                                        "retention observed admission requires valid permitted heldout use"):
         _compare_reviewed_retention(*panels)
 
 

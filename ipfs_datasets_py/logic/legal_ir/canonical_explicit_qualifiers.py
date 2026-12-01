@@ -21,16 +21,21 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     CompilerResult,
     ComponentTrace,
     DiagnosticSeverity,
+    NAMED_CALENDAR_TEMPORAL_GRAMMAR,
     OperationStatus,
     SourceMapEntry,
     UnsupportedDisposition,
     UnsupportedSemantic,
+    canonical_named_date_surface,
+    contains_named_calendar_date,
+    has_named_calendar_date_prefix,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import analyze_canonical_source
 from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
 
 PROFILE = "explicit-qualifier-single-rule/v1"
 EXPLICIT_PARAPHRASE_PROFILE = "explicit-qualifier-modal-paraphrases/v2"
+CALENDAR_DATE_QUALIFIER_PROFILE = "explicit-qualifier-named-calendar-dates/v3"
 MAX_SOURCE_CHARS = 16_384
 MAX_VOCABULARY_ATOMS = 256
 MAX_PARSE_ATTEMPTS = 4096
@@ -41,6 +46,7 @@ _TIMES = frozenset({"within", "before", "after", "during", "until"})
 _MODALS = (("must not", "F"), ("shall not", "F"), ("must", "O"), ("shall", "O"), ("may", "P"))
 _MODAL_SURFACES = {
     PROFILE: _MODALS,
+    CALENDAR_DATE_QUALIFIER_PROFILE: _MODALS,
     EXPLICIT_PARAPHRASE_PROFILE: _MODALS + (
         ("is required to", "O"),
         ("is allowed to", "P"),
@@ -56,7 +62,7 @@ def _modal_surfaces(profile):
 
 
 def explicit_qualifier_configuration(profile=PROFILE):
-    return {"profile": profile, "interface": CANONICAL_STRUCTURED_TEXT_COMPILER_INTERFACE,
+    configuration = {"profile": profile, "interface": CANONICAL_STRUCTURED_TEXT_COMPILER_INTERFACE,
             "grammar": "one_named_actor_modal_action_object_temporal_if_unless",
             "leading_condition": "if_clause_comma", "conditions_connective": "and",
             "exceptions_connective": "or", "temporal_connective": "and",
@@ -71,6 +77,9 @@ def explicit_qualifier_configuration(profile=PROFILE):
             "max_parse_attempts": MAX_PARSE_ATTEMPTS, "partial_projection": False,
             "fallback_allowed": False, "model_calls": 0, "native_proof": False,
             "benchmark_admitted": False, "default_compiler_replaced": False}
+    if profile == CALENDAR_DATE_QUALIFIER_PROFILE:
+        configuration["named_calendar_temporal_grammar"] = NAMED_CALENDAR_TEMPORAL_GRAMMAR
+    return configuration
 
 
 _CONFIG_CIDS = {
@@ -100,7 +109,7 @@ def _surfaces(atom, facet):
     return forms
 
 
-def _tables(vocabulary):
+def _tables(vocabulary, *, calendar_dates=False):
     tables = {}
     for facet, atoms in (("actor", vocabulary.actors), ("action", vocabulary.actions), ("object", vocabulary.objects),
                          ("conditions", vocabulary.qualifiers), ("exceptions", vocabulary.qualifiers), ("temporal", vocabulary.qualifiers)):
@@ -108,11 +117,24 @@ def _tables(vocabulary):
             raise _ParseError("explicit_qualifier.vocabulary_bound", "Caller vocabulary exceeds the declared slot bound.")
         table = {}
         for atom in atoms:
-            if not _ATOM.fullmatch(atom) or set(atom.split("_")) & _RESERVED:
+            date_surface = (canonical_named_date_surface(atom)
+                            if calendar_dates and facet in {"conditions", "exceptions", "temporal"} else None)
+            reserved = set(atom.split("_")) & _RESERVED
+            if not _ATOM.fullmatch(atom) or (reserved and (reserved != {"or"} or date_surface is None)):
                 raise _ParseError("explicit_qualifier.unsupported_atom_surface", "An atom spelling conflicts with the controlled grammar.")
-            if facet == "temporal" and atom.split("_", 1)[0] not in _TIMES:
+            # An intrinsic "or" belongs only to this complete temporal atom.
+            if reserved and facet != "temporal":
                 continue
-            for surface in _surfaces(atom, facet):
+            if facet == "temporal" and date_surface is not None:
+                surfaces = (date_surface,)
+            else:
+                if facet == "temporal" and (
+                    atom.split("_", 1)[0] not in _TIMES
+                    or (calendar_dates and has_named_calendar_date_prefix(atom))
+                ):
+                    continue
+                surfaces = _surfaces(atom, facet)
+            for surface in surfaces:
                 if surface in table and table[surface] != atom:
                     raise _ParseError("explicit_qualifier.ambiguous_atom_surface", "Two caller atoms have the same supported surface.")
                 table[surface] = atom
@@ -125,14 +147,22 @@ def _consume_prefix(text, table):
             if text == surface or text.startswith(surface + " ")]
 
 
-def _qualifiers(text, facet, table):
+def _qualifiers(text, facet, table, *, calendar_dates=False):
     if not text:
         return ()
     connector = "or" if facet == "exceptions" else "and"
     forbidden = "and" if connector == "or" else "or"
-    if re.search(rf"\b{forbidden}\b", text):
-        raise _ParseError("explicit_qualifier.unsupported_connective", f"The {facet} clause requires '{connector}' exclusively.")
     parts = text.split(" " + connector + " ")
+    if re.search(rf"\b{forbidden}\b", text) and (
+        not (calendar_dates and facet == "temporal")
+        or any(re.search(r"\bor\b", part) and part not in table for part in parts)
+    ):
+        raise _ParseError("explicit_qualifier.unsupported_connective", f"The {facet} clause requires '{connector}' exclusively.")
+    if calendar_dates and facet == "exceptions" and any(
+        left == "on" and has_named_calendar_date_prefix(f"on_or_{right.replace(' ', '_')}")
+        for left, right in zip(parts, parts[1:])
+    ):
+        raise _ParseError("explicit_qualifier.unsupported_atom_surface", "An inclusive named date is a temporal qualifier.")
     if any(not part or part not in table for part in parts):
         raise _ParseError("explicit_qualifier.unmapped_" + facet, f"Every {facet} phrase must exactly match a declared atom surface.")
     values = [table[part] for part in parts]
@@ -171,7 +201,7 @@ def _split_clauses(text):
     return core, conditions, exceptions
 
 
-def _parse(source, vocabulary, modal_surfaces):
+def _parse(source, vocabulary, modal_surfaces, *, calendar_dates=False):
     if len(source) > MAX_SOURCE_CHARS or any(ord(character) > 127 for character in source):
         raise _ParseError("explicit_qualifier.source_bound_or_alphabet", "The source must fit the bounded ASCII grammar.")
     body = " ".join(source.lower().split())
@@ -179,10 +209,10 @@ def _parse(source, vocabulary, modal_surfaces):
         body = body[:-1].rstrip()
     if not body or re.search(r"[^a-z0-9 ,]", body):
         raise _ParseError("explicit_qualifier.unsupported_punctuation", "The complete source must be one controlled sentence.")
-    tables = _tables(vocabulary)
+    tables = _tables(vocabulary, calendar_dates=calendar_dates)
     core, condition_text, exception_text = _split_clauses(body)
     conditions = _qualifiers(condition_text, "conditions", tables["conditions"])
-    exceptions = _qualifiers(exception_text, "exceptions", tables["exceptions"])
+    exceptions = _qualifiers(exception_text, "exceptions", tables["exceptions"], calendar_dates=calendar_dates)
     rules, attempts, last_error = {}, 0, None
     for actor, after_actor in _consume_prefix(core, tables["actor"]):
         for surface, modality in modal_surfaces:
@@ -196,7 +226,7 @@ def _parse(source, vocabulary, modal_surfaces):
                     if attempts > MAX_PARSE_ATTEMPTS:
                         raise _ParseError("explicit_qualifier.parse_bound", "The complete-match search exceeds its bound.")
                     try:
-                        temporal = _qualifiers(temporal_text, "temporal", tables["temporal"])
+                        temporal = _qualifiers(temporal_text, "temporal", tables["temporal"], calendar_dates=calendar_dates)
                     except _ParseError as error:
                         last_error = error
                         continue
@@ -208,7 +238,11 @@ def _parse(source, vocabulary, modal_surfaces):
         if last_error is not None:
             raise last_error
         raise _ParseError("explicit_qualifier.unmapped_core_or_unsupported_syntax", "Named actor, modality, action, object, and complete clause structure must match exactly.")
-    return next(iter(rules.values()))
+    rule = next(iter(rules.values()))
+    if calendar_dates and any(contains_named_calendar_date(atom) for atom in (rule.actor, rule.action, rule.object)):
+        raise _ParseError("explicit_qualifier.opaque_calendar_date",
+                          "A named calendar boundary requires a separate temporal atom.")
+    return rule
 
 
 def _provenance(compiler, request, terminal_stage):
@@ -269,7 +303,12 @@ class ExplicitQualifierCanonicalCompiler:
             diagnostic = guard["diagnostics"][0]
             return _abstain(self, request, diagnostic["code"], diagnostic["message"], (diagnostic["start"], diagnostic["end"]))
         try:
-            rule = _parse(request.source_text, request.atom_vocabulary, self._modal_surfaces)
+            rule = _parse(
+                request.source_text,
+                request.atom_vocabulary,
+                self._modal_surfaces,
+                calendar_dates=self.profile == CALENDAR_DATE_QUALIFIER_PROFILE,
+            )
         except _ParseError as error:
             return _abstain(self, request, error.code, str(error))
         ir = CanonicalRoundTripIR((rule,))

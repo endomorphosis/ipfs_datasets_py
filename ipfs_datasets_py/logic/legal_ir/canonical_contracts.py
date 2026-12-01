@@ -101,6 +101,67 @@ SOURCE_WITHHELD_RENDERING_SPEC_CID: Final = (
     "baguqeera72pqowlkovfqvydbtk5lxc7g42o75xtfgmx7cm4vqdvnaimjpjvq"
 )
 
+NAMED_CALENDAR_TEMPORAL_GRAMMAR: Final = "whole-ascii-named-calendar-boundary/v1"
+CALENDAR_DATE_REALIZER_INTERFACE: Final = "SourceWithheldCanonicalParaphraser@2"
+CALENDAR_DATE_DECOMPILER_CONFIG: Final[Mapping[str, str]] = MappingProxyType({
+    **SOURCE_WITHHELD_DECOMPILER_CONFIG,
+    "profile": "typed_deontic_must_paraphrase_named_calendar_dates_v2",
+    "named_calendar_date_grammar": NAMED_CALENDAR_TEMPORAL_GRAMMAR,
+})
+CALENDAR_DATE_DECOMPILER_CONFIG_CID: Final = (
+    "baguqeeraincnjv3vfe377kkz6jgwywshqfvy46b76mtez372nviy3evmnhyq"
+)
+CALENDAR_DATE_RENDERING_SPEC_CID: Final = (
+    "baguqeeragm4rtiw2yjlemtmg47worglubpwpxyoag7xekaxchnx3ctoxomfq"
+)
+_SOURCE_WITHHELD_PROFILES: Final = MappingProxyType({
+    SOURCE_WITHHELD_DECOMPILER_CONFIG["profile"]: (
+        SOURCE_WITHHELD_DECOMPILER_CONFIG,
+        SOURCE_WITHHELD_DECOMPILER_CONFIG_CID,
+        SOURCE_WITHHELD_RENDERING_SPEC_CID,
+    ),
+    CALENDAR_DATE_DECOMPILER_CONFIG["profile"]: (
+        CALENDAR_DATE_DECOMPILER_CONFIG,
+        CALENDAR_DATE_DECOMPILER_CONFIG_CID,
+        CALENDAR_DATE_RENDERING_SPEC_CID,
+    ),
+})
+_NAMED_CALENDAR_PREFIX: Final = (
+    r"(?:on_or_(?:before|after)|before|after|by|on)_"
+    r"(?:january|february|march|april|may|june|july|august|september|october|november|december)"
+)
+_NAMED_CALENDAR_PREFIX_RE: Final = re.compile(_NAMED_CALENDAR_PREFIX + r"(?=_|\Z)")
+_NAMED_CALENDAR_IN_ATOM: Final = re.compile(r"(?:^|_)" + _NAMED_CALENDAR_PREFIX_RE.pattern)
+_NAMED_CALENDAR_BOUNDARY_ATOM: Final = re.compile(
+    _NAMED_CALENDAR_PREFIX + r"_[0-9]{1,2}(?:st|nd|rd|th)?(?:_[0-9]{4})?"
+)
+
+
+def has_named_calendar_date_prefix(atom: str) -> bool:
+    """Identify a named-date atom family even when its day or year is malformed."""
+
+    return _NAMED_CALENDAR_PREFIX_RE.match(atom) is not None
+
+
+def contains_named_calendar_date(atom: str) -> bool:
+    """Recognize a named-date boundary embedded at a whole atom-token boundary."""
+
+    return _NAMED_CALENDAR_IN_ATOM.search(atom) is not None
+
+
+def canonical_named_date_surface(atom: str) -> str | None:
+    """Return a whole named-date temporal surface for an exact atom spelling."""
+
+    if _NAMED_CALENDAR_BOUNDARY_ATOM.fullmatch(atom):
+        return atom.replace("_", " ")
+    return None
+
+
+def _source_withheld_profile(profile: object) -> tuple[Mapping[str, str], str, str]:
+    if type(profile) is not str or profile not in _SOURCE_WITHHELD_PROFILES:
+        raise CanonicalContractError("unknown source-withheld decompiler profile")
+    return _SOURCE_WITHHELD_PROFILES[profile]
+
 # Filled from the checked-in policy.  The value is verified again at import
 # boundary by ``load_parity_policy``; it is not trusted merely as a constant.
 CANONICAL_PARITY_POLICY_CID: Final = "baguqeera5g5z4yvncxbn3uk4ftqmnxxmmclwpnwjpdshiy52la2o5bzdk27a"
@@ -898,6 +959,7 @@ class DecompilerRequest:
     request_id: str
     policy_cid: str = CANONICAL_PARITY_POLICY_CID
     config: Mapping[str, object] = field(default_factory=lambda: SOURCE_WITHHELD_DECOMPILER_CONFIG)
+    _profile: str = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.canonical_ir, CanonicalRoundTripIR):
@@ -912,16 +974,26 @@ class DecompilerRequest:
             raise CanonicalContractError("decompiler request policy CID changed")
         _reject_source_channels(self.config)
         frozen_config = _frozen_object(self.config, "config")
-        if dict(frozen_config) != dict(SOURCE_WITHHELD_DECOMPILER_CONFIG):
-            raise CanonicalContractError(
-                "decompiler config must equal the measured source-withheld "
-                f"profile {SOURCE_WITHHELD_DECOMPILER_CONFIG_CID}"
-            )
-        if cid_for_dag_json(dict(frozen_config)) != SOURCE_WITHHELD_DECOMPILER_CONFIG_CID:
-            raise CanonicalContractError(
-                "decompiler config CID does not match the measured profile"
-            )
+        expected, config_cid, _ = _source_withheld_profile(frozen_config.get("profile"))
+        if dict(frozen_config) != dict(expected):
+            profile_kind = "measured" if expected is SOURCE_WITHHELD_DECOMPILER_CONFIG else "pinned"
+            raise CanonicalContractError(f"decompiler config must equal the {profile_kind} source-withheld profile {config_cid}")
+        if cid_for_dag_json(dict(frozen_config)) != config_cid:
+            raise CanonicalContractError("decompiler config CID does not match the pinned profile")
         object.__setattr__(self, "config", frozen_config)
+        object.__setattr__(self, "_profile", expected["profile"])
+
+    @property
+    def profile(self) -> str:
+        return self._profile
+
+    @property
+    def config_cid(self) -> str:
+        return _source_withheld_profile(self.profile)[1]
+
+    @property
+    def rendering_spec_cid(self) -> str:
+        return _source_withheld_profile(self.profile)[2]
 
     def identity_payload(self) -> dict[str, object]:
         return {
@@ -931,8 +1003,8 @@ class DecompilerRequest:
             "policy_cid": self.policy_cid,
             "source_withheld": True,
             "config": _thaw_json(self.config),
-            "config_cid": SOURCE_WITHHELD_DECOMPILER_CONFIG_CID,
-            "rendering_spec_cid": SOURCE_WITHHELD_RENDERING_SPEC_CID,
+            "config_cid": self.config_cid,
+            "rendering_spec_cid": self.rendering_spec_cid,
         }
 
     @property
@@ -971,10 +1043,6 @@ class DecompilerRequest:
             raise CanonicalContractError("decompiler request interface changed")
         if value["source_withheld"] is not True:
             raise CanonicalContractError("decompiler request is not source-withheld")
-        if value["config_cid"] != SOURCE_WITHHELD_DECOMPILER_CONFIG_CID:
-            raise CanonicalContractError("decompiler config CID changed")
-        if value["rendering_spec_cid"] != SOURCE_WITHHELD_RENDERING_SPEC_CID:
-            raise CanonicalContractError("decompiler rendering spec CID changed")
         if (
             value["request_cid_codec"] != "dag-json"
             or value["request_cid_scope"] != "identity_payload_with_canonical_ir_cid"
@@ -996,6 +1064,10 @@ class DecompilerRequest:
             policy_cid=value["policy_cid"],  # type: ignore[arg-type]
             config=value["config"],  # type: ignore[arg-type]
         )
+        if value["config_cid"] != request.config_cid:
+            raise CanonicalContractError("decompiler config CID changed")
+        if value["rendering_spec_cid"] != request.rendering_spec_cid:
+            raise CanonicalContractError("decompiler rendering spec CID changed")
         if _cid(value["request_cid"], "request_cid", codec="dag-json") != request.request_cid:
             raise CanonicalContractError("request_cid does not match decompiler request")
         return request
@@ -2747,6 +2819,10 @@ class CanonicalTypedBridge:
 
 
 __all__ = [
+    "CALENDAR_DATE_DECOMPILER_CONFIG",
+    "CALENDAR_DATE_DECOMPILER_CONFIG_CID",
+    "CALENDAR_DATE_REALIZER_INTERFACE",
+    "CALENDAR_DATE_RENDERING_SPEC_CID",
     "CANONICAL_DESIGN_GATE_CID",
     "CANONICAL_PARITY_POLICY_CID",
     "CANONICAL_ROUNDTRIP_CONTRACTS_INTERFACE",
@@ -2765,6 +2841,7 @@ __all__ = [
     "IMPLEMENTATION_REPRESENTATIVE_ARM_ID",
     "REGISTERED_BRIDGE_FAMILY_IDS",
     "IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID",
+    "NAMED_CALENDAR_TEMPORAL_GRAMMAR",
     "REPLACEMENT_GATE_CID",
     "REPLACEMENT_REPORT_CID",
     "SELECTABLE_ARM_IDS",

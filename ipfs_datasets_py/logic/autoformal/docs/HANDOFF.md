@@ -5945,3 +5945,41 @@ dates because that grammar reserves `or` as a qualifier separator. All
 the corrected owners.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/condition-date-and-historical-replay-qualification.json.DATA)
+
+### Round-trip inclusive deadlines with pinned prose profiles
+
+For named-date rendering, construct the existing `DecompilerRequest`
+with `CALENDAR_DATE_DECOMPILER_CONFIG` and instantiate
+`SourceWithheldCanonicalDecompiler(profile=request.profile)`. Recompile
+the rendered sentence using `ExplicitQualifierCanonicalCompiler` with
+`CALENDAR_DATE_QUALIFIER_PROFILE`. The two owners bind separate profile
+identities. The rendering request retains the same public wire fields,
+with an exact configuration and rendering specification CID for the
+chosen profile. The new attribution records that this profile has no
+benchmark selection.
+
+Both inclusive relations round-trip to the original typed IR and CID.
+The grammar recognizes the intrinsic `or` inside a complete declared
+temporal atom. Genuine temporal disjunctions, malformed date tokens,
+and dates absorbed into a core predicate abstain. Ordinary exception
+disjunctions still work. The frozen v1 renderer continues to produce
+its measured outputs and keep its historical receipt identities.
+
+The local canonical contract suite passed 345 cases, and the updated
+checkout passed the existing source-withheld workflow step with 827
+cases and 26 subtests. Initial fixture-projection failures and the
+legacy diagnostic regression are recorded. Exact source grounding
+still uses its original v1 grammar.
+
+### Check heldout permission before saved retention scoring
+
+The saved retention comparison now checks the observed admission's
+closed permitted-use list before scoring either panel. The list must
+contain `heldout_evaluation`. Six inconsistent saved-receipt cases
+previously reached scoring. The local comparison now passes all 38
+selected source-only and rich-context cases, including both aggregate
+metadata checks and signed fictional fixtures. The saved comparison
+continues to report its original evidence scope. Current statutory
+admission and independent legal review remain separate.
+
+[Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/inclusive-controlled-prose-and-heldout-permission-qualification.json.DATA)

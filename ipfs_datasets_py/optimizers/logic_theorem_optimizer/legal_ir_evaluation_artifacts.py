@@ -1902,6 +1902,7 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     current admission, and a callback observation is not model qualification.
     """
     from hashlib import sha256
+    from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import REVIEWED_USES
     from .legal_ir_semantic_metrics import (
         COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA, evaluate_complete_norm_payloads,
     )
@@ -2505,6 +2506,12 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                     and all(admission.get(key) == config[key] for key in
                             ("admission_identity_sha256", "declaration_sha256", "input_sha256s", "target_codec")),
                     "retention artifact differs from its observed heldout admission")
+            permitted = admission.get("permitted_uses")
+            require(type(permitted) is list
+                    and all(type(use) is str and use in REVIEWED_USES for use in permitted)
+                    and len(permitted) == len(set(permitted))
+                    and "heldout_evaluation" in permitted,
+                    "retention observed admission requires valid permitted heldout use")
             observed_rows = admission.get("rows")
             source_units = config["heldout_evaluation"]["dependency_group"]["source_units"]
             require(type(observed_rows) is list and len(observed_rows) == len(references)
