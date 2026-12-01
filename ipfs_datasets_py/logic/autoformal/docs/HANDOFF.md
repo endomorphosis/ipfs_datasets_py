@@ -5519,3 +5519,36 @@ code and test changes. [Guide](../../../../docs/autoencoders/legal_original_text
 This retrospective result measures exact authored IR matches and abstention.
 Independent statutory review, native proof, and new model evaluation
 remain separate.
+
+
+
+
+### Reject competing definitions before requesting review
+
+The unsigned graph selector preparer rejects two definitions that claim
+the same predicate in one normative use. Signed admission requires each
+application to name all typed paths for that predicate. Two such
+definitions would claim the same paths, so the presign step now reports
+the conflict before it returns a graph roster. Different predicates may
+govern one use, and a predicate may have different definitions across
+distinct uses. The existing signed replay still checks actual ordered
+typed paths, signatures, and source evidence.
+
+The previous implementation accepted the conflicting fixture. Both
+valid companion cases passed before the fix. All 117 owning graph tests
+passed afterward. The documentary Title 10 cohort still awaits the
+original owner’s pending-review selections and independent reviews.
+
+The installed-Lean validation owner passed the signed fictional
+official HTML dual-view case. The test bound the exact planned request
+to its original live native handle, retained two distinct definition
+uses, and checked 30 conditional obligations with empty reported axiom
+dependency sets. A first attempt completed the Lean build and reached
+the owner deadline during replay. The focused case makes one whole-project
+validation under the same bound. It uses an explicit source-definition
+premise, so the statutory review, unconditional proof, and corpus
+admission claims remain pending.
+
+The legacy identity-view test was selected separately. Its Lean build
+completed and its full test hit the existing resource deadline. Its
+saved receipt records the partial execution.

@@ -1262,3 +1262,54 @@ def test_reviewed_graph_entity_selectors_refuse_invalid_populations(reviewed_gra
 
     with pytest.raises(contracts.CorpusContractError):
         owner.prepare_reviewed_norm_graph_entity_selectors_v1(**inputs)
+
+
+@pytest.mark.parametrize("scenario", [
+    "same-predicate-same-target",
+    "same-predicate-distinct-targets",
+    "distinct-predicates-same-target",
+])
+def test_reviewed_graph_entity_selectors_definition_competition(reviewed_graph_baseline_v3, scenario):
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
+
+    inputs = reviewed_graph_entity_selector_inputs(reviewed_graph_baseline_v3["case"]["declaration"])
+    definition, first_norm, second_norm = inputs["units"]
+    first_use, second_use = inputs["definition_uses"]
+    assert first_use["use_unit_id"] == first_norm["unit_id"]
+    assert second_use["use_unit_id"] == second_norm["unit_id"]
+    assert first_use["defined_predicate"] == second_use["defined_predicate"]
+    other_definition = "fixture:pre-sign-alternate-definition"
+    inputs["units"].append({
+        **definition,
+        "unit_id": other_definition,
+        "source_occurrence_cid": cid_for_dag_json({"fixture": other_definition}),
+        "parent_unit_ids": [],
+    })
+
+    if scenario == "same-predicate-distinct-targets":
+        second_use["definition_unit_id"] = other_definition
+    else:
+        other_use = {**first_use, "definition_unit_id": other_definition}
+        if scenario == "distinct-predicates-same-target":
+            assert other_use["defined_predicate"] != "OtherPredicate"
+            other_use["defined_predicate"] = "OtherPredicate"
+        inputs["definition_uses"].append(other_use)
+
+    if scenario == "same-predicate-same-target":
+        with pytest.raises(contracts.CorpusContractError,
+                           match="competing governing definitions for one typed use remain unresolved"):
+            owner.prepare_reviewed_norm_graph_entity_selectors_v1(**inputs)
+        return
+
+    selectors = owner.prepare_reviewed_norm_graph_entity_selectors_v1(**inputs)
+    nodes = selectors["nodes"]
+    edges = [edge for edge in selectors["edges"] if edge["relation"] == "USES_DEFINITION"]
+    assert [(nodes[edge["src_node"]]["stable_id"], nodes[edge["dst_node"]]["stable_id"], edge["ordinal"])
+            for edge in edges] == [
+        (use["use_unit_id"], use["definition_unit_id"], ordinal)
+        for ordinal, use in enumerate(inputs["definition_uses"])
+    ]
+    assert {node["stable_id"] for node in nodes if node["node_type"] == "term_sense"} == {
+        use["definition_unit_id"] + ":" + use["defined_predicate"]
+        for use in inputs["definition_uses"]
+    }

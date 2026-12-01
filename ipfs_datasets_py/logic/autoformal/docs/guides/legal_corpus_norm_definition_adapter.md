@@ -344,3 +344,16 @@ qualification or a canonical pytest rerun. The one-failure baseline and the firs
 fixed attempt's zero-test post-grant/pre-barrier capacity refusal remain preserved.
 No new model/training/Lean, statutory meaning, corpus admission or convergence
 result follows. Hosted CI remains unqualified.
+
+
+
+
+## Definition competition in unsigned entity selectors
+
+`prepare_reviewed_norm_graph_entity_selectors_v1` refuses two distinct
+definition units for the same defined predicate and normative target.
+The signed validator requires complete predicate-path coverage for each
+application, so this structure cannot produce an admissible signed
+graph. A predicate can have different definitions across distinct uses.
+Different predicates can govern the same use. Final admission still
+verifies the actual typed paths and exact source and review evidence.

@@ -6102,8 +6102,8 @@ def test_planned_physical_invocation_and_observation_keep_measurements_separate(
             native._physical_planned_success_observation(plan, receipt | changes, native._wire(rss, native.MAX_RECORD_BYTES), **pins)
 
 
-def test_reviewed_physical_native_binds_planned_request_to_original_live_handle(
-        bound_norm_installed_lake, reviewed_physical_realization_native_control_v2, tmp_path):
+def _check_reviewed_physical_native_plan_and_live_handle(
+        bound_norm_installed_lake, c, tmp_path, *, exercise_refusals=True):
     from datetime import datetime, timedelta
 
     from ipfs_datasets_py.logic.autoformal import (
@@ -6113,7 +6113,6 @@ def test_reviewed_physical_native_binds_planned_request_to_original_live_handle(
     from ipfs_datasets_py.logic.ir_core import protocols
 
     executable, binary_pins = bound_norm_installed_lake
-    c = reviewed_physical_realization_native_control_v2
     options = reviewed_physical_realization_native_options_v2(c)
     inputs = (c["preparation"], c["preservation"], c["graph"], c["admission"], *c["args"])
     manifest = c["preparation"].to_dict()
@@ -6125,11 +6124,12 @@ def test_reviewed_physical_native_binds_planned_request_to_original_live_handle(
             max_output_bytes=4 * 1024**2), **options)
     output = tmp_path / "original-request-bound-physical-build"
     native_arguments = dict(**options, lake_executable=str(executable), timeout_seconds=60)
-    with pytest.raises(ValueError, match="exact independently pinned planned"):
-        native.build_verified_reviewed_physical_definition_realization_native_v2(
-            *inputs, **native_arguments, output_directory=output, planned_request=request,
-            expected_planned_request_sha256="0" * 64)
-    assert not output.exists()
+    if exercise_refusals:
+        with pytest.raises(ValueError, match="exact independently pinned planned"):
+            native.build_verified_reviewed_physical_definition_realization_native_v2(
+                *inputs, **native_arguments, output_directory=output, planned_request=request,
+                expected_planned_request_sha256="0" * 64)
+        assert not output.exists()
     handle = native.build_verified_reviewed_physical_definition_realization_native_v2(
         *inputs, **native_arguments, output_directory=output, planned_request=request,
         expected_planned_request_sha256=request.digest)
@@ -6139,11 +6139,12 @@ def test_reviewed_physical_native_binds_planned_request_to_original_live_handle(
     pins = dict(expected_receipt_sha256=hashlib.sha256(receipt_raw).hexdigest(),
         expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(packet),
         expected_binary_sha256=binary_pins)
-    alternative = replace(request, request_id=request.request_id + "-other")
-    for changes in ({}, {"planned_request": alternative, "expected_planned_request_sha256": alternative.digest}):
-        with pytest.raises(ValueError, match="exact issued live success original inputs"):
-            native.load_verified_reviewed_physical_definition_realization_native_v2(
-                handle, packet, *inputs, **options, **pins, **changes)
+    if exercise_refusals:
+        alternative = replace(request, request_id=request.request_id + "-other")
+        for changes in ({}, {"planned_request": alternative, "expected_planned_request_sha256": alternative.digest}):
+            with pytest.raises(ValueError, match="exact issued live success original inputs"):
+                native.load_verified_reviewed_physical_definition_realization_native_v2(
+                    handle, packet, *inputs, **options, **pins, **changes)
     assert "planned_whole_norm_observation" not in receipt
     opened = native.load_verified_reviewed_physical_definition_realization_native_v2(
         handle, packet, *inputs, **options, **pins, planned_request=request,
@@ -6181,11 +6182,29 @@ def test_reviewed_physical_native_binds_planned_request_to_original_live_handle(
         "expected_planned_request_sha256": request.digest,
     }
 
-    closed = release.validate_uscode_release_closure_v4(
-        c["physical_request_raw"], expected_request_sha256=c["physical_request_sha256"],
-        current_review=current_review, include_declared_eligibility=True,
-        checked_native=checked_native,
-    )
+    packet_members = dict(packet)
+    compiled_pins = {path: sha(packet_members[path]) for path in receipt["artifact_files"].values()}
+
+    def observe_release(**whole_project):
+        return release.validate_uscode_release_closure_v4(
+            c["physical_request_raw"], expected_request_sha256=c["physical_request_sha256"],
+            current_review=current_review, include_declared_eligibility=True,
+            checked_native=checked_native, **whole_project,
+        )
+
+    if exercise_refusals:
+        closed = observe_release()
+        joined = observe_release(whole_project_artifact_sha256s=compiled_pins)
+    else:
+        # The independently pinned whole-project route also returns the single
+        # selected observation. One closure suffices for the dual-view case.
+        joined = observe_release(whole_project_artifact_sha256s=compiled_pins)
+        closed = joined
+    whole = joined.pop("checked_whole_project_observation")
+    whole_qualification = joined.pop("declared_whole_project_qualification")
+    whole_eligibility = joined.pop("declared_whole_project_eligibility")
+    assert joined == closed
+
     checked = closed["checked_native_observation"]
     review = closed["current_review_observation"]
     assert review["at_time_utc"] == current_review["at_time_utc"]
@@ -6217,26 +6236,6 @@ def test_reviewed_physical_native_binds_planned_request_to_original_live_handle(
         "admission_mask", "release_mask", "gold_mask", "training_mask", "evaluation_gold_mask",
     ))
 
-    changed_review = dict(current_review, policy_sha256=hashlib.sha256(b"different policy").hexdigest())
-    with pytest.raises(ValueError, match="current review trust pins differ"):
-        release.validate_uscode_release_closure_v4(
-            c["physical_request_raw"], expected_request_sha256=c["physical_request_sha256"],
-            current_review=changed_review, include_declared_eligibility=True,
-            checked_native=checked_native,
-        )
-
-    # Reopen the same live capability without another compiler invocation.
-    packet_members = dict(packet)
-    compiled_pins = {path: sha(packet_members[path]) for path in receipt["artifact_files"].values()}
-    joined = release.validate_uscode_release_closure_v4(
-        c["physical_request_raw"], expected_request_sha256=c["physical_request_sha256"],
-        current_review=current_review, checked_native=checked_native,
-        include_declared_eligibility=True, whole_project_artifact_sha256s=compiled_pins,
-    )
-    whole = joined.pop("checked_whole_project_observation")
-    whole_qualification = joined.pop("declared_whole_project_qualification")
-    whole_eligibility = joined.pop("declared_whole_project_eligibility")
-    assert joined == closed
     assert whole["selected_native_observation_cid"] == checked["record_cid"]
     assert whole["current_review_observation_cid"] == review["record_cid"]
     assert whole["live_result_cid"] == opened["record_cid"]
@@ -6255,16 +6254,88 @@ def test_reviewed_physical_native_binds_planned_request_to_original_live_handle(
     assert whole_qualification["dimensions"]["proof"]["status"] == "pending"
     assert whole_eligibility["views"]["checked_lean"]["declared_eligible"] is False
 
-    wrong_pins = compiled_pins.copy()
-    path = next(iter(wrong_pins))
-    wrong_pins[path] = sha(b"fictional different compiled artifact DATA")
-    assert wrong_pins[path] != compiled_pins[path]
-    with pytest.raises(ValueError, match="whole-project compiled artifact differs from the independent pin"):
-        release.validate_uscode_release_closure_v4(
-            c["physical_request_raw"], expected_request_sha256=c["physical_request_sha256"],
-            current_review=current_review, checked_native=checked_native,
-            include_declared_eligibility=True, whole_project_artifact_sha256s=wrong_pins,
-        )
+    if exercise_refusals:
+        changed_review = dict(current_review, policy_sha256=hashlib.sha256(b"different policy").hexdigest())
+        with pytest.raises(ValueError, match="current review trust pins differ"):
+            release.validate_uscode_release_closure_v4(
+                c["physical_request_raw"], expected_request_sha256=c["physical_request_sha256"],
+                current_review=changed_review, include_declared_eligibility=True,
+                checked_native=checked_native,
+            )
+
+    if exercise_refusals:
+        wrong_pins = compiled_pins.copy()
+        path = next(iter(wrong_pins))
+        wrong_pins[path] = sha(b"fictional different compiled artifact DATA")
+        assert wrong_pins[path] != compiled_pins[path]
+        with pytest.raises(ValueError, match="whole-project compiled artifact differs from the independent pin"):
+            release.validate_uscode_release_closure_v4(
+                c["physical_request_raw"], expected_request_sha256=c["physical_request_sha256"],
+                current_review=current_review, checked_native=checked_native,
+                include_declared_eligibility=True, whole_project_artifact_sha256s=wrong_pins,
+            )
+    return closed, whole
+
+
+def test_reviewed_physical_native_binds_planned_request_to_original_live_handle(
+        bound_norm_installed_lake, reviewed_physical_realization_native_control_v2, tmp_path):
+    _check_reviewed_physical_native_plan_and_live_handle(
+        bound_norm_installed_lake, reviewed_physical_realization_native_control_v2, tmp_path)
+
+
+@pytest.fixture(scope="module")
+def reviewed_official_dual_view_realization_native_control_v2(bound_norm_installed_lake, tmp_path_factory):
+    # Resolve the existing installed toolchain opt-in before materializing the
+    # signed official HTML and retained local Parquet/caches.
+    from tests.unit.logic.autoformal import test_corpus_release_cli as fixture
+
+    directory = tmp_path_factory.mktemp("official-dual-view-physical-native-v2")
+    material = fixture._mixed_physical_material(directory / "material", official_dual_view=True)
+    return material, fixture.reviewed_physical_whole_norm_control_v2(material)
+
+
+def test_reviewed_official_dual_view_installed_native_checks_both_definition_uses(
+        bound_norm_installed_lake, reviewed_official_dual_view_realization_native_control_v2, tmp_path):
+    material, control = reviewed_official_dual_view_realization_native_control_v2
+    manifest = control["preparation"].to_dict()
+    admission = control["admission"]
+    assert admission["fixture_only"] is admission["semantic_use_eligible"] is True
+    assert "proof_obligation" in admission["permitted_uses"]
+    reviews = admission["review_authority"]["reviews"]
+    assert len(reviews) == len({row["principal_id"] for row in reviews}) == 2
+    assert all(row["status"] == "authenticated" and row["signature_status"] == "valid" for row in reviews)
+    assert len({claim["key_id"] for claim in control["case"]["reviews"]}) == 2
+
+    crosswalk = manifest["physical_context"]["physical_source_bindings"]
+    assert crosswalk["profile"] == "official-html-dual-view-complete-reviewed-graph/v1"
+    bounds = crosswalk["unit_bindings"]
+    assert [row["law_row_ordinal"] for row in bounds] == [0, 1, 2]
+    assert [row["physical_selector"] for row in bounds] == [
+        row["physical_selector"] for row in material["mapping"]["units"]
+    ]
+    assert [row["source_occurrence_cid"] for row in bounds] == [
+        row["occurrence"]["record_cid"] for row in material["units"]
+    ]
+    definition, *uses = bounds
+    assert len({row["source_occurrence_cid"] for row in uses}) == 2
+    use_records = control["graph"]["definition_use_records"]
+    applications = manifest["definition_applications"]
+    assert len(use_records) == len(applications) == len(uses) == 2
+    for binding, use, application in zip(uses, use_records, applications, strict=True):
+        assert application["unit_id"] == use["use_unit_id"] == binding["unit_id"]
+        assert application["definition_unit_id"] == use["definition_unit_id"] == definition["unit_id"]
+        assert application["definition_use_record_cid"] == use["record_cid"]
+        assert use["use_occurrence_cid"] == binding["source_occurrence_cid"]
+
+    closed, whole = _check_reviewed_physical_native_plan_and_live_handle(
+        bound_norm_installed_lake, control, tmp_path, exercise_refusals=False)
+    assert closed["physical_crosswalk"] == crosswalk
+    assert len(whole["obligations"]) == 30
+    assert all(row["axiom_dependencies"] == [] for row in whole["obligations"])
+    bindings = [row for row in manifest["theorem_bindings"]
+                if row["binding"]["kind"] == "whole_norm_definition_expansion"]
+    assert [row["binding"]["unit_id"] for row in bindings] == [row["unit_id"] for row in uses]
+    assert {row["theorem"] for row in bindings} <= {row["declaration"] for row in whole["obligations"]}
 
 
 def test_physical_whole_project_output_accounting_seals_exact_utf8_and_packet_bytes():

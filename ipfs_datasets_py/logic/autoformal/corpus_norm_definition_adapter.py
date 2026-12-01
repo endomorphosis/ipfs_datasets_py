@@ -849,7 +849,7 @@ def prepare_reviewed_norm_graph_entity_selectors_v1(*, component_id, interpretat
               and len(set(parents)) == len(parents), "invalid or duplicate proposed parent unit")
         dependency_edges.extend({"dependent_id": unit_id, "dependency_id": parent} for parent in parents)
 
-    applied, definition_symbols = set(), {}
+    applied, governed, definition_symbols = set(), set(), {}
     for use in definition_uses:
         contracts.require_keys(use, {"definition_unit_id", "defined_predicate", "use_unit_id"},
                                "proposed definition use")
@@ -861,7 +861,11 @@ def prepare_reviewed_norm_graph_entity_selectors_v1(*, component_id, interpretat
         _need(by_id.get(definition) == "definition" and by_id.get(target) == "norm",
               "proposed definition use requires definition and norm endpoints")
         _need((definition, target) not in applied, "duplicate proposed definition use")
+        # Admission requires each application to cover every typed path for this predicate.
+        _need((target, symbol) not in governed,
+              "competing governing definitions for one typed use remain unresolved")
         applied.add((definition, target))
+        governed.add((target, symbol))
         dependency_edges.append({"dependent_id": target, "dependency_id": definition})
     definitions = {identity for identity, kind in by_id.items() if kind == "definition"}
     norms = set(by_id) - definitions
