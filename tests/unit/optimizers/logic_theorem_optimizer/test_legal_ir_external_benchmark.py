@@ -1054,3 +1054,99 @@ def test_external_benchmark_retains_actor_action_boundaries(rotate):
     assert (semantic["scores"]["obligation_equivalence"] < 1.0) is rotate
     assert result.block_reasons == (("semantic_equivalence_failed",) if rotate else ())
     assert report.to_dict()["external_validity"]["accepted_packet_count"] == (1 if rotate else 2)
+
+
+@pytest.mark.parametrize("node_key,link_key,layout", [
+    ("id", "edges", "source-target"),
+    ("node_id", "edges", "from-to"),
+    ("id", "relationships", "subject-object"),
+    ("id", "edges", "positional"),
+])
+@pytest.mark.parametrize("change", [
+    "reordered", "renamed", "date-ids", "modal-ids", "id-alias", "disconnected",
+])
+def test_external_benchmark_preserves_connectivity_with_repeated_labels(node_key, link_key, layout, change):
+    """Each fictional provision cites one other provision and has one incoming citation."""
+    from dataclasses import replace
+
+    def graph(ids, targets):
+        nodes = [{node_key: key, "label": "provision"} for key in ids]
+        links = []
+        for source, index in zip(ids, targets, strict=True):
+            target = ids[index]
+            if layout == "positional":
+                links.append([source, "cites", target])
+            elif layout == "subject-object":
+                links.append({"subject": source, "predicate": "cites", "object": target})
+            elif layout == "from-to":
+                links.append({"from": source, "type": "cites", "to": target})
+            else:
+                links.append({"source": source, "label": "cites", "target": target})
+        return {"nodes": nodes, link_key: links}
+
+    selected, control = _packets()
+    ids = ("a", "b", "c", "d", "e", "f")
+    cycle = (1, 2, 3, 4, 5, 0)
+    reference = selected.to_dict()["reference_ir"]
+    reference["graph"] = graph(ids, cycle)
+    selected = replace(selected, reference_ir=reference)
+    prediction = _prediction(selected)
+    candidate = selected.to_dict()["reference_ir"]
+    if change == "renamed":
+        ids = ("r", "m", "t", "n", "q", "s")
+    elif change == "date-ids":
+        ids = tuple(f"n-2026-01-{i:02}" for i in range(1, 7))
+    elif change == "modal-ids":
+        ids = tuple(f"may-{key}" for key in ids)
+    elif change == "id-alias":
+        node_key = "id" if node_key == "node_id" else "node_id"
+    # Two disjoint triangles preserve the number of vertices, edges and citations per vertex.
+    targets = (1, 2, 0, 4, 5, 3) if change == "disconnected" else cycle
+    candidate["graph"] = graph(ids, targets)
+    candidate["graph"]["nodes"].reverse()
+    candidate["graph"][link_key].reverse()
+    prediction["candidate_ir"] = candidate
+
+    report = evaluate_external_legal_expert_benchmark(
+        [selected, control], [prediction, _prediction(control)],
+    )
+    result, retained = report.packet_results
+    semantic = result.detail["semantic_equivalence"]
+    assert retained.accepted and semantic["complete"]
+    assert all(value == 1.0 for name, value in semantic["scores"].items()
+               if name != "graph_isomorphism")
+    changed = change == "disconnected"
+    assert result.accepted is (not changed)
+    assert (semantic["scores"]["graph_isomorphism"] < 1.0) is changed
+    assert result.block_reasons == (("semantic_equivalence_failed",) if changed else ())
+    assert report.to_dict()["external_validity"]["accepted_packet_count"] == (1 if changed else 2)
+
+
+@pytest.mark.parametrize("fault", ["duplicate-id", "unresolved-endpoint", "conflicting-source"])
+def test_external_benchmark_withholds_credit_for_unresolved_graph_even_on_exact_copy(fault):
+    from dataclasses import replace
+
+    selected, control = _packets()
+    reference = selected.to_dict()["reference_ir"]
+    graph = reference["graph"]
+    first, second = graph["nodes"]
+    link = graph["edges"][0]
+    if fault == "duplicate-id":
+        graph["nodes"].append({**second, "id": first["id"]})
+    elif fault == "unresolved-endpoint":
+        link["target"] = "unlisted"
+    else:
+        link["from"] = second["id"]
+    selected = replace(selected, reference_ir=reference)
+
+    report = evaluate_external_legal_expert_benchmark(
+        [selected, control], [_prediction(selected), _prediction(control)],
+    )
+    result, retained = report.packet_results
+    semantic = result.detail["semantic_equivalence"]
+    assert retained.accepted
+    assert not result.accepted
+    assert not semantic["complete"]
+    assert "graph_isomorphism" in semantic["missing_metrics"]
+    assert result.scores["semantic_equivalence"] == 0.0
+    assert report.to_dict()["external_validity"]["accepted_packet_count"] == 1

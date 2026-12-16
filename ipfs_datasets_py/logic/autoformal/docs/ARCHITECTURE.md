@@ -879,3 +879,28 @@ A literal pipe within a name stays part of that name. Reordering rules
 or renaming node IDs while preserving their labels leaves the comparison
 unchanged. These internal signatures do not establish that a source
 supports a particular duty or relationship.
+
+## Connectivity in reported graphs
+
+Two provisions may have the same label and refer to different provisions.
+The legacy evaluator therefore requires a single vertex mapping that
+preserves the directed links, their labels and their multiplicities.
+The mapping also preserves isolated vertices, self-loops and the full
+reported attributes of vertices and links. A list of triples represents
+literal terms. It preserves repeated occurrences.
+
+With an explicit vertex table, endpoint identifiers are addresses.
+They cannot supply a reported date, obligation or permission. A vertex
+without an explicit ID may be referenced by its index or a unique name.
+A repeated ID, missing endpoint or ambiguous reference leaves graph
+agreement unmeasured. The same applies to incomplete triples.
+
+The scorer retains partial credit for differing label sets. Matching
+labels alone never establish full credit. The dependency-free comparison
+first tests a complete correspondence within groups of similar vertices.
+If needed it searches alternatives, checking both directions against
+vertices already matched. The search uses a deterministic budget of
+500,000 units for candidates and prefix comparisons. Exhaustion yields
+`comparison_budget_exhausted` and a missing graph metric. The default
+promotion gate and the external benchmark withhold credit even if a
+caller also supplies a perfect graph score.

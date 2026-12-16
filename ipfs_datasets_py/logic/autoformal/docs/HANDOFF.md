@@ -6307,3 +6307,31 @@ cases, including the preceding 504 in their original order. These
 fictional cases exercise the reported fields in the legacy evaluator.
 Statutory meaning, graph admission, Lean proof and model evaluation
 remain unverified by these tests.
+
+## LIR-23 verifies graph connectivity when labels repeat
+
+The earlier evaluator accepted a six-node citation cycle and two
+separate triangles as equivalent. Every node had the same label, one
+incoming citation and one outgoing citation. Comparing the set of
+labels lost the distinction. The
+[semantic scorer](../../../optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py)
+now checks the [actual connections](ARCHITECTURE.md#connectivity-in-reported-graphs).
+The benchmark also accepts harmless changes of vertex IDs, including
+IDs containing dates or modal words.
+
+On December 16, 2026, 38 of 48 new scorer checks and seven of the
+first 12 external benchmark cases failed on the published baseline.
+Intermediate failures included a stale diagnostic variable and overly
+strict handling of multiple link attributes and implicit names.
+After correction, the normal and isolated local runs passed the same
+664 unique cases. They retained all 565 preceding tests in order and
+added 72 scorer and 27 benchmark cases.
+
+An independent local comparison against NetworkX 3.6.1 used 1,510
+synthetic directed graph pairs. Before the connectivity correction,
+571 different pairs received full graph credit. The final evaluator
+agreed with the independent comparison on all 810 equivalent and 700
+different pairs. This includes every three-vertex directed graph with
+optional loops as a reference, with two comparisons per reference.
+NetworkX was used only for the independent check. These results do
+not establish legal source correspondence, admission or Lean proof.

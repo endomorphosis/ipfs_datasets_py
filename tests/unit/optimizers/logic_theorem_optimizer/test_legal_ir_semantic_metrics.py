@@ -1562,3 +1562,288 @@ def test_graph_promotion_preserves_label_boundaries(collection, positional, boun
     family = gate.family_results["knowledge_graphs"]
     assert gate.accepted is (not rotate)
     assert set(family.threshold_failures) == ({GRAPH_ISOMORPHISM} if rotate else set())
+
+
+# Exact reported graph topology: fixture evidence only, without Native/model claims.
+def _topology_graph_ir(size, edges, *, collection="edges", style="named", renamed=False):
+    reference = _reference_ir()
+    names = [f"renamed-{size - i}" if renamed else f"n{i}" for i in range(size)]
+    id_field = "node_id" if style == "node_id" else "id"
+    nodes = [{id_field: names[i], "label": "entity", "type": "vertex"} for i in range(size)]
+    rows = []
+    for source, target in edges:
+        if style == "positional":
+            rows.append([names[source], "relates", names[target]])
+        elif style == "aliases":
+            rows.append({"from": names[source], "to": names[target], "predicate": "relates"})
+        else:
+            rows.append({"source": names[source], "target": names[target], "label": "relates"})
+    if renamed:
+        nodes.reverse()
+        rows.reverse()
+    reference["graph"] = {"nodes": nodes, collection: rows}
+    return reference
+
+
+def _topology_pair(name):
+    def undirected(rows):
+        return sorted({edge for a, b in rows for edge in ((a, b), (b, a))})
+
+    if name == "six_cycle_two_triangles":
+        return (6, [(i, (i + 1) % 6) for i in range(6)],
+                [(i, 3 * (i // 3) + (i + 1) % 3) for i in range(6)])
+    if name == "bipartite_prism":
+        return (6, undirected((i, j) for i in range(3) for j in range(3, 6)),
+                undirected([(0, 1), (1, 2), (0, 2), (3, 4), (4, 5), (3, 5),
+                            (0, 3), (1, 4), (2, 5)]))
+    assert name == "rook_shrikhande"
+    rook = [(4 * i + j, 4 * k + l) for i in range(4) for j in range(4)
+            for k in range(4) for l in range(4)
+            if (i, j) != (k, l) and (i == k or j == l)]
+    shrikhande = [(4 * i + j, 4 * ((i + a) % 4) + (j + b) % 4)
+                  for i in range(4) for j in range(4)
+                  for a, b in [(1, 0), (3, 0), (0, 1), (0, 3), (1, 1), (3, 3)]]
+    return 16, rook, shrikhande
+
+
+def _topology_raw_gate(reference, candidate, *, reported_perfect=False):
+    def report(value):
+        pair = {"reference_ir": reference, "candidate_ir": value}
+        if reported_perfect:
+            pair.update(_all_semantic_scores())
+        return {"view_family_metrics": {"knowledge_graphs": pair}}
+
+    return compare_legal_ir_semantic_equivalence(
+        report(reference), report(candidate),
+        config=SemanticEquivalenceConfig(families=("knowledge_graphs",)),
+    )
+
+
+@pytest.mark.parametrize("name", ["six_cycle_two_triangles", "bipartite_prism", "rook_shrikhande"])
+@pytest.mark.parametrize("collection", ["edges", "relationships"])
+def test_graph_topology_rejects_nonisomorphic_graphs_with_the_same_local_tokens(name, collection):
+    size, left, right = _topology_pair(name)
+    assert len(left) == len(right)
+    assert sorted(sum(a == node for a, _ in left) for node in range(size)) == sorted(
+        sum(a == node for a, _ in right) for node in range(size))
+    reference = _topology_graph_ir(size, left, collection=collection)
+    candidate = _topology_graph_ir(size, right, collection=collection)
+    snapshots = deepcopy((reference, candidate))
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="knowledge_graphs")
+    assert result.scores[GRAPH_ISOMORPHISM] == 0.0
+    assert result.complete
+    assert not _topology_raw_gate(reference, candidate, reported_perfect=True).accepted
+    assert (reference, candidate) == snapshots
+
+
+@pytest.mark.parametrize("name", ["six_cycle_two_triangles", "bipartite_prism", "rook_shrikhande"])
+@pytest.mark.parametrize("style", ["named", "node_id", "positional", "aliases"])
+def test_graph_topology_retains_symmetric_alpha_renamed_reordered_positives(name, style):
+    size, edges, _ = _topology_pair(name)
+    reference = _topology_graph_ir(size, edges, style=style)
+    candidate = _topology_graph_ir(size, edges, style=style, renamed=True)
+    snapshots = deepcopy((reference, candidate))
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="knowledge_graphs")
+    assert result.complete
+    assert result.scores[GRAPH_ISOMORPHISM] == 1.0
+    assert _topology_raw_gate(reference, candidate).accepted
+    assert (reference, candidate) == snapshots
+
+
+@pytest.mark.parametrize("collection", ["edges", "relationships"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_graph_topology_preserves_two_field_positional_edge_alias(collection, reverse):
+    reference = _topology_graph_ir(3, [(0, 1), (1, 2)], collection=collection)
+    candidate = _topology_graph_ir(3, [(0, 1), (1, 2)], collection=collection, renamed=reverse)
+    for value in (reference, candidate):
+        value["graph"][collection] = [[row["source"], row["target"]] for row in value["graph"][collection]]
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="knowledge_graphs")
+    assert result.complete
+    assert result.scores[GRAPH_ISOMORPHISM] == 1.0
+    assert _topology_raw_gate(reference, candidate).accepted
+
+
+@pytest.mark.parametrize("damage", ["direction", "parallel_edge", "self_loop", "isolated_vertex",
+                                     "node_type", "node_name", "edge_extra_type", "edge_extra_predicate",
+                                     "coexisting_relationships"])
+def test_graph_topology_preserves_direction_multiplicity_isolates_and_coexisting_fields(damage):
+    reference = _topology_graph_ir(3, [(0, 1), (1, 2), (1, 1)])
+    # Unique labels make the direction mutation distinguishable from a rename.
+    for index, node in enumerate(reference["graph"]["nodes"]):
+        node["label"] = ["agency", "court", "notice"][index]
+        node["name"] = ["Agency", "Court", "Notice"][index]
+    for row in reference["graph"]["edges"]:
+        row["type"] = "legal_relation"
+        row["predicate"] = "reported_link"
+    candidate = deepcopy(reference)
+    graph = candidate["graph"]
+    if damage == "direction":
+        graph["edges"][0]["source"], graph["edges"][0]["target"] = "n1", "n0"
+    elif damage == "parallel_edge":
+        graph["edges"].append(deepcopy(graph["edges"][0]))
+    elif damage == "self_loop":
+        graph["edges"][-1]["source"] = graph["edges"][-1]["target"] = "n0"
+    elif damage == "isolated_vertex":
+        graph["nodes"].append({"id": "extra", "label": "notice", "name": "Notice", "type": "vertex"})
+    elif damage == "node_type":
+        graph["nodes"][0]["type"] = "institution"
+    elif damage == "node_name":
+        graph["nodes"][0]["name"] = "Different Agency"
+    elif damage == "edge_extra_type":
+        graph["edges"][0]["type"] = "different_relation"
+    elif damage == "edge_extra_predicate":
+        graph["edges"][0]["predicate"] = "different_link"
+    else:
+        graph["relationships"] = [{"source": "n2", "target": "n0", "label": "relates"}]
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="knowledge_graphs")
+    assert result.scores.get(GRAPH_ISOMORPHISM, 0.0) < 1.0
+    assert not _topology_raw_gate(reference, candidate, reported_perfect=True).accepted
+
+
+@pytest.mark.parametrize("damage", ["duplicate_id", "duplicate_node_id", "dangling_endpoint",
+                                     "conflicting_endpoint_alias", "conflicting_identity_alias"])
+@pytest.mark.parametrize("side", ["reference", "candidate", "both"])
+def test_graph_topology_malformed_copies_remain_missing_despite_perfect_reported_scores(damage, side):
+    reference = _topology_graph_ir(3, [(0, 1), (1, 2)])
+    candidate = deepcopy(reference)
+    for value in ([reference] if side == "reference" else [candidate] if side == "candidate"
+                  else [reference, candidate]):
+        graph = value["graph"]
+        if damage == "duplicate_id":
+            graph["nodes"][1]["id"] = graph["nodes"][0]["id"]
+        elif damage == "duplicate_node_id":
+            for node in graph["nodes"]:
+                node["node_id"] = node.pop("id")
+            graph["nodes"][1]["node_id"] = graph["nodes"][0]["node_id"]
+        elif damage == "dangling_endpoint":
+            graph["edges"][0]["target"] = "not-a-declared-vertex"
+        elif damage == "conflicting_endpoint_alias":
+            graph["edges"][0]["from"] = "n2"
+        else:
+            graph["nodes"][0]["node_id"] = "different-identity"
+    snapshots = deepcopy((reference, candidate))
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="knowledge_graphs")
+    assert GRAPH_ISOMORPHISM in result.missing_metrics
+    assert GRAPH_ISOMORPHISM not in result.scores
+    assert not result.complete
+    merged = semantic_equivalence_from_metrics(
+        {**_all_semantic_scores(), "reference_ir": reference, "candidate_ir": candidate},
+        family="knowledge_graphs")
+    assert GRAPH_ISOMORPHISM in merged.missing_metrics
+    assert GRAPH_ISOMORPHISM not in merged.scores
+    assert not _topology_raw_gate(reference, candidate, reported_perfect=True).accepted
+    assert (reference, candidate) == snapshots
+
+
+@pytest.mark.parametrize("collection", ["edges", "relationships"])
+def test_graph_topology_edge_only_inputs_cannot_be_silently_scored_as_an_empty_graph(collection):
+    reference = _topology_graph_ir(3, [(0, 1), (1, 2)], collection=collection)
+    candidate = _topology_graph_ir(3, [(0, 1), (0, 2)], collection=collection)
+    for value in (reference, candidate):
+        del value["graph"]["nodes"]
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="knowledge_graphs")
+    assert result.scores.get(GRAPH_ISOMORPHISM, 0.0) < 1.0
+    assert not _topology_raw_gate(reference, candidate, reported_perfect=True).accepted
+
+
+@pytest.mark.parametrize("equivalent", [True, False], ids=["isomorphic", "different"])
+def test_graph_search_exhaustion_withholds_credit_for_perfect_report(monkeypatch, equivalent):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    size, cycle, triangles = _topology_pair("six_cycle_two_triangles")
+    reference = _topology_graph_ir(size, cycle)
+    candidate = _topology_graph_ir(size, cycle if equivalent else triangles, renamed=True)
+    assert _topology_raw_gate(reference, candidate).accepted is equivalent
+
+    monkeypatch.setattr(metrics, "_GRAPH_MATCH_BUDGET", 0)
+    gate = _topology_raw_gate(reference, candidate, reported_perfect=True)
+    after = gate.family_results["knowledge_graphs"].after
+    assert not gate.accepted
+    assert after.detail["graph_comparison"] == "comparison_budget_exhausted"
+    assert after.missing_metrics == (GRAPH_ISOMORPHISM,)
+    assert GRAPH_ISOMORPHISM not in after.scores
+
+
+@pytest.mark.parametrize("attribute", ["label", "type", "predicate"])
+def test_incident_graph_link_attributes_are_measured_together(attribute):
+    reference = _topology_graph_ir(3, [(0, 1), (1, 2)])
+    first, second = reference["graph"]["edges"]
+    first.update(label="notice", type="exception", predicate="waives")
+    second.update(label="registry", type="definition", predicate="defines")
+    assert _topology_raw_gate(reference, deepcopy(reference)).accepted
+
+    changed = deepcopy(reference)
+    left, right = changed["graph"]["edges"]
+    left[attribute], right[attribute] = right[attribute], left[attribute]
+    result = evaluate_legal_ir_semantic_equivalence(reference, changed, family="knowledge_graphs")
+    assert result.complete
+    assert result.scores[GRAPH_ISOMORPHISM] < 1.0
+    assert not _topology_raw_gate(reference, changed, reported_perfect=True).accepted
+
+
+def test_graph_relation_labels_require_one_shared_vertex_mapping():
+    # Each of the two relations forms a directed cycle. Keeping "cites" fixed
+    # permits only rotations, none of which reverses "limits".
+    edges = [(i, (i + 1) % 5) for i in range(5)]
+    reference = _topology_graph_ir(5, edges)
+    candidate = deepcopy(reference)
+    for graph, step in ((reference["graph"], 2), (candidate["graph"], 3)):
+        for row in graph["edges"]:
+            row["label"] = "cites"
+        graph["edges"].extend(
+            {"source": f"n{i}", "target": f"n{(i + step) % 5}", "label": "limits"}
+            for i in range(5)
+        )
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="knowledge_graphs")
+    assert result.complete and result.scores[GRAPH_ISOMORPHISM] == 0.0
+    assert not _topology_raw_gate(reference, candidate, reported_perfect=True).accepted
+
+
+@pytest.mark.parametrize("addressing", ["name", "index"])
+@pytest.mark.parametrize("style", ["string", "label", "name"])
+def test_graph_links_resolve_unique_implicit_vertices(style, addressing):
+    reference = _reference_ir()
+    names = ["agency", "notice"]
+    nodes = names if style == "string" else [{style: name} for name in names]
+    start, end = names if addressing == "name" else ("0", "1")
+    reference["graph"] = {"nodes": nodes, "edges": [[start, "files", end]]}
+    assert _topology_raw_gate(reference, deepcopy(reference)).accepted
+    reversed_edge = deepcopy(reference)
+    reversed_edge["graph"]["edges"] = [[end, "files", start]]
+    result = evaluate_legal_ir_semantic_equivalence(reference, reversed_edge, family="kg")
+    assert result.complete and result.scores[GRAPH_ISOMORPHISM] < 1.0
+
+
+@pytest.mark.parametrize("nodes", [
+    ["agency", "agency"],
+    [{"id": "a", "label": "agency"}, {"id": "b", "label": "notice"}],
+])
+def test_implicit_address_must_be_unique_and_cannot_replace_explicit_id(nodes):
+    reference = _reference_ir()
+    reference["graph"] = {"nodes": nodes, "edges": [["agency", "refers", "agency"]]}
+    result = semantic_equivalence_from_metrics(
+        {**_all_semantic_scores(), "reference_ir": reference, "candidate_ir": deepcopy(reference)},
+        family="kg",
+    )
+    assert GRAPH_ISOMORPHISM in result.missing_metrics
+    assert GRAPH_ISOMORPHISM not in result.scores
+
+
+@pytest.mark.parametrize("collection", ["triples", "kg_triples"])
+@pytest.mark.parametrize("triple", [
+    {"subject": "agency", "predicate": "files"},
+    {"subject": "agency", "s": "court", "predicate": "files", "object": "notice"},
+    {"s": "agency", "p": "files", "relation": "revokes", "o": "notice"},
+    {"s": "agency", "p": "files", "o": "notice", "object": "order"},
+    ["agency", "", "notice"],
+])
+def test_incomplete_or_ambiguous_triple_withholds_graph_metric(collection, triple):
+    reference = _reference_ir()
+    reference["graph"] = {collection: [triple]}
+    result = semantic_equivalence_from_metrics(
+        {**_all_semantic_scores(), "reference_ir": reference, "candidate_ir": deepcopy(reference)},
+        family="kg",
+    )
+    assert GRAPH_ISOMORPHISM in result.missing_metrics
+    assert GRAPH_ISOMORPHISM not in result.scores
+    assert not _topology_raw_gate(reference, deepcopy(reference), reported_perfect=True).accepted

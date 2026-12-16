@@ -24,6 +24,7 @@ import hashlib
 import json
 import math
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -327,6 +328,36 @@ def _legacy_ir_without_round_trip_observations(value: Any) -> Any:
     return value
 
 
+def _without_graph_addresses(value: Any) -> Any:
+    """Keep vertex IDs out of text, date and structure comparisons.
+
+    The graph comparison still receives the original endpoints. For example,
+    a node named "may-2026-01-01" does not itself report permission or a date.
+    """
+    graph = value.get("graph") if isinstance(value, Mapping) else None
+    if not isinstance(graph, Mapping) or not isinstance(graph.get("nodes"), (list, tuple)):
+        return value
+
+    def without_endpoints(link: Any) -> Any:
+        if isinstance(link, Mapping):
+            endpoints = {"source", "from", "subject", "target", "to", "object"}
+            return {key: "" if key in endpoints else item for key, item in link.items()}
+        if isinstance(link, (list, tuple)) and len(link) in (2, 3):
+            return ["", *link[1:-1], ""]
+        return link
+
+    view = dict(graph)
+    view["nodes"] = [
+        {key: item for key, item in node.items() if key not in {"id", "node_id"}}
+        if isinstance(node, Mapping) else node
+        for node in graph["nodes"]
+    ]
+    for key in ("edges", "relationships"):
+        if isinstance(graph.get(key), (list, tuple)):
+            view[key] = [without_endpoints(link) for link in graph[key]]
+    return {**value, "graph": view}
+
+
 def evaluate_legal_ir_semantic_equivalence(
     reference_ir: Any,
     candidate_ir: Any,
@@ -344,14 +375,14 @@ def evaluate_legal_ir_semantic_equivalence(
     family_name = _canonical_family_or_unscoped(family)
     reference = _legacy_ir_without_round_trip_observations(reference_ir)
     candidate = _legacy_ir_without_round_trip_observations(candidate_ir)
-    structural_left = _structural_signature(reference)
-    structural_right = _structural_signature(candidate)
-    obligations_left = _obligation_signature(reference)
-    obligations_right = _obligation_signature(candidate)
-    graph_left = _graph_signature(reference)
-    graph_right = _graph_signature(candidate)
-    temporal_left = _temporal_window_signature(reference)
-    temporal_right = _temporal_window_signature(candidate)
+    reference_content = _without_graph_addresses(reference)
+    candidate_content = _without_graph_addresses(candidate)
+    structural_left = _structural_signature(reference_content)
+    structural_right = _structural_signature(candidate_content)
+    obligations_left = _obligation_signature(reference_content)
+    obligations_right = _obligation_signature(candidate_content)
+    temporal_left = _temporal_window_signature(reference_content)
+    temporal_right = _temporal_window_signature(candidate_content)
     decompiler_left, round_trip_left = _legacy_round_trip_observation(reference_ir)
     decompiler_right, round_trip_right = _legacy_round_trip_observation(candidate_ir)
     unsupported_left = _legacy_raw_ir_unsupported_paths(reference_ir)
@@ -368,10 +399,26 @@ def evaluate_legal_ir_semantic_equivalence(
             obligations_left,
             obligations_right,
         ),
-        GRAPH_ISOMORPHISM: _empty_aware_similarity(graph_left, graph_right),
         PROOF_OBLIGATION_DELTA_SCORE: _proof_delta_score(proof_left, proof_right),
     }
     missing: set[str] = set()
+    graph_status = "unsupported_graph"
+    graph_score = None
+    graph_left = graph_right = None
+    if not any(path.startswith(("/graph:", "/graph/")) for paths in (unsupported_left, unsupported_right)
+               for path in paths):
+        left, right = _reported_graph(reference), _reported_graph(candidate)
+        if left is None or right is None:
+            graph_status = "unresolved_graph"
+        else:
+            graph_left, graph_right = left.signatures(), right.signatures()
+            similarity = _empty_aware_similarity(graph_left, graph_right)
+            graph_score = similarity if similarity < 1.0 else _graph_score(left, right)
+            graph_status = "measured" if graph_score is not None else "comparison_budget_exhausted"
+    if graph_score is None:
+        missing.add(GRAPH_ISOMORPHISM)
+    else:
+        scores[GRAPH_ISOMORPHISM] = graph_score
     # An absent window and an explicit window we cannot measure are different
     # observations, even when both produce the same empty or partial signature.
     if any(re.match(r"/rules/\d+/temporal_window(?:/|:)", path)
@@ -409,6 +456,7 @@ def evaluate_legal_ir_semantic_equivalence(
                 "canonical_typed_ir_validated": False,
                 "legal_source_correspondence_verified": False,
             },
+            "graph_comparison": graph_status,
             "round_trip_evidence": {
                 "reference": round_trip_left,
                 "candidate": round_trip_right,
@@ -420,8 +468,8 @@ def evaluate_legal_ir_semantic_equivalence(
                 "reference": None if counterexamples_left is None else len(counterexamples_left),
             },
             "graph_signature_sizes": {
-                "candidate": len(graph_right),
-                "reference": len(graph_left),
+                "candidate": None if graph_right is None else len(graph_right),
+                "reference": None if graph_left is None else len(graph_left),
             },
             "obligation_signature_sizes": {
                 "candidate": len(obligations_right),
@@ -460,7 +508,7 @@ def semantic_equivalence_from_metrics(
             return computed
         merged = dict(explicit)
         merged.update(computed.scores)
-        for metric in (COUNTEREXAMPLE_EQUIVALENCE, TEMPORAL_WINDOW_AGREEMENT):
+        for metric in (COUNTEREXAMPLE_EQUIVALENCE, TEMPORAL_WINDOW_AGREEMENT, GRAPH_ISOMORPHISM):
             if metric in computed.missing_metrics:
                 merged.pop(metric, None)
         raw_deltas = _explicit_proof_deltas(source)
@@ -1084,41 +1132,157 @@ def _counterexample_signature(
     )
 
 
-def _graph_signature(value: Any) -> frozenset[str]:
-    signatures: set[str] = set()
+# Count candidate and endpoint checks, independent of machine speed. If a
+# symmetric graph exceeds this budget it cannot supply a measured score.
+_GRAPH_MATCH_BUDGET = 500_000
 
-    def visit(item: Any) -> None:
-        if isinstance(item, Mapping):
-            if "triples" in item and isinstance(item["triples"], Sequence):
-                for triple in item["triples"]:
-                    triple_sig = _triple_signature(triple)
-                    if triple_sig:
-                        signatures.add(triple_sig)
-            if "kg_triples" in item and isinstance(item["kg_triples"], Sequence):
-                for triple in item["kg_triples"]:
-                    triple_sig = _triple_signature(triple)
-                    if triple_sig:
-                        signatures.add(triple_sig)
-            nodes = item.get("nodes")
-            edges = item.get("edges") or item.get("relationships")
-            if isinstance(nodes, Sequence) and isinstance(edges, Sequence):
-                node_labels = _node_label_map(nodes)
-                for edge in edges:
-                    edge_sig = _edge_signature(edge, node_labels)
-                    if edge_sig:
-                        signatures.add(edge_sig)
-            for child in item.values():
-                visit(child)
-            return
-        if isinstance(item, Sequence) and not isinstance(
-            item,
-            (str, bytes, bytearray),
-        ):
-            for child in item:
-                visit(child)
 
-    visit(value)
-    return frozenset(signatures)
+@dataclass(frozen=True)
+class _ReportedGraph:
+    vertices: dict[str, tuple[str, ...]]
+    arcs: Counter[tuple[str, tuple[str, ...], str]]
+    triples: Counter[str]
+
+    def signatures(self) -> frozenset[str]:
+        """Preserve the earlier partial-credit comparison for different labels."""
+        def primary(attrs: tuple[str, ...]) -> str:
+            return next((s for s in attrs if s), "")
+
+        labels = {key: primary(attrs) for key, attrs in self.vertices.items()}
+        return frozenset(self.triples) | frozenset(
+            "edge:" + _stable_hash((labels[a], primary(relation), labels[b]))
+            for a, relation, b in self.arcs
+        )
+
+
+def _reported_graph(value: Any) -> _ReportedGraph | None:
+    """Read one vertex table and its directed links. Triples are literal terms."""
+    graph = value.get("graph", {}) if isinstance(value, Mapping) else {}
+    if not isinstance(graph, Mapping):
+        return None
+    vertices = {}
+    addresses: dict[str, set[str]] = {}
+    for index, node in enumerate(graph.get("nodes", ())):
+        if isinstance(node, str):
+            key, attrs = str(index), (_normalize_scalar(node), "", "")
+        else:
+            if "id" in node and "node_id" in node:
+                return None
+            raw_id = node.get("id", node.get("node_id", index))
+            if type(raw_id) not in (int, str):
+                return None
+            key = _normalize_scalar(raw_id)
+            attrs = tuple(_normalize_scalar(node.get(k)) for k in ("label", "name", "type"))
+        if not key or key in vertices:
+            return None
+        vertices[key] = attrs
+        addresses.setdefault(key, set()).add(key)
+        # The original compact format permits a string or a name without
+        # an ID. Resolve such links by index or by an unambiguous name.
+        if isinstance(node, str) or ("id" not in node and "node_id" not in node):
+            name = attrs[0] or attrs[1]
+            if name:
+                addresses.setdefault(name, set()).add(key)
+
+    arcs: Counter[tuple[str, tuple[str, ...], str]] = Counter()
+    for collection in ("edges", "relationships"):
+        for link in graph.get(collection, ()):
+            if isinstance(link, Mapping):
+                sources = [link[k] for k in ("source", "from", "subject") if k in link]
+                targets = [link[k] for k in ("target", "to", "object") if k in link]
+                if len(sources) != 1 or len(targets) != 1:
+                    return None
+                start, end = sources[0], targets[0]
+                relation = tuple(_normalize_scalar(link.get(k)) for k in ("label", "type", "predicate"))
+            else:
+                start, end = link[0], link[-1]
+                relation = (_normalize_scalar(link[1]) if len(link) == 3 else "", "", "")
+            starts = addresses.get(_normalize_scalar(start), ())
+            ends = addresses.get(_normalize_scalar(end), ())
+            if len(starts) != 1 or len(ends) != 1:
+                return None
+            arcs[next(iter(starts)), relation, next(iter(ends))] += 1
+    triples: Counter[str] = Counter()
+    for key in ("triples", "kg_triples"):
+        for row in graph.get(key, ()):
+            signature = _triple_signature(row)
+            if not signature:
+                return None
+            triples[signature] += 1
+    return _ReportedGraph(vertices, arcs, triples)
+
+
+def _graph_score(left: _ReportedGraph, right: _ReportedGraph) -> float | None:
+    """Full credit requires a single bijection preserving every labelled arc."""
+    if left.triples != right.triples or len(left.vertices) != len(right.vertices):
+        return 0.0
+    if left == right:
+        return 1.0
+
+    def partition(graph):
+        incident = {v: [] for v in graph.vertices}
+        links = {}
+        for (a, label, b), count in graph.arcs.items():
+            incident[a].append(("out", label, graph.vertices[b], count))
+            incident[b].append(("in", label, graph.vertices[a], count))
+            links.setdefault((a, b), {})[label] = count
+        colors = {v: (attrs, tuple(sorted(incident[v]))) for v, attrs in graph.vertices.items()}
+        return colors, links
+
+    colors, edges = partition(left)
+    other, targets = partition(right)
+    if Counter(colors.values()) != Counter(other.values()):
+        return 0.0
+    # Degree and label partitions prune the search, but equal partitions
+    # alone cannot distinguish, for example, a cycle from two triangles.
+    groups = {}
+    for v, color in other.items():
+        groups.setdefault(color, []).append(v)
+    order = sorted(colors, key=lambda v: len(groups[colors[v]]))
+    choices = [groups[colors[v]] for v in order]
+    # Test a complete mapping in linear time first. This handles unique
+    # labels and large sets of interchangeable isolated vertices directly.
+    positions = Counter()
+    mapping = {}
+    for v, options in zip(order, choices, strict=True):
+        color = colors[v]
+        mapping[v] = options[positions[color]]
+        positions[color] += 1
+    if all(targets.get((mapping[a], mapping[b])) == labels for (a, b), labels in edges.items()):
+        return 1.0
+
+    # Enumerate alternatives without changing the process recursion limit.
+    # Check both directions (including absent arcs) against the entire prefix.
+    mapping.clear()
+    used = set()
+    stack = [iter(choices[0])]
+    remaining = _GRAPH_MATCH_BUDGET
+    while stack:
+        candidate = next(stack[-1], None)
+        if candidate is None:
+            stack.pop()
+            if mapping:
+                used.remove(mapping.pop(order[len(mapping) - 1]))
+            continue
+        remaining -= 1
+        if remaining < 0:
+            return None
+        v = order[len(mapping)]
+        if candidate in used or edges.get((v, v)) != targets.get((candidate, candidate)):
+            continue
+        remaining -= len(mapping)
+        if remaining < 0:
+            return None
+        if any(edges.get((v, u)) != targets.get((candidate, t)) or
+               edges.get((u, v)) != targets.get((t, candidate))
+               for u, t in mapping.items()):
+            continue
+        mapping[v] = candidate
+        used.add(candidate)
+        if len(mapping) == len(order):
+            return 1.0
+        stack.append(iter(choices[len(mapping)]))
+    return 0.0
 
 
 def _temporal_window_signature(value: Any) -> frozenset[str]:
@@ -1243,60 +1407,17 @@ def _contextual_values(value: Any, key_markers: Sequence[str]) -> set[str]:
     return {item for item in values if item}
 
 
-def _node_label_map(nodes: Sequence[Any]) -> dict[str, str]:
-    labels: dict[str, str] = {}
-    for index, raw_node in enumerate(nodes):
-        if isinstance(raw_node, Mapping):
-            raw_id = raw_node.get("id", raw_node.get("node_id", index))
-            label = raw_node.get("label") or raw_node.get("name") or raw_node.get("type") or raw_id
-        else:
-            raw_id = index
-            label = raw_node
-        labels[_normalize_scalar(raw_id)] = _normalize_scalar(label)
-    return labels
-
-
-def _edge_signature(edge: Any, node_labels: Mapping[str, str]) -> str:
-    if isinstance(edge, Mapping):
-        source = edge.get("source", edge.get("from", edge.get("subject", "")))
-        target = edge.get("target", edge.get("to", edge.get("object", "")))
-        relation = edge.get("label", edge.get("type", edge.get("predicate", "")))
-    elif isinstance(edge, Sequence) and not isinstance(edge, (str, bytes, bytearray)):
-        values = list(edge)
-        if len(values) < 2:
-            return ""
-        source = values[0]
-        relation = values[1] if len(values) > 2 else ""
-        target = values[2] if len(values) > 2 else values[1]
-    else:
-        return ""
-    source_label = node_labels.get(_normalize_scalar(source), _normalize_scalar(source))
-    target_label = node_labels.get(_normalize_scalar(target), _normalize_scalar(target))
-    # Keep edge and triple fields distinct even when a label contains a pipe.
-    return "edge:" + _stable_hash(
-        (
-            _normalize_scalar(source_label),
-            _normalize_scalar(relation),
-            _normalize_scalar(target_label),
-        )
-    )
-
-
 def _triple_signature(triple: Any) -> str:
     if isinstance(triple, Mapping):
-        subject = triple.get("subject", triple.get("s", ""))
-        predicate = triple.get("predicate", triple.get("p", triple.get("relation", "")))
-        obj = triple.get("object", triple.get("o", ""))
-    elif isinstance(triple, Sequence) and not isinstance(triple, (str, bytes, bytearray)):
-        values = list(triple)
-        if len(values) < 3:
+        fields = (("subject", "s"), ("predicate", "p", "relation"), ("object", "o"))
+        parts = [[triple[k] for k in group if k in triple] for group in fields]
+        if any(len(values) != 1 for values in parts):
             return ""
-        subject, predicate, obj = values[:3]
-    else:
+        triple = [values[0] for values in parts]
+    if not isinstance(triple, (list, tuple)) or len(triple) != 3:
         return ""
-    return "edge:" + _stable_hash(
-        (_normalize_scalar(subject), _normalize_scalar(predicate), _normalize_scalar(obj))
-    )
+    terms = tuple(_normalize_scalar(item) for item in triple)
+    return "edge:" + _stable_hash(terms) if all(terms) else ""
 
 
 def _flatten_scalars(value: Any) -> set[str]:
