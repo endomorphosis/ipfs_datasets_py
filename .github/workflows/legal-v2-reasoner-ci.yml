@@ -488,6 +488,8 @@ jobs:
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
           tests/integration/logic/backends/test_kernel_backends.py \
           tests/unit/logic/legal_ir/test_proof_cache.py \
+          tests/unit/logic/ir_core/test_claims_protocols.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_legal_formal_decoder.py \
           tests/unit/utils/test_cid_utils.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_storage_capacity.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_validation_operator_config.py \
@@ -512,6 +514,7 @@ jobs:
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v3_proof_cache_round_trip_and_exact_reuse_context \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_quoted_identifier_preserves_expected_goal \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v3_expected_declaration_distinguishes_namespaced_decoy \
+          --deselect tests/unit/optimizers/logic_theorem_optimizer/test_legal_formal_decoder.py::test_actual_guided_formulas_all_legal_lineages \
           -q --tb=short --junitxml=legal-autoformal-contracts-junit.xml
       if: ${{ matrix.group == 'contracts' }}
     - name: Run actual Lean declaration, type and dependency controls
