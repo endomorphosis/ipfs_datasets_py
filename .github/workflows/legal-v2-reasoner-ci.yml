@@ -404,6 +404,9 @@ jobs:
         - lane: admission-worksheets
           group: admission
           shard: 2
+        - lane: admission-release
+          group: admission
+          shard: 3
         - lane: cpu-0
           group: cpu
           shard: 0
@@ -458,7 +461,7 @@ jobs:
     - name: Install pinned CPU retrieval test dependency
       run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
     - name: Install the physical replay fixture dependencies
-      if: ${{ matrix.group == 'physical-replay' || matrix.lane == 'admission-worksheets' }}
+      if: ${{ matrix.group == 'physical-replay' || matrix.lane == 'admission-worksheets' || matrix.lane == 'admission-release' }}
       run: |
         python -m pip install --only-binary=:all: pyarrow==23.0.1 beautifulsoup4==4.14.3
     - name: Restore pinned Lean toolchain
@@ -1090,6 +1093,19 @@ jobs:
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_refuses_viewer_text_different_from_reviewed_law
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_viewer_corpus_may_include_unselected_sources
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_joins_viewer_id_to_payload_before_selecting
+            )
+            ;;
+          3)
+            tests=(
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_replay_requires_the_reviewed_hf_graph_and_law
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_closure_shared_reviewed_sources_span_coordinates_and_complete_entity_graph
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_mixed_physical_closure_v3_replays_complete_signed_three_cache_component
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_closure_v3_replays_complete_mixed_component_without_release_authority
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_shared_lawrow_v3_replays_two_rows_three_units_and_complete_caches
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_replay_requires_alias_of_the_selected_law_row
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_nested_definition_requires_exact_entity_coverage
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_release_refuses_reviewed_source_from_a_different_release
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_binds_fictional_reviewed_provision_alias_to_law_row
             )
             ;;
           *)

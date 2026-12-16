@@ -306,6 +306,16 @@ typed expression and source occurrence but require different generated
 instances. Validation regenerates the project against the current graph.
 The single-definition realization profile refuses multiple definitions.
 
+## Physical release comparisons
+
+The [release coordinator](guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity)
+now applies the same viewer graph and law checks on physical V2, both V3
+transports and V4. The legacy byte-only entry point keeps its original
+scope. The entity crosswalk covers the nested definition edge separately
+from structural containment. Its three evidence CIDs must match the two
+ASTs and admission in order. Physical replay can attest the correspondence
+of local artifacts while proof and legal interpretation remain pending.
+
 ## Retained type observations and storage
 
 The physical type reader checks the original theorem file and generated

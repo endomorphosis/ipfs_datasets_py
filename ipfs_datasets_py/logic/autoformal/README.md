@@ -86,7 +86,9 @@ keeps the chosen definition bound to each generated instance even when the
 source and typed expression match. Reviewed graphs now expose that choice
 as a [dependency between definitions](docs/guides/legal_corpus_norm_definition_adapter.md#nested-uses-in-reviewed-graphs).
 A source-bound example also checks that the complete supervised target
-retains the same choice. The [retained evidence checks](docs/ARCHITECTURE.md#retained-type-observations-and-storage)
+retains the same choice. [Physical release replay](docs/guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity)
+requires the viewer package and the materialized entity crosswalk to
+agree with the reviewed graph and law records. The [retained evidence checks](docs/ARCHITECTURE.md#retained-type-observations-and-storage)
 reject conflicting diagnostics and stale store observations. The fictional
 project remains uncompiled and provides no statutory admission.
 

@@ -576,7 +576,7 @@ def _fictional_dual_view_document(quote, *, unit_id, section, release_id, nonope
 
 def _physical_source_material(directory, *, source_texts=None, shared_normative_row=False,
         with_foreign_dependency=False, provision_ids=None, source_release_ids=None,
-        official_dual_view=False, nonoperative_text=""):
+        official_dual_view=False, nonoperative_text="", nested_case=None, entity_damage=None):
     import shutil
     from copy import deepcopy
     import pyarrow as pa
@@ -599,6 +599,13 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     if source_texts is not None:
         assert type(source_texts) is list and len(source_texts) == 3
         texts = list(source_texts)
+    if nested_case is not None:
+        assert official_dual_view and source_texts is None and not with_foreign_dependency
+        declaration = nested_case["declaration"]
+        instrument = declaration["governing_context"]["instrument_id"]
+        namespace = instrument.removeprefix("fixture:")
+        texts = [unit["occurrence"]["span_text"] for unit in declaration["units"]]
+        assert len(texts) == 4
     assert type(shared_normative_row) is bool
     assert type(with_foreign_dependency) is bool
     assert type(official_dual_view) is bool
@@ -608,7 +615,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     # The two normative units share the complete second law row. Their
     # occurrence selectors, rather than document/IR labels, distinguish uses.
     law_texts = [texts[0], texts[1] + "\n\n" + texts[2]] if shared_normative_row else texts
-    unit_document_ordinals = [0, 1, 1] if shared_normative_row else [0, 1, 2]
+    unit_document_ordinals = [0, 1, 1] if shared_normative_row else list(range(len(texts)))
     if provision_ids is not None:
         assert len(provision_ids) == len(law_texts)
     if source_release_ids is not None:
@@ -619,6 +626,8 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     for index, text in enumerate(law_texts):
         section = str(index + 1)
         identity = instrument + "/unit-" + section
+        if nested_case is not None:
+            identity = declaration["units"][index]["unit_id"]
         if official_dual_view:
             dual = _fictional_dual_view_document(text, unit_id=identity, section=section,
                 release_id=instrument, nonoperative_text=nonoperative_text)
@@ -798,11 +807,38 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             ],
             cross_reference_unit_ids=unit_ids + ([unit_ids[0]] if with_foreign_dependency else []),
         )
+        if nested_case is not None:
+            # The crosswalk is frozen before the final reviews. Keep its
+            # expected nested application independent of the signed graph.
+            for proposed, unit in zip(selector_inputs["units"], declaration["units"], strict=True):
+                proposed.update(kind=unit["kind"], parent_unit_ids=list(unit["parent_unit_ids"]))
+            selector_inputs["definition_uses"] = [
+                {key: use[key] for key in ("definition_unit_id", "use_unit_id", "defined_predicate")}
+                for use in declaration["definition_uses"]]
+            selector_inputs["nested_definition_uses"] = [dict(
+                use_unit_id=unit_ids[0], definition_unit_id=unit_ids[1], defined_predicate="AppointedByBoard")]
         selectors = graphs.prepare_reviewed_norm_graph_entity_selectors_v1(**selector_inputs)
         for index, selected in enumerate(selectors["nodes"]):
             node(index, selected["node_type"], selected["stable_id"])
         for selected in selectors["edges"]:
-            edge(selected["src_node"], selected["dst_node"], selected["relation"], selected["ordinal"])
+            left, right = selected["src_node"], selected["dst_node"]
+            if (entity_damage and selected["relation"] == "USES_DEFINITION"
+                    and selectors["nodes"][left]["node_type"] == "definition_assertion"):
+                # Damage the actual rows before writing Parquet, hashing the
+                # crosswalk and signing. Leave the reviewed declaration intact.
+                if entity_damage == "omitted":
+                    continue
+                if entity_damage == "ordinal":
+                    assert selected["ordinal"] is None
+                    edge(left, right, selected["relation"], 0)
+                    continue
+                if entity_damage == "reversed":
+                    left, right = right, left
+                elif entity_damage == "duplicate":
+                    edge(left, right, selected["relation"], selected["ordinal"])
+                else:
+                    raise AssertionError("unknown nested entity mutation")
+            edge(left, right, selected["relation"], selected["ordinal"])
     else:
         node("scope", "scope", None)
         node("interpretation", "interpretation", instrument + "/selected-interpretation")
@@ -874,7 +910,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         source_bindings=source_bindings, unit_document_ordinals=unit_document_ordinals,
         law_texts=law_texts, with_foreign_dependency=with_foreign_dependency,
         official_dual_view=official_dual_view, dual_documents=dual_documents,
-        graph_entity_selector_inputs=selector_inputs)
+        graph_entity_selector_inputs=selector_inputs, nested_case=nested_case)
 
 
 def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, return_control=False,
@@ -943,9 +979,13 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             version=foreign_dependency_version, evidence_refs=[dict(process_ref)]))
     # This is the ONLY review construction. The final map/file/selector
     # dependency is already frozen before preparation and detached signatures.
-    case = fixture.reviewed_norm_fixture_v2(admission, fixture_namespace=material["namespace"],
-        source_texts=material["texts"], source_bindings=material.get("source_bindings"),
-        cross_references=references, dependency_artifacts=dependency_artifacts)
+    nested_case = material.get("nested_case")
+    if nested_case is None:
+        case = fixture.reviewed_norm_fixture_v2(admission, fixture_namespace=material["namespace"],
+            source_texts=material["texts"], source_bindings=material.get("source_bindings"),
+            cross_references=references, dependency_artifacts=dependency_artifacts)
+    else:
+        assert reviewed_version == 3 and material["official_dual_view"]
     assert type(reviewed_version) is int and reviewed_version in (2, 3)
     assert type(native_transport) is str and native_transport in ("chunk-index/v1", "direct-packet/v1")
     assert native_transport == "chunk-index/v1" or reviewed_version == 3
@@ -956,10 +996,16 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_v3
         from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
         from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed_fixture
-        case["declaration"]["schema"] = admission_v3.REVIEWED_DECLARATION_SCHEMA
-        for unit in case["declaration"]["units"]:
-            unit["relational_profile"] = mixed_fixture.relational.PROFILE
-        mixed_fixture.set_mixed_ir(case)
+        if nested_case is None:
+            case["declaration"]["schema"] = admission_v3.REVIEWED_DECLARATION_SCHEMA
+            for unit in case["declaration"]["units"]:
+                unit["relational_profile"] = mixed_fixture.relational.PROFILE
+            mixed_fixture.set_mixed_ir(case)
+        else:
+            case = mixed_fixture.cloned(nested_case)
+            mixed_fixture.bind_reviewed_occurrences(case, material["source_bindings"])
+            case["declaration"]["cross_references"] = references
+            case["evidence"].update(dependency_artifacts)
         selector_inputs = material.get("graph_entity_selector_inputs")
         if selector_inputs is not None:
             declaration = case["declaration"]
@@ -1042,6 +1088,21 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             row["entry_cid"] for row in family_rows["graph_edges"]
         }
         first.update(entry_cid=replacement["record_cid"], semantic_graph_edge=replacement)
+    elif packaged_graph_variant in ("nested-evidence", "nested-companion"):
+        definitions = {row["entry_cid"] for row in family_rows["graph_nodes"]
+                       if row["semantic_graph_node"]["node_type"] == "definition_assertion"}
+        selected, = [row for row in family_rows["graph_edges"]
+                     if row["semantic_graph_edge"]["relation"] == "USES_DEFINITION"
+                     and row["semantic_graph_edge"]["src_cid"] in definitions]
+        original = selected["semantic_graph_edge"]
+        dependent_cid, parent_cid, admission_cid = original["evidence_cids"]
+        replacement = build_edge(src_cid=original["src_cid"], dst_cid=original["dst_cid"],
+            relation=original["relation"], ordinal=original["ordinal"],
+            evidence_cids=[parent_cid, dependent_cid, admission_cid])
+        assert replacement["record_cid"] != selected["entry_cid"]
+        selected["semantic_graph_edge"] = replacement
+        if packaged_graph_variant == "nested-evidence":
+            selected["entry_cid"] = replacement["record_cid"]
     elif packaged_graph_variant == "flat-edge-endpoint":
         first = family_rows["graph_edges"][0]
         edge = first["semantic_graph_edge"]
@@ -3966,6 +4027,31 @@ def test_physical_v4_current_replay_refuses_genuinely_revoked_reviewer(
     assert original["registry"]["revocation_generation"] + 1 == case["registry"]["revocation_generation"]
 
 
+@pytest.mark.parametrize("profile", ["v2", "v3", "v3-direct"])
+@pytest.mark.parametrize("variant, reason", [
+    ("edge-identity", "HF package graph differs"),
+    ("node-companion", "HF package graph differs"),
+    ("wrong-text", "HF corpus rows differ"),
+    ("wrong-source", "HF corpus rows differ"),
+])
+def test_physical_replay_requires_the_reviewed_hf_graph_and_law(
+        physical_closure_material, physical_closure_material_v3, profile, variant, reason):
+    from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import ReleaseCoordinatorError
+
+    # Both the package and the metadata join are freshly built and internally
+    # consistent. The independent signed target and captured law stay fixed.
+    replay = {"v2": replay_physical_closure, "v3": replay_physical_closure_v3,
+              "v3-direct": replay_direct_physical_closure_v3}[profile]
+    option = "packaged_corpus_variant" if variant.startswith("wrong-") else "packaged_graph_variant"
+    request = _physical_closure_request(
+        physical_closure_material if profile == "v2" else physical_closure_material_v3,
+        reviewed_version=2 if profile == "v2" else 3,
+        native_transport="direct-packet/v1" if profile == "v3-direct" else "chunk-index/v1",
+        **{option: variant})
+    with pytest.raises(ReleaseCoordinatorError, match=reason):
+        replay(request)
+
+
 @pytest.mark.parametrize("damage", [
     "node-companion", "edge-identity", "flat-edge-endpoint", "scope-instrument-label",
 ])
@@ -5215,6 +5301,26 @@ def test_physical_v4_retained_artifacts_rejects_untyped_or_native_selection(sele
     assert ("bool" if selection == "nonboolean" else "native") in error
 
 
+def _archive_physical_v4_tables(material, workspace):
+    location = material["paired_location"]
+    repository = Path(location["repository_root"])
+    manifest_path = location["manifest_path_in_repo"]
+    assert repository.is_relative_to(workspace) and (repository / manifest_path).is_file()
+    tables = material["original_payload"]["tables"]
+    assert set(tables) == {"paired_spans", "goals", "artifacts"}
+    archived_tables = {}
+    for descriptor in tables.values():
+        relative = descriptor["path_in_repo"]
+        path = repository / relative
+        assert not Path(relative).is_absolute() and ".." not in Path(relative).parts
+        assert Path(relative).suffix == ".parquet" and relative != manifest_path
+        body = path.read_bytes()
+        assert (len(body), hashlib.sha256(body).hexdigest()) == (descriptor["bytes"], descriptor["sha256"])
+        archived_tables[relative] = body
+    assert len(archived_tables) == 3
+    return archived_tables
+
+
 @pytest.fixture(scope="module")
 def _closed_physical_v4_paired_cache_replay(tmp_path_factory):
     import shutil
@@ -5238,28 +5344,13 @@ def _closed_physical_v4_paired_cache_replay(tmp_path_factory):
     assert original["request_sha256"] == request_sha256
     assert original["fixture_only"] is original["local_replay_complete"] is True
 
-    location = material["paired_location"]
-    repository = Path(location["repository_root"])
-    manifest_path = location["manifest_path_in_repo"]
-    assert repository.is_relative_to(workspace) and (repository / manifest_path).is_file()
-    tables = material["original_payload"]["tables"]
-    assert set(tables) == {"paired_spans", "goals", "artifacts"}
-    archived_tables = {}
-    for descriptor in tables.values():
-        relative = descriptor["path_in_repo"]
-        path = repository / relative
-        assert not Path(relative).is_absolute() and ".." not in Path(relative).parts
-        assert Path(relative).suffix == ".parquet" and relative != manifest_path
-        body = path.read_bytes()
-        assert (len(body), hashlib.sha256(body).hexdigest()) == (descriptor["bytes"], descriptor["sha256"])
-        archived_tables[relative] = body
-    assert len(archived_tables) == 3
+    archived_tables = _archive_physical_v4_tables(material, workspace)
 
     retained_request = root / "retained-physical-request.bin"
     retained_request.write_bytes(raw)
     shutil.rmtree(workspace)
     assert not workspace.exists() and not law_path.exists() and not entity_path.exists()
-    assert not repository.exists()
+    assert not Path(material["paired_location"]["repository_root"]).exists()
     return workspace, retained_request, raw, request_sha256, archived_tables, original
 
 
@@ -5750,6 +5841,36 @@ def test_physical_v4_law_viewer_rejects_physical_replacement_during_verification
     assert path.read_bytes() == retained
 
 
+@pytest.mark.parametrize("profile", ["v2", "v3", "v3-direct"])
+@pytest.mark.parametrize("selected", ["unit-2", "unit-1"])
+def test_physical_replay_requires_alias_of_the_selected_law_row(tmp_path, profile, selected):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    # Only the signed provision changes. Identical text and raw source hashes
+    # cannot turn the adjacent provision into the selected law row.
+    provision = "fixture:physical-crosswalk/" + selected
+    make = _physical_source_material if profile == "v2" else _mixed_physical_material
+    material = make(tmp_path / "material", provision_ids=["usc:us:999:1", provision, "usc:us:999:3"])
+    version = material["units"][1]["source_version"]
+    document = material["capture"]["documents"][1]
+    assert version["provision_id"] == provision
+    assert version["raw_artifact"]["sha256"] == document["source_witness"]["raw_text_sha256"]
+    request = _physical_closure_request(material, reviewed_version=2 if profile == "v2" else 3,
+        native_transport="direct-packet/v1" if profile == "v3-direct" else "chunk-index/v1")
+    replay = {"v2": replay_physical_closure, "v3": replay_physical_closure_v3,
+              "v3-direct": replay_direct_physical_closure_v3}[profile]
+    if selected == "unit-1":
+        assert material["capture"]["documents"][0]["entry_cid"] == provision != document["entry_cid"]
+        with pytest.raises(release.ReleaseCoordinatorError, match="fictional reviewed provision identity differs"):
+            replay(request)
+        return
+    assert document["entry_cid"] == provision
+    report = replay(request)
+    assert report["independent_reviewed_crosswalk_verified"] is True
+    assert report["physical_crosswalk"]["unit_bindings"][1]["legal_id"] == document["legal_id"]
+    assert report["fixture_only"] is True and report["release_ready"] is False
+
+
 @pytest.mark.parametrize("selected", [
     pytest.param("unit-2", id="exact-captured-entry"),
     pytest.param("unit-1", id="different-captured-entry"),
@@ -5785,6 +5906,102 @@ def test_physical_v4_binds_fictional_reviewed_provision_alias_to_law_row(tmp_pat
     binding = report["physical_crosswalk"]["unit_bindings"][1]
     assert binding["legal_id"] == document["legal_id"]
     assert binding["source_version_cid"] == version["record_cid"]
+
+
+@pytest.mark.parametrize("damage, reason", [
+    (None, None),
+    ("omitted", "must exhaust the complete reviewed graph"),
+    ("reversed", "reviewed graph edge is missing ambiguous or duplicated"),
+    ("duplicate", "reviewed graph edge is missing ambiguous or duplicated"),
+    ("ordinal", "reviewed graph edge is missing ambiguous or duplicated"),
+    ("nested-evidence", "HF package graph differs"),
+    ("nested-companion", "HF package graph differs"),
+])
+def test_physical_v4_nested_definition_requires_exact_entity_coverage(tmp_path, capsys, damage, reason):
+    import shutil
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_lake_v2 as wire,
+        legal_release_coordinator_v1 as release, legal_reviewed_norm_admission_v3 as admission,
+    )
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+
+    case = mixed.mixed_base.__wrapped__(admission, None)
+    dependent, parent = mixed._reviewed_two_definition_fixture(case, recursive=False)
+    alter_package = damage in ("nested-evidence", "nested-companion")
+    workspace = tmp_path / "nested"
+    material = _physical_source_material(workspace, official_dual_view=True,
+        nested_case=case, entity_damage=None if alter_package else damage)
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False,
+        packaged_graph_variant=damage if alter_package else None)
+    raw = control["physical_request_raw"]
+    pin = control["physical_request_sha256"]
+    if reason is not None:
+        with pytest.raises(release.ReleaseCoordinatorError, match=reason):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+        return
+
+    report = release.validate_uscode_release_closure_v4(
+        raw, expected_request_sha256=pin, include_declared_eligibility=True)
+    assert_release_v3_byte_authority_only(report)
+    assert report["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    assert report["declared_eligibility"]["views"]["checked_lean"]["declared_eligible"] is False
+    assert len(report["declared_eligibility_evidence"]["preservation_obligations"]) == 20
+    assert "original_physical_custody_reestablished" not in report and "physical_input_replay" not in report
+    assert report["independent_reviewed_crosswalk_verified"] is True
+    crosswalk = report["physical_crosswalk"]
+    assert crosswalk["counts"]["law_rows"] == crosswalk["counts"]["reviewed_units"] == 4
+    assert len({unit["source_occurrence_cid"] for unit in crosswalk["unit_bindings"]}) == 4
+    request = control["physical_request"]
+    graph, = [json.loads(row["payload"]) for row in request["artifacts"] if row["family"] == "graph"]
+    assert len(graph["definition_use_records"]) == 2
+    rows = crosswalk["entity_bindings"]
+    reviewed = graph["graph"]["nodes"] + graph["graph"]["edges"]
+    assert len(rows) == len(reviewed)
+    assert {row["graph_record_cid"] for row in rows} == {row["record_cid"] for row in reviewed}
+    definitions = {row["selector"]["stable_id"]: row["physical_node_id"] for row in rows
+                   if row["selector"].get("node_type") == "definition_assertion"}
+    left, right = dependent["unit_id"], parent["unit_id"]
+    between = [row for row in rows if row["selector"].get("src_node_id") in definitions.values()
+               and row["selector"]["dst_node_id"] in definitions.values()]
+    assert len(between) == 2
+    use, = [row for row in between if row["selector"]["relation"] == "USES_DEFINITION"]
+    contains, = [row for row in between if row["selector"]["relation"] == "CONTAINS"]
+    assert contains["selector"] == dict(kind="edge", src_node_id=definitions[right],
+        dst_node_id=definitions[left], relation="CONTAINS", ordinal=None)
+    assert use["selector"] == dict(kind="edge", src_node_id=definitions[left],
+        dst_node_id=definitions[right], relation="USES_DEFINITION", ordinal=None)
+    asts = {row["unit_id"]: row["record_cid"] for row in graph["ast_records"]}
+    assert use["semantic_companion_record_cids"] == [
+        asts[left], asts[right], graph["admission_record"]["record_cid"]]
+
+    # Reopen the original request and three independently pinned tables
+    # after removing the entire test workspace, including the live cache.
+    retained = tmp_path / "nested.request"
+    archive = tmp_path / "paired-cache.bin"
+    tables = _archive_physical_v4_tables(material, workspace)
+    archive_raw = wire.encode_parent_replay_value_v1(tables)
+    (tmp_path / "opening-closure.json").write_bytes(_physical_wire(report))
+    retained.write_bytes(raw)
+    archive.write_bytes(archive_raw)
+    archive_sha = hashlib.sha256(archive_raw).hexdigest()
+    shutil.rmtree(workspace)
+    assert not workspace.exists()
+    args = _portable_v4_closure_arguments(retained, pin) + [
+        "--replay-retained-artifacts", "--paired-cache-archive", str(archive),
+        "--paired-cache-archive-sha256", archive_sha, "--include-declared-eligibility",
+    ]
+    status, replay = _validate_closure_with_retained_type_cli(args, capsys)
+    assert status == 0 and replay["status"] == "success", replay
+    assert replay["paired_cache_replay"]["original_physical_custody_reestablished"] is False
+    assert replay["paired_cache_replay"]["archive_sha256"] == archive_sha
+    assert replay["paired_cache_replay"]["table_count"] == 3
+    assert_release_v3_byte_authority_only(replay["closure"])
+    # Dual-view replay adds two explicit custody fields. Every signed
+    # source, edge, eligibility observation and original digest must survive.
+    expected = dict(report, physical_input_replay="embedded-reviewed-artifacts",
+                    original_physical_custody_reestablished=False)
+    assert _physical_wire(replay["closure"]) == _physical_wire(expected)
+    assert not workspace.exists()
 
 
 @pytest.mark.parametrize("shifted", [False, True], ids=["exact", "shifted-selector"])

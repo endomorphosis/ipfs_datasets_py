@@ -1319,7 +1319,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     def selected_physical_callbacks():
         callbacks = (law_owner.capture_uscode_source_documents_from_parquet,
             identity_owner.parse_legal_id, coordinates.validate_uscode_source_coordinates,
-            entity_owner.iter_observed_rows, selected_core(), _validate_uscode_release_byte_closure)
+            entity_owner.iter_observed_rows, selected_core(), _validate_uscode_release_byte_closure,
+            _require_hf_reviewed_graph_v4, _require_hf_reviewed_corpus_v4)
         if dual_view:
             retained_callbacks = _dual_view_callbacks()
             _release_callback_fence_v3(retained_callbacks, _DUAL_VIEW_CALLBACK_STATES)
@@ -1651,6 +1652,14 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             else:
                 join = ordinary("source_span_entity_join", "source_span_entity_join")
             graph = ordinary("graph", "graph")
+            # V4 already joins the graph inside its byte replay. The older
+            # byte validators establish package integrity only. At the physical
+            # boundary the viewer must also match the signed component.
+            if reviewed_version in (2, 3):
+                intake = join["source_metadata_intake"]
+                _require_hf_reviewed_graph_v4(
+                    release, intake["primary_manifest_selection"]["descriptors"], graph["graph"],
+                    reviewed_instrument_id=declaration["governing_context"]["instrument_id"])
             _need(join["source_repository"] == {key: request["datasets"][0][key] for key in ("repository_id", "revision")}
                   and same(join["entity_metadata"]["declared_rows"], entity_selection["rows"]),
                   "actual law/entity selection differs from selected namespace metadata")
@@ -1716,9 +1725,9 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                         raise ReleaseCoordinatorError("invalid U.S. Code provision or physical law row identity") from error
                     _need(reviewed_identity == physical_identity,
                           "reviewed U.S. Code provision identity differs from the captured law row")
-                elif reviewed_version == 4:
+                else:
                     _need(not dual_view and declaration["provenance_kind"] == "fictional_fixture",
-                          "canonical U.S. Code provision identity required for physical V4")
+                          f"canonical U.S. Code provision identity required for physical V{reviewed_version}")
                     _need(provision_id == document["entry_cid"],
                           "fictional reviewed provision identity differs from the captured law row")
                 source_input = unit_inputs[unit["unit_id"]]
@@ -1736,19 +1745,18 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 # Preserve reviewed coordinates in the public binding; coverage is physical.
                 unit_lookup[unit["unit_id"]] = (ordinal, physical_occurrence)
                 document_use.add(ordinal)
-                if reviewed_version == 4:
-                    key = (document["legal_id"], version["raw_artifact"]["cid"])
-                    literal = document["text"]
-                    _need(reviewed_corpus_sources.setdefault(key, literal) == literal,
-                          "conflicting captured law text for one reviewed source")
+                # Two distinct normative spans may select the same law row.
+                key = (document["legal_id"], version["raw_artifact"]["cid"])
+                literal = document["text"]
+                _need(reviewed_corpus_sources.setdefault(key, literal) == literal,
+                      "conflicting captured law text for one reviewed source")
                 unit_bindings.append({**selected, "legal_id": document["legal_id"],
                     "source_witness": witness, "start_char": occurrence["start_char"],
                     "end_char": occurrence["end_char"], "start_utf8": occurrence["start_utf8"],
                     "end_utf8": occurrence["end_utf8"]})
             _need(document_use == set(range(len(captured["documents"]))),
                   "selected physical law row omitted from complete reviewed unit population")
-            if reviewed_version == 4:
-                _require_hf_reviewed_corpus_v4(materials[component["hf_package"]], reviewed_corpus_sources)
+            _require_hf_reviewed_corpus_v4(materials[component["hf_package"]], reviewed_corpus_sources)
             selected_spans, span_bindings = set(), []
             span_maps = crosswalk["span_rows"]
             physical_rows = join["physical_rows"]

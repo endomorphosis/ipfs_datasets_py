@@ -1611,19 +1611,7 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False):
             "extracted_text": alignment_report["official_documents"][index]["view_report"]["document"]["document_text"],
         }
     if nested:
-        # Replace the standalone fixture occurrences with the exact selected
-        # document spans. Rebuild all path coverage and occurrence references.
-        for unit in units:
-            selected = source_bindings[unit["unit_id"]]
-            occurrence = selected["occurrence"]
-            assert unit["occurrence"]["span_text"] == occurrence["span_text"]
-            unit.update(source_version=deepcopy(selected["source_version"]), occurrence=deepcopy(occurrence))
-            case["source_inputs"][unit["unit_id"]] = {
-                key: selected[key] for key in ("raw_bytes", "extracted_text")}
-            for row in unit["coverage"]:
-                row.update({key: occurrence[key] for key in ("start_char", "end_char", "start_utf8", "end_utf8")})
-        for use in case["declaration"]["definition_uses"]:
-            use["use_occurrence_cid"] = source_bindings[use["use_unit_id"]]["occurrence"]["record_cid"]
+        mixed_fixture.bind_reviewed_occurrences(case, source_bindings)
     else:
         case = norm_fixture.reviewed_norm_fixture_v2(
             admission, fixture_namespace="lir02-handoff", source_texts=texts,

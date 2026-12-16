@@ -688,6 +688,25 @@ def _reviewed_dependency_fixture_report(case, unit, request, prepare_report, rep
     }
 
 
+def bind_reviewed_occurrences(case, source_bindings):
+    """Select actual fixture spans before refreshing the preparation and reviews."""
+    units = case["declaration"]["units"]
+    assert set(source_bindings) == {unit["unit_id"] for unit in units}
+    # Replace the standalone fixture occurrences with the exact selected
+    # document spans. Rebuild all path coverage and occurrence references.
+    for unit in units:
+        selected = source_bindings[unit["unit_id"]]
+        occurrence = selected["occurrence"]
+        assert unit["occurrence"]["span_text"] == occurrence["span_text"]
+        unit.update(source_version=deepcopy(selected["source_version"]), occurrence=deepcopy(occurrence))
+        case["source_inputs"][unit["unit_id"]] = {
+            key: selected[key] for key in ("raw_bytes", "extracted_text")}
+        for row in unit["coverage"]:
+            row.update({key: occurrence[key] for key in ("start_char", "end_char", "start_utf8", "end_utf8")})
+    for use in case["declaration"]["definition_uses"]:
+        use["use_occurrence_cid"] = source_bindings[use["use_unit_id"]]["occurrence"]["record_cid"]
+
+
 def _reviewed_two_definition_fixture(case, *, recursive, identity="same"):
     declaration = case["declaration"]
     first, duty, permission = declaration["units"]

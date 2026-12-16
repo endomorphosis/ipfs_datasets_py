@@ -142,6 +142,51 @@ must separately bind exact span/entity dataset revisions, reviewed semantic
 artifacts, resolved definition dependencies, generated Lean modules, toolchain
 and actual compilation/theorem receipts. No such release is claimed by v1.
 
+## Physical graph and law identity
+
+For physical V2, both V3 transports and source-only V4, each graph row in
+the local Hugging Face viewer package must match the independently reviewed
+graph. Replay joins the entry CID and complete canonical node or edge.
+A matching relation and endpoints cannot validate substituted evidence.
+The physical entity table must also cover the reviewed nodes and edges
+exactly once. See [nested uses](legal_corpus_norm_definition_adapter.md#nested-uses-in-reviewed-graphs)
+for the two directions between governing and dependent definitions.
+
+For a selected law the viewer ID, source CID and text must agree with
+the captured document. Multiple normative spans may share one law row.
+An unrelated viewer row remains outside that selection. Canonical
+provision IDs retain strict qualifier checks. Only an identity-view
+fictional fixture can use a noncanonical provision alias, and that alias
+must equal the selected entry CID. A physical package accepted by an
+earlier producer can fail these checks. Keep the original bytes and
+producer identity alongside the refusal.
+
+The default V1 byte replay still has a separate scope. It cannot certify
+the physical viewer checks. Local physical replay grants no statutory,
+proof, training, publication or remote-readback authority.
+
+### Replaying retained V4 inputs
+
+The V4 request binds the original law and entity bytes. Save its original
+wire bytes and hash along with a separately pinned archive of the three
+manifest-selected paired-cache tables. Use the existing replay codec for
+the archive. Each key is a manifest path and its value is the exact
+Parquet body. With these files available locally, the existing CLI can
+replay the component after the original workspace disappears.
+
+```bash
+python -B -m scripts.ops.legal_ir.validate_uscode_corpus_release validate-closure \
+  --profile reviewed-source-use-whole-norm-physical-source-replay/v1 \
+  --request "$REQUEST" --request-sha256 "$REQUEST_SHA256" \
+  --replay-retained-artifacts --paired-cache-archive "$PAIRED_ARCHIVE" \
+  --paired-cache-archive-sha256 "$PAIRED_SHA256" --include-declared-eligibility
+```
+
+For the signed dual-view fixture, the CLI retained all 57 original closure
+fields exactly. It added `physical_input_replay=embedded-reviewed-artifacts`
+and `original_physical_custody_reestablished=false`. These describe the
+fresh local replay. They confer no original-parent authority.
+
 ## Read-only selected release-component replay
 
 The separate `reviewed-norm-v2-local-replay/v1` profile is available through the existing coordinator's `validate_uscode_release_closure_v1(request_raw, expected_request_sha256=...)` API and CLI:

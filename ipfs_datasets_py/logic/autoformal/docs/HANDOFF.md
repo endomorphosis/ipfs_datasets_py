@@ -1,5 +1,28 @@
 # Current handoff
 
+## Verify the physical release against reviewed sources
+
+LIR-09, LIR-14 and LIR-21. V2 and both V3 transports previously accepted
+12 rebuilt viewer packages with changed node content, edge evidence,
+source identity or text. They also accepted three fictional provision
+aliases naming a neighboring law. The existing coordinator now verifies
+these joins during physical replay. All 15 mismatches are refused.
+Shared law rows for distinct spans remain supported.
+
+Local software checks passed 104 distinct cases. The signed fictional
+V4 case covers four law rows, five cache rows, 24 nodes and 30 edges.
+The checks distinguish the governing link from inverse containment and
+reject missing, reversed, duplicate, ordinal-altered and evidence-altered
+applications. [Retained replay](guides/legal_corpus_graph_exchange.md#replaying-retained-v4-inputs)
+recovered the original component in a fresh process after fixture cleanup.
+All 20 preservation obligations remain uncompiled. The reviewed fixture
+has no authority for training, corpus admission or publication.
+
+Next, compare the nested application with the single-definition
+realization contract. Preserve the refusal for unsupported multi-definition
+proofs. The §101 context, §7213 approval readings and two §7214 alternatives
+still need independent review.
+
 ## Follow the selected definition through the graph
 
 LIR-09, LIR-11, LIR-14 and LIR-21. The graph used to carry structural
@@ -17,8 +40,7 @@ fixture targets and refused a removed link after the caller recomputed
 the row and exposure hashes. The fixture masks remain zero. No Lean run,
 cross-unit application proof, model update or statutory admission followed.
 
-Next, check exhaustive physical crosswalk coverage of the new edge under
-the same signed fixture. Keep both §7213 approval readings and the two
+The physical checks above now cover the new edge in a signed fixture. Keep both §7213 approval readings and the two
 §7214 alternatives pending. Each pair describes a single occurrence.
 
 ## Keep §7213 approval scope open
