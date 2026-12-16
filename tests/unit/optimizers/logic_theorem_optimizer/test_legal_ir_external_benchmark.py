@@ -727,3 +727,255 @@ def test_external_benchmark_cannot_check_forbidden_terms_without_decompiler_outp
     assert result.block_reasons == ("decompiler_output_missing",)
     assert result.scores["decompiler_expectations"] == pytest.approx(2 / 3)
     assert result.detail["decompiler_expectations"]["forbidden_terms_present"] == []
+
+
+@pytest.mark.parametrize("stage,pinned", [
+    ("identity", False), ("family", False), ("family", True),
+    ("candidate", False), ("candidate", True), ("canary", False),
+])
+def test_external_benchmark_rechecks_selected_reference_after_input_callbacks(stage, pinned):
+    from collections.abc import Mapping
+    from copy import deepcopy
+
+    packet = _packets()[0]
+    selected_digest = packet.digest
+    prediction = deepcopy(_prediction(packet))
+    wrong = deepcopy(packet.reference_ir)
+    wrong["rules"][0]["modality"] = "permission"
+    if stage != "canary":
+        prediction["candidate_ir"] = wrong
+    if pinned:
+        prediction["packet_digest"] = selected_digest
+    changed = []
+
+    def change_reference():
+        if not changed:
+            changed.append(True)
+            packet.reference_ir.clear()
+            packet.reference_ir.update(deepcopy(wrong))
+
+    trigger = {"identity": "packet_id", "family": "predicted_ir_families", "candidate": "candidate_ir"}.get(stage)
+
+    class Prediction(dict):
+        def get(self, key, default=None):
+            if key == trigger:
+                change_reference()
+            return super().get(key, default)
+
+    class Canary(Mapping):
+        def __len__(self):
+            return 1
+        def __iter__(self):
+            change_reference()
+            return iter(("fixture_metric",))
+        def __getitem__(self, key):
+            if key != "fixture_metric":
+                raise KeyError(key)
+            return 1
+
+    with pytest.raises(LegalIRExternalBenchmarkError, match="selected benchmark packet changed"):
+        evaluate_external_legal_expert_benchmark([packet], [Prediction(prediction)],
+            internal_canary_metrics=Canary() if stage == "canary" else {})
+    assert changed == [True]
+    assert packet.digest != selected_digest
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_external_benchmark_detaches_gold_even_when_callbacks_restore_original(pinned):
+    from collections.abc import Mapping
+    from copy import deepcopy
+
+    packet = _packets()[0]
+    selected_digest = packet.digest
+    original = deepcopy(packet.reference_ir)
+    wrong = deepcopy(_prediction(packet))
+    wrong["candidate_ir"]["rules"][0]["modality"] = "permission"
+    baseline = evaluate_external_legal_expert_benchmark([packet], [deepcopy(wrong)],
+        internal_canary_metrics={"fixture_metric": 1})
+    assert baseline.accepted is False
+    if pinned:
+        wrong["packet_digest"] = selected_digest
+    events = []
+
+    class Prediction(dict):
+        def get(self, key, default=None):
+            if key == "predicted_ir_families" and not events:
+                events.append("changed")
+                packet.reference_ir.clear()
+                packet.reference_ir.update(deepcopy(wrong["candidate_ir"]))
+            return super().get(key, default)
+
+    class RestoreCanary(Mapping):
+        def __len__(self):
+            return 1
+        def __iter__(self):
+            events.append("restored")
+            packet.reference_ir.clear()
+            packet.reference_ir.update(deepcopy(original))
+            return iter(("fixture_metric",))
+        def __getitem__(self, key):
+            if key != "fixture_metric":
+                raise KeyError(key)
+            return 1
+
+    report = evaluate_external_legal_expert_benchmark([packet], [Prediction(wrong)],
+        internal_canary_metrics=RestoreCanary())
+    assert events == ["changed", "restored"]
+    assert packet.digest == selected_digest
+    assert report.accepted is False
+    assert report.to_dict() == baseline.to_dict()
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_external_benchmark_selected_snapshots_preserve_ordinary_report(pinned):
+    from copy import deepcopy
+
+    packet = _packets()[0]
+    selected_digest = packet.digest
+    prediction = deepcopy(_prediction(packet))
+    baseline = evaluate_external_legal_expert_benchmark([packet], [deepcopy(prediction)],
+        internal_canary_metrics={"fixture_metric": 1})
+    if pinned:
+        prediction["packet_digest"] = selected_digest
+    report = evaluate_external_legal_expert_benchmark([packet], [prediction],
+        internal_canary_metrics={"fixture_metric": 1})
+    assert report.accepted is True
+    assert report.to_dict() == baseline.to_dict()
+    assert packet.digest == selected_digest
+
+
+@pytest.mark.parametrize("suffix", ["", "\n"], ids=["unchanged", "trailing-newline"])
+@pytest.mark.parametrize("pinned", [False, True])
+def test_external_benchmark_preserves_typed_packet_source_bytes(suffix, pinned):
+    from copy import deepcopy
+    from dataclasses import replace
+    import hashlib
+    import json
+
+    original = _packets()[0]
+    packet = replace(original, source_text=original.source_text + suffix)
+    selected_wire = packet.to_dict()
+    selected_digest = packet.digest
+    prediction = deepcopy(_prediction(packet))
+    if pinned:
+        prediction["packet_digest"] = selected_digest
+
+    report = evaluate_external_legal_expert_benchmark([packet], [prediction])
+
+    expected_digest = "sha256:" + hashlib.sha256(json.dumps([selected_digest],
+        sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    assert report.accepted is True
+    assert report.benchmark_digest == expected_digest
+    assert packet.source_text == original.source_text + suffix
+    assert packet.to_dict() == selected_wire
+
+
+@pytest.mark.parametrize("layout", ["single", "sequence", "keyed"])
+def test_external_benchmark_checks_the_first_declared_prediction_digest(layout):
+    from collections.abc import Mapping
+
+    packet = _packets()[0]
+    row = {**_prediction(packet), "packet_digest": "sha256:" + "0" * 64}
+
+    class Prediction(Mapping):
+        def __len__(self):
+            return len(row)
+
+        def __iter__(self):
+            return iter(row)
+
+        def __getitem__(self, key):
+            value = row[key]
+            if key == "packet_digest":
+                row[key] = packet.digest
+            return value
+
+    prediction = Prediction()
+    payload = {"single": prediction, "sequence": [prediction],
+               "keyed": {packet.packet_id: prediction}}[layout]
+    with pytest.raises(LegalIRExternalBenchmarkError, match="prediction packet digest"):
+        evaluate_external_legal_expert_benchmark([packet], payload)
+    assert row["packet_digest"] == packet.digest
+
+
+@pytest.mark.parametrize("field", ["candidate_ir", "predicted_ir"])
+def test_external_benchmark_scores_proof_and_semantics_on_one_output(field):
+    from copy import deepcopy
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    proof = replace(packet.proof_obligations[0], obligation_id="fixture-fresh-913", required=True)
+    packet = replace(packet, proof_obligations=(proof,))
+    row = deepcopy(_prediction(packet))
+    row["packet_digest"] = packet.digest
+    del row["proof_obligations"]
+    correct = row.pop("candidate_ir")
+    wrong = deepcopy(correct)
+    wrong["rules"][0]["modality"] = "permission"
+    wrong["proof_obligation_ids"] = [proof.obligation_id]
+    row[field] = wrong
+
+    def score(prediction):
+        return evaluate_external_legal_expert_benchmark([packet], [prediction])
+
+    first = score(row)
+    second = score({**row, field: correct})
+    assert not first.accepted and not second.accepted
+    assert first.packet_results[0].scores["proof_obligations"] == 1.0
+    assert second.packet_results[0].scores["semantic_equivalence"] == 1.0
+
+    class ChangingPrediction(dict):
+        def get(self, key, default=None):
+            value = super().get(key, default)
+            if key == field:
+                self[key] = correct
+            return value
+
+    changing = ChangingPrediction(row)
+    report = score(changing)
+    assert changing[field] is correct
+    assert report.to_dict() == first.to_dict()
+
+
+def test_external_benchmark_requires_a_plain_digest_and_complete_row():
+    packet = _packets()[0]
+
+    class Digest(str):
+        def __ne__(self, other):
+            return False
+
+    class MissingDigest(dict):
+        def get(self, key, default=None):
+            return default if key == "packet_digest" else super().get(key, default)
+
+    row = {**_prediction(packet), "packet_digest": Digest("stale")}
+    with pytest.raises(LegalIRExternalBenchmarkError, match="prediction packet digest"):
+        evaluate_external_legal_expert_benchmark([packet], row)
+    with pytest.raises(LegalIRExternalBenchmarkError, match="prediction"):
+        evaluate_external_legal_expert_benchmark([packet], MissingDigest(row))
+
+
+@pytest.mark.parametrize("layout", ["sequence", "keyed"])
+def test_external_benchmark_detaches_nested_outputs_before_the_next_prediction(layout):
+    from copy import deepcopy
+
+    first, second = _packets()
+    wrong = deepcopy(_prediction(first))
+    wrong["candidate_ir"]["rules"][0]["modality"] = "permission"
+    packets = [first, second]
+    baseline = evaluate_external_legal_expert_benchmark(packets, [wrong, _prediction(second)])
+    assert not baseline.accepted
+
+    class OtherPrediction(dict):
+        def get(self, key, default=None):
+            if key == "packet_id":
+                wrong["candidate_ir"]["rules"][0].update(first.reference_ir["rules"][0])
+            return super().get(key, default)
+
+    other = OtherPrediction(_prediction(second))
+    predictions = [wrong, other] if layout == "sequence" else {
+        first.packet_id: wrong, second.packet_id: other,
+    }
+    report = evaluate_external_legal_expert_benchmark(packets, predictions)
+    assert wrong["candidate_ir"] == first.reference_ir
+    assert report.to_dict() == baseline.to_dict()

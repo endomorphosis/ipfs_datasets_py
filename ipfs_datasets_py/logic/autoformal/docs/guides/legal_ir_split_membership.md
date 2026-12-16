@@ -65,3 +65,22 @@ views before consulting the saved summary. Either view can block an
 operation. Complete views must have the same recomputed canonical digest.
 For a legacy assignment-only view, the guard compares the normalized
 assignment maps. A saved refusal still blocks an agreeing pair.
+
+## External expert benchmark inputs
+
+Use `evaluate_external_legal_expert_benchmark` for the selected
+`external_test` packets. Select the population before supplying predictions.
+The evaluator captures the typed references and ordered packet digests
+before reading prediction or canary mappings. The original references and
+the copies must still agree with that selection when scoring finishes.
+
+Use one prediction per packet. A supplied `packet_digest` must be a plain
+string matching the selected packet. The evaluator reads each declared
+prediction field once and copies nested mappings and sequences. Proof
+obligation matching and semantic comparison therefore use the same answer.
+A missing prediction still counts against the selected population. Keep the
+original source text intact, including trailing whitespace on typed packets.
+
+The external score cannot authorize training, select hyperparameters or
+replace independent review. A matched obligation ID alone does not
+establish a Lean proof.

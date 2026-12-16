@@ -14,6 +14,7 @@ import math
 import re
 import unicodedata
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -631,28 +632,44 @@ def evaluate_external_legal_expert_benchmark(
     """Score the fixed population with at most one bound output per packet.
 
     Missing outputs stay in the denominator. Unbound rows or outputs for an
-    unselected packet are errors.
+    unselected packet are errors. Selected packets are detached before input
+    callbacks. Every score uses the same captured prediction. Changes to the
+    caller's selected references are checked before returning a report.
     """
 
-    resolved = tuple(packets)
-    packet_ids = {packet.packet_id for packet in resolved}
-    if len(packet_ids) != len(resolved):
+    selected = tuple(packets)
+    packet_ids = {packet.packet_id for packet in selected}
+    if len(packet_ids) != len(selected):
         raise LegalIRExternalBenchmarkError("duplicate external benchmark packet ID")
     require_external_benchmark_evaluation_only(
-        resolved,
+        selected,
         operation=EXTERNAL_EVALUATION_OPERATION,
     )
+    selected_digests = tuple(packet.digest for packet in selected)
+    resolved = tuple(deepcopy(packet) for packet in selected)
+
+    def require_selected_unchanged():
+        if (tuple(packet.digest for packet in selected) != selected_digests
+                or tuple(packet.digest for packet in resolved) != selected_digests):
+            raise LegalIRExternalBenchmarkError("selected benchmark packet changed during evaluation")
+
+    require_selected_unchanged()
     by_packet = _prediction_mapping(predictions)
     if any(packet_id not in packet_ids for packet_id in by_packet):
         raise LegalIRExternalBenchmarkError("prediction is outside the selected benchmark population")
     results = tuple(
         _evaluate_packet(packet, by_packet.get(packet.packet_id, {})) for packet in resolved
     )
-    return ExternalBenchmarkReport(
+    report = ExternalBenchmarkReport(
         packet_results=results,
-        benchmark_digest="sha256:" + _stable_digest([packet.digest for packet in resolved]),
-        internal_canary_metrics=dict(internal_canary_metrics or {}),
+        benchmark_digest="sha256:" + _stable_digest(list(selected_digests)),
+        internal_canary_metrics=_json_value(dict(internal_canary_metrics or {})),
     )
+    # Canary mappings can also execute caller code. Materialize them before
+    # checking the selected references for the last time.
+    require_external_benchmark_evaluation_only(selected, operation=EXTERNAL_EVALUATION_OPERATION)
+    require_selected_unchanged()
+    return report
 
 
 def _normalize_ambiguity(value: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -710,10 +727,29 @@ def _prediction_packet_id(prediction: Mapping[str, Any]) -> str:
     return packet_id or alias
 
 
+def _snapshot_prediction(value: Any) -> Any:
+    """Read each declared prediction field once, including nested IR values."""
+    if isinstance(value, Mapping):
+        missing = object()
+        snapshot = {}
+        for key in value:
+            if key in snapshot:
+                raise LegalIRExternalBenchmarkError("duplicate prediction field")
+            item = value.get(key, missing)
+            if item is missing:
+                raise LegalIRExternalBenchmarkError("declared prediction field disappeared")
+            snapshot[key] = _snapshot_prediction(item)
+        return snapshot
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return [_snapshot_prediction(item) for item in value]
+    return value
+
+
 def _prediction_mapping(
     predictions: Mapping[str, Any] | Sequence[Mapping[str, Any]],
 ) -> Mapping[str, Any]:
     if isinstance(predictions, Mapping):
+        predictions = _snapshot_prediction(predictions)
         if "packet_id" in predictions:
             return {_prediction_packet_id(predictions): predictions}
         result = {}
@@ -727,7 +763,8 @@ def _prediction_mapping(
         return result
 
     result = {}
-    for item in predictions:
+    for row in predictions:
+        item = _snapshot_prediction(row)
         packet_id = _prediction_packet_id(item) if isinstance(item, Mapping) else ""
         if not packet_id:
             raise LegalIRExternalBenchmarkError("prediction row requires a packet ID")
@@ -741,7 +778,9 @@ def _evaluate_packet(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any],
 ) -> ExternalBenchmarkPacketResult:
-    if "packet_digest" in prediction and prediction["packet_digest"] != packet.digest:
+    if "packet_digest" in prediction and (
+        type(prediction["packet_digest"]) is not str or prediction["packet_digest"] != packet.digest
+    ):
         raise LegalIRExternalBenchmarkError(
             "prediction packet digest does not match the selected benchmark packet"
         )

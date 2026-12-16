@@ -6204,3 +6204,27 @@ These are local checks with the installed binary pins. Hosted CI and the
 AMD64 archive path were not exercised. The fixtures establish technical
 behavior only. The Title 10 pilot still needs independent current legal
 reviews. No decoder, training or corpus admission follows from this run.
+
+## Keep external benchmark answers and references fixed during scoring
+
+LIR-23 covers measurement of pipeline outcomes. The external expert
+evaluator could accept an incorrect modality when a prediction callback
+changed the reference answer. A changing prediction could also provide
+proof IDs from one answer and the semantics of another. Neither answer
+passed independently. Reading a declared digest twice could discard the
+stale value on the first read.
+
+The [external benchmark evaluator](../../../optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py)
+now copies the typed packet before any prediction lookup, checks the
+selected references again after the canary callbacks, and scores one
+snapshot per prediction. Direct, keyed and sequence inputs still work.
+The [split guide](guides/legal_ir_split_membership.md) describes the scope.
+
+On December 16, 2026 the unchanged evaluator failed 13 of 101 cases,
+then 16 of 104 after adding three controls. All 104 evaluator cases,
+65 external-validity cases and 36 compiler promotion cases passed with
+the fix. The expanded local workflow step passed the same 205 cases
+alongside its 1,219 existing cases, with four native tests deselected.
+The focused run and workflow results overlap. Both used pytest with
+`-c /dev/null --noconftest`. These are software tests on authored examples.
+No new legal review, proof, model quality or corpus eligibility follows.
