@@ -1155,18 +1155,19 @@ def test_current_lean_verification_profile_survives_bound_cache_wire_replay(tmp_
     assert reopened.theorem_receipt_results(expected_context=context) == (receipt,)
 
 
-def test_retired_lean_verification_receipt_remains_archival_without_cache_authority(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", ["v2", "v3"])
+def test_retired_lean_verification_receipt_remains_archival_without_cache_authority(tmp_path: Path, version: str) -> None:
     from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelError, LeanKernelReceipt
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
         ProofCacheFamily, RawLegacyRecord, normalize_legacy_record,
     )
 
-    fixture = FIXTURES / "verifier_v2" / "fictional_bound_proof_record.json"
+    fixture = FIXTURES / f"verifier_{version}" / "fictional_bound_proof_record.json"
     archived_bytes = fixture.read_bytes()
     envelope = json.loads(archived_bytes)
     binding, = envelope["proof_bindings"]
     context = binding["context"]
-    assert context["toolchain"]["metadata"]["verification_profile"] == "lean-kernel-verification/v2"
+    assert context["toolchain"]["metadata"]["verification_profile"] == f"lean-kernel-verification/{version}"
     stored_file = tmp_path / "records" / (envelope["content_cid"] + ".json")
     stored_file.parent.mkdir()
     stored_file.write_bytes(archived_bytes)
@@ -1250,7 +1251,8 @@ def test_current_cache_reuse_refuses_missing_or_mutated_expected_verification_pr
 
 
 @pytest.mark.parametrize("profile", [None, "lean-kernel-verification/older", False, 1,
-                                    ["lean-kernel-verification/v1"], {"profile": "lean-kernel-verification/v1"}, "lean-kernel-verification/v1"])
+                                    ["lean-kernel-verification/v1"], {"profile": "lean-kernel-verification/v1"}, "lean-kernel-verification/v1",
+                                    "lean-kernel-verification/v3"])
 def test_current_cache_refuses_an_unsupported_loaded_lean_verifier_profile_before_parser(monkeypatch, profile: Any) -> None:
     """An old cached v3 Python module is not upgraded by its wire version."""
     from ipfs_datasets_py.logic.backends.kernel import lean

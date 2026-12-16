@@ -1064,3 +1064,15 @@ meaning, governing applicability, legal-as-of decisions or learning/gold
 eligibility.
 
 A later [source-only compatibility review](../../../../../docs/autoformalization/evidence/legal-ir-parent-bound-norm-native-public-integration-20261025.json) compared upstream `8b6e7461…` with the completed `c59ce54c…` execution snapshot: 194 of 195 public dependency files were unchanged. The sole change, `legal_semantic_graph.py` (`f929572c…` → `b7d2f994…`), expands the relational depth limit from 24 to 32 while preserving the old accepted-domain algorithm, wire fields and other bounds; the new bytes exactly match the graph source in the original R qualification. This is bounded source/metadata review. No affected saved semantic graph or its depth was observed, and the combined 194-dependency/new-graph/two-overlay generation was not run. The four-case result above remains pinned to c59; no new pure run, actual Lean build or current-generation runtime qualification follows.
+
+## Reading compiler evidence
+
+The conditional, preservation and elaboration readers share the
+[corpus Lake report matcher](../../legal_corpus_lake.py). Each reader still
+derives the required declarations from its own validated manifest. An
+elaboration probe can report its alias from `LegalCorpusV2Elaboration.lean`.
+A planned physical capture additionally binds the exact original and probe
+filenames, command lines and columns. Type diagnostics must occupy a single
+LF- or CRLF-delimited stdout record. Embedded Unicode separators cannot
+create new records, and a stray carriage return cannot pass as JSON padding.
+Preserve the original log bytes for verification and replay.

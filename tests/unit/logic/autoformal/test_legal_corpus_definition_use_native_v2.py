@@ -7695,3 +7695,13 @@ def test_reviewed_source_bound_native_installed_preserves_history_through_retain
     assert eligibility["views"]["checked_lean"]["declared_eligible"] is False
     assert all(eligibility[key] is record[key] is False for key in qualification.AUTHORITY_FIELDS)
     (tmp_path / "checked-source-bound-component.json").write_bytes(canonical(report))
+
+
+def test_native_report_requires_physical_line(base, synthetic_compiler, tmp_path):
+    data, preparation = base
+    stdout = "ordinary build message\u2028" + axiom_stdout(preparation)
+    executable, _ = synthetic_compiler(preparation, stdout=stdout)
+    receipt = build(data, preparation, executable, tmp_path / "inline-claim")
+    assert receipt["build_passed"] is receipt["kernel_proofs_checked"] is False
+    assert receipt['conditional_proofs_verified'] is False
+    assert_no_authority(receipt)

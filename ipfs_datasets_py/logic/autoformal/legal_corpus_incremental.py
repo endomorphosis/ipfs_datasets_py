@@ -447,7 +447,7 @@ def _parent_execution_evidence(evidence, row, facts, process, contract, *, revie
                 else 5 if reviewed else 3))
         if not passed or errors or axioms != {name: [] for name in expected}:
             _fail("strict parent conditional axiom observations differ")
-    elif re.search(r"\b(?:axiom|axioms|sorry|sorryAx)\b", stdout + stderr):
+    elif not shared.joint_owner._empty_axiom_observations(stdout, stderr, ())[2]:
         _fail("unexpected parent axiom observation without theorem declarations")
     return evidence
 
@@ -771,11 +771,12 @@ def _build_incremental_corpus(preparation, *, candidate_inputs=None, component_i
                 "output_files": {name: {"bytes": len(raw), "sha256": _sha(raw)} for name, raw in result.output_files.items()}})
             raw = result.output_files.get(path)
             expected_theorems = [module + "." + name for name in re.findall(r"^theorem ([A-Za-z0-9_]+)", row["source"], re.M)]
-            axioms = {name: [] for name in expected_theorems if "'" + name + "' does not depend on any axioms" in result.stdout}
+            axioms, _, reports_valid = shared.joint_owner._empty_axiom_observations(
+                result.stdout, result.stderr, expected_theorems)
             passed = bool(result.ok and result.pid is not None and tuple(result.command) == command
                 and set(result.output_files) == ({path, *captured_inputs} if strict else {path}) and type(raw) is bytes and 1 <= len(raw) <= MAX_ARTIFACT_BYTES
                 and result.workspace_cleaned and not result.error and not result.output_truncated
-                and not result.workspace_limit_exceeded and len(axioms) == len(expected_theorems)
+                and not result.workspace_limit_exceeded and reports_valid
                 and not re.search(r"\b(?:sorry|sorryAx)\b", result.stdout + result.stderr))
             if strict:
                 lifecycle = result.native_lifecycle
@@ -1600,6 +1601,7 @@ def _realization_callbacks():
         _reviewed_domain_value, _is_realization, _build_incremental_corpus,
         _owner_pins, _owners, _parent_native, _parent_contract, _parent_execution_evidence,
         _previous, _recipe, _facts, _compiler, _run, _deadline, _sha,
+        shared.joint_owner._empty_axiom_observations,
         shared._write_frozen_project, shared._write_compiled, shared._reviewed_preservation_offered,
         shared.reviewed_preservation_corpus_sha256, shared.ReviewedPreservationCorpusPreparation,
         shared._reviewed_mixed_preservation_owners, canonical_dag_json_bytes,

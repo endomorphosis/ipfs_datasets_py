@@ -664,6 +664,7 @@ def test_planned_physical_type_probe_refuses_changed_original_binding(mutation):
 
 @pytest.mark.parametrize("mutation", [None, "wrong-line", "wrong-original-line",
     "wrong-original-column", "duplicate", "no-original-axioms",
+    "inline-original", "inline-type", "type-bare-cr",
     "stderr-marker", "defeq-false", "loose-variable", "wrong-digest", "expr-equal-contradiction"])
 def test_planned_physical_type_capture_binds_exact_kernel_diagnostics(mutation):
     request, files = _planned_physical_probe_inputs()
@@ -697,6 +698,12 @@ def test_planned_physical_type_capture_binds_exact_kernel_diagnostics(mutation):
     original_report = (f"info: {state['source_path']}:{original_line}:{original_column}: "
                        f"'{original}' does not depend on any axioms\n").encode()
     alias_report = f"info: {module}:{state['alias_axiom_report_line']}:0: '{alias}' does not depend on any axioms\n".encode()
+    if mutation == "inline-original":
+        original_report = "warning\u2028".encode() + original_report
+    if mutation == "inline-type":
+        marker = b"warning\x1e" + marker
+    if mutation == "type-bare-cr":
+        marker = marker.rstrip(b"\n") + b"\r"
     stdout = (b"" if mutation == "no-original-axioms" else original_report) + alias_report + marker
     if mutation == "duplicate":
         stdout += marker
@@ -1014,3 +1021,18 @@ def test_checked_release_type_capture_refuses_foreign_qualification_evidence(dim
         elaboration_native.read_checked_release_physical_whole_norm_type_capture_v2(
             case["request"], case["files"], case["stdout"], case["stderr"], **options,
         )
+
+
+@pytest.mark.parametrize("kind", ["type", "axiom"])
+def test_elaboration_report_requires_physical_line(preparations, no_execution, kind):
+    preparation = preparations["fol"]
+    document = manifest(preparation)
+    if kind == "type":
+        parse = elaboration_native._type_observations
+        log = capture(synthetic_type_records(preparation))
+    else:
+        parse = elaboration_native._axiom_observations
+        log = "".join(f"'{name}' does not depend on any axioms\n" for name in document["theorems"])
+    assert parse("note\r\n" + log.replace("\n", "\r\n"), "", document)[2]
+    assert not parse("note\u2028" + log, "", document)[2]
+    assert not parse(log.rstrip("\n") + "\r", "", document)[2]

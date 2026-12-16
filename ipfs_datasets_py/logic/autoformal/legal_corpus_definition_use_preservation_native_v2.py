@@ -336,32 +336,9 @@ def _axiom_observations(stdout, stderr, manifest):
           and type(preservation) is list and len(preservation) == MAX_PRESERVATION_THEOREMS
           and expected == conditional + preservation,
           "exact original conditional and four-fragment preservation theorem partition required")
-    dependencies, errors = {}, []
-    marker = re.compile(r"\b(?:axiom|axioms|sorry|sorryAx)\b")
-    for number, line in enumerate(stdout.splitlines(), 1):
-        if not marker.search(line):
-            continue
-        accepted = False
-        for theorem in expected:
-            path = theorem.rsplit(".", 1)[0].replace(".", "/") + ".lean"
-            prefix = r"(?:info: (?:\./)*" + re.escape(path) + r":[1-9][0-9]*:[0-9]+: )?"
-            message = "'" + theorem + "' does not depend on any axioms"
-            if re.fullmatch(prefix + re.escape(message), line):
-                if theorem in dependencies:
-                    errors.append("duplicate empty-axiom observation: " + theorem)
-                else:
-                    dependencies[theorem] = []
-                accepted = True
-                break
-        if not accepted:
-            errors.append("unrecognized or nonempty stdout axiom observation at line " + str(number))
-    for number, line in enumerate(stderr.splitlines(), 1):
-        if marker.search(line):
-            errors.append("stderr cannot establish an axiom observation at line " + str(number))
-    for theorem in expected:
-        if theorem not in dependencies:
-            errors.append("missing empty-axiom observation: " + theorem)
-    return dependencies, errors[:64], not errors and set(dependencies) == set(expected)
+    from .legal_corpus_lake import _empty_axiom_observations
+
+    return _empty_axiom_observations(stdout, stderr, expected)
 
 
 def _observed_process_scope(lifecycle, pid, process):

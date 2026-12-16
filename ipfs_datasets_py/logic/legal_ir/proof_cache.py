@@ -68,7 +68,7 @@ LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION: Final = "legal-proof-record/v2"
 LEGAL_PROOF_BINDING_SCHEMA_VERSION: Final = "legal-proof-binding/v1"
 LEGAL_PROOF_CONTEXT_SCHEMA_VERSION: Final = "legal-proof-reuse-context/v1"
 LEGAL_PROOF_INDEX_SCHEMA_VERSION: Final = "legal-proof-index/v1"
-_CURRENT_LEAN_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v3"
+_CURRENT_LEAN_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v4"
 
 _PROFILE_RE: Final = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 _DIGEST_RE: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -382,7 +382,7 @@ def _validate_proof_binding(
     # A v1 source-only receipt cannot become proof of an opaque IR obligation.
     try:
         from ..backends.kernel.lean import (
-            LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE, LEAN_KERNEL_RECEIPT_VERSION,
+            LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES, LEAN_KERNEL_RECEIPT_VERSION,
             LEAN_KERNEL_VERIFICATION_PROFILE, LeanKernelReceipt,
             content_digest, instrument_lean_source_for_axioms,
             _payload_source, _same_translation_binding,
@@ -390,11 +390,11 @@ def _validate_proof_binding(
         if (LEAN_KERNEL_RECEIPT_VERSION != "lean-kernel-receipt/v3"
                 or type(LEAN_KERNEL_VERIFICATION_PROFILE) is not str
                 or LEAN_KERNEL_VERIFICATION_PROFILE != _CURRENT_LEAN_VERIFICATION_PROFILE):
-            raise ValueError("the canonical Lean v3 current verification profile is required")
-        archived = (retain_archived_profile
-                    and _verification_profile(context) == LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE)
-        expected_profile = (LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE if archived
-                            else LEAN_KERNEL_VERIFICATION_PROFILE)
+            raise ValueError("the current Lean verifier profile is required")
+        profile = _verification_profile(context)
+        archived = (retain_archived_profile and type(profile) is str
+                    and profile in LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES)
+        expected_profile = profile if archived else LEAN_KERNEL_VERIFICATION_PROFILE
         wire = result.to_dict()["payload"]["kernel_receipt"]
         kernel = (LeanKernelReceipt.from_dict(wire, _archived_profile=True) if archived
                   else LeanKernelReceipt.from_dict(wire))
@@ -617,7 +617,7 @@ class LegalProofRecord:
         """Return only proofs matching the caller's exact current reuse context.
 
         V1 associated headers remain readable in ``theorem_receipts`` for
-        historical custody. Bound receipts from the retired verifier profile
+        historical custody. Bound receipts from retired verifier profiles
         remain readable for custody. Proof reuse always requires the current profile.
         """
         self.verify_integrity()

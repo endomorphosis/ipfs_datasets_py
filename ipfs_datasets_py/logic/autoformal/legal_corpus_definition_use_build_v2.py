@@ -27,11 +27,6 @@ MAX_MODULES = 6
 RECEIPT_FILE = "build-receipt.json"
 RUNNER_INTERFACE = "bounded-tool-runner/v1"
 _SHA = re.compile(r"[0-9a-f]{64}")
-_EMPTY_AXIOMS = re.compile(
-    r"(?:info: [^\r\n]{1,4096}:[0-9]{1,9}:[0-9]{1,9}: )?"
-    r"'([^']+)' does not depend on any axioms"
-)
-_AXIOM_TEXT = re.compile(r"depends on axioms|does not depend on any axioms", re.I)
 _FORBIDDEN = re.compile(r"\b(?:sorry|sorryAx|admit)\b")
 _ERRORS = (
     ValueError,
@@ -242,17 +237,10 @@ def _probes(probes, lake, toolchain):
 
 
 def _axioms(stdout, stderr, theorems):
-    observed = {}
-    valid = True
-    for line in (stdout + "\n" + stderr).splitlines():
-        if not _AXIOM_TEXT.search(line):
-            continue
-        match = _EMPTY_AXIOMS.fullmatch(line.strip())
-        if not match or match[1] not in theorems or match[1] in observed:
-            valid = False
-        else:
-            observed[match[1]] = []
-    return observed, valid and set(observed) == set(theorems)
+    from .legal_corpus_lake import _empty_axiom_observations
+
+    observed, _, valid = _empty_axiom_observations(stdout, stderr, theorems)
+    return observed, valid
 
 
 def _execution(result, process, paths):

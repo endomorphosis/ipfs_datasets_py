@@ -552,6 +552,22 @@ jobs:
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
           tests/unit/logic/autoformal/test_legal_native_ast_preservation.py \
           tests/unit/logic/autoformal/test_legal_native_ast_preservation_native.py \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_native_report_requires_physical_line' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_native_v2.py::test_native_report_requires_physical_line' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_exact_module_position_prefixed_lean_diagnostics_are_accepted' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_native_v2.py::test_exact_module_position_prefixed_axiom_messages_are_accepted' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_elaboration_v2.py::test_elaboration_report_requires_physical_line' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_elaboration_v2.py::test_planned_physical_type_capture_binds_exact_kernel_diagnostics' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_complete_engineering_build_replays_exact_sources_and_all_modules_without_legal_admission' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_incomplete_or_unqualified_execution_preserves_failed_receipt_and_frozen_project[stderr_axiom]' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_incomplete_or_unqualified_execution_preserves_failed_receipt_and_frozen_project[foreign_location]' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_incomplete_or_unqualified_execution_preserves_failed_receipt_and_frozen_project[inline_separator]' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_incomplete_or_unqualified_execution_preserves_failed_receipt_and_frozen_project[uppercase_contradiction]' \
+          'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_binary' \
+          'tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_incremental_noncanonical_axioms_never_qualify_for_reuse' \
+          'tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_no_change_requires_no_compiler_execution_and_counts_no_fresh_theorems' \
+          tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_conditional_reports_preserve_bounded_location_and_claim_rejection \
+          tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_incremental_realization_callback_snapshot_covers_report_parser \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_bound_norm_archive_witness_matches_both_authenticated_fictional_members \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_bound_norm_archive_witness_refuses_fictional_attacks_before_native_execution \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_bound_norm_archive_digest_refusal_precedes_any_decoder_call \
@@ -574,14 +590,21 @@ jobs:
             'test_bound_norm_archive_fdopen_failure_closes_owned_descriptor': 1,
             'test_bound_norm_archive_enter_context_failure_closes_created_stream': 1,
         }
-        cases = [case for case in ET.parse("legal-preservation-contracts-junit.xml").getroot().iter("testcase")
-                 if case.get("classname", "").rsplit(".", 1)[-1] == module]
+        results = ET.parse("legal-preservation-contracts-junit.xml").getroot()
+        rows = list(results.iter("testcase"))
+        identities = {(case.get("classname"), case.get("name")) for case in rows}
+        if len(identities) != len(rows) or any(
+                node.tag in {"failure", "error", "skipped"} for node in results.iter()):
+            raise SystemExit("expected unique passing preservation and proof-report contracts")
+        expected.update({"test_native_report_requires_physical_line": 1,
+                         "test_exact_module_position_prefixed_lean_diagnostics_are_accepted": 1})
+        cases = [case for case in rows if case.get("classname", "").rsplit(".", 1)[-1] == module]
         observed = Counter(case.get("name", "").split("[", 1)[0] for case in cases)
         outcomes = ("failure", "error", "skipped")
-        if (len(cases) != 23 or len({case.get("name") for case in cases}) != 23
+        if (len(cases) != 25 or len({case.get("name") for case in cases}) != 25
                 or observed != expected
                 or any(child.tag in outcomes for case in cases for child in case)):
-            raise SystemExit("expected all 23 archive witness contracts to pass without skips")
+            raise SystemExit("expected 23 archive contracts and both definition-use report controls to pass without skips")
         NATIVE_ARCHIVE_CONTRACTS_JUNIT
       if: ${{ matrix.group == 'contracts' }}
     - name: Run Hammer and proof-feedback trust boundaries

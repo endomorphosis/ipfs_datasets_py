@@ -454,3 +454,18 @@ JUnit and the retained native build receipt. The lane checks the
 selected name and the 30 conditional obligation reports before it
 publishes its evidence. The existing unary, relational, counted,
 and whole-norm roster runs in its original Native lane.
+
+## Compiler report boundaries
+
+The [corpus Lake owner](../../legal_corpus_lake.py) reads empty dependency
+reports one physical stdout line at a time. A report may stand alone or carry
+a Lean location for the expected source file. LF and CRLF separate records.
+A line separator inside diagnostic text cannot begin another report. Each
+expected theorem needs exactly one report. Unknown, duplicate, incomplete,
+conflicting and stderr claims invalidate the observation.
+
+The native executor still checks the exact theorem set for the selected
+preservation profile. Read back executed inputs, compiled artifacts and
+compiler logs against their receipt hashes. A successful project establishes
+its concrete declarations under the recorded toolchain and assumptions.
+Independent source interpretation and legal review remain separate.

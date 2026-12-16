@@ -330,3 +330,13 @@ producer/toolchain/library invalidation and failed-compiler descendant behavior
 remain separate actual-native qualifications. Physical closing replay remains
 sequential, and supported logic remains the bounded unary Boolean FOL/TDFOL
 fragment with explicit alias and interpretation assumptions.
+
+## Dependency evidence during incremental compilation
+
+Before retaining a compiled module, the compiler checks the same complete
+stdout records as the joint build. A module with no theorem declarations
+must produce no dependency claims on either stream. A duplicate report, a
+conflicting stderr claim or a report under another source location fails
+the module and leaves the build unqualified for reuse. Source and owner
+pins remain part of the recipe. Preserve old caches under their original
+pins and regenerate affected modules under the current owners.

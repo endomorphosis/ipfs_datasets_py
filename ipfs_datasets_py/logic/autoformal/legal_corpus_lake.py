@@ -58,6 +58,46 @@ class CorpusPreparation:
         return contracts.load_record_bytes(raw, expected_sha256=_sha(raw))
 
 
+def _empty_axiom_observations(stdout, stderr, expected, *, source_overrides=None):
+    """Match each declared theorem once on a complete Lake or Lean stdout line.
+
+    An unprefixed report is valid. A Lake location must name the actual
+    declaration module, including the shared file for elaboration probes.
+    A module without theorems must produce no dependency reports.
+    """
+    overrides = source_overrides or {}
+    paths = {name: overrides.get(name, name.rsplit(".", 1)[0].replace(".", "/") + ".lean")
+             for name in expected}
+    marker = re.compile(
+        r"\b(?:axioms?|sorry|sorryAx|admit)\b|depends on axioms|does not depend on any axioms",
+        re.IGNORECASE,
+    )
+    report = re.compile(
+        r"(?:info: (?P<path>(?:\./)*(?P<file>[A-Za-z0-9_/]+\.lean)):[1-9][0-9]{0,8}:[0-9]{1,9}: )?"
+        r"'(?P<name>[A-Za-z0-9_.]+)' does not depend on any axioms"
+    )
+    dependencies, errors = {}, []
+    # splitlines() would give inline claims after Unicode separators a new record.
+    for number, line in enumerate(re.split(r"\r?\n", stdout), 1):
+        if not marker.search(line):
+            continue
+        match = report.fullmatch(line)
+        if (match is None or match["name"] not in paths or len(match["path"] or "") > 4096
+                or match["file"] not in (None, paths[match["name"]])):
+            errors.append("unrecognized or nonempty stdout axiom observation at line " + str(number))
+        elif match["name"] in dependencies:
+            errors.append("duplicate empty-axiom observation: " + match["name"])
+        else:
+            dependencies[match["name"]] = []
+    for number, line in enumerate(re.split(r"\r?\n", stderr), 1):
+        if marker.search(line):
+            errors.append("stderr cannot establish an axiom observation at line " + str(number))
+    for name in expected:
+        if name not in dependencies:
+            errors.append("missing empty-axiom observation: " + name)
+    return dependencies, errors[:64], not errors and len(dependencies) == len(expected)
+
+
 def _fail(message):
     raise contracts.CorpusContractError(message)
 

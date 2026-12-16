@@ -2182,3 +2182,24 @@ def test_installed_lean_threshold_preservation(maximum, capacity_profile, tmp_pa
         for suffix in THRESHOLD_NATIVE_THEOREM_SUFFIXES]
     assert receipt["native_observations"]["theorem_axiom_dependencies"] == {
         name: [] for name in document["theorems"]}
+
+
+def test_native_report_requires_physical_line(base, synthetic_compiler, tmp_path):
+    data, preparation = base
+    stdout = "ordinary build message\u2028" + axiom_stdout(preparation)
+    executable, _ = synthetic_compiler(preparation, stdout=stdout)
+    receipt = build(data, preparation, executable, tmp_path / "inline-claim")
+    assert receipt["build_passed"] is receipt["kernel_proofs_checked"] is False
+    assert_no_authority(receipt)
+
+
+@pytest.mark.parametrize("separator", [
+    "\n", "\r\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029",
+])
+def test_native_report_physical_separators(base, separator):
+    _, preparation = base
+    log = "other diagnostic" + separator + axiom_stdout(preparation).rstrip("\n")
+    _, errors, passed = native._axiom_observations(log, "", meta(preparation))
+    assert passed is (separator in ("\n", "\r\n"))
+    assert bool(errors) is not passed
+    assert not native._axiom_observations(log + "\r", "", meta(preparation))[2]

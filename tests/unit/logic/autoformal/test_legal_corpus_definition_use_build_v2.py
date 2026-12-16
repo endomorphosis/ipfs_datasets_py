@@ -170,6 +170,14 @@ def install_runner(
             outputs[request.output_paths[-2]] = b""
         elif failure == "missing_axiom":
             result["stdout"] = "\n".join(lines[:-1])
+        elif failure == "stderr_axiom":
+            result["stdout"], result["stderr"] = "\n".join(lines[1:]), lines[0]
+        elif failure == "foreign_location":
+            result["stdout"] = "info: Foreign.lean:42:0: " + result["stdout"]
+        elif failure == "inline_separator":
+            result["stdout"] = "warning: note\u2028" + result["stdout"]
+        elif failure == "uppercase_contradiction":
+            result["stdout"] += "\n'Foreign.claim' DEPENDS ON AXIOMS: [foreign]"
         elif failure == "duplicate_axiom":
             result["stdout"] += "\n" + lines[0]
         elif failure == "nonempty_axiom":
@@ -379,6 +387,10 @@ def test_version_probe_observations_and_intake_are_revalidated_before_build(
         "empty_output",
         "missing_axiom",
         "duplicate_axiom",
+        "stderr_axiom",
+        "foreign_location",
+        "inline_separator",
+        "uppercase_contradiction",
         "nonempty_axiom",
         "unknown_axiom",
         "contradictory_axiom",
@@ -634,3 +646,16 @@ assert callable(module.build_definition_use_corpus_v2)
     )
     assert result.returncode == 0, result.stderr
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("damage", ["long-path", "extra-claim"])
+def test_conditional_reports_preserve_bounded_location_and_claim_rejection(owner, damage):
+    name = "LegalCorpusV2.Component.consequence"
+    report = f"'{name}' does not depend on any axioms"
+    path = "LegalCorpusV2/Component.lean"
+    assert owner._axioms(f"info: ./{path}:1:0: {report}", "", [name]) == ({name: []}, True)
+    if damage == "long-path":
+        stdout = "info: " + "./" * 2048 + f"{path}:1:0: {report}"
+    else:
+        stdout = report + f"\n'{name}' depends on axiomsX"
+    assert not owner._axioms(stdout, "", [name])[1]

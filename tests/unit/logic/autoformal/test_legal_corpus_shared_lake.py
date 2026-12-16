@@ -519,6 +519,10 @@ def test_shared_project_writer_loader_preserve_exact_manifest_and_all_modules(
         "missing_nonfirst_definition",
         "missing_nonfirst_norm",
         "missing_axiom",
+        "duplicate_axiom",
+        "inline_axiom",
+        "conflicting_stderr",
+        "foreign_location",
         "binary_changed",
         "workspace_not_cleaned",
         "error_on_success",
@@ -584,6 +588,16 @@ def test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_bi
             "'" + row["composition_theorem"] + "' does not depend on any axioms"
             for row in theorem_bindings
         )
+        stderr = ""
+        if failure == "duplicate_axiom":
+            stdout += "\n" + stdout.partition("\n")[0]
+        elif failure == "inline_axiom":
+            stdout = "warning: example\u2028" + stdout
+        elif failure == "conflicting_stderr":
+            name = theorem_bindings[0]["composition_theorem"]
+            stderr = f"'{name}' depends on axioms: [Classical.choice]"
+        elif failure == "foreign_location":
+            stdout = "info: Foreign.lean:1:0: " + stdout
         captured.update(outputs)
         return native.process.ToolRunResult(
             interface_version="authored-fake-build/v1",
@@ -591,7 +605,7 @@ def test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_bi
             command=request.argv,
             returncode=0,
             stdout=stdout,
-            stderr="",
+            stderr=stderr,
             elapsed_seconds=0.01,
             pid=123,
             output_files=outputs,
@@ -641,7 +655,7 @@ def test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_bi
         failure not in {"missing_nonfirst_definition", "missing_nonfirst_norm"}
     )
     assert len(receipt["theorem_axiom_dependencies"]) == len(manifest["norm_bindings"]) - (
-        failure == "missing_axiom"
+        failure in {"missing_axiom", "inline_axiom", "foreign_location"}
     )
     assert receipt["preparation_cid"] == manifest["record_cid"]
     assert receipt["expected_modules"] == manifest["expected_modules"]

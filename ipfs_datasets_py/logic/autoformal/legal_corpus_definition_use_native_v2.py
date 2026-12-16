@@ -414,33 +414,9 @@ def _axiom_observations(stdout, stderr, manifest, *, maximum_theorems=None):
           all(type(name) is str and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]*", name)
               for name in expected) and len(set(expected)) == len(expected),
           "exact distinct conditional theorem obligations required")
-    dependencies, errors = {}, []
-    marker = re.compile(r"\b(?:axiom|axioms|sorry|sorryAx)\b")
-    for number, line in enumerate(stdout.splitlines(), 1):
-        if not marker.search(line):
-            continue
-        accepted = False
-        for theorem in expected:
-            path = theorem.rsplit(".", 1)[0].replace(".", "/") + ".lean"
-            prefix = r"(?:info: (?:\./)*" + re.escape(path) + r":[1-9][0-9]*:[0-9]+: )?"
-            message = "'" + theorem + "' does not depend on any axioms"
-            if re.fullmatch(prefix + re.escape(message), line):
-                if theorem in dependencies:
-                    errors.append("duplicate empty-axiom observation: " + theorem)
-                else:
-                    dependencies[theorem] = []
-                accepted = True
-                break
-        if not accepted:
-            errors.append("unrecognized or nonempty stdout axiom observation at line " + str(number))
-    for number, line in enumerate(stderr.splitlines(), 1):
-        if marker.search(line):
-            errors.append("stderr cannot establish an axiom observation at line " + str(number))
-    for theorem in expected:
-        if theorem not in dependencies:
-            errors.append("missing empty-axiom observation: " + theorem)
-    # Error descriptions omit arbitrary compiler text and remain receipt-bounded.
-    return dependencies, errors[:64], not errors and set(dependencies) == set(expected)
+    from .legal_corpus_lake import _empty_axiom_observations
+
+    return _empty_axiom_observations(stdout, stderr, expected)
 
 
 def _observed_process_scope(lifecycle, pid, process):
@@ -1300,7 +1276,7 @@ def _parent_norm_native_callbacks(owners):
         preparer.validate_parent_norm_corpus_v1, preparer.parent_norm_preparation_sha256,
         preparer._parent_norm_capture, preparer._parent_norm_storage,
         preparer._parent_norm_file_plan, preparer._parent_norm_file_witness,
-        transport._read_files, transport._write_new_file,
+        transport._empty_axiom_observations, transport._read_files, transport._write_new_file,
         shared._write_frozen_project, shared._write_compiled,
         transport.contracts.seal_record, transport.contracts.load_record_bytes)
     observed = tuple((function, getattr(function, "__code__", None),
@@ -1725,7 +1701,7 @@ def _parent_bound_norm_native_callbacks(owners, preparer, bound_owners, evidence
         _parent_norm_native_persisted,
         process.BoundedToolRunner.run, process.ToolRunResult.to_dict,
         process.NativeToolLifecycleObservation.to_dict,
-        transport._read_files, transport._write_new_file,
+        transport._empty_axiom_observations, transport._read_files, transport._write_new_file,
         shared._write_frozen_project, shared._write_compiled,
         transport.contracts.seal_record, transport.contracts.load_record_bytes,
         json.dumps, json.loads)

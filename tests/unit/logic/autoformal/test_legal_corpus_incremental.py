@@ -3410,3 +3410,53 @@ def test_realization_incremental_final_receipt_cannot_return_after_operation_dea
         if boundary == "final-policy-fence":
             assert not receipt_path.exists()
     assert runtime["compiler"].calls
+
+
+@pytest.mark.parametrize("damage", [
+    "duplicate", "inline", "conflicting-stderr", "unexpected", "wrong-location",
+])
+def test_incremental_noncanonical_axioms_never_qualify_for_reuse(
+    runtime, independent_definitions, monkeypatch, damage
+):
+    from dataclasses import replace
+
+    cases, preparation, _, _ = independent_definitions
+    actual_run = runtime[1].run
+    changed = []
+
+    def altered(*args, **kwargs):
+        result = actual_run(*args, **kwargs)
+        if damage == "unexpected":
+            if result.stdout:
+                return result
+            changed.append(True)
+            return replace(result, stdout="note", stderr="'Foreign.claim' does not depend on any axioms")
+        if not result.stdout:
+            return result
+        changed.append(True)
+        if damage == "duplicate":
+            return replace(result, stdout=result.stdout * 2)
+        if damage == "inline":
+            return replace(result, stdout="diagnostic\u2028" + result.stdout)
+        if damage == "wrong-location":
+            return replace(result, stdout="info: Foreign.lean:2:0: " + result.stdout)
+        name = result.stdout.split("'")[1]
+        return replace(result, stderr=f"'{name}' depends on axioms: [Classical.choice]")
+
+    monkeypatch.setattr(runtime[1], "run", altered)
+    result = build(runtime, cases, preparation, "invalid-reports")
+    assert changed
+    receipt, _ = result
+    assert receipt["build_passed"] is receipt["lean_compilation_verified"] is False
+    assert not receipt["fresh_theorems"]
+    assert cache(result)["qualified"] is False
+
+
+def test_incremental_realization_callback_snapshot_covers_report_parser(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_incremental as incremental
+
+    before = incremental._realization_callbacks()
+    parser = incremental.shared.joint_owner._empty_axiom_observations
+    monkeypatch.setattr(incremental.shared.joint_owner, "_empty_axiom_observations",
+                        lambda *args, **kwargs: parser(*args, **kwargs))
+    assert incremental._realization_callbacks() != before

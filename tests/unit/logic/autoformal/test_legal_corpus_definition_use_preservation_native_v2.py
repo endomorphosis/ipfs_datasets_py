@@ -635,3 +635,12 @@ def test_receipt_reference_refuses_changed_address_seal_or_internal_key(damage):
         expected = sha(raw)
     with pytest.raises(ValueError):
         native.receipt_reference(raw, expected)
+
+
+def test_native_report_requires_physical_line(base, synthetic_compiler, tmp_path):
+    data, preparation = base
+    stdout = "ordinary build message\u2028" + axiom_stdout(preparation)
+    executable, _ = synthetic_compiler(preparation, stdout=stdout)
+    receipt = build(data, preparation, executable, tmp_path / "inline-claim")
+    assert receipt["build_passed"] is receipt["kernel_proofs_checked"] is False
+    assert_no_authority(receipt)

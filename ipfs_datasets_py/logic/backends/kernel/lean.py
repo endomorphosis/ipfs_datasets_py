@@ -78,8 +78,11 @@ LEAN_KERNEL_RECEIPT_VERSION: Final = "lean-kernel-receipt/v3"
 # Version this token whenever trust-relevant source, obligation, dependency,
 # native-identity or diagnostic acceptance rules change. It names the verifier
 # rules, not an execution grant; never infer it when decoding old receipts.
-LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v3"
+LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v4"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v2"
+LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES: Final = (
+    LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE, "lean-kernel-verification/v3",
+)
 LEAN_SOURCE_BINDING_VERSION: Final = "lean-source-binding/v1"
 LEAN_AXIOM_REPORT_VERSION: Final = "lean-axiom-report/v2"
 LEAN_NATIVE_ADDRESS_SPACE_FLOOR_BYTES: Final = 4 * 1024**3
@@ -463,9 +466,9 @@ class LeanKernelReceipt:
             raise LeanKernelError("type checking requires an explicit expected proposition and compiled source identity")
         if self.accepted:
             profile = self.toolchain.metadata.get("verification_profile")
-            expected_profile = (LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE if _archived_profile
-                                else LEAN_KERNEL_VERIFICATION_PROFILE)
-            if type(profile) is not str or profile != expected_profile:
+            allowed_profiles = (LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES if _archived_profile
+                                else (LEAN_KERNEL_VERIFICATION_PROFILE,))
+            if type(profile) is not str or profile not in allowed_profiles:
                 raise LeanKernelError("accepted receipts require the current explicit verification profile")
             if submitted and scan_lean_incomplete_or_unsafe(submitted):
                 raise LeanKernelError("accepted receipts cannot bypass the supported source verification profile")
@@ -1119,13 +1122,21 @@ def instrument_lean_source_for_axioms(
     return body + f"#print axioms _root_.{decl}\n"
 
 
+# These characters must never split a record or hide a second diagnostic.
+# NEL and Unicode line/paragraph separators are legal inside JSON strings.
+_NON_NATIVE_BREAK = re.compile(r"[\r\v\f\x1c-\x1e\x85\u2028\u2029]")
+
+
 def _lean_diagnostic_lines(text: str) -> list[str]:
-    """Remove one optional output-framing BOM, never a source-text byte."""
-    return text.removeprefix("\ufeff").splitlines()
+    """Remove one stream BOM and split only at physical LF or CRLF."""
+    return re.split(r"\r?\n", text.removeprefix("\ufeff"))
 
 
 def _load_lean_json_line(raw_line: str) -> Any:
     """Decode one compiler record without silently selecting duplicate fields."""
+    if "\r" in raw_line:  # JSON otherwise treats a bare CR as whitespace.
+        raise ValueError("invalid record framing")
+
     def unique_pairs(pairs):
         result = {}
         for key, value in pairs:
@@ -1153,7 +1164,7 @@ def _lean_error_diagnostics(stdout: str, stderr: str) -> tuple[str, ...]:
     errors = []
     for stream, text in (("stdout", stdout), ("stderr", stderr)):
         for raw_line in _lean_diagnostic_lines(text):
-            line = raw_line.strip()
+            line = raw_line.strip(" \t")
             if not line:
                 continue
             if line.startswith("\ufeff"):
@@ -1162,7 +1173,9 @@ def _lean_error_diagnostics(stdout: str, stderr: str) -> tuple[str, ...]:
             try:
                 message = _load_lean_json_line(line)
             except (json.JSONDecodeError, ValueError):
-                if line.startswith(("{", "[")):
+                if _NON_NATIVE_BREAK.search(line):
+                    errors.append("invalid Lean diagnostic framing on " + stream)
+                elif line.lstrip().startswith(("{", "[", "\ufeff")):
                     errors.append("malformed Lean JSON diagnostic on " + stream)
                 elif _PLAIN_LEAN_ERROR.match(line):
                     errors.append(line)
@@ -1189,7 +1202,7 @@ def parse_lean_json_messages(stdout: str) -> list[dict[str, Any]]:
     if not isinstance(stdout, str):
         return messages
     for raw_line in _lean_diagnostic_lines(stdout):
-        raw_line = raw_line.strip()
+        raw_line = raw_line.strip(" \t")
         if not raw_line:
             continue
         try:
@@ -1223,14 +1236,14 @@ def parse_lean_axiom_report(
     expected = _lean_name(declaration)
     reports: list[tuple[dict[str, Any], re.Match[str]]] = []
     for line in _lean_diagnostic_lines(stdout):
-        if not line.strip():
+        if not line.strip(" \t"):
             continue
         try:
             message = _load_lean_json_line(line)
         except (json.JSONDecodeError, ValueError):
-            if expected_source_path is not None:
+            if expected_source_path is not None or _NON_NATIVE_BREAK.search(line):
                 return None
-            message = {"severity": "information", "data": line.strip()}
+            message = {"severity": "information", "data": line.strip(" \t")}
         if type(message) is not dict:
             return None
         data = message.get("data", "")

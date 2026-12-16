@@ -322,12 +322,13 @@ def _type_observations(stdout, stderr, manifest):
           and list(expected.values()) == manifest["probe_theorems"], "exact fifteen ordered theorem type bindings required")
     observed, errors = {}, []
     prefix = re.compile(r"(?:info: (?:\./)*LegalCorpusV2Elaboration\.lean:[1-9][0-9]*:[0-9]+: )?CORPUS_TYPE_CHECK:(.*)\Z")
-    for number, line in enumerate(stdout.splitlines(), 1):
+    # Only LF and CRLF delimit compiler records. Unicode separators are payload.
+    for number, line in enumerate(re.split(r"\r?\n", stdout), 1):
         if "CORPUS_TYPE_CHECK" not in line:
             continue
         try:
             match = prefix.fullmatch(line)
-            _need(match is not None, "unknown machine observation prefix")
+            _need(match is not None and "\r" not in line, "unknown machine observation prefix")
             raw = match.group(1).encode("utf-8")
             value = _parse(raw)
             _need(set(value) == _TYPE_FIELDS and value["schema"] == TYPE_CHECK_SCHEMA,
@@ -346,7 +347,7 @@ def _type_observations(stdout, stderr, manifest):
             observed[name] = value
         except (ValueError, TypeError, KeyError, UnicodeError, RecursionError) as error:
             errors.append("invalid theorem type observation at stdout line " + str(number) + ": " + str(error)[:1024])
-    for number, line in enumerate(stderr.splitlines(), 1):
+    for number, line in enumerate(re.split(r"\r?\n", stderr), 1):
         if "CORPUS_TYPE_CHECK" in line:
             errors.append("stderr cannot establish a theorem type observation at line " + str(number))
     for name in expected:
@@ -406,32 +407,11 @@ def _axiom_observations(stdout, stderr, manifest):
           and all(type(name) is str and len(name) <= 256
                   and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+", name) for name in expected),
           "exact thirty original and probe theorem names required")
-    dependencies, errors = {}, []
-    marker = re.compile(r"\b(?:axiom|axioms|sorry|sorryAx)\b")
-    for number, line in enumerate(stdout.splitlines(), 1):
-        if not marker.search(line):
-            continue
-        accepted = False
-        for name in expected:
-            module = name.rsplit(".", 1)[0]
-            path = (module.replace(".", "/") + ".lean") if name in manifest["original_theorems"] else "LegalCorpusV2Elaboration.lean"
-            prefix = r"(?:info: (?:\./)*" + re.escape(path) + r":[1-9][0-9]*:[0-9]+: )?"
-            if re.fullmatch(prefix + re.escape("'" + name + "' does not depend on any axioms"), line):
-                if name in dependencies:
-                    errors.append("duplicate empty-axiom observation: " + name)
-                else:
-                    dependencies[name] = []
-                accepted = True
-                break
-        if not accepted:
-            errors.append("unrecognized or nonempty stdout axiom observation at line " + str(number))
-    for number, line in enumerate(stderr.splitlines(), 1):
-        if marker.search(line):
-            errors.append("stderr cannot establish an axiom observation at line " + str(number))
-    for name in expected:
-        if name not in dependencies:
-            errors.append("missing empty-axiom observation: " + name)
-    return dependencies, errors[:64], not errors and set(dependencies) == set(expected)
+    from .legal_corpus_lake import _empty_axiom_observations
+
+    return _empty_axiom_observations(stdout, stderr, expected, source_overrides={
+        name: "LegalCorpusV2Elaboration.lean" for name in manifest["probe_theorems"]
+    })
 
 
 def _persist_build(checked, output, owners, artifacts, executed_sources, logs, receipt, *, type_capture_raw=None):
@@ -697,7 +677,7 @@ def read_planned_physical_whole_norm_type_capture_v2(
     source = files.get(name)
     _need(type(source) is str and _sha(source.encode("utf-8")) == manifest["probe_source_sha256"],
           "exact physical type probe source required")
-    lines = source.splitlines()
+    lines = source.split("\n")
     _need(type_line <= len(lines)
           and lines[alias_line - 1] == "#print axioms " + alias.rsplit(".", 1)[1]
           and lines[type_line - 1] == "run_elab CorpusPreservationElaboration.check `" + original + " `" + alias,
@@ -726,10 +706,10 @@ def read_planned_physical_whole_norm_type_capture_v2(
     probe_location = re.compile(info + probe_path + r":[1-9][0-9]*:[0-9]+: ")
     value = None
     empty_axioms = set()
-    for line in stdout.splitlines():
+    for line in re.split(r"\r?\n", stdout):
         if "CORPUS_TYPE_CHECK" in line:
             match = type_report.fullmatch(line)
-            _need(value is None and match is not None,
+            _need(value is None and match is not None and "\r" not in line,
                   "exactly one anchored physical theorem type observation required")
             value = _parse(match.group(1).encode("utf-8"))
         elif axioms_word.search(line) and (selected_names.search(line) or probe_location.match(line)):
@@ -739,7 +719,7 @@ def read_planned_physical_whole_norm_type_capture_v2(
             empty_axioms.add(matched[0])
     _need(not any("CORPUS_TYPE_CHECK" in line
                   or axioms_word.search(line) and (selected_names.search(line) or probe_location.match(line))
-                  for line in stderr.splitlines()),
+                  for line in re.split(r"\r?\n", stderr)),
           "stderr cannot establish physical theorem type or axiom observations")
     _need(value is not None and empty_axioms == set(axiom_reports),
           "missing exact physical theorem type or empty axiom observation")

@@ -2,7 +2,7 @@
 
 ## Current Lean verifier profile
 
-New accepted Lean receipts and current proof-cache reuse require `lean-kernel-verification/v3`. The receipt wire remains `lean-kernel-receipt/v3` and the adapter interface remains `LeanKernelBackend@1`; these are separate version identifiers. The dated November 16 verifier-v2 observations below retain their original evidence and identities and do not establish current acceptance or reuse. See [Evidence610](HANDOFF.md#evidence610--current-lean-verifier-profile) for the profile transition and its recorded qualification.
+New accepted Lean receipts and proof-cache reuse require `lean-kernel-verification/v4`. This profile treats LF and CRLF as record boundaries and preserves Unicode separators inside JSON strings. The receipt format remains `lean-kernel-receipt/v3` and the adapter remains `LeanKernelBackend@1`. Archived v2 and v3 verifier records retain their original identities and cannot authorize reuse. See [current acceptance rules](HANDOFF.md#lean-diagnostic-records-and-cache-reuse) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
 
 ## Source-screening rules and current cache verifier v2 — 2026-11-16
 

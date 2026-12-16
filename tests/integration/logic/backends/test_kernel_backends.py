@@ -1188,7 +1188,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Current reviewed constructors explicitly bind the current verifier profile;
 # negative cache controls changed the complete owner. This pin never follows edits itself.
 # The two fixture constructors used below retain their exact previous ASTs.
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "04cfb082e3e288319c43b78035b1f507ac03f9f5fc1246ee740888498640b763"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "d696ce1c6734de5b6853a05dc59b03a252cf31ff7a142df6442d19371a4e0038"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -1344,7 +1344,7 @@ def _assert_lean_native_v3_proof_cache_round_trip(
         expected_proposition=obligation.statement, bounds=bounds))
     assert profile_outcome.result.status is ResultStatus.PROVED and profile_outcome.receipt.accepted
     assert profile_outcome.receipt.native_identity.actual_version == version
-    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v3"
+    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v4"
     context = dict(schema_version=LEGAL_PROOF_CONTEXT_SCHEMA_VERSION, jurisdiction="fictional",
         interpretation_digest=stable_digest({"fictional_interpretation": 1}),
         dependency_versions={"fictional-definition": stable_digest({"definition": 1}),
@@ -1919,7 +1919,8 @@ def test_lean_fresh_backend_receipt_explicitly_binds_current_verification_profil
 
 
 @pytest.mark.parametrize("profile", [None, "lean-kernel-verification/v0", True, {}, [], 1,
-                                    "lean-kernel-verification/v1", "lean-kernel-verification/v2"])
+                                    "lean-kernel-verification/v1", "lean-kernel-verification/v2",
+                                    "lean-kernel-verification/v3"])
 def test_lean_old_or_wrong_verification_profile_cannot_be_reissued_as_current(profile):
     outcome, _, _ = _bound_lean_outcome()
     value = copy.deepcopy(outcome.receipt.to_dict())
@@ -2906,3 +2907,44 @@ def test_lean_version_result_requires_selected_runtime(monkeypatch, tmp_path, ru
         )
         assert outcome.receipt.native_identity is None
         assert not outcome.receipt.expected_proposition_checked
+
+
+@pytest.mark.parametrize("separator", [
+    "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029",
+])
+def test_lean_physical_record_rejects_inline_reports_and_hidden_errors(separator):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+    stdout, expected = _bound_clean_lean_dependency_fixture()
+    note = json.dumps({"severity": "warning", "data": "ordinary diagnostic"})
+    for text in (note + separator + stdout, separator + stdout, stdout.rstrip("\n") + separator):
+        assert evaluate_lean_kernel_output(_lean_output(text), **expected)[0] is False
+        assert lean.parse_lean_axiom_report(text, **expected) is None
+        assert lean.parse_lean_json_messages(text) == []
+    plain = "ordinary diagnostic" + separator + "'wanted' does not depend on any axioms"
+    assert evaluate_lean_kernel_output(_lean_output(plain), declaration="wanted")[0] is False
+    for diagnostic in ("Main.lean:1:0: error: incomplete", '{"severity":"error","data":"failed"}'):
+        stderr = "warning: note" + separator + diagnostic
+        assert evaluate_lean_kernel_output(_lean_output(stdout, stderr=stderr), **expected)[0] is False
+
+
+@pytest.mark.parametrize("separator", ["\x85", "\u2028", "\u2029"])
+def test_lean_physical_record_keeps_unicode_inside_json_strings(separator):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+    stdout, expected = _bound_clean_lean_dependency_fixture()
+    warning = {"severity": "warning", "data": "quoted" + separator + "error: example"}
+    text = json.dumps(warning, ensure_ascii=False)
+    assert lean.parse_lean_json_messages(text) == [warning]
+    for newline in ("\n", "\r\n"):
+        combined = "\ufeff" + text + newline + stdout.rstrip("\n")
+        assert evaluate_lean_kernel_output(_lean_output(combined, stderr=text), **expected)[0]
+        error = json.dumps(dict(warning, severity="error"), ensure_ascii=False)
+        assert not evaluate_lean_kernel_output(_lean_output(combined, stderr=error), **expected)[0]
+
+
+@pytest.mark.parametrize("padding", ["\u00a0", "\u2003", "\x1f"])
+def test_lean_non_json_padding_cannot_hide_error_diagnostics(padding):
+    stdout, expected = _bound_clean_lean_dependency_fixture()
+    text = padding + json.dumps({"severity": "error", "data": "failed"})
+    assert not evaluate_lean_kernel_output(_lean_output(stdout, stderr=text), **expected)[0]
+    plain = "'wanted' does not depend on any axioms\n"
+    assert not evaluate_lean_kernel_output(_lean_output(plain + text), declaration="wanted")[0]

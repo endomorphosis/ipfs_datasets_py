@@ -671,13 +671,10 @@ def build_shared_definition_corpus(preparation, *, candidate_inputs, expected_po
         unchanged = False
         binary_error = {"type": type(error).__name__, "message": str(error)[:2048]}
     coverage = set(result.output_files) == set(paths) and all(result.output_files.values())
-    axioms = {}
-    for row in manifest["norm_bindings"]:
-        theorem = row["composition_theorem"]
-        if "'" + theorem + "' does not depend on any axioms" in result.stdout:
-            axioms[theorem] = []
+    expected = [row["composition_theorem"] for row in manifest["norm_bindings"]]
+    axioms, _, reports_valid = joint_owner._empty_axiom_observations(result.stdout, result.stderr, expected)
     passed = bool(result.ok and result.pid is not None and tuple(result.command) == command and coverage and unchanged
-        and len(axioms) == len(manifest["norm_bindings"]) and not result.output_truncated
+        and reports_valid and not result.output_truncated
         and not result.workspace_limit_exceeded and result.workspace_cleaned and not result.error
         and post_run_error is None and not re.search(r"\b(?:sorry|sorryAx)\b", result.stdout + result.stderr))
     receipt = contracts.seal_record({
