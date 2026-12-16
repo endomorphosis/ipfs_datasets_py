@@ -637,10 +637,11 @@ jobs:
         IPFS_DATASETS_RUN_NATIVE_LEAN: '0'
         PYTHONPATH: ${{ github.workspace }}
       run: |
-        python -m pytest -c /dev/null --noconftest \
+        python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
           tests/unit/logic/integration/test_hammer.py \
           tests/unit/logic/integration/test_legal_ir_hammer_translation.py \
           tests/unit/logic/integration/test_legal_ir_proof_feedback.py \
+          tests/unit/logic/integration/test_trusted_feedback_weight_updates.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_proof_feedback_replay.py \
           -q --tb=short --junitxml=legal-proof-feedback-trust-junit.xml
       if: ${{ matrix.group == 'contracts' }}

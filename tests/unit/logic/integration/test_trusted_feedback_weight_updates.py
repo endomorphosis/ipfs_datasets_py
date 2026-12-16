@@ -333,7 +333,7 @@ def _unattested_current_feedback_fixture(train, versions):
     return record, replace(target, expected_feedback_record_id=record.record_id)
 
 
-def _current_feedback_fixture(train, versions):
+def _current_feedback_fixture(train, versions, *, obligation_id=None):
     from dataclasses import replace
     from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
         build_legal_ir_proof_feedback_record,
@@ -344,7 +344,7 @@ def _current_feedback_fixture(train, versions):
     # The fictional fixture selects the existing sampled obligation's identity
     # while the canonical proof-cache owner constructs and verifies its proof.
     legacy, _ = _unattested_current_feedback_fixture(train, versions)
-    sample, proof, obligation, context = _bound_feedback_fixture(train, legacy.obligation_id)
+    sample, proof, obligation, context = _bound_feedback_fixture(train, obligation_id or legacy.obligation_id)
     receipt, = proof.theorem_receipt_results(
         expected_context=context, obligation_id=obligation.obligation_id,
     )
@@ -1815,3 +1815,227 @@ def test_uncommitted_shared_feedback_id_is_not_a_completed_duplicate(
     assert committed_duplicate.duplicate_count == 1
     assert committed_duplicate.block_reasons == {"duplicate_feedback": 1}
     assert len(calls) == 2
+
+
+def _proof_read_hook(target, change):
+    """Keep callback results exact while changing the previously selected evidence."""
+    proof = target.legal_proof_record
+    observed = []
+
+    def read():
+        if observed:
+            return
+        observed.append(change)
+        if change == "sample-ir":
+            target.current_sample.modal_ir.metadata["interpretation"] = "unreviewed"
+        elif change == "assumptions":
+            proof.theorem_receipts[0]["assumption_ids"].append("unreviewed-assumption")
+        elif change == "obligation":
+            proof.artifact["proof_obligations"][0]["statement"] = "False"
+
+    def check():
+        from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofIntegrityError
+
+        assert observed == [change]
+        if change in ("unchanged", "sample-ir"):
+            assert proof.verify_integrity() is proof
+            assert (proof_feedback_sample_digest(target.current_sample) == target.sample_sha256) == (
+                change == "unchanged"
+            )
+        else:
+            with pytest.raises(LegalProofIntegrityError):
+                proof.verify_integrity()
+
+    return read, check
+
+
+def _target_with_sample_read(target, read):
+    from dataclasses import replace
+
+    class Vector(list):
+        def __iter__(self):
+            read()
+            return super().__iter__()
+
+    sample = target.current_sample
+    return replace(target, current_sample=replace(sample, embedding_vector=Vector(sample.embedding_vector)))
+
+
+@pytest.mark.parametrize("stage", ["match", "sample", "evidence"])
+@pytest.mark.parametrize("change", ["unchanged", "obligation", "assumptions", "sample-ir"])
+def test_current_proof_after_projection_inputs(samples, stage, change):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackTrustError,
+        build_legal_ir_proof_feedback_record,
+    )
+
+    from copy import deepcopy
+
+    versions = _versions()
+    record, target = _current_feedback_fixture(deepcopy(samples[0]), versions)
+    obligation, = target.legal_proof_record.formalization_artifact().proof_obligations
+    assert target.matches(record)
+    read, check = _proof_read_hook(target, change)
+
+    class Evidence(tuple):
+        def __iter__(self):
+            read()
+            return super().__iter__()
+
+    if stage != "evidence":
+        target = _target_with_sample_read(target, read)
+    if stage == "match":
+        accepted = target.matches(record)
+    else:
+        try:
+            projected = build_legal_ir_proof_feedback_record(
+                obligation, training_target=target, versions=versions,
+                evidence_ids=Evidence(("projection-evidence",)) if stage == "evidence" else (),
+            )
+        except ProofFeedbackTrustError:
+            accepted = False
+        else:
+            assert projected.positive
+            accepted = True
+    check()
+    assert accepted is (change == "unchanged")
+
+
+@pytest.mark.parametrize("stage", ["sample", "limit", "rate", "threshold", "other-record"])
+@pytest.mark.parametrize("change", ["unchanged", "obligation", "assumptions", "sample-ir"])
+def test_current_proof_after_auxiliary_inputs(samples, stage, change):
+    from copy import deepcopy
+
+    versions = _versions()
+    pairs = [_current_feedback_fixture(deepcopy(samples[0]), versions)]
+    if stage == "other-record":
+        pairs.append(_current_feedback_fixture(deepcopy(samples[0]), versions, obligation_id="other-obligation"))
+    pairs.sort(key=lambda pair: pair[0].record_id)
+    assert all(target.matches(record) for record, target in pairs)
+    records = [record for record, _ in pairs]
+    targets = {target.obligation_id: target for _, target in pairs}
+    read, check = _proof_read_hook(pairs[0][1], change)
+
+    class Limit:
+        def __int__(self):
+            read()
+            return 2
+
+    class Rate(float):
+        def __float__(self):
+            read()
+            return super().__float__()
+
+    if stage in ("sample", "other-record"):
+        last = pairs[-1][1]
+        targets[last.obligation_id] = _target_with_sample_read(last, read)
+    autoencoder = AdaptiveModalAutoencoder()
+    report = autoencoder.train_proof_auxiliary_heads(
+        records, current_proof_targets=targets, expected_versions=versions,
+        learning_rate=Rate(0.01) if stage == "rate" else 0.01,
+        max_records=Limit() if stage == "limit" else 2,
+        abstention_threshold=Rate(0.25) if stage == "threshold" else 0.25,
+    )
+    check()
+    expected = records if change == "unchanged" else records[1:]
+    assert report["eligible_count"] == report["applied_count"] == len(expected)
+    assert report["skipped_current_target_count"] == len(records) - len(expected)
+    assert autoencoder.state.applied_proof_feedback_ids == [r.record_id for r in expected]
+
+
+@pytest.mark.parametrize("stage", ["sample", "copy", "before-commit"])
+@pytest.mark.parametrize("change", ["unchanged", "obligation", "assumptions", "sample-ir"])
+def test_current_proof_through_training_transaction(samples, monkeypatch, stage, change):
+    from copy import deepcopy
+    from dataclasses import replace
+
+    train, holdout = samples
+    versions = _versions()
+    record, target = _current_feedback_fixture(deepcopy(train), versions)
+    assert target.matches(record)
+    read, check = _proof_read_hook(target, change)
+    autoencoder = AdaptiveModalAutoencoder()
+    before = autoencoder.state.to_dict()
+    calls = []
+    namespace = TrustedFeedbackTrainer.train.__globals__
+    original_update = namespace["_apply_bounded_sample_update"]
+    original_auxiliary = autoencoder.train_proof_auxiliary_heads
+
+    def primary(*args, **kwargs):
+        calls.append("primary")
+        return original_update(*args, **kwargs)
+
+    def auxiliary(*args, **kwargs):
+        result = original_auxiliary(*args, **kwargs)
+        if stage == "before-commit" and result["applied_count"] == 1:
+            calls.append("auxiliary")
+            read()
+        return result
+
+    class Vector(list):
+        def __deepcopy__(self, memo):
+            read()
+            return list(self)
+
+    monkeypatch.setitem(namespace, "_apply_bounded_sample_update", primary)
+    monkeypatch.setattr(autoencoder, "train_proof_auxiliary_heads", auxiliary)
+    if stage == "sample":
+        target = _target_with_sample_read(target, read)
+    elif stage == "copy":
+        train = replace(train, embedding_vector=Vector(train.embedding_vector))
+    report = apply_trusted_feedback_weight_updates(
+        autoencoder, [record], {train.sample_id: train}, expected_versions=versions,
+        current_proof_targets={target.obligation_id: target},
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    check()
+    if stage == "before-commit":
+        assert calls == ["primary", "auxiliary"]
+    if change == "unchanged":
+        assert report.applied_count == 1
+        assert autoencoder.state.applied_proof_feedback_ids == [record.record_id]
+    else:
+        if stage != "before-commit":
+            assert calls == []
+        assert report.applied_count == 0
+        assert report.block_reasons == {"proof_feedback_current_target_mismatch": 1}
+        assert autoencoder.state.to_dict() == before
+
+
+@pytest.mark.parametrize("change", ["unchanged", "obligation", "assumptions", "sample-ir"])
+def test_current_proof_after_repeat_embedding_read(samples, change):
+    from copy import deepcopy
+
+    versions = _versions()
+    pairs = [
+        _current_feedback_fixture(deepcopy(samples[0]), versions, obligation_id=name)
+        for name in ("first-obligation", "second-obligation")
+    ]
+    pairs.sort(key=lambda pair: pair[0].record_id)
+    first, second = pairs
+    read, check = _proof_read_hook(first[1], change)
+    visits = []
+
+    def on_repeat():
+        visits.append(True)
+        if len(visits) == 2:
+            read()
+
+    autoencoder = AdaptiveModalAutoencoder()
+    targets = {
+        first[1].obligation_id: first[1],
+        second[1].obligation_id: _target_with_sample_read(second[1], on_repeat),
+    }
+    report = autoencoder.train_proof_auxiliary_heads(
+        [first[0], second[0]], current_proof_targets=targets, expected_versions=versions,
+    )
+    assert visits
+    if len(visits) > 1:
+        check()
+    # Embeddings are validated on entry but excluded from sample identity.
+    # A repeated read must never leave an invalidated earlier row eligible.
+    expected = [first[0].record_id, second[0].record_id]
+    if len(visits) > 1 and change != "unchanged":
+        expected = expected[1:]
+    assert report["eligible_count"] == report["applied_count"] == len(expected)
+    assert autoencoder.state.applied_proof_feedback_ids == expected

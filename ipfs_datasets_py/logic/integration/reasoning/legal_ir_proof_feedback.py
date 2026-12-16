@@ -1220,6 +1220,31 @@ class ProofFeedbackTrainingTarget:
             receipt_id=f"protocol-proof-sha256:{receipt.digest}",
         )
 
+    def selected_sample_is_current(self) -> bool:
+        """Recheck the mutable source and parsed sample after a positive match."""
+        if self.current_sample is None:
+            return False
+        try:
+            # Validation already read the embedding. Re-read only the bound
+            # fields so a later row cannot re-enter that unrelated iterator.
+            return _sample_identity_digest(self.current_sample) == self.sample_sha256
+        except (TypeError, ValueError):
+            return False
+
+    def selected_proof_is_current(self) -> bool:
+        """Recheck the selected proof last, after all caller-owned sample reads."""
+        from ...legal_ir.proof_cache import LegalProofRecord
+
+        proof = self.legal_proof_record
+        if type(proof) is not LegalProofRecord:
+            return False
+        try:
+            proof.verify_integrity()
+        except (TypeError, ValueError):
+            return False
+        return (proof.content_digest == self.expected_legal_proof_digest
+                and proof.artifact_digest == self.expected_artifact_digest)
+
     def matches(self, record: LegalIRProofFeedbackRecord) -> bool:
         if not (
             self.expected_feedback_record_id != ""
@@ -1238,7 +1263,8 @@ class ProofFeedbackTrainingTarget:
             return False
         return (not record.deterministic_trusted
                 and record.kernel_reconstruction == kernel
-                and record.receipt_ids == (kernel.receipt_id,))
+                and record.receipt_ids == (kernel.receipt_id,)
+                and self.selected_proof_is_current())
 
 
 def proof_feedback_sample_digest(sample: Any) -> str:
@@ -1248,6 +1274,11 @@ def proof_feedback_sample_digest(sample: Any) -> str:
     if type(sample) is not LegalSample:
         raise ProofFeedbackError("typed LegalSample required for current proof feedback")
     sample.validate()
+    return _sample_identity_digest(sample)
+
+
+def _sample_identity_digest(sample: LegalSample) -> str:
+    """Hash the bound fields of an already validated legal sample."""
     return proof_feedback_content_digest({
         "schema": "legal-ir-proof-feedback-sample/v2",
         "sample_id": sample.sample_id,
@@ -1313,7 +1344,7 @@ def build_legal_ir_proof_feedback_record(
                 or deterministic_trusted is not None or counterexample is not None
                 or minimal_failing_contract is not None or receipt_ids or partition_key):
             raise ProofFeedbackTrustError("checked legal proof feedback requires one evidence route")
-        return LegalIRProofFeedbackRecord.create(
+        projected = LegalIRProofFeedbackRecord.create(
             obligation_id=training_target.obligation_id,
             obligation_type=training_target.obligation_type,
             legal_ir_view=training_target.legal_ir_view,
@@ -1328,6 +1359,12 @@ def build_legal_ir_proof_feedback_record(
             partition_policy=partition_policy,
             versions=versions,
         )
+        # Evidence, versions and slots may have been read after receipt replay.
+        # Projection precedes independent selection of the feedback record ID.
+        if not (training_target.selected_sample_is_current()
+                and training_target.selected_proof_is_current()):
+            raise ProofFeedbackTrustError("selected proof or sample changed during feedback projection")
+        return projected
     obligation_map = _mapping(obligation)
     metadata = _mapping(_get(obligation, "metadata", obligation_map.get("metadata", {})))
     obligation_id = _get(obligation, "obligation_id", obligation_map.get("obligation_id"))

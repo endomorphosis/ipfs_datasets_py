@@ -5661,11 +5661,27 @@ class AdaptiveModalAutoencoder:
             expected_fingerprint=expected_fingerprint,
             require_train_partition=require_train_partition,
         )
-        current_records = []
+        # Finish caller-supplied conversions before selecting any updates.
+        step = _clamp_learning_rate(learning_rate)
+        record_limit = max(0, int(max_records))
+        if abstention_threshold is not None:
+            abstention_threshold = float(abstention_threshold)
+        matched = []
         for record in records:
             target = targets.get(record.obligation_id)
             if type(target) is ProofFeedbackTrainingTarget and target.matches(record):
-                current_records.append(record)
+                matched.append((record, target))
+        # A later target can change an earlier sample or proof. Complete all
+        # sample reads before checking proof integrity, then pin the version
+        # from the surviving records. Counterexamples have no selected proof.
+        sampled = [
+            (record, target) for record, target in matched
+            if not record.positive or target.selected_sample_is_current()
+        ]
+        current_records = [
+            record for record, target in sampled
+            if not record.positive or target.selected_proof_is_current()
+        ]
         skipped_target_count = len(records) - len(current_records)
         records = current_records
         if not expected_fingerprint and records:
@@ -5687,8 +5703,6 @@ class AdaptiveModalAutoencoder:
             records = []
             expected_fingerprint = pinned_fingerprint
 
-        step = _clamp_learning_rate(learning_rate)
-        record_limit = max(0, int(max_records))
         applied_ids = set(self.state.applied_proof_feedback_ids)
         duplicate_count = 0
         applied_records: List[Any] = []

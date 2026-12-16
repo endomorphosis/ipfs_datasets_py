@@ -1,5 +1,24 @@
 # Architecture and owner map
 
+## Checked proof feedback and training updates
+
+`ProofFeedbackTrainingTarget` replays the independently selected proof
+receipt before matching a positive record. Reading the current sample
+or projection inputs can change a nested obligation or assumption.
+After those reads, the feedback owner verifies the proof envelope and
+compares its content and artifact digests with the selected values.
+Rechecking the source and modal IR uses the same sample identity as
+before. Embedding values are validated separately.
+
+The auxiliary trainer resolves scalar inputs, matches the batch, then
+checks sample identities and proofs before choosing a version or
+updating heads. The trusted trainer checks the selection after copying
+the training sample and before committing its existing transaction.
+A mismatch discards both updates and their receipt IDs. These checks
+cover changes during input processing. Callers must still synchronize
+concurrent mutations. Proof feedback carries no independent authority
+to approve an interpretation or admit a statute.
+
 ## Validation binding across worker restarts
 
 The same CLI can write the initial six-field document with

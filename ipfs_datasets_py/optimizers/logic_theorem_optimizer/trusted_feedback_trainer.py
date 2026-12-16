@@ -387,6 +387,11 @@ class TrustedFeedbackTrainer:
                             block("guardrail_blocked_count", "proof_feedback_current_sample_mismatch")
                             continue
                         item = _proof_feedback_learning_payload(proof_record)
+                        if proof_record.positive and not (
+                            target.selected_sample_is_current() and target.selected_proof_is_current()
+                        ):
+                            block("guardrail_blocked_count", "proof_feedback_current_target_mismatch")
+                            continue
                     updated = _apply_bounded_sample_update(
                         self.autoencoder,
                         item,
@@ -415,6 +420,12 @@ class TrustedFeedbackTrainer:
                         self.autoencoder.state,
                         learning_rate=step,
                     )
+                    # Both head updates and their receipt IDs are still tentative.
+                    if proof_record is not None and proof_record.positive and not (
+                        target.selected_sample_is_current() and target.selected_proof_is_current()
+                    ):
+                        block("guardrail_blocked_count", "proof_feedback_current_target_mismatch")
+                        continue
                     transaction.commit()
                 except Exception:
                     if transaction is not None and not transaction.active:

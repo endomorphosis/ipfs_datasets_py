@@ -4189,6 +4189,12 @@ Reconstructed Lean outcomes now enforce the same backend and theorem-proof query
 
 ## Evidence574 — Checked legal proof feedback and training target binding
 
+The trainer now rechecks the current sample and proof after reading caller data and before committing the update. On the original implementation, 29 of 44 controls failed. A changed obligation or assumption could still produce positive feedback. A later row could invalidate an earlier sample, and a change after both head updates could leave their receipt IDs committed. The first correction passed the 44 cases but failed one of four further checks when it read a later embedding a second time.
+
+The final implementation validates embeddings on entry and hashes only the existing sample identity fields on recheck. A stale row is excluded before version selection. The trainer discards tentative primary and auxiliary changes together on a late mismatch. The workflow now runs the full training test module in the Hammer and proof-feedback step with a fixed workspace root for module-qualified JUnit output.
+
+All 166 tests in the training module passed with normal configuration. All 427 cases in the updated workflow step passed locally, including those same 166 in order and all 48 new cases. An earlier isolated run skipped Z3 until the local environment exposed its installed package. These are fictional software controls. No new native Lean run, production weight update, legal review or corpus admission was performed.
+
 Checked legal proof feedback now binds the selected receipt to the current sample, formal obligation, interpretation and dependencies before the trainer accepts the record. The controlled cases cover substituted receipts, changed sources or selected frames, stale interpretations and nested guidance that could redirect a primary update. The published candidate at 4449d6a6 passed all 26 ordinary software cases across 13 functions. Collection, execution and raw JUnit recorded the same cases. Source and resource custody closed. The retained fictional Lean proof is reported separately as input to a private replay. These results leave the production model and statutory admission gates open. [Ordinary26 qualification](/tmp/P7-checked-feedback-revalidated-final-LadvXFyf/actual-Phase7-current-checked-proof-ordinary26-closed.json) · [Code publication](/tmp/P7-checked-feedback-revalidated-final-LadvXFyf/actual-Phase7-ordinary26-check-feedback-three-FF-publication.json)
 
 
