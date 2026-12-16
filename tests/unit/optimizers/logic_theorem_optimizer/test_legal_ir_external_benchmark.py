@@ -48,6 +48,34 @@ def _prediction(packet: ExternalLegalExpertBenchmarkPacket) -> dict[str, object]
     }
 
 
+def test_external_benchmark_rejects_proof_ids_transferred_to_different_rules():
+    from copy import deepcopy
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    reference = deepcopy(packet.reference_ir)
+    first = reference["rules"][0]
+    first_ids, second_ids = ([identifier] for identifier in first["proof_obligation_ids"])
+    first["proof_obligation_ids"] = first_ids
+    second = {**first, "id": "second-rule", "subject": "records clerk",
+              "proof_obligation_ids": second_ids}
+    reference["rules"].append(second)
+    packet = replace(packet, reference_ir=reference)
+    prediction = _prediction(packet)
+    assert evaluate_external_legal_expert_benchmark((packet,), [prediction]).accepted
+
+    changed = deepcopy(reference)
+    changed["rules"][0]["proof_obligation_ids"] = second_ids
+    changed["rules"][1]["proof_obligation_ids"] = first_ids
+    prediction["candidate_ir"] = changed
+    row = evaluate_external_legal_expert_benchmark((packet,), [prediction]).packet_results[0]
+
+    assert row.scores["proof_obligations"] == 1
+    assert row.scores["semantic_equivalence"] < 1
+    assert row.block_reasons == ("semantic_equivalence_failed",)
+    assert not row.accepted
+
+
 def test_fixture_loads_versioned_external_expert_packets() -> None:
     packets = _packets()
 
@@ -668,6 +696,47 @@ def test_external_benchmark_compares_canonical_unicode_decompiler_terms(
 
 
 @pytest.mark.parametrize(
+    ("required", "forbidden", "output", "reason"),
+    [
+        pytest.param("shall not", "may ignore", "Agency SHALL\r\nNOT act.", None, id="required-line-break"),
+        pytest.param("shall not", "may ignore", "Agency shall\u00a0not act.", None, id="required-nonbreaking-space"),
+        pytest.param("publish", "may ignore", "Publish, or MAY\n IGNORE it.", "decompiler_forbidden_terms_present", id="forbidden-line-break"),
+        pytest.param("publish", "may\tignore", "Publish, or may ignore it.", "decompiler_forbidden_terms_present", id="forbidden-authored-tab"),
+        pytest.param("publish\t notice", "optional", "Publish notice.", None, id="required-authored-spacing"),
+        pytest.param("conflict", "may ignore", "Conflicted agency.", None, id="authored-substring-retained"),
+        pytest.param("shall not", "may ignore", "Agency shallnot act.", "decompiler_missing_required_terms", id="missing-word-separator"),
+        pytest.param("publish", "may ignore", "Publish, or may. Ignore it.", None, id="punctuation-retained"),
+    ],
+)
+def test_external_benchmark_compares_decompiler_terms_across_layout_whitespace(
+    required: str, forbidden: str, output: str, reason: str | None,
+) -> None:
+    from dataclasses import replace
+
+    packet, control = _packets()
+    expected = replace(
+        packet.decompiler_expectations,
+        required_terms=(required,),
+        forbidden_terms=(forbidden,),
+    )
+    packet = replace(packet, decompiler_expectations=expected)
+    prediction = {**_prediction(packet), "packet_digest": packet.digest, "decompiled_text": output}
+
+    report = evaluate_external_legal_expert_benchmark((packet, control), [prediction, _prediction(control)])
+    result, retained = report.packet_results
+    detail = result.detail["decompiler_expectations"]
+
+    assert result.accepted is (reason is None)
+    assert result.block_reasons == ((reason,) if reason else ())
+    assert detail["missing_required_terms"] == ([required] if reason == "decompiler_missing_required_terms" else [])
+    assert detail["forbidden_terms_present"] == ([forbidden] if reason == "decompiler_forbidden_terms_present" else [])
+    assert result.scores["decompiler_expectations"] == (pytest.approx(2 / 3) if reason else 1.0)
+    assert retained.accepted
+    assert packet.decompiler_expectations == expected
+    assert prediction["decompiled_text"] == output
+
+
+@pytest.mark.parametrize(
     ("output_field", "output", "block"),
     [
         pytest.param(None, None, "decompiler_output_missing", id="missing-output"),
@@ -1150,3 +1219,50 @@ def test_external_benchmark_withholds_credit_for_unresolved_graph_even_on_exact_
     assert "graph_isomorphism" in semantic["missing_metrics"]
     assert result.scores["semantic_equivalence"] == 0.0
     assert report.to_dict()["external_validity"]["accepted_packet_count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("required", "offered", "credit"),
+    [
+        ("Model Procedure Act art. 7.1", "Model Procedure Act art. 7-1", 0.0),
+        ("Model Procedure Act art. 7(a)", "Model Procedure Act art. 7-a", 0.0),
+        ("Model Procedure Act art. 7(A)", "Model Procedure Act art. 7(a)", 0.0),
+        ("Model Procedure Act art. 7(a)", "model procedure act art 7(a)", 1.0),
+        ("Model Procedure Act sec. 7-1", " MODEL PROCEDURE ACT  sec 7-1 ", 1.0),
+        ("Model Procedure Act art. 7.1", "Model Procedure Act art. 7.1", 1.0),
+    ],
+)
+def test_external_benchmark_opaque_citation_preserves_provision_designator(
+    required, offered, credit,
+):
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    citation = replace(packet.citations[0], citation=required)
+    packet = replace(packet, citations=(citation,))
+    prediction = {**_prediction(packet), "citations": [offered]}
+
+    row = evaluate_external_legal_expert_benchmark((packet,), [prediction]).packet_results[0]
+
+    assert row.scores["citations"] == credit
+    assert row.block_reasons == (() if credit else ("missing_required_citation",))
+    assert row.accepted is bool(credit)
+
+
+def test_external_benchmark_counts_opaque_numeric_provisions_separately():
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    first = replace(packet.citations[0], citation="Model Procedure Act art. 7.1")
+    second = replace(first, citation="Model Procedure Act art. 7-1")
+    packet = replace(packet, citations=(first, second))
+    prediction = {**_prediction(packet), "citations": [first.citation]}
+
+    assert first.cluster == second.cluster
+    row = evaluate_external_legal_expert_benchmark((packet,), [prediction]).packet_results[0]
+
+    assert row.scores["citations"] == 0.5
+    assert row.block_reasons == ("missing_required_citation",)
+    assert len(row.detail["citations"]["required"]) == 2
+    prediction["citations"].append(second.citation)
+    assert evaluate_external_legal_expert_benchmark((packet,), [prediction]).accepted

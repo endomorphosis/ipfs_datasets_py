@@ -161,8 +161,17 @@ def _citation_identity(value: str) -> str:
             # An unparsed label may carry the law name or article in another
             # script. Preserve it instead of falling back to a bare number.
             return f"text:{citation}" if any(char.isalnum() for char in citation) else ""
-        text_key = _citation_text_key(citation)
-        return f"text:{text_key}" if text_key else ""
+        if not any(char.isalnum() for char in citation):
+            return ""
+        # Opaque provision labels must keep separators and marker case. The
+        # punctuation folding used for split clusters is too broad for scoring.
+        citation = " ".join(citation.split())
+        number = re.search(r"[0-9]", citation)
+        if number is None:
+            return f"text:{citation.lower()}"
+        start = number.start()
+        label = re.sub(r"\b(art|sec)\. $", r"\1 ", citation[:start].lower())
+        return f"text:{label}{citation[start:]}"
     title, section, subdivisions = match.groups()
     path = "".join(subdivisions.split())
     return f"usc:{title}:{section.lower()}{path}"
@@ -260,8 +269,9 @@ class ProofObligationExpectation:
 class DecompilerExpectation:
     """Expected decompiler surface behavior for an external benchmark packet.
 
-    Term rules govern scoring when supplied. Otherwise the output must match
-    the complete expected reading after the same case and Unicode normalization.
+    Term rules allow equivalent whitespace runs within phrases. Otherwise the
+    output must match the complete expected reading after case and Unicode
+    normalization.
     """
 
     expected_reading: str = ""
@@ -979,8 +989,13 @@ def _decompiler_score(
     output = (prediction.get("decompiled_text") or prediction.get("decompiler_output")
               or prediction.get("round_trip_text"))
     text = term_key(output.strip()) if isinstance(output, str) else ""
-    missing_terms = tuple(term for term in expected.required_terms if term_key(term) not in text)
-    forbidden_hits = tuple(term for term in expected.forbidden_terms if term_key(term) in text)
+    term_text = re.sub(r"\s+", " ", text)
+
+    def contains_term(term: str) -> bool:
+        return re.sub(r"\s+", " ", term_key(term)) in term_text
+
+    missing_terms = tuple(term for term in expected.required_terms if not contains_term(term))
+    forbidden_hits = tuple(term for term in expected.forbidden_terms if contains_term(term))
     reading_matches = None
     if not expected.required_terms and not expected.forbidden_terms:
         reading_matches = bool(text) and text == term_key(expected.expected_reading.strip())

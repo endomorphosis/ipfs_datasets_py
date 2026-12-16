@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-window-complete-calendar-boundaries/v7"
-"""Version source-window, inclusive and complete named-date, and Unicode identity matching."""
+ATOM_PROJECTION_REVISION: Final = "ordered-identity-complete-clauses-and-deadline-coordination/v9"
+"""Version ordered identity and complete supported clausal and temporal projection."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -142,6 +142,16 @@ TYPED_DEONTIC_COMPILER_CONFIG_CID: Final = cid_for_dag_json(_CONFIG_PAYLOAD)
 del _CONFIG_PAYLOAD
 
 _TOKEN_RE: Final = re.compile(r"[a-z0-9]+")
+_QUALIFIER_CONNECTIVE: Final = re.compile(r"(?<![\w-])(?:and|or|nor|but)(?![\w-])|/", re.IGNORECASE)
+_QUALIFIER_POLARITY: Final = re.compile(
+    r"\b(?:no|not|never|neither|absent|without|lacks?|non(?=-))\b|\b\w+n['’]t\b",
+    re.IGNORECASE,
+)
+_QUALIFIER_BOUNDARY: Final = re.compile(
+    r"\b(?:shall|must|may|if|unless|except|provided|when|where)\b|[.;!?]",
+    re.IGNORECASE,
+)
+_QUALIFIER_CONTINUATION: Final = re.compile(r",\s*(?:(?:and|or|nor|but)\b|/)", re.IGNORECASE)
 _ALLOWED_REQUEST_CONFIG: Final = frozenset({"document_type"})
 _SUPPORTED_NORM_TYPES: Final = frozenset({"", "obligation", "duty", "permission", "prohibition"})
 _UNREPRESENTED_SEMANTIC_FIELDS: Final = (
@@ -223,12 +233,14 @@ def _jaccard(left: object, right: object) -> float:
         # ASCII residues do not justify equating distinct Unicode atoms.
         # Preserve complete text identity, including accents and codepoints.
         return float(left_text == right_text)
-    left_tokens, right_tokens = set(_tokens(left_text)), set(_tokens(right_text))
-    if not left_tokens and not right_tokens:
+    left_tokens, right_tokens = _tokens(left_text), _tokens(right_text)
+    left_terms, right_terms = set(left_tokens), set(right_tokens)
+    if not left_terms and not right_terms:
         return float(left_text == right_text)
-    if not left_tokens or not right_tokens:
-        return 0.0
-    return len(left_tokens & right_tokens) / len(left_tokens | right_tokens)
+    if left_terms == right_terms:
+        # Identical sets can name different actors or reverse qualifier roles.
+        return float(left_tokens == right_tokens)
+    return len(left_terms & right_terms) / len(left_terms | right_terms)
 
 
 def _best_atom(
@@ -259,15 +271,114 @@ def _best_atom(
     return scored[0][1]
 
 
-def _map_many(value: object, candidates: Sequence[str]) -> tuple[str, ...]:
-    values: list[object]
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        values = list(value)
-    elif value is None or value == "" or value == []:
-        values = []
-    else:
-        values = [value]
-    return tuple(sorted({atom for item in values if (atom := _best_atom(item, candidates))}))
+def _qualifier_key(surface: str) -> str:
+    cleaned = _clean_text(surface)
+    return _readable_atom_key(cleaned) if cleaned.isascii() else cleaned
+
+
+def _local_span(span: object, source: str) -> tuple[int, int] | None:
+    if not isinstance(span, (list, tuple)) or len(span) != 2 or any(type(pos) is not int for pos in span):
+        return None
+    start, end = span
+    return (start, end) if 0 <= start < end <= len(source) else None
+
+
+def _observed_qualifier(item: object, source: str) -> tuple[str, int | None]:
+    raw = item.get("raw_text") if isinstance(item, Mapping) else None
+    if not isinstance(item, Mapping) or not isinstance(raw, str) or not raw.strip():
+        return next((piece for piece in _flatten_strings(item) if piece.strip()), ""), None
+    body = _local_span(item.get("span"), source)
+    if body is None:
+        return raw, None
+    start, end = body
+    if source[start:end].strip() == raw.strip():
+        return raw, end
+    # Reduced IR can retain the complete clause as raw text and the inner
+    # qualifier in a separate span. Join both only against the exact source.
+    clause = _local_span(item.get("clause_span"), source)
+    if clause is not None:
+        clause_start, clause_end = clause
+        if (clause_start <= start < end <= clause_end
+                and source[clause_start:clause_end].strip() == raw.strip()):
+            return source[start:end], end
+    return raw, None
+
+
+def _has_qualifier_continuation(source: str, end: int) -> bool:
+    tail = source[end:].lstrip()
+    if not tail.startswith(","):
+        return False
+    if _QUALIFIER_CONTINUATION.match(tail):
+        return True
+    # A comma can end a clause or separate items in it. A coordinated
+    # continuation before the next clause may have been dropped by extraction.
+    remainder = _QUALIFIER_BOUNDARY.split(tail, maxsplit=1)[0]
+    return _QUALIFIER_CONTINUATION.search(remainder) is not None
+
+
+def _clausal_qualifier_surfaces(candidates: Sequence[str], facet: str) -> dict[str, str]:
+    from .canonical_explicit_qualifiers import _surfaces
+
+    table: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    for atom in candidates:
+        key = _qualifier_key(atom)
+        if not key or _QUALIFIER_CONNECTIVE.search(key):
+            continue
+        spellings = (_surfaces(key.replace(" ", "_"), facet)
+                     if key.isascii() and not _QUALIFIER_POLARITY.search(key) else (key,))
+        for spelling in spellings:
+            if table.setdefault(spelling, atom) != atom:
+                ambiguous.add(spelling)
+    for spelling in ambiguous:
+        del table[spelling]
+    return table
+
+
+def _complete_compound_qualifier(
+    surface: str, table: Mapping[str, str], facet: str,
+) -> tuple[str, ...] | None:
+    from .canonical_explicit_qualifiers import _ParseError, _qualifiers
+
+    if not surface.isascii() or _QUALIFIER_POLARITY.search(surface):
+        return None
+    try:
+        return _qualifiers(surface, facet, table)
+    except _ParseError:
+        return None
+
+
+def _project_clausal_qualifiers(
+    value: object, candidates: Sequence[str], facet: str, source: str,
+) -> tuple[tuple[str, ...] | None, int]:
+    items = _many_values(value)
+    if not items:
+        return (), 0
+    table = _clausal_qualifier_surfaces(candidates, facet)
+    atoms: set[str] = set()
+    unmapped = 0
+    for item in items:
+        raw, end = _observed_qualifier(item, source)
+        if end is not None and _has_qualifier_continuation(source, end):
+            return None, unmapped
+        surface = _qualifier_key(raw)
+        if not surface:
+            continue
+        # The deontic extractor leaves "when" on an "except when" body.
+        if facet == "exceptions" and isinstance(item, Mapping) and item.get("clause_type") == "except":
+            surface = surface.removeprefix("when ")
+        if _QUALIFIER_CONNECTIVE.search(surface):
+            parts = _complete_compound_qualifier(surface, table, facet)
+            if parts is None:
+                return None, unmapped
+            atoms.update(parts)
+        elif surface in table:
+            atoms.add(table[surface])
+        elif _QUALIFIER_POLARITY.search(surface):
+            return None, unmapped
+        else:
+            unmapped += 1
+    return tuple(sorted(atoms)), unmapped
 
 
 def _many_values(value: object) -> list[object]:
@@ -356,17 +467,6 @@ def _facet_already_in_projected_surface(data: Mapping[str, object], field_name: 
     return True
 
 
-def _unmapped_qualifier_count(
-    value: object,
-    candidates: Sequence[str],
-) -> int:
-    return sum(
-        1
-        for item in _many_values(value)
-        if _clean_text(" ".join(_flatten_strings(item))) and not _best_atom(item, candidates)
-    )
-
-
 def _modality_from_text(value: object) -> str:
     text = _clean_text(value).lower()
     if (
@@ -453,6 +553,7 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
         (piece for piece in pieces if piece.strip()), ""
     )
     kind = item.get("temporal_kind") if isinstance(item, Mapping) else None
+    coordinated = isinstance(item, Mapping) and item.get("temporal_join") == "and"
     if kind == "unsupported_named_date":
         return ""
     named_date = kind in (
@@ -464,6 +565,8 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
         required_prefix = kind.removesuffix("_date").replace("_", " ") + " "
     elif kind == "within_duration" or key.startswith("within "):
         required_prefix = "within "
+    elif coordinated:
+        required_prefix = ""
     else:
         return _best_atom(item, candidates)
     if not key.startswith(required_prefix):
@@ -568,6 +671,18 @@ def _project_legal_norms(
         action_atoms = vocabulary.actions
         object_atoms = vocabulary.objects
         temporal = _many_values(data.get("temporal_constraints") or ())
+        if any(isinstance(item, Mapping)
+               and item.get("temporal_kind") == "unsupported_temporal_coordination" for item in temporal):
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.unsupported_temporal_coordination",
+                message="The typed deontic deadline join cannot be represented as a conjunction.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
+        coordinated_temporal = any(
+            isinstance(item, Mapping) and item.get("temporal_join") == "and" for item in temporal
+        )
         minimum_durations = [item for item in temporal if _is_minimum_duration(item)]
         minimum_atom = ""
         if minimum_durations:
@@ -642,19 +757,35 @@ def _project_legal_norms(
             for item in temporal
             if _clean_text(" ".join(_flatten_strings(item)))
         ]
-        qualifier_inputs = {
-            "condition": data.get("conditions") or (),
-            "exception": data.get("exceptions") or (),
-            "temporal": temporal,
-        }
-        for facet, values in qualifier_inputs.items():
-            unmapped_count = (
-                temporal_atoms.count("")
-                if facet == "temporal"
-                else _unmapped_qualifier_count(values, vocabulary.qualifiers)
-            )
-            if facet == "temporal" and not minimum_atom:
-                unmapped_count += len(minimum_durations)
+        source = str(data.get("source_text") or "")
+        conditions, unmapped_conditions = _project_clausal_qualifiers(
+            data.get("conditions"), vocabulary.qualifiers, "conditions", source
+        )
+        exceptions, unmapped_exceptions = _project_clausal_qualifiers(
+            data.get("exceptions"), vocabulary.qualifiers, "exceptions", source
+        )
+        if conditions is None or exceptions is None:
+            for facet, atoms in (("condition", conditions), ("exception", exceptions)):
+                if atoms is None:
+                    unsupported.append(
+                        _UnsupportedProjection(
+                            code=f"typed_deontic.unsupported_{facet}_scope",
+                            message=f"The complete {facet} scope cannot be projected into declared qualifier atoms.",
+                            norm=norm,
+                            norm_index=norm_index,
+                        )
+                    )
+            # An explicit partial result may retain other norms, but cannot
+            # replace this one with a rule that drops its logical qualifier.
+            continue
+        unmapped_temporal = temporal_atoms.count("")
+        if not minimum_atom:
+            unmapped_temporal += len(minimum_durations)
+        for facet, unmapped_count in (
+            ("condition", unmapped_conditions),
+            ("exception", unmapped_exceptions),
+            ("temporal", unmapped_temporal),
+        ):
             if not unmapped_count:
                 continue
             unsupported.append(
@@ -670,6 +801,10 @@ def _project_legal_norms(
                 )
             )
 
+        if unmapped_conditions or unmapped_exceptions or (coordinated_temporal and unmapped_temporal):
+            # An explicit partial result can keep independent duties without
+            # emitting this duty with a missing condition, exception or deadline.
+            continue
         projected.append(
             _ProjectedRule(
                 rule=CanonicalRule(
@@ -677,14 +812,8 @@ def _project_legal_norms(
                     actor=actor,
                     action=action,
                     object=object_atom,
-                    conditions=_map_many(
-                        data.get("conditions") or (),
-                        vocabulary.qualifiers,
-                    ),
-                    exceptions=_map_many(
-                        data.get("exceptions") or (),
-                        vocabulary.qualifiers,
-                    ),
+                    conditions=conditions,
+                    exceptions=exceptions,
                     temporal=tuple(sorted(
                         {atom for atom in temporal_atoms if atom}
                         | ({minimum_atom} if minimum_atom else set())

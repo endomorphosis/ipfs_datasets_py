@@ -5,9 +5,10 @@ indexing, triage, and LLM prompting, not a substitute for an LLM/legal review
 formalization pass.
 """
 
-import re
 import hashlib
 import json
+import re
+from bisect import bisect_right
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -460,6 +461,27 @@ _OVERRIDE_PATTERNS = [
     ("notwithstanding", rf"\bnotwithstanding\s+(.+?)(?:,|[.]$|$)"),
     ("without_regard_to", rf"\bwithout regard to\s+(.+?)(?:,|[.]$|$)"),
 ]
+# Recognize a join only when its right operand opens with another deadline.
+# An internal "or" in an inclusive named date is kept inside that atom.
+_DEADLINE_HEAD = (
+    r"\b(?:within\b|(?:not|no)\s+(?:later|more)\s+than\b"
+    rf"|(?:by|on(?:\s+or\s+(?:before|after))?|before|after)\s+(?=(?:{_CALENDAR_MONTH})\b|\d))"
+)
+_DEADLINE_HEAD_RE = re.compile(_DEADLINE_HEAD, re.IGNORECASE)
+_DEADLINE_CONNECTOR = r"and/or|and|or|nor|but"
+# A shorthand right operand has no independent relation. Recognize the
+# boundary without inferring one.
+_BARE_DEADLINE_HEAD = rf"(?:{_DIGIT_DURATION}|{_SPELLED_DURATION})\b"
+_DEADLINE_JOIN = (
+    rf"(?:\s*,\s*(?:(?P<comma_connector>{_DEADLINE_CONNECTOR})\s+)?"
+    rf"|\s+(?P<connector>{_DEADLINE_CONNECTOR})\s+)"
+    rf"(?={_DEADLINE_HEAD}|{_BARE_DEADLINE_HEAD})"
+)
+_DEADLINE_JOIN_RE = re.compile(_DEADLINE_JOIN, re.IGNORECASE)
+_DEADLINE_CLAUSE_BREAK_RE = re.compile(
+    r"[,.;!?]|\b(?:if|when|where|unless|except|shall|must|may|provided\s+that|subject\s+to)\b",
+    re.IGNORECASE,
+)
 _TEMPORAL_PATTERNS = [
     (
         "deadline",
@@ -486,27 +508,27 @@ _TEMPORAL_PATTERNS = [
     (
         "deadline",
         "within_duration",
-        r"\bwithin\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
+        rf"\bwithin\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?={_DEADLINE_JOIN}|\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
     ),
     (
         "deadline",
         "not_later_than",
-        r"\bnot\s+later\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
+        rf"\bnot\s+later\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?={_DEADLINE_JOIN}|\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
     ),
     (
         "deadline",
         "no_later_than",
-        r"\bno\s+later\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
+        rf"\bno\s+later\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?={_DEADLINE_JOIN}|\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
     ),
     (
         "deadline",
         "not_more_than",
-        r"\bnot\s+more\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
+        rf"\bnot\s+more\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?={_DEADLINE_JOIN}|\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
     ),
     (
         "deadline",
         "no_more_than",
-        r"\bno\s+more\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
+        rf"\bno\s+more\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?={_DEADLINE_JOIN}|\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
     ),
     (
         "deadline",
@@ -545,12 +567,12 @@ _TEMPORAL_PATTERNS = [
     (
         "deadline",
         "within_duration",
-        r"\bwithin\s+(\d+\s+hours?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;(]|$)",
+        rf"\bwithin\s+(\d+\s+hours?)(?={_DEADLINE_JOIN}|\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;(]|$)",
     ),
     (
         "deadline",
         "within_duration",
-        rf"\bwithin\s+((?:every\s+subsequent\s+term\s+of\s+)?{_SPELLED_DURATION}(?:\s*\([^)]*\))?(?:\s+(?:after|for|from|to)\s+.+?)?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;(]|$)",
+        rf"\bwithin\s+((?:every\s+subsequent\s+term\s+of\s+)?{_SPELLED_DURATION}(?:\s*\([^)]*\))?(?:\s+(?:after|for|from|to)\s+.+?)?)(?={_DEADLINE_JOIN}|\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;(]|$)",
     ),
 ]
 _DEFINITION_RE = re.compile(
@@ -6758,6 +6780,101 @@ def extract_temporal_constraint_details(sentence: str) -> List[Dict[str, Any]]:
     return extract_temporal_constraint_inventory(sentence)["retained"]
 
 
+def _retain_coordinated_deadlines(
+    sentence: str, details: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Keep conjunction members, or one nonprojectable record for an unsafe join."""
+    joins = list(_DEADLINE_JOIN_RE.finditer(sentence))
+    if not joins:
+        return details
+
+    deadlines = sorted(
+        (item["span"] for item in details if item["type"] == "deadline"),
+        key=lambda span: (span[0], -span[1]),
+    )
+    starts, ends = {}, {}
+    overlapping: set[tuple[int, int]] = set()
+    widest = None
+    for start, end in deadlines:
+        span = (start, end)
+        starts.setdefault(start, span)
+        ends.setdefault(end, span)
+        if widest is not None and start < widest[1] and span != widest:
+            overlapping.update((widest, span))
+        if widest is None or end > widest[1]:
+            widest = span
+
+    selectors = sorted(item["span"] for item in details
+                       if item["temporal_kind"] in {"whichever_is_earlier", "whichever_is_later"})
+    selector_starts = [span[0] for span in selectors]
+    heads = list(_DEADLINE_HEAD_RE.finditer(sentence))
+    head_positions = [head.start() for head in heads]
+    conjuncts: set[tuple[int, int]] = set()
+    associations: list[tuple[int, int, bool]] = []
+    for join in joins:
+        selector_index = bisect_right(selector_starts, join.start()) - 1
+        if selector_index >= 0 and join.end() < selectors[selector_index][1]:
+            continue
+        head_index = bisect_right(head_positions, join.start()) - 1
+        preceding = heads[head_index] if head_index >= 0 else None
+        if preceding is not None and preceding.end() > join.start():
+            # "on or before/after" is one inclusive date relation.
+            continue
+        left, right = ends.get(join.start()), starts.get(join.end())
+        if left is None:
+            if right is None or preceding is None or _DEADLINE_CLAUSE_BREAK_RE.search(
+                sentence, preceding.end(), join.start()
+            ):
+                continue
+        connector = (join["connector"] or join["comma_connector"] or "").casefold()
+        if (left is not None and right is not None and connector == "and"
+                and left not in overlapping and right not in overlapping):
+            conjuncts.update((left, right))
+            associations.append((left[0], right[1], True))
+            continue
+
+        start = left[0] if left is not None else preceding.start()
+        if right is not None:
+            end = right[1]
+        else:
+            tail = _DEADLINE_CLAUSE_BREAK_RE.search(sentence, join.end())
+            end = tail.start() if tail is not None else len(sentence)
+        associations.append((start, end, False))
+
+    # A chain with any unsupported link stays a single opaque group. Preserve
+    # the exact parsed operands and never expose them as independent conjuncts.
+    chains: list[tuple[int, int, bool]] = []
+    for start, end, supported in sorted(associations):
+        if chains and start <= chains[-1][1]:
+            prior_start, prior_end, prior_supported = chains[-1]
+            chains[-1] = (prior_start, max(prior_end, end), prior_supported and supported)
+        else:
+            chains.append((start, end, supported))
+    groups = [(start, end) for start, end, supported in chains if not supported]
+    group_starts = [start for start, _ in groups]
+    operands: list[list[dict[str, Any]]] = [[] for _ in groups]
+    retained: list[dict[str, Any]] = []
+    for item in details:
+        start, end = item["span"]
+        index = bisect_right(group_starts, start) - 1
+        if index >= 0 and end <= groups[index][1] and item["type"] == "deadline":
+            operands[index].append(item)
+        else:
+            retained.append({**item, "temporal_join": "and"} if (start, end) in conjuncts else item)
+    for (start, end), members in zip(groups, operands):
+        raw_text = sentence[start:end].strip()
+        retained.append({
+            "type": "deadline",
+            "temporal_kind": "unsupported_temporal_coordination",
+            "value": raw_text.lower(),
+            "raw_text": raw_text,
+            "normalized_text": raw_text.lower(),
+            "span": [start, end],
+            "operands": sorted(members, key=lambda item: item["span"]),
+        })
+    return retained
+
+
 def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
     """Expose temporal observations and the clauses that exclude them.
 
@@ -6768,8 +6885,14 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
 
     details: List[Dict[str, Any]] = []
     seen: set[tuple[str, str, int, int]] = set()
+    selectors: dict[int, re.Match[str]] = {}
     for constraint_type, temporal_kind, pattern in _TEMPORAL_PATTERNS:
         for match in re.finditer(pattern, sentence, flags=re.IGNORECASE):
+            if temporal_kind in {"whichever_is_earlier", "whichever_is_later"}:
+                selectors[match.start()] = match
+            elif temporal_kind == "within_duration":
+                # Preserve the legacy generic alias of a fully parsed selector.
+                match = selectors.get(match.start(), match)
             value = match.group(1).strip().lower()
             raw_text = match.group(0).strip()
             kind = temporal_kind
@@ -6820,6 +6943,7 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
                     "span": [match.start(), match.end()],
                 }
             )
+    details = _retain_coordinated_deadlines(sentence, details)
     containers: List[Dict[str, Any]] = []
     for kind, clause_details in (
         ("condition", extract_condition_details(sentence)),

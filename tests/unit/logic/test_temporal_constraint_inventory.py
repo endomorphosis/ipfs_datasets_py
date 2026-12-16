@@ -266,3 +266,19 @@ def test_named_calendar_inventory_preserves_complete_relation_and_date(parser, p
     assert detail["temporal_kind"] == kind
     start, end = detail["span"]
     assert detail["raw_text"] == source[start:end] == phrase
+
+
+@pytest.mark.parametrize(("phrase", "operands"), [
+    ("within 48 hours and within 10 days", ("within 48 hours", "within 10 days")),
+    ("within 10 days or within 48 hours", ("within 10 days", "within 48 hours")),
+    ("within 10 days after receipt and within 48 hours", ("within 10 days after receipt", "within 48 hours")),
+    ("within two days and within 48 hours", ("within two days", "within 48 hours")),
+    ("within 48 hours and on or before January 1, 2030", ("within 48 hours", "on or before January 1, 2030")),
+])
+def test_coordinated_deadline_inventory_retains_original_operands(parser, phrase, operands):
+    source = f"The agency must file notice {phrase}."
+    details = sorted(parser.extract_temporal_constraint_details(source), key=lambda item: item["span"])
+    # An unsupported alternative may retain its operands inside the grouped record.
+    observed = [member for detail in details for member in detail.get("operands", [detail])]
+    assert tuple(item["raw_text"] for item in observed) == operands
+    assert all(source[slice(*item["span"])] == item["raw_text"] for item in observed)
