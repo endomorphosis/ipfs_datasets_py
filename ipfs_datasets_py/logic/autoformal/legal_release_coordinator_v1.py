@@ -3144,8 +3144,8 @@ def observe_reviewed_source_bound_native_component_v1(
     _need(artifact_pins == offered_artifacts, "whole-project compiled artifacts differ from the independent pins")
     packet = tuple(contents.items())
 
-    def original_inputs():
-        return native._live_original_inputs(realization, graph, admission, args, kwargs,
+    def original_inputs(selected_admission):
+        return native._live_original_inputs(realization, graph, selected_admission, args, kwargs,
             realization_preservation=preservation, expected_upstream_preservation_sha256=expected_preservation_sha256,
             definition_application_profile=definition_application_profile, bound_component_inputs=bound_component_inputs,
             expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
@@ -3154,16 +3154,20 @@ def observe_reviewed_source_bound_native_component_v1(
         return (native.load_verified_reviewed_source_bound_definition_realization_native_v2,
                 _assess_release_current_review, _reviewed_native_whole_project_coverage)
 
-    pinned_inputs = original_inputs()
+    # Bind the fixture label to the very admission checked by current review.
+    # Native replay and both subsequent comparisons still inspect the caller's inputs.
+    _need(type(admission) is dict, "ordinary source-bound admission required")
+    reviewed_admission = admission.copy()
+    pinned_inputs = original_inputs(reviewed_admission)
     delegates = callbacks()
     states = _release_callback_states_v3(delegates)
     input_pins = dict(expected_realization_sha256=expected_realization_sha256,
         expected_preservation_sha256=expected_preservation_sha256,
         expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
-    assessed = delegates[1](args, kwargs, admission, selection)
+    assessed = delegates[1](args, kwargs, reviewed_admission, selection)
     _release_callback_fence_v3(callbacks(), states)
-    _need(original_inputs() == pinned_inputs, "source-bound component changed during current review")
+    _need(original_inputs(admission) == pinned_inputs, "source-bound component changed during current review")
 
     opened = delegates[0](handle, packet, realization, preservation, graph, admission, *args,
         expected_receipt_sha256=expected_receipt_sha256, expected_packet_sha256=expected_packet_sha256,
@@ -3218,7 +3222,7 @@ def observe_reviewed_source_bound_native_component_v1(
         "compiler_binary_sha256": binary_pins,
         "native_execution_authenticated": True,
         "checked_under_explicit_hypotheses": True,
-        "formal_assumptions": admission["formal_assumptions"],
+        "formal_assumptions": receipt["formal_assumptions"],
         "source_definition_premise_required": True,
         "proof_receipt_issued": False,
         "proof_authority": False,
@@ -3241,7 +3245,8 @@ def observe_reviewed_source_bound_native_component_v1(
                     for name, (status, evidence) in dimensions.items()})
     eligible = qualification.derive_eligibility(declaration, **scope)
     _release_callback_fence_v3(callbacks(), states)
-    _need(original_inputs() == pinned_inputs and native._live_handle_entry(handle, reviewed_version=6, **profiles) is entry,
+    _need(original_inputs(admission) == pinned_inputs
+          and native._live_handle_entry(handle, reviewed_version=6, **profiles) is entry,
           "source-bound component or original handle changed during release observation")
     _joined_release_guard()
     return {
@@ -3250,7 +3255,7 @@ def observe_reviewed_source_bound_native_component_v1(
         "declared_qualification": declaration,
         "declared_eligibility": eligible,
         "native_opening": opened,
-        "fixture_only": admission["fixture_only"],
+        "fixture_only": reviewed_admission["fixture_only"],
         "release_ready": False,
         "admitted": False,
         "Lean_admitted": False,

@@ -179,6 +179,15 @@ packet, independent compiler and compiled-module pins, and current review
 inputs. Saved JSON cannot replace a live handle. An observed conditional
 build leaves proof qualification pending.
 
+When a reviewer changes a governing definition, keep the prior receipt
+with the prior interpretation. Supply the revised signed inputs and
+recompute the graph, preservation and realization pins even if every
+source occurrence is unchanged. The corrected profile requires a fresh
+native build. A handle issued for the correction cannot open the prior
+signed inputs. Check the fixture label on the returned observation. It
+comes from the admission selected for current review. A later edit to
+the caller's copy cannot turn a fictional observation into real evidence.
+
 ### Replaying retained V4 inputs
 
 The V4 request binds the original law and entity bytes. Save its original

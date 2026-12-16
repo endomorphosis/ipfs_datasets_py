@@ -359,6 +359,9 @@ jobs:
         - lane: physical-nested-definitions
           group: physical-replay
           shard: 4
+        - lane: physical-corrected-definitions
+          group: physical-replay
+          shard: 5
         - lane: contracts
           group: contracts
           shard: 0
@@ -410,6 +413,9 @@ jobs:
         - lane: admission-release
           group: admission
           shard: 3
+        - lane: admission-corrected-definitions
+          group: admission
+          shard: 4
         - lane: cpu-0
           group: cpu
           shard: 0
@@ -464,7 +470,7 @@ jobs:
     - name: Install pinned CPU retrieval test dependency
       run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
     - name: Install the physical replay fixture dependencies
-      if: ${{ matrix.group == 'physical-replay' || matrix.lane == 'admission-worksheets' || matrix.lane == 'admission-release' }}
+      if: ${{ matrix.group == 'physical-replay' || matrix.lane == 'admission-worksheets' || matrix.lane == 'admission-release' || matrix.lane == 'admission-corrected-definitions' }}
       run: |
         python -m pip install --only-binary=:all: pyarrow==23.0.1 beautifulsoup4==4.14.3
     - name: Restore pinned Lean toolchain
@@ -1114,6 +1120,11 @@ jobs:
               tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_source_bound_nested_lean_expands_both_reviewed_definitions
             )
             ;;
+          4)
+            tests=(
+              tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_source_bound_nested_receipt_refuses_resigned_governing_correction
+            )
+            ;;
           *)
             printf 'Unknown semantic admission shard: %s\n' "$ADMISSION_SHARD" >&2
             exit 2
@@ -1184,6 +1195,7 @@ jobs:
           2) EXPECTED_REPLAY_TEST='test_reviewed_physical_native_refuses_changed_release_pins[compiled-artifact]' ;;
           3) EXPECTED_REPLAY_TEST=test_reviewed_official_dual_view_installed_native_checks_both_definition_uses ;;
           4) EXPECTED_REPLAY_TEST=test_source_bound_nested_installed_lean_checks_all40_with_current_review ;;
+          5) EXPECTED_REPLAY_TEST=test_source_bound_corrected_nested_installed_lean_checks_current_review ;;
           *) printf 'Unknown physical replay shard: %s\n' "$PHYSICAL_REPLAY_SHARD" >&2
              exit 2 ;;
         esac
@@ -1204,7 +1216,7 @@ jobs:
                 child.tag in {"failure", "error", "skipped"} for case in cases for child in case):
             raise SystemExit("expected the exact selected installed Lean replay case to pass once")
 
-        nested = os.environ["PHYSICAL_REPLAY_SHARD"] == "4"
+        nested = os.environ["PHYSICAL_REPLAY_SHARD"] in {"4", "5"}
         directory = "actual-source-bound-realization" if nested else "original-request-bound-physical-build"
         receipts = [
             path for path in Path("physical-native-replay-cases").glob(f"*/{directory}/build-receipt.json")

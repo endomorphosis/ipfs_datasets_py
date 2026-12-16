@@ -34,12 +34,38 @@ the permission recipe includes only its direct dependency. Shared
 admission changes can also force conservative invalidation.
 
 This check covers the 20 preservation obligations in the V3 project.
-The 40-obligation source-bound V2 realization above still requires a
-fresh build. The incremental V1 realization selector explicitly refuses
-that profile. Preserve the existing cache domains. Next, test how a
-corrected governing interpretation affects the complete source-bound
-receipt and live consumer before extending reuse. Keep §101 scope,
-§7213 approval readings and §7214 alternatives pending review.
+The incremental V1 realization selector still refuses the 40-obligation
+source-bound V2 profile. Use a fresh build for that profile.
+
+### Reopening a corrected source-bound project
+
+LIR-09, LIR-14, LIR-15 and LIR-21. With all four fictional occurrences
+fixed, the fixture reviewers signed a revised governing definition.
+The independent packet replay test used simulated compiler output.
+It reopened the original packet for the old interpretation and refused
+it for the correction. The dependent definition, duty and both affected
+arguments of the permission now apply the negated predicate.
+
+A separate installed Lean 4.34.1 run built the corrected 11 modules.
+The 40 conditional declarations each reported no axiom dependencies.
+The fresh handle rejected the old signed inputs. The current review
+and all 11 compiled artifacts matched the corrected project.
+
+The release observer previously reread the fixture flag from the caller
+after comparing the inputs. A caller edit at the closing guard changed
+the returned flag to false. The observer now uses the admission snapshot
+checked by current review for that label. Both comparisons and the live
+opening still use the original caller inputs. The checked observation
+takes its assumptions from the receipt after three-way comparison.
+All eight selected software cases and the installed case passed locally.
+
+See [checking a live component](guides/legal_corpus_graph_exchange.md#checking-nested-definitions-in-a-live-component).
+The explicit source premises remain required. Proof qualification stays
+pending and neither training nor release is authorized. Keep §101 scope,
+§7213 approval readings and both §7214 alternatives pending independent
+review. A remaining engineering task is to verify that a superseded
+governing interpretation invalidates an old component when the caller
+requests the original project with updated dependency observations.
 
 ## Verify the physical release against reviewed sources
 

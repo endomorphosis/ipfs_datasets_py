@@ -7364,14 +7364,21 @@ def reviewed_source_bound_realization_native_control_v2(tmp_path_factory):
 
 
 def _source_bound_realization_case(directory, *, nested=False):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_complete_case
+
+    fixture = _lir02_complete_case(directory, source_owner, mixed=True, nested=nested)
+    return _prepare_source_bound_realization(fixture, nested=nested)
+
+
+def _prepare_source_bound_realization(fixture, *, nested):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
-    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments, _lir02_complete_case
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments
 
-    fixture = _lir02_complete_case(directory, source_owner, mixed=True, nested=nested)
     source_inputs = _lir02_arguments(fixture)
     source_report = source_owner.prepare_bound_norm_component_v2(**source_inputs)
     args, replay = fixture["norm_fixture"].reviewed_assessment_arguments_v2(admission_owner, fixture["case"])
@@ -7411,6 +7418,66 @@ def _source_bound_realization_case(directory, *, nested=False):
         **realization_options,
     }
     return (realization, preservation, graph, admission, *args), options
+
+
+def _nested_correction_pair(directory):
+    """Re-review one interpretation against the very same signed source history."""
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as owner
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
+    from tests.unit.logic.autoformal import test_legal_corpus_incremental as incremental
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    seed = sources._lir02_complete_case(directory, source_owner, mixed=True, nested=True)
+    original = _prepare_source_bound_realization(seed, nested=True)
+    case = fixture.cloned(seed["case"])
+    dependent, governing, duty, permission = case["declaration"]["units"]
+    assert dependent["parent_unit_ids"] == [governing["unit_id"]]
+    request = json.loads(case["relational_inputs"][governing["unit_id"]]["request_raw"])
+    incremental._negate_definition_body(request["expression"]["root"])
+    incremental.reviewed_incremental_refresh_request_v3({"mixed_helper": fixture}, case, 1, request)
+    case["preparation"] = fixture.prepare(owner, case)
+    fixture.refresh_signed_reviews(case, owner)
+    fixture.assert_signatures_valid(case)
+
+    arguments = sources._lir02_arguments(seed)
+    arguments["norm_preparation_inputs"] = {
+        "declaration": case["declaration"], **fixture.fixture.reviewed_prepare_arguments_v2(case)}
+    corrected = _prepare_source_bound_realization(
+        dict(seed, arguments=sources._lir02_repin(arguments), case=case), nested=True)
+    old, new = (options["bound_component_inputs"]["report"] for _, options in (original, corrected))
+    for key in ("binding_manifest_sha256", "source_history_manifest_ref", "current_epoch_id",
+                "unit_bindings_sha256", "context_bindings"):
+        assert old[key] == new[key]
+    assert old["norm_preparation_sha256"] != new["norm_preparation_sha256"]
+    for key in ("expected_bound_component_inputs_sha256", "expected_admission_sha256",
+                "expected_graph_sha256", "expected_preservation_sha256", "expected_realization_sha256"):
+        assert original[1][key] != corrected[1][key]
+    earlier, revised = (operands[0].to_dict() for operands, _ in (original, corrected))
+    assert earlier["bound_component_identity"] != revised["bound_component_identity"]
+    for key in ("unit_id", "source_occurrence_cid", "source_version_cid", "source_text_sha256"):
+        assert [row[key] for row in earlier["units"]] == [row[key] for row in revised["units"]]
+    assert [a["unit_id"] for a, b in zip(earlier["units"], revised["units"], strict=True)
+            if a["relational_request_sha256"] != b["relational_request_sha256"]] == [governing["unit_id"]]
+    for before, after in zip(earlier["definition_applications"], revised["definition_applications"], strict=True):
+        assert before["original_typed_expression"] == after["original_typed_expression"]
+        assert before["expanded_typed_expression"] != after["expanded_typed_expression"]
+    expanded, direct, mixed = revised["definition_applications"]
+    assert [row["unit_id"] for row in (expanded, direct, mixed)] == [
+        dependent["unit_id"], duty["unit_id"], permission["unit_id"]]
+    assert direct["definition_typed_expression"] == expanded["expanded_typed_expression"]
+    for row, expected in ((expanded, ["officer"]), (direct, ["officer"]), (mixed, ["officer", "supervisor"])):
+        actual = []
+        for path in row["target_typed_paths"]:
+            node = json.loads(row["expanded_typed_expression"])
+            for token in path.split("/")[1:]:
+                node = node[int(token)] if type(node) is list else node[token]
+            assert node["kind"] == "not"
+            atom, = node["arguments"]
+            assert atom["kind"] == "predicate" and atom["symbol"] == "QualifiedForAppointment"
+            actual.append(atom["arguments"][0]["symbol"])
+        assert actual == expected
+    return original, corrected
 
 
 def test_reviewed_source_bound_native_preflight_keeps_both_uses_and_complete_history(
@@ -7533,6 +7600,34 @@ def test_reviewed_source_bound_native_replays_authored_packet_without_live_autho
         native.load_reviewed_source_bound_definition_realization_native_v2(changed_packet, *operands, **altered_pins)
 
 
+def test_source_bound_nested_receipt_refuses_resigned_governing_correction(
+        tmp_path, synthetic_compiler, monkeypatch):
+    """A fully pinned old packet cannot certify the corrected definition or its two uses."""
+    original, corrected = _nested_correction_pair(tmp_path)
+    operands, options = original
+    prepared = operands[0]
+    profiles = {key: options[key] for key in ("instance_identity_profile", "definition_application_profile")}
+    executable, calls = synthetic_compiler(prepared, stdout=reviewed_native_stdout_v2(prepared))
+    output = tmp_path / "before-correction"
+    receipt = native.build_reviewed_source_bound_definition_realization_native_v2(
+        *operands, **options, lake_executable=str(executable), output_directory=output, timeout_seconds=12)
+    packet = reviewed_live_success_packet_v2(output)
+    pins = dict(expected_receipt_sha256=sha(dict(packet)["build-receipt.json"]),
+                expected_packet_sha256=native.reviewed_source_bound_definition_realization_packet_sha256_v2(
+                    packet, **profiles),
+                expected_binary_sha256=receipt["binary_sha256"],
+                observation_profile=native._REVIEWED_REPLAY_FICTIONAL)
+    reviewed_retained_no_tools_v2(monkeypatch)
+    result = native.load_reviewed_source_bound_definition_realization_native_v2(packet, *operands, **options, **pins)
+    assert result["retained_observations_consistent"] is True
+    assert result["current_complete_semantics_replayed"] is True
+    assert result["live_native_success_authenticated"] is False
+    revised, current = corrected
+    with pytest.raises(ValueError, match="retained receipt differs from current whole reviewed semantics or producers"):
+        native.load_reviewed_source_bound_definition_realization_native_v2(packet, *revised, **current, **pins)
+    assert len(calls) == 1
+
+
 def _source_bound_release_review_options(options):
     return {
         "registry_sha256": options["expected_registry_sha256"],
@@ -7634,7 +7729,57 @@ def test_source_bound_nested_installed_lean_checks_all40_with_current_review(bou
     _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_path)
 
 
-def _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_path):
+def test_source_bound_corrected_nested_installed_lean_checks_current_review(bound_norm_installed_lake, tmp_path):
+    """Check the revised project and its fixture label at the final observation boundary."""
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    if not hasattr(sys, "monitoring"):
+        pytest.skip("the targeted closing callback requires Python 3.12 monitoring")
+    original, corrected = _nested_correction_pair(tmp_path)
+    admission = corrected[0][3]
+    assert admission["fixture_only"] is True
+
+    def observe(handle, packet, *operands, **kwargs):
+        # A fresh issued result cannot be reopened with the previous, valid signed inputs.
+        prior, options = original
+        with pytest.raises(ValueError, match="exact issued live success original inputs required"):
+            native.load_verified_reviewed_source_bound_definition_realization_native_v2(
+                handle, packet, *prior, **options, expected_receipt_sha256=kwargs["expected_receipt_sha256"],
+                expected_packet_sha256=kwargs["expected_packet_sha256"],
+                expected_binary_sha256=kwargs["expected_binary_sha256"])
+
+        # Exercise the real closing guard without replacing any loaded owner.
+        # The caller changes its copy after the final original-input comparison.
+        observer = release.observe_reviewed_source_bound_native_component_v1
+        monitor = sys.monitoring
+        tool = next(i for i in range(6) if monitor.get_tool(i) is None)
+        guards = 0
+
+        def on_call(code, offset, callee, first_arg):
+            nonlocal guards
+            if callee is release._joined_release_guard:
+                guards += 1
+                if guards == 2:
+                    admission["fixture_only"] = False
+
+        monitor.use_tool_id(tool, "source-bound caller edit")
+        try:
+            monitor.register_callback(tool, monitor.events.CALL, on_call)
+            monitor.set_local_events(tool, observer.__code__, monitor.events.CALL)
+            report = observer(handle, packet, *operands, **kwargs)
+            assert guards == 2 and admission["fixture_only"] is False
+            assert report["fixture_only"] is True
+            return report
+        finally:
+            monitor.set_local_events(tool, observer.__code__, 0)
+            monitor.register_callback(tool, monitor.events.CALL, None)
+            monitor.free_tool_id(tool)
+            admission["fixture_only"] = True
+
+    _assert_source_bound_component_replay(bound_norm_installed_lake, corrected, tmp_path, observe=observe)
+
+
+def _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_path, *, observe=None):
     from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
 
@@ -7670,7 +7815,9 @@ def _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_p
         "expected_binary_sha256": binary_pins,
     }
     current_review = _source_bound_release_review_options(options)
-    report = release.observe_reviewed_source_bound_native_component_v1(
+    if observe is None:
+        observe = release.observe_reviewed_source_bound_native_component_v1
+    report = observe(
         handle, packet, *operands, current_review=current_review,
         expected_compiled_artifact_sha256s=compiled_pins, **pinned)
     live = report["native_opening"]
