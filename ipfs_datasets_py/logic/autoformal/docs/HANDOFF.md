@@ -161,8 +161,12 @@ checks the query text against the split's token-set or Unicode fingerprint
 before scoring candidates. Four fictional signed cases exposed overlap
 that a missing or substituted fingerprint had concealed. A separate
 control reproduced a change to the split view between admission and ranking.
-The same digest-selected view now governs both steps. Existing checkpoints
-retain their original producer identities.
+Both current admission checks now validate and consume a detached copy of
+the same digest-selected split used for ranking. A regression swaps both the
+manifest and its digest during query-lane validation and checks that retrieval
+refuses before scoring. The remaining current review and dependency evidence
+is replayed separately. Existing checkpoints keep their original producer
+identities and remain subject to exact source-pin checks at restore.
 
 ## Governing-definition dependency controls and Unicode payload identity
 

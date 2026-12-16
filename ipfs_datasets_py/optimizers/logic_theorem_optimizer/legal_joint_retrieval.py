@@ -910,12 +910,23 @@ class ReviewedLegalJointRetriever:
         _, owner, _, _ = _reviewed_owners(version)
         compile_masks = getattr(owner, "compile_reviewed_train_relation_masks_" + version)
         replay = dict(expected_preparation_sha256=expected_preparation_sha256,
-            preparation_inputs=preparation_inputs, expected_registry_sha256=expected_registry_sha256,
+            expected_registry_sha256=expected_registry_sha256,
             expected_policy_sha256=expected_policy_sha256, expected_reviews_sha256=expected_reviews_sha256,
             at_time_utc=at_time_utc, observed_artifact_sha256s=observed_artifact_sha256s,
             observed_pins=observed_pins, evidence_artifacts=evidence_artifacts,
             current_endpoint_observations=current_endpoint_observations)
-        current = compile_masks(preparation, registry, policy, reviews, **replay)
+
+        def replay_current_index():
+            inputs = dict(preparation_inputs)
+            manifest = copy.deepcopy(inputs.get("split_manifest"))
+            _require(type(manifest) is dict and inputs.get("expected_split_manifest_sha256") == split_pin
+                     and lanes._digest(manifest) == split_pin, "reviewed query split changed during inference")
+            # Admission consumes this checked snapshot; other live evidence is
+            # still replayed so revocation and dependency changes can block use.
+            inputs["split_manifest"] = manifest
+            return compile_masks(preparation, registry, policy, reviews, preparation_inputs=inputs, **replay)
+
+        current = replay_current_index()
         common = dict(schema="legal-joint-retrieval-result/" + version, purpose="structural_contrastive_training_examples",
             checkpoint_sha256=self._checkpoint_sha256,
             historical_training_handoff_sha256=self._checkpoint["training_handoff_sha256"],
@@ -1095,7 +1106,7 @@ class ReviewedLegalJointRetriever:
         if lexical_profile is not None:
             _require(hashlib.sha256(lexical_path.read_bytes()).hexdigest() == lexical_profile["source_sha256"],
                      "lexical ranker source changed during inference")
-        after = compile_masks(preparation, registry, policy, reviews, **replay)
+        after = replay_current_index()
         _require(_raw(after) == _raw(current), "current index eligibility changed during inference")
         _require(checkpoint_digest(payload) == query_input_sha256 and checkpoint_digest(frozen) == query_input_sha256,
                  "source-only query or exclusion inputs changed during inference")

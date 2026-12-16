@@ -702,6 +702,51 @@ def test_reviewed_rank_uses_the_same_split_view_as_its_admission_replay(
     assert replays == [True] and projections == []
 
 
+@pytest.mark.parametrize("swap", [False, True], ids=["same-split", "split-and-pin-swap"])
+def test_reviewed_rank_checks_the_selected_split_at_first_admission(
+        reviewed_fixture_owner, reviewed_case, monkeypatch, swap):
+    from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
+
+    owner = reviewed_fixture_owner
+    case, query, lane, expected = _reviewed_structural_query_fixture(owner, reviewed_case)
+    preparation_inputs = case["preparation_inputs"]
+    split_fields = ("split_manifest", "expected_split_manifest_sha256")
+    selected = {name: preparation_inputs[name] for name in split_fields}
+    if swap:
+        alternative, query, lane, expected = _reviewed_structural_query_fixture(
+            owner, reviewed_case, query={**query, "source_text": "A separate observer counts stellar clusters."},
+        )
+        foreign = {name: alternative["preparation_inputs"][name] for name in split_fields}
+        assert foreign["expected_split_manifest_sha256"] != selected["expected_split_manifest_sha256"]
+        preparation_inputs.update(foreign)
+
+    args, inputs = owner.reviewed_mask_arguments_v2(reviewed_case)
+    trained = retrieval.train_reviewed_retriever(*args, **inputs, steps=0, joint_dimension=8)
+    assert trained["report"]["optimizer_steps"] == 0
+    checkpoint = trained["checkpoint"]
+    model = retrieval.ReviewedLegalJointRetriever(checkpoint,
+        expected_checkpoint_sha256=retrieval.checkpoint_digest(checkpoint))
+    validate = lanes.validate_lane_bundle
+    offered = []
+
+    def restore_before_admission(bundle, *, expected_bindings):
+        if not offered and expected_bindings == expected:
+            offered.append(preparation_inputs["expected_split_manifest_sha256"])
+            preparation_inputs.update(selected)
+        return validate(bundle, expected_bindings=expected_bindings)
+
+    monkeypatch.setattr(lanes, "validate_lane_bundle", restore_before_admission)
+    if swap:
+        with pytest.raises(ValueError, match="reviewed query split changed during inference"):
+            _structural_call(model, owner, case, query, lane, expected, top_k=1, mode="raw")
+        assert offered == [foreign["expected_split_manifest_sha256"]]
+    else:
+        outcome = _structural_call(model, owner, case, query, lane, expected, top_k=1, mode="raw")
+        assert outcome["status"] == "retrieval_completed" and outcome["retrieved_count"] == 1
+        assert outcome["model_forward_executed"] is False
+        assert offered == [selected["expected_split_manifest_sha256"]]
+
+
 def test_reviewed_inference_replays_current_revocations_and_abstains_without_using_history(
         reviewed_trained, reviewed_fixture_owner, reviewed_query_case, monkeypatch):
     original_case, query, lane, expected = reviewed_query_case
