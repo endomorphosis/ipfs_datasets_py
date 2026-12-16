@@ -218,6 +218,7 @@ class LegalIRHammerRunner:
                     **dict(obligation.metadata),
                 },
             )
+            route_result = None
             if proof_router is not None:
                 route_result = proof_router.route(
                     obligation,
@@ -226,9 +227,30 @@ class LegalIRHammerRunner:
                     sample_or_document=sample_or_document,
                 )
                 result = route_result.hammer_result
-                route_results.append(route_result)
             else:
                 result = pipeline.prove(goal, resolved_premises)
+
+            # The producer can be injected. Check the result before any
+            # adapter stamps it with the selected obligation's identifiers.
+            formula_id = obligation.formula_id or ""
+            metadata = result.goal.metadata
+            if (
+                result.goal.statement != obligation.statement
+                or metadata.get("obligation_id") not in (None, "", obligation.obligation_id)
+                or (formula_id and any(
+                    metadata.get(field) not in (None, "", formula_id)
+                    for field in ("input_formula_id", "formula_id")
+                ))
+                or (route_result is not None and (
+                    route_result.obligation_id != obligation.obligation_id
+                    or route_result.checked_statement != obligation.statement
+                    or route_result.checked_formula_id not in (None, formula_id)
+                ))
+            ):
+                raise ValueError("returned proof does not match the selected obligation")
+            if route_result is not None:
+                route_results.append(route_result)
+
             candidate_metadata = {
                 "legal_ir_view": obligation.legal_ir_view,
                 "logic_family": obligation.logic_family,

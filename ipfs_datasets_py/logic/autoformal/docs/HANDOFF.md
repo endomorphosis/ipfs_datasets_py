@@ -221,6 +221,11 @@ The former target check could accept a consistent TRAIN record keyed to a
 different sample. Both training paths now reject this mismatch and the
 target rechecks feedback content after reading the selected sample.
 
+The Hammer runner checks the returned goal and any supplied obligation or
+formula identifiers before it creates guidance and receipts. When a router
+is used, its recorded checked statement and identifiers must also agree.
+The same check applies to results from injected proof producers.
+
 Local software checks passed 2,095 distinct cases across the kernel, in-memory
 cache and feedback selections. One optional Z3 test skipped. The mock
 compiler control uses the real disk cache and verifies refusal of mock
