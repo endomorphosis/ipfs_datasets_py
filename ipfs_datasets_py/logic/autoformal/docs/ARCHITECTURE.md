@@ -868,3 +868,14 @@ an exception can therefore change the result even if both statements
 contain the same words. The score preserves repeated occurrences while
 ignoring rule order and identifier changes. It does not infer whether
 two differently worded provisions have equivalent legal effects.
+
+## Field boundaries in reported duties and graph links
+
+The legacy scorer normalizes each field before encoding the ordered
+values as a JSON array for comparison. Duties preserve the modality,
+actor, action and selected condition. Edges and triples share the same
+source, relation and target representation after resolving node labels.
+A literal pipe within a name stays part of that name. Reordering rules
+or renaming node IDs while preserving their labels leaves the comparison
+unchanged. These internal signatures do not establish that a source
+supports a particular duty or relationship.

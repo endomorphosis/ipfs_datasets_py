@@ -6280,3 +6280,30 @@ conftests. The other used `-c /dev/null --noconftest`. The ordered
 JUnit rosters matched. Earlier selections overlap these runs. These fixture checks establish how the scorer handles
 reported fields. Statutory review, canonical typed-IR fidelity, proof
 and model quality remain separate.
+
+## LIR-23 keeps actor and graph labels separate
+
+If the actor is `Agency|Board` and the action is `file_notice`, a
+delimiter-based comparison can mistake that duty for one assigned to
+`Agency` with action `Board|file_notice`. The external benchmark
+accepted a three-way rotation of actions that preserved every actor
+and action but changed all three duties. The same ambiguity affected
+graph relationships and triples.
+
+The [semantic scorer](../../../optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py)
+now uses the existing canonical hash of ordered field values. The
+normalization rules, accepted input strings and promotion thresholds
+are unchanged. An exchange of duties fails obligation equivalence.
+Reassigning graph relations fails graph agreement.
+
+On December 16, 2026, the original benchmark accepted the rotated
+actions and passed the reordered control. The original graph tests
+for this change passed 16 reorder controls and failed 16 reassignment
+checks. After the graph correction, 19 actor and action cases still
+failed among the 61 new tests. All 61 passed with both corrections.
+
+The normal and isolated local runs each passed the same 565 unique
+cases, including the preceding 504 in their original order. These
+fictional cases exercise the reported fields in the legacy evaluator.
+Statutory meaning, graph admission, Lean proof and model evaluation
+remain unverified by these tests.

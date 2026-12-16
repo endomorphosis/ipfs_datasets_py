@@ -1453,3 +1453,112 @@ def test_perfect_reported_scores_cannot_hide_exchanged_exceptions(distinct_field
     )
     assert not gate.accepted
     assert set(gate.family_results["deontic"].threshold_failures) == {OBLIGATION_EQUIVALENCE}
+
+
+
+def _unconditional_role_wire_case(modality, actor_field, action_field, reverse=False):
+    x, y = "Agency|Board", "Agency"
+    u, v = "file_notice", "Board|file_notice"
+    before, after = ((y, v), (x, u)) if reverse else ((x, u), (y, v))
+    reference = {
+        "rules": [dict(id="rule-" + str(index), modality=modality,
+                       **{actor_field: actor, action_field: action},
+                       proof_obligation_ids=["po-" + str(index)])
+                  for index, (actor, action) in enumerate([before, (x, v), (y, u)])],
+        "round_trip": {"decompiled": "reported normative component",
+                       "recompiled_ir": "reported normative component"},
+    }
+    candidate = deepcopy(reference)
+    candidate["rules"][0][actor_field], candidate["rules"][0][action_field] = after
+    return reference, candidate
+
+
+@pytest.mark.parametrize("modality", ["obligation", "permission", "prohibition"])
+@pytest.mark.parametrize("actor_field,action_field", [
+    ("subject", "action"), ("actor", "predicate"), ("party", "duty"),
+])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_unconditional_rule_role_wire_keeps_positional_fields_distinct(
+        modality, actor_field, action_field, reverse):
+    reference, candidate = _unconditional_role_wire_case(
+        modality, actor_field, action_field, reverse)
+    before = {(rule[actor_field], rule[action_field]) for rule in reference["rules"]}
+    after = {(rule[actor_field], rule[action_field]) for rule in candidate["rules"]}
+    assert before != after
+    assert {rule[actor_field] for rule in reference["rules"]} == {
+        rule[actor_field] for rule in candidate["rules"]}
+    assert {rule[action_field] for rule in reference["rules"]} == {
+        rule[action_field] for rule in candidate["rules"]}
+    result, gate = _exception_scope_compare(reference, candidate)
+    assert result.scores[OBLIGATION_EQUIVALENCE] < 1.0
+    assert gate.accepted is False
+
+
+@pytest.mark.parametrize("modality", ["obligation", "permission", "prohibition"])
+@pytest.mark.parametrize("actor_field,action_field", [
+    ("subject", "action"), ("actor", "predicate"), ("party", "duty"),
+])
+def test_unconditional_rule_role_wire_retains_normalized_reordered_control(
+        modality, actor_field, action_field):
+    reference, _ = _unconditional_role_wire_case(modality, actor_field, action_field)
+    candidate = deepcopy(reference)
+    candidate["rules"].reverse()
+    for index, rule in enumerate(candidate["rules"]):
+        rule["id"] = "renumbered-" + str(index)
+        rule[actor_field] = "  " + rule[actor_field].upper() + "  "
+        rule[action_field] = "  " + rule[action_field].upper() + "  "
+    result, gate = _exception_scope_compare(reference, candidate)
+    assert all(value == 1.0 for value in result.scores.values())
+    assert gate.accepted is True
+
+
+@pytest.mark.parametrize("collection", ["edges", "relationships", "triples", "kg_triples"])
+@pytest.mark.parametrize("positional", [False, True], ids=["named", "positional"])
+@pytest.mark.parametrize("boundary", ["source-label", "label-target"])
+@pytest.mark.parametrize("rotate", [False, True], ids=["reordered", "reassigned"])
+def test_graph_promotion_preserves_label_boundaries(collection, positional, boundary, rotate):
+    """Rotating values preserves the individual strings and their old pipe-joined forms."""
+    def graph(reassign):
+        if boundary == "source-label":
+            left = ("Agency", "Agency|Board", "Agency|Board|Board")
+            right = ("Board|files", "Board|Board|files", "files")
+        else:
+            left = ("reports", "reports|to", "reports|to|to")
+            right = ("to|Court", "to|to|Court", "Court")
+        if reassign:
+            right = right[1:] + right[:1]
+        rows = [
+            (a, b, "Notice") if boundary == "source-label" else ("Agency", a, b)
+            for a, b in zip(left, right, strict=True)
+        ]
+        result = {}
+        if collection in ("edges", "relationships"):
+            labels = sorted({value for s, _, t in rows for value in (s, t)})
+            ids = {label: f"n{i}" for i, label in enumerate(labels)}
+            result["nodes"] = [{"id": key, "label": label} for label, key in ids.items()]
+            rows = [(ids[s], relation, ids[t]) for s, relation, t in rows]
+            keys = ("source", "label", "target")
+        else:
+            keys = ("subject", "predicate", "object")
+        result[collection] = [
+            list(row) if positional else dict(zip(keys, row, strict=True)) for row in rows
+        ]
+        return result
+
+    reference = _reference_ir()
+    reference["graph"] = graph(False)
+    candidate = deepcopy(reference)
+    candidate["graph"] = graph(rotate)
+    candidate["graph"][collection].reverse()
+
+    def report(value):
+        pair = {"reference_ir": reference, "candidate_ir": value}
+        return {"view_family_metrics": {"knowledge_graphs": pair}}
+
+    gate = compare_legal_ir_semantic_equivalence(
+        report(reference), report(candidate),
+        config=SemanticEquivalenceConfig(families=("knowledge_graphs",)),
+    )
+    family = gate.family_results["knowledge_graphs"]
+    assert gate.accepted is (not rotate)
+    assert set(family.threshold_failures) == ({GRAPH_ISOMORPHISM} if rotate else set())

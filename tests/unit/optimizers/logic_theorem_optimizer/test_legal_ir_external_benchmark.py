@@ -1014,3 +1014,43 @@ def test_external_benchmark_preserves_exception_scope_across_rules(exchange):
     assert result.accepted is (not exchange)
     assert result.block_reasons == (("semantic_equivalence_failed",) if exchange else ())
     assert report.to_dict()["external_validity"]["accepted_packet_count"] == (1 if exchange else 2)
+
+
+@pytest.mark.parametrize("rotate", [False, True], ids=["reordered", "actions-rotated"])
+def test_external_benchmark_retains_actor_action_boundaries(rotate):
+    """Fictional roles differ even when every actor, action and joined string is reused."""
+    from dataclasses import replace
+
+    selected, control = _packets()
+    reference = selected.to_dict()["reference_ir"]
+    actors = ("Agency", "Agency|Board", "Agency|Board|Board")
+    actions = ("Board|file_notice", "Board|Board|file_notice", "file_notice")
+    reference["rules"] = [
+        {"id": str(i), "modality": "obligation", "subject": actor, "action": actions[i]}
+        for i, actor in enumerate(actors)
+    ]
+    selected = replace(selected, reference_ir=reference)
+    prediction = _prediction(selected)
+    candidate = selected.to_dict()["reference_ir"]
+    # Each side has the same three actors and actions. Rotating actions also
+    # preserves the multiset of strings made by joining fields with a pipe.
+    if rotate:
+        for rule, action in zip(candidate["rules"], actions[1:] + actions[:1]):
+            rule["action"] = action
+    candidate["rules"].reverse()
+    for i, rule in enumerate(candidate["rules"]):
+        rule["id"] = f"new-{i}"
+    prediction["candidate_ir"] = candidate
+
+    report = evaluate_external_legal_expert_benchmark(
+        [selected, control], [prediction, _prediction(control)],
+    )
+    result, retained = report.packet_results
+    semantic = result.detail["semantic_equivalence"]
+    assert retained.accepted and semantic["complete"]
+    assert all(value == 1.0 for name, value in semantic["scores"].items()
+               if name != "obligation_equivalence")
+    assert result.accepted is (not rotate)
+    assert (semantic["scores"]["obligation_equivalence"] < 1.0) is rotate
+    assert result.block_reasons == (("semantic_equivalence_failed",) if rotate else ())
+    assert report.to_dict()["external_validity"]["accepted_packet_count"] == (1 if rotate else 2)

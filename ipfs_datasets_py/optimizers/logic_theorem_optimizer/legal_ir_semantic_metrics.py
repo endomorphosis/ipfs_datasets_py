@@ -1014,16 +1014,9 @@ def _obligation_signature(value: Any) -> frozenset[str]:
                     or keys.get("exception")
                     or ""
                 )
+                # A literal pipe in a reported actor or action is part of the value.
                 obligations.add(
-                    "structured:"
-                    + "|".join(
-                        (
-                            modality or "obligation",
-                            subject,
-                            action,
-                            condition,
-                        )
-                    )
+                    "structured:" + _stable_hash((modality or "obligation", subject, action, condition))
                 )
             for key, child in item.items():
                 if "obligation" in _normalize_token(key) and isinstance(
@@ -1279,7 +1272,8 @@ def _edge_signature(edge: Any, node_labels: Mapping[str, str]) -> str:
         return ""
     source_label = node_labels.get(_normalize_scalar(source), _normalize_scalar(source))
     target_label = node_labels.get(_normalize_scalar(target), _normalize_scalar(target))
-    return "edge:" + "|".join(
+    # Keep edge and triple fields distinct even when a label contains a pipe.
+    return "edge:" + _stable_hash(
         (
             _normalize_scalar(source_label),
             _normalize_scalar(relation),
@@ -1300,7 +1294,7 @@ def _triple_signature(triple: Any) -> str:
         subject, predicate, obj = values[:3]
     else:
         return ""
-    return "edge:" + "|".join(
+    return "edge:" + _stable_hash(
         (_normalize_scalar(subject), _normalize_scalar(predicate), _normalize_scalar(obj))
     )
 
