@@ -752,6 +752,62 @@ def test_typed_temporal_window_preserves_independent_round_trip(source_window):
     assert independent.canonical_ir == result.canonical_ir
 
 
+@pytest.mark.parametrize(("phrase", "substitute"), [
+    pytest.param("not later than 10 business days", "not_later_than_11_business_days", id="quantity"),
+    pytest.param("no later than 10 days after sunrise", "no_later_than_10_days_after_sunset", id="anchor"),
+    pytest.param("not more than 10 days", "at_least_10_days", id="comparison_direction"),
+    pytest.param("no more than 10 days", "no_more_than_10_hours", id="unit"),
+    pytest.param("for 10 calendar days", "for_10_business_days", id="calendar"),
+    pytest.param("after consultation with a supervisor", "after_consultation_with_a_clerk", id="role"),
+    pytest.param("by 01/01/2030", "by_01/11/2030", id="numeric_date"),
+    pytest.param("annually", "file_annually", id="recurrence_surface"),
+])
+def test_typed_temporal_projection_rejects_a_different_surface(phrase, substitute):
+    from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTrip
+
+    source = f"Company A shall submit backup report {phrase} unless emergency."
+    target = phrase.replace(" ", "_")
+    original = _request(source, vocabulary=_vocabulary(qualifiers=("emergency", target)))
+    runner = CanonicalSemanticRoundTrip()
+    exact = runner.run(original)
+    assert exact.status is OperationStatus.SUCCESS
+    assert exact.l1_result.canonical_ir == exact.l2_result.canonical_ir
+    [rule] = exact.l1_result.canonical_ir.rules
+    assert rule.temporal == (target,)
+    assert rule.exceptions == ("emergency",)
+
+    different = _request(source, vocabulary=_vocabulary(qualifiers=("emergency", substitute)))
+    rejected = runner.run(different)
+    assert rejected.status is OperationStatus.ABSTAINED
+    assert rejected.terminal_stage == "l1_compile"
+    assert rejected.l1_result.canonical_ir is None
+    assert any(issue.code == "typed_deontic.unmapped_temporal" for issue in rejected.l1_result.unsupported_semantics)
+
+
+def test_partial_temporal_roundtrip_cannot_admit_full_source_fidelity():
+    from ipfs_datasets_py.logic.bridge.recompilation import evaluate_semantic_recompilation_gate
+    from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTrip
+
+    request = _request(
+        "Company A shall submit backup report within 10 business days unless emergency.",
+        vocabulary=_vocabulary(qualifiers=("emergency", "within_11_calendar_days")),
+        allow_explicit_partial=True,
+    )
+    cycle = CanonicalSemanticRoundTrip().run(request)
+    assert cycle.status is OperationStatus.SUCCESS
+    assert cycle.l1_result.canonical_ir == cycle.l2_result.canonical_ir
+    assert cycle.l1_result.unsupported_semantics[0].disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+
+    gate = evaluate_semantic_recompilation_gate(cycle)
+    assert not gate.admitted
+    assert gate.status is OperationStatus.ABSTAINED
+    assert gate.receipt is None
+    assert gate.declared_loss == ("partially_compiled_semantics",)
+    assert gate.differences[0]["stage"] == "l1_compile"
+    assert gate.differences[0]["unsupported_semantics"] == [
+        issue.to_dict() for issue in cycle.l1_result.unsupported_semantics
+    ]
+
 
 @pytest.mark.parametrize(("source_relation", "offered_relation", "offered_day"), [
     pytest.param("before", "before", 1, id="before-preserved"),

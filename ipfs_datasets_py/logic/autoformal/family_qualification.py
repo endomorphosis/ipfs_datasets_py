@@ -394,6 +394,14 @@ def export_canonical_rule_families(
         temporal_atoms.append(f"{symbol('temporal', value)}({','.join(arguments)})")
     accepted_records: list[dict[str, Any]] = []
     duration_types: dict[int, tuple[str, int]] = {}
+    duration_kinds = {"minimum_duration", "within_duration"}
+
+    def explicit_duration_details(atom):
+        parser = _module("ipfs_datasets_py.logic.deontic.utils.deontic_parser")
+        surface = re.sub(r"^for\s+", "", atom.strip(), flags=re.IGNORECASE).rstrip(".,;")
+        return [detail for detail in parser.extract_temporal_constraint_details(surface)
+                if detail["span"] == [0, len(surface)] and detail["temporal_kind"] in duration_kinds]
+
     for record in temporal_records:
         value = str(record.get("value") or "")
         kind = str(record.get("temporal_kind") or "")
@@ -404,9 +412,17 @@ def export_canonical_rule_families(
         canonical_value = value
         if kind == "within_duration" and f"within {value}" in canonical["temporal"]:
             canonical_value = f"within {value}"
+        elif kind == "minimum_duration" and canonical_value not in temporal_indices:
+            # The compiler retains the explicit minimum phrase while its
+            # sidecar may carry the parser's normalized duration value.
+            matches = [atom for atom in canonical["temporal"]
+                       if any(detail["temporal_kind"] == kind and detail["value"] == value
+                              for detail in explicit_duration_details(atom))]
+            if len(matches) == 1:
+                canonical_value = matches[0]
         if canonical_value not in temporal_indices:
             raise ValueError("temporal_sidecar_not_bound_to_canonical_atom")
-        if kind not in {"minimum_duration", "within_duration"}:
+        if kind not in duration_kinds:
             continue
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
             raise ValueError("duration_quantity_missing_or_invalid")
@@ -422,13 +438,18 @@ def export_canonical_rule_families(
 
     if duration_types:
         parser = _module("ipfs_datasets_py.logic.deontic.utils.deontic_parser")
-        for index, (_, quantity) in duration_types.items():
+        for index, (kind, quantity) in duration_types.items():
+            atom = canonical["temporal"][index]
+            details = explicit_duration_details(atom)
+            if any(detail["temporal_kind"] != kind for detail in details):
+                raise ValueError("temporal_sidecar_kind_differs_from_canonical_atom")
             literal = re.sub(
                 r"^(?:within|(?:for\s+)?at\s+least|(?:a\s+)?minimum\s+of)\s+",
-                "", canonical["temporal"][index], flags=re.IGNORECASE,
+                "", atom, flags=re.IGNORECASE,
             )
             observed = parser.normalize_temporal_value(literal)["quantity"]
-            if observed is not None and observed != quantity:
+            if any(value is not None and value != quantity
+                   for value in (observed, *(detail["quantity"] for detail in details))):
                 raise ValueError("temporal_sidecar_quantity_differs_from_canonical_atom")
 
     def conjunction(parts: Sequence[str]) -> str:

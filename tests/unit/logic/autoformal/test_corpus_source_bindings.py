@@ -2185,3 +2185,78 @@ def test_bound_mixed_norm_component_replays_complete_current_v4_graph(
             expected_bound_component_inputs_sha256=bound_sha,
             **different_options,
         )
+
+
+def test_legacy_bound_norm_preparation_is_not_independent_process_evidence(
+        owner, lir02_complete_handoff_case):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+
+    arguments = _lir02_arguments(lir02_complete_handoff_case)
+    report = _lir02_prepare(owner, arguments)
+
+    assert report["schema"] == "legal-bound-norm-component-preparation/v1"
+    assert report["semantic_admission_performed"] is False
+    assert admission._is_review_draft(norm._wire(report))
+
+
+@pytest.mark.parametrize(
+    "keep_process_evidence", [False, True], ids=["sole-preparation", "supplemental-preparation"],
+)
+def test_bound_mixed_norm_graph_requires_process_evidence_separate_from_preparation(
+        owner, lir02_complete_mixed_handoff_case, keep_process_evidence):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed_fixture
+
+    case = lir02_complete_mixed_handoff_case
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare_mixed(owner, arguments)
+    reviewed_case = mixed_fixture.cloned(case["case"])
+    assert report["schema"] == "legal-bound-norm-component-preparation/v2"
+    assert report["semantic_admission_performed"] is False
+    assert report["norm_preparation"] == reviewed_case["preparation"]
+    attachment_id = "fixture:bound-norm-component-preparation"
+    raw = norm._wire(report)
+    reviewed_case["evidence"][attachment_id] = raw
+    reference = {"artifact_id": attachment_id, "sha256": sha(raw)}
+
+    for claim in reviewed_case["reviews"]:
+        for obligation in claim["context_closure"]["obligations"]:
+            refs = obligation["evidence_refs"]
+            assert refs[0]["artifact_id"] == reviewed_case["declaration"]["component_id"]
+            assert len(refs) > 1
+            if not keep_process_evidence:
+                del refs[1:]
+            refs.append(deepcopy(reference))
+    mixed_fixture.fixture.reviewed_resign_v2(reviewed_case)
+    mixed_fixture.assert_signatures_valid(reviewed_case)
+    args, options = mixed_fixture.fixture.reviewed_assessment_arguments_v2(admission, reviewed_case)
+    reviewed = admission.assess_reviewed_norm_admission_v3(*args, **options)
+    assert reviewed["review_authority"]["authenticated_evidence_count"] == 2
+    assert reviewed["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert reviewed["fixture_only"] and reviewed["training_mask"] == reviewed["evaluation_gold_mask"] == 0
+    bound = {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
+             "preparation_inputs": arguments}
+    graph_options = dict(
+        expected_admission_sha256=admission.norm_content_adjudication_sha256(reviewed),
+        bound_component_inputs=bound,
+        expected_bound_component_inputs_sha256=_lir02_commit(bound),
+        **options,
+    )
+
+    if keep_process_evidence:
+        assert reviewed["semantic_use_eligible"] and reviewed["blockers"] == []
+        graph = graphs.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **graph_options)
+        assert graph["admission_record"]["upstream_semantic_use_eligible"] is True
+        assert graph["semantic_use_eligible"] is False
+        assert graph["training_mask"] == graph["evaluation_gold_mask"] == 0
+    else:
+        assert reviewed["semantic_use_eligible"] is False
+        assert reviewed["permitted_uses"] == []
+        assert reviewed["blockers"] == [
+            "whole_body_and_independent_process_evidence_required_for_each_review_obligation",
+        ]
+        with pytest.raises(ValueError, match="currently eligible"):
+            graphs.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **graph_options)

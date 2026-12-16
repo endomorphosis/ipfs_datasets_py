@@ -3510,9 +3510,18 @@ def _reviewed_v11_saved_control(tmp_path, disposition, *, model_vocab_padding=0,
     worker, request, policy = _reviewed_v11_parent_policy_data(tmp_path, "producer")
     inputs, codec, target = numerical._digest_omitted_small_generation_target()
     full_text = inputs.encode_reviewed_decoder_digest_omitted_target(target, target_codec=codec)
-    body = list(full_text.encode("utf-8"))
+
+    def put(name, raw):
+        path = tmp_path / name
+        path.write_bytes(raw)
+        return {"path": str(path), "bytes": len(raw), "sha256": _sha(path)}
+
+    assets, native, special = _reviewed_saved_text_assets(
+        put, digest_omitted=True, strip_x=disposition == "invalid_empty_text")
+    request["assets"].update(assets)
+    body = native.encode(full_text, add_special_tokens=False).ids
     request["max_output_tokens"] = policy["max_output_tokens"] = len(body) + 3
-    bos, eos, vocab = 256, 257, 258
+    bos, eos, vocab = (special[key] for key in ("bos_token_id", "eos_token_id", "vocab_size"))
     config = tmp_path / "model-config.json"
     config.write_bytes(worker._json_bytes({
         "model_type": "qwen2",
@@ -3534,8 +3543,10 @@ def _reviewed_v11_saved_control(tmp_path, disposition, *, model_vocab_padding=0,
             None, "output_limit_without_eos"),
         "unexpected_bos": ("invalid", [bos, 3, bos], None, "unexpected_bos_in_output"),
         "invalid_no_text": ("invalid", [bos, 0xC3, eos], None, "invalid_output_transport"),
-        "invalid_text": ("invalid", [bos, ord("{"), eos], "{", "invalid_complete_norm_json"),
-        "invalid_empty_text": ("invalid", [bos, 3, eos], "", "invalid_complete_norm_json"),
+        "invalid_text": ("invalid", [bos, *native.encode("{", add_special_tokens=False).ids, eos],
+                         "{", "invalid_complete_norm_json"),
+        "invalid_empty_text": ("invalid", [bos, *native.encode("x", add_special_tokens=False).ids, eos],
+                               "", "invalid_complete_norm_json"),
     }
     outcome, tokens, text, reason = outcomes[disposition]
     candidate = target if outcome == "complete" else None
@@ -3550,11 +3561,10 @@ def _reviewed_v11_saved_control(tmp_path, disposition, *, model_vocab_padding=0,
     commitment = {**policy, "source_sha256": request["source_sha256"],
         "exposure_sha256": worker._digest(inputs._reviewed_wire(exposure)),
         "supplied_context_supported": "empty_permitted_and_retrieved_only"}
-    # Fictional saved tokenizer DATA only. No tokenizer is loaded or called.
-    pipeline = b"Fictional UTF-8 byte-domain control"
+    pipeline = native.to_str().encode("utf-8")
     tokenizer = {"schema": "reviewed-decoder-tokenizer-contract/v2",
         "bos_token_id": bos, "eos_token_id": eos, "vocab_size": vocab,
-        "pipeline_kind": "fictional_fixed_byte", "pipeline_sha256": worker._digest(pipeline),
+        "pipeline_kind": "fixture_byte_level", "pipeline_sha256": worker._digest(pipeline),
         "pipeline_bytes": len(pipeline)}
     generation = {"schema": "reviewed-decoder-digest-omitted-source-producer-observation/v1",
         "input_commitment": commitment,
@@ -3591,10 +3601,25 @@ def _reviewed_v11_saved_control(tmp_path, disposition, *, model_vocab_padding=0,
 
 
 @pytest.mark.parametrize("disposition", ["abstained", "incomplete", "invalid_no_text", "invalid_text", "complete"])
-def test_reviewed_inference_v11_saved_raw_assembled_dispositions_preserved(tmp_path, disposition):
+def test_reviewed_inference_v11_saved_raw_assembled_dispositions_preserved(tmp_path, disposition, monkeypatch):
     worker, _, request, generation, _, write = _reviewed_v11_saved_control(tmp_path, disposition)
-    # Controlled token IDs are bookkeeping fixtures, not an assertion that the
-    # tokenizer produced them. The original-owner test covers actual generation.
+    if disposition in {"abstained", "incomplete"}:
+        def unexpected_replay(*args, **kwargs):
+            pytest.fail("non-EOS or empty EOS body reopened the tokenizer")
+        monkeypatch.setattr(inference, "_reviewed_generation_tokenizer", unexpected_replay)
+    elif disposition == "invalid_no_text":
+        load = inference._reviewed_generation_tokenizer
+
+        class FailedTransport:
+            def decode(self, _tokens, *, skip_special_tokens):
+                assert skip_special_tokens is False
+                raise UnicodeError("fictional pinned backend transport error")
+
+        def load_failed_transport(*args, **kwargs):
+            load(*args, **kwargs)
+            return FailedTransport()
+
+        monkeypatch.setattr(inference, "_reviewed_generation_tokenizer", load_failed_transport)
     original = worker._json_bytes(generation)
     cycle = write(); before = {name: Path(ref["path"]).read_bytes() for name, ref in cycle["output_artifacts"].items()}
     inference._check_reviewed_evaluation_outputs(cycle, request)
@@ -3603,6 +3628,26 @@ def test_reviewed_inference_v11_saved_raw_assembled_dispositions_preserved(tmp_p
     proof = generation["last_call"]["output_derivation"][0]
     assert (proof["raw_model_text_sha256"] is None) == (generation["last_call"]["raw_generation_outputs"][0]["generated_text"] is None)
     assert (proof["assembled_full_target_sha256"] is not None) == (disposition == "complete")
+
+
+@pytest.mark.parametrize("damage", ["substituted-body", "false-transport-error", "changed-tokenizer"])
+def test_reviewed_inference_v11_saved_text_must_match_request_tokenizer(tmp_path, damage):
+    disposition = "invalid_no_text" if damage == "false-transport-error" else "complete"
+    worker, _, request, generation, _, write = _reviewed_v11_saved_control(tmp_path, disposition)
+    raw = generation["last_call"]["raw_generation_outputs"][0]
+    tokens = raw["generated_token_ids"]
+    if damage == "substituted-body":
+        raw["generated_token_ids"] = [tokens[0], tokens[1], tokens[-1]]
+    elif damage == "changed-tokenizer":
+        path = Path(request["assets"]["tokenizer_artifact"]["path"])
+        original = path.read_bytes()
+        changed = original.replace(b"ByteLevel", b"ByteLeveL", 1)
+        assert changed != original
+        path.write_bytes(changed)
+    cycle = write()
+    with pytest.raises(ValueError, match="v11 saved text differs|reviewed decoder artifact changed"):
+        inference._check_reviewed_evaluation_outputs(cycle, request)
+    assert all(_sha(Path(ref["path"])) == ref["sha256"] for ref in cycle["output_artifacts"].values())
 
 
 @pytest.mark.parametrize("damage", ["raw_hash", "null_as_empty", "candidate_rewrite", "supplied_digest", "derivation", "population",
@@ -4141,7 +4186,7 @@ def test_reviewed_inference_v12_original_owner_ack_commits_four_current_roles(tm
             inference._source_bound_evaluation_commitment(request, live)
 
 
-def _v12_saved_text_assets(put):
+def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_x=False):
     """Build a lossless local tokenizer fixture without a model or checkpoint."""
     from tokenizers import Tokenizer, decoders, models, pre_tokenizers
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
@@ -4150,16 +4195,20 @@ def _v12_saved_text_assets(put):
     vocabulary.update({symbol: index for index, symbol in enumerate(sorted(pre_tokenizers.ByteLevel.alphabet()), 3)})
     native = Tokenizer(models.BPE(vocab=vocabulary, merges=[], unk_token="[UNK]"))
     native.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False)
-    native.decoder = decoders.ByteLevel()
+    native.decoder = (decoders.Sequence([decoders.ByteLevel(), decoders.Replace("x", "")])
+                      if strip_x else decoders.ByteLevel())
     native.add_special_tokens(["[BOS]", "[EOS]", "[UNK]"])
     options = {"bos_token": "[BOS]", "eos_token": "[EOS]", "unk_token": "[UNK]", "pad_token": None,
                "model_max_length": 4096, "clean_up_tokenization_spaces": False}
     tokens = {"vocab_size": len(vocabulary), "bos_token_id": 1, "eos_token_id": 2}
+    recipe = {"schema": "reviewed-local-decoder-recipe/v1", "max_sequence_tokens": 4096, "tokenizer": options}
+    if digest_omitted:
+        recipe.update(schema=worker.REVIEWED_DIGEST_OMITTED_RECIPE_SCHEMA,
+                      target_codec=worker.REVIEWED_DIGEST_OMITTED_TARGET_CODEC)
     assets = {
-        "recipe_artifact": put("v12-token-recipe.json", worker._json_bytes({
-            "schema": "reviewed-local-decoder-recipe/v1", "max_sequence_tokens": 4096, "tokenizer": options})),
-        "tokenizer_artifact": put("v12-tokenizer.json", native.to_str().encode("utf-8")),
-        "model_config_artifact": put("v12-token-model-config.json", worker._json_bytes(tokens)),
+        "recipe_artifact": put("saved-token-recipe.json", worker._json_bytes(recipe)),
+        "tokenizer_artifact": put("saved-tokenizer.json", native.to_str().encode("utf-8")),
+        "model_config_artifact": put("saved-token-model-config.json", worker._json_bytes(tokens)),
     }
     return assets, native, tokens
 
@@ -4175,7 +4224,7 @@ def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path,
         path.write_bytes(raw)
         return {"path": str(path), "bytes": len(raw), "sha256": _sha(path)}
 
-    assets, native, special = _v12_saved_text_assets(put)
+    assets, native, special = _reviewed_saved_text_assets(put)
     candidate = _producer_complete_norm()
     emitted = worker._json_bytes(candidate).decode()
     actual = emitted

@@ -460,6 +460,10 @@ _OVERRIDE_PATTERNS = [
     ("notwithstanding", rf"\bnotwithstanding\s+(.+?)(?:,|[.]$|$)"),
     ("without_regard_to", rf"\bwithout regard to\s+(.+?)(?:,|[.]$|$)"),
 ]
+_CONSULTATION_TARGET_WORD = (
+    r"(?!(?:unless|except|without|absent|if|when|where|provided\s+that|subject\s+to)\b)"
+    r"[A-Za-z][A-Za-z0-9'’\-]*"
+)
 _TEMPORAL_PATTERNS = [
     (
         "deadline",
@@ -531,7 +535,8 @@ _TEMPORAL_PATTERNS = [
     (
         "procedure",
         "after_consultation",
-        r"\b(after\s+consultation\s+with\s+(?:the\s+)?[A-Za-z][A-Za-z0-9'’\-]*(?:\s+[A-Za-z][A-Za-z0-9'’\-]*){0,6})\b",
+        rf"\b(after\s+consultation\s+with\s+(?:the\s+)?"
+        rf"{_CONSULTATION_TARGET_WORD}(?:\s+{_CONSULTATION_TARGET_WORD}){{0,6}})\b",
     ),
     ("period", "annually", r"\b(annually)\b"),
     ("period", "monthly", r"\b(monthly)\b"),

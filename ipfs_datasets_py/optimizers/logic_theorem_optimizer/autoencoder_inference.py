@@ -565,8 +565,8 @@ def _check_source_bound_asset_policy(request, spec, policy):
         raise ValueError("source-bound evaluation asset policy differs from original request")
 
 
-def _source_bound_generation_tokenizer(assets, expected_tokens):
-    """Reopen the request's V5 token transport without restoring a model."""
+def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope):
+    """Reopen the request's exact token transport without restoring a model."""
     from . import autoencoder_training_worker as worker
 
     recipe = worker._parse_json(worker._reviewed_decoder_artifact(
@@ -574,8 +574,11 @@ def _source_bound_generation_tokenizer(assets, expected_tokens):
     options = recipe.get("tokenizer") if type(recipe) is dict else None
     keys = ("bos_token", "eos_token", "unk_token", "pad_token", "model_max_length",
             "clean_up_tokenization_spaces")
+    recipe_schema = (worker.REVIEWED_DIGEST_OMITTED_RECIPE_SCHEMA if scope == "v11"
+                     else "reviewed-local-decoder-recipe/v1")
     if (type(options) is not dict or set(options) != set(keys)
-            or recipe.get("schema") != "reviewed-local-decoder-recipe/v1"
+            or recipe.get("schema") != recipe_schema
+            or (scope == "v11" and recipe.get("target_codec") != worker.REVIEWED_DIGEST_OMITTED_TARGET_CODEC)
             or type(options["model_max_length"]) is not int
             or not 3 <= options["model_max_length"] <= 65536
             or options["model_max_length"] != recipe.get("max_sequence_tokens")
@@ -583,7 +586,7 @@ def _source_bound_generation_tokenizer(assets, expected_tokens):
             or any(type(options[key]) is not str or not 0 < len(options[key]) <= 512 for key in keys[:3])
             or (options["pad_token"] is not None
                 and (type(options["pad_token"]) is not str or not 0 < len(options["pad_token"]) <= 512))):
-        raise ValueError("v12 requires the request-pinned lossless tokenizer recipe")
+        raise ValueError(f"{scope} requires the request-pinned lossless tokenizer recipe")
     raw = worker._reviewed_decoder_artifact(worker.CheckpointArtifact.from_dict(assets["tokenizer_artifact"]),
                                             limit=worker.MAX_REVIEWED_TOKENIZER_PIPELINE_BYTES)
     from tokenizers import Tokenizer
@@ -597,8 +600,26 @@ def _source_bound_generation_tokenizer(assets, expected_tokens):
         frontend, bos_token_id=frontend.bos_token_id, eos_token_id=frontend.eos_token_id,
         vocab_size=native.get_vocab_size(with_added_tokens=True))
     if any(getattr(tokenizer, field) != value for field, value in expected_tokens.items()):
-        raise ValueError("v12 saved tokenizer IDs differ from the request-pinned tokenizer")
+        raise ValueError(f"{scope} saved tokenizer IDs differ from the request-pinned tokenizer")
     return frontend.backend_tokenizer
+
+
+def _replay_reviewed_generation_text(item, decoder, *, assets, expected_tokens, scope):
+    tokens = item["generated_token_ids"]
+    if len(tokens) <= 2 or tokens[-1] != expected_tokens["eos_token_id"]:
+        return decoder
+    if decoder is None:
+        decoder = _reviewed_generation_tokenizer(assets, expected_tokens, scope=scope)
+    transport_error = item["reason"] == "invalid_output_transport"
+    try:
+        decoded = decoder.decode(tokens[1:-1], skip_special_tokens=False)
+    except (UnicodeError, KeyError):
+        if not transport_error:
+            raise ValueError(f"{scope} saved text has an invalid tokenizer transport") from None
+    else:
+        if transport_error or decoded != item["generated_text"]:
+            raise ValueError(f"{scope} saved text differs from the request-pinned tokenizer output")
+    return decoder
 
 
 def _check_source_bound_generation_rows(generation, request, rows, contexts_sha256):
@@ -653,19 +674,9 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
             max_output_tokens=request["max_output_tokens"], scope="v12", time_limit_supported=False)
 
         text = item["generated_text"]
-        tokens = item["generated_token_ids"]
-        if len(tokens) > 2 and tokens[-1] == eos:
-            if decoder is None:
-                decoder = _source_bound_generation_tokenizer(request["assets"], expected_tokens)
-            transport_error = item["reason"] == "invalid_output_transport"
-            try:
-                decoded = decoder.decode(tokens[1:-1], skip_special_tokens=False)
-            except (UnicodeError, KeyError):
-                if not transport_error:
-                    raise ValueError("v12 saved text has an invalid tokenizer transport") from None
-            else:
-                if transport_error or decoded != text:
-                    raise ValueError("v12 saved text differs from the request-pinned tokenizer output")
+        decoder = _replay_reviewed_generation_text(
+            item, decoder, assets=request["assets"], expected_tokens=expected_tokens, scope="v12",
+        )
         canonical = None
         if text is not None:
             try:
@@ -1785,7 +1796,8 @@ def _check_digest_omitted_generation_outputs(generation, request):
 
     This is a post-generation consistency check of this execution's bytes, not
     producer authenticity before the first observation or semantic authority.
-    It never decodes tokens, supplies reference facts, or resolves dependencies.
+    It replays the pinned tokenizer for nonempty EOS bodies before assembly.
+    It supplies no reference facts and resolves no dependencies.
     """
     from . import autoencoder_training_worker as worker
     from ...logic.autoformal import training_cycle_inputs as inputs
@@ -1837,6 +1849,8 @@ def _check_digest_omitted_generation_outputs(generation, request):
         need(type(model_vocab) is int and vocab <= model_vocab <= vocab + 4096,
              "v11 tokenizer vocabulary differs from the request-pinned model configuration")
     max_output_tokens = request["max_output_tokens"]
+    expected_tokens = {"vocab_size": vocab, "bos_token_id": bos, "eos_token_id": eos}
+    decoder = None
     seen = set()
     for pair, item, output, proof in zip(expected, raw, outputs, derived, strict=True):
         need(type(item) is dict and set(item) == {"id", "unit_id", "outcome", "candidate", "generated_token_ids", "generated_text", "reason"}
@@ -1853,6 +1867,9 @@ def _check_digest_omitted_generation_outputs(generation, request):
              "v11 saved disposition or identity differs")
         _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
             max_output_tokens=max_output_tokens, scope="v11", time_limit_supported=True)
+        decoder = _replay_reviewed_generation_text(
+            item, decoder, assets=request["assets"], expected_tokens=expected_tokens, scope="v11",
+        )
         text = item["generated_text"]
         need(proof["computed_field"] == "typed_expression.content_digest" and proof["other_fields_repaired"] is False
              and proof["raw_model_text_sha256"] == (None if text is None else worker._digest(text.encode("utf-8"))),

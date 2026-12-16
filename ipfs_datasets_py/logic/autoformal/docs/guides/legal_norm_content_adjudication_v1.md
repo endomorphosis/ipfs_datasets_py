@@ -12,9 +12,11 @@ Reviewed admission V2 and V3 share the same attachment check. A valid
 signature can cover a blank worksheet. Reviewers must still provide a
 separate account of their process. Empty or whitespace-only documents and
 recognized review preparations or blank templates cannot satisfy that
-requirement. The check recognizes top-level schema declarations even if
-a later duplicate key tries to hide one. An independent record may reference
-a draft, and a draft may accompany qualifying process evidence.
+requirement. Both source-bound norm component preparation versions count as
+preparations even after replaying the source binding. The check recognizes
+top-level schema declarations even if a later duplicate key tries to hide
+one. An independent record may reference a draft, and a draft may accompany
+qualifying process evidence.
 
 The original attachment bytes still determine each signed digest. Other
 opaque evidence keeps its existing validation rules. Its contents and the

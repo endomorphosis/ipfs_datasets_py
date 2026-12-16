@@ -3504,13 +3504,23 @@ def _suppress_subsumed_whichever_deadlines(predicates: List[str]) -> List[str]:
     composite_bases = {
         re.sub(r"WhicheverIs(?:Earlier|Later)$", "", composite) for composite in composites
     }
+    # The simple parser record now preserves its "within" comparator.
+    # Treat it as an alias only for the exact same composite body.
+    within_aliases = {
+        "DeadlineWithin" + base.removeprefix("Deadline")
+        for base in composite_bases
+        if base.startswith("Deadline") and not base.startswith("DeadlineWithin")
+    }
     return [
         predicate
         for predicate in predicates
         if predicate in composites
-        or not any(
-            base and (predicate == base or base.startswith(predicate) or predicate.startswith(base))
-            for base in composite_bases
+        or (
+            predicate not in within_aliases
+            and not any(
+                base and (predicate == base or base.startswith(predicate) or predicate.startswith(base))
+                for base in composite_bases
+            )
         )
     ]
 

@@ -192,6 +192,37 @@ planning for the original owner, and refusal of a wrong checkpoint digest.
 Live service activation remains separate.
 [Local qualification](/tmp/LegalIR-1ee8-supervisor-lane-handoff-D3qYXi93/actual-current-lane-handoff-171-closed.json)
 
+## Temporal meaning and saved output checks
+
+The [canonical compiler](../../legal_ir/canonical_compiler.py) now requires
+the complete observed phrase for typed temporal qualifiers. The existing
+atom-projection revision records this change. A nearby number, trigger,
+calendar or actor cannot substitute for the observed one. The
+[deontic parser](../../deontic/utils/deontic_parser.py) keeps a following
+exception or condition separate from the consultation target. Formula
+export preserves just the complete composite deadline when its shorter
+`within` record describes the same alternatives.
+
+The [semantic recompilation gate](../../bridge/recompilation.py) preserves
+explicit partial disclosures from either compile stage and withholds a
+fidelity receipt even when the two reduced IRs match. The original stage
+results remain available for diagnostics.
+
+[Family export](../family_qualification.py) refuses a duration sidecar
+that reverses an explicit temporal relation. A normalized minimum binds
+to one exact compatible atom and retains that atom's wording.
+
+The [saved V11 generator verifier](../../../optimizers/logic_theorem_optimizer/autoencoder_inference.py)
+replays the request-pinned tokenizer on nonempty EOS bodies before scoring.
+V11 and V12 share the text replay check. The retained metadata-only
+comparison keeps its historical scope.
+
+The [review attachment check](../legal_norm_content_adjudication_v1.py)
+recognizes both source-bound preparation versions. The signed fictional
+controls distinguish the preparation alone from the same preparation
+accompanied by independent process evidence. The real Title 10
+worksheets still require independent review.
+
 ## Complete Lean version responses
 
 The generic Lean backend rejects a truncated version response before caching the Lean identity or launching compilation. The reproduced false acceptance now returns UNAVAILABLE. The nine focused cases and all 462 ordinary backend cases passed. Four installed-Lean cases remain separate from that ordinary run. [Qualification](/tmp/LegalIR-Lean-version-truncation-VojNTSqz/actual-isolated-Lean-version-truncation-red-green-and-ordinary462-closed.json)
