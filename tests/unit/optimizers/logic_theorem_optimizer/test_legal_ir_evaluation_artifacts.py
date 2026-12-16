@@ -5364,3 +5364,165 @@ def test_reviewed_heldout_JSON_annotations_scan_quoted_objects_once(
     structured._screen_reviewed_heldout_context({"source_text": json.dumps(notes)},
         heldout_evaluation=heldout, reference_rows=references)
     assert seen == list(range(32))
+
+
+@pytest.fixture(scope="module")
+def source_bound_v3_heldout_contexts(tmp_path_factory):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    ch, heldout, _, _, _ = _rich_v3_heldout_case()
+    queries = heldout["rows"]
+    original, corrected = ch.nested_governing_correction.__wrapped__(tmp_path_factory)
+    _, _, _, initial_rows, _ = ch.reviewed_public_mixed_consumer_case(current=original["case"])
+    manifest = ch.splits.LegalIRSplitManifest(
+        examples=tuple(ch.splits.LegalIRSplitExample.from_sample({
+            "sample_id": row["id"], "text": row["source_text"], "statute_family": partition,
+            "lineage_group_id": partition,
+        }) for partition, rows in (("train", initial_rows), ("holdout", queries)) for row in rows),
+        assignments={row["id"]: partition for partition, rows in (
+            ("train", initial_rows), ("holdout", queries)) for row in rows},
+        config_digest=ch.source_digest("fictional source-bound V3 heldout partition"),
+    ).to_dict()
+    manifest_sha = ch.digest(manifest)
+    query_binding = ch.owner.prepare_reviewed_source_span_consumer_binding_v3(
+        queries, expected_rows_sha256=ch.digest(queries), split_manifest=manifest,
+        expected_split_manifest_sha256=manifest_sha, admission_inputs=heldout["admission_inputs"],
+        expected_admission_inputs_sha256=ch.owner.reviewed_admission_inputs_sha256(heldout["admission_inputs"]),
+        exposure_records=heldout["exposure_records"], expected_exposure_sha256=ch.digest(heldout["exposure_records"]),
+        operation="heldout_evaluation", allow_fictional_fixture=True, allow_heldout_evaluation=True,
+        heldout_evaluation_purpose=heldout["binding"].receipt()["heldout_evaluation"]["purpose"],
+    )
+    query_rows = [{"id": row["id"], "source_text": row["source_text"]} for row in queries]
+
+    cases = {}
+    for name, fixture in (("original", original), ("corrected", corrected)):
+        _, _, _, rows, training = ch.reviewed_public_mixed_consumer_case(current=fixture["case"])
+        dependent, parent, duty, permission = fixture["case"]["declaration"]["units"]
+        by_unit = {row["unit_id"]: row for row in rows}
+        handoff = ch._component_inputs(fixture)
+        binding = ch.owner.prepare_reviewed_source_span_consumer_binding_v3(
+            rows, **{**training, "split_manifest": manifest, "expected_split_manifest_sha256": manifest_sha},
+            bound_component_inputs=handoff,
+        )
+        train_sha = ch.digest(rows)
+        selections = [duty, permission, duty]
+        retrieval_rows = [{
+            "id": query["id"], "source_sha256": ch.source_digest(query["source_text"]),
+            "index_sha256": train_sha, "retrieved_ids": [by_unit[chosen["unit_id"]]["id"]],
+        } for query, chosen in zip(query_rows, selections, strict=True)]
+        inputs = dict(binding=binding, training_rows=rows, split_manifest=manifest,
+            admission_inputs=training["admission_inputs"], exposure_records=training["exposure_records"],
+            query_rows=query_rows, retrieval_rows=retrieval_rows, bound_component_inputs=handoff,
+            expected_bound_component_inputs_sha256=ch.owner.reviewed_admission_inputs_sha256(handoff))
+        payload = structured._consume_reviewed_contexts(
+            **inputs, expected_query_rows_sha256=ch.digest(query_rows),
+            expected_retrieval_rows_sha256=ch.digest(retrieval_rows), consumer=lambda value: value,
+            heldout_evaluation=query_binding.receipt()["heldout_evaluation"], _admission_version="v3",
+        )
+        offered = {row["id"]: [{"id": example["id"], "content": example} for example in row["examples"]]
+                   for row in payload["rows"]}
+        expected = {query["id"]: [by_unit[unit["unit_id"]] for unit in closure]
+                    for query, closure in zip(query_rows, (
+                        (duty, dependent, parent), (permission, parent), (duty, dependent, parent)), strict=True)}
+        cases[name] = (
+            {**heldout, "binding": query_binding, "split_manifest": manifest,
+             "reviewed_training_context": inputs, "retrieved_examples": offered},
+            expected, ch.digest(payload), parent["ir_artifact_id"],
+        )
+    return cases
+
+
+@pytest.mark.parametrize("revision", ("original", "corrected"))
+def test_source_bound_v3_heldout_producer_replays_selected_governing_definition(source_bound_v3_heldout_contexts, revision):
+    options, expected, context_sha, _ = source_bound_v3_heldout_contexts[revision]
+    original = source_bound_v3_heldout_contexts["original"][1]
+    corrected = source_bound_v3_heldout_contexts["corrected"][1]
+    for query_id, original_rows in original.items():
+        assert original_rows[:-1] == corrected[query_id][:-1]
+        old_parent = original_rows[-1]
+        new_parent = corrected[query_id][-1]
+        assert old_parent["source_text"] == new_parent["source_text"]
+        assert old_parent["canonical_ir"]["typed_expression"] != new_parent["canonical_ir"]["typed_expression"]
+
+    calls, policy_receipts = [], []
+
+    def producer(arguments):
+        calls.append(arguments)
+        for query in arguments:
+            assert set(query) == {"id", "source_text", "context"}
+            assert query["context"]["permitted"] == []
+            examples = query["context"]["retrieved"]
+            training_rows = expected[query["id"]]
+            assert [example["id"] for example in examples] == [row["id"] for row in training_rows]
+            for example, row in zip(examples, training_rows, strict=True):
+                assert example["content"]["source_text"] == row["source_text"]
+                assert example["content"]["canonical_ir"] == row["canonical_ir"]
+                assert example["content"]["source_link"] == row["canonical_ir"]["source_binding"]
+        return [dict(id=query["id"], outcome="abstained", candidate=None) for query in arguments]
+
+    artifact = _producer_evaluate({**options, "context_policy_guard": policy_receipts.append}, producer)
+    payload = _producer_payload(artifact)
+    assert len(calls) == payload["producer_callback_count"] == 1
+    assert payload["producer_exception_type"] is None
+    assert [row["outcome"] for row in payload["producer_outputs"]] == ["abstained"] * len(expected)
+    assert len(policy_receipts) == 2
+    assert [receipt["context_payload_sha256"] for receipt in policy_receipts] == [context_sha, context_sha]
+    assert payload["corpus_admitted"] is payload["heldout_generalization_established"] is False
+
+
+@pytest.mark.parametrize("damage", ("missing_pin", "missing_replay", "missing_both", "stale_binding", "changed_observation"))
+def test_source_bound_v3_heldout_producer_refuses_incomplete_or_changed_train_replay(
+        source_bound_v3_heldout_contexts, damage):
+    original, corrected = (source_bound_v3_heldout_contexts[name][0] for name in ("original", "corrected"))
+    replay = dict(original["reviewed_training_context"])
+    new_replay = corrected["reviewed_training_context"]
+    policy_calls, producer_calls = [], []
+    if damage == "missing_pin":
+        replay.pop("expected_bound_component_inputs_sha256")
+        message = "closed reviewed TRAIN context inputs"
+    elif damage == "missing_replay":
+        replay.pop("bound_component_inputs")
+        message = "closed reviewed TRAIN context inputs"
+    elif damage == "missing_both":
+        replay.pop("bound_component_inputs")
+        replay.pop("expected_bound_component_inputs_sha256")
+        message = "current bound component replay and its independent SHA256 are required"
+    elif damage == "stale_binding":
+        for key in ("bound_component_inputs", "expected_bound_component_inputs_sha256"):
+            replay[key] = new_replay[key]
+        message = "independent bound component commitment differs from TRAIN binding"
+    else:
+        old_observations = replay["admission_inputs"]["observed_artifact_sha256s"]
+        new_observations = new_replay["admission_inputs"]["observed_artifact_sha256s"]
+        parent_pin = source_bound_v3_heldout_contexts["original"][3]
+        assert old_observations[parent_pin] != new_observations[parent_pin]
+        replay["admission_inputs"] = {
+            **replay["admission_inputs"],
+            "observed_artifact_sha256s": {**old_observations, parent_pin: new_observations[parent_pin]},
+        }
+        message = "reviewed source-span consumer batch is blocked"
+    options = {**original, "reviewed_training_context": replay, "context_policy_guard": policy_calls.append}
+    with pytest.raises(ValueError, match=message) as refused:
+        _producer_evaluate(options, producer_calls.append)
+    if damage == "changed_observation":
+        assert {"reason": "semantic_admission_not_eligible", "details": ["required_dependency_closure_not_current"]
+                } in refused.value.receipt["blockers"]
+    assert policy_calls == producer_calls == []
+
+
+def test_source_bound_v3_heldout_producer_withholds_output_after_train_replay_changes(
+        source_bound_v3_heldout_contexts):
+    original, corrected = (source_bound_v3_heldout_contexts[name][0] for name in ("original", "corrected"))
+    replay = dict(original["reviewed_training_context"])
+    new_replay = corrected["reviewed_training_context"]
+    calls = []
+
+    def producer(arguments):
+        calls.append(arguments)
+        for key in ("bound_component_inputs", "expected_bound_component_inputs_sha256"):
+            replay[key] = new_replay[key]
+        return [dict(id=query["id"], outcome="abstained", candidate=None) for query in arguments]
+
+    with pytest.raises(ValueError, match="independent bound component commitment differs from TRAIN binding"):
+        _producer_evaluate({**original, "reviewed_training_context": replay}, producer)
+    assert len(calls) == 1

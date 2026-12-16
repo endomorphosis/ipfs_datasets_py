@@ -5153,6 +5153,8 @@ The existing V3 and aggregate V4 context consumers require the current source re
 The two signed-fixture failures reproduced on Guide599. The isolated fix passed 12 signed source replay cases, 19 existing direct-context cases, and five existing heldout integration cases. A history-preserving merge carries the exact tested changes forward to Guide600. These ordinary fictional fixtures qualify source replay in the existing context path. Production admission, inference permission, model execution, and training authority remain outside this evidence. [Exact Phase 4 fixture and merge evidence](/tmp/P4-rich-bound-train-onubtv2a/Guide601-isolated/actual-Guide601-P4-qualified-fixture-integration.json)
 
 
+The single-component V3 held-out producer evaluator accepts the current source replay inputs and independent SHA-256 together inside its reviewed TRAIN context. It delegates admission replay to the existing rich-context consumer before dispatch and after the producer returns. A changed governing definition requires a current TRAIN binding. The producer receives the permitted examples and governing definitions. The evaluator retains the reviewed context digest.
+
 ## Evidence602 — Compare frozen V4 retrieval rankings
 
 The existing posthoc scorer accepts frozen V4 rankings when all methods share the same checkpoint, index, query, and context-set commitments. It checks the V3 endpoint-admission domain and matches each selected endpoint’s scope to the independently pinned TRAIN payload. Candidate eligibility and attempted query counts remain shared across methods and cutoffs, including explicit abstentions.
