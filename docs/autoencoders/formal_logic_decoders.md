@@ -71,6 +71,9 @@ prohibition metadata; the canonical route emits an `F` rule. The report labels
 this `semantic_conflict` and preserves both results. It does not silently
 substitute the canonical formula for a model result. Minimum-duration scope can
 also be missing from the guided formula, producing `comparison_incomplete`.
+Condition coverage requires one matching complete atom in the guided
+condition field. Moving the phrase into the predicate or splitting it across
+separate conditions reports `comparison_incomplete`.
 Callers must inspect these statuses instead of treating a nonempty output as
 semantic success. Multi-formula comparisons can be `not_comparable`.
 

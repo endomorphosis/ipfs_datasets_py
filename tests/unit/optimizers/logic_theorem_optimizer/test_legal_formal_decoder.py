@@ -239,3 +239,48 @@ def test_canonical_observation_preserves_renderable_temporal_rule():
     output, = observation["formal_outputs"]
     assert output["payload"]["temporal"] == ["within 10 days"]
     assert output["decompiled_text"] == "Company A must submit backup report within 10 days unless emergency."
+
+
+@pytest.mark.parametrize(
+    ("predicate_arguments", "guided_conditions", "covers_condition"),
+    [
+        pytest.param(["agency", "notice", "public_interest"], [], False, id="predicate-only"),
+        pytest.param(["agency", "notice"], ["public", "interest"], False, id="split-atoms"),
+        pytest.param(["agency", "notice"], ["public interest"], True, id="same-condition"),
+    ],
+)
+def test_guided_condition_coverage_requires_one_condition_atom(
+    setup, monkeypatch, predicate_arguments, guided_conditions, covers_condition,
+):
+    model, _ = setup
+    lineage = importlib.import_module(type(model).__module__)
+    sample = lineage.build_sample(
+        title="5", section="552", text="The agency must file notice if public interest.",
+        embedding_vector=[0.1] * model.DIMENSION, embedding_model="test:synthetic-not-semantic",
+    )
+    guided = {
+        "operator": {"family": "deontic", "symbol": "O", "system": "SDL"},
+        "predicate": {"name": "file", "arguments": predicate_arguments, "role": "action"},
+        "conditions": guided_conditions, "exceptions": [], "metadata": {},
+    }
+    before = copy.deepcopy(guided)
+    monkeypatch.setattr(module.GuidedLegacyCompiler, "observe", lambda *args: {
+        "status": "captured", "guided_formal_outputs": [{"payload": guided}],
+        "target_conditioned": False,
+    })
+
+    result = module.LegalFormalDecoder(model).decode(sample)
+    expected, = result["canonical_observation"]["formal_outputs"]
+    assert expected["payload"]["conditions"] == ["public interest"]
+    assert result["status"] == "decoded_guided"
+    assert result["formal_outputs"][0]["payload"] == guided == before
+    compared = result["canonical_comparison"]
+    assert compared["semantic_equivalence_verified"] is False
+    assert result["admitted"] is result["formalized"] is False
+    if covers_condition:
+        assert compared["status"] == "no_detected_conflict" and compared["coverage_gaps"] == []
+    else:
+        assert compared["status"] == "comparison_incomplete"
+        assert compared["coverage_gaps"] == [{
+            "field": "conditions", "canonical_atoms_not_explicit_in_guided_scope": ["public interest"],
+        }]

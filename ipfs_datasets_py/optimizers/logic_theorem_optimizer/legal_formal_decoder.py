@@ -108,9 +108,9 @@ def _scope_text(value):
 def _compare_canonical(outputs, canonical):
     """Detect overt single-rule disagreements; never assert equivalence.
 
-    The modal and canonical IRs have different vocabularies. Only explicit
-    deontic symbols and exception fields are compared directly. Conditions and
-    temporal atoms get a conservative textual coverage report, not a theorem.
+    The modal and canonical IRs have different vocabularies. Compare explicit
+    deontic symbols and exceptions directly. A condition needs a complete
+    matching condition atom. Temporal coverage remains a textual observation.
     """
     expected = canonical["formal_outputs"]
     actual = [row for row in outputs if row["payload"]["operator"].get("family") == "deontic"]
@@ -129,11 +129,16 @@ def _compare_canonical(outputs, canonical):
             _scope_text(atom) for atom in modal.get("exceptions", [])]:
         conflicts.append({"field": "exceptions", "canonical": canonical_rule["exceptions"],
                           "guided": modal.get("exceptions", [])})
+    condition_atoms = {_scope_text(atom) or atom for atom in modal.get("conditions", [])}
+    missing_conditions = [
+        atom for atom in canonical_rule["conditions"] if (_scope_text(atom) or atom) not in condition_atoms
+    ]
+    if missing_conditions:
+        gaps.append({"field": "conditions", "canonical_atoms_not_explicit_in_guided_scope": missing_conditions})
     explicit_scope = _scope_text(_json({key: modal.get(key) for key in ("predicate", "conditions", "exceptions")}))
-    for field in ("conditions", "temporal"):
-        missing = [atom for atom in canonical_rule[field] if _scope_text(atom) not in explicit_scope]
-        if missing:
-            gaps.append({"field": field, "canonical_atoms_not_explicit_in_guided_scope": missing})
+    missing_temporal = [atom for atom in canonical_rule["temporal"] if _scope_text(atom) not in explicit_scope]
+    if missing_temporal:
+        gaps.append({"field": "temporal", "canonical_atoms_not_explicit_in_guided_scope": missing_temporal})
     return {**base, "status": "semantic_conflict" if conflicts else "comparison_incomplete" if gaps
             else "no_detected_conflict", "conflicts": conflicts, "coverage_gaps": gaps,
             "canonical_modality": canonical_symbol, "guided_modality": symbol}
