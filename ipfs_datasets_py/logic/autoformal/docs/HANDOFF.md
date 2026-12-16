@@ -6291,6 +6291,24 @@ Current TRAIN admission and review signatures were not replayed.
 
 [Qualification and recovery record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/proof-cache-rollback-and-retention-qualification.json.DATA)
 
+## Preserve trust and payload boundaries in the legacy Hammer cache
+
+The first caller of a proof flight now receives the same trusted-only
+decision as a later reader. An ATP observation can remain available for
+diagnostics. A trusted-only caller receives an insufficient-trust result
+until a trusted outcome is available.
+
+Proof payloads returned to callers or copied to the shadow repository
+are detached from the cache and from other agents' results. A waiter
+retains a detached diagnostic result with miss provenance if the cache
+row has already disappeared. Existing persisted receipt formats remain
+readable.
+
+Six authored regressions reproduced the prior trust and payload behavior.
+The corrected run passed all 13 shadow-repository cases and the retained
+v1 legacy-cache check. This qualification exercised existing software
+fixtures with no native proof execution.
+
 ## Proof reuse after context lookup
 
 Reading a caller-provided context can change shallow fields of a proof

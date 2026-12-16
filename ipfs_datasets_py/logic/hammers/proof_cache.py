@@ -30,7 +30,7 @@ import threading
 import time
 import unicodedata
 from collections import OrderedDict
-from dataclasses import asdict, dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence
@@ -483,7 +483,7 @@ class PersistentProofCache:
             repo.write(
                 self._shadow_backend,
                 key=unified,
-                result_payload=dict(outcome.payload),
+                result_payload=_json_ready(outcome.payload),
                 status=outcome.status,
                 trust_level=outcome.trust.value,
                 kernel_accepted=bool(outcome.kernel_accepted),
@@ -618,7 +618,7 @@ class PersistentProofCache:
             usable = not require_trusted or entry.outcome.trusted
             self._stats["hits"] += 1
             return ProofCacheLookup(
-                entry.outcome,
+                ProofCacheOutcome.from_dict(entry.outcome.to_dict()),
                 ProofCacheProvenance(
                     key.digest,
                     True,
@@ -704,17 +704,21 @@ class PersistentProofCache:
                 raise flight.error
             result = self.lookup(key, require_trusted=require_trusted)
             # A deliberately non-trusted result remains visible but unusable.
-            provenance = ProofCacheProvenance(
-                **{**result.provenance.to_dict(), "single_flight_shared": True}
-            )
-            return ProofCacheExecution(result.outcome or flight.outcome, provenance)
+            outcome = result.outcome
+            if outcome is None and flight.outcome is not None:
+                outcome = ProofCacheOutcome.from_dict(flight.outcome.to_dict())
+            provenance = replace(result.provenance, single_flight_shared=True)
+            return ProofCacheExecution(outcome, provenance)
         try:
             outcome = producer()
             if not isinstance(outcome, ProofCacheOutcome):
                 raise TypeError("proof cache producer must return ProofCacheOutcome")
+            outcome = ProofCacheOutcome.from_dict(outcome.to_dict())
             stored = self.put(key, outcome)
             flight.outcome = outcome
-            return ProofCacheExecution(outcome, stored)
+            if require_trusted and not outcome.trusted:
+                stored = replace(stored, usable=False, reason="insufficient_trust")
+            return ProofCacheExecution(ProofCacheOutcome.from_dict(outcome.to_dict()), stored)
         except BaseException as exc:
             flight.error = exc
             raise

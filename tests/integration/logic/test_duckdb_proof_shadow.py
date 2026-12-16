@@ -257,14 +257,8 @@ def test_trust_mismatches_fail_closed(shadow_repo):
 # ---------------------------------------------------------------------------
 
 
-def test_every_legacy_backend_has_differential_receipts(shadow_repo):
-    # Exercise representative producers so dual-write paths emit receipts.
-    common = ProofCache(shadow_repository=shadow_repo, shadow_backend="common")
-    common.set("(check-sat)", {"status": "proved"}, prover_name="z3")
-
-    hammers = PersistentProofCache()
-    hammers.bind_shadow_repository(shadow_repo)
-    hkey = ProofCacheKey.build(
+def _hammer_cache_key():
+    return ProofCacheKey.build(
         "theorem:id",
         selected_premises=("p1",),
         translation_version="v1",
@@ -274,6 +268,122 @@ def test_every_legacy_backend_has_differential_receipts(shadow_repo):
         policy={"mode": "test"},
         resource_budget={"timeout_ms": 100},
     )
+
+
+def test_hammer_cache_producer_keeps_untrusted_result_unusable_for_trusted_caller():
+    cache = PersistentProofCache()
+    key = _hammer_cache_key()
+    proposal = ProofCacheOutcome.non_trusted("proved", {"steps": 1}, atp_claimed_proof=True)
+    result = cache.get_or_compute(key, lambda: proposal, require_trusted=True)
+    assert result.outcome.to_dict() == proposal.to_dict()
+    assert not result.hit and not result.usable
+    assert result.provenance.reason == "insufficient_trust"
+    assert cache.get(key, require_trusted=True) is None
+    assert cache.lookup(key).usable
+
+    verified = ProofCacheOutcome.trusted_deterministic(
+        "proved", {"steps": 2}, authority="authored-checker",
+    )
+    accepted = cache.get_or_compute(key, lambda: verified, require_trusted=True)
+    assert not accepted.hit and accepted.usable
+    assert cache.get(key, require_trusted=True).to_dict() == verified.to_dict()
+
+
+@pytest.mark.parametrize("operation", ["producer", "lookup", "get"])
+def test_hammer_cache_outcome_does_not_share_proof_payload_with_its_caller(operation):
+    cache = PersistentProofCache()
+    key = _hammer_cache_key()
+    observation = ProofCacheOutcome.trusted_deterministic(
+        "proved", {"evidence": {"steps": ["first"]}}, authority="authored-checker",
+    )
+    if operation == "producer":
+        received = cache.get_or_compute(key, lambda: observation, require_trusted=True).outcome
+    else:
+        cache.put(key, observation)
+        if operation == "get":
+            received = cache.get(key, require_trusted=True)
+        else:
+            received = cache.lookup(key, require_trusted=True).outcome
+
+    digest = cache.lookup(key, require_trusted=True).provenance.entry_digest
+    received.payload["evidence"]["steps"].append("caller note")
+    assert observation.payload["evidence"]["steps"] == ["first"]
+    unchanged = cache.lookup(key, require_trusted=True)
+    assert unchanged.usable and unchanged.provenance.entry_digest == digest
+    assert unchanged.outcome.payload["evidence"]["steps"] == ["first"]
+
+
+def test_hammer_cache_shadow_receives_a_detached_outcome(shadow_repo, monkeypatch):
+    cache = PersistentProofCache()
+    cache.bind_shadow_repository(shadow_repo)
+    key = _hammer_cache_key()
+    original_write = shadow_repo.write
+    outcome = ProofCacheOutcome.non_trusted("proved", {"evidence": {"steps": ["first"]}})
+
+    def record_and_annotate(*args, **kwargs):
+        original_write(*args, **kwargs)
+        kwargs["result_payload"]["evidence"]["steps"].append("shadow note")
+
+    monkeypatch.setattr(shadow_repo, "write", record_and_annotate)
+    provenance = cache.put(key, outcome)
+    persisted = cache.lookup(key)
+    assert "hammers" in shadow_repo.backends_with_receipts()
+    assert persisted.outcome.to_dict() == outcome.to_dict()
+    assert persisted.provenance.entry_digest == provenance.entry_digest
+
+
+def test_hammer_cache_retained_flight_outcomes_are_independent_after_removal(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    cache = PersistentProofCache()
+    key = _hammer_cache_key()
+    started, release = Event(), Event()
+
+    def producer():
+        started.set()
+        assert release.wait(timeout=5)
+        return ProofCacheOutcome.trusted_deterministic(
+            "proved", {"evidence": {"steps": ["first"]}}, authority="authored-checker",
+        )
+
+    def unexpected_producer():
+        pytest.fail("the follower should join the existing flight")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        producer_reply = pool.submit(cache.get_or_compute, key, producer, require_trusted=True)
+        try:
+            assert started.wait(timeout=5)
+            with cache._lock:
+                event = cache._flights[key.digest].event
+            wait = event.wait
+
+            def complete_and_remove():
+                release.set()
+                assert wait(timeout=5)
+                cache.clear()
+
+            monkeypatch.setattr(event, "wait", complete_and_remove)
+            follower = cache.get_or_compute(key, unexpected_producer, require_trusted=True)
+        finally:
+            release.set()
+        leader = producer_reply.result(timeout=5)
+
+    assert leader.usable
+    assert follower.provenance.single_flight_shared and not follower.usable
+    assert follower.outcome.payload["evidence"]["steps"] == ["first"]
+    leader.outcome.payload["evidence"]["steps"].append("caller note")
+    assert follower.outcome.payload["evidence"]["steps"] == ["first"]
+
+
+def test_every_legacy_backend_has_differential_receipts(shadow_repo):
+    # Exercise representative producers so dual-write paths emit receipts.
+    common = ProofCache(shadow_repository=shadow_repo, shadow_backend="common")
+    common.set("(check-sat)", {"status": "proved"}, prover_name="z3")
+
+    hammers = PersistentProofCache()
+    hammers.bind_shadow_repository(shadow_repo)
+    hkey = _hammer_cache_key()
     hammers.put(
         hkey,
         ProofCacheOutcome.non_trusted("proved", {"steps": 1}, atp_claimed_proof=True),
