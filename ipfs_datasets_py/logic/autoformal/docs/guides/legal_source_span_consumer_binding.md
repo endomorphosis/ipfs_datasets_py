@@ -101,3 +101,30 @@ The enclosing workspace's
 `artifacts/legal-source-span-consumer-binding-20261016-01/` records the bounded
 fictional-fixture qualification and source capture. It creates no statutory
 review decisions or new model results.
+
+## Held-out evaluation with reviewed TRAIN examples
+
+The reviewed retrieval profiles have a separate contract from the
+zero-latent supervised profile above. A permitted training example may
+contain its own complete typed expression and governing definitions.
+It must never supply the answer to a held-out query.
+
+Before the producer receives context, `evaluate_reviewed_source_span_producer_artifact`
+checks it against the held-out references. When comparing saved reports,
+`compare_reviewed_source_span_retention` checks the recorded examples again
+before scoring. Both use `_screen_reviewed_heldout_context` in
+`legal_structured_retrieval`. The check covers exact reference identities,
+digests, complete canonical IR and typed expression subtrees.
+
+The screen also checks JSON in text, including quoted examples, object keys,
+nested strings and examples surrounded by annotations. It leaves accepted
+source bytes unchanged. Ordinary quotations and citations can pass. Duplicate
+object names are ambiguous and cause refusal even in unrelated JSON. Decoded
+values must satisfy the existing data limits. Depth, node count and the work
+spent scanning text are bounded across the context. Exceeding a limit stops
+the evaluation without dropping part of the example.
+
+This is an exact structural check. A paraphrase or a different encoding can
+escape it. Rechecking saved context neither replays a current training
+admission nor revalidates its review signatures. Historical reports retain
+their original digests and scope.

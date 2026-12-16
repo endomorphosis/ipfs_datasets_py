@@ -6100,3 +6100,26 @@ leave interpretation and governing definitions pending. The Title 10 pilot
 still requires independently reviewed source and meaning decisions.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/signed-review-and-parent-response-qualification.json.DATA)
+
+## LIR-20 · Keep held-out answers out of reviewed retrieval
+
+A fictional training example could carry the query's typed expression as
+JSON text. The producer could read it, and a saved report containing it
+could reach retention scoring. The [reviewed context checks](guides/legal_source_span_consumer_binding.md#held-out-evaluation-with-reviewed-train-examples)
+now examine those values before either operation. An initial fix for
+standalone JSON still missed examples inside prose. Further controls cover
+ordinary legal citations and repeated quoted examples.
+
+The original implementation failed 11 of 16 initial checks and three of
+four saved-report checks. All 34 new cases passed on the final code, along
+with 82 existing evaluator and retention cases and all 129 structured
+retrieval tests. Local collection of the eight CPU shards retained all
+834 earlier IDs and added the 34 new ones exactly once. The full 868-case
+matrix was only collected.
+
+The numerical controls use small fictional examples. Comparing lexical
+retrieval, GTE and learned alignment still requires a fixed reviewed
+population, permitted TRAIN contexts and the same held-out queries.
+These checks supply no real statutory review or proof.
+
+[Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/reviewed-retrieval-json-qualification.json.DATA)

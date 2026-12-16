@@ -5133,3 +5133,218 @@ def test_reviewed_source_only_retention_keeps_returned_all_error_outputs():
     assert report["baseline_exact"] == report["denominator"] == len(rows)
     assert report["after_exact"] == 0
     assert report["after_outcome_counts"]["error"] == len(rows)
+
+
+@pytest.mark.parametrize("encoding", ["typed-expression", "full-canonical-ir", "nested-expression", "annotated-expression", "unrelated-json"])
+def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, encoding):
+    import json
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+
+    _, original, _, _, _ = _rich_v3_heldout_case()
+    reference = original["rows"][2]["canonical_ir"]
+    if encoding == "full-canonical-ir":
+        payload = reference
+    elif encoding == "nested-expression":
+        payload = {"authored_context": [reference["typed_expression"]]}
+    elif encoding == "unrelated-json":
+        payload = {"authored_context": ["Read independently reviewed TRAIN examples.", 1, True, None]}
+    else:
+        payload = reference["typed_expression"]
+    text = json.dumps(payload, ensure_ascii=False,
+        **({"indent": 2} if encoding == "full-canonical-ir" else {"separators": (",", ":")}))
+    if encoding == "annotated-expression":
+        text = "Example from the archive.\n" + text + "\nEnd of example."
+    actual_fixture = mixed.fixture.reviewed_norm_fixture_v2
+
+    def fixture_with_JSON_source(*args, **kwargs):
+        if kwargs.get("fixture_namespace") == "rich-mixed-t":
+            texts = list(kwargs["source_texts"])
+            texts[2] = text
+            kwargs["source_texts"] = texts
+        return actual_fixture(*args, **kwargs)
+
+    # Real fixture signatures and current source/admission checks are replayed
+    # over these exact bytes. No admission or target-screen owner is mocked.
+    monkeypatch.setattr(mixed.fixture, "reviewed_norm_fixture_v2", fixture_with_JSON_source)
+    calls = []
+
+    def producer(arguments):
+        calls.append(deepcopy(arguments))
+        assert all(any(entry["content"]["source_text"] == text
+                       for entry in row["context"]["retrieved"]) for row in arguments)
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    if encoding == "unrelated-json":
+        _, options, _, _, _ = _rich_v3_heldout_case()
+        result = _producer_evaluate(options, producer)
+        assert len(calls) == 1
+        assert result.to_dict()["metrics"]["complete_norm_payload"]["outcome_counts"]["abstained"] == 3
+    else:
+        with pytest.raises(ValueError, match="query target subtree|heldout reference identity"):
+            _, options, _, _, _ = _rich_v3_heldout_case()
+            _producer_evaluate(options, producer)
+        assert calls == []
+
+
+@pytest.fixture(scope="module")
+def reviewed_rich_JSON_screen_inputs():
+    _, options, _, _, _ = _rich_v3_heldout_case()
+    return options["binding"].receipt()["heldout_evaluation"], options["rows"]
+
+
+@pytest.mark.parametrize("encoding, refused", [
+    ("duplicate-member", True), ("quoted-target", True),
+    ("quoted-identity", True), ("quoted-digest", True),
+    ("nested-quoted-target", True), ("array-whitespace", True),
+    ("deep-container", True), ("nonfinite-container", True),
+    ("ordinary-prose", False), ("malformed-container-prose", False),
+    ("unrelated-container", False), ("quoted-unrelated-prose", False),
+])
+def test_reviewed_heldout_JSON_text_filter_keeps_parser_guards(reviewed_rich_JSON_screen_inputs, encoding, refused):
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    heldout, references = reviewed_rich_JSON_screen_inputs
+    target = references[2]["canonical_ir"]["typed_expression"]
+    target_text = json.dumps(target, sort_keys=True, separators=(",", ":"))
+    if encoding == "duplicate-member":
+        text = '{"answer":' + target_text + ',"answer":null}'
+    elif encoding == "quoted-target":
+        text = json.dumps(target_text)
+    elif encoding == "quoted-identity":
+        text = json.dumps(heldout["dependency_group"]["component_id"])
+    elif encoding == "quoted-digest":
+        text = json.dumps("sha256:" + _producer_digest(target))
+    elif encoding == "nested-quoted-target":
+        text = json.dumps({"authored_context": target_text})
+    elif encoding == "array-whitespace":
+        text = " \t\n[" + target_text + "]\n "
+    elif encoding == "deep-container":
+        text = "[" * 42 + "null" + "]" * 42
+    elif encoding == "nonfinite-container":
+        text = '{"unbounded":1e999}'
+    elif encoding == "ordinary-prose":
+        text = "Independent TRAIN text retains {ordinary braces} without query references."
+    elif encoding == "malformed-container-prose":
+        text = "{Independent TRAIN annotation, not a JSON object."
+    elif encoding == "unrelated-container":
+        text = json.dumps({"notes": ["Independent TRAIN-only annotation.", 1, True, None]})
+    else:
+        text = json.dumps("Independent quoted TRAIN-only annotation.")
+    context = {"source_text": text}
+    before = deepcopy(context)
+    if refused:
+        with pytest.raises(ValueError):
+            structured._screen_reviewed_heldout_context(context,
+                heldout_evaluation=heldout, reference_rows=references)
+    else:
+        structured._screen_reviewed_heldout_context(context,
+            heldout_evaluation=heldout, reference_rows=references)
+    assert context == before
+
+
+@pytest.mark.parametrize("encoding", ["direct", "nested", "annotated", "unrelated"])
+def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_scoring(
+        reviewed_aggregate_rich_retention_artifacts, monkeypatch, encoding):
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    fixture = reviewed_aggregate_rich_retention_artifacts
+    target = fixture["rows"][2]["canonical_ir"]["typed_expression"]
+    text = json.dumps(target, sort_keys=True, indent=2)
+    if encoding == "nested":
+        text = json.dumps({"source_notes": [text]})
+    elif encoding == "annotated":
+        text = "Example from the archive.\n" + text + "\nEnd of example."
+    elif encoding == "unrelated":
+        text = 'Example from the archive.\n{"section": "filing", "days": 30}\nEnd of example.'
+
+    # Reseal both saved observations with identical TRAIN content. Comparing
+    # the two panels for equality alone cannot detect the held-out answer.
+    panels = []
+    for artifact in (fixture["before"], fixture["after"]):
+        offered = artifact.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        retrieved = payload["configuration"]["retrieved_examples"]
+        for argument in payload["producer_arguments"]:
+            examples = retrieved[argument["id"]]
+            for record in examples:
+                if record["id"] == fixture["definition_ids"][0]:
+                    record["content"]["source_text"] = text
+            assert any(record["content"]["source_text"] == text for record in examples)
+            argument["context"]["retrieved"] = deepcopy(examples)
+        panels.append(_reseal_reviewed_retention(artifact, offered))
+
+    if encoding == "unrelated":
+        result = _compare_reviewed_retention(*panels)
+        assert result["denominator"] == 3
+        assert result["current_admission_replayed"] is False
+        return
+
+    def unexpected_score(*args, **kwargs):
+        pytest.fail("serialized heldout target reached retention scoring")
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", unexpected_score)
+    with pytest.raises(ValueError, match="frozen heldout boundary") as exc:
+        _compare_reviewed_retention(*panels)
+    assert "query target subtree" in str(exc.value.__cause__)
+
+
+@pytest.mark.parametrize("wrapper, refused", [
+    ("malformed-prefix", True), ("two-documents", True), ("markdown", True),
+    ("quoted-example", True), ("nested-string-key", True), ("quoted-title", False),
+    ("unmatched-before-object", True), ("unmatched-before-quote", True),
+    ("repeated-annotations", False), ("repeated-citations", False),
+    ("ordinary-citation", False), ("adjacent-annotations", False),
+])
+def test_reviewed_heldout_screens_embedded_JSON_examples(reviewed_rich_JSON_screen_inputs, wrapper, refused):
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    heldout, references = reviewed_rich_JSON_screen_inputs
+    target = json.dumps(references[-1]["canonical_ir"]["typed_expression"], indent=2)
+    text = {
+        "malformed-prefix": "See [unresolved] {note} " + target + " for the example.",
+        "two-documents": '{"note":1}' + target,
+        "markdown": "Example\n```json\n" + target + "\n```",
+        "quoted-example": "Example " + json.dumps(target) + " ends here.",
+        "nested-string-key": json.dumps({target: "caption"}),
+        "quoted-title": 'An agency "may" file a notice in {district}.',
+        "unmatched-before-object": 'Clerk wrote "unfinished ' + target + ' ends.',
+        "unmatched-before-quote": 'Clerk wrote "unfinished ' + json.dumps(target) + ' ends.',
+        "repeated-annotations": "[the agency] [fn. 1] [note] " * 1900,
+        "repeated-citations": "[42 U.S.C. § 1234] " * 3000,
+        "ordinary-citation": "See [1], [2] and section 301(c) [as amended].",
+        "adjacent-annotations": '{"note":1} {"timing": ["annually"]}',
+    }[wrapper]
+    context = {"source_text": text}
+    if refused:
+        with pytest.raises(ValueError, match="query target subtree"):
+            structured._screen_reviewed_heldout_context(context,
+                heldout_evaluation=heldout, reference_rows=references)
+    else:
+        structured._screen_reviewed_heldout_context(context,
+            heldout_evaluation=heldout, reference_rows=references)
+    assert context == {"source_text": text}
+
+
+def test_reviewed_heldout_JSON_annotations_scan_quoted_objects_once(
+        reviewed_rich_JSON_screen_inputs, monkeypatch):
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as bound
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    heldout, references = reviewed_rich_JSON_screen_inputs
+    original = bound._guard
+    seen = []
+
+    def observe(value, *args, **kwargs):
+        if type(value) is dict and set(value) == {"annotation"}:
+            seen.append(value["annotation"])
+        return original(value, *args, **kwargs)
+
+    monkeypatch.setattr(bound, "_guard", observe)
+    notes = "".join(json.dumps({"annotation": index}) for index in range(32))
+    structured._screen_reviewed_heldout_context({"source_text": json.dumps(notes)},
+        heldout_evaluation=heldout, reference_rows=references)
+    assert seen == list(range(32))

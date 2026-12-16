@@ -452,14 +452,71 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     digests.update(pin["sha256"] for pin in group["legal_dependency_pins"] if pin["sha256"] is not None)
     digests.update(unit["source_raw_sha256"] for unit in group["source_units"])
 
-    def screen(item):
+    import json
+    import re
+
+    def distinct_object(pairs):
+        result = {}
+        for key, child in pairs:
+            _require(key not in result, "duplicate member in rich producer context JSON text")
+            result[key] = child
+        return result
+
+    decoder = json.JSONDecoder(object_pairs_hook=distinct_object)
+    # Skip prose brackets such as [the agency] or [42 U.S.C. § 1234].
+    opening = re.compile(r'"|\{(?=\s*")|\[(?=\s*(?:[\[{"]|(?:true|false|null|[-+0-9.eE]+)\s*[,\]]))')
+    object_start = re.compile(r'\{\s*"\Z')
+    quoted_start = re.compile(r'"\s*[\[{\\]')
+    remaining = bound.MAX_BYTES
+
+    def screen_text(text, depth):
+        # Inspect every complete example in a TRAIN annotation without
+        # changing the text supplied to the consumer.
+        nonlocal remaining
+        offset = 0
+        while (match := opening.search(text, offset)) is not None:
+            start = match.start()
+            try:
+                decoded, offset = decoder.raw_decode(text, start)
+            except json.JSONDecodeError:
+                # An ordinary quotation or citation need not parse as JSON.
+                # A failed decode can scan the entire suffix and its location
+                # calculation scans the prefix. Bound the combined work.
+                remaining -= len(text)
+                _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
+                offset = start + 1
+                continue
+            except RecursionError as error:
+                raise ValueError("rich producer context JSON nesting exceeds bound") from error
+            remaining -= offset - start
+            _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
+            bound._preflight(decoded)
+            screen(decoded, depth + 1)
+            if type(decoded) is str:
+                # An unmatched prose quote can close on the first key or
+                # opening quote of a JSON example. Revisit just that boundary,
+                # never the escaped contents we already screened.
+                nested = object_start.search(text, start + 1, offset)
+                if nested:
+                    offset = nested.start()
+                elif quoted_start.match(text, offset - 1):
+                    offset -= 1
+
+    nodes = 0
+
+    def screen(item, depth=0):
+        nonlocal nodes
+        nodes += 1
+        _require(nodes <= bound.MAX_NODES and depth <= bound.MAX_DEPTH,
+                 "rich producer context JSON node/depth bound exceeded")
         if type(item) is str:
             _require(item not in identities and item.lower().removeprefix("sha256:") not in digests,
                      "heldout reference identity in rich producer context")
+            screen_text(item, depth)
         elif type(item) in (dict, list):
             _require(bound._guard(item).sha256 not in targets, "query target subtree in rich producer context")
             for child in (*item.keys(), *item.values()) if type(item) is dict else item:
-                screen(child)
+                screen(child, depth + 1)
 
     screen(value)
 
