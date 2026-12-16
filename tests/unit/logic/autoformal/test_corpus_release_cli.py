@@ -6082,6 +6082,36 @@ def test_physical_v4_replays_independently_signed_official_html_dual_view(tmp_pa
     assert not law_path.exists() and not entity_path.exists() and not wrong_law_path.exists()
 
 
+@pytest.fixture(scope="module", params=["repository", "revision"])
+def mismatched_dual_view_retained_law_scope(tmp_path_factory, request):
+    from ipfs_datasets_py.logic.autoformal import legal_parent_parquet_pages as parent_pages
+
+    directory = tmp_path_factory.mktemp("mismatched-dual-view-law-scope")
+    material = _mixed_physical_material(directory / "material", official_dual_view=True)
+    retained = material["mapping"]["law"]["retained_parent"]
+    descriptor = retained["descriptor"]
+    descriptor[request.param] = {"repository": "fictional/another-law", "revision": "f" * 40}[request.param]
+    pin = hashlib.sha256(_physical_wire(descriptor)).hexdigest()
+    preflight = parent_pages.preflight_parent_pages(descriptor, expected_descriptor_sha256=pin)
+    retained.update(descriptor_sha256=pin,
+        preflight_sha256=parent_pages.parent_page_report_sha256(preflight))
+    # Sign the mismatched descriptor with the existing fictional reviewers.
+    # Its rows, path, bytes and preflight are internally consistent.
+    checked = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    return checked["physical_request_raw"], checked["physical_request_sha256"]
+
+
+@pytest.mark.parametrize("retained_replay", [False, True], ids=["live", "detached"])
+def test_physical_v4_refuses_retained_law_from_another_dataset_scope(
+        mismatched_dual_view_retained_law_scope, retained_replay):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    raw, pin = mismatched_dual_view_retained_law_scope
+    with pytest.raises(release.ReleaseCoordinatorError, match="retained law descriptor repository/revision"):
+        release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin,
+            replay_retained_artifacts=retained_replay)
+
+
 def test_official_dual_view_rejects_repeated_quotation_with_a_valid_selector():
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source, legal_official_document_views as physical_views,

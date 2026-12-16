@@ -1663,6 +1663,12 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             _need(join["source_repository"] == {key: request["datasets"][0][key] for key in ("repository_id", "revision")}
                   and same(join["entity_metadata"]["declared_rows"], entity_selection["rows"]),
                   "actual law/entity selection differs from selected namespace metadata")
+            if dual_view:
+                descriptor = retained_parent["descriptor"]
+                law_dataset = join["source_repository"]
+                _need(type(descriptor) is dict and descriptor.get("repository") == law_dataset["repository_id"]
+                      and descriptor.get("revision") == law_dataset["revision"],
+                      "retained law descriptor repository/revision differs from the selected law dataset")
             bundles = join["paired_bundles"]
             _need(type(bundles) is list and len(bundles) == 1, "one complete existing coordinate bundle required")
             carrier = bundles[0]["payload_intake"]["source_coordinates"]

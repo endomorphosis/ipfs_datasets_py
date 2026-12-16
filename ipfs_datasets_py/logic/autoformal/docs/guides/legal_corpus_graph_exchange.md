@@ -161,6 +161,12 @@ must equal the selected entry CID. A physical package accepted by an
 earlier producer can fail these checks. Keep the original bytes and
 producer identity alongside the refusal.
 
+In the official dual-view V4 profile, the retained law Parquet descriptor
+must name the same repository and immutable revision as the replayed law
+namespace. This check also applies when the exact descriptor-bound bytes
+are reopened at a temporary path. Matching file bytes under two declared
+revisions does not establish that they belong to the same release.
+
 The default V1 byte replay still has a separate scope. It cannot certify
 the physical viewer checks. Local physical replay grants no statutory,
 proof, training, publication or remote-readback authority.

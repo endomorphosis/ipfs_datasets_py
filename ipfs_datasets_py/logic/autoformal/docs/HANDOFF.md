@@ -159,6 +159,18 @@ recovered the original component in a fresh process after fixture cleanup.
 The 20 obligations in that retained packet remain uncompiled. The fixture
 has no authority for training, corpus admission or publication.
 
+### Bind the retained law to the physical V4 release namespace
+
+LIR-09 and LIR-21. The official dual-view coordinator now checks the
+retained law Parquet descriptor against the replayed law repository and
+immutable revision. On the baseline, fictional reviews over matching file
+bytes and a valid preflight could still accept a different repository or
+revision. The four controls exercise each mismatch in live and detached
+replay. The local software selection passed 30 distinct cases, including
+both physical modes and the legacy viewer controls. The nested positive
+passed on retry after the private checkout restored the exact tracked CLI
+file. See [physical graph and law identity](guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity).
+
 ## Follow the selected definition through the graph
 
 LIR-09, LIR-11, LIR-14 and LIR-21. The graph used to carry structural
