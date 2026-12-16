@@ -360,7 +360,8 @@ def _build_parent_candidate_syntax_audit(cycle, request, cycle_reference, reques
         scope='complete_candidate_syntax_and_declared_source_context_selection_only',
         semantic_selection_supported=False, source_fidelity_proved=False)
 
-def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_bound=False):
+def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_bound=False,
+                                                  train_source_bound=False):
     """Fixed lifecycle source identity; no configurable importer/entry point."""
     root = Path(__file__).resolve().parents[3]
     relative = ("scripts/ops/legal_ir/run_incremental_autoencoders.py",
@@ -380,6 +381,9 @@ def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_b
     elif source_bound:
         optimizer = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/"
         relative += (optimizer + "legal_structured_retrieval.py", optimizer + "legal_ir_evaluation_artifacts.py")
+    if train_source_bound:
+        relative += ("ipfs_datasets_py/logic/autoformal/corpus_source_bindings.py",
+                     "ipfs_datasets_py/logic/autoformal/legal_graph_dependencies.py")
     from .autoencoder_daemon_invocation_contracts import describe
     return {str(root / path): describe(root / path, 1024 * 1024)["sha256"] for path in relative}
 
@@ -387,7 +391,8 @@ def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_b
 def _check_reviewed_evaluation_lifecycle(request):
     if request["lifecycle_source_sha256"] != _reviewed_evaluation_lifecycle_source_sha256(
             rich_context="training_context" in request,
-            source_bound=request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA):
+            source_bound=request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
+            train_source_bound=request["schema"] == REVIEWED_TRAIN_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA):
         raise ValueError("fixed reviewed evaluation lifecycle source changed")
 
 
@@ -396,6 +401,7 @@ REVIEWED_EVALUATION_OUTPUT_LIMIT = 32 * 1024**2
 
 REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA = "reviewed-source-evaluation-request/v11"
 REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA = "reviewed-source-evaluation-request/v12"
+REVIEWED_TRAIN_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA = "reviewed-source-evaluation-request/v13"
 _SOURCE_BOUND_DIGEST_KEYS = {
     "query_admission": "admission_inputs_sha256",
     "query_bound_component_inputs": "query_bound_component_inputs_sha256",
@@ -471,6 +477,22 @@ def _source_bound_evaluation_commitment(request, current=_NO_CURRENT_SOURCE_BOUN
             if consumer.reviewed_admission_inputs_sha256(raw) != expected[role]:
                 raise ValueError("current source-bound evaluation input differs: " + role)
     return {"schema": "reviewed-source-bound-evaluation-input-commitment/v1", **expected}
+
+
+def _train_source_evaluation_commitment(context, current=_NO_CURRENT_SOURCE_BOUND_INPUTS):
+    """Bind the original parent's current TRAIN review and source history as separate roles."""
+    commitments = {key: context[key] for key in ("admission_inputs_sha256", "bound_component_inputs_sha256")}
+    if current is not _NO_CURRENT_SOURCE_BOUND_INPUTS:
+        from .legal_span_consumer_binding import reviewed_admission_inputs_sha256
+
+        if (type(current) is not dict or set(current) != {"admission_inputs", "bound_component_inputs"}
+                or any(type(value) is not dict or not value for value in current.values())
+                or set(current["bound_component_inputs"]) != {"report", "expected_report_sha256", "preparation_inputs"}):
+            raise ValueError("closed original TRAIN review and source replay required")
+        for role, value in current.items():
+            if reviewed_admission_inputs_sha256(value) != commitments[role + "_sha256"]:
+                raise ValueError("current original TRAIN source replay differs: " + role)
+    return {"schema": "reviewed-train-source-evaluation-commitment/v1", **commitments}
 
 
 def _read_source_bound_checkpoint_job(request):
@@ -883,7 +905,101 @@ def _check_reviewed_generation_policy(request, policy):
         raise ValueError("generation policy differs from the original request")
 
 
-def _check_reviewed_evaluation_outputs(cycle, request):
+def _check_train_source_evaluation_outputs(cycle, request, evaluation, generation, accepted_policy):
+    """Join saved V13 evidence to the exact policy observed on the original parent channel."""
+    from . import autoencoder_training_worker as worker
+    from ...logic.autoformal import training_cycle_inputs as inputs
+
+    def digest(value):
+        return worker._digest(inputs._reviewed_wire(value))
+
+    def read(name):
+        return worker._parse_json(worker._reviewed_decoder_artifact(
+            worker.CheckpointArtifact.from_dict(request[name]), limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES))
+
+    context = request["training_context"]
+    if (cycle.get("train_source_evaluation_inputs") != _train_source_evaluation_commitment(context)
+            or cycle.get("current_admission_sha256") != request["admission_inputs_sha256"]
+            or cycle.get("current_training_admission_sha256") != context["admission_inputs_sha256"]
+            or cycle.get("context_inputs_sha256") != context["context_inputs_sha256"]
+            or type(accepted_policy) is not dict
+            or accepted_policy.get("context_profile") != context["profile"]
+            or accepted_policy.get("context_inputs_sha256") != context["context_inputs_sha256"]
+            or accepted_policy.get("training_admission_inputs_sha256") != context["admission_inputs_sha256"]):
+        raise ValueError("saved TRAIN source replay differs from original parent commitment")
+    _check_reviewed_context_transport_policy(context, accepted_policy)
+    rows = read("rows_artifact")
+    _reviewed_evaluation_measurement_cases(rows, evaluation, generation, request["checkpoint_declarations"])
+
+    payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    config = payload["configuration"]
+    observation = generation.get("context")
+    commitment = generation.get("input_commitment")
+    rich = config.get("rich_training_context")
+    metadata = evaluation.get("metadata")
+    if any(type(value) is not dict for value in (observation, commitment, rich, metadata)):
+        raise ValueError("saved TRAIN context requires complete generation and evaluation commitments")
+    context_digest = accepted_policy.get("rich_payload_sha256")
+    arguments = payload["producer_arguments"]
+    population = [{"id": item["id"], "context": item["context"]} for item in arguments]
+    context_rows_digest = digest(population)
+    retrieved = config.get("retrieved_examples")
+    if (type(retrieved) is not dict or set(retrieved) != {row["id"] for row in rows}
+            or any(type(retrieved[item["id"]]) is not list
+                or item["context"] != {"permitted": [], "retrieved": retrieved[item["id"]]} for item in arguments)
+            or any(type(example) is not dict or type(example.get("id")) is not str or not example["id"]
+                   for examples in retrieved.values() for example in examples)
+            or rich.get("profile") != context["profile"]
+            or rich.get("training_admission_inputs_sha256") != context["admission_inputs_sha256"]
+            or rich.get("retrieved_example_ids") != sorted({item["id"] for examples in retrieved.values()
+                                                           for item in examples})
+            or type(context_digest) is not str or len(context_digest) != 64
+            or rich.get("context_payload_sha256") != context_digest
+            or any(value.get("rich_payload_sha256") != context_digest for value in (commitment, observation))
+            or accepted_policy.get("context_record_population_sha256") != context_rows_digest
+            or any(value.get("context_records_sha256") != context_rows_digest for value in (commitment, observation))):
+        raise ValueError("saved TRAIN context arguments differ from the original accepted context policy")
+
+    last = generation["last_call"]
+    commitment_sha256 = digest(commitment)
+    expected_profile_id = "reviewed-decoder-rich-TRAIN-producer/v1:" + commitment_sha256
+    assets = request["assets"]
+    if (generation.get("schema") != "reviewed-decoder-source-producer-observation/v2"
+            or type(generation.get("calls")) is not int or generation["calls"] != 1
+            or generation.get("input_profile_id") != expected_profile_id
+            or generation.get("input_commitment_sha256") != commitment_sha256
+            or evaluation.get("schema_version") != "legal-ir-evaluation-artifact-v1"
+            or metadata.get("source_generation_observation") != generation
+            or metadata.get("source_generation_input_commitment_sha256") != commitment_sha256
+            or commitment.get("source_sha256") != request["source_sha256"]
+            or commitment.get("backend_identity") != request["backend_identity"]
+            or commitment.get("assets") != [assets[key] for key in (
+                "recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact")]
+            or any(commitment.get(key) != assets[key] for key in ("model_checkpoint", "optimizer_checkpoint"))
+            or commitment.get("source_contexts_sha256") != digest(read("source_contexts_artifact"))
+            or commitment.get("admission_inputs_sha256") != request["admission_inputs_sha256"]
+            or commitment.get("exposure_sha256") != digest(read("exposure_artifact"))
+            or commitment.get("operation") != "heldout_evaluation"
+            or commitment.get("training_requested") is not False or commitment.get("restore_requested") is not False
+            or commitment.get("context_profile") != context["profile"]
+            or commitment.get("context_inputs_sha256") != context["context_inputs_sha256"]
+            or commitment.get("context_source_sha256") != accepted_policy.get("context_source_sha256")
+            or observation.get("profile") != context["profile"]
+            or observation.get("inputs_sha256") != context["context_inputs_sha256"]
+            or config.get("profile") != "reviewed-source-span-producer-heldout-rich-TRAIN/v1"
+            or config.get("permitted_context") != []
+            or config.get("input_profile") != {"profile_id": expected_profile_id,
+                "max_source_tokens": request["max_source_tokens"],
+                "max_context_tokens": worker.REVIEWED_GENERATION_CONTEXT_MAX_TOKENS,
+                "max_output_tokens": request["max_output_tokens"]}
+            or payload.get("declared_compiler_identity") != request["compiler_commit"]
+            or last.get("entry_pair_match") is not True or last.get("exit_pair_match") is not True
+            or (last.get("raw_generation_outputs") is not None
+                and last.get("source_arguments_sha256") != digest(arguments))):
+        raise ValueError("saved TRAIN source evaluation differs from the original producer commitment")
+
+
+def _check_reviewed_evaluation_outputs(cycle, request, *, accepted_context_policy=None):
     """Check the closed output set against its original child byte descriptors.
 
     Call after caller-owned completion callbacks. This authenticates local
@@ -901,19 +1017,27 @@ def _check_reviewed_evaluation_outputs(cycle, request):
     source_bound = request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
     evaluation_bytes = None
     source_bound_outputs = {}
+    train_source_bound = request["schema"] == REVIEWED_TRAIN_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
+    rich_outputs = {}
     for name, path in paths.items():
         reference = worker.CheckpointArtifact.from_dict(descriptors[name])
         if reference.path != path:
             raise ValueError("reviewed output artifact path differs from original request")
         load_evaluation = digest_omitted and name == "evaluation"
+        load_train = train_source_bound and name in ("evaluation", "generation")
         body = worker._reviewed_decoder_artifact(reference, limit=REVIEWED_EVALUATION_OUTPUT_LIMIT,
-                                                 load=load_evaluation or source_bound)
+                                                 load=load_evaluation or source_bound or load_train)
+        if load_train:
+            rich_outputs[name] = worker._parse_json(body)
         if load_evaluation:
             evaluation_bytes = body
         if source_bound:
             source_bound_outputs[name] = worker._parse_json(body)
     if source_bound:
         _check_source_bound_evaluation_outputs(cycle, request, source_bound_outputs)
+    if train_source_bound:
+        _check_train_source_evaluation_outputs(cycle, request, rich_outputs["evaluation"],
+                                               rich_outputs["generation"], accepted_context_policy)
     if "generation_policy" in request:
         generation = worker._parse_json(worker._reviewed_decoder_artifact(
             worker.CheckpointArtifact.from_dict(descriptors["generation"]), limit=REVIEWED_EVALUATION_OUTPUT_LIMIT))
@@ -984,11 +1108,12 @@ def _read_reviewed_evaluation_request(request_artifact):
             "reviewed-source-evaluation-request/v3", "reviewed-source-evaluation-request/v4",
             "reviewed-source-evaluation-request/v5", "reviewed-source-evaluation-request/v6",
             "reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA,
-            REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA):
+            REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA, REVIEWED_TRAIN_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA):
         raise ValueError("closed reviewed source evaluation DATA request required")
     source_bound = value["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
-    rich_context = value["schema"] in ("reviewed-source-evaluation-request/v2", "reviewed-source-evaluation-request/v4", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v10")
-    mixed_admission = value["schema"] in ("reviewed-source-evaluation-request/v3", "reviewed-source-evaluation-request/v4", "reviewed-source-evaluation-request/v5", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
+    train_source_bound = value["schema"] == REVIEWED_TRAIN_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
+    rich_context = train_source_bound or value["schema"] in ("reviewed-source-evaluation-request/v2", "reviewed-source-evaluation-request/v4", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v10")
+    mixed_admission = train_source_bound or value["schema"] in ("reviewed-source-evaluation-request/v3", "reviewed-source-evaluation-request/v4", "reviewed-source-evaluation-request/v5", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
     explicit_runtime = value["schema"] in ("reviewed-source-evaluation-request/v5", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
     explicit_generation = value["schema"] in ("reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
     if explicit_generation:
@@ -1057,6 +1182,9 @@ def _read_reviewed_evaluation_request(request_artifact):
         context = value["training_context"]
         artifacts = ("admission_transport_artifact", "rows_artifact", "exposure_artifact", "retrieval_rows_artifact")
         digests = ("admission_inputs_sha256", "context_inputs_sha256")
+        if train_source_bound:
+            artifacts += ("bound_component_transport_artifact",)
+            digests += ("bound_component_inputs_sha256",)
         base_context_fields = {"profile", *artifacts, *digests}
         if qwen2:
             base_context_fields.add("context_budget_profile")
@@ -1078,6 +1206,15 @@ def _read_reviewed_evaluation_request(request_artifact):
             raise ValueError("closed independently committed TRAIN context required")
         for name in artifacts:
             worker.CheckpointArtifact.from_dict(context[name])
+        if train_source_bound:
+            roles = [worker.CheckpointArtifact.from_dict(item) for item in (
+                value["admission_transport_artifact"], context["admission_transport_artifact"],
+                context["bound_component_transport_artifact"])]
+            if (len({item.path for item in roles}) != len(roles)
+                    or len({item.sha256 for item in roles}) != len(roles)
+                    or context["bound_component_inputs_sha256"] in {
+                        value["admission_inputs_sha256"], context["admission_inputs_sha256"]}):
+                raise ValueError("distinct query admission, TRAIN admission and TRAIN source replay required")
     source_roles = (worker.REVIEWED_SOURCE_BOUND_DECODER_SOURCE_NAMES if source_bound
                     else worker.REVIEWED_DECODER_SOURCE_NAMES)
     if (type(value["admission_inputs_sha256"]) is not str
@@ -1191,6 +1328,7 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
         return restored
 
     source_bound = request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
+    train_source_bound = request["schema"] == REVIEWED_TRAIN_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
     bound_replay = request.get("source_bound_replay")
     if source_bound:
         root_sha256 = consumer.reviewed_admission_inputs_sha256(_source_bound_evaluation_commitment(request))
@@ -1246,7 +1384,7 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
     heldout = request["operation"] == "heldout_evaluation"
     admission = current_admission()
     canonical_sha = lambda value: hashlib.sha256(inputs._reviewed_wire(value)).hexdigest()
-    mixed_admission = source_bound or request["schema"] in ("reviewed-source-evaluation-request/v3", "reviewed-source-evaluation-request/v4", "reviewed-source-evaluation-request/v5", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
+    mixed_admission = source_bound or train_source_bound or request["schema"] in ("reviewed-source-evaluation-request/v3", "reviewed-source-evaluation-request/v4", "reviewed-source-evaluation-request/v5", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
     prepare_binding = (consumer.prepare_reviewed_source_span_consumer_binding_v3 if mixed_admission
                        else consumer.prepare_reviewed_source_span_consumer_binding_v2)
     binding_options = {"bound_component_inputs": current_query_source()} if source_bound else {}
@@ -1264,25 +1402,49 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
         context = request["training_context"]
         training_registry = ReadOnlyArtifacts()
 
-        def current_training_admission():
-            return replay_admission(context, parent_client.current_training_admission_digest, training_registry)
+        training_source_registry = ReadOnlyArtifacts() if train_source_bound else None
+        training_acknowledge = parent_client.current_training_admission_digest
+        if train_source_bound:
+            expected_train_replay_sha256 = consumer.reviewed_admission_inputs_sha256(
+                _train_source_evaluation_commitment(context))
+
+            def training_acknowledge(expected):
+                if parent_client.current_training_admission_digest(expected_train_replay_sha256) != expected_train_replay_sha256:
+                    raise ValueError("original parent current TRAIN source commitment differs")
+                return expected
+
+        def current_training_replay():
+            admission = replay_admission(context, training_acknowledge, training_registry)
+            if not train_source_bound:
+                return admission, {}
+            transport = read_json(context["bound_component_transport_artifact"],
+                                  artifact_registry=training_source_registry)
+            training_source_registry.bind_transport(transport)
+            bound = inputs._reviewed_restore_bound_component_inputs(transport,
+                lambda reference: inputs._reviewed_read(training_source_registry, reference))
+            _train_source_evaluation_commitment(context, {"admission_inputs": admission, "bound_component_inputs": bound})
+            return admission, {"bound_component_inputs": bound}
 
         training_rows, training_exposure, retrieval_rows = (read_json(context[name]) for name in
             ("rows_artifact", "exposure_artifact", "retrieval_rows_artifact"))
+        training_admission, training_source = current_training_replay()
         training_binding = prepare_binding(training_rows,
             expected_rows_sha256=canonical_sha(training_rows), split_manifest=manifest,
-            expected_split_manifest_sha256=canonical_sha(manifest), admission_inputs=current_training_admission(),
+            expected_split_manifest_sha256=canonical_sha(manifest), admission_inputs=training_admission,
             expected_admission_inputs_sha256=context["admission_inputs_sha256"], exposure_records=training_exposure,
             expected_exposure_sha256=canonical_sha(training_exposure), operation="training",
-            allow_fictional_fixture=request["allow_fictional_fixture"])
+            allow_fictional_fixture=request["allow_fictional_fixture"], **training_source)
         if training_binding.receipt()["status"] != "ready":
             raise ValueError("current reviewed TRAIN context binding is blocked before model loading")
         query_rows = [{"id": row["id"], "source_text": row["source_text"]} for row in rows]
 
         def current_context_inputs():
+            training_admission, training_source = current_training_replay()
+            if train_source_bound:
+                training_source["expected_bound_component_inputs_sha256"] = context["bound_component_inputs_sha256"]
             return {"binding": training_binding, "training_rows": training_rows, "split_manifest": manifest,
-                "admission_inputs": current_training_admission(), "exposure_records": training_exposure,
-                "query_rows": query_rows, "retrieval_rows": retrieval_rows}
+                "admission_inputs": training_admission, "exposure_records": training_exposure,
+                "query_rows": query_rows, "retrieval_rows": retrieval_rows, **training_source}
 
         context_options = {"context_profile": context["profile"], "current_context_inputs_provider": current_context_inputs,
             "expected_context_inputs_sha256": context["context_inputs_sha256"],
@@ -1370,6 +1532,8 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
                      context_inputs_sha256=context["context_inputs_sha256"])
     if source_bound:
         cycle["source_bound_evaluation_inputs"] = _source_bound_evaluation_commitment(request)
+    if train_source_bound:
+        cycle["train_source_evaluation_inputs"] = _train_source_evaluation_commitment(context)
     execution_guard()
     worker._write_exclusive(directory / "cycle.json", worker._json_bytes(cycle))
     return cycle
@@ -1433,9 +1597,16 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
     context = request.get("training_context")
     context_callbacks = {}
     last_context_policy = None
+    train_source_bound = request["schema"] == REVIEWED_TRAIN_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
+    training_callback_provider = current_training_admission_provider
     if context is not None:
         if not callable(current_training_admission_provider) or not callable(context_policy_guard):
             raise ValueError("rich heldout context requires both live original parent callbacks")
+        if train_source_bound:
+            def training_callback_provider():
+                return _train_source_evaluation_commitment(context, current_training_admission_provider())
+
+            training_callback_provider()
 
         def authorize_context(policy):
             nonlocal last_context_policy
@@ -1452,7 +1623,7 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                 last_context_policy = snapshot
             return decision
 
-        context_callbacks = {"current_training_admission_provider": current_training_admission_provider,
+        context_callbacks = {"current_training_admission_provider": training_callback_provider,
             "context_policy_guard": authorize_context}
     original_source_guard = source_guard
     def source_guard():
@@ -1589,7 +1760,8 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                 raise ValueError("reviewed child TRAIN context receipt differs from original request")
             audit_wire = candidate_audit_wire = None
             if audit_source_pins is not None or candidate_source_pins is not None:
-                _check_reviewed_evaluation_outputs(cycle, request)
+                _check_reviewed_evaluation_outputs(cycle, request, accepted_context_policy=(
+                    json.loads(last_context_policy) if train_source_bound and last_context_policy is not None else None))
                 server._guard_parent()
                 if audit_source_pins is not None:
                     audit = _build_parent_typed_structure_audit(cycle, request, cycle_reference, reference.sha256,
@@ -1615,8 +1787,9 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
             if not source_bound and consumer.reviewed_admission_inputs_sha256(final_admission) != request["admission_inputs_sha256"]:
                 raise ValueError("current original parent admission changed after child completion")
             if context is not None:
-                final_training_admission = current_training_admission_provider()
-                if consumer.reviewed_admission_inputs_sha256(final_training_admission) != context["admission_inputs_sha256"]:
+                final_training_admission = training_callback_provider()
+                if (not train_source_bound and consumer.reviewed_admission_inputs_sha256(
+                        final_training_admission) != context["admission_inputs_sha256"]):
                     raise ValueError("current original parent TRAIN admission changed after child completion")
             server._guard_parent()
             callbacks = server.observation()
@@ -1625,7 +1798,8 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
             # No caller-owned callback may run between the final byte checks
             # and writing the parent receipt. Recheck the child receipt too:
             # a final admission/source callback can otherwise replace it.
-            _check_reviewed_evaluation_outputs(cycle, request)
+            _check_reviewed_evaluation_outputs(cycle, request, accepted_context_policy=(
+                json.loads(last_context_policy) if train_source_bound and last_context_policy is not None else None))
             worker._reviewed_decoder_artifact(cycle_reference, limit=REVIEWED_EVALUATION_OUTPUT_LIMIT, load=False)
             audit_reference = candidate_audit_reference = None
             if audit_wire is not None or candidate_audit_wire is not None:
@@ -1667,6 +1841,8 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
             if context is not None:
                 report.update(parent_current_training_admission_rechecked_after_wait=True,
                               parent_context_policy_rechecked_after_wait=True)
+            if train_source_bound:
+                report["parent_current_training_source_rechecked_after_wait"] = True
             parent_wire = worker._json_bytes(report)
             if time.monotonic() >= deadline_monotonic:
                 raise TimeoutError("reviewed evaluation exceeded its deadline before publishing the parent receipt")

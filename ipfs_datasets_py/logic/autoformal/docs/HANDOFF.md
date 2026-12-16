@@ -5157,6 +5157,8 @@ The single-component V3 held-out producer evaluator accepts the current source r
 
 The direct V3 decoder factory accepts the same source-bound TRAIN replay pair from its live context provider. Its existing independent context digest covers the prepared TRAIN binding receipt. Every provider check verifies the current source inputs against that receipt, including after context policy. The worker passes the pair through the existing structured replay and evaluator. The physical request DATA profiles retain their existing TRAIN descriptor fields.
 
+The reviewed source evaluation request/v13 uses the mixed-sort V3 rich held-out path with an explicitly pinned TRAIN bound-component transport and independent source digest. The original parent supplies live `admission_inputs` and `bound_component_inputs` through its existing TRAIN provider. The child checks both local transports against the acknowledged pair before loading assets and again during context replay. After the child exits, the parent rechecks the live pair and joins the saved generation and evaluation context to its accepted policy. The V5 query and checkpoint source replay remains in request/v12.
+
 ## Evidence602 — Compare frozen V4 retrieval rankings
 
 The existing posthoc scorer accepts frozen V4 rankings when all methods share the same checkpoint, index, query, and context-set commitments. It checks the V3 endpoint-admission domain and matches each selected endpoint’s scope to the independently pinned TRAIN payload. Candidate eligibility and attempted query counts remain shared across methods and cutoffs, including explicit abstentions.
