@@ -415,3 +415,39 @@ def test_protocol_change_during_construction_prevents_publication(configured_stu
     with pytest.raises(ValueError, match="input digest mismatch"):
         subject.run_richer_experiment(config_path, ROOT, workspace, output)
     assert not output.exists()
+
+
+@pytest.mark.parametrize("swap", [False, True], ids=["unchanged", "swap-after-binding"])
+def test_retained_construction_alias_cannot_change_a_later_panel_score(configured_study, monkeypatch, swap):
+    from ipfs_datasets_py.logic.formalization.autoencoder import alignment_richer_evaluation as evaluation
+
+    config_path, workspace = configured_study
+    output = workspace / "construction-alias"
+    construct = subject.construct_panel_sources
+    score = evaluation.score_authored_reference
+    held = {}
+    calls = []
+
+    def keep_constructions(panel, vocabulary, deadline):
+        rows = construct(panel, vocabulary, deadline)
+        first, later = [index for index, row in enumerate(panel["rows"])
+                        if row["row_kind"] == "positive" and row["split"] == "validation"][:2]
+        assert 0 < later and rows[first]["id"] != rows[later]["id"]
+        held.update(first=rows[first], later=rows[later], original=copy.deepcopy(rows[later]))
+        return rows
+
+    def act_on_first_score(*args, **kwargs):
+        if swap and not calls:
+            held["later"]["construction"] = copy.deepcopy(held["first"]["construction"])
+        calls.append(True)
+        return score(*args, **kwargs)
+
+    monkeypatch.setattr(subject, "construct_panel_sources", keep_constructions)
+    monkeypatch.setattr(evaluation, "score_authored_reference", act_on_first_score)
+    report = subject.run_richer_experiment(config_path, ROOT, workspace, output)
+
+    rows = read_artifact(report, "construction_binding")["rows"]
+    selected, = (row for row in rows if row["id"] == held["original"]["id"])
+    assert len(calls) == len(rows)
+    assert selected["construction"] == held["original"]["construction"]
+    assert selected["posthoc_authored_score"] == score(held["original"]["construction"], selected["authored_target"])

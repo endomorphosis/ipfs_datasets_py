@@ -7,6 +7,7 @@ separate, unavailable outcomes.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -254,7 +255,8 @@ def run_richer_experiment(config_path, repository_root, workspace_root, output_d
     training = [row for row in positive_rows if row["split"] == "train"]
     development = [row for row in positive_rows if row["split"] == "validation"]
     richer_codec = fit_legal_feature_codec([row["target"] for row in training])
-    constructions = construct_panel_sources(panel, vocabulary, deadline)
+    # Bind and score the same snapshot even if the constructor retains its rows.
+    constructions = copy.deepcopy(construct_panel_sources(panel, vocabulary, deadline))
     _require(_digest(panel) == selected_panel_sha256, "selected panel changed during construction")
     matched = tuple(zip(panel["rows"], constructions, strict=True))
     for row, construction in matched:

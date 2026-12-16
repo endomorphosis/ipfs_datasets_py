@@ -1064,6 +1064,11 @@ selected rows. A construction that uses different inputs cannot receive
 credit under a matching row ID. The runner refuses a panel changed during
 construction or scoring before creating the report directory.
 
+The runner snapshots construction rows before checking their source bindings.
+Scoring and artifact writing use those same rows. A regression replaces a
+later construction through a retained producer reference during the first score.
+The saved row and score now match the original selected source.
+
 Seven local regressions reproduced substitutions that previously scored
 and published. The positive run retains all 34 authored rows, preserves
 context-required abstentions, and keeps validation references outside
