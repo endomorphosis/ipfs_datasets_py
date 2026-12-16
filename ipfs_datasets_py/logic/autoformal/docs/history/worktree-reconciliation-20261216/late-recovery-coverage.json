@@ -1,0 +1,299 @@
+{
+  "archive": {
+    "bytes": 873446,
+    "path": "late-recovery-variants.zip",
+    "sha256": "e51bcf7a959322c3a6eb13c2731d08f43a73766218b0e822325b99427727f7ac"
+  },
+  "clones": [
+    {
+      "branches": [
+        "refs/heads/recovery/external-benchmark-term-whitespace be785bf6c0bda15db9497c766b3abc5404ed2cd9",
+        "refs/heads/recovery/legalir-20261216 78b2f634372cd1bb302832aafee62367c5fb39eb"
+      ],
+      "head": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+      "head_coverage": [
+        {
+          "head": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+          "main_history_blob_count": 41272,
+          "unmatched_blobs": []
+        },
+        {
+          "head": "be785bf6c0bda15db9497c766b3abc5404ed2cd9",
+          "main_history_blob_count": 41269,
+          "unmatched_blobs": [
+            {
+              "blob": "c6d61d66919025242823d66474e3e419c1d0dac9",
+              "mode": "100644",
+              "path": "ipfs_datasets_py/logic/autoformal/docs/HANDOFF.md"
+            },
+            {
+              "blob": "5700703d21dcb75e2ca25cf5cb8a935db0b5178a",
+              "mode": "100644",
+              "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py"
+            },
+            {
+              "blob": "c929a0a8ebbadee3a87c96dd57244ac6bb3f2d6b",
+              "mode": "100644",
+              "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py"
+            }
+          ]
+        }
+      ],
+      "missing_checkout_paths": 25091,
+      "path": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-term-whitespace-lC0Jln2T/datasets",
+      "status": [
+        "M  ipfs_datasets_py/logic/autoformal/docs/HANDOFF.md",
+        "M  ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py",
+        "M  tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py"
+      ]
+    },
+    {
+      "branches": [
+        "refs/heads/recovery/legalir-20261216 78b2f634372cd1bb302832aafee62367c5fb39eb",
+        "refs/heads/recovery/reported-rule-proof-ids d7669aa88825ef88c58dbadc3b8730c3ef74f0a0"
+      ],
+      "head": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+      "head_coverage": [
+        {
+          "head": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+          "main_history_blob_count": 41272,
+          "unmatched_blobs": []
+        },
+        {
+          "head": "d7669aa88825ef88c58dbadc3b8730c3ef74f0a0",
+          "main_history_blob_count": 41268,
+          "unmatched_blobs": [
+            {
+              "blob": "73b245444bb6a72c57c8db150ae6ae493b8b8116",
+              "mode": "100644",
+              "path": "ipfs_datasets_py/logic/autoformal/docs/HANDOFF.md"
+            },
+            {
+              "blob": "b182e38ff6bd83359108b255354a8aa469583eac",
+              "mode": "100644",
+              "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py"
+            },
+            {
+              "blob": "b164685a7b2db8584c6aec2ca2ea39bc438a4500",
+              "mode": "100644",
+              "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py"
+            },
+            {
+              "blob": "602121835d55f4fa7ea3adcfc6537494a0382cf2",
+              "mode": "100644",
+              "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_semantic_metrics.py"
+            }
+          ]
+        }
+      ],
+      "missing_checkout_paths": 550,
+      "path": "/home/barberb/codex-recovery/2026-12-16/reported-proof-rule-binding/datasets",
+      "status": [
+        "M  ipfs_datasets_py/logic/autoformal/docs/HANDOFF.md",
+        "M  ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py",
+        "M  tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py",
+        "M  tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_semantic_metrics.py"
+      ]
+    }
+  ],
+  "limits": [
+    "Copies are pinned at the recorded observation time; active owners may continue afterward.",
+    "No original checkout, index, candidate or production default was modified."
+  ],
+  "recorded_at_utc": "2026-12-16T09:23:29.461625+00:00",
+  "records": [
+    {
+      "bytes": 1298557,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-term-whitespace-lC0Jln2T/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "c6d61d66919025242823d66474e3e419c1d0dac9",
+      "head": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+      "member": "blobs/5dea612a4745e4befa92cb5ff2ef28a3270117837d88bf271093959010298ed0.txt",
+      "path": "ipfs_datasets_py/logic/autoformal/docs/HANDOFF.md",
+      "sha256": "5dea612a4745e4befa92cb5ff2ef28a3270117837d88bf271093959010298ed0",
+      "source_kind": "dirty_recovery_file"
+    },
+    {
+      "bytes": 42952,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-term-whitespace-lC0Jln2T/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "5700703d21dcb75e2ca25cf5cb8a935db0b5178a",
+      "head": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+      "member": "blobs/2703180a26a8899548b2d3c8d115b0c3e087fe305885183ab37c7c96653e8031.txt",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py",
+      "sha256": "2703180a26a8899548b2d3c8d115b0c3e087fe305885183ab37c7c96653e8031",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 52875,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-term-whitespace-lC0Jln2T/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "c929a0a8ebbadee3a87c96dd57244ac6bb3f2d6b",
+      "head": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+      "member": "blobs/441034800ddcb555909b1108eff3f06d335df89606bc8887949368aaf12aa37b.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py",
+      "sha256": "441034800ddcb555909b1108eff3f06d335df89606bc8887949368aaf12aa37b",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 1298557,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-term-whitespace-lC0Jln2T/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "c6d61d66919025242823d66474e3e419c1d0dac9",
+      "head": "be785bf6c0bda15db9497c766b3abc5404ed2cd9",
+      "member": "blobs/5dea612a4745e4befa92cb5ff2ef28a3270117837d88bf271093959010298ed0.txt",
+      "path": "ipfs_datasets_py/logic/autoformal/docs/HANDOFF.md",
+      "sha256": "5dea612a4745e4befa92cb5ff2ef28a3270117837d88bf271093959010298ed0",
+      "source_kind": "committed_recovery_candidate"
+    },
+    {
+      "bytes": 42952,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-term-whitespace-lC0Jln2T/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "5700703d21dcb75e2ca25cf5cb8a935db0b5178a",
+      "head": "be785bf6c0bda15db9497c766b3abc5404ed2cd9",
+      "member": "blobs/2703180a26a8899548b2d3c8d115b0c3e087fe305885183ab37c7c96653e8031.txt",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py",
+      "sha256": "2703180a26a8899548b2d3c8d115b0c3e087fe305885183ab37c7c96653e8031",
+      "source_kind": "committed_recovery_candidate",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 52875,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-term-whitespace-lC0Jln2T/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "c929a0a8ebbadee3a87c96dd57244ac6bb3f2d6b",
+      "head": "be785bf6c0bda15db9497c766b3abc5404ed2cd9",
+      "member": "blobs/441034800ddcb555909b1108eff3f06d335df89606bc8887949368aaf12aa37b.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py",
+      "sha256": "441034800ddcb555909b1108eff3f06d335df89606bc8887949368aaf12aa37b",
+      "source_kind": "committed_recovery_candidate",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 1298736,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/reported-proof-rule-binding/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "73b245444bb6a72c57c8db150ae6ae493b8b8116",
+      "head": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+      "member": "blobs/cc8042c8d52c09f22957afc7e450c5283d27f24f6b8330bc2dc006d7c81f48fc.txt",
+      "path": "ipfs_datasets_py/logic/autoformal/docs/HANDOFF.md",
+      "sha256": "cc8042c8d52c09f22957afc7e450c5283d27f24f6b8330bc2dc006d7c81f48fc",
+      "source_kind": "dirty_recovery_file"
+    },
+    {
+      "bytes": 129731,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/reported-proof-rule-binding/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "b182e38ff6bd83359108b255354a8aa469583eac",
+      "head": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+      "member": "blobs/901ade14a21234dd916e6ca9263f0e7e77b9a3fcbbd884a96cf3be248e57b959.txt",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py",
+      "sha256": "901ade14a21234dd916e6ca9263f0e7e77b9a3fcbbd884a96cf3be248e57b959",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 51680,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/reported-proof-rule-binding/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "b164685a7b2db8584c6aec2ca2ea39bc438a4500",
+      "head": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+      "member": "blobs/479eaf0e8177f6bf58ff7a64ff7656b6cb209ff5c76c176c3796bfae4586460d.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py",
+      "sha256": "479eaf0e8177f6bf58ff7a64ff7656b6cb209ff5c76c176c3796bfae4586460d",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 98294,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/reported-proof-rule-binding/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "602121835d55f4fa7ea3adcfc6537494a0382cf2",
+      "head": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+      "member": "blobs/6a065ffecc627b88efbd73ee1e20f55d7b6360afea704242b57b2774fa2945fb.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_semantic_metrics.py",
+      "sha256": "6a065ffecc627b88efbd73ee1e20f55d7b6360afea704242b57b2774fa2945fb",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 1298736,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/reported-proof-rule-binding/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "73b245444bb6a72c57c8db150ae6ae493b8b8116",
+      "head": "d7669aa88825ef88c58dbadc3b8730c3ef74f0a0",
+      "member": "blobs/cc8042c8d52c09f22957afc7e450c5283d27f24f6b8330bc2dc006d7c81f48fc.txt",
+      "path": "ipfs_datasets_py/logic/autoformal/docs/HANDOFF.md",
+      "sha256": "cc8042c8d52c09f22957afc7e450c5283d27f24f6b8330bc2dc006d7c81f48fc",
+      "source_kind": "committed_recovery_candidate"
+    },
+    {
+      "bytes": 129731,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/reported-proof-rule-binding/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "b182e38ff6bd83359108b255354a8aa469583eac",
+      "head": "d7669aa88825ef88c58dbadc3b8730c3ef74f0a0",
+      "member": "blobs/901ade14a21234dd916e6ca9263f0e7e77b9a3fcbbd884a96cf3be248e57b959.txt",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py",
+      "sha256": "901ade14a21234dd916e6ca9263f0e7e77b9a3fcbbd884a96cf3be248e57b959",
+      "source_kind": "committed_recovery_candidate",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 51680,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/reported-proof-rule-binding/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "b164685a7b2db8584c6aec2ca2ea39bc438a4500",
+      "head": "d7669aa88825ef88c58dbadc3b8730c3ef74f0a0",
+      "member": "blobs/479eaf0e8177f6bf58ff7a64ff7656b6cb209ff5c76c176c3796bfae4586460d.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py",
+      "sha256": "479eaf0e8177f6bf58ff7a64ff7656b6cb209ff5c76c176c3796bfae4586460d",
+      "source_kind": "committed_recovery_candidate",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 98294,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/reported-proof-rule-binding/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "602121835d55f4fa7ea3adcfc6537494a0382cf2",
+      "head": "d7669aa88825ef88c58dbadc3b8730c3ef74f0a0",
+      "member": "blobs/6a065ffecc627b88efbd73ee1e20f55d7b6360afea704242b57b2774fa2945fb.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_semantic_metrics.py",
+      "sha256": "6a065ffecc627b88efbd73ee1e20f55d7b6360afea704242b57b2774fa2945fb",
+      "source_kind": "committed_recovery_candidate",
+      "syntax_parse": "passed"
+    }
+  ],
+  "schema": "datasets-outside-recovery-source-coverage/v1",
+  "scope": "Two additional sparse recovery clones outside the workspace; exact observed branch tips and dirty source. Historical candidates are not runtime integration or new qualification.",
+  "source_read_leases": [
+    {
+      "canonical_root": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-term-whitespace-lC0Jln2T/datasets",
+      "cooperative": true,
+      "lock_path": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-term-whitespace-lC0Jln2T/datasets/workspace/control-plane/source-leases/source.lock",
+      "mode": "read",
+      "schema_version": "autoencoder-source-lease/v1",
+      "waited_seconds": 4.104094114154577e-05
+    },
+    {
+      "canonical_root": "/home/barberb/codex-recovery/2026-12-16/reported-proof-rule-binding/datasets",
+      "cooperative": true,
+      "lock_path": "/home/barberb/codex-recovery/2026-12-16/reported-proof-rule-binding/datasets/workspace/control-plane/source-leases/source.lock",
+      "mode": "read",
+      "schema_version": "autoencoder-source-lease/v1",
+      "waited_seconds": 3.69449844583869e-05
+    }
+  ],
+  "source_reads_released": true,
+  "summary": {
+    "clones": 2,
+    "dispositions": {
+      "archived_unadopted_source_variant": 14
+    },
+    "records": 14,
+    "unique_new_bodies": 7
+  }
+}

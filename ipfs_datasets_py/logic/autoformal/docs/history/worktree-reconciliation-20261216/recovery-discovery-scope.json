@@ -1,0 +1,34 @@
+{
+  "bare_datasets_verification_repositories": [
+    {
+      "disposition": "retained object-check repository without named branches",
+      "named_refs": [],
+      "path": "external-benchmark-opaque-citation/restore-check.git"
+    },
+    {
+      "disposition": "retained object-check repository without named branches",
+      "named_refs": [],
+      "path": "reported-proof-rule-binding/restore-check.git"
+    },
+    {
+      "disposition": "retained object-check repository without named branches",
+      "named_refs": [],
+      "path": "semantic-temporal-rule-binding/graph-topology-private-v01/independent-publication-object-check-v01.git"
+    }
+  ],
+  "datasets_worktrees": 13,
+  "git_config_count": 18,
+  "note": "All paths are under /home/barberb/codex-recovery/2026-12-16; parent and supervisor contents are delegated to the parent publication owner.",
+  "parent_repo_scope": [
+    {
+      "head": "90d97a80f446a1b23d660482081742b300fa7f18",
+      "path": "lift_coding.git",
+      "ref": "refs/remotes/origin/main"
+    },
+    {
+      "head": "628a658d8c5b305150537bafb4d0face8c12dce5",
+      "path": "multi-agent-config-wait-workaround-private-v01/private-A-advisory-ready-filter-v01"
+    }
+  ],
+  "schema": "datasets-recovery-discovery-scope/v1"
+}

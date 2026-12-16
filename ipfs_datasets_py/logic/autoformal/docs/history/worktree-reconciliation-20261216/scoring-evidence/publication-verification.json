@@ -13,6 +13,19 @@
     "throughput_pass": 307,
     "throughput_red_failures": 2
   },
+  "publication_merge": {
+    "changed_paths": [
+      "ipfs_datasets_py/logic/autoformal/docs/ARCHITECTURE.md",
+      "ipfs_datasets_py/logic/autoformal/docs/HANDOFF.md",
+      "ipfs_datasets_py/logic/autoformal/legal_norm_content_adjudication_v1.py",
+      "tests/unit/logic/autoformal/test_legal_reviewed_norm_admission_v3.py",
+      "tests/unit/optimizers/logic_theorem_optimizer/test_legal_structured_retrieval.py"
+    ],
+    "concurrent_main": "089f33d0148463902633e8c1e58e54cf7d062838",
+    "new_tests_executed": false,
+    "qualification_scope": "Original recovered qualification remains pinned to its original base. Concurrent nested-definition adjudication work is preserved; no combined new qualification is claimed.",
+    "runtime_postimages_unchanged": true
+  },
   "recovered_qualification": {
     "bytes": 6709,
     "sha256": "42077b700d16c0293a58d15ed76edd43b1cccf23742166417552e6e6e7f669ae"
