@@ -6036,3 +6036,21 @@ local selections passed 41 and 14 cases. These checks cover saved evidence.
 Current TRAIN admission and review signatures were not replayed.
 
 [Qualification and recovery record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/proof-cache-rollback-and-retention-qualification.json.DATA)
+
+## Proof reuse after context lookup
+
+Reading a caller-provided context can change shallow fields of a proof
+record after its initial check. Two new tests reproduced reuse after a
+change to an obligation statement or a receipt's assumptions.
+`theorem_receipt_results` now rechecks the complete record immediately
+before returning any matches. Both changes are rejected and the unchanged
+control still returns its receipt. The check detects mutations that persist
+through the final read. It does not freeze caller-owned objects.
+
+All 1,077 local proof, cache and storage cases passed. The four separately
+selected native Lean 4.34.1 tests passed in groups of three and one,
+including namespaced declaration selection. These supersede the earlier
+1,074-case run for this change. The fixture results carry no statutory
+meaning approval.
+
+[Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/proof-reuse-after-context-read.json.DATA)

@@ -3090,3 +3090,48 @@ def test_proof_reuse_rejects_nontext_toolchain_mapping_keys(malformed_profile: d
     changed["toolchain"]["metadata"]["native_resource_profile"] = malformed_profile
     with pytest.raises(LegalProofIntegrityError, match="mapping keys"):
         record.theorem_receipt_results(expected_context=changed)
+
+
+@pytest.mark.parametrize("change", ["unchanged", "obligation", "receipt-assumptions"])
+def test_proof_reuse_rechecks_record_after_expected_context_read(change: str) -> None:
+    from collections.abc import Mapping
+
+    record, _, receipt, _, context = _bound_record()
+    assert record.theorem_receipt_results(expected_context=context) == (receipt,)
+    original_cid = record.content_cid
+    context_read = False
+
+    class ContextReadHook(Mapping):
+        """Deterministic scheduling during a valid caller context read."""
+
+        def __iter__(self):
+            nonlocal context_read
+            if not context_read:
+                context_read = True
+                # The context itself stays exact. Model a concurrent caller
+                # changing shallow record data after the initial verification.
+                if change == "obligation":
+                    record.artifact["proof_obligations"][0]["statement"] = "False"
+                elif change == "receipt-assumptions":
+                    record.theorem_receipts[0]["assumption_ids"].append(
+                        "assumption:changed-during-context-read"
+                    )
+            return iter(context)
+
+        def __len__(self):
+            return len(context)
+
+        def __getitem__(self, key):
+            return context[key]
+
+    expected_context = ContextReadHook()
+    if change == "unchanged":
+        assert record.theorem_receipt_results(expected_context=expected_context) == (receipt,)
+        assert record.verify_integrity() is record
+    else:
+        with pytest.raises(LegalProofIntegrityError, match="envelope mutated"):
+            record.theorem_receipt_results(expected_context=expected_context)
+        with pytest.raises(LegalProofIntegrityError, match="envelope mutated"):
+            record.verify_integrity()
+    assert context_read is True
+    assert record.content_cid == original_cid

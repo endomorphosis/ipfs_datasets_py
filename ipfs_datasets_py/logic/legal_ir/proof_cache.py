@@ -636,6 +636,9 @@ class LegalProofRecord:
                         and _canonical_bytes(_json_ready(bindings[receipt.digest]["context"])) == _canonical_bytes(context))
         if not matches:
             raise LegalProofIntegrityError("no proved obligation matches the expected reuse context")
+        # Caller context/selector reads can interleave with shallow record
+        # mutations after the initial check. Revalidate before publishing reuse.
+        self.verify_integrity()
         return matches
 
     def _formal_obligation_coverage(self) -> dict[str, Any]:
