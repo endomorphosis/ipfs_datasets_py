@@ -880,7 +880,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
 def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, return_control=False,
         native_transport="chunk-index/v1",
         foreign_dependency_version="fictional-external-legal-dependency/v1",
-        packaged_graph_variant=None, whole_norm_profiles=None):
+        packaged_graph_variant=None, packaged_corpus_variant=None, whole_norm_profiles=None):
     from copy import deepcopy
     from dataclasses import fields
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as transport
@@ -1007,6 +1007,20 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         source_cid=unit["source_version"]["raw_artifact"]["cid"],
         release_point=hf.DEFAULT_APPROVED_RELEASE_POINT)
         for law, document, unit in zip(material["laws"], material["capture"]["documents"], material["units"])]
+    if packaged_corpus_variant == "wrong-text":
+        corpus_rows[0]["text"] += "\nA different fictional viewer text."
+    elif packaged_corpus_variant == "wrong-source":
+        corpus_rows[0]["source_cid"] = cid("unrelated-fictional-viewer-source")
+    elif packaged_corpus_variant == "omitted-row":
+        del corpus_rows[0]
+    elif packaged_corpus_variant == "duplicate-reviewed-source":
+        corpus_rows.append(dict(corpus_rows[0], entry_cid=cid("duplicate-fictional-viewer-entry")))
+    elif packaged_corpus_variant == "unselected-addition":
+        corpus_rows.append(dict(entry_cid=cid("extra-fictional-viewer-row"),
+            legal_id="fixture:extra-provision", text="An unselected fictional provision.",
+            source_cid=cid("extra-fictional-viewer-source"), release_point=hf.DEFAULT_APPROVED_RELEASE_POINT))
+    elif packaged_corpus_variant is not None:
+        raise AssertionError("unknown authored corpus variant")
     family_rows = dict(corpus=corpus_rows,
         graph_nodes=[dict(entry_cid=node["record_cid"], legal_id=material["instrument"],
                          semantic_graph_node=node) for node in control["graph"]["graph"]["nodes"]],
@@ -3233,7 +3247,7 @@ def test_explicit_direct_and_chunk_domains_refuse_each_others_original_request(
     assert request["native"] is None
 
 
-def reviewed_physical_whole_norm_control_v2(material, *, packaged_graph_variant=None,
+def reviewed_physical_whole_norm_control_v2(material, *, packaged_graph_variant=None, packaged_corpus_variant=None,
         derive_realization=True):
     """Build one fresh three-unit physical source-use/whole-norm fixture.
 
@@ -3249,7 +3263,8 @@ def reviewed_physical_whole_norm_control_v2(material, *, packaged_graph_variant=
         definition_application_profile="whole-norm-definition-expansion/v1")
     request, control = _physical_closure_request(material,
         reviewed_version=3, native_transport="direct-packet/v1", return_control=True,
-        packaged_graph_variant=packaged_graph_variant, whole_norm_profiles=profiles)
+        packaged_graph_variant=packaged_graph_variant, packaged_corpus_variant=packaged_corpus_variant,
+        whole_norm_profiles=profiles)
     upstream = control["preparation"]
     upstream_sha = request["pins"]["preservation"]
     raw = wire.encode_parent_replay_value_v1(request,
@@ -3918,6 +3933,23 @@ def test_physical_v4_refuses_hf_graph_different_from_independently_reviewed_grap
 def test_physical_v4_reviewed_hf_graph_allows_optional_legal_id(physical_closure_material_v3):
     control = reviewed_physical_whole_norm_control_v2(
         physical_closure_material_v3, packaged_graph_variant="blank-legal-id")
+    context = control["preparation"].to_dict()["physical_context"]
+    assert context["physical_source_bindings"]["counts"]["reviewed_units"] == 3
+    assert context["native_execution_performed"] is context["release_ready"] is False
+
+
+@pytest.mark.parametrize("damage", ["wrong-text", "wrong-source", "omitted-row", "duplicate-reviewed-source"])
+def test_physical_v4_refuses_viewer_text_different_from_reviewed_law(physical_closure_material_v3, damage):
+    from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import ReleaseCoordinatorError
+
+    with pytest.raises(ReleaseCoordinatorError, match="HF corpus rows differ from the reviewed source"):
+        reviewed_physical_whole_norm_control_v2(
+            physical_closure_material_v3, packaged_corpus_variant=damage)
+
+
+def test_physical_v4_viewer_corpus_may_include_unselected_sources(physical_closure_material_v3):
+    control = reviewed_physical_whole_norm_control_v2(
+        physical_closure_material_v3, packaged_corpus_variant="unselected-addition")
     context = control["preparation"].to_dict()["physical_context"]
     assert context["physical_source_bindings"]["counts"]["reviewed_units"] == 3
     assert context["native_execution_performed"] is context["release_ready"] is False

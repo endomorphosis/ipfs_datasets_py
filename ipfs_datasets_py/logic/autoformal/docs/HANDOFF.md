@@ -27,11 +27,13 @@ roundtrips. The [qualification record](https://github.com/endomorphosis/lift_cod
 separates earlier failures from the final runs.
 
 These checks establish properties of generated formulas and software
-fixtures. They supply no statutory interpretation, training permission
-or model-quality measurement. For the next proof check, exercise the
-installed verifier on a multi-formula fixture split across slices and
-compare its theorem IDs with the unsliced registry. The independent
-Title 10 review below remains open.
+fixtures. A separate installed Lean 4.34.1 run checked two fictional
+rules. The unsliced registry and the two slices of eight and nine
+obligations contain the same 17 theorem IDs, including one graph theorem
+in each complete run. All 34 compilations reported empty axiom
+dependencies, and the original source and resource custody closed. The
+earlier resource-limit failure remains in the qualification history. The
+independent Title 10 review below remains open.
 
 ## Title 10 §7214 source replay and unsigned review
 
@@ -131,6 +133,17 @@ conflicting guards and missing commitments. A separate isolated run repeated
 keeps the original failures and the added checks separate. Preserve earlier
 source and checkpoint identities. These fixtures grant no training or
 review authority and establish no model-quality result.
+
+## Verify held-out query fingerprints before reviewed ranking
+
+The [reviewed retriever](../../../optimizers/logic_theorem_optimizer/legal_joint_retrieval.py)
+captures the digest-selected split view before admission and uses it for ranking. It
+checks the query text against the split's token-set or Unicode fingerprint
+before scoring candidates. Four fictional signed cases exposed overlap
+that a missing or substituted fingerprint had concealed. A separate
+control reproduced a change to the split view between admission and ranking.
+The same digest-selected view now governs both steps. Existing checkpoints
+retain their original producer identities.
 
 ## Governing-definition dependency controls and Unicode payload identity
 
@@ -990,6 +1003,22 @@ With CPU profiling enabled, native prefill takes 106.154 seconds and the cached 
 This is one complete diagnostic frame and two forwards, not a shortened generation benchmark or a replacement for the three-query/full 3500-output tests. The loader's current-admission value is empty DATA; no reviewed-producer, real legal or corpus authority is issued. Complete-frame and immutable checkpoint lineage remain exact. The existing model, backend and all production sources stay byte-identical to the import and CLI qualifications. Original Source, Native, process and genuine-wait custody close, with the 32 MiB promise released durably. The explicit Root envelope is CPU 1/12288 MiB/600 seconds, with a 420-second diagnostic deadline and 1200-second observation wait. Existing global policies and old failed claims stay unchanged.
 
 Next: compare the native SDPA attention implementation against eager on this same complete frame as an explicitly unqualified diagnostic, recording numerical/greedy differences and restoring the original configuration before pair checks. Do not promote an attention/runtime profile from this CPU trace alone. Reconcile existing Qwen retention qualification and keep complete-output quality, fair A–F evaluation, admitted fitting and real statutory/corpus/Lean gates open. [Exact evidence](../../../../workspace/test-logs/federal-corpus-audits/legal-ir-peer-revision-reconciliation-20261109-v01/legal-Qwen25-native-prefill-qualification-v01/qualification-summary.json).
+
+## Bind richer-panel scores to their selected inputs
+
+The [richer experiment](../../formalization/autoencoder/alignment_richer_experiment.py)
+checks the whole panel and every construction input before reading any
+reference for scoring. It matches the source and request IDs, input
+digests, frozen training vocabulary, and required context against the
+selected rows. A construction that uses different inputs cannot receive
+credit under a matching row ID. The runner refuses a panel changed during
+construction or scoring before creating the report directory.
+
+Seven local regressions reproduced substitutions that previously scored
+and published. The positive run retains all 34 authored rows, preserves
+context-required abstentions, and keeps validation references outside
+construction. This is exposed-development software evidence. Independent
+legal fidelity and pretrained decoder quality remain pending.
 
 ## Fixed Qwen population comparison and bounded CPU linear diagnostic — 2026-11-14
 
@@ -4206,6 +4235,22 @@ The controlled signed fictional cases covered an accepted current observation an
 The separate ordinary run passed 11 cases across seven functions, including seven new cases and four retained v428 controls. Collection, calls, and JUnit order matched. [Ordinary software qualification](/tmp/Root-Phase2-physical-V4-current-review-existing-ordinary11-v499-53uwhlI7/actual-Phase2-physical-v4-current-review-ordinary11-closed-small-v499.json) · [Two-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-v4-current-review-exact2-ordinary11-three-FF-publication-v499.json)
 
 
+### Bind the default viewer corpus to the reviewed law
+
+For the selected physical V4 component, the release coordinator checks each
+reviewed legal ID and raw source CID against the literal captured law text
+in the default Corpus Parquet view. It refuses missing, duplicate, or
+different selected rows. Unselected corpus entries can remain in a larger
+package. The official dual-view profile uses the captured Parquet text for
+the viewer comparison and retains the signed official HTML identity for
+review provenance.
+
+The original signed fictional fixture accepted a package whose visible
+text differed from the captured law after its package and metadata were
+rebuilt. The existing local admission shard now selects changed text,
+changed source CID, missing-row and duplicate-row refusals, and an
+unselected-source control.
+
 ## Evidence553 — Same-live checked Native evidence for physical V4 release
 
 The opt-in physical V4 release path binds independently selected current review to one checked theorem from the exact planned whole-norm request, realization, and retained Native packet. The direct R5 run built 10 modules and checked 30 conditional obligations on signed fictional inputs. The release replay joined one selected conditional theorem using the original live handle on the same native thread. The selected premise remained quantified, and Lean reported an empty axiom inventory. The join executed no extra compiler commands. [Direct R5 result](/tmp/Root-Phase2-V4-checked-native-existing-R5-v504-Qe09yc6x/actual-original-R5-physical-v4-current-review-checked-native-join-v504.json)
@@ -6088,6 +6133,24 @@ projection failures remain in the qualification record.
 The existing proof-feedback step now selects the historical replay suite.
 Its exact collected set grew from 178 to 261 and retained every earlier
 case. All 261 passed locally using the existing Z3 4.15.4 dependency.
+
+### Bind deterministic feedback to the selected proof
+
+The feedback builder now checks that the deterministic attempt proved the
+selected proposition and met the final route's required trust. A passed
+precheck, a cancelled route, or a deterministic proof below a kernel
+requirement leaves the attempted route visible without positive feedback.
+The terminal route must still retain deterministic proof authority.
+The routed statement and any supplied obligation and formula identities
+must match the selected input. An explicit false still suppresses
+deterministic feedback. Historical records retain their original bytes and
+content identities.
+
+Eight fictional controls reproduced positive feedback without the selected
+proof, including one downgraded terminal result. The two valid-process
+controls also passed on the original code. The final local proof-feedback
+and historical replay suites passed 186 cases. The graph control used the
+existing in-process structural route.
 
 ### Local reviewed-retrieval contracts
 
