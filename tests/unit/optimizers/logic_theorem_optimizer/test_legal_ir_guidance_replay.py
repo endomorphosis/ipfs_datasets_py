@@ -5,7 +5,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from contextlib import contextmanager
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -195,6 +197,88 @@ def test_signed_current_revalidation_emits_content_addressed_bounded_update(
         "repair-lane:deontic-compiler",
     }
     assert first.to_dict()["report_sha256"].startswith("sha256:")
+
+
+def test_replacement_cannot_pair_a_corrected_payload_with_the_previous_receipt(
+    tmp_path, monkeypatch,
+) -> None:
+    policy = _policy()
+    selected = tmp_path / "selected.compiler-guidance-distillation.json"
+    correction = tmp_path / "corrected.json"
+    original = _candidate_payload(policy)
+    revised = _candidate_payload(policy, top_feature_groups={"logic_view_contract": 77})
+    _write_report(selected, original)
+    _write_report(correction, revised)
+    previous = load_historical_compiler_guidance_reports([selected]).reports[0]
+    old_receipt = _receipt_mapping(previous, GuidanceRevalidationContext.for_report(previous, policy))
+    reopened = []
+    original_open = Path.open
+
+    @contextmanager
+    def replace_after_read(path, *args, **kwargs):
+        with original_open(path, *args, **kwargs) as stream:
+            yield stream
+        if path == selected:
+            reopened.append(path)
+            if len(reopened) == 1:
+                correction.replace(selected)
+
+    observed = []
+
+    def replay_previous(report, context):
+        observed.append((report.content_digest, report.payload["top_feature_groups"]))
+        return old_receipt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", replace_after_read)
+        loaded = load_historical_compiler_guidance_reports([selected])
+
+    first = LegalIRGuidanceReplay(policy=policy, revalidator=replay_previous).run(loaded)
+    assert first.accepted_count == 1
+    assert observed == [(previous.content_digest, original["top_feature_groups"])]
+    assert reopened == [selected]
+
+    stale = LegalIRGuidanceReplay(policy=policy, revalidator=replay_previous).run([selected])
+    assert stale.accepted_count == 0
+    assert GuidanceReplayRejection.RECEIPT_MISMATCH.value in stale.outcomes[0].rejection_reasons
+    assert observed[-1][0] != previous.content_digest
+    assert observed[-1][1] == revised["top_feature_groups"]
+    current = LegalIRGuidanceReplay(policy=policy, revalidator=_receipt_mapping).run([selected])
+    assert current.accepted_count == 1
+    assert current.feature_updates[0].report_digest == observed[-1][0]
+
+
+def test_report_size_limit_checks_observed_bytes_after_a_path_replacement(tmp_path, monkeypatch):
+    policy = _policy()
+    selected = tmp_path / "selected.compiler-guidance-distillation.json"
+    correction = tmp_path / "over-limit.json"
+    _write_report(selected, _candidate_payload(policy))
+    _write_report(correction, _candidate_payload(policy, top_feature_groups={"a" * 512: 1}))
+    limit = selected.stat().st_size
+    supplied = correction.read_bytes()
+    assert len(supplied) > limit
+    [bounded] = load_historical_compiler_guidance_reports([selected], max_report_bytes=limit).reports
+    assert bounded.promotion_candidate and bounded.byte_count == limit
+    original_open = Path.open
+    replaced = False
+
+    def replace_before_open(path, *args, **kwargs):
+        nonlocal replaced
+        if path == selected and not replaced:
+            correction.replace(selected)
+            replaced = True
+        return original_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", replace_before_open)
+        [report] = load_historical_compiler_guidance_reports([selected], max_report_bytes=limit).reports
+
+    assert replaced
+    assert report.load_error == "report_size_limit_exceeded"
+    assert not report.promotion_candidate
+    assert not report.payload
+    assert report.byte_count == len(supplied)
+    assert report.content_digest == f"sha256:{sha256(supplied).hexdigest()}"
 
 
 def test_old_promotion_flag_is_only_candidate_eligibility(tmp_path) -> None:

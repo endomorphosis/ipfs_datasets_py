@@ -203,12 +203,18 @@ def guidance_replay_digest(value: Any, *, prefixed: bool = True) -> str:
     return f"sha256:{digest}" if prefixed else digest
 
 
-def _path_digest(path: Path) -> str:
-    digest = hashlib.sha256()
+def _report_snapshot(path: Path, byte_limit: int) -> tuple[bytes | None, str, int]:
+    """Hash exactly the report bytes read, retaining the body only within the parser bound."""
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return "sha256:" + digest.hexdigest()
+        data: bytes | None = handle.read(byte_limit + 1)
+        byte_count = len(data)
+        digest = hashlib.sha256(data)
+        if byte_count > byte_limit:
+            data = None
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+                byte_count += len(chunk)
+    return data, "sha256:" + digest.hexdigest(), byte_count
 
 
 def _without_signature(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -571,15 +577,13 @@ def load_historical_compiler_guidance_reports(
         raise GuidanceInventoryError("max_report_bytes must be positive")
     reports: list[HistoricalGuidanceReport] = []
     for path in _report_paths(inputs):
-        byte_count = path.stat().st_size
-        digest = _path_digest(path)
+        data, digest, byte_count = _report_snapshot(path, limit)
         load_error = ""
         payload: Mapping[str, Any] = {}
-        if byte_count > limit:
+        if data is None:
             load_error = "report_size_limit_exceeded"
         else:
             try:
-                data = path.read_bytes()
                 decoded = json.loads(data)
                 if not isinstance(decoded, Mapping):
                     load_error = "report_root_not_mapping"
