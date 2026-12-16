@@ -6465,6 +6465,25 @@ AMD64 archive path were not exercised. The fixtures establish technical
 behavior only. The Title 10 pilot still needs independent current legal
 reviews. No decoder, training or corpus admission follows from this run.
 
+## Apply caller evidence ceilings to proof reuse
+
+The proof store checks the actual evidence authority on each returned entry.
+A low store trust label cannot satisfy a lower evidence ceiling by itself.
+When callers specify both ceilings, both apply to direct lookups, entries
+refetched by get, and results returned through single-flight coordination.
+The coordinator checks both the producer acknowledgment and the exact
+published generation shared with a waiting caller. An ineligible caller
+receives an insufficient-authority result while the stored entry remains
+available to callers whose ceilings permit it.
+
+Twelve authored cases reproduced incorrect acceptance across the original
+and intermediate implementations. They cover a row replacement during get, a
+lower-ceiling caller joining a flight, and serialization returning a different
+observation. The coordinator binds the stored entry, attempt record and
+handoff to one canonical snapshot. All 469 selected memory-mode cases passed.
+The new persistence regression uses the existing managed SQL suite. Its
+fixture was checked without opening a database, and the test remains unrun.
+
 ## Keep external benchmark answers and references fixed during scoring
 
 LIR-23 covers measurement of pipeline outcomes. The external expert
