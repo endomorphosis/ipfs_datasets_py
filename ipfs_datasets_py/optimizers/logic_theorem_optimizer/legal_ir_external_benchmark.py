@@ -260,8 +260,9 @@ class ProofObligationExpectation:
 class DecompilerExpectation:
     """Expected decompiler surface behavior for an external benchmark packet.
 
-    Term rules govern scoring when supplied. Otherwise the output must match
-    the complete expected reading after the same case and Unicode normalization.
+    Term rules allow equivalent whitespace runs within phrases. Otherwise the
+    output must match the complete expected reading after case and Unicode
+    normalization.
     """
 
     expected_reading: str = ""
@@ -979,8 +980,13 @@ def _decompiler_score(
     output = (prediction.get("decompiled_text") or prediction.get("decompiler_output")
               or prediction.get("round_trip_text"))
     text = term_key(output.strip()) if isinstance(output, str) else ""
-    missing_terms = tuple(term for term in expected.required_terms if term_key(term) not in text)
-    forbidden_hits = tuple(term for term in expected.forbidden_terms if term_key(term) in text)
+    term_text = re.sub(r"\s+", " ", text)
+
+    def contains_term(term: str) -> bool:
+        return re.sub(r"\s+", " ", term_key(term)) in term_text
+
+    missing_terms = tuple(term for term in expected.required_terms if not contains_term(term))
+    forbidden_hits = tuple(term for term in expected.forbidden_terms if contains_term(term))
     reading_matches = None
     if not expected.required_terms and not expected.forbidden_terms:
         reading_matches = bool(text) and text == term_key(expected.expected_reading.strip())

@@ -6479,3 +6479,12 @@ different pairs. This includes every three-vertex directed graph with
 optional loops as a reference, with two comparisons per reference.
 NetworkX was used only for the independent check. These results do
 not establish legal source correspondence, admission or Lean proof.
+
+The external benchmark folds whitespace runs when comparing required
+and forbidden phrases. A line break inside “may ignore” now triggers
+the same refusal as a space. A required phrase can still span a line
+break. Punctuation, authored substring matching, and the exact-reading
+comparison retain their existing behavior. In local fixtures, five of
+the eight new cases failed before the fix. All eight and all 531
+existing benchmark, semantic scoring, promotion and split checks passed
+after the fix.

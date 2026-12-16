@@ -668,6 +668,47 @@ def test_external_benchmark_compares_canonical_unicode_decompiler_terms(
 
 
 @pytest.mark.parametrize(
+    ("required", "forbidden", "output", "reason"),
+    [
+        pytest.param("shall not", "may ignore", "Agency SHALL\r\nNOT act.", None, id="required-line-break"),
+        pytest.param("shall not", "may ignore", "Agency shall\u00a0not act.", None, id="required-nonbreaking-space"),
+        pytest.param("publish", "may ignore", "Publish, or MAY\n IGNORE it.", "decompiler_forbidden_terms_present", id="forbidden-line-break"),
+        pytest.param("publish", "may\tignore", "Publish, or may ignore it.", "decompiler_forbidden_terms_present", id="forbidden-authored-tab"),
+        pytest.param("publish\t notice", "optional", "Publish notice.", None, id="required-authored-spacing"),
+        pytest.param("conflict", "may ignore", "Conflicted agency.", None, id="authored-substring-retained"),
+        pytest.param("shall not", "may ignore", "Agency shallnot act.", "decompiler_missing_required_terms", id="missing-word-separator"),
+        pytest.param("publish", "may ignore", "Publish, or may. Ignore it.", None, id="punctuation-retained"),
+    ],
+)
+def test_external_benchmark_compares_decompiler_terms_across_layout_whitespace(
+    required: str, forbidden: str, output: str, reason: str | None,
+) -> None:
+    from dataclasses import replace
+
+    packet, control = _packets()
+    expected = replace(
+        packet.decompiler_expectations,
+        required_terms=(required,),
+        forbidden_terms=(forbidden,),
+    )
+    packet = replace(packet, decompiler_expectations=expected)
+    prediction = {**_prediction(packet), "packet_digest": packet.digest, "decompiled_text": output}
+
+    report = evaluate_external_legal_expert_benchmark((packet, control), [prediction, _prediction(control)])
+    result, retained = report.packet_results
+    detail = result.detail["decompiler_expectations"]
+
+    assert result.accepted is (reason is None)
+    assert result.block_reasons == ((reason,) if reason else ())
+    assert detail["missing_required_terms"] == ([required] if reason == "decompiler_missing_required_terms" else [])
+    assert detail["forbidden_terms_present"] == ([forbidden] if reason == "decompiler_forbidden_terms_present" else [])
+    assert result.scores["decompiler_expectations"] == (pytest.approx(2 / 3) if reason else 1.0)
+    assert retained.accepted
+    assert packet.decompiler_expectations == expected
+    assert prediction["decompiled_text"] == output
+
+
+@pytest.mark.parametrize(
     ("output_field", "output", "block"),
     [
         pytest.param(None, None, "decompiler_output_missing", id="missing-output"),
