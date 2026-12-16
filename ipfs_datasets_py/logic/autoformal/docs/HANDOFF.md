@@ -224,7 +224,8 @@ target rechecks feedback content after reading the selected sample.
 The Hammer runner checks the returned goal and any supplied obligation or
 formula identifiers before it creates guidance and receipts. When a router
 is used, its recorded checked statement and identifiers must also agree.
-The same check applies to results from injected proof producers.
+The same check applies to results from injected proof producers. Guidance
+keeps the selected obligation ID when the caller adds candidate annotations.
 
 Local software checks passed 2,095 distinct cases across the kernel, in-memory
 cache and feedback selections. One optional Z3 test skipped. The mock

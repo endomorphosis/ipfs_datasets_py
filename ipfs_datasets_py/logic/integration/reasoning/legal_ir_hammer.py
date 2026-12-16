@@ -254,9 +254,7 @@ class LegalIRHammerRunner:
             candidate_metadata = {
                 "legal_ir_view": obligation.legal_ir_view,
                 "logic_family": obligation.logic_family,
-                "obligation_id": obligation.obligation_id,
                 "obligation_kind": obligation.kind,
-                "proof_obligation_ids": [obligation.obligation_id],
                 "target_component": obligation.legal_ir_view,
                 "target_metrics": self._target_metrics_for_obligation(obligation),
                 "premise_security": premise_security.to_dict(),
@@ -265,6 +263,8 @@ class LegalIRHammerRunner:
                 "premise_security_schema_version": (LEGAL_IR_PREMISE_SECURITY_SCHEMA_VERSION),
                 **dict(obligation.metadata),
                 **dict(extra_candidate_metadata or {}),
+                "obligation_id": obligation.obligation_id,
+                "proof_obligation_ids": [obligation.obligation_id],
             }
             artifact = HammerGuidanceArtifact.from_hammer_result(
                 result,

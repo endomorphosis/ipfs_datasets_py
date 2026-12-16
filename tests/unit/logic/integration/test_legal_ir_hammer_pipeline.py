@@ -172,6 +172,29 @@ def test_hammer_guidance_requires_the_returned_proof_to_match_the_selected_oblig
         assert receipt.input_formula_id == checked.formula_id
 
 
+@pytest.mark.parametrize("conflicting", [False, True], ids=["annotation", "foreign-proof-ids"])
+def test_hammer_guidance_keeps_the_selected_identity_when_candidate_metadata_is_added(conflicting):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import generate_legal_ir_proof_obligations
+
+    document = _document()
+    selected = next(obligation for obligation in generate_legal_ir_proof_obligations(document)
+                    if obligation.kind == "knowledge_graph_edge_typing")
+    extra = {"case_label": "local graph fixture"}
+    if conflicting:
+        extra.update(obligation_id="another-reviewed-obligation",
+                     proof_obligation_ids=["another-reviewed-obligation"])
+    runner = LegalIRHammerRunner(config=LegalIRHammerConfig(
+        required_trust_level="deterministic", enabled_proof_routes=("deterministic_graph",),
+    ), backends=[])
+    report = runner.prove(document, obligations=[selected], premises=[], extra_candidate_metadata=extra)
+    guidance, = report.artifacts
+    receipt, = report.reconstruction_receipts
+    assert guidance.trusted
+    assert guidance.obligation_id == receipt.obligation_id == selected.obligation_id
+    assert guidance.proof_obligation_ids == [selected.obligation_id]
+    assert guidance.metadata["case_label"] == extra["case_label"]
+
+
 def test_legal_ir_hammer_runner_can_require_kernel_verified_reconstruction() -> None:
     calls = []
 
