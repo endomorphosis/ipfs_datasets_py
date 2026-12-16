@@ -197,21 +197,22 @@ def test_decoder_reconstructs_separate_temporal_deadline_once():
     )
     assert temporal_phrase.text == "within 10 days after application"
     assert temporal_phrase.spans == [element["temporal_constraint_details"][0]["span"]]
-    assert norm.temporal_constraints[0]["value"] == "10 days after application"
+    assert norm.temporal_constraints[0]["value"] == "within 10 days after application"
 
 
 def test_decoder_does_not_duplicate_recipient_already_in_action_slot():
-    _, norm, _ = _decode("The Director shall issue a permit.")
-    recipient_norm = replace(
-        norm,
-        action="provide notice to the applicant",
-        recipient="to the applicant",
-    )
+    _, norm, _ = _decode("The Director shall provide notice to the applicant.")
+    recipient_norm = replace(norm, recipient="to the applicant")
 
     decoded = decode_legal_norm_ir(recipient_norm)
 
     assert decoded.text == "Director shall provide notice to the applicant."
-    assert [phrase.slot for phrase in decoded.phrases] == ["actor", "modality", "action"]
+    assert [phrase.slot for phrase in decoded.phrases if not phrase.provenance_only] == [
+        "actor", "modality", "action"
+    ]
+    recipient, = [phrase for phrase in decoded.phrases if phrase.slot == "recipient"]
+    assert recipient.provenance_only
+    assert recipient.spans == [norm.field_spans["action_recipient"]]
 
 
 def test_decoder_preserves_unresolved_reference_exception_without_clearing_repair():
@@ -278,7 +279,10 @@ def test_decoder_makes_lossy_temporal_ir_visible():
     lossy_decoded = decode_legal_norm_ir(lossy_norm)
 
     assert decoded.text == "Director shall issue a permit within 10 days after application."
-    assert lossy_decoded.text == "Director shall issue a permit."
+    assert lossy_decoded.text == "Director shall issue a permit after application."
+    assert "10 days" not in lossy_decoded.text
+    without_both = replace(lossy_norm, procedure={})
+    assert decode_legal_norm_ir(without_both).text == "Director shall issue a permit."
     assert decoded.text != lossy_decoded.text
     assert all(phrase.slot != "temporal_constraints" for phrase in lossy_decoded.phrases)
 

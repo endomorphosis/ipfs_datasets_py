@@ -20,6 +20,7 @@ on:
       - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
       - "tests/unit_tests/logic/deontic/test_deontic_formula_builder.py"
       - "tests/unit_tests/logic/deontic/test_deontic_exports.py"
+      - "tests/unit_tests/logic/deontic/test_deontic_decoder.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
       - "ipfs_datasets_py/logic/autoformal/**"
@@ -94,6 +95,7 @@ on:
       - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
       - "tests/unit_tests/logic/deontic/test_deontic_formula_builder.py"
       - "tests/unit_tests/logic/deontic/test_deontic_exports.py"
+      - "tests/unit_tests/logic/deontic/test_deontic_decoder.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
       - "ipfs_datasets_py/logic/autoformal/**"
@@ -712,8 +714,10 @@ jobs:
           tests/unit/logic/test_family_qualification.py \
           tests/unit/logic/test_deontic_formula_omission_integration.py \
           tests/unit/logic/test_deontic_formula_omission_readiness.py \
+          tests/unit/logic/test_deontic_procedure_decoder_overlap.py \
           tests/unit_tests/logic/deontic/test_deontic_formula_builder.py \
           tests/unit_tests/logic/deontic/test_deontic_exports.py \
+          tests/unit_tests/logic/deontic/test_deontic_decoder.py \
           tests/unit/logic/formalization/autoencoder/test_alignment_richer_experiment.py::test_foreign_construction_cannot_score_as_the_selected_panel_input \
           tests/unit/logic/formalization/autoencoder/test_alignment_richer_experiment.py::test_retained_construction_alias_cannot_change_a_later_panel_score \
           tests/unit_tests/logic/deontic/test_legal_norm_ir.py \

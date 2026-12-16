@@ -127,6 +127,14 @@ modules, including the unresolved-reference warnings and cap controls.
 These local software checks do not change either statutory worksheet,
 supply independent reviews or establish a new Lean result.
 
+For LIR-23, the decoder now renders a shared receipt and trigger once.
+Four regressions reproduced duplicate wording. The same 148 procedure
+and source-fidelity checks passed after the fix. A separate comparison
+found the same three older decoder failures before and after that change.
+The revised fixtures retain the deadline comparator and provenance-only
+recipient. Removing the deadline alone still leaves its independent
+event anchor. Removing both removes the full qualification.
+
 ## Proof reuse across callers and invalidation
 
 For LIR-14, LIR-15 and LIR-22, check the [cache rules](ARCHITECTURE.md#proof-cache-identity-and-authority)

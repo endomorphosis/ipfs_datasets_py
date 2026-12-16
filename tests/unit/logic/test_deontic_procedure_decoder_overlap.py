@@ -144,3 +144,79 @@ def test_conflicting_direction_is_not_hidden_by_shared_wording(slot):
         norm.procedure["event_relations"][0]["relation"] = "before"
     decoded = decode_legal_norm_ir(norm)
     assert any(phrase.slot == "procedure" and not phrase.provenance_only for phrase in decoded.phrases)
+
+
+RECEIPT = "Upon receipt of an application"
+RECEIPT_SOURCE = RECEIPT + ", the Bureau shall inspect the premises before approval."
+
+
+def receipt_norm():
+    element, = extract_normative_elements(RECEIPT_SOURCE)
+    return LegalNormIR.from_parser_element(element)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_one_receipt_preserves_the_trigger_and_receiving_event(reverse):
+    norm = receipt_norm()
+    rows = norm.procedure["event_relations"]
+    trigger, received, order = rows
+    assert (trigger["relation"], received["relation"], order["relation"]) == (
+        "triggered_by_receipt_of", "receives", "before"
+    )
+    assert trigger["span"] == received["span"] == [0, len(RECEIPT)]
+    if reverse:
+        rows[:2] = [received, trigger]
+    original = deepcopy(norm)
+    formula = build_deontic_formula_record_from_ir(norm)
+    decoded = decode_legal_norm_ir(norm)
+    assert decoded.text.count(RECEIPT) == 1
+    assert "inspect the premises before approval" in decoded.text
+    assert not any(item.slot == "procedure_connector" for item in decoded.phrases)
+    phrases = [item for item in decoded.phrases if item.slot == "procedure"]
+    assert [(item.text, item.spans, item.provenance_only) for item in phrases] == [
+        (RECEIPT, [[0, len(RECEIPT)]], False),
+        (RECEIPT, [[0, len(RECEIPT)]], True),
+    ]
+    exported = build_decoder_record_from_ir(norm)
+    evidence = [row for row in exported["phrase_provenance"] if row["slot"] == "procedure"]
+    assert [row["provenance_only"] for row in evidence] == [False, True]
+    assert formula == build_deontic_formula_record_from_ir(norm)
+    assert formula["formula"].count("ProcedureUponReceiptApplication(x)") == 1
+    assert norm == original
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("change", [
+    {"source_id": "another-source"}, {"source_span": [False, 30]},
+    {"span": [0.0, 30]}, {"support_span": [0, 29]}, {"span": []},
+    {"anchor_event": "report"}, {"direction": "before"}, {"relation": "after"},
+    {"raw_text": "Upon receipt of a report"},
+])
+def test_conflicting_receipt_records_do_not_suppress_evidence(index, change):
+    norm = receipt_norm()
+    norm.procedure["event_relations"][index].update(change)
+    decoded = decode_legal_norm_ir(norm)
+    phrases = [item for item in decoded.phrases if item.slot == "procedure"]
+    assert len(phrases) == 2
+    assert not any(item.provenance_only for item in phrases)
+
+
+@pytest.mark.parametrize("repeat_index", [0, 1])
+def test_receipt_pairing_never_suppresses_a_second_occurrence_or_extra_relation(repeat_index):
+    norm = receipt_norm()
+    trigger, received, _ = norm.procedure["event_relations"]
+    repeated = deepcopy([trigger, received][repeat_index])
+    source = norm.source_text + ", " + RECEIPT
+    second = dict(repeated, span=[source.rindex(RECEIPT), len(source)])
+    # A second occurrence cannot be paired with the first occurrence.
+    other = [trigger, received][1 - repeat_index]
+    separate = replace(norm, source_text=source, procedure={"event_relations": [other, second]})
+    assert decode_legal_norm_ir(separate).text.count(RECEIPT) == 2
+    # Pairing is one-to-one, even if multiple records quote the same bytes.
+    rows = [repeated, trigger, received, second]
+    decoded = decode_legal_norm_ir(replace(norm, source_text=source, procedure={"event_relations": rows}))
+    assert decoded.text.count(RECEIPT) == 3
+    phrases = [item for item in decoded.phrases if item.slot == "procedure"]
+    assert len(phrases) == 4
+    assert sum(item.provenance_only for item in phrases) == 1
+    assert phrases[-1].spans == [second["span"]]

@@ -56,6 +56,13 @@ It preserves the caller’s Boolean or list validation format. The
 separate from active formula blockers. Eligibility for checking supplies
 no proof or legal review.
 
+The [decoder](../../deontic/decoder.py) can receive two records for
+“Upon receipt of an application”. One records receipt of the application,
+the other identifies the inspection it triggers. It renders the phrase
+once when both records have the same verified source span and anchor.
+Both records keep their provenance. A different occurrence, an extra
+relation or conflicting source evidence stays visible.
+
 ## Proof feedback and evaluation
 
 The [proof router](../../integration/reasoning/legal_ir_proof_router.py)
