@@ -306,6 +306,45 @@ typed expression and source occurrence but require different generated
 instances. Validation regenerates the project against the current graph.
 The single-definition realization profile refuses multiple definitions.
 
+### Checking a two-definition dependency
+
+The source-bound V2 preparation and native APIs accept the explicit pair
+`instance_identity_profile="reviewed-source-use/v1"` and
+`definition_application_profile="nested-whole-norm-definition-expansion/v1"`.
+Start with V4 preservation of the complete reviewed source component. Pass
+the same independently pinned component inputs, graph, admission and
+original review arguments through preparation, validation and native
+replay. A stored packet cannot select the profile.
+
+This profile requires four distinct occurrences. One unary Object
+definition uses a governing unary definition in its ordered Boolean body.
+Each has its own direct norm use. Both definitions must agree on the
+governing occurrence, role, binder, paths and interpretation. The nested
+application cites the graph edge. Each direct norm cites its own reviewed
+use record. No third review is inferred. The original assumptions, modal
+payloads and child modules remain intact.
+
+The constructive interpretation first realizes the governing definition.
+It evaluates the dependent body in that interpretation and proves both
+definitions in the final model. Independently, for arbitrary original
+atoms the generator derives the intermediate definition from the two
+original source premises. It expands the first norm with this derived
+body. The direct use of the governing definition needs only its own
+premise. Mixed evaluations use the Object restriction of the mixed atoms.
+
+The four-unit example uses the existing ceiling of 40 obligations. Twenty
+come from the original units, four establish exact definition bodies and
+realizations, six check the three direct occurrences, four preserve the
+units under the constructed interpretation, and six check source expansion
+and equivalence for the dependency and the two norms. Extra obligations
+must fit the same ceiling. Larger populations, recursion, unselected head
+uses and substitutions inside opaque modalities are refused.
+
+The local component observation binds the retained compiler artifacts and
+the live result on the issuing thread. Even a clean build leaves actual
+source-definition truth, normative applicability, statutory interpretation,
+proof admission and release unresolved.
+
 ## Physical release comparisons
 
 The [release coordinator](guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity)

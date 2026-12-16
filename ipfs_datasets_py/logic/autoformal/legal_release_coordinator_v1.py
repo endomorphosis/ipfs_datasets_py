@@ -3135,7 +3135,8 @@ def observe_reviewed_source_bound_native_component_v1(
     native._live_entry_guard(6)
     entry = native._live_handle_entry(handle, reviewed_version=6, **profiles)
     _need(instance_identity_profile == "reviewed-source-use/v1"
-          and definition_application_profile == "whole-norm-definition-expansion/v1",
+          and definition_application_profile in (
+              "whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1"),
           "source-bound component requires the joint source-use whole-norm profile")
     binary_pins = contracts.clone_json(expected_binary_sha256)
     contents, inventory = native._reviewed_retained_packet(packet_files)

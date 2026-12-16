@@ -7360,6 +7360,10 @@ def test_physical_v4_whole_project_requires_live_selection_before_wire_replay():
 
 @pytest.fixture(scope="module")
 def reviewed_source_bound_realization_native_control_v2(tmp_path_factory):
+    return _source_bound_realization_case(tmp_path_factory.mktemp("source-bound-realization-native-v2"))
+
+
+def _source_bound_realization_case(directory, *, nested=False):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
@@ -7367,8 +7371,7 @@ def reviewed_source_bound_realization_native_control_v2(tmp_path_factory):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments, _lir02_complete_case
 
-    directory = tmp_path_factory.mktemp("source-bound-realization-native-v2")
-    fixture = _lir02_complete_case(directory, source_owner, mixed=True)
+    fixture = _lir02_complete_case(directory, source_owner, mixed=True, nested=nested)
     source_inputs = _lir02_arguments(fixture)
     source_report = source_owner.prepare_bound_norm_component_v2(**source_inputs)
     args, replay = fixture["norm_fixture"].reviewed_assessment_arguments_v2(admission_owner, fixture["case"])
@@ -7397,7 +7400,8 @@ def reviewed_source_bound_realization_native_control_v2(tmp_path_factory):
         graph, admission, *args, **preservation_options)
     realization_options = {
         "expected_preservation_sha256": shared.reviewed_preservation_corpus_sha256(preservation),
-        "definition_application_profile": "whole-norm-definition-expansion/v1",
+        "definition_application_profile": ("nested-whole-norm-definition-expansion/v1"
+            if nested else "whole-norm-definition-expansion/v1"),
         **preservation_options,
     }
     realization = shared.prepare_reviewed_source_bound_definition_realization_corpus_v2(
@@ -7617,11 +7621,25 @@ def test_source_bound_release_current_review_refuses_stale_or_revoked_inputs(rev
 
 def test_reviewed_source_bound_native_installed_preserves_history_through_retained_and_original_handle_replay(
         bound_norm_installed_lake, reviewed_source_bound_realization_native_control_v2, tmp_path):
+    _assert_source_bound_component_replay(bound_norm_installed_lake,
+        reviewed_source_bound_realization_native_control_v2, tmp_path)
+
+
+def test_source_bound_nested_installed_lean_checks_all40_with_current_review(bound_norm_installed_lake, tmp_path):
+    case = _source_bound_realization_case(tmp_path, nested=True)
+    manifest = case[0][0].to_dict()
+    assert len(manifest["expected_modules"]) == 11
+    assert len(manifest["preservation_obligations"]) == 40
+    assert len(manifest["definition_application_obligations"]) == 6
+    _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_path)
+
+
+def _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_path):
     from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
 
     executable, binary_pins = bound_norm_installed_lake
-    operands, options = reviewed_source_bound_realization_native_control_v2
+    operands, options = case
     profiles = {
         key: options[key] for key in ("instance_identity_profile", "definition_application_profile")
     }
@@ -7705,3 +7723,95 @@ def test_native_report_requires_physical_line(base, synthetic_compiler, tmp_path
     assert receipt["build_passed"] is receipt["kernel_proofs_checked"] is False
     assert receipt['conditional_proofs_verified'] is False
     assert_no_authority(receipt)
+
+
+def test_source_bound_nested_lean_expands_both_reviewed_definitions(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+
+    reviewed_retained_no_tools_v2(monkeypatch)
+    operands, options = _source_bound_realization_case(tmp_path, nested=True)
+    prepared, preservation, graph, admission, *args = operands
+    checked = native.validate_reviewed_source_bound_definition_realization_native_v2(*operands, **options)
+    assert checked == prepared
+    manifest = prepared.to_dict()
+    dependent, parent, duty, permission = manifest["units"]
+    assert manifest["upstream_manifest"] == preservation.to_dict()
+    assert manifest["profile"].endswith("+reviewed-source-use/v1+nested-whole-norm-definition-expansion/v1")
+    assert manifest["support_profile"]["single_unary_Object_definition"] is False
+    assert manifest["support_profile"]["cross_unit_definition_application_proved"] is False
+    assert len(manifest["expected_modules"]) == 11
+    assert len(set(manifest["preservation_obligations"])) == 40
+    assert manifest["preservation_obligations"][:20] == preservation.to_dict()["preservation_obligations"]
+    assert manifest["definition_application_obligations"] == manifest["preservation_obligations"][-6:]
+    assert manifest["proof_status"] == "not_executed" and manifest["training_mask"] == 0
+    assert not any(manifest["authority"].values())
+    chain, first, second = manifest["definition_applications"]
+    assert [row["unit_id"] for row in (chain, first, second)] == [
+        dependent["unit_id"], duty["unit_id"], permission["unit_id"]]
+    assert [row["definition_unit_id"] for row in (chain, first, second)] == [
+        parent["unit_id"], dependent["unit_id"], parent["unit_id"]]
+    assert [len(row["target_typed_paths"]) for row in (chain, first, second)] == [1, 1, 2]
+    assert [first["definition_use_record_cid"], second["definition_use_record_cid"]] == [
+        row["record_cid"] for row in graph["definition_use_records"]]
+    edge, = [row for row in graph["graph"]["edges"] if row["relation"] == "USES_DEFINITION"
+             and row["evidence_cids"] == [dependent["graph_ast_record_cid"], parent["graph_ast_record_cid"],
+                                           graph["admission_record"]["record_cid"]]]
+    assert chain["definition_edge_cid"] == edge["record_cid"]
+    assert chain["expanded_typed_expression"] == first["definition_typed_expression"]
+    assert chain["definition_typed_expression"] == second["definition_typed_expression"]
+    for row in (first, second):
+        expanded = json.loads(row["expanded_typed_expression"])
+        for replacement in row["replacement_records"]:
+            atom = shared._reviewed_definition_application_at(expanded, replacement["target_typed_path"])
+            assert atom["symbol"] == "QualifiedForAppointment"
+            assert atom["arguments"][0]["symbol"] == replacement["target_argument"]["symbol"]
+    assert [r["target_argument"]["symbol"] for r in second["replacement_records"]] == ["officer", "supervisor"]
+    source = dict(prepared.files)[manifest["expected_modules"][-2].replace(".", "/") + ".lean"]
+    assert "governingObjectAtoms base atoms" in source
+    assert source.count("#print axioms ") == 20
+    conditional = next(row for row in manifest["theorem_bindings"]
+                       if row["theorem"].endswith(f'.unit_{duty["ordinal"]}_whole_norm_definition_expansion'))
+    assert dependent["instance_module"] + ".typedSourceAst" in conditional["declaration"]
+    assert parent["instance_module"] + ".typedSourceAst" in conditional["declaration"]
+    assert conditional["binding"]["desired_equivalence_hypothesis"] is False
+    for old_profile in (None, "whole-norm-definition-expansion/v1"):
+        old = {k: v for k, v in options.items() if k != "expected_realization_sha256"}
+        old["definition_application_profile"] = old_profile
+        with pytest.raises(ValueError, match="one complete definition"):
+            shared.prepare_reviewed_source_bound_definition_realization_corpus_v2(
+                preservation, graph, admission, *args, **old)
+
+    def replay_rows(damaged):
+        return shared._reviewed_definition_application_rows(
+            damaged["definition_applications"], damaged["selection"], damaged["units"],
+            definition_application_profile=options["definition_application_profile"])
+
+    for mutation in ("nested-path", "direct-owner", "governing-argument", "omitted-use", "reversed", "stale-donor"):
+        changed = json.loads(prepared.manifest_json)
+        nested, norm, other = changed["definition_applications"]
+        if mutation == "nested-path":
+            changed["selection"]["governing_edge"]["use"]["target_typed_paths"] = ["/root/arguments/0/arguments/0"]
+        elif mutation == "direct-owner":
+            changed["selection"]["occurrences"][0]["definition_unit_id"] = parent["unit_id"]
+        elif mutation == "governing-argument":
+            other["replacement_records"][1]["target_argument"]["symbol"] = "officer"
+        elif mutation == "omitted-use":
+            other["target_typed_paths"].pop()
+        elif mutation == "reversed":
+            changed["definition_applications"].reverse()
+        else:
+            norm["definition_typed_expression"] = nested["original_typed_expression"]
+            norm["definition_typed_expression_sha256"] = nested["original_typed_expression_sha256"]
+        with pytest.raises(ValueError):
+            replay_rows(changed)
+
+
+@pytest.mark.parametrize("hasher", ["reviewed_definition_realization_packet_sha256_v1",
+                                     "reviewed_physical_definition_realization_packet_sha256_v2"])
+def test_nested_definition_packets_require_source_bound_domain(hasher):
+    packet = (("build-receipt.json", b"{}"),)
+    profiles = dict(instance_identity_profile="reviewed-source-use/v1",
+                    definition_application_profile="nested-whole-norm-definition-expansion/v1")
+    assert len(native.reviewed_source_bound_definition_realization_packet_sha256_v2(packet, **profiles)) == 64
+    with pytest.raises(ValueError, match="source-bound"):
+        getattr(native, hasher)(packet, **profiles)

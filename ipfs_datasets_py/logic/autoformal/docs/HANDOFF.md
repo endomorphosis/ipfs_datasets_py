@@ -1,5 +1,26 @@
 # Current handoff
 
+## Checked nested definitions on a fictional source component
+
+LIR-09, LIR-14 and LIR-21. The existing source-bound V2 realization
+route now supports [one governing dependency and two direct uses](ARCHITECTURE.md#checking-a-two-definition-dependency).
+The default profile still requires one definition. The explicit nested
+profile consumes both original ASTs, their reviewed edge and both norm
+use records. It derives the replacement for the dependent definition
+before substituting into the duty and preserves both argument positions
+in the mixed permission.
+
+Lean 4.34.1 checked 40 distinct conditional obligations in 11 modules.
+All reported empty axiom dependencies. The installed test replayed the
+original packet through the current-review consumer. All 46 selected
+software cases passed, including refusal of changed owners and paths.
+The fixture grants no proof, training, corpus or release authority.
+Keep the original physical replay below separate from this fresh build.
+
+Next, check incremental invalidation when the governing definition
+changes while both norm texts stay fixed. Keep the §101 scope, §7213
+approval readings and §7214 alternatives pending independent review.
+
 ## Verify the physical release against reviewed sources
 
 LIR-09, LIR-14 and LIR-21. V2 and both V3 transports previously accepted
@@ -15,13 +36,8 @@ The checks distinguish the governing link from inverse containment and
 reject missing, reversed, duplicate, ordinal-altered and evidence-altered
 applications. [Retained replay](guides/legal_corpus_graph_exchange.md#replaying-retained-v4-inputs)
 recovered the original component in a fresh process after fixture cleanup.
-All 20 preservation obligations remain uncompiled. The reviewed fixture
+The 20 obligations in that retained packet remain uncompiled. The fixture
 has no authority for training, corpus admission or publication.
-
-Next, compare the nested application with the single-definition
-realization contract. Preserve the refusal for unsupported multi-definition
-proofs. The §101 context, §7213 approval readings and two §7214 alternatives
-still need independent review.
 
 ## Follow the selected definition through the graph
 

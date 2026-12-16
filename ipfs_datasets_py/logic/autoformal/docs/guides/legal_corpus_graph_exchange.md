@@ -165,6 +165,20 @@ The default V1 byte replay still has a separate scope. It cannot certify
 the physical viewer checks. Local physical replay grants no statutory,
 proof, training, publication or remote-readback authority.
 
+### Checking nested definitions in a live component
+
+Use the source-bound V2 realization API with
+`reviewed-source-use/v1` and `nested-whole-norm-definition-expansion/v1`.
+The [two-definition contract](../ARCHITECTURE.md#checking-a-two-definition-dependency)
+keeps the dependent definition separate from its governing definition.
+Supply the original source history and reviewed graph. Reuse the same
+selector pair for the native build, receipt and packet hashing, and
+`observe_reviewed_source_bound_native_component_v1`. The observation
+requires the original verified handle on the issuing thread, the complete
+packet, independent compiler and compiled-module pins, and current review
+inputs. Saved JSON cannot replace a live handle. An observed conditional
+build leaves proof qualification pending.
+
 ### Replaying retained V4 inputs
 
 The V4 request binds the original law and entity bytes. Save its original

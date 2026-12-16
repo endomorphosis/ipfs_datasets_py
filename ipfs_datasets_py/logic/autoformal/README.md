@@ -90,7 +90,10 @@ retains the same choice. [Physical release replay](docs/guides/legal_corpus_grap
 requires the viewer package and the materialized entity crosswalk to
 agree with the reviewed graph and law records. The [retained evidence checks](docs/ARCHITECTURE.md#retained-type-observations-and-storage)
 reject conflicting diagnostics and stale store observations. The fictional
-project remains uncompiled and provides no statutory admission.
+physical replay remains separate from the [nested Lean check](docs/ARCHITECTURE.md#checking-a-two-definition-dependency).
+A fresh source-bound build checked 40 conditional obligations across
+two definitions and two norms. The underlying legal interpretation
+remains a fixture and grants no statutory admission.
 
 The explicit `reviewed-source-use/v1` mode keeps disjoint, currently reviewed source uses separate even when their IR is identical; default profiles retain their existing refusals. Separate software cohorts passed **102** and **26** cases, and **two installed Lean cases** checked 15 named preservation obligations each. [Exact source-bound evidence](../../../docs/autoformalization/evidence/legal-ir-reviewed-source-use-bindings-20261115.json) preserves failures and qualification limits; these fictional reviewed units establish no statutory meaning, model, training or corpus authority.
 
