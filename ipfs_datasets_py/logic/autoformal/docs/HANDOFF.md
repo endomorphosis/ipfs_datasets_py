@@ -1,5 +1,39 @@
 # Current handoff
 
+## Lean verifier v6 and independent review evidence
+
+LIR-14 and LIR-15 now require `lean-kernel-verification/v6` for new
+accepted receipts and `bound-v2-coherent-coverage/v4` for current aggregate
+proof coverage. An escaped import could disappear during scanning. A
+theorem inside an unrecognized namespace or syntax quotation could be
+mistaken for a declaration at the root. V6 refuses these ambiguous
+inputs. Use explicit module names on one import line and ordinary scope
+commands on separate lines. The verifier checks the original receipt
+before constructor defaults can repair missing digests. It also checks
+the exact scalar types in the outcome and rejects conflicting diagnostics.
+
+Keep verifier v2 through v5 receipts and older coverage rows under their
+original identities. The new [v5 fixture](../../../../tests/fixtures/legal_ir/proof_cache/verifier_v5/fictional_bound_proof_record.json)
+replays a fictional pre-change receipt with an omitted quoted import.
+Its archival read and refusal of current authority are software checks.
+The separate 17-obligation sliced registry run predates v6. Run the
+existing pinned native and managed persistence checks on the new version
+when their owners select the resources. Retain the earlier limit failure.
+
+For LIR-05 and LIR-06, a valid signature over review inputs alone could
+let them count as independent process evidence. Both reviewed profiles
+now require a separate attachment for each obligation. The
+[review contract](ARCHITECTURE.md#proof-and-review-input-integrity) still
+allows supplemental subject material and independent records that cite it.
+The consumer also checks ordinary JSON types at callback exit.
+
+Six local software selections passed 2,825 distinct cases. One Z3 check
+skipped because the module was unavailable. The selections include 30
+fictional signed attachment cases and four callback shape controls.
+The checks used isolated pytest without project conftests. Neither pending
+§7214 worksheet changed. Independent review of the governing edition,
+definition and distinct uses remains open.
+
 ## What the Lean receipts establish
 
 For LIR-14 and LIR-22, a successful shell command used to give an audit
@@ -6702,7 +6736,7 @@ The examples are fictional. No model was fitted or real review issued.
 
 ## Lean diagnostic records and cache reuse
 
-LIR-14 and LIR-15 require `lean-kernel-verification/v5` for new
+The following historical LIR-14 and LIR-15 checks required `lean-kernel-verification/v5` for new
 acceptance and reuse. Receipt schema v3 and the adapter are unchanged.
 A JSON escape in an informational or warning message on stderr could
 hide a second dependency report from the raw-text check. A clean
@@ -6712,7 +6746,7 @@ now checks decoded diagnostic text too. Ordinary warnings remain valid.
 Inspect old records under their original verifier identity. The v4
 fixture came from the unchanged fictional producer at `bb2f51bf`.
 Verifier v2, v3 and v4 records cannot authorize current proof reuse.
-The SQL projection now requires `bound-v2-coherent-coverage/v3` to exclude
+At that time the SQL projection required `bound-v2-coherent-coverage/v3` to exclude
 old aggregate positives. Recheck obligations before claiming coverage.
 
 The same 47 targeted cases went from 23 failures to all passing.

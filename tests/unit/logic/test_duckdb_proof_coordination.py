@@ -461,6 +461,7 @@ def test_coordinator_ceiling_cannot_replace_an_existing_proof():
 
 @pytest.mark.parametrize("version", [
     "legacy", "bound-v2", "bound-v2-coherent-coverage/v1", "bound-v2-coherent-coverage/v2",
+    "bound-v2-coherent-coverage/v3",
 ])
 def test_coordinator_keeps_withheld_legal_rows_out_of_advisory_retry(version):
     from dataclasses import replace
@@ -470,7 +471,8 @@ def test_coordinator_keeps_withheld_legal_rows_out_of_advisory_retry(version):
     key = _unified_key(backend_version=version)
     old = replace(
         UnifiedProofEntry.from_typed_result(key, _theorem(), created_at=100.0),
-        result_payload={"property": LEGAL_FORMAL_OBLIGATION_COVERAGE}, entry_digest="",
+        result_payload={"property": LEGAL_FORMAL_OBLIGATION_COVERAGE,
+                        "complete_proof_contexts": [{"profile": "fictional"}]}, entry_digest="",
     )
     coordinator = _coordinator()
     coordinator.store._entries[key.digest] = old

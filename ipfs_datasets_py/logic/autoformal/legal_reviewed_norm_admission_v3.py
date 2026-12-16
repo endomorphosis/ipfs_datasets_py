@@ -406,7 +406,8 @@ def assess_reviewed_norm_admission_v3(preparation, registry, policy, reviews, *,
     excluded_ids.update(ref["dependency_artifact_id"] for ref in body["cross_references"])
     excluded_hashes.update(ref["dependency_sha256"] for ref in body["cross_references"])
     excluded_hashes.update(auth.digest(claim) for claim in detached["reviews"])
-    excluded_ids.update(legacy._nonprocess_document_ids(evidence, excluded_ids))
+    excluded_hashes.update(legacy._review_input_hashes(prepared))
+    excluded_ids.update(legacy._nonprocess_document_ids(evidence, excluded_ids, excluded_hashes))
     for claim in detached["reviews"]:
         key = keys.get(claim["key_id"])
         if any(claim["principal_id"] == actor["principal_id"] or claim["signer_did"] == actor["signer_did"]

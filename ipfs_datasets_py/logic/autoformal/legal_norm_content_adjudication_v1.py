@@ -503,6 +503,8 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
     "legal-mixed-parent-norm-response-population/v1",
     TEMPLATE_SCHEMA,
     "legal-norm-definition-applicability-template/v1",
+    REVIEWED_SUBJECT_SCHEMA,
+    "legal-reviewed-mixed-sort-norm-subject/v3",
     "legal-reviewed-norm-preparation/v2",
     "legal-reviewed-mixed-sort-norm-preparation/v3",
     "legal-bound-norm-component-preparation/v1",
@@ -520,31 +522,45 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
 })
 
 
-def _is_review_draft(raw):
-    """Classify bounded attachments without changing the bytes covered by signatures."""
-    # Keep every schema key, including duplicates. A reference to a draft
-    # inside an independent process record does not make that record a draft.
-    draft = object()
+def _is_review_input(raw, excluded_hashes):
+    """Identify whole review inputs without changing the bytes covered by signatures."""
+    root_draft = False
 
     def identify(pairs):
-        if any(key == "schema" and type(value) is str and value in _REVIEW_DRAFT_SCHEMAS
-               for key, value in pairs):
-            return draft
-        return None
+        # The final object hook for a top-level object sees its own members,
+        # including duplicate schema keys. A nested citation is not a draft.
+        nonlocal root_draft
+        root_draft = any(key == "schema" and type(value) is str and value in _REVIEW_DRAFT_SCHEMAS
+                         for key, value in pairs)
+        return dict(pairs)
 
     try:
-        return json.loads(raw, object_pairs_hook=identify, parse_int=lambda _: None) is draft
+        # Only bounded integers can occur in the signed inputs. Avoid converting
+        # arbitrary precision literals when inspecting opaque evidence.
+        document = json.loads(raw, object_pairs_hook=identify,
+                              parse_int=lambda text: int(text) if len(text) <= 20 else object())
+        if type(document) is dict and root_draft:
+            return True
+        # Also catch re-encoded copies of the precise subject projections,
+        # including schema-less lists. Do not inspect fragments of a report.
+        return (type(document) in (dict, list)
+                and norm_content_adjudication_sha256(document) in excluded_hashes)
     except json.JSONDecodeError as error:
-        # The JSON decoder handles UTF-8/16/32 and their byte order marks.
         return not error.doc.strip()
     except (ValueError, RecursionError):
-        # Non-JSON evidence may be opaque. Its existing identity checks still apply.
+        # A separate process record need not use the subject's JSON profile.
         return False
 
 
-def _nonprocess_document_ids(evidence, excluded_ids):
+def _review_input_hashes(prepared):
+    subject = prepared["subject"]
+    return {norm_content_adjudication_sha256(subject), norm_content_adjudication_sha256(prepared["units"]),
+            subject["ast_sha256"], subject["source_binding_sha256"], subject["context_packet_sha256"]}
+
+
+def _nonprocess_document_ids(evidence, excluded_ids, excluded_hashes):
     return {artifact_id for artifact_id, raw in evidence.items()
-            if artifact_id not in excluded_ids and _is_review_draft(raw)}
+            if artifact_id not in excluded_ids and _is_review_input(raw, excluded_hashes)}
 
 
 def _reviewed_owners():
@@ -1051,7 +1067,8 @@ def assess_reviewed_norm_admission_v2(preparation, registry, policy, reviews, *,
     excluded_hashes.update(ref["dependency_sha256"] for ref in body["cross_references"])
     excluded_hashes.update(auth.digest(claim) for claim in detached["reviews"])
     # Drafts can remain in signed context alongside independent process evidence.
-    excluded_ids.update(_nonprocess_document_ids(evidence, excluded_ids))
+    excluded_hashes.update(_review_input_hashes(prepared))
+    excluded_ids.update(_nonprocess_document_ids(evidence, excluded_ids, excluded_hashes))
     for claim in detached["reviews"]:
         key = keys.get(claim["key_id"])
         if any(claim["principal_id"] == actor["principal_id"] or claim["signer_did"] == actor["signer_did"]

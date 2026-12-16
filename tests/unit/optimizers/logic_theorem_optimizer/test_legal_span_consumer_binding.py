@@ -1909,3 +1909,37 @@ def test_reviewed_consumer_exit_cannot_precede_callback_entry(version, exit_offs
         assert consume(binding, rows, **current, consumer=observe) == "observed"
     assert callbacks == [rows]
     assert binding.receipt()["training_mask"] == binding.receipt()["evaluation_gold_mask"] == 0
+
+
+@pytest.mark.parametrize("version", ["v2", "v3"])
+@pytest.mark.parametrize("as_tuple", [True, False])
+def test_reviewed_consumer_exit_requires_ordinary_json_even_with_identical_digest(version, as_tuple):
+    if version == "v2":
+        _, _, _, rows, options = reviewed_public_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v2
+        consume = owner.consume_reviewed_source_span_binding_v2
+    else:
+        _, _, _, rows, options = reviewed_public_mixed_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v3
+        consume = owner.consume_reviewed_source_span_binding_v3
+    binding = prepare(rows, **options)
+    assert binding.receipt()["status"] == "ready"
+    calls = []
+
+    def replace_roles(detached):
+        ir = detached[0]["canonical_ir"]
+        roles = ir["argument_roles"]
+        assert type(roles) is list and roles
+        ir["argument_roles"] = tuple(roles) if as_tuple else list(roles)
+        assert digest(detached) == digest(rows)
+        calls.append(True)
+        return "observed"
+
+    inputs = reviewed_validation_inputs(options)
+    if as_tuple:
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="ordinary built-in JSON"):
+            consume(binding, rows, **inputs, consumer=replace_roles)
+    else:
+        assert consume(binding, rows, **inputs, consumer=replace_roles) == "observed"
+    assert calls == [True]
+    assert type(rows[0]["canonical_ir"]["argument_roles"]) is list

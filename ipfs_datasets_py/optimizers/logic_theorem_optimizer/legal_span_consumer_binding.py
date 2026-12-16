@@ -856,6 +856,9 @@ def _consume_reviewed_source_span_binding(binding, rows, *, _admission_version,
     finally:
         # Rejecting a stale result cannot undo callback side effects.
         _require(replay() >= entered_at, "review evaluation time rollback during consumption")
+        # The digest deliberately equates list and tuple arrays. Reviewed
+        # rows must still be ordinary JSON when the callback returns.
+        _preflight(consumed_rows)
         _check(binding._guards[0], consumed_rows, "detached complete reviewed consumer rows")
 
 

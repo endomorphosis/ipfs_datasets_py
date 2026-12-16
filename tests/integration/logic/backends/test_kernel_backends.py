@@ -1326,7 +1326,8 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # The two fixture constructors used below retain their exact previous ASTs.
 # Before the v5 stderr checks: d696ce1c6734de5b6853a05dc59b03a252cf31ff7a142df6442d19371a4e0038
 # Before strict sequence replay and manifest checks: 9b2fbaf17aa0b8a3c6e6d22a6889020986959e27980703658bd9595805e13011
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "d62cf0e28d807b5d793a16ee5a2ecdbb8eee7b6b076c89856e3506d5850c9dd3"
+# Before the verifier-v5 archival fixture: d62cf0e28d807b5d793a16ee5a2ecdbb8eee7b6b076c89856e3506d5850c9dd3
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "dd3b5d19cf8537f3c61ae904e51e556c94aaa44b7505897c91d6ac53f355200a"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -1482,7 +1483,7 @@ def _assert_lean_native_v3_proof_cache_round_trip(
         expected_proposition=obligation.statement, bounds=bounds))
     assert profile_outcome.result.status is ResultStatus.PROVED and profile_outcome.receipt.accepted
     assert profile_outcome.receipt.native_identity.actual_version == version
-    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v5"
+    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v6"
     context = dict(schema_version=LEGAL_PROOF_CONTEXT_SCHEMA_VERSION, jurisdiction="fictional",
         interpretation_digest=stable_digest({"fictional_interpretation": 1}),
         dependency_versions={"fictional-definition": stable_digest({"definition": 1}),
@@ -2058,7 +2059,8 @@ def test_lean_fresh_backend_receipt_explicitly_binds_current_verification_profil
 
 @pytest.mark.parametrize("profile", [None, "lean-kernel-verification/v0", True, {}, [], 1,
                                     "lean-kernel-verification/v1", "lean-kernel-verification/v2",
-                                    "lean-kernel-verification/v3", "lean-kernel-verification/v4"])
+                                    "lean-kernel-verification/v3", "lean-kernel-verification/v4",
+                                    "lean-kernel-verification/v5"])
 def test_lean_old_or_wrong_verification_profile_cannot_be_reissued_as_current(profile):
     outcome, _, _ = _bound_lean_outcome()
     value = copy.deepcopy(outcome.receipt.to_dict())
@@ -3134,3 +3136,160 @@ def test_lean_escaped_single_stdout_dependency_preserves_proof():
     assert json.loads(escaped) == json.loads(stdout)
     accepted, report, diagnostics = evaluate_lean_kernel_output(_lean_output(escaped), **expected)
     assert accepted and report.declaration == expected["declaration"] and diagnostics == ()
+
+
+@pytest.mark.parametrize("scope", ["«Law».Inner", "Δ", "Law.«Inner»", "\nLaw"])
+def test_lean_unsupported_namespace_cannot_attach_another_theorems_source(scope):
+    source = ("def wanted : True := True.intro\n"
+              f"namespace {scope}\n"
+              "theorem wanted : False → False := fun h => h\n"
+              f"end {scope}\n")
+    with pytest.raises(LeanKernelError):
+        _bound_lean_outcome(source=source)
+
+
+@pytest.mark.parametrize("header", [
+    "import Init «Unreviewed»", "import «Unreviewed» Init", 'import Init "Unreviewed"',
+    "import Init «Hidden»Init", "import Init«Hidden»", "import Init /- comment -/ «Other»",
+])
+def test_lean_header_cannot_hide_opaque_tokens_among_allowed_imports(header):
+    with pytest.raises(LeanKernelError):
+        _bound_lean_outcome(source=header + "\ntheorem wanted : True := by trivial\n")
+
+
+def test_lean_quoted_theorem_name_cannot_be_replaced_by_its_first_argument():
+    source = ("def wanted : True := True.intro\n"
+              "theorem «another» wanted : wanted → wanted := fun h => h\n")
+    with pytest.raises(LeanKernelError):
+        _bound_lean_outcome(source=source)
+
+
+def test_lean_header_and_scope_keep_comments_and_ignore_literal_contents():
+    source = ('import Init /- «Unreviewed» -/\n'
+              'def info := "namespace «Law».Wrong"\n'
+              'namespace Law.Inner -- namespace Δ\n'
+              'section Note\n'
+              'theorem wanted : True := by trivial\n'
+              'end Note\nend Law.Inner\n')
+    outcome, calls, _ = _bound_lean_outcome(source=source, name="Law.Inner.wanted")
+    assert calls and outcome.receipt.accepted
+    assert outcome.receipt.imports == ("Init",)
+    assert outcome.receipt.generated_proof.startswith("theorem wanted : True")
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+@pytest.mark.parametrize("diagnostic", [
+    "Main.lean:1:0: error(lean.unknownIdentifier): Unknown identifier x\n",
+    "error(lean.typeMismatch): Type mismatch\n",
+    "warning: example error(lean.typeMismatch): in documentation\n",
+])
+def test_lean_named_errors_cannot_be_hidden_by_a_clean_dependency_report(stream, diagnostic):
+    stdout, expected = _bound_clean_lean_dependency_fixture()
+    process = _lean_output(stdout + (diagnostic if stream == "stdout" else ""),
+                           stderr=diagnostic if stream == "stderr" else "")
+    accepted, _, _ = evaluate_lean_kernel_output(process, **expected)
+    # Source-bound stdout is JSON-only. Stderr may contain plain warnings.
+    assert accepted is (stream == "stderr" and diagnostic.startswith("warning:"))
+    if diagnostic.startswith("error") or diagnostic.startswith("Main.lean"):
+        assert not accepted
+
+
+@pytest.mark.parametrize("field", ["metadata", "witness", "diagnostics"])
+def test_lean_result_must_replay_exact_receipt_scalars_and_diagnostics(field):
+    from dataclasses import replace
+    outcome, _, _ = _bound_lean_outcome()
+    if field == "diagnostics":
+        value = ("lean reported error diagnostics: fictional type mismatch",)
+    else:
+        value = getattr(outcome.result, field).to_dict()
+        if field == "metadata":
+            assert value["kernel_receipt"]["expected_proposition_checked"] is True
+            value["kernel_receipt"]["expected_proposition_checked"] = 1
+        else:
+            assert value["axiom_report"]["source_column"] == 0
+            value["axiom_report"]["source_column"] = False
+    with pytest.raises(LeanKernelError, match="outcome result"):
+        replace(outcome, result=replace(outcome.result, **{field: value}))
+
+
+def test_lean_accepted_receipt_cannot_retain_failure_diagnostics():
+    from dataclasses import replace
+    outcome, _, _ = _bound_lean_outcome()
+    with pytest.raises(LeanKernelError, match="diagnostics"):
+        replace(outcome.receipt, diagnostics=("lean reported error diagnostics: fictional type mismatch",))
+
+
+@pytest.mark.parametrize("change", ["expected_proposition_digest", "axiom_policy_digest", "approved_imports"])
+def test_lean_wire_identity_cannot_be_repaired_by_constructor_defaults(change):
+    outcome, _, _ = _bound_lean_outcome()
+    wire = outcome.receipt.to_dict()
+    if change == "approved_imports":
+        assert len(wire[change]) > 1
+        wire[change].reverse()
+    else:
+        assert wire[change]
+        wire[change] = ""
+    with pytest.raises(LeanKernelError, match="identity"):
+        LeanKernelReceipt.from_dict(wire)
+
+
+@pytest.mark.parametrize("source", [
+    "import Init\n  «Unreviewed»\ntheorem wanted : True := by trivial\n",
+    "import Init\n  Unreviewed\ntheorem wanted : True := by trivial\n",
+    "def wanted : True := True.intro namespace Law\ntheorem wanted : False → False := fun h => h\nend Law def x := 0\n",
+])
+def test_lean_unsupported_import_continuations_and_inline_scope_commands(source):
+    with pytest.raises(LeanKernelError):
+        _bound_lean_outcome(source=source)
+
+
+@pytest.mark.parametrize("continuation", ["Δ", "Extra def x := 0", "Foo!", "Extra Qualified.Name"])
+def test_lean_ambiguous_post_import_lines_are_rejected(continuation):
+    source = f"import Init\n  {continuation}\ntheorem wanted : True := by trivial\n"
+    with pytest.raises(LeanKernelError):
+        _bound_lean_outcome(source=source)
+
+
+def test_lean_post_import_split_declaration_remains_supported():
+    outcome, calls, _ = _bound_lean_outcome(
+        source="import Init\nabbrev Venue\n  := Nat\ntheorem wanted : True := by trivial\n")
+    assert calls and outcome.receipt.accepted
+    assert outcome.receipt.imports == ("Init",)
+
+
+def test_lean_command_quotation_is_not_a_proof_of_a_same_named_definition():
+    source = ("def wanted : True := True.intro\n"
+              "def quoted := `(command|\n"
+              "  theorem wanted : False → False := fun h => h\n"
+              ")\n")
+    outcome, calls, _ = _bound_lean_outcome(source=source)
+    assert not calls and not outcome.receipt.accepted
+    assert outcome.result.status is not ResultStatus.PROVED
+
+
+def test_lean_receipt_replay_uses_the_wire_read_before_defaults():
+    from collections import UserDict
+
+    outcome, _, _ = _bound_lean_outcome()
+
+    class ChangingWire(UserDict):
+        reads = 0
+
+        def __getitem__(self, key):
+            if key == "axiom_policy_digest":
+                self.reads += 1
+                if self.reads == 1:
+                    return ""
+            return super().__getitem__(key)
+
+    wire = ChangingWire(outcome.receipt.to_dict())
+    with pytest.raises(LeanKernelError, match="identity"):
+        LeanKernelReceipt.from_dict(wire)
+
+
+@pytest.mark.parametrize("closing", ["Inner", "Other"])
+def test_lean_partial_or_unmatched_namespace_close_cannot_change_the_selected_scope(closing):
+    source = (f"namespace Law.Inner\nend {closing}\n"
+              "theorem wanted : True := by trivial\n")
+    with pytest.raises(LeanKernelError):
+        _bound_lean_outcome(source=source)

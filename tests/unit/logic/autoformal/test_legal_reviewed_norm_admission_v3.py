@@ -1384,3 +1384,48 @@ def test_nested_definition_preserves_repeated_paths_without_matching_spelling_al
         assert links == []
     assert len(graph["definition_use_records"]) == len(mixed_case["declaration"]["definition_uses"]) == 2
     assert not any(graph["authority"].values())
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize("attachment", ("subject", "ast", "source_binding", "context_packet", "units"))
+@pytest.mark.parametrize("mode", ("sole", "reformatted", "supplemental"))
+def test_reviewed_subject_material_is_not_independent_process_evidence(
+        sibling, v2_saved, mixed_case, domain, attachment, mode):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    prepared = case["preparation"]
+    subject = prepared["subject"]
+    document = {
+        "subject": subject,
+        "units": prepared["units"],
+        "ast": [{key: row[key] for key in (
+            "unit_id", "canonical_ir", "argument_roles", "relational_profile",
+        )} for row in prepared["units"]],
+        "source_binding": case["declaration"]["units"],
+        "context_packet": {"declaration": case["declaration"], "producer_pins": prepared["producer_pins"]},
+    }[attachment]
+    raw = legacy.norm._wire(document)
+    if attachment not in ("subject", "units"):
+        assert fixture.sha(raw) == subject[attachment + "_sha256"]
+    if mode == "reformatted":
+        raw = json.dumps(document, ensure_ascii=True, indent=1).encode("utf-8-sig")
+    alias = "fixture:review-input:" + attachment
+    case["evidence"][alias] = raw
+    reference = {"artifact_id": alias, "sha256": fixture.sha(raw)}
+    for claim in case["reviews"]:
+        for obligation in claim["context_closure"]["obligations"]:
+            refs = obligation["evidence_refs"]
+            if mode == "supplemental":
+                refs.append(deepcopy(reference))
+            else:
+                refs[1:] = [deepcopy(reference)]
+    fixture.reviewed_resign_v2(case)
+    assert_signatures_valid(case)
+    report = (fixture.assess_reviewed_fixture_v2(legacy, case) if domain == "v2"
+              else assess(sibling, case))
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    independent = mode == "supplemental"
+    assert report["semantic_use_eligible"] is independent, report["blockers"]
+    assert report["blockers"] == ([] if independent else [
+        "whole_body_and_independent_process_evidence_required_for_each_review_obligation"])
+    assert bool(report["permitted_uses"]) is independent
+    assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
