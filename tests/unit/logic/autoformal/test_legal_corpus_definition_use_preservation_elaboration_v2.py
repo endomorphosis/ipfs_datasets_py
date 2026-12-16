@@ -908,6 +908,42 @@ def test_checked_release_type_capture_preserves_exact_retained_provenance(releas
     assert case["report"]["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
 
 
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+@pytest.mark.parametrize("diagnostic", [
+    "type-error", "alias-error", "original-error", "probe-module-error",
+    "source-module-error", "foreign-error", "warning",
+])
+def test_checked_release_type_capture_refuses_errors_in_selected_inputs(
+        stream, diagnostic, no_execution):
+    case = _checked_release_type_capture_fixture("one")
+    state = case["prepared"].to_dict()
+    probe = state["probe_module"].replace(".", "/") + ".lean"
+    source = state["source_path"]
+    original_command = "#print axioms " + state["original_theorem"].rsplit(".", 1)[1]
+    original_line = dict(case["files"])[source].splitlines().index(original_command) + 1
+    message = {
+        "type-error": f"error: {probe}:{state['type_report_line']}:0: elaboration failed",
+        "alias-error": f"./{probe}:{state['alias_axiom_report_line']}:4: error: invalid command",
+        "original-error": f"error: ./{source}:{original_line}:0: declaration unavailable",
+        "probe-module-error": f"{probe}:1:7: error: import failed",
+        "source-module-error": f"error: {source}:1:0: import failed",
+        "foreign-error": f"Other/{probe}:{state['type_report_line']}:0: error: unrelated input",
+        "warning": f"warning: {probe}:{state['type_report_line']}:0: the message mentions an error:",
+    }[diagnostic]
+    logs = {name: case[name] for name in ("stdout", "stderr")}
+    logs[stream] += message.encode("utf-8") + b"\n"
+    options = dict(case["options"], **{f"expected_{stream}_sha256": sha(logs[stream])})
+    read = elaboration_native.read_checked_release_physical_whole_norm_type_capture_v2
+
+    if diagnostic in ("foreign-error", "warning"):
+        observed = read(case["request"], case["files"], logs["stdout"], logs["stderr"], **options)
+        assert observed["type_capture"] == canonical({case["request"].declaration_id: case["row"]})
+        assert observed["provenance"]["authority"] == owner.AUTHORITY
+    else:
+        with pytest.raises(ValueError, match="Lean error in a selected physical elaboration input"):
+            read(case["request"], case["files"], logs["stdout"], logs["stderr"], **options)
+
+
 @pytest.mark.parametrize("damage", ["foreign-report", "foreign-plan", "coherent-receipt", "coherent-packet",
     "coherent-unit", "coherent-review-link", "nested-seal", "report-pin", "preparation-pin", "stdout-pin",
     "repinned-alias", "repinned-open-type", "authority-mask", "duplicate-component", "changed-component-transport"])

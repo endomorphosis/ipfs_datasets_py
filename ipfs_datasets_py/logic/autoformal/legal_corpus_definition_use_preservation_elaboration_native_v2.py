@@ -634,7 +634,8 @@ def read_planned_physical_whole_norm_type_capture_v2(
 
     The two complete closed types can differ in raw expression identity.
     The retained observation must report kernel definitional equality, both
-    constant checks, and both types' proposition status.
+    constant checks, and both types' proposition status. A located Lean
+    error in either selected input invalidates the capture.
     """
     from . import legal_corpus_definition_use_preservation_elaboration_v2 as preparer
 
@@ -691,6 +692,13 @@ def read_planned_physical_whole_norm_type_capture_v2(
     original_axiom_line, = original_lines
     probe_path = re.escape(name)
     source_path = re.escape(manifest["source_path"])
+    location = rf"(?:\./)*(?:{probe_path}|{source_path}):[0-9]+:[0-9]+:"
+    selected_error = re.compile(rf"(?:error: {location}|{location}[ \t]+error:(?:[ \t]|$))")
+    stdout_lines = re.split(r"\r?\n", stdout)
+    stderr_lines = re.split(r"\r?\n", stderr)
+    _need(not any(selected_error.match(line) for stream in (stdout_lines, stderr_lines) for line in stream),
+          "Lean error in a selected physical elaboration input")
+
     info = r"info: (?:\./)*"
     type_report = re.compile(info + probe_path + rf":{type_line}:0: CORPUS_TYPE_CHECK:(.+)")
     axiom_reports = {
@@ -706,7 +714,7 @@ def read_planned_physical_whole_norm_type_capture_v2(
     probe_location = re.compile(info + probe_path + r":[1-9][0-9]*:[0-9]+: ")
     value = None
     empty_axioms = set()
-    for line in re.split(r"\r?\n", stdout):
+    for line in stdout_lines:
         if "CORPUS_TYPE_CHECK" in line:
             match = type_report.fullmatch(line)
             _need(value is None and match is not None and "\r" not in line,
@@ -719,7 +727,7 @@ def read_planned_physical_whole_norm_type_capture_v2(
             empty_axioms.add(matched[0])
     _need(not any("CORPUS_TYPE_CHECK" in line
                   or axioms_word.search(line) and (selected_names.search(line) or probe_location.match(line))
-                  for line in re.split(r"\r?\n", stderr)),
+                  for line in stderr_lines),
           "stderr cannot establish physical theorem type or axiom observations")
     _need(value is not None and empty_axioms == set(axiom_reports),
           "missing exact physical theorem type or empty axiom observation")
