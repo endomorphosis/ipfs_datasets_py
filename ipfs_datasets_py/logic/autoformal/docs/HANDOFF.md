@@ -6123,3 +6123,30 @@ population, permitted TRAIN contexts and the same held-out queries.
 These checks supply no real statutory review or proof.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/reviewed-retrieval-json-qualification.json.DATA)
+
+## LIR-23 · Account for incomplete cycle histories
+
+The cycle throughput reducer marked a 64-span diagnostic sample complete
+after the runtime collector recorded 70 spans. A bounded export omitted six
+in one case. In another, the collector had already discarded six. Its drop
+count covers the whole run, so a positive count leaves the selected cycle's
+coverage uncertain.
+
+Use `RuntimeTelemetry.to_dict(latest_cycle=cycle)` to request the full
+retained cycle. This cannot recover observations that the collector already
+discarded. The daemon keeps its existing size limits. For a partial report,
+use `build_cycle_throughput_baseline(..., strict=False)` and check
+`completeness.missing_measurements` for the affected summary and field.
+Strict mode rejects incomplete evidence. Both modes require positive
+elapsed time for each cycle to compute throughput.
+
+The original code failed 34 of the first 54 tests. Additional cases exposed
+missing phase evidence hidden by another summary, invalid fallback timings
+and division by zero. The final local proof, cache and storage step passed
+all 1,201 selected cases, including the 67 cycle tests. The four existing
+native exclusions remain. The collector tests used an authored clock and
+fictional resource observations. Cost per accepted formalization still
+requires measured execution and independent acceptance for the same output
+population.
+
+[Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/cycle-telemetry-coverage-qualification.json.DATA)

@@ -12,6 +12,7 @@ The reducer has three important properties:
 * every frozen document is canonical JSON with a digest over its complete body;
 * incomplete resource, lane, I/O, or per-family guardrail evidence fails closed
   by default rather than silently turning "not measured" into a zero.
+  An omitted, dropped, or unreadable span makes phase-cost coverage incomplete.
 
 The accepted input is intentionally tolerant of the stable aliases emitted by
 older daemon versions.  The output, however, has one versioned schema and is
@@ -157,7 +158,7 @@ def _finite(value: Any) -> Optional[float]:
         return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return number if math.isfinite(number) else None
 
@@ -296,20 +297,64 @@ def _time_kind(phase: str, span: Optional[Mapping[str, Any]] = None) -> TimeKind
     return "useful_compute"
 
 
-def _phase_records(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _phase_observation(phase: Any, seconds: Any) -> Optional[tuple[str, float]]:
+    """Apply the same phase and duration rules to spans and legacy timings."""
+    if not isinstance(phase, str) or not phase.strip():
+        return None
+    duration = _finite(seconds)
+    if duration is None or duration < 0.0:
+        return None
+    return canonical_runtime_phase(phase), duration
+
+
+def _span_coverage_gaps(history: Mapping[str, Any], index: int) -> Iterable[str]:
+    """Flag loss in each selected summary even when other timings are available."""
+    prefix = f"cycle_phases.summary[{index}]"
+    counters: dict[str, int] = {}
+    for key in ("span_count", "retained_span_count", "omitted_span_count", "dropped_span_count"):
+        if key not in history:
+            continue
+        value = history[key]
+        if type(value) is not int or value < 0:
+            yield f"{prefix}.{key}"
+        else:
+            counters[key] = value
+
+    # Drops are global. We cannot tell which cycles lost measurements.
+    for key in ("omitted_span_count", "dropped_span_count"):
+        if counters.get(key, 0):
+            yield f"{prefix}.{key}"
+
+    # Older summaries may have only phase timings. An explicitly supplied
+    # but unreadable history is different from an absent one.
+    spans = history.get("spans", ())
+    if not isinstance(spans, Sequence) or isinstance(spans, (str, bytes, bytearray)):
+        yield f"{prefix}.spans"
+        return
+    if "retained_span_count" in counters and counters["retained_span_count"] != len(spans):
+        yield f"{prefix}.retained_span_count"
+    total = len(spans) + counters.get("omitted_span_count", 0)
+    if "span_count" in counters and counters["span_count"] != total:
+        yield f"{prefix}.span_count"
+
+
+def _read_phase_records(summary: Mapping[str, Any]) -> tuple[list[dict[str, Any]], set[str]]:
+    """Keep diagnostics when a selected measurement source has unreadable entries."""
     records: list[dict[str, Any]] = []
+    unreadable: set[str] = set()
     spans = _runtime_block(summary).get("spans", ())
     if isinstance(spans, Sequence) and not isinstance(spans, (str, bytes, bytearray)):
         for raw in spans:
-            if not isinstance(raw, Mapping):
+            observation = (
+                _phase_observation(raw.get("phase"), raw.get("duration_seconds"))
+                if isinstance(raw, Mapping) else None
+            )
+            if observation is None:
+                unreadable.add("spans")
                 continue
-            raw_phase = str(raw.get("phase") or "")
-            if not raw_phase or raw_phase == "cycle":
+            phase, duration = observation
+            if phase == "cycle":
                 continue
-            duration = _finite(raw.get("duration_seconds"))
-            if duration is None or duration < 0.0:
-                continue
-            phase = canonical_runtime_phase(raw_phase)
             records.append(
                 {
                     "phase": phase,
@@ -321,14 +366,17 @@ def _phase_records(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
                 }
             )
     if records:
-        return records
+        return records, unreadable
     timings = summary.get("latest_cycle_phase_timings") or summary.get("cycle_phase_timings")
     if isinstance(timings, Mapping):
         for raw_phase, value in timings.items():
-            duration = _finite(value)
-            if duration is None or duration < 0.0:
+            observation = _phase_observation(raw_phase, value)
+            if observation is None:
+                unreadable.add("timings")
                 continue
-            phase = canonical_runtime_phase(str(raw_phase))
+            phase, duration = observation
+            if phase == "cycle":
+                continue
             records.append(
                 {
                     "phase": phase,
@@ -339,7 +387,11 @@ def _phase_records(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "time_kind": _time_kind(phase),
                 }
             )
-    return records
+    return records, unreadable
+
+
+def _phase_records(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return _read_phase_records(summary)[0]
 
 
 def _elapsed(summary: Mapping[str, Any]) -> float:
@@ -350,23 +402,31 @@ def _elapsed(summary: Mapping[str, Any]) -> float:
     if observed and value > 0.0:
         return value
     spans = _runtime_block(summary).get("spans", ())
-    if isinstance(spans, Sequence):
-        cycles = [
-            _nonnegative(item.get("duration_seconds"))
-            for item in spans
-            if isinstance(item, Mapping) and item.get("phase") == "cycle"
-        ]
-        if cycles:
-            return sum(cycles)
+    if isinstance(spans, Sequence) and not isinstance(spans, (str, bytes, bytearray)):
+        elapsed = 0.0
+        for span in spans:
+            if not isinstance(span, Mapping):
+                continue
+            observation = _phase_observation(span.get("phase"), span.get("duration_seconds"))
+            if observation is not None and observation[0] == "cycle":
+                elapsed += observation[1]
+        if math.isfinite(elapsed) and elapsed > 0.0:
+            return elapsed
     raise BaselineEvidenceError("summary is missing a positive cycle elapsed time")
 
 
 def _phase_measurements(
     summaries: Sequence[Mapping[str, Any]], total_cycle_seconds: float
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for summary in summaries:
-        for record in _phase_records(summary):
+    coverage_gaps: list[str] = []
+    for index, summary in enumerate(summaries):
+        coverage_gaps.extend(_span_coverage_gaps(_runtime_block(summary), index))
+        records, unreadable = _read_phase_records(summary)
+        coverage_gaps.extend(f"cycle_phases.summary[{index}].{key}" for key in unreadable)
+        if not records:
+            coverage_gaps.append(f"cycle_phases.summary[{index}]")
+        for record in records:
             grouped[record["phase"]].append(record)
 
     catalog = list(RUNTIME_PHASES)
@@ -415,7 +475,7 @@ def _phase_measurements(
             "classification_is_exclusive": True,
         }
     )
-    return phase_result, breakdown
+    return phase_result, breakdown, coverage_gaps
 
 
 def _resource_records(summary: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -912,8 +972,9 @@ def _completeness(
     io: Mapping[str, Any],
     lanes: Mapping[str, Any],
     families: Mapping[str, Any],
+    phase_gaps: Sequence[str],
 ) -> dict[str, Any]:
-    missing: list[str] = []
+    missing = list(phase_gaps)
     if not any(
         bool(value.get("observed")) for value in phases.values() if isinstance(value, Mapping)
     ):
@@ -1103,7 +1164,7 @@ def build_cycle_throughput_baseline(
     elapsed_values = [_elapsed(summary) for summary in summaries]
     total_elapsed = sum(elapsed_values)
     sample_count = len(expected) * len(summaries)
-    phases, time_breakdown = _phase_measurements(summaries, total_elapsed)
+    phases, time_breakdown, phase_gaps = _phase_measurements(summaries, total_elapsed)
     resources = _resource_measurement(summaries)
     state = _state_measurement(summaries)
     io = _io_measurement(summaries)
@@ -1116,6 +1177,7 @@ def build_cycle_throughput_baseline(
         io=io,
         lanes=lanes,
         families=families,
+        phase_gaps=phase_gaps,
     )
     if strict and not completeness["complete"]:
         raise BaselineEvidenceError(
