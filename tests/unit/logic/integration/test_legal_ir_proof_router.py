@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -26,6 +27,7 @@ from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer import (
 )
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import (
     LegalIRProofObligation,
+    generate_legal_ir_proof_obligations,
 )
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_premises import premises_from_document
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import (
@@ -64,10 +66,12 @@ def _premises():
     return [HammerPremise("well_formed", "well_formed_formula(f1)")]
 
 
-def _proved_backend(calls=None):
+def _proved_backend(calls=None, *, on_call=None):
     def run(translation, timeout_seconds):
         if calls is not None:
             calls.append(("smt_atp_portfolio", timeout_seconds))
+        if on_call is not None:
+            on_call()
         return HammerBackendResult(
             backend="z3",
             status=HammerBackendStatus.PROVED,
@@ -426,6 +430,136 @@ def test_canonical_graph_check_matches_the_source_graph_payload() -> None:
     assert result.trust_satisfied
 
 
+def _document_bound_graph_pair():
+    edge = {"subject": "f1", "predicate": "actor", "object": "agency"}
+    original = {
+        "document_id": "shared-document-id",
+        "formulas": [{
+            "formula_id": "f1",
+            "operator": {"family": "deontic", "symbol": "shall"},
+            "predicate": {"name": "notify", "arguments": ["agency"]},
+        }],
+        "frame_logic": {"triples": [edge]},
+    }
+    other = {
+        **original,
+        "frame_logic": {"triples": [edge, {"subject": "f2", "predicate": "recipient", "object": "clerk"}]},
+    }
+
+    def first_edge(document):
+        return next(
+            obligation for obligation in generate_legal_ir_proof_obligations(document)
+            if obligation.kind == "knowledge_graph_edge_typing"
+        )
+
+    obligation, other_obligation = first_edge(original), first_edge(other)
+    assert obligation.obligation_id == other_obligation.obligation_id
+    assert obligation.statement == other_obligation.statement
+    assert obligation.metadata["triple_index"] == other_obligation.metadata["triple_index"] == 1
+    assert obligation.metadata["document_hash"] != other_obligation.metadata["document_hash"]
+    return original, other, obligation
+
+
+@pytest.mark.parametrize("use_other_document", [False, True], ids=["same-document", "foreign-document"])
+@pytest.mark.parametrize("explicit_failure", [False, True], ids=["structural", "explicit-failure"])
+def test_generated_graph_edge_proof_requires_the_original_document(use_other_document, explicit_failure) -> None:
+    original, other, obligation = _document_bound_graph_pair()
+    if explicit_failure:
+        obligation = replace(obligation, metadata={**obligation.metadata, "deterministic_graph_valid": False})
+
+    def prove(document):
+        return run_legal_ir_hammer(
+            document,
+            config=LegalIRHammerConfig(
+                required_trust_level="deterministic",
+                enabled_proof_routes=("deterministic_graph",),
+            ),
+            obligations=[obligation],
+            premises=[],
+            backends=[],
+        )
+
+    if use_other_document:
+        with pytest.raises(ValueError, match="proof document does not match the selected graph obligation"):
+            prove(other)
+        return
+    report = prove(original)
+    route, = report.route_results
+    graph = next(attempt for attempt in route.attempts if attempt.route == "deterministic_graph")
+    if explicit_failure:
+        assert graph.status is ProofRouteStatus.THEOREM_FAILED
+        assert graph.reason == "explicit_deterministic_graph_check"
+        assert not route.trust_satisfied
+    else:
+        assert graph.status is ProofRouteStatus.PROVED
+        assert route.trust_satisfied
+
+
+@pytest.mark.parametrize("staged", [True, False], ids=["staged", "direct-pipeline"])
+@pytest.mark.parametrize("foreign", [False, True], ids=["same-document", "foreign-document"])
+def test_generated_graph_edge_cannot_prove_via_solver_on_foreign_document(staged, foreign) -> None:
+    original, other, obligation = _document_bound_graph_pair()
+    calls = []
+    try:
+        report = run_legal_ir_hammer(
+            other if foreign else original,
+            config=LegalIRHammerConfig(
+                staged_routing=staged,
+                required_trust_level="backend",
+                enabled_proof_routes=("deterministic_graph", "smt_atp_portfolio"),
+            ),
+            obligations=[obligation],
+            premises=[HammerPremise("fictional_matching_edge", obligation.statement)],
+            backends=[_proved_backend(calls)],
+        )
+    except ValueError as error:
+        if not foreign:
+            raise
+        assert str(error) == "proof document does not match the selected graph obligation"
+        assert not calls
+        return
+    assert not foreign, {
+        "solver_calls": len(calls),
+        "proved_count": report.proved_count,
+        "trusted_count": report.trusted_count,
+    }
+    assert report.proved_count == report.trusted_count == 1
+    assert len(calls) == (0 if staged else 1)
+
+
+@pytest.mark.parametrize("source", ["stable", "foreign-at-entry", "changed-during-proof"])
+def test_direct_graph_router_keeps_the_selected_source_through_backend_return(source) -> None:
+    original, other, obligation = _document_bound_graph_pair()
+    calls = []
+    sample = other if source == "foreign-at-entry" else original
+
+    def change_document():
+        if source == "changed-during-proof":
+            original["frame_logic"] = other["frame_logic"]
+            obligation.metadata["document_hash"] = next(
+                item.metadata["document_hash"] for item in generate_legal_ir_proof_obligations(other)
+                if item.kind == "knowledge_graph_edge_typing"
+            )
+
+    router = LegalIRProofRouter(
+        HammerPipeline(backends=[_proved_backend(calls, on_call=change_document)]),
+        policy=ProofRoutingPolicy(required_trust="backend", enabled_routes=("smt_atp_portfolio",)),
+    )
+    try:
+        result = router.route(
+            obligation, _goal(obligation), [HammerPremise("matching_edge", obligation.statement)],
+            sample_or_document={"modal_ir": sample},
+        )
+    except ValueError as error:
+        if source == "stable":
+            raise
+        assert str(error) == "proof document does not match the selected graph obligation"
+        assert len(calls) == (0 if source == "foreign-at-entry" else 1)
+    else:
+        assert source == "stable", {"solver_calls": len(calls), "trusted": result.trust_satisfied}
+        assert result.trust_satisfied and len(calls) == 1
+
+
 def test_explicit_contract_check_can_discharge_before_native_or_solver() -> None:
     obligation = LegalIRProofObligation(
         obligation_id="contract-1",
@@ -689,3 +823,81 @@ def test_deterministic_proof_requires_literal_flag_and_exact_graph_position(rout
     result = router.route(obligation, _goal(obligation), (), sample_or_document=sample)
     assert not result.trust_satisfied
     assert not result.proved
+
+
+@pytest.mark.parametrize("change", [
+    "none", "statement", "obligation_id", "formula_id", "input_formula_id", "document_hash",
+    "triple_index", "during_reconstruction",
+])
+def test_portfolio_cannot_relabel_a_proof_during_reconstruction(change):
+    obligation = _obligation(document_hash="a" * 64, triple_index=1)
+    goal = _goal(obligation)
+    pipeline = HammerPipeline(backends=[_proved_backend()], verify_reconstruction=False)
+    seen = []
+
+    def portfolio(request):
+        candidate = replace(request.goal, metadata={
+            "obligation_id": obligation.obligation_id, "formula_id": obligation.formula_id,
+            "input_formula_id": obligation.formula_id, **obligation.metadata,
+        })
+        if change == "statement":
+            candidate.statement = "well_formed_formula(f2)"
+        elif change not in {"none", "during_reconstruction"}:
+            candidate.metadata[change] = 2 if change == "triple_index" else "b" * 64
+        return pipeline.prove(candidate, request.premises)
+
+    def reconstruct(request):
+        previous = request.prior_hammer_result
+        seen.append(previous.goal.statement)
+        if change == "during_reconstruction":
+            previous.goal.statement = "well_formed_formula(f2)"
+        return True
+
+    router = LegalIRProofRouter(
+        pipeline,
+        policy=ProofRoutingPolicy(
+            required_trust="kernel",
+            enabled_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
+        ),
+        route_runners={"smt_atp_portfolio": portfolio, "native_lean_reconstruction": reconstruct},
+    )
+    if change == "none":
+        assert router.route(obligation, goal, _premises()).trust_satisfied
+    else:
+        with pytest.raises(ValueError, match="returned proof does not match"):
+            router.route(obligation, goal, _premises())
+    assert seen == ([obligation.statement] if change in {"none", "during_reconstruction"} else [])
+
+
+@pytest.mark.parametrize("change", ["none", "remove_hash", "replace_hash", "triple_index"])
+def test_graph_route_retains_selected_document_across_callbacks(change):
+    original, other, selected = _document_bound_graph_pair()
+    alternate = next(item for item in generate_legal_ir_proof_obligations(other)
+                     if item.kind == selected.kind)
+    pins = dict(selected.metadata)
+    calls = []
+
+    def syntax(request):
+        calls.append(request.route)
+        if change == "remove_hash":
+            request.obligation.metadata.pop("document_hash")
+        elif change == "replace_hash":
+            request.obligation.metadata["document_hash"] = alternate.metadata["document_hash"]
+        elif change == "triple_index":
+            request.obligation.metadata["triple_index"] = 2
+        return ProofRouteOutcome(ProofRouteStatus.PASSED)
+
+    router = LegalIRProofRouter(
+        HammerPipeline(backends=[]),
+        policy=ProofRoutingPolicy(
+            required_trust="deterministic",
+            enabled_routes=("deterministic_syntax", "deterministic_graph"),
+        ),
+        route_runners={"deterministic_syntax": syntax},
+    )
+    result = router.route(selected, _goal(selected), (), sample_or_document=original)
+    assert calls == ["deterministic_syntax"]
+    assert result.trust_satisfied
+    assert selected.metadata == pins
+    assert result.hammer_result.goal.metadata["document_hash"] == pins["document_hash"]
+    assert result.hammer_result.goal.metadata["triple_index"] == 1

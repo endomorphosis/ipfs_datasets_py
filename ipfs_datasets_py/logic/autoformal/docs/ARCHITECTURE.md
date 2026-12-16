@@ -202,9 +202,17 @@ reduction requires independent replay. Conflicting obligation and
 translation identities invalidate carried evidence.
 
 The router keeps the checked statement and formula ID separately from
-the mutable Hammer goal. Generated edge obligations require comparison
-with the source triple. Deterministic attestations require literal
-booleans. When an executor attaches a route to a positive wrapper,
+the mutable Hammer goal. It validates intermediate Hammer results
+before reconstruction and checks them again on return. The runner
+checks the selected statement and supplied identifiers before creating
+guidance. A callback cannot replace another route's selected metadata.
+
+Generated graph edges bind the document hash and triple position.
+The deterministic route compares the source triple. The router and
+batch runner also check the selected document across solver and
+producer calls. A mismatched document invalidates the request before
+fallback. Older unpinned requests cannot establish document identity.
+Deterministic attestations require literal booleans. When an executor attaches a route to a positive wrapper,
 [historical replay](../../../optimizers/logic_theorem_optimizer/legal_ir_proof_feedback_replay.py)
 derives a second result from the reconstruction and checks the trust
 policy, backend and checker before saving the wrapper. Wrapper receipt

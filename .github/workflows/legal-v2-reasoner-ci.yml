@@ -721,6 +721,7 @@ jobs:
       run: |
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
           tests/unit/logic/integration/test_hammer.py \
+          tests/unit/logic/integration/test_legal_ir_hammer_pipeline.py \
           tests/unit/logic/integration/test_legal_ir_hammer_translation.py \
           tests/unit/logic/integration/test_legal_ir_proof_feedback.py \
           tests/unit/logic/integration/test_legal_ir_hammer_coverage.py \

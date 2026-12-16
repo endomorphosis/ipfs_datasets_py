@@ -242,6 +242,34 @@ occurrence. The governing edition, definition choices and independent
 legal reviews remain pending. Keep the original worksheet and producer
 identities when those inputs arrive.
 
+## Hammer proof identity at route boundaries
+
+LIR-14 and LIR-22. A matching statement alone did not identify a
+proof. Two documents could contain the same first edge and generate
+the same obligation ID. An injected producer could also return the
+proof of a different goal. A later reconstruction reporting only
+success could hide the mismatch.
+
+The router checks the selected goal against every returned proof
+before handing it to another route. It checks the portfolio evidence
+again after reconstruction. Each runner receives a separate copy of
+the selected metadata. The batch runner checks direct and injected
+results before issuing guidance or reconstruction receipts. Candidate
+annotations cannot replace the selected obligation IDs.
+
+For generated graph obligations, a different document now raises
+`ValueError` before the pipeline can try a solver on the wrong source.
+A change during a proof also prevents a verdict. A caller with an
+older hashless obligation keeps the earlier behavior and cannot infer
+a document match from it.
+
+The original code failed 26 of 39 focused cases. The revised code
+passed all 39 within 949 local Hammer and feedback checks with Z3.
+The virtual environment initially skipped one Z3 case. That case
+passed separately and in the complete rerun. The contracts job
+now includes the pipeline suite alongside the router. No new Lean
+check, hosted run or statutory admission is claimed here.
+
 ## Checked proof feedback and strategy selection
 
 LIR-14, LIR-15 and LIR-22 now connect verified Lean proposals and checked
