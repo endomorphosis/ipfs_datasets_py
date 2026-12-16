@@ -1,5 +1,15 @@
 # Architecture and owner map
 
+## Nested governing definitions
+
+The shared `_reviewed_definition_dependencies` function in
+`legal_norm_content_adjudication_v1.py` verifies the unique declared parent
+for each locally defined predicate in a definition body. It records that
+choice and its typed occurrences in both canonical IR units. This gives
+graph identity and structured retrieval the same definition selection.
+Declared norm uses retain their independent review evidence. The derived
+link carries no additional evidence and grants no authority.
+
 ## Checked proof feedback and training updates
 
 `ProofFeedbackTrainingTarget` replays the independently selected proof

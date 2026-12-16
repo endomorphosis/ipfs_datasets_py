@@ -4284,6 +4284,25 @@ The Lean adapter reports excessively nested compiler JSON as invalid. A dependen
 
 ## Explicit local governing-definition bindings
 
+### Preserving the selected sense in canonical IR
+
+Two fictional reviews selected different parents for the same predicate in a
+definition body. Before the correction both produced the same canonical IR,
+and rich retrieval omitted the governing definition. V2 and V3 now project
+the selected parent onto both endpoints using the existing definition-use
+record. A repeated predicate keeps every reviewed typed path on one link.
+The projection leaves signed declarations intact, with no new evidence
+references or permissions. Rebuild affected projections from their signed
+inputs before comparing digests.
+
+All four reproductions failed on the original implementation and passed
+after the change. Seven focused cases cover both versions, two alternative
+parents, repeated paths, role and argument-sort differences. The two local
+admission workflow shards passed 203 and 468 cases, and 18 selected
+structured-retrieval cases passed under the repository configuration. Those
+larger runs include the seven controls. The fictional reviews confer no
+statutory interpretation, corpus admission, training permission or proof.
+
 V2 and V3 reviewed admission now require a definition RHS predicate that matches a local definition to select exactly one matching declared parent. Matching uses the predicate name, ordered argument sorts, and ordered roles. Missing or ambiguous selections refuse. The existing declared dependency graph supplies cycle detection and graph edges.
 
 Fresh independently signed fictional assessments reproduced missing-parent acceptance in both domains. The final nine-case baseline had four passes and five failures, and all nine passed with the shared validator. Controls preserve an explicitly selected later alternative and predicates that share spelling while differing in roles or sorts.

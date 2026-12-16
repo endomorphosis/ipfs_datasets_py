@@ -880,10 +880,9 @@ def test_reviewed_v3_preserves_acyclic_typed_definition_dependency_in_graph(sibl
     assert not any(graph["authority"].values())
 
 
-@pytest.mark.parametrize("selection", ["one", "both"])
-def test_reviewed_v3_same_typed_head_requires_one_declared_parent(sibling, mixed_case, selection):
-    first, second = _reviewed_two_definition_fixture(mixed_case, recursive=False)
-    declaration = mixed_case["declaration"]
+def _competing_definition_fixture(case):
+    first, second = _reviewed_two_definition_fixture(case, recursive=False)
+    declaration = case["declaration"]
     permission = declaration["units"][-1]
     release = first["source_version"]["release_id"]
     edition = first["source_version"]["edition"]
@@ -892,7 +891,7 @@ def test_reviewed_v3_same_typed_head_requires_one_declared_parent(sibling, mixed
         (alternative, release + "/unit-5", "In this fictional provision, an officer appointed by the "
          "Board means an officer certified for appointment."),
         (additional_use, release + "/unit-6", "This second fictional provision also provides: "
-         + mixed_case["source_inputs"][permission["unit_id"]]["extracted_text"]),
+         + case["source_inputs"][permission["unit_id"]]["extracted_text"]),
     ):
         raw = text.encode("utf-8")
         digest = fixture.sha(raw)
@@ -907,7 +906,7 @@ def test_reviewed_v3_same_typed_head_requires_one_declared_parent(sibling, mixed
         )
         unit.update(unit_id=unit_id, source_artifact_id=unit_id + ":source", ir_artifact_id=unit_id + ":ir",
                     source_version=version, occurrence=occurrence)
-        mixed_case["source_inputs"][unit_id] = {"raw_bytes": raw, "extracted_text": text}
+        case["source_inputs"][unit_id] = {"raw_bytes": raw, "extracted_text": text}
 
     symbol, term = "AppointedByBoard", "CertifiedForAppointment"
     builder = relational_fixture.Builder()
@@ -916,13 +915,15 @@ def test_reviewed_v3_same_typed_head_requires_one_declared_parent(sibling, mixed
         [(symbol, ("officer",)), (term, ("officer",))], [("officer", "forall")],
     )
     _reviewed_dependency_fixture_report(
-        mixed_case, alternative, definition, relational.prepare_relational_norm_v1,
+        case, alternative, definition, relational.prepare_relational_norm_v1,
         relational.relational_norm_report_sha256,
     )
-    original_request = json.loads(mixed_case["relational_inputs"][permission["unit_id"]]["request_raw"])
+    original_request = json.loads(case["relational_inputs"][permission["unit_id"]]["request_raw"])
+    mixed = permission.get("relational_profile") == relational.MIXED_PROFILE
     _reviewed_dependency_fixture_report(
-        mixed_case, additional_use, original_request, relational.prepare_mixed_relational_norm_v1,
-        relational.mixed_relational_norm_report_sha256,
+        case, additional_use, original_request,
+        relational.prepare_mixed_relational_norm_v1 if mixed else relational.prepare_relational_norm_v1,
+        relational.mixed_relational_norm_report_sha256 if mixed else relational.relational_norm_report_sha256,
     )
     declaration["units"].insert(2, alternative)
     declaration["units"].append(additional_use)
@@ -930,6 +931,13 @@ def test_reviewed_v3_same_typed_head_requires_one_declared_parent(sibling, mixed
         declaration["definition_uses"][-1], definition_unit_id=alternative["unit_id"],
         use_unit_id=additional_use["unit_id"], use_occurrence_cid=additional_use["occurrence"]["record_cid"],
     ))
+    return first, second, alternative
+
+
+@pytest.mark.parametrize("selection", ["one", "both"])
+def test_reviewed_v3_same_typed_head_requires_one_declared_parent(sibling, mixed_case, selection):
+    first, second, alternative = _competing_definition_fixture(mixed_case)
+    declaration = mixed_case["declaration"]
     first["parent_unit_ids"] = [alternative["unit_id"]]
     if selection == "both":
         first["parent_unit_ids"].append(second["unit_id"])
@@ -1143,3 +1151,95 @@ def test_reviewed_v3_repackaged_view_across_source_ids_requires_alignment(siblin
 
     with pytest.raises(ValueError, match="unsupported source-view alignment"):
         prepare(sibling, mixed_case)
+
+
+@pytest.mark.parametrize("domain", ["v2", "v3"])
+def test_nested_definition_choice_survives_signed_ir(sibling, mixed_case, v2_saved, domain):
+    """Switch only the explicit sense of a predicate in another definition."""
+    case = mixed_case if domain == "v3" else cloned(v2_saved[0])
+    first, second, alternative = _competing_definition_fixture(case)
+    declaration = case["declaration"]
+    uses = deepcopy(declaration["definition_uses"])
+    assert len(uses) == 3
+    signed = []
+    for parent in (second, alternative):
+        first["parent_unit_ids"] = [parent["unit_id"]]
+        if domain == "v3":
+            case["preparation"] = prepare(sibling, case)
+            refresh_signed_reviews(case, sibling)
+            assessment = assess(sibling, case)
+        else:
+            fixture.reviewed_refresh_signed_preparation_v2(legacy, case)
+            assessment = fixture.assess_reviewed_fixture_v2(legacy, case)
+        assert_signatures_valid(case)
+        assert assessment["semantic_use_eligible"] and assessment["fixture_only"]
+        assert assessment["blockers"] == []
+        assert assessment["training_mask"] == assessment["evaluation_gold_mask"] == 0
+        assert not assessment["Lean_admitted"] and not assessment["corpus_admitted"]
+        assert assessment["units"] == case["preparation"]["units"]
+        assert declaration["definition_uses"] == case["preparation"]["declaration"]["definition_uses"] == uses
+        signed.append((case["preparation"]["subject"], assessment["units"]))
+
+    (subject_a, rows_a), (subject_b, rows_b) = signed
+    assert subject_a["declaration_sha256"] != subject_b["declaration_sha256"]
+    assert subject_a["source_binding_sha256"] != subject_b["source_binding_sha256"]
+    assert subject_a["ast_sha256"] != subject_b["ast_sha256"]
+    for rows, parent in ((rows_a, second), (rows_b, alternative)):
+        by_id = {row["unit_id"]: row for row in rows}
+        row = by_id[first["unit_id"]]
+        links = [use for use in row["canonical_ir"]["definition_uses"]
+                 if use["use_unit_id"] == first["unit_id"]]
+        assert links == [{
+            "definition_unit_id": parent["unit_id"], "defined_predicate": "AppointedByBoard",
+            "use_unit_id": first["unit_id"], "use_occurrence_cid": row["occurrence_cid"],
+            "target_typed_paths": ["/root/arguments/0/arguments/1"],
+            "applicability": "governing", "interpretation_id": declaration["interpretation_id"],
+            "evidence_refs": [],
+        }]
+        assert links[0] in by_id[parent["unit_id"]]["canonical_ir"]["definition_uses"]
+        assert sum(links[0] in r["canonical_ir"]["definition_uses"] for r in rows) == 2
+    assert rows_a[0]["canonical_ir"]["typed_expression"] == rows_b[0]["canonical_ir"]["typed_expression"]
+    assert rows_a[0]["canonical_ir"] != rows_b[0]["canonical_ir"]
+    assert rows_a[3:] == rows_b[3:]
+
+
+@pytest.mark.parametrize("identity", ["same", "different-role", "different-sort"])
+def test_nested_definition_preserves_repeated_paths_without_matching_spelling_alone(
+        sibling, mixed_case, identity):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+
+    dependent, parent = _reviewed_two_definition_fixture(mixed_case, recursive=False, identity=identity)
+    # A structural parent is insufficient when roles or argument sorts differ.
+    dependent["parent_unit_ids"] = [parent["unit_id"]]
+    builder = relational_fixture.Builder()
+    name = "AppointedByBoard"
+    body = builder.binary("and", builder.atom(name, "officer"), builder.atom(name, "officer"))
+    request = relational_fixture.request_for(
+        builder, builder.binary("iff", builder.atom("CoveredOfficer", "officer"), body),
+        [("CoveredOfficer", ("officer",)), (name, ("officer",))], [("officer", "forall")],
+    )
+    _reviewed_dependency_fixture_report(mixed_case, dependent, request,
+        relational.prepare_relational_norm_v1, relational.relational_norm_report_sha256)
+    mixed_case["preparation"] = prepare(sibling, mixed_case)
+    refresh_signed_reviews(mixed_case, sibling)
+    assert_signatures_valid(mixed_case)
+    assessment = assess(sibling, mixed_case)
+    assert assessment["semantic_use_eligible"] and assessment["fixture_only"]
+    args, kwargs = fixture.reviewed_assessment_arguments_v2(sibling, mixed_case)
+    graph = graph_owner.build_reviewed_norm_graph_v3(assessment, *args,
+        expected_admission_sha256=sibling.norm_content_adjudication_sha256(assessment), **kwargs)
+    encoded, = [r for r in graph["ast_records"] if r["unit_id"] == dependent["unit_id"]]
+    ir = json.loads(encoded["ast_json"])
+    assert ir == assessment["units"][0]["canonical_ir"]
+    links = [use for use in ir["definition_uses"] if use["use_unit_id"] == dependent["unit_id"]]
+    if identity == "same":
+        link, = links
+        assert link["definition_unit_id"] == parent["unit_id"]
+        assert link["target_typed_paths"] == [
+            "/root/arguments/0/arguments/1/arguments/0",
+            "/root/arguments/0/arguments/1/arguments/1",
+        ]
+    else:
+        assert links == []
+    assert len(graph["definition_use_records"]) == len(mixed_case["declaration"]["definition_uses"]) == 2
+    assert not any(graph["authority"].values())
