@@ -5155,6 +5155,8 @@ The two signed-fixture failures reproduced on Guide599. The isolated fix passed 
 
 The single-component V3 held-out producer evaluator accepts the current source replay inputs and independent SHA-256 together inside its reviewed TRAIN context. It delegates admission replay to the existing rich-context consumer before dispatch and after the producer returns. A changed governing definition requires a current TRAIN binding. The producer receives the permitted examples and governing definitions. The evaluator retains the reviewed context digest.
 
+The direct V3 decoder factory accepts the same source-bound TRAIN replay pair from its live context provider. Its existing independent context digest covers the prepared TRAIN binding receipt. Every provider check verifies the current source inputs against that receipt, including after context policy. The worker passes the pair through the existing structured replay and evaluator. The physical request DATA profiles retain their existing TRAIN descriptor fields.
+
 ## Evidence602 — Compare frozen V4 retrieval rankings
 
 The existing posthoc scorer accepts frozen V4 rankings when all methods share the same checkpoint, index, query, and context-set commitments. It checks the V3 endpoint-admission domain and matches each selected endpoint’s scope to the independently pinned TRAIN payload. Candidate eligibility and attempted query counts remain shared across methods and cutoffs, including explicit abstentions.
