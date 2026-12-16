@@ -4296,7 +4296,10 @@ For the selected physical V4 component, the release coordinator checks each
 reviewed legal ID and raw source CID against the literal captured law text
 in the default Corpus Parquet view. It refuses missing, duplicate, or
 different selected rows. Unselected corpus entries can remain in a larger
-package. The official dual-view profile uses the captured Parquet text for
+package. Selection checks both the Parquet legal ID and the canonical JSON
+payload's legal ID. A row naming a selected source in either view must bind
+the same identity in both views, even when a valid selected row also exists.
+The official dual-view profile uses the captured Parquet text for
 the viewer comparison and retains the signed official HTML identity for
 review provenance.
 
@@ -4304,7 +4307,8 @@ The original signed fictional fixture accepted a package whose visible
 text differed from the captured law after its package and metadata were
 rebuilt. The existing local admission shard now selects changed text,
 changed source CID, missing-row and duplicate-row refusals, and an
-unselected-source control.
+unselected-source control. It also covers a resealed Parquet row whose
+payload claims a reviewed source under an unrelated outer legal ID.
 
 ## Evidence553 — Same-live checked Native evidence for physical V4 release
 

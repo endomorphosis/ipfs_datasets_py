@@ -354,16 +354,22 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
             _need(reader.metadata.num_rows == artifact["row_count"], error)
             for batch in reader.iter_batches(batch_size=128, use_threads=False):
                 for row in batch.to_pylist():
-                    if row["legal_id"] not in selected_ids:
-                        continue
                     record_json = row["record_json"]
-                    _need(type(record_json) is str and row["family"] == "corpus", error)
+                    _need(type(record_json) is str, error)
                     raw = record_json.encode("utf-8")
-                    _need(hashlib.sha256(raw).hexdigest() == row["record_sha256"], error)
                     body = _reviewed_json_artifact_v3(raw)
-                    _need(type(body) is dict and body.get("family") == "corpus"
+                    _need(type(body) is dict, error)
+                    payload_id = body.get("legal_id")
+                    # A row claiming a reviewed source in either view must
+                    # satisfy the complete selected-row binding.
+                    if row["legal_id"] not in selected_ids and (
+                        type(payload_id) is not str or payload_id not in selected_ids
+                    ):
+                        continue
+                    _need(row["family"] == body.get("family") == "corpus"
+                          and hashlib.sha256(raw).hexdigest() == row["record_sha256"]
                           and body.get("entry_cid") == row["entry_cid"]
-                          and body.get("legal_id") == row["legal_id"]
+                          and payload_id == row["legal_id"]
                           and type(body.get("source_cid")) is str, error)
                     key = (row["legal_id"], body["source_cid"])
                     _need(key in remaining and body.get("text") == reviewed_sources[key], error)
