@@ -362,6 +362,9 @@ jobs:
         - lane: physical-corrected-definitions
           group: physical-replay
           shard: 5
+        - lane: physical-superseded-definition
+          group: physical-replay
+          shard: 6
         - lane: contracts
           group: contracts
           shard: 0
@@ -416,6 +419,15 @@ jobs:
         - lane: admission-corrected-definitions
           group: admission
           shard: 4
+        - lane: admission-superseded-definition
+          group: admission
+          shard: 5
+        - lane: admission-superseded-training
+          group: admission
+          shard: 6
+        - lane: admission-superseded-heldout
+          group: admission
+          shard: 7
         - lane: cpu-0
           group: cpu
           shard: 0
@@ -470,7 +482,7 @@ jobs:
     - name: Install pinned CPU retrieval test dependency
       run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
     - name: Install the physical replay fixture dependencies
-      if: ${{ matrix.group == 'physical-replay' || matrix.lane == 'admission-worksheets' || matrix.lane == 'admission-release' || matrix.lane == 'admission-corrected-definitions' }}
+      if: ${{ matrix.group == 'physical-replay' || (matrix.group == 'admission' && matrix.lane != 'admission-evidence') }}
       run: |
         python -m pip install --only-binary=:all: pyarrow==23.0.1 beautifulsoup4==4.14.3
     - name: Restore pinned Lean toolchain
@@ -1063,10 +1075,19 @@ jobs:
         PYTHONPATH: ${{ github.workspace }}
         ADMISSION_SHARD: ${{ matrix.shard }}
       run: |
+        # Share the exact selectors so each expensive source replay runs in only one job.
+        corrected_bindings=(
+          tests/unit/optimizers/logic_theorem_optimizer/test_legal_span_consumer_binding.py::test_governing_ir_invalidates_the_signed_component_without_invalidating_signatures
+          tests/unit/optimizers/logic_theorem_optimizer/test_legal_span_consumer_binding.py::test_corrected_governing_ir_requires_fresh_binding_for_both_unchanged_norms
+        )
+        consumer=tests/unit/optimizers/logic_theorem_optimizer/test_legal_span_consumer_binding.py::test_reviewed_nested_source_rechecks_governing_dependency
+        training="${consumer}[training]"
+        heldout="${consumer}[heldout_evaluation]"
         case "$ADMISSION_SHARD" in
           0)
             tests=(
               tests/unit/optimizers/logic_theorem_optimizer/test_legal_span_consumer_binding.py
+              "${corrected_bindings[@]/#/--deselect=}" "--deselect=$training" "--deselect=$heldout"
             )
             ;;
           1)
@@ -1125,6 +1146,9 @@ jobs:
               tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_source_bound_nested_receipt_refuses_resigned_governing_correction
             )
             ;;
+          5) tests=("${corrected_bindings[@]}") ;;
+          6) tests=("$training") ;;
+          7) tests=("$heldout") ;;
           *)
             printf 'Unknown semantic admission shard: %s\n' "$ADMISSION_SHARD" >&2
             exit 2
@@ -1196,6 +1220,7 @@ jobs:
           3) EXPECTED_REPLAY_TEST=test_reviewed_official_dual_view_installed_native_checks_both_definition_uses ;;
           4) EXPECTED_REPLAY_TEST=test_source_bound_nested_installed_lean_checks_all40_with_current_review ;;
           5) EXPECTED_REPLAY_TEST=test_source_bound_corrected_nested_installed_lean_checks_current_review ;;
+          6) EXPECTED_REPLAY_TEST=test_source_bound_nested_installed_lean_rechecks_governing_dependency ;;
           *) printf 'Unknown physical replay shard: %s\n' "$PHYSICAL_REPLAY_SHARD" >&2
              exit 2 ;;
         esac
@@ -1216,7 +1241,7 @@ jobs:
                 child.tag in {"failure", "error", "skipped"} for case in cases for child in case):
             raise SystemExit("expected the exact selected installed Lean replay case to pass once")
 
-        nested = os.environ["PHYSICAL_REPLAY_SHARD"] in {"4", "5"}
+        nested = os.environ["PHYSICAL_REPLAY_SHARD"] in {"4", "5", "6"}
         directory = "actual-source-bound-realization" if nested else "original-request-bound-physical-build"
         receipts = [
             path for path in Path("physical-native-replay-cases").glob(f"*/{directory}/build-receipt.json")

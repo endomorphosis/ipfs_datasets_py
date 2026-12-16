@@ -1674,6 +1674,28 @@ def _lir02_arguments(case):
     return norm._snapshot(case["arguments"])[0]
 
 
+def _lir02_corrected_governing_case(seed):
+    """Re-sign just the parent definition on the original four fictional occurrences."""
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as owner
+    from tests.unit.logic.autoformal import test_legal_corpus_incremental as incremental
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    case = fixture.cloned(seed["case"])
+    dependent, governing, _, _ = case["declaration"]["units"]
+    assert dependent["parent_unit_ids"] == [governing["unit_id"]]
+    request = json.loads(case["relational_inputs"][governing["unit_id"]]["request_raw"])
+    incremental._negate_definition_body(request["expression"]["root"])
+    incremental.reviewed_incremental_refresh_request_v3({"mixed_helper": fixture}, case, 1, request)
+    case["preparation"] = fixture.prepare(owner, case)
+    fixture.refresh_signed_reviews(case, owner)
+    fixture.assert_signatures_valid(case)
+
+    arguments = _lir02_arguments(seed)
+    arguments["norm_preparation_inputs"] = {
+        "declaration": case["declaration"], **fixture.fixture.reviewed_prepare_arguments_v2(case)}
+    return dict(seed, arguments=_lir02_repin(arguments), case=case)
+
+
 def _lir02_prepare(owner, arguments):
     api = getattr(owner, "prepare_bound_norm_component_v1", None)
     assert callable(api), "explicit bound-source component preparation interface is missing"

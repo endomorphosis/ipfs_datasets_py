@@ -1665,6 +1665,180 @@ def test_current_signed_v3_source_and_meaning_reach_existing_consumer(current_mi
         assert observed == [rows]
 
 
+@pytest.fixture(scope="module")
+def nested_governing_correction(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import (
+        _lir02_complete_case, _lir02_corrected_governing_case,
+    )
+
+    original = _lir02_complete_case(tmp_path_factory.mktemp("governing-change"), sources, mixed=True, nested=True)
+    corrected = _lir02_corrected_governing_case(original)
+    return original, corrected
+
+
+def _component_inputs(fixture):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+
+    report = sources.prepare_bound_norm_component_v2(**fixture["arguments"])
+    return {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
+            "preparation_inputs": fixture["arguments"]}
+
+
+def test_governing_ir_invalidates_the_signed_component_without_invalidating_signatures(nested_governing_correction):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_dependencies as dependencies
+
+    original, corrected = (item["case"] for item in nested_governing_correction)
+    _, admission, _, _, options = reviewed_public_mixed_consumer_case(current=original)
+    inputs = options["admission_inputs"]
+    declaration = original["declaration"]
+    parent = declaration["units"][1]
+    root, ir = declaration["component_id"], parent["ir_artifact_id"]
+    revised = corrected["observed_artifacts"][ir]
+    assert revised == hashlib.sha256(corrected["relational_inputs"][parent["unit_id"]]["request_raw"]).hexdigest()
+    prior = admission.assess_reviewed_norm_admission_v3(**inputs)
+    assert prior["semantic_use_eligible"] is True
+    for value, code in ((revised, "artifact_changed"), (None, "artifact_missing")):
+        observations = {**inputs["observed_artifact_sha256s"], ir: value}
+        args = dict(expected_manifest_sha256=inputs["preparation_inputs"]["expected_manifest_sha256"],
+                    observed_artifact_sha256s=observations, observed_pins=inputs["observed_pins"])
+        manifest = inputs["preparation_inputs"]["dependency_manifest"]
+        change = dependencies.invalidate_dependencies(manifest, **args)
+        assert dependencies.validate_invalidation(change, manifest, **args) == change
+        assert change["seed_artifact_ids"] == [ir]
+        assert change["seed_reasons"] == {ir: [{"code": code}]}
+        # The review manifest links each artifact directly to the declaration.
+        # It is the entire reviewed component that loses eligibility.
+        assert set(change["stale_artifact_ids"]) == {ir, root}
+        assert change["propagation_witnesses"] == [{"dependency_id": ir, "dependent_id": root}]
+        blocked = admission.assess_reviewed_norm_admission_v3(
+            **{**inputs, "observed_artifact_sha256s": observations})
+        authority = blocked["review_authority"]
+        assert authority["dependency_invalidation_sha256"] == change["invalidation_sha256"]
+        assert authority["reviews"] == prior["review_authority"]["reviews"]
+        assert authority["evidence_assessment_status"] == "authenticated"
+        assert blocked["blockers"] == ["required_dependency_closure_not_current"]
+        assert blocked["semantic_use_eligible"] is False and blocked["permitted_uses"] == []
+        assert blocked["training_mask"] == blocked["evaluation_gold_mask"] == 0
+
+
+def _nested_consumer_batch(original, operation):
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(current=original, operation=operation)
+    dependent, parent, duty, permission = original["declaration"]["units"]
+    assert dependent["parent_unit_ids"] == [parent["unit_id"]]
+    if operation == "training":
+        # Neither definition is in the batch. Both the indirect and direct uses are.
+        selected = {duty["unit_id"], permission["unit_id"]}
+        rows = [row for row in rows if row["unit_id"] in selected]
+        assert len(rows) == len(selected) == 2 and {row["unit_id"] for row in rows} == selected
+        manifest = manifest_for(rows, "train")
+        exposure = [item for item in options["exposure_records"] if item["id"] in {row["id"] for row in rows}]
+        options.update(expected_rows_sha256=digest(rows), split_manifest=manifest,
+                       expected_split_manifest_sha256=digest(manifest), exposure_records=exposure,
+                       expected_exposure_sha256=digest(exposure))
+    else:
+        expected = {unit["unit_id"] for unit in original["declaration"]["units"]}
+        assert len(rows) == len(expected) == 4 and {row["unit_id"] for row in rows} == expected
+    return rows, options
+
+
+def test_corrected_governing_ir_requires_fresh_binding_for_both_unchanged_norms(nested_governing_correction):
+    seed, successor = nested_governing_correction
+    rows, initial = _nested_consumer_batch(seed["case"], "training")
+    old = owner.prepare_reviewed_source_span_consumer_binding_v3(
+        rows, bound_component_inputs=_component_inputs(seed), **initial)
+    prior = old.receipt()
+    assert prior["status"] == "ready"
+
+    same_rows, updated = _nested_consumer_batch(successor["case"], "training")
+    assert rows == same_rows
+    handoff = _component_inputs(successor)
+    fresh = owner.prepare_reviewed_source_span_consumer_binding_v3(
+        rows, bound_component_inputs=handoff, **updated)
+    current = fresh.receipt()
+    assert current["status"] == "ready" and current["ready_row_count"] == 2
+    assert prior["input_sha256s"] == current["input_sha256s"]  # rows, split and declared exposure
+    assert prior["bound_component_identity"] != current["bound_component_identity"]
+    assert prior["admission_identity_sha256"] != current["admission_identity_sha256"]
+    assert current["training_mask"] == current["evaluation_gold_mask"] == 0
+    assert not current["training_executed"] and not current["corpus_admitted"]
+
+    calls = []
+    inputs = reviewed_validation_inputs(updated)
+    with pytest.raises(owner.SourceSpanConsumerBindingError) as refused:
+        owner.consume_reviewed_source_span_binding_v3(
+            old, rows, **inputs, bound_component_inputs=handoff, consumer=calls.append)
+    assert calls == []
+    assert {"reason": "reviewed_admission_identity_changed"} in refused.value.receipt["blockers"]
+    owner.consume_reviewed_source_span_binding_v3(
+        fresh, rows, **inputs, bound_component_inputs=handoff, consumer=calls.append)
+    assert calls == [rows] and old.receipt() == prior
+
+
+@pytest.mark.parametrize("operation", ["training", "heldout_evaluation"])
+def test_reviewed_nested_source_rechecks_governing_dependency(nested_governing_correction, operation):
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    seed, successor = nested_governing_correction
+    original, corrected = seed["case"], successor["case"]
+    rows, options = _nested_consumer_batch(original, operation)
+    parent = original["declaration"]["units"][1]
+    handoff = _component_inputs(seed)
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v3(rows, bound_component_inputs=handoff, **options)
+    saved = binding.receipt()
+    assert saved["status"] == "ready" and saved["ready_row_count"] == len(rows)
+    assert saved["training_mask"] == saved["evaluation_gold_mask"] == 0
+    # Only mutate a private copy of the live observations. Retain both signed histories.
+    observed = options["admission_inputs"]["observed_artifact_sha256s"].copy()
+    options["admission_inputs"] = dict(options["admission_inputs"], observed_artifact_sha256s=observed)
+    inputs = reviewed_validation_inputs(options)
+    key = parent["ir_artifact_id"]
+    original_pin, new_pin = observed[key], corrected["observed_artifacts"][key]
+    assert new_pin != original_pin
+    seen = []
+
+    def dispatch(during):
+        def callback(batch):
+            seen.append([item["id"] for item in batch])
+            if during:
+                observed[key] = new_pin
+            if operation == "training":
+                assert batch == rows
+                return "fixture only"
+            assert all(set(item) == {"id", "source_text", "context"} for item in batch)
+            return evaluation._producer_exact_outputs(rows)
+
+        if operation == "training":
+            return owner.consume_reviewed_source_span_binding_v3(
+                binding, rows, **inputs, bound_component_inputs=handoff, consumer=callback)
+        kwargs = evaluation._producer_bridge_options((binding, rows, options, None))
+        kwargs.update(allow_heldout_evaluation=True, bound_component_inputs=handoff)
+        return evaluation._producer_evaluate(kwargs, callback)
+
+    assert dispatch(False) is not None
+    assert seen == [[row["id"] for row in rows]]
+    error = (owner.SourceSpanConsumerBindingError if operation == "training"
+             else evaluation._producer_owner.InvalidEvaluationArtifactError)
+    observed[key] = new_pin
+    with pytest.raises(error, match="batch is blocked|ready reviewed binding"):
+        dispatch(False)
+    assert len(seen) == 1
+    observed[key] = original_pin
+    with pytest.raises(error, match="batch is blocked|no longer ready"):
+        dispatch(True)
+    assert seen == [seen[0], seen[0]]
+    blocked = owner.validate_reviewed_source_span_consumer_binding_v3(
+        binding, rows, **inputs, bound_component_inputs=handoff)
+    assert blocked["status"] == "blocked" and blocked["ready_row_count"] == 0
+    assert blocked["blocked_row_count"] == len(rows)
+    assert [(row["id"], row["status"]) for row in blocked["rows"]] == [(row["id"], "blocked") for row in rows]
+    assert {"reason": "semantic_admission_not_eligible",
+            "details": ["required_dependency_closure_not_current"]} in blocked["blockers"]
+    assert blocked["training_mask"] == blocked["evaluation_gold_mask"] == 0
+    assert binding.receipt() == saved and original["observed_artifacts"][key] == original_pin
+
+
 def test_current_signed_v3_source_handoff_is_required_and_replayed_on_exit(current_mixed_source_handoff):
     current, original = current_mixed_source_handoff
     # Only this mapping is mutated. The shared fixture also contains live

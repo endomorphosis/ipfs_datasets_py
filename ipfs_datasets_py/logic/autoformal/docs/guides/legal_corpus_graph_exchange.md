@@ -188,6 +188,21 @@ signed inputs. Check the fixture label on the returned observation. It
 comes from the admission selected for current review. A later edit to
 the caller's copy cannot turn a fictional observation into real evidence.
 
+Use the dependency manifest from the signed preparation and supply
+a current observation for every artifact. For the governing definition,
+key the observed request digest by its `ir_artifact_id`. A replacement
+digest or an explicit `None` blocks the component even when the original
+declaration digest is supplied. Omitting the key makes the observation
+set incomplete. Historical observations reproduce the old result but
+cannot establish which interpretation is current.
+
+Prepare a fresh V3 consumer binding after re-review, even if only the
+two unchanged norm rows will be consumed. Their target, split and
+exposure hashes do not capture the changed governing interpretation.
+Replay admission at callback entry and exit. A rejected result cannot
+undo an external side effect that the callback already performed.
+Keep any update provisional until validation succeeds.
+
 ### Replaying retained V4 inputs
 
 The V4 request binds the original law and entity bytes. Save its original

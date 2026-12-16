@@ -7423,28 +7423,13 @@ def _prepare_source_bound_realization(fixture, *, nested):
 def _nested_correction_pair(directory):
     """Re-review one interpretation against the very same signed source history."""
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
-    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as owner
     from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
-    from tests.unit.logic.autoformal import test_legal_corpus_incremental as incremental
-    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
 
     seed = sources._lir02_complete_case(directory, source_owner, mixed=True, nested=True)
     original = _prepare_source_bound_realization(seed, nested=True)
-    case = fixture.cloned(seed["case"])
-    dependent, governing, duty, permission = case["declaration"]["units"]
-    assert dependent["parent_unit_ids"] == [governing["unit_id"]]
-    request = json.loads(case["relational_inputs"][governing["unit_id"]]["request_raw"])
-    incremental._negate_definition_body(request["expression"]["root"])
-    incremental.reviewed_incremental_refresh_request_v3({"mixed_helper": fixture}, case, 1, request)
-    case["preparation"] = fixture.prepare(owner, case)
-    fixture.refresh_signed_reviews(case, owner)
-    fixture.assert_signatures_valid(case)
-
-    arguments = sources._lir02_arguments(seed)
-    arguments["norm_preparation_inputs"] = {
-        "declaration": case["declaration"], **fixture.fixture.reviewed_prepare_arguments_v2(case)}
-    corrected = _prepare_source_bound_realization(
-        dict(seed, arguments=sources._lir02_repin(arguments), case=case), nested=True)
+    successor = sources._lir02_corrected_governing_case(seed)
+    dependent, governing, duty, permission = successor["case"]["declaration"]["units"]
+    corrected = _prepare_source_bound_realization(successor, nested=True)
     old, new = (options["bound_component_inputs"]["report"] for _, options in (original, corrected))
     for key in ("binding_manifest_sha256", "source_history_manifest_ref", "current_epoch_id",
                 "unit_bindings_sha256", "context_bindings"):
@@ -7777,6 +7762,46 @@ def test_source_bound_corrected_nested_installed_lean_checks_current_review(boun
             admission["fixture_only"] = True
 
     _assert_source_bound_component_replay(bound_norm_installed_lake, corrected, tmp_path, observe=observe)
+
+
+def test_source_bound_nested_installed_lean_rechecks_governing_dependency(bound_norm_installed_lake, tmp_path):
+    """A genuine old project can be opened only under consistent review observations."""
+    from ipfs_datasets_py.logic.autoformal import legal_graph_dependencies as dependencies
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    original, corrected = _nested_correction_pair(tmp_path)
+    _, options = original
+    declaration = options["preparation_inputs"]["declaration"]
+    dependent, governing, _, _ = declaration["units"]
+    assert dependent["parent_unit_ids"] == [governing["unit_id"]]
+    root, identity = declaration["component_id"], governing["ir_artifact_id"]
+    current = options["observed_artifact_sha256s"]
+    revised = corrected[1]["observed_artifact_sha256s"]
+    assert current.keys() == revised.keys()
+    assert {key for key in current if current[key] != revised[key]} == {root, identity}
+    request = corrected[1]["preparation_inputs"]["relational_inputs"][governing["unit_id"]]
+    assert revised[identity] == sha(request["request_raw"])
+
+    def observe(handle, packet, *operands, current_review, **kwargs):
+        # Keep the old declaration, both signed claims, and all the other
+        # artifact and binary pins. A changed root alone could mask this test.
+        assert current_review["observed_artifact_sha256s"] == current
+        for value in (revised[identity], None):
+            changed = deepcopy(current_review)
+            changed["observed_artifact_sha256s"][identity] = value
+            with pytest.raises(release.ReleaseCoordinatorError, match="current review has unresolved admission blockers"):
+                release.observe_reviewed_source_bound_native_component_v1(
+                    handle, packet, *operands, current_review=changed, **kwargs)
+        omitted = deepcopy(current_review)
+        del omitted["observed_artifact_sha256s"][identity]
+        with pytest.raises(dependencies.GraphDependencyError, match="observations must account for every artifact"):
+            release.observe_reviewed_source_bound_native_component_v1(
+                handle, packet, *operands, current_review=omitted, **kwargs)
+        # The original observation remains reproducible as a historical control.
+        return release.observe_reviewed_source_bound_native_component_v1(
+            handle, packet, *operands, current_review=current_review, **kwargs)
+
+    _assert_source_bound_component_replay(bound_norm_installed_lake, original, tmp_path, observe=observe)
 
 
 def _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_path, *, observe=None):

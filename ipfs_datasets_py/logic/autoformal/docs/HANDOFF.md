@@ -63,9 +63,37 @@ See [checking a live component](guides/legal_corpus_graph_exchange.md#checking-n
 The explicit source premises remain required. Proof qualification stays
 pending and neither training nor release is authorized. Keep §101 scope,
 §7213 approval readings and both §7214 alternatives pending independent
-review. A remaining engineering task is to verify that a superseded
-governing interpretation invalidates an old component when the caller
-requests the original project with updated dependency observations.
+review.
+
+### Superseded governing definitions
+
+LIR-02, LIR-09, LIR-14, LIR-15 and LIR-21. A fictional four-unit
+case now changes the observation for the governing IR alone. The
+old signatures still authenticate. The dependency manifest marks
+that IR and the component declaration stale. The old batch loses
+both uses, including the duty reached through the other definition.
+
+The local training and held-out callbacks refused stale inputs at
+entry and withheld results on drift at exit. With freshly signed
+inputs the two norm rows, split and exposure hashes stayed identical.
+The old binding refused that new review. A fresh binding delivered
+both rows to a fixture callback. No model weights changed.
+
+Installed Lean 4.34.1 checked the original 11 modules and all 40
+conditional declarations with empty axiom reports. The live observer
+refused a changed, missing or omitted governing IR observation. The
+unchanged historical control reopened with the same issued handle.
+
+CI now includes the consumer job in its pinned source fixture install.
+Simulating the missing dependencies failed on PyArrow. The same test
+passed with the workflow's pinned PyArrow and Beautiful Soup versions.
+The first combined consumer run timed out locally. The split checks
+passed within the original limits. Run the current jobs before relying
+on hosted coverage.
+
+Next, check the same supersession at the reviewed retrieval boundary.
+An older checkpoint must retain its provenance while a query using
+current dependencies must reject stale governing context.
 
 ## Verify the physical release against reviewed sources
 
