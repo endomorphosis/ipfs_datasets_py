@@ -6295,6 +6295,19 @@ still require separate evidence.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/canonical-rule-sentence-boundaries.json.DATA)
 
+## Preserve parsed duration bounds in the canonical compiler
+
+A parsed deadline or fixed-duration phrase requires an exact vocabulary match
+for the complete normalized text. The compiler preserves the comparison,
+quantity, unit, calendar or business-day wording, and stated triggering event.
+A similar atom with a different bound produces an unmapped-temporal abstention.
+The updated matcher has its own compiler configuration CID.
+
+Six authored cases reproduced successful substitutions on the old compiler.
+Each case verifies that the exact choice survives rendering and recompilation
+and that a substituted choice is refused. All 274 selected compiler, pipeline,
+renderer and measured-parity tests passed.
+
 ## LIR-06 · Preserve signed decisions and collect unsigned parent responses
 
 A caller could change a rejection to support between Ed25519 verification

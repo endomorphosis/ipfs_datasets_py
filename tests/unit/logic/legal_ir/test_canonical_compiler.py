@@ -752,6 +752,42 @@ def test_typed_temporal_window_preserves_independent_round_trip(source_window):
     assert independent.canonical_ir == result.canonical_ir
 
 
+@pytest.mark.parametrize(("source_window", "substitute"), [
+    pytest.param("no later than 10 days", "no later than 30 days", id="quantity"),
+    pytest.param("not later than 10 business days after service",
+                 "not later than 10 calendar days after service", id="day-basis"),
+    pytest.param("no more than 10 calendar days", "no more than 10 calendar weeks", id="unit"),
+    pytest.param("not more than 10 weeks", "not more than 10 weeks after notice", id="trigger"),
+    pytest.param("for 10 months", "for 30 months", id="retention-duration"),
+    pytest.param("no later than 10 days", "no more than 10 days", id="comparator"),
+])
+def test_typed_duration_constraints_refuse_a_similar_vocabulary_entry(source_window, substitute):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
+
+    source = f"Company A shall submit backup report {source_window}."
+    atom = source_window.replace(" ", "_")
+    vocabulary = _vocabulary(qualifiers=(atom,))
+    compiler = TypedDeonticCanonicalCompiler()
+    matched = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert matched.status is OperationStatus.SUCCESS
+    assert matched.canonical_ir is not None
+    [rule] = matched.canonical_ir.rules
+    assert rule.temporal == (atom,)
+    rendered = decompile_rule(rule)
+    assert rendered.endswith(f" {source_window}.")
+    replayed = compiler.compile(_request(rendered, vocabulary=vocabulary))
+    assert replayed.status is OperationStatus.SUCCESS
+    assert replayed.canonical_ir == matched.canonical_ir
+
+    wrong_vocabulary = _vocabulary(qualifiers=(substitute.replace(" ", "_"),))
+    wrong = compiler.compile(_request(source, vocabulary=wrong_vocabulary))
+    assert wrong.status is OperationStatus.ABSTAINED
+    assert wrong.canonical_ir is None
+    assert any(issue.code == "typed_deontic.unmapped_temporal"
+               and issue.disposition is UnsupportedDisposition.ABSTAIN
+               for issue in wrong.unsupported_semantics)
+
+
 
 @pytest.mark.parametrize(("source_relation", "offered_relation", "offered_day"), [
     pytest.param("before", "before", 1, id="before-preserved"),

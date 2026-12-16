@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-window-complete-calendar-boundaries/v7"
-"""Version source-window, inclusive and complete named-date, and Unicode identity matching."""
+ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-deadline-and-calendar-boundaries/v8"
+"""Version exact parsed duration and named-calendar boundary matching."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -142,6 +142,16 @@ TYPED_DEONTIC_COMPILER_CONFIG_CID: Final = cid_for_dag_json(_CONFIG_PAYLOAD)
 del _CONFIG_PAYLOAD
 
 _TOKEN_RE: Final = re.compile(r"[a-z0-9]+")
+_EXACT_DURATION_PREFIXES: Final = MappingProxyType({
+    "within_duration": "within ",
+    "whichever_is_earlier": "within ",
+    "whichever_is_later": "within ",
+    "no_later_than": "no later than ",
+    "not_later_than": "not later than ",
+    "no_more_than": "no more than ",
+    "not_more_than": "not more than ",
+    "for_duration": "for ",
+})
 _ALLOWED_REQUEST_CONFIG: Final = frozenset({"document_type"})
 _SUPPORTED_NORM_TYPES: Final = frozenset({"", "obligation", "duty", "permission", "prohibition"})
 _UNREPRESENTED_SEMANTIC_FIELDS: Final = (
@@ -444,7 +454,7 @@ def _named_calendar_atom_key(atom: str) -> str:
 
 
 def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
-    """Bind source windows and structured named dates to the complete phrase."""
+    """Bind parsed durations and named dates to the complete source phrase."""
     pieces = _flatten_strings(item)
     if not pieces:
         return ""
@@ -462,7 +472,9 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
     key = atom_key(surface)
     if named_date:
         required_prefix = kind.removesuffix("_date").replace("_", " ") + " "
-    elif kind == "within_duration" or key.startswith("within "):
+    elif isinstance(kind, str) and kind in _EXACT_DURATION_PREFIXES:
+        required_prefix = _EXACT_DURATION_PREFIXES[kind]
+    elif key.startswith("within "):
         required_prefix = "within "
     else:
         return _best_atom(item, candidates)
