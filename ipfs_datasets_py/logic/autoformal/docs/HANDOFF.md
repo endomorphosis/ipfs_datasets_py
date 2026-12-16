@@ -17,9 +17,29 @@ software cases passed, including refusal of changed owners and paths.
 The fixture grants no proof, training, corpus or release authority.
 Keep the original physical replay below separate from this fresh build.
 
-Next, check incremental invalidation when the governing definition
-changes while both norm texts stay fixed. Keep the §101 scope, §7213
-approval readings and §7214 alternatives pending independent review.
+### Reuse after a correction to a governing definition
+
+LIR-09, LIR-14 and LIR-15. A separate V3 preservation regression changes
+only the interpretation of the governing definition. It signs the
+correction with the fixture reviewers, keeping all four source texts,
+versions and occurrences fixed. The duty uses the dependent definition.
+The permission uses the governing definition directly.
+
+With the existing simulated compiler, the first build compiled nine
+modules. Unchanged replay reused all nine. A correction rebuilt both
+definitions, both norms and the root. The two preludes and two semantics
+modules stayed reusable. The resulting artifacts and root identifier
+matched a clean rebuild. The duty recipe includes both definitions and
+the permission recipe includes only its direct dependency. Shared
+admission changes can also force conservative invalidation.
+
+This check covers the 20 preservation obligations in the V3 project.
+The 40-obligation source-bound V2 realization above still requires a
+fresh build. The incremental V1 realization selector explicitly refuses
+that profile. Preserve the existing cache domains. Next, test how a
+corrected governing interpretation affects the complete source-bound
+receipt and live consumer before extending reuse. Keep §101 scope,
+§7213 approval readings and §7214 alternatives pending review.
 
 ## Verify the physical release against reviewed sources
 

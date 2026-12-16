@@ -654,6 +654,7 @@ jobs:
           'tests/unit/logic/autoformal/test_corpus_release_cli.py::test_local_coordinator_retries_unsynced_artifact_parent' \
           'tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_incremental_noncanonical_axioms_never_qualify_for_reuse' \
           'tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_no_change_requires_no_compiler_execution_and_counts_no_fresh_theorems' \
+          'tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_reviewed_incremental_nested_correction_invalidates_both_norms' \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_conditional_reports_preserve_bounded_location_and_claim_rejection \
           tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_incremental_realization_callback_snapshot_covers_report_parser \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_bound_norm_archive_witness_matches_both_authenticated_fictional_members \

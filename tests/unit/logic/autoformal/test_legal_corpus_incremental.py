@@ -1759,6 +1759,17 @@ def reviewed_incremental_refresh_request_v3(control, case, ordinal, request):
         use["target_typed_paths"] = paths
 
 
+def _negate_definition_body(root):
+    from ipfs_datasets_py.logic.syntax_core import ast
+    equivalence = next(node for node in reviewed_incremental_nodes_v3(root) if node["kind"] == "iff")
+    # A corrected definition still states a universally bound equivalence.
+    # Negate only its complete fictional RHS; keep every original subtree.
+    fresh_id = "fixture:incremental-definition-rhs-negation"
+    assert fresh_id not in {node["node_id"] for node in reviewed_incremental_nodes_v3(root)}
+    equivalence["arguments"][1] = ast.mk_not(
+        fresh_id, ast.LogicNode.from_dict(equivalence["arguments"][1])).to_dict()
+
+
 def reviewed_incremental_changed_component_v3(control, facet):
     """Explicit fictional correction; retain every complete source and re-review it.
 
@@ -1773,13 +1784,7 @@ def reviewed_incremental_changed_component_v3(control, facet):
     request = json.loads(case["relational_inputs"][unit["unit_id"]]["request_raw"])
     root = request["expression"]["root"]
     if facet == "definition":
-        equivalence = next(node for node in reviewed_incremental_nodes_v3(root) if node["kind"] == "iff")
-        # A corrected definition still states a universally bound equivalence.
-        # Negate only its complete fictional RHS; keep every original subtree.
-        fresh_id = "fixture:incremental-definition-rhs-negation"
-        assert fresh_id not in {node["node_id"] for node in reviewed_incremental_nodes_v3(root)}
-        equivalence["arguments"][1] = ast.mk_not(
-            fresh_id, ast.LogicNode.from_dict(equivalence["arguments"][1])).to_dict()
+        _negate_definition_body(root)
     elif facet == "role":
         row = next(row for row in request["argument_roles"] if row["symbol"] == "InspectsRegisterAt")
         row["roles"][0] = "reviewing_officer"
@@ -2221,12 +2226,17 @@ def test_reviewed_incremental_v4_detached_snapshot_must_match_independent_curren
 # Source-use identity is an explicit technical reuse domain. All compiler
 # observations here remain authored fixture data, never native/legal evidence.
 def reviewed_incremental_source_use_control_v1(original, mutation="nonoverlapping_paragraphs"):
-    helper, owner = original["mixed_helper"], original["owner"]
+    helper = original["mixed_helper"]
     case = helper.cloned(original["case"])
     first, second = helper.fixture.reviewed_repeated_permission_source_v2(case, mutation)
     assert case["relational_inputs"][first["unit_id"]] == case["relational_inputs"][second["unit_id"]]
     assert first["occurrence"]["record_cid"] != second["occurrence"]["record_cid"]
     assert first["occurrence"]["end_char"] < second["occurrence"]["start_char"]
+    return _prepare_incremental_source_uses(original, case, expected_units=3)
+
+
+def _prepare_incremental_source_uses(original, case, *, expected_units):
+    helper, owner = original["mixed_helper"], original["owner"]
     case["preparation"] = helper.prepare(owner, case)
     helper.refresh_signed_reviews(case, owner)
     helper.assert_signatures_valid(case)
@@ -2243,8 +2253,9 @@ def reviewed_incremental_source_use_control_v1(original, mutation="nonoverlappin
         toolchain=TOOLCHAIN, instance_identity_profile="reviewed-source-use/v1", **kwargs)
     manifest = preparation.to_dict()
     assert manifest["instance_identity_profile"] == "reviewed-source-use/v1"
-    assert len(manifest["units"]) == len({row["instance_module"] for row in manifest["units"]}) == 3
-    assert len(manifest["preservation_obligations"]) == len(set(manifest["preservation_obligations"])) == 15
+    assert len(manifest["units"]) == len({row["instance_module"] for row in manifest["units"]}) == expected_units
+    obligations = manifest["preservation_obligations"]
+    assert len(obligations) == len(set(obligations)) == 5 * expected_units
     assert all(len(row["original_child_files"]) == 7 and len(row["preservation_obligations"]) == 5
         for row in manifest["units"])
     return dict(original, case=case, args=args, kwargs=kwargs, admission=admission,
@@ -2259,6 +2270,74 @@ def reviewed_incremental_source_use_component_v1(reviewed_incremental_component_
 def build_reviewed_incremental_source_use_v1(runtime, control, name, **kwargs):
     return build_reviewed_incremental_v3(runtime, control, name,
         instance_identity_profile="reviewed-source-use/v1", **kwargs)
+
+
+def test_reviewed_incremental_nested_correction_invalidates_both_norms(
+        reviewed_incremental_runtime_v3, reviewed_incremental_component_v3):
+    """Only the governing interpretation changes. Preserve both unchanged norm texts."""
+    runtime, original = reviewed_incremental_runtime_v3, reviewed_incremental_component_v3
+    helper = original["mixed_helper"]
+    case = helper.cloned(original["case"])
+    helper._reviewed_two_definition_fixture(case, recursive=False)
+    baseline = _prepare_incremental_source_uses(original, case, expected_units=4)
+    dependent, governing, duty, permission = [row["unit_id"] for row in case["declaration"]["units"]]
+
+    correction = helper.cloned(case)
+    request = json.loads(correction["relational_inputs"][governing]["request_raw"])
+    _negate_definition_body(request["expression"]["root"])
+    reviewed_incremental_refresh_request_v3(original, correction, 1, request)
+    revised = _prepare_incremental_source_uses(original, correction, expected_units=4)
+    assert case["source_inputs"] == correction["source_inputs"]
+    assert baseline["admission_sha"] != revised["admission_sha"]
+    assert baseline["graph_sha"] != revised["graph_sha"]
+    for control in (baseline, revised):
+        # There is no direct duty-to-governing shortcut. The intermediate
+        # definition records its parent separately from the two norm uses.
+        rows = control["preparation"].to_dict()["units"]
+        assert {row["unit_id"]: row["parent_unit_ids"] for row in rows} == {
+            dependent: [governing], governing: [], duty: [], permission: []}
+        assert [(edge["use_unit_id"], edge["definition_unit_id"])
+                for edge in control["graph"]["definition_use_records"]] == [
+                    (duty, dependent), (permission, governing)]
+
+    cold = build_reviewed_incremental_source_use_v1(runtime, baseline, "nested-cold")
+    warm = build_reviewed_incremental_source_use_v1(runtime, baseline, "nested-warm", previous=cold)
+    assert warm[0]["compiled_modules"] == warm[0]["fresh_theorems"] == []
+    assert len(warm[0]["reused_modules"]) == 9 and len(warm[0]["reused_theorems"]) == 20
+    updated = build_reviewed_incremental_source_use_v1(runtime, revised, "nested-updated", previous=warm)
+    clean = build_reviewed_incremental_source_use_v1(runtime, revised, "nested-clean")
+    receipt = updated[0]
+    assert all(result[0]["build_passed"] for result in (cold, warm, updated, clean))
+    assert artifacts(updated) == artifacts(clean)
+    assert receipt["artifact_root_cid"] == clean[0]["artifact_root_cid"]
+    assert receipt["reviewed_admission_sha256"] == revised["admission_sha"]
+    assert receipt["reviewed_graph_sha256"] == revised["graph_sha"]
+
+    prior = {row["unit_id"]: row for row in cold[0]["units"]}
+    current = {row["unit_id"]: row for row in receipt["units"]}
+    assert current.keys() == prior.keys() == {dependent, governing, duty, permission}
+    assert all(row["source_text_sha256"] == prior[key]["source_text_sha256"] for key, row in current.items())
+    assert {key for key, row in current.items()
+            if row["relational_request_sha256"] != prior[key]["relational_request_sha256"]} == {governing}
+    assert prior[governing]["instance_module"] not in artifacts(updated)
+
+    # The duty reaches its governing definition indirectly, even though its
+    # individual Lean module imports only the generic semantics.
+    expected = {governing: set(), dependent: {governing}, duty: {dependent, governing}, permission: {governing}}
+    facts = {row["module"]: row["recipe"]["reviewed_provenance"] for row in cache(updated)["module_facts"]}
+    uses = {edge["use_unit_id"]: edge["record_cid"] for edge in revised["graph"]["definition_use_records"]}
+    for key, dependencies in expected.items():
+        module = current[key]["instance_module"]
+        assert module in receipt["compiled_modules"]
+        assert facts[module]["contributors"] == [current[key]]
+        assert facts[module]["dependency_record_cids"] == ([uses[key]] if key in uses else [])
+        assert facts[module]["dependency_units"] == [row for name, row in current.items() if name in dependencies]
+    assert len(receipt["fresh_theorems"]) == 20 and not receipt["reused_theorems"]
+    assert len(receipt["compiled_modules"]) == 5 and len(receipt["reused_modules"]) == 4
+    assert {facts[module]["role"] for module in receipt["reused_modules"]} == {"prelude", "semantics"}
+    assert not any(receipt["authority"].values())
+    assert receipt["statutory_meaning_proved"] is receipt["release_ready"] is False
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
 
 
 def test_reviewed_source_use_incremental_cold_warm_preserves_every_physical_unit(
