@@ -6266,6 +6266,20 @@ Statutory review and native proof authority remain pending.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/inclusive-calendar-source-grounding-qualification.json.DATA)
 
+### Measure decoder transport from the validated proposal
+
+Transport now assesses the detached grounding returned by deterministic source
+replay. The literal-span profile checks the validated anchors, the fixed codec
+measures the validated IR, and every receipt binds the validated source digest.
+Fixed-codec measurement and receipt hashing also use one ordered vocabulary
+snapshot, including the original IDs of the three special tokens.
+
+Four local regression cases exercise caller changes after source replay or
+codec measurement. All 494 selected software cases passed. A separate
+comparison replayed 25 stable-input receipts against the published assessor,
+including blocked and unavailable sources, named calendar dates and codec
+capacity refusals. All 25 receipts were unchanged.
+
 ## Proof cache rollback and retention scoring
 
 For a legacy disk cache, `LegalProofCache.put` writes the pending selector
@@ -6290,6 +6304,40 @@ local selections passed 41 and 14 cases. These checks cover saved evidence.
 Current TRAIN admission and review signatures were not replayed.
 
 [Qualification and recovery record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/proof-cache-rollback-and-retention-qualification.json.DATA)
+
+## Preserve trust and payload boundaries in the legacy Hammer cache
+
+The first caller of a proof flight now receives the same trusted-only
+decision as a later reader. An ATP observation can remain available for
+diagnostics. A trusted-only caller receives an insufficient-trust result
+until a trusted outcome is available.
+
+Proof payloads returned to callers or copied to the shadow repository
+are detached from the cache and from other agents' results. A waiter
+retains a detached diagnostic result with miss provenance if the cache
+row has already disappeared. Existing persisted receipt formats remain
+readable.
+
+Six authored regressions reproduced the prior trust and payload behavior.
+The corrected run passed all 13 shadow-repository cases and the retained
+v1 legacy-cache check. This qualification exercised existing software
+fixtures with no native proof execution.
+
+## Retire in-flight Hammer work when proof reuse is invalidated
+
+A successful clear retires the active producers and wakes their waiting
+callers with a cache miss. Toolchain invalidation retires only flights
+bound to an obsolete solver or Lean identity. Before committing a result,
+a producer checks that it still owns the active flight under the cache
+lock. A delayed result or exception cannot publish over a replacement
+or remove the replacement's flight. The legacy removal count continues
+to report stored entries.
+
+When a persistent invalidation fails to write the new index, the prior
+entries and active flights remain available. Seven tests reproduced the
+old behavior on published main and on the preceding private trust fix.
+All 21 selected tests passed, including the complete shadow-repository
+suite and the persisted legacy registry observation.
 
 ## Proof reuse after context lookup
 
@@ -6377,6 +6425,21 @@ population, permitted TRAIN contexts and the same held-out queries.
 These checks supply no real statutory review or proof.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/reviewed-retrieval-json-qualification.json.DATA)
+
+## Keep hybrid retrieval queries and diagnostic records consistent
+
+Hybrid retrieval freezes the two query vectors and the policy list before
+discovery. The cosine heads, fixed controls and selection traces use those
+captured inputs throughout the batch. Separate policy traces have their own
+copies of head and union rows. The experiment also returns separate rows
+for shortlist and union diagnostics so those consumers can annotate their
+records independently.
+
+Five authored regressions reproduced the previous input and output aliasing.
+All 87 selected software cases passed. A comparison against the published
+implementation reproduced 15 identical policy rankings and traces for
+unchanged inputs across both supported embedding widths. The five cases
+that build numerical predecessor artifacts remain outside this run.
 
 ## LIR-23 · Account for incomplete cycle histories
 
@@ -6499,6 +6562,25 @@ These are local checks with the installed binary pins. Hosted CI and the
 AMD64 archive path were not exercised. The fixtures establish technical
 behavior only. The Title 10 pilot still needs independent current legal
 reviews. No decoder, training or corpus admission follows from this run.
+
+## Apply caller evidence ceilings to proof reuse
+
+The proof store checks the actual evidence authority on each returned entry.
+A low store trust label cannot satisfy a lower evidence ceiling by itself.
+When callers specify both ceilings, both apply to direct lookups, entries
+refetched by get, and results returned through single-flight coordination.
+The coordinator checks both the producer acknowledgment and the exact
+published generation shared with a waiting caller. An ineligible caller
+receives an insufficient-authority result while the stored entry remains
+available to callers whose ceilings permit it.
+
+Twelve authored cases reproduced incorrect acceptance across the original
+and intermediate implementations. They cover a row replacement during get, a
+lower-ceiling caller joining a flight, and serialization returning a different
+observation. The coordinator binds the stored entry, attempt record and
+handoff to one canonical snapshot. All 469 selected memory-mode cases passed.
+The new persistence regression uses the existing managed SQL suite. Its
+fixture was checked without opening a database, and the test remains unrun.
 
 ## Keep external benchmark answers and references fixed during scoring
 

@@ -290,6 +290,49 @@ def test_batch_order_matches_single_policy_facade_and_is_thread_safe():
     assert predicted == original
 
 
+@pytest.mark.parametrize("changed_input", ["source", "formal", "policies"])
+def test_hybrid_policies_use_one_validated_query_and_policy_snapshot(monkeypatch, changed_input):
+    pair = pair_from_orders(["a", "b", "c"], ["c", "b", "a"])
+    source, formal = vector(1.), vector(1.)
+    policies = ["source_only", "formal_only", "rrf_formal"]
+    options = {"policies": policies, "top_k": 1, "shortlist": 2, "head_budget": 2,
+               "diversity_lambda": 1.0}
+    expected = batch(pair, source_query=source, formal_query=formal, **options)
+    rank = base.rerank_candidates
+    calls = 0
+
+    def rank_and_release(*args, **kwargs):
+        nonlocal calls
+        result = rank(*args, **kwargs)
+        calls += 1
+        if calls == 1:
+            if changed_input == "source":
+                source[0] = -1.
+            elif changed_input == "formal":
+                formal[0] = -1.
+            else:
+                policies[:] = ["adaptive_gold"]
+        return result
+
+    monkeypatch.setattr(base, "rerank_candidates", rank_and_release)
+    observed = batch(pair, source_query=source, formal_query=formal, **options)
+    assert calls >= 2
+    assert observed == expected
+
+
+def test_hybrid_policy_traces_have_detached_head_and_union_records():
+    pair = pair_from_orders(["a", "b", "c"], ["c", "b", "a"])
+    results = batch(pair, top_k=1, shortlist=2, head_budget=2)
+    remaining = deepcopy(results[1:])
+    first = results[0]["trace"]
+    first["source_head_shortlist"][0]["cosine_similarity"] = -1.
+    first["formal_head_shortlist"][0]["cosine_similarity"] = -1.
+    first["unpruned_union"][0]["candidate_id"] = "local-annotation"
+    assert results[1:] == remaining
+    assert all(result["trace"]["unpruned_union_sha256"] == base._digest(result["trace"]["unpruned_union"])
+               for result in results[1:])
+
+
 @pytest.mark.parametrize("mutation", [
     lambda values: values.append(deepcopy(values[0])),
     lambda values: values[0].update(source_vector=vector(0.)),

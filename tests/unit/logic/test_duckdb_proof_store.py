@@ -875,6 +875,99 @@ def test_trust_ceiling_rejects_raise() -> None:
     assert blocked.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
 
 
+@pytest.mark.parametrize("operation", ["lookup", "get", "get_or_compute"])
+@pytest.mark.parametrize("separate_trust_ceiling", [False, True])
+def test_evidence_ceiling_applies_to_low_trust_entries(operation, separate_trust_ceiling):
+    store = DuckDBProofStore()
+    key = _unified_key()
+    entry = UnifiedProofEntry.from_typed_result(
+        key, _theorem(), created_at=100.0, trust_level=ProofTrustLevel.NONE,
+    )
+    assert entry.evidence_authority is EvidenceAuthority.INDEPENDENTLY_CHECKABLE
+    policy = {"max_evidence_authority": EvidenceAuthority.NONE}
+    if separate_trust_ceiling:
+        policy["max_trust_level"] = ProofTrustLevel.AUTHORITATIVE
+    if operation == "get_or_compute":
+        reply = store.get_or_compute(key, lambda: entry, now=100.0, **policy)
+        assert not reply.hit
+    else:
+        store.put(entry, now=100.0)
+        reply = getattr(store, operation)(key, now=100.0, **policy)
+    if operation == "get":
+        assert reply is None
+    else:
+        assert not reply.usable
+        assert reply.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
+
+    accepted = store.get(
+        key, max_evidence_authority=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        max_trust_level=ProofTrustLevel.NONE, now=101.0,
+    )
+    assert accepted is not None and accepted.to_dict() == entry.to_dict()
+
+
+def test_get_rechecks_evidence_ceiling_on_the_refetched_snapshot(monkeypatch):
+    store = DuckDBProofStore()
+    key = _unified_key()
+    low = _theorem(status=ResultStatus.UNKNOWN, translation_ceiling=EvidenceAuthority.NONE)
+    store.put_result(key, low, now=100.0)
+    lookup = store.lookup
+
+    def lookup_then_replace(*args, **kwargs):
+        result = lookup(*args, **kwargs)
+        assert result.usable and result.entry.evidence_authority is EvidenceAuthority.NONE
+        store.put_result(
+            key, _theorem(), trust_level=ProofTrustLevel.NONE, now=101.0,
+        )
+        return result
+
+    monkeypatch.setattr(store, "lookup", lookup_then_replace)
+    assert store.get(key, max_evidence_authority="none", now=101.0) is None
+    assert lookup(key, now=101.0).entry.evidence_authority is EvidenceAuthority.INDEPENDENTLY_CHECKABLE
+
+
+def test_shared_proof_flight_respects_the_waiters_own_evidence_ceiling(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    store = DuckDBProofStore()
+    key = _unified_key()
+    started, release = Event(), Event()
+    entry = UnifiedProofEntry.from_typed_result(
+        key, _theorem(), created_at=100.0, trust_level=ProofTrustLevel.NONE,
+    )
+
+    def producer():
+        started.set()
+        assert release.wait(timeout=5)
+        return entry
+
+    def unexpected_producer():
+        pytest.fail("waiter should join the existing flight")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        leader = pool.submit(store.get_or_compute, key, producer, now=100.0)
+        try:
+            assert started.wait(timeout=5)
+            with store._lock:
+                event = store._flights[key.digest].event
+            wait = event.wait
+
+            def release_when_waiting():
+                release.set()
+                assert wait(timeout=5)
+
+            monkeypatch.setattr(event, "wait", release_when_waiting)
+            reply = store.get_or_compute(
+                key, unexpected_producer, max_evidence_authority=EvidenceAuthority.NONE, now=100.0,
+            )
+        finally:
+            release.set()
+        assert leader.result(timeout=5).usable
+    assert reply.single_flight_shared and not reply.usable
+    assert reply.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
+
+
 # ---------------------------------------------------------------------------
 # Dimension map fail-closed guard
 # ---------------------------------------------------------------------------

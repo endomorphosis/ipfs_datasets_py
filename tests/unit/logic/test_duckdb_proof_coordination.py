@@ -345,6 +345,71 @@ def test_at_most_one_valid_producer_publishes_per_proof_key() -> None:
     assert stored.outcome is ProofOutcomeKind.PROOF
 
 
+@pytest.mark.parametrize("ceiling", [
+    {"max_evidence_authority": EvidenceAuthority.NONE},
+    {"max_trust_level": ProofTrustLevel.NONE},
+])
+def test_coordinated_producer_returns_only_caller_eligible_evidence(ceiling):
+    coordinator = _coordinator()
+    key = _unified_key()
+    reply = coordinator.get_or_compute(key, _theorem, now=100.0, **ceiling)
+    assert reply.role is CoordinationRole.PRODUCER and reply.claim.status is ClaimStatus.PUBLISHED
+    assert not reply.hit and not reply.usable
+    assert reply.lookup.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
+    accepted = coordinator.lookup(key, max_evidence_authority=EvidenceAuthority.INDEPENDENTLY_CHECKABLE, now=100.0)
+    assert accepted.usable and accepted.entry.result_id == reply.entry.result_id
+
+
+def test_coordinated_waiter_rejects_an_ineligible_published_handoff(monkeypatch):
+    coordinator = _coordinator()
+    key = _unified_key()
+    leader = coordinator.claim(key, owner_id="leader", now=100.0)
+    assert leader.acquired
+    flight = coordinator._flights[key.digest]
+
+    def publish_while_waiting(*, timeout):
+        assert timeout > 0
+        published = coordinator.publish(leader, _theorem(), key=key, now=100.0)
+        assert published.usable
+
+    def unexpected_producer():
+        pytest.fail("waiter should use the completed generation's handoff")
+
+    monkeypatch.setattr(flight.event, "wait", publish_while_waiting)
+    reply = coordinator.get_or_compute(
+        key, unexpected_producer, owner_id="waiter", now=100.0,
+        max_evidence_authority=EvidenceAuthority.NONE,
+    )
+    assert reply.role is CoordinationRole.WAITER and reply.single_flight_shared
+    assert not reply.usable and reply.lookup.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
+    assert coordinator.get(key, now=100.0) is not None
+
+
+def test_coordinated_publication_checks_the_exact_serialized_entry():
+    coordinator = _coordinator()
+    key = _unified_key()
+    producer_entry = UnifiedProofEntry.from_typed_result(
+        key, _theorem(result_id="serialized-observation"), created_at=100.0,
+    )
+    local_entry = UnifiedProofEntry.from_typed_result(
+        key, _theorem(result_id="local-observation", translation_ceiling=EvidenceAuthority.NONE),
+        created_at=100.0,
+    )
+
+    class WireBackedObservation(UnifiedProofEntry):
+        def to_dict(self):
+            return producer_entry.to_dict()
+
+    wrapped_entry = WireBackedObservation.from_dict(local_entry.to_dict())
+    reply = coordinator.get_or_compute(
+        key, lambda: wrapped_entry, max_evidence_authority=EvidenceAuthority.NONE, now=100.0,
+    )
+    assert not reply.usable and reply.lookup.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
+    assert reply.entry.result_id == producer_entry.result_id
+    assert reply.attempt.entry_digest == producer_entry.entry_digest
+    assert coordinator.get(key, now=100.0).to_dict() == producer_entry.to_dict()
+
+
 def test_second_publish_from_same_generation_after_success_is_stale() -> None:
     coordinator = _coordinator()
     key = _unified_key()

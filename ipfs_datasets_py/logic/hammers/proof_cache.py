@@ -30,10 +30,10 @@ import threading
 import time
 import unicodedata
 from collections import OrderedDict
-from dataclasses import asdict, dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, Mapping, Optional, Sequence
 
 
 PROOF_CACHE_SCHEMA_VERSION = "hammer-proof-obligation-cache-v1"
@@ -392,9 +392,11 @@ class _Entry:
 
 @dataclass
 class _Flight:
+    key: ProofCacheKey
     event: threading.Event = field(default_factory=threading.Event)
     outcome: Optional[ProofCacheOutcome] = None
     error: Optional[BaseException] = None
+    retired: bool = False
 
 
 class PersistentProofCache:
@@ -483,7 +485,7 @@ class PersistentProofCache:
             repo.write(
                 self._shadow_backend,
                 key=unified,
-                result_payload=dict(outcome.payload),
+                result_payload=_json_ready(outcome.payload),
                 status=outcome.status,
                 trust_level=outcome.trust.value,
                 kernel_accepted=bool(outcome.kernel_accepted),
@@ -618,7 +620,7 @@ class PersistentProofCache:
             usable = not require_trusted or entry.outcome.trusted
             self._stats["hits"] += 1
             return ProofCacheLookup(
-                entry.outcome,
+                ProofCacheOutcome.from_dict(entry.outcome.to_dict()),
                 ProofCacheProvenance(
                     key.digest,
                     True,
@@ -647,28 +649,40 @@ class PersistentProofCache:
         # Round-trip validation also guarantees JSON safety and rechecks trust.
         outcome = ProofCacheOutcome.from_dict(outcome.to_dict())
         with self._lock:
-            now = time.time()
-            entry = _Entry(key, outcome, now, now)
-            self._entries[key.digest] = entry
-            self._entries.move_to_end(key.digest)
-            self._trim_locked()
-            self._persist_locked()
-            self._stats["writes"] += 1
-            provenance = ProofCacheProvenance(
-                key.digest,
-                False,
-                True,
-                self.path is not None,
-                trust=outcome.trust.value,
-                entry_digest=entry.digest,
-                created_at=now,
-                reason="stored",
-            )
+            provenance = self._put_locked(key, outcome)
         self._shadow_write(key, outcome)
         return provenance
 
     set = put
     store = put
+
+    def _put_locked(self, key: ProofCacheKey, outcome: ProofCacheOutcome) -> ProofCacheProvenance:
+        now = time.time()
+        entry = _Entry(key, outcome, now, now)
+        self._entries[key.digest] = entry
+        self._entries.move_to_end(key.digest)
+        self._trim_locked()
+        self._persist_locked()
+        self._stats["writes"] += 1
+        return ProofCacheProvenance(
+            key.digest,
+            False,
+            True,
+            self.path is not None,
+            trust=outcome.trust.value,
+            entry_digest=entry.digest,
+            created_at=now,
+            reason="stored",
+        )
+
+    def _retired_flight_result(self, key: ProofCacheKey, *, shared: bool = False) -> ProofCacheExecution:
+        return ProofCacheExecution(
+            None,
+            ProofCacheProvenance(
+                key.digest, False, False, self.path is not None,
+                reason="not_found", single_flight_shared=shared,
+            ),
+        )
 
     def get_or_compute(
         self,
@@ -693,38 +707,67 @@ class PersistentProofCache:
             flight = self._flights.get(key.digest)
             owner = flight is None
             if owner:
-                flight = _Flight()
+                flight = _Flight(key)
                 self._flights[key.digest] = flight
             else:
                 self._stats["single_flight_waits"] += 1
         assert flight is not None
         if not owner:
             flight.event.wait()
-            if flight.error is not None:
-                raise flight.error
-            result = self.lookup(key, require_trusted=require_trusted)
-            # A deliberately non-trusted result remains visible but unusable.
-            provenance = ProofCacheProvenance(
-                **{**result.provenance.to_dict(), "single_flight_shared": True}
-            )
-            return ProofCacheExecution(result.outcome or flight.outcome, provenance)
+            with self._lock:
+                if flight.retired:
+                    return self._retired_flight_result(key, shared=True)
+                if flight.error is not None:
+                    raise flight.error
+                result = self.lookup(key, require_trusted=require_trusted)
+                # A deliberately non-trusted result remains visible but unusable.
+                outcome = result.outcome
+                if outcome is None and flight.outcome is not None:
+                    outcome = ProofCacheOutcome.from_dict(flight.outcome.to_dict())
+                provenance = replace(result.provenance, single_flight_shared=True)
+                return ProofCacheExecution(outcome, provenance)
         try:
             outcome = producer()
             if not isinstance(outcome, ProofCacheOutcome):
                 raise TypeError("proof cache producer must return ProofCacheOutcome")
-            stored = self.put(key, outcome)
-            flight.outcome = outcome
-            return ProofCacheExecution(outcome, stored)
+            outcome = ProofCacheOutcome.from_dict(outcome.to_dict())
+            with self._lock:
+                if self._flights.get(key.digest) is not flight:
+                    return self._retired_flight_result(key)
+                stored = self._put_locked(key, outcome)
+                flight.outcome = outcome
+            self._shadow_write(key, outcome)
+            if require_trusted and not outcome.trusted:
+                stored = replace(stored, usable=False, reason="insufficient_trust")
+            return ProofCacheExecution(ProofCacheOutcome.from_dict(outcome.to_dict()), stored)
         except BaseException as exc:
-            flight.error = exc
+            with self._lock:
+                if self._flights.get(key.digest) is flight:
+                    flight.error = exc
             raise
         finally:
             with self._lock:
-                self._flights.pop(key.digest, None)
+                if self._flights.get(key.digest) is flight:
+                    del self._flights[key.digest]
                 flight.event.set()
 
     single_flight = get_or_compute
     execute = get_or_compute
+
+    def _replace_entries_locked(self, entries: OrderedDict[str, _Entry]) -> None:
+        previous = self._entries
+        self._entries = entries
+        try:
+            self._persist_locked()
+        except BaseException:
+            self._entries = previous
+            raise
+
+    def _retire_flights_locked(self, digests: Iterable[str]) -> None:
+        for digest in digests:
+            flight = self._flights.pop(digest)
+            flight.retired = True
+            flight.event.set()
 
     def invalidate_stale_toolchains(
         self,
@@ -732,28 +775,34 @@ class PersistentProofCache:
         solver_identities: Any,
         lean_toolchain_identity: Any,
     ) -> int:
-        """Delete entries not matching the currently resolved toolchains."""
+        """Delete stale entries and retire pending work for obsolete toolchains."""
 
         solver_digest = _identity_digest(solver_identities)
         lean_digest = _identity_digest(lean_toolchain_identity)
+
+        def is_stale(key: ProofCacheKey) -> bool:
+            return (
+                key.solver_identities_digest != solver_digest
+                or key.lean_toolchain_identity_digest != lean_digest
+            )
+
         with self._lock:
-            stale = [
-                digest
-                for digest, entry in self._entries.items()
-                if entry.key.solver_identities_digest != solver_digest
-                or entry.key.lean_toolchain_identity_digest != lean_digest
-            ]
-            for digest in stale:
-                del self._entries[digest]
-            if stale:
-                self._stats["invalidations"] += len(stale)
-                self._persist_locked()
-            return len(stale)
+            retained = OrderedDict(
+                (digest, entry) for digest, entry in self._entries.items() if not is_stale(entry.key)
+            )
+            removed = len(self._entries) - len(retained)
+            if removed:
+                self._replace_entries_locked(retained)
+                self._stats["invalidations"] += removed
+            self._retire_flights_locked(
+                [digest for digest, flight in self._flights.items() if is_stale(flight.key)]
+            )
+            return removed
 
     def clear(self) -> None:
         with self._lock:
-            self._entries.clear()
-            self._persist_locked()
+            self._replace_entries_locked(OrderedDict())
+            self._retire_flights_locked(tuple(self._flights))
 
     def stats(self) -> Dict[str, int]:
         with self._lock:
