@@ -29,6 +29,7 @@ _PRED_FIELDS = {"id", "source_sha256", "status", "reason", "candidate_ir", "gene
     "reconstructed_embedding", "weight_ablation", "weights_sha256", "target_access", "teacher_forcing",
     "continue_planning", *_FALSE}
 _MAX_JSON = 16 * 1024 * 1024
+_WEIGHT_ABLATIONS = (None, "zero_projection", "zero_condition", "zero_decoder")
 
 
 class LegalTextRoundTripError(ValueError):
@@ -186,6 +187,19 @@ def _corpus(pin, maximum):
         indexed[row["id"]] = row
     return value, indexed
 
+
+
+def _matches_generated_rule(tokens, candidate):
+    """Replay lexical output without consulting the reference or loading a decoder."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.domain_384_autoencoder import _TOKEN
+
+    # The source-v2 sequence limit includes both the beginning and end tokens.
+    if not 1 <= len(tokens) <= 1022 or any(_TOKEN.fullmatch(token) is None for token in tokens):
+        return False
+    try:
+        return _raw(_parse("".join(tokens))) == _raw(candidate)
+    except LegalTextRoundTripError:
+        return False
 
 
 def _ir_agreement(candidate, reference):
@@ -459,7 +473,7 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
         render_canonical=False, renderer=None, max_edit_cells=2_000_000, max_reference_bytes=_MAX_JSON,
         recompile_rendered=False, recompiler=None, rendering_profile=None,
         measure_rendering_collisions=False, training_vocabulary_corpus_pin=None,
-        source_baseline_profile=None):
+        source_baseline_profile=None, expected_model_declaration=None):
     """Score an explicit cached cohort; never invoke its numerical decoder.
 
     Captured rows must be exactly ``{id, source_text, embedding}``. Gold remains
@@ -468,6 +482,10 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     source-free behavior. The built-in opt-in renderer is deterministic and has
     no learned prose head. Missing/duplicate/invalid outputs receive zero credit
     in all selected-row accuracy denominators, with coverage recorded separately.
+    Completed candidates must match their retained lexical tokens. A selected
+    cohort uses one declared weight digest and ablation. An independently
+    selected model declaration can be supplied to bind a particular comparison
+    arm. These checks bind saved fields and confer no execution authenticity.
     Optional prose recompilation passes only the selected rendered text and a
     constant non-source request ID to the supplied callback. Its outputs receive
     exact seven-facet CanonicalRoundTripIR@1 comparisons, not complete TypedAST,
@@ -503,6 +521,13 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
         and type(max_reference_bytes) is int and 1 <= max_reference_bytes <= _MAX_JSON, "finite scoring budgets required")
     _require(source_baseline_profile is None or training_vocabulary_corpus_pin is not None,
              "source baseline profile requires a pinned training corpus")
+    if expected_model_declaration is not None:
+        expected_model_declaration = _copy(expected_model_declaration)
+        _require(type(expected_model_declaration) is dict
+                 and set(expected_model_declaration) == {"weights_sha256", "weight_ablation"}
+                 and _sha(expected_model_declaration["weights_sha256"])
+                 and expected_model_declaration["weight_ablation"] in _WEIGHT_ABLATIONS,
+                 "expected model declaration requires one weight digest and ablation")
     training_pin = None
     if training_vocabulary_corpus_pin is not None:
         from ...legal_ir.canonical_contracts import CanonicalContractError
@@ -554,6 +579,23 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     missing, unexpected = sorted(seen - set(indexed)), sorted(set(indexed) - seen)
     duplicate = {key: len(values) for key, values in sorted(indexed.items()) if len(values) > 1}
     coverage_ok = not (missing or unexpected or duplicate or invalid_ids)
+    declarations = set()
+    if envelope_ok:
+        for expected in gold:
+            matches = indexed.get(expected["id"], [])
+            if len(matches) != 1 or set(matches[0]) != _PRED_FIELDS:
+                continue
+            if matches[0]["source_sha256"] != expected["source_sha256"]:
+                continue
+            weights, ablation = matches[0]["weights_sha256"], matches[0]["weight_ablation"]
+            if _sha(weights) and ablation in _WEIGHT_ABLATIONS:
+                declarations.add((weights, ablation))
+    mixed_declarations = len(declarations) > 1
+    model_declaration = None
+    if len(declarations) == 1:
+        weights, ablation = next(iter(declarations))
+        model_declaration = {"weights_sha256": weights, "weight_ablation": ablation}
+    declaration_mismatch = expected_model_declaration is not None and model_declaration != expected_model_declaration
     results, budget = [], [max_edit_cells]
     for expected in gold:
         row_id, matches = expected["id"], indexed.get(expected["id"], [])
@@ -569,13 +611,17 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
             result.update(outcome="duplicate" if matches else "missing", reason="ambiguous_or_missing_prediction_id")
         elif not envelope_ok:
             result["reason"] = "invalid_source_v2_report_envelope"
+        elif mixed_declarations:
+            result["reason"] = "mixed_checkpoint_or_weight_ablation"
+        elif declaration_mismatch:
+            result["reason"] = "unexpected_checkpoint_or_weight_ablation"
         else:
             actual = matches[0]
             if (set(actual) != _PRED_FIELDS or actual.get("source_sha256") != expected["source_sha256"]
                 or actual.get("target_access") is not False or actual.get("teacher_forcing") is not False
                 or actual.get("continue_planning") is not True or any(actual.get(key) is not False for key in _FALSE)
                 or not _sha(actual.get("weights_sha256")) or not _vector(actual.get("reconstructed_embedding"))
-                or actual.get("weight_ablation") not in (None, "zero_projection", "zero_condition", "zero_decoder")
+                or actual.get("weight_ablation") not in _WEIGHT_ABLATIONS
                 or type(actual.get("ended")) is not bool or type(actual.get("generated_tokens")) is not list
                 or len(actual["generated_tokens"]) > 1024 or not all(_text(token, 16384) for token in actual["generated_tokens"])
                 or actual.get("reason") is not None and not _text(actual.get("reason"), 512)):
@@ -584,6 +630,8 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
                 result.update(outcome="refused", reason="invalid_generation_no_ir")
             elif actual.get("status") != "unqualified_candidate" or not actual["ended"] or not _rule_ir(actual.get("candidate_ir")):
                 result["reason"] = "invalid_or_incomplete_single_rule_candidate"
+            elif not _matches_generated_rule(actual["generated_tokens"], actual["candidate_ir"]):
+                result["reason"] = "generated_tokens_do_not_bind_candidate_ir"
             else:
                 predicted = _copy(actual["candidate_ir"])
                 result.update(outcome="decoded", candidate_ir_sha256=_digest(predicted),
@@ -637,7 +685,9 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
             "ir_only_exact": sum(row["exact_ir"] and row["rendering"]["exact_original_utf8"] is not True for row in results),
             "text_only_exact": sum(not row["exact_ir"] and row["rendering"]["exact_original_utf8"] is True for row in results),
             "neither_exact": sum(not row["exact_ir"] and row["rendering"]["exact_original_utf8"] is not True for row in results)}
-    provenance_ok = not any(row["reason"] == "invalid_prediction_schema_or_source_provenance" for row in results)
+    provenance_ok = not (mixed_declarations or declaration_mismatch) and not any(row["reason"] in (
+        "invalid_prediction_schema_or_source_provenance", "generated_tokens_do_not_bind_candidate_ir")
+        for row in results)
     edits = {}
     for name in ("character_edit", "whitespace_token_edit"):
         scored = [row["rendering"][name]["distance"] for row in results
@@ -651,6 +701,7 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
         "coverage": {"valid": coverage_ok, "expected_count": total, "prediction_count": len(predictions),
             "missing_ids": missing, "unexpected_ids": unexpected, "duplicate_ids": duplicate, "invalid_id_row_indices": invalid_ids},
         "report_envelope_valid": envelope_ok, "prediction_provenance_valid": provenance_ok,
+        "prediction_model_declaration": model_declaration,
         "valid_evaluation": envelope_ok and coverage_ok and provenance_ok,
         "operational_complete": envelope_ok and coverage_ok and provenance_ok and counts["decoded"] == total
             and (not render_canonical or counts["rendered"] == total),
@@ -676,6 +727,8 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
         "learned_original_prose_head_evaluated": False, "retained_source_restoration_evaluated": False,
         "semantic_correctness_qualified": False, "proof_authority": False}
 
+    if expected_model_declaration is not None:
+        scored["expected_model_declaration"] = expected_model_declaration
     if baseline is not None:
         scored["deterministic_source_baseline"] = baseline
     if rendering_profile is not None:

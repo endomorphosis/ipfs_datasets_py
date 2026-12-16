@@ -49,6 +49,31 @@ Text results distinguish exact UTF-8 bytes from equality after collapsing whites
 
 The opt-in built-in renderer receives only detached predicted IR and a fixed, non-source request ID. It is the deterministic canonical decompiler and contains no learned prose model. Raw source, gold IR, vectors, corpus locators and source identifiers remain on the scorer side. A caller-supplied renderer is explicitly identified and its behavior is not authenticated by this module. Neither canonical rendering nor retained-source restoration can establish that a learned source-free prose head exists.
 
+## Bind saved output tokens to one comparison arm
+
+A selected result receives IR and rendering credit only when its completed
+lexical tokens strictly reconstruct the supplied candidate. A truncated
+sequence, a duplicate JSON key, or tokens for another rule count as a
+refusal in the original denominator. Object field order can vary while
+ordered arrays and typed values still compare exactly.
+
+Rows from different declared weight digests or ablations cannot be scored
+as a single arm. Pass `expected_model_declaration` with the independently
+selected `weights_sha256` and `weight_ablation` to bind a specific arm. For
+a normal checkpoint evaluation, pass `None` for the ablation. The report
+records both the selected expectation and the observed declaration. The
+check authenticates the retained fields against that expectation. Actual
+execution and checkpoint loading require their own receipts.
+
+A new offline replay checked the original Legal384 raw-CE-1729 corpus and
+prediction file against the archived digests. It independently checked
+the weight digest in the pinned checkpoint JSON and scored all 60 saved
+token traces against it. The canonical arm retained 3/60 exact reference
+IRs and 0/60 exact original UTF-8. The quoted inverse recovered 60/60
+predicted IRs and 3/60 reference IRs. The replay used saved predictions
+and the existing deterministic renderer and inverse. It did not initialize
+a model or run inference, training, or Lean.
+
 The measured 60-row cohort contains 30 semantic target groups. For one output per identical semantic IR with no style, residual or source side channel, its empirical exact-original ceiling is 30/60 (50%). The scorer derived these collision groups from the admitted corpus. This is a statement about the selected empirical corpus and information supplied to that inverse; it is not a global limit on latent representations, learned residuals, later corpora or models.
 
 The original 8D donor's two retained training diagnostics remain useful compatibility checks, not heldout teacher evidence. The inherited 768D initializer remains reusable, but native 768D replay needs authentic same-source cached vectors and its exact source/interface capsule; 384D vectors cannot be padded or relabeled. Later retained 768D span/interface checkpoints do not establish compatibility with these 60 sources by their dimensions alone.

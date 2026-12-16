@@ -6256,6 +6256,26 @@ fidelity within the supported rule contract.
 [Qualification](/tmp/LegalIR-6cf-prose-roundtrip-j7zhm7b4/actual-quoted-prose-qualification.json)
 
 
+### Bind Legal384 saved tokens and checkpoint declarations before scoring
+
+The detached round-trip scorer now replays the saved lexical token sequence
+and compares the resulting rule with the claimed candidate before rendering.
+An inconsistent sequence receives zero credit and stays in the denominator.
+A mixed checkpoint or ablation cohort is refused, and the caller can bind
+one independently selected weight digest and ablation. These checks establish
+consistency of the retained report. Execution custody stays separate.
+
+Eight authored controls reproduced false credit, including truncated or
+substituted tokens and mixed model declarations. The completed local run
+passed 243 distinct scorer and canonical-contract cases after restoring
+missing tracked test resources in the private checkout. An exact-digest
+replay of the 60 retained raw-CE-1729 examples matched the archived 3 exact
+reference IRs and zero exact original UTF-8 outputs. The quoted inverse
+recreated all 60 predicted rules. No model inference, fitting, statutory
+review, or native proving ran.
+[Guide](../../../../docs/autoencoders/legal_original_text_roundtrip.md)
+
+
 ### Compare a train-only source compiler on the same saved predictions
 
 The Legal384 scorer optionally compiles the same captured source texts

@@ -25,6 +25,17 @@ def clone(value):
     return json.loads(raw(value))
 
 
+def generated_tokens(value):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.domain_384_autoencoder import _tokens
+
+    return _tokens(value)
+
+
+def replace_candidate(row, value):
+    row["candidate_ir"] = clone(value)
+    row["generated_tokens"] = generated_tokens(value)
+
+
 def rule(actor="registrar"):
     return {"rules": [{"modality": "O", "actor": actor, "action": "approve", "object": "notice",
                        "conditions": [], "exceptions": [], "temporal": []}]}
@@ -56,7 +67,7 @@ def bundle(tmp_path):
         for row in rows:
             state["report"]["rows"].append({"id": row["id"], "source_sha256": row["source_sha256"],
                 "status": "unqualified_candidate", "reason": None, "candidate_ir": clone(row["target"]),
-                "generated_tokens": ["{"], "ended": True, "reconstructed_embedding": clone(row["embedding"]),
+                "generated_tokens": generated_tokens(row["target"]), "ended": True, "reconstructed_embedding": clone(row["embedding"]),
                 "weight_ablation": None, "weights_sha256": "b" * 64, "target_access": False,
                 "teacher_forcing": False, "continue_planning": True, **{key: False for key in scorer._FALSE}})
 
@@ -336,7 +347,7 @@ def test_joint_metrics_are_unmeasured_without_rendering(bundle):
 
 
 def test_discordant_ir_and_text_marginals_do_not_form_a_joint_success(bundle):
-    bundle["report"]["rows"][1]["candidate_ir"] = rule("clerk")
+    replace_candidate(bundle["report"]["rows"][1], rule("clerk"))
 
     def renderer(predicted, request_id):
         # Authored diagnostic outputs exercise a renderer that can return the
@@ -363,8 +374,8 @@ def test_ir_text_joint_table_keeps_all_four_cells_and_same_example_success(bundl
                    source_sha256=hashlib.sha256(text.encode()).hexdigest(), target=rule("clerk"))
         rows.append(row)
     bundle["repin"]()
-    bundle["report"]["rows"][2]["candidate_ir"] = rule("visitor")
-    bundle["report"]["rows"][3]["candidate_ir"] = rule("auditor")
+    replace_candidate(bundle["report"]["rows"][2], rule("visitor"))
+    replace_candidate(bundle["report"]["rows"][3], rule("auditor"))
 
     def renderer(predicted, request_id):
         outputs = {"registrar": "The registrar must approve the notice.",
@@ -767,7 +778,7 @@ def test_exact_cycle_does_not_make_the_source_translation_reference_correct(bund
     changed = rule()
     changed["rules"][0]["modality"] = "P"
     for prediction in bundle["report"]["rows"]:
-        prediction["candidate_ir"] = clone(changed)
+        replace_candidate(prediction, changed)
     result = score(bundle, render_canonical=True, renderer=render_first,
         recompile_rendered=True, recompiler=lambda text, request: _recompiled(changed))
     metric = result["prose_recompilation"]
@@ -1020,7 +1031,10 @@ def test_selected_prose_cycle_distinguishes_predicted_modality_from_reference_re
     # The second predicted IR permits the act; both references require it.
     # The existing inert renderer supplies must-prose in either case, and this
     # deliberately reference-correct callback must not gain predicted-cycle credit.
-    bundle["report"]["rows"][1]["candidate_ir"]["rules"][0]["modality"] = "P"
+    row = bundle["report"]["rows"][1]
+    candidate = clone(row["candidate_ir"])
+    candidate["rules"][0]["modality"] = "P"
+    replace_candidate(row, candidate)
     calls = []
 
     def recompiler(text, request_id):
@@ -1877,3 +1891,107 @@ def test_whitespace_only_required_gold_facet_refuses_pinned_reference_before_sco
     with pytest.raises(scorer.LegalTextRoundTripError, match="closed original source-v2 row required"):
         score(bundle, render_canonical=True, renderer=render)
     assert calls == []
+
+
+@pytest.mark.parametrize("damage", ("empty", "truncated", "different_rule", "duplicate_key", "packed", "special"))
+def test_completed_candidate_must_match_retained_generation_tokens(bundle, damage):
+    offered, authentic = bundle["report"]["rows"]
+    tokens = offered["generated_tokens"]
+    offered["generated_tokens"] = {
+        "empty": [],
+        "truncated": tokens[:-1],
+        "different_rule": generated_tokens(rule("auditor")),
+        "duplicate_key": [*tokens[:-1], ",", *tokens[1:]],
+        "packed": ["".join(tokens)],
+        "special": ["<bos>", *tokens],
+    }[damage]
+    calls = []
+
+    def render(candidate, request_id):
+        calls.append(candidate)
+        return render_first(candidate, request_id)
+
+    result = score(bundle, render_canonical=True, renderer=render)
+    assert calls == [authentic["candidate_ir"]]
+    assert result["counts"]["attempted"] == 2 and result["counts"]["exact_ir"] == 1
+    assert result["counts"]["refused"] == 1
+    assert result["rows"][0]["reason"] == "generated_tokens_do_not_bind_candidate_ir"
+    assert result["prediction_provenance_valid"] is result["valid_evaluation"] is False
+
+
+@pytest.mark.parametrize(("key", "replacement"), [("weights_sha256", "c" * 64), ("weight_ablation", "zero_decoder")])
+def test_roundtrip_score_refuses_a_mixed_checkpoint_or_ablation_cohort(bundle, key, replacement):
+    bundle["report"]["rows"][1][key] = replacement
+    calls = []
+    result = score(bundle, render_canonical=True, renderer=lambda *args: calls.append(args))
+    assert calls == []
+    assert result["counts"]["attempted"] == result["counts"]["refused"] == 2
+    assert result["counts"]["exact_ir"] == 0
+    assert all(row["reason"] == "mixed_checkpoint_or_weight_ablation" for row in result["rows"])
+    assert result["prediction_provenance_valid"] is result["valid_evaluation"] is False
+
+
+def test_same_declared_ablation_and_different_json_key_order_keep_exact_ir(bundle):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.domain_384_autoencoder import _TOKEN
+
+    for row in bundle["report"]["rows"]:
+        row["weight_ablation"] = "zero_condition"
+        rule_fields = row["candidate_ir"]["rules"][0]
+        lexical = json.dumps({"rules": [dict(reversed(list(rule_fields.items())))]}, separators=(",", ":"))
+        row["generated_tokens"] = _TOKEN.findall(lexical)
+        assert lexical != raw(row["candidate_ir"]).decode()
+    result = score(bundle)
+    assert result["valid_evaluation"] and result["counts"]["exact_ir"] == 2
+    assert result["producer_execution_authenticated"] is False
+
+
+@pytest.mark.parametrize(("weights", "ablation", "accepted"), [
+    ("b" * 64, None, True), ("c" * 64, None, False), ("b" * 64, "zero_condition", False),
+])
+def test_roundtrip_score_binds_an_independently_selected_model_declaration(bundle, weights, ablation, accepted):
+    expected = {"weights_sha256": weights, "weight_ablation": ablation}
+    result = score(bundle, expected_model_declaration=expected)
+    assert result["expected_model_declaration"] == expected
+    assert result["prediction_model_declaration"] == {"weights_sha256": "b" * 64, "weight_ablation": None}
+    assert result["prediction_provenance_valid"] is result["valid_evaluation"] is accepted
+    assert result["counts"]["exact_ir"] == (2 if accepted else 0)
+    if not accepted:
+        assert all(row["reason"] == "unexpected_checkpoint_or_weight_ablation" for row in result["rows"])
+    assert result["producer_execution_authenticated"] is False
+
+
+def test_roundtrip_uses_the_source_v2_candidates_reconstructed_by_the_producer_parser(bundle):
+    from ipfs_datasets_py.logic.formalization.autoencoder.source_training_v2 import _candidate
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.domain_384_autoencoder import SPECIAL
+
+    output = bundle["report"]["rows"][0]
+    tokens = generated_tokens(rule("auditor"))
+    vocabulary = [*SPECIAL, *sorted(set(tokens))]
+    indices = [vocabulary.index(token) for token in tokens]
+    candidate, returned_tokens, reason = _candidate("legal_ir", indices, True, vocabulary)
+    assert candidate == rule("auditor") and returned_tokens == tokens and reason is None
+    output.update(candidate_ir=candidate, generated_tokens=returned_tokens, reason=reason)
+    result = score(bundle)
+    assert result["operational_complete"] and result["counts"]["exact_ir"] == 1
+    assert result["rows"][0]["outcome"] == "decoded" and not result["rows"][0]["exact_ir"]
+
+
+@pytest.mark.parametrize("expected", [
+    {"weight_ablation": None},
+    {"weights_sha256": "B" * 64, "weight_ablation": None},
+    {"weights_sha256": "b" * 64, "weight_ablation": "unknown"},
+    {"weights_sha256": "b" * 64, "weight_ablation": None, "execution_verified": True},
+])
+def test_roundtrip_refuses_incomplete_or_authority_claiming_model_declarations(bundle, expected):
+    with pytest.raises(scorer.LegalTextRoundTripError, match="expected model declaration"):
+        score(bundle, expected_model_declaration=expected)
+
+
+def test_foreign_source_row_does_not_supply_a_checkpoint_declaration(bundle):
+    foreign, known = bundle["report"]["rows"]
+    foreign.update(source_sha256="c" * 64, weights_sha256="d" * 64)
+    result = score(bundle)
+    assert result["rows"][0]["reason"] == "invalid_prediction_schema_or_source_provenance"
+    assert result["rows"][1]["exact_ir"] and result["counts"]["exact_ir"] == 1
+    assert result["prediction_model_declaration"]["weights_sha256"] == known["weights_sha256"]
+    assert result["valid_evaluation"] is False
