@@ -1150,3 +1150,50 @@ def test_external_benchmark_withholds_credit_for_unresolved_graph_even_on_exact_
     assert "graph_isomorphism" in semantic["missing_metrics"]
     assert result.scores["semantic_equivalence"] == 0.0
     assert report.to_dict()["external_validity"]["accepted_packet_count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("required", "offered", "credit"),
+    [
+        ("Model Procedure Act art. 7.1", "Model Procedure Act art. 7-1", 0.0),
+        ("Model Procedure Act art. 7(a)", "Model Procedure Act art. 7-a", 0.0),
+        ("Model Procedure Act art. 7(A)", "Model Procedure Act art. 7(a)", 0.0),
+        ("Model Procedure Act art. 7(a)", "model procedure act art 7(a)", 1.0),
+        ("Model Procedure Act sec. 7-1", " MODEL PROCEDURE ACT  sec 7-1 ", 1.0),
+        ("Model Procedure Act art. 7.1", "Model Procedure Act art. 7.1", 1.0),
+    ],
+)
+def test_external_benchmark_opaque_citation_preserves_provision_designator(
+    required, offered, credit,
+):
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    citation = replace(packet.citations[0], citation=required)
+    packet = replace(packet, citations=(citation,))
+    prediction = {**_prediction(packet), "citations": [offered]}
+
+    row = evaluate_external_legal_expert_benchmark((packet,), [prediction]).packet_results[0]
+
+    assert row.scores["citations"] == credit
+    assert row.block_reasons == (() if credit else ("missing_required_citation",))
+    assert row.accepted is bool(credit)
+
+
+def test_external_benchmark_counts_opaque_numeric_provisions_separately():
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    first = replace(packet.citations[0], citation="Model Procedure Act art. 7.1")
+    second = replace(first, citation="Model Procedure Act art. 7-1")
+    packet = replace(packet, citations=(first, second))
+    prediction = {**_prediction(packet), "citations": [first.citation]}
+
+    assert first.cluster == second.cluster
+    row = evaluate_external_legal_expert_benchmark((packet,), [prediction]).packet_results[0]
+
+    assert row.scores["citations"] == 0.5
+    assert row.block_reasons == ("missing_required_citation",)
+    assert len(row.detail["citations"]["required"]) == 2
+    prediction["citations"].append(second.citation)
+    assert evaluate_external_legal_expert_benchmark((packet,), [prediction]).accepted

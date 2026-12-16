@@ -161,8 +161,17 @@ def _citation_identity(value: str) -> str:
             # An unparsed label may carry the law name or article in another
             # script. Preserve it instead of falling back to a bare number.
             return f"text:{citation}" if any(char.isalnum() for char in citation) else ""
-        text_key = _citation_text_key(citation)
-        return f"text:{text_key}" if text_key else ""
+        if not any(char.isalnum() for char in citation):
+            return ""
+        # Opaque provision labels must keep separators and marker case. The
+        # punctuation folding used for split clusters is too broad for scoring.
+        citation = " ".join(citation.split())
+        number = re.search(r"[0-9]", citation)
+        if number is None:
+            return f"text:{citation.lower()}"
+        start = number.start()
+        label = re.sub(r"\b(art|sec)\. $", r"\1 ", citation[:start].lower())
+        return f"text:{label}{citation[start:]}"
     title, section, subdivisions = match.groups()
     path = "".join(subdivisions.split())
     return f"usc:{title}:{section.lower()}{path}"

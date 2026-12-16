@@ -6373,6 +6373,12 @@ The focused run and workflow results overlap. Both used pytest with
 `-c /dev/null --noconftest`. These are software tests on authored examples.
 No new legal review, proof, model quality or corpus eligibility follows.
 
+The external benchmark also retains separators and marker case within
+opaque numeric citation labels. Fictional articles 7.1 and 7-1 can group
+together for split isolation while each requires a separate match in
+scoring. Four of seven focused cases failed on the earlier scorer. The
+corrected benchmark, split, and promotion suites passed 319 local tests.
+
 ## Bind reported temporal windows to their rules
 
 LIR-23 now checks which reported rule carries each time limit. A candidate
