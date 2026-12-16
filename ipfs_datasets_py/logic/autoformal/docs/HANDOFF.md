@@ -27,11 +27,13 @@ roundtrips. The [qualification record](https://github.com/endomorphosis/lift_cod
 separates earlier failures from the final runs.
 
 These checks establish properties of generated formulas and software
-fixtures. They supply no statutory interpretation, training permission
-or model-quality measurement. For the next proof check, exercise the
-installed verifier on a multi-formula fixture split across slices and
-compare its theorem IDs with the unsliced registry. The independent
-Title 10 review below remains open.
+fixtures. A separate installed Lean 4.34.1 run checked two fictional
+rules. The unsliced registry and the two slices of eight and nine
+obligations contain the same 17 theorem IDs, including one graph theorem
+in each complete run. All 34 compilations reported empty axiom
+dependencies, and the original source and resource custody closed. The
+earlier resource-limit failure remains in the qualification history. The
+independent Title 10 review below remains open.
 
 ## Title 10 §7214 source replay and unsigned review
 
@@ -56,6 +58,25 @@ selecting a reading. Keep the unsigned worksheets outside signing, proof
 and corpus admission. Current V2 and V3 admissions also reject empty
 attachments and recognized blank forms as independent review evidence.
 
+The existing response owner now supports unsigned responses and collections
+for documentary mixed worksheets. It checks the exact prepared candidate,
+review questions and documentary producer evidence before retaining an answer.
+Each collection keeps one exact alternative attached to the shared occurrence
+and carries explicit pending status for missing or conflicting answers. The
+[response guide](guides/legal_norm_content_responses_v1.md) describes the
+separate mixed wire profiles. The three new local cases and all 122
+existing response cases passed. The new cases use the documentary
+selection with authored responses. Both alternatives remain unresolved,
+with zero independent reviews and both use masks at zero. The semantic
+admission shard selects these same three cases.
+
+The shared v2 and v3 admission check now excludes unsigned Object and
+mixed parent responses, collections, and their supporting manifests and
+projections from independent process evidence. Twelve signed fictional
+controls reproduced the previous acceptance when these documents were
+the only process evidence. A separate independent process record still
+passes the same check.
+
 The local admission workflow selections passed 746 cases. Normal pytest
 passed 666 cases, including all 273 tests in the review and response
 modules. The selections share 32 IDs, for 1,380 distinct passes. The
@@ -63,6 +84,40 @@ installed-Lean relational test was deselected.
 The [qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/mixed-parent-review.json.DATA)
 identifies the tested sources, failures, local dependencies and worksheet
 hashes. No native Lean or model execution was part of this qualification.
+
+## Local integration of proof, review and scoring changes
+
+The LIR-14, LIR-15 and LIR-22 proof checks now compare the original
+statement and formula identity with the goal returned by Hammer. A syntax
+or contract flag cannot prove a generated graph edge. The graph route
+needs the source triple at the exact integer position. Historical replay
+compares positive summaries with their attached typed routes before
+caching. Its current profile is `strict-proof-boolean-authority-v5`.
+Keep older receipts with the sources and profiles that produced them.
+
+For LIR-20 and LIR-21, admission checks the same split snapshot used
+to rank a query. The release check compares both the outer viewer row ID
+and the embedded source ID before ignoring an unrelated row. For LIR-23,
+compare proof IDs on each rule occurrence, including repeated rules.
+Simultaneous declarations have to agree. Panel scoring uses detached
+construction results. Cycle reports retain a closed sample manifest and
+a digest for each observation, including repeated measurements.
+
+Local checks on the combined changes included 676 cache tests, 102
+retrieval tests and 1,286 cases in the expanded source-withheld CI
+selection. The proof-feedback selection passed 880 cases and skipped
+one missing Z3 dependency. These groups overlap. The original 43-case
+admission receipt remains separate. The physical viewer and signed
+process controls used fictional inputs. Neither statutory worksheet
+has acquired a review.
+
+The broader formula checks retained 23 existing failures and two
+existing export failures. All 25 matched the original assertion messages.
+Two composite deadline cases passed after the fix. A third expectation
+now retains the explicit “no later than” comparator. Investigate the
+remaining procedure and condition projections before using those exports
+as evidence of semantic fidelity. Keep independent review, managed SQL
+validation and the installed Lean checks separate from these results.
 
 ## Proof reuse across callers and invalidation
 
@@ -156,6 +211,17 @@ keeps the original failures and the added checks separate. Preserve earlier
 source and checkpoint identities. These fixtures grant no training or
 review authority and establish no model-quality result.
 
+## Verify held-out query fingerprints before reviewed ranking
+
+The [reviewed retriever](../../../optimizers/logic_theorem_optimizer/legal_joint_retrieval.py)
+captures the digest-selected split view before admission and uses it for ranking. It
+checks the query text against the split's token-set or Unicode fingerprint
+before scoring candidates. Four fictional signed cases exposed overlap
+that a missing or substituted fingerprint had concealed. A separate
+control reproduced a change to the split view between admission and ranking.
+The same digest-selected view now governs both steps. Existing checkpoints
+retain their original producer identities.
+
 ## Governing-definition dependency controls and Unicode payload identity
 
 The V3 span-consumer regression independently varies the dependency bytes and matching digest, the version, or both. Each rejects the old binding before callbacks and accepts a fresh fictional binding over the unchanged selected source and typed IR. All 22 selected ordinary tests passed, including 19 retained cases. [Consumer qualification](/tmp/LegalIR-80168-governing-definition-controls22-98ycciz8/actual-current-80168-definition-split-controls-ordinary22-qualified-closed.json)
@@ -215,6 +281,42 @@ confirmed a stable wait key across repeated observations, authenticated
 planning for the original owner, and refusal of a wrong checkpoint digest.
 Live service activation remains separate.
 [Local qualification](/tmp/LegalIR-1ee8-supervisor-lane-handoff-D3qYXi93/actual-current-lane-handoff-171-closed.json)
+
+## Temporal meaning and saved output checks
+
+The [canonical compiler](../../legal_ir/canonical_compiler.py) now requires
+the complete observed phrase for typed temporal qualifiers. The existing
+atom-projection revision records this change. A nearby number, trigger,
+calendar or actor cannot substitute for the observed one. The
+[deontic parser](../../deontic/utils/deontic_parser.py) keeps a following
+exception or condition separate from the consultation target. Formula
+export preserves just the complete composite deadline when its shorter
+`within` record describes the same alternatives. A trigger that shares
+only a prefix remains a separate predicate. The parser keeps “absent
+members” in a consultation target and separates “absent a quorum”.
+An overlong numeric year or a year with a word suffix causes abstention
+even when the vocabulary contains a truncated date.
+
+The [semantic recompilation gate](../../bridge/recompilation.py) preserves
+explicit partial disclosures from either compile stage and withholds a
+fidelity receipt even when the two reduced IRs match. The original stage
+results remain available for diagnostics.
+
+[Family export](../family_qualification.py) refuses a duration sidecar
+that reverses an explicit temporal relation. A normalized minimum binds
+to one exact compatible atom and retains that atom's wording. Underscores
+are expanded only for the comparison. The original temporal atom is kept.
+
+The [saved V11 generator verifier](../../../optimizers/logic_theorem_optimizer/autoencoder_inference.py)
+replays the request-pinned tokenizer on nonempty EOS bodies before scoring.
+V11 and V12 share the text replay check. The retained metadata-only
+comparison keeps its historical scope.
+
+The [review attachment check](../legal_norm_content_adjudication_v1.py)
+recognizes both source-bound preparation versions. The signed fictional
+controls distinguish the preparation alone from the same preparation
+accompanied by independent process evidence. The real Title 10
+worksheets still require independent review.
 
 ## Complete Lean version responses
 
@@ -1014,6 +1116,27 @@ With CPU profiling enabled, native prefill takes 106.154 seconds and the cached 
 This is one complete diagnostic frame and two forwards, not a shortened generation benchmark or a replacement for the three-query/full 3500-output tests. The loader's current-admission value is empty DATA; no reviewed-producer, real legal or corpus authority is issued. Complete-frame and immutable checkpoint lineage remain exact. The existing model, backend and all production sources stay byte-identical to the import and CLI qualifications. Original Source, Native, process and genuine-wait custody close, with the 32 MiB promise released durably. The explicit Root envelope is CPU 1/12288 MiB/600 seconds, with a 420-second diagnostic deadline and 1200-second observation wait. Existing global policies and old failed claims stay unchanged.
 
 Next: compare the native SDPA attention implementation against eager on this same complete frame as an explicitly unqualified diagnostic, recording numerical/greedy differences and restoring the original configuration before pair checks. Do not promote an attention/runtime profile from this CPU trace alone. Reconcile existing Qwen retention qualification and keep complete-output quality, fair A–F evaluation, admitted fitting and real statutory/corpus/Lean gates open. [Exact evidence](../../../../workspace/test-logs/federal-corpus-audits/legal-ir-peer-revision-reconciliation-20261109-v01/legal-Qwen25-native-prefill-qualification-v01/qualification-summary.json).
+
+## Bind richer-panel scores to their selected inputs
+
+The [richer experiment](../../formalization/autoencoder/alignment_richer_experiment.py)
+checks the whole panel and every construction input before reading any
+reference for scoring. It matches the source and request IDs, input
+digests, frozen training vocabulary, and required context against the
+selected rows. A construction that uses different inputs cannot receive
+credit under a matching row ID. The runner refuses a panel changed during
+construction or scoring before creating the report directory.
+
+The runner snapshots construction rows before checking their source bindings.
+Scoring and artifact writing use those same rows. A regression replaces a
+later construction through a retained producer reference during the first score.
+The saved row and score now match the original selected source.
+
+Seven local regressions reproduced substitutions that previously scored
+and published. The positive run retains all 34 authored rows, preserves
+context-required abstentions, and keeps validation references outside
+construction. This is exposed-development software evidence. Independent
+legal fidelity and pretrained decoder quality remain pending.
 
 ## Fixed Qwen population comparison and bounded CPU linear diagnostic — 2026-11-14
 
@@ -4230,6 +4353,26 @@ The controlled signed fictional cases covered an accepted current observation an
 The separate ordinary run passed 11 cases across seven functions, including seven new cases and four retained v428 controls. Collection, calls, and JUnit order matched. [Ordinary software qualification](/tmp/Root-Phase2-physical-V4-current-review-existing-ordinary11-v499-53uwhlI7/actual-Phase2-physical-v4-current-review-ordinary11-closed-small-v499.json) · [Two-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-v4-current-review-exact2-ordinary11-three-FF-publication-v499.json)
 
 
+### Bind the default viewer corpus to the reviewed law
+
+For the selected physical V4 component, the release coordinator checks each
+reviewed legal ID and raw source CID against the literal captured law text
+in the default Corpus Parquet view. It refuses missing, duplicate, or
+different selected rows. Unselected corpus entries can remain in a larger
+package. Selection checks both the Parquet legal ID and the canonical JSON
+payload's legal ID. A row naming a selected source in either view must bind
+the same identity in both views, even when a valid selected row also exists.
+The official dual-view profile uses the captured Parquet text for
+the viewer comparison and retains the signed official HTML identity for
+review provenance.
+
+The original signed fictional fixture accepted a package whose visible
+text differed from the captured law after its package and metadata were
+rebuilt. The existing local admission shard now selects changed text,
+changed source CID, missing-row and duplicate-row refusals, and an
+unselected-source control. It also covers a resealed Parquet row whose
+payload claims a reviewed source under an unrelated outer legal ID.
+
 ## Evidence553 — Same-live checked Native evidence for physical V4 release
 
 The opt-in physical V4 release path binds independently selected current review to one checked theorem from the exact planned whole-norm request, realization, and retained Native packet. The direct R5 run built 10 modules and checked 30 conditional obligations on signed fictional inputs. The release replay joined one selected conditional theorem using the original live handle on the same native thread. The selected premise remained quantified, and Lean reported an empty axiom inventory. The join executed no extra compiler commands. [Direct R5 result](/tmp/Root-Phase2-V4-checked-native-existing-R5-v504-Qe09yc6x/actual-original-R5-physical-v4-current-review-checked-native-join-v504.json)
@@ -5332,6 +5475,16 @@ time limit before writing JUnit. Its outcome remains unqualified.
 [Local qualification](/tmp/LegalIR-2638-rich-v2-closing-fence-qcew19kz/actual-current-rich-v2-callback-32-closed.json)
 
 
+### Recheck direct reviewed V2 consumer results at callback exit
+
+The direct V2 training and held-out consumers now use the closing admission
+replay already used when a bound source is supplied. Previously, both signed
+fictional controls could return a callback result even after the supplied
+review time reached a declared key revocation. The closing replay blocks
+those results and clears eligibility masks on the refusal receipt. Each
+callback still runs once, and the preparation receipt retains its original
+identity.
+
 ### Prepare ordinary validation from a pinned job and existing binding
 
 The existing owned validation CLI accepts independently hashed JOB and BINDING
@@ -6062,6 +6215,17 @@ format. Cost per independently accepted formalization remains unmeasured.
 
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-matched-cycle-throughput-qualification.json.DATA)
 
+The child loader now checks the ordered sample hashes that back each
+child's declared digest. Previously a saved warm cycle could substitute
+or reorder its sample hashes, keep the cold sample digest and still
+report matched speedup. Each child's aggregate sample count must also
+equal its manifest size times its retained observation count. Different
+repeat counts remain valid on the two sides. Ten resealed controls
+reproduced the defect, and all 82 local benchmark tests passed after
+the fix. These checks establish saved sample and denominator
+consistency. Measured cost per independently accepted formalization
+still requires live evidence for the selected outputs.
+
 
 ### Keep physical official-review occurrences in one extraction view
 
@@ -6095,6 +6259,15 @@ These are injected software fixtures. No proof or training run follows.
 
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-official-review-and-feedback-qualification.json.DATA)
 
+### Bind historical proof feedback to the selected obligation
+
+The replay adapter now compares the returned obligation and normalized
+proposition with the selected route before writing feedback to the cache.
+A mismatch returns `receipt_mismatch`. The v4 authority profile keeps
+prior cache rows readable for diagnostics and requires a fresh check for
+current reuse. Eleven authored cases reproduced the false acceptance on
+the previous implementation. The tests include valid warm reuse and
+byte-for-byte preservation of the earlier cache.
 
 ### Preserve structured before/after dates in the canonical compiler
 
@@ -6112,6 +6285,24 @@ projection failures remain in the qualification record.
 The existing proof-feedback step now selects the historical replay suite.
 Its exact collected set grew from 178 to 261 and retained every earlier
 case. All 261 passed locally using the existing Z3 4.15.4 dependency.
+
+### Bind deterministic feedback to the selected proof
+
+The feedback builder now checks that the deterministic attempt proved the
+selected proposition and met the final route's required trust. A passed
+precheck, a cancelled route, or a deterministic proof below a kernel
+requirement leaves the attempted route visible without positive feedback.
+The terminal route must still retain deterministic proof authority.
+The routed statement and any supplied obligation and formula identities
+must match the selected input. An explicit false still suppresses
+deterministic feedback. Historical records retain their original bytes and
+content identities.
+
+Eight fictional controls reproduced positive feedback without the selected
+proof, including one downgraded terminal result. The two valid-process
+controls also passed on the original code. The final local proof-feedback
+and historical replay suites passed 186 cases. The graph control used the
+existing in-process structural route.
 
 ### Local reviewed-retrieval contracts
 
@@ -6208,6 +6399,25 @@ survives loading while an unresolved reference still requires validation.
 The source-withheld workflow now selects the decoder, legacy readiness and
 temporal inventory tests. Its local invocation passed 789 cases and 26
 subtests. The separate deontic and temporal run passed all 1,338 cases.
+
+### Verify both compiler replies and retain partial disclosures
+
+The [round-trip owner](../../legal_ir/canonical_roundtrip.py) checks the
+request, source, policy and configuration before using each compiler reply.
+Source-map and unsupported-semantic spans must belong to the selected text.
+A successful reply must bind the selected compiler trace to the request
+and returned IR. A foreign L1 reply stops before decompilation. A foreign
+L2 reply retains the verified first two stages and stops before semantic
+comparison. The T1 trace binds the selected realizer and the exact text
+sent to L2.
+The [source-construction scorer](../../formalization/autoencoder/alignment_richer_evaluation.py)
+uses its retained caller request to reconstruct the exact selected L2
+request during readback. This preserves the source-withheld result wire.
+
+The semantic gate retains its separate partial-compilation checks. An
+unsupported clause disclosed in either compiler stage prevents a fidelity
+receipt, even when the projected IRs are equal. Tests preserve the original
+cycle and attach the omitted-span diagnostics to their reporting stages.
 
 ### Keep inclusive dates and refuse incomplete calendar tokens
 
@@ -6570,6 +6780,20 @@ module. The other retrieval steps and model fixtures were outside this run.
 
 This measures reported legacy fields. Statutory meaning, interpretation of
 relative time, canonical typed-IR validity and proof remain separate.
+
+## Keep reported proof obligations attached to their rules
+
+LIR-23 now compares each reported proof label with its rule body, retaining
+repeated occurrences and ignoring rule order and local rule IDs. The
+external expert evaluator checks declared statements and families in
+both the selected candidate IR and the supplied obligation declarations.
+It refuses duplicate expected obligation IDs at packet validation.
+Three local reproduction runs preserved 8, 5 and 2 failures. The current
+run passed 664 cases across semantic metrics, the external benchmark,
+historical replay and direct proof feedback. These are software fixtures
+and share coverage with earlier runs. The scores measure reported
+obligations. Installed Lean and source interpretation have separate
+evidence.
 
 ## Keep conditions and exceptions attached to each reported rule
 

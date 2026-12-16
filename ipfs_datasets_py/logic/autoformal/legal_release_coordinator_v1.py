@@ -329,6 +329,54 @@ def _require_hf_reviewed_graph_v4(release, descriptors, reviewed_graph, *, revie
     _need(not any(remaining.values()), error)
 
 
+def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
+    """Match selected default-viewer rows to literal captured law text."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from . import corpus_contracts as contracts, legal_corpus_definition_use_lake_v2 as wire
+    from ...processors.legal_data import uscode_hf_release as hf
+
+    # The opening byte closure already validated the complete package and
+    # joined its metadata to the independent coordinate request.
+    package = wire.decode_parent_replay_value_v1(package_row["payload"],
+        expected_payload_sha256=package_row["sha256"], max_bytes=MAX_CLOSURE_REQUEST_BYTES)
+    artifacts = {row["relative_path"]: row for row in package["artifacts"]}
+    manifest_raw = artifacts[hf.MANIFEST_FILENAME]["content"]
+    manifest = contracts.load_json_bytes(manifest_raw, expected_sha256=hashlib.sha256(manifest_raw).hexdigest())
+    error = "HF corpus rows differ from the reviewed source"
+    selected_ids = {legal_id for legal_id, _ in reviewed_sources}
+    remaining = set(reviewed_sources)
+    for path in manifest["wire_metadata"]["data_files"][0]["path"]:
+        artifact = artifacts[path]
+        if artifact["family"] != "corpus":
+            continue
+        with pq.ParquetFile(pa.BufferReader(artifact["content"])) as reader:
+            _need(reader.metadata.num_rows == artifact["row_count"], error)
+            for batch in reader.iter_batches(batch_size=128, use_threads=False):
+                for row in batch.to_pylist():
+                    record_json = row["record_json"]
+                    _need(type(record_json) is str, error)
+                    raw = record_json.encode("utf-8")
+                    body = _reviewed_json_artifact_v3(raw)
+                    _need(type(body) is dict, error)
+                    payload_id = body.get("legal_id")
+                    # A row claiming a reviewed source in either view must
+                    # satisfy the complete selected-row binding.
+                    if row["legal_id"] not in selected_ids and (
+                        type(payload_id) is not str or payload_id not in selected_ids
+                    ):
+                        continue
+                    _need(row["family"] == body.get("family") == "corpus"
+                          and hashlib.sha256(raw).hexdigest() == row["record_sha256"]
+                          and body.get("entry_cid") == row["entry_cid"]
+                          and payload_id == row["legal_id"]
+                          and type(body.get("source_cid")) is str, error)
+                    key = (row["legal_id"], body["source_cid"])
+                    _need(key in remaining and body.get("text") == reviewed_sources[key], error)
+                    remaining.remove(key)
+    _need(not remaining, error)
+
+
 def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
         expected_report_sha256, retained_paired_file_bytes):
     """Replay original V3 join bytes through fresh files, without historical custody.
@@ -1635,6 +1683,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             unit_inputs = kwargs["preparation_inputs"]["source_inputs"]
             document_use = set()
             unit_lookup, unit_bindings = {}, []
+            reviewed_corpus_sources = {}
             for unit, selected in zip(declaration["units"], unit_maps, strict=True):
                 unit_fields = {"unit_id", "source_version_cid", "source_occurrence_cid", "document_revision",
                                "input_document_ordinal", "law_row_ordinal"}
@@ -1684,12 +1733,19 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 # Preserve reviewed coordinates in the public binding; coverage is physical.
                 unit_lookup[unit["unit_id"]] = (ordinal, physical_occurrence)
                 document_use.add(ordinal)
+                if reviewed_version == 4:
+                    key = (document["legal_id"], version["raw_artifact"]["cid"])
+                    literal = document["text"]
+                    _need(reviewed_corpus_sources.setdefault(key, literal) == literal,
+                          "conflicting captured law text for one reviewed source")
                 unit_bindings.append({**selected, "legal_id": document["legal_id"],
                     "source_witness": witness, "start_char": occurrence["start_char"],
                     "end_char": occurrence["end_char"], "start_utf8": occurrence["start_utf8"],
                     "end_utf8": occurrence["end_utf8"]})
             _need(document_use == set(range(len(captured["documents"]))),
                   "selected physical law row omitted from complete reviewed unit population")
+            if reviewed_version == 4:
+                _require_hf_reviewed_corpus_v4(materials[component["hf_package"]], reviewed_corpus_sources)
             selected_spans, span_bindings = set(), []
             span_maps = crosswalk["span_rows"]
             physical_rows = join["physical_rows"]

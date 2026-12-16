@@ -102,12 +102,27 @@ The enclosing workspace's
 fictional-fixture qualification and source capture. It creates no statutory
 review decisions or new model results.
 
+## Closing replay for reviewed consumers
+
+Reviewed V2 and V3 consumers replay admission before dispatch and again at
+callback exit. This includes V2 inputs supplied without a bound-source
+handoff. If the supplied review time reaches a declared revocation during a
+callback, the closing replay rejects the result and clears eligibility masks
+on the refusal receipt. The preparation receipt remains historical, and the
+caller remains responsible for callback side effects.
+
 ## Held-out evaluation with reviewed TRAIN examples
 
 The reviewed retrieval profiles have a separate contract from the
 zero-latent supervised profile above. A permitted training example may
 contain its own complete typed expression and governing definitions.
 It must never supply the answer to a held-out query.
+
+The reviewed joint retriever uses the independently pinned split view from
+the start of retrieval. For a fingerprinted split, it recomputes the
+held-out query's token-set or Unicode fingerprint from the exact text
+submitted for ranking. An omitted or substituted fingerprint stops
+ranking. Older unprofiled split views still use their content-hash check.
 
 Before the producer receives context, `evaluate_reviewed_source_span_producer_artifact`
 checks it against the held-out references. When comparing saved reports,

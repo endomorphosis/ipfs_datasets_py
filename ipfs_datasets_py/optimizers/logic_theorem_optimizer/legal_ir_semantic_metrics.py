@@ -392,6 +392,26 @@ def evaluate_legal_ir_semantic_equivalence(
     proof_left = _proof_obligation_signature(reference)
     proof_right = _proof_obligation_signature(candidate)
     proof_delta = float(len(proof_left ^ proof_right))
+    bindings_left = _rule_proof_bindings(reference)
+    bindings_right = _rule_proof_bindings(candidate)
+    reference_binding_count = sum(
+        len(ids) * count for groups in bindings_left.values() for ids, count in groups.items()
+    )
+    candidate_binding_count = sum(
+        len(ids) * count for groups in bindings_right.values() for ids, count in groups.items()
+    )
+    matched_bindings = 0
+    for rule_digest in bindings_left.keys() & bindings_right.keys():
+        left = bindings_left[rule_digest]
+        right = bindings_right[rule_digest]
+        if sum(left.values()) == sum(right.values()) == 1:
+            matched_bindings += len(next(iter(left)) & next(iter(right)))
+        else:
+            # Repeated surfaces have no stable occurrence order. Match the
+            # multiset of complete groups to distinguish splits and reassignments.
+            matched_bindings += sum(len(ids) * count for ids, count in (left & right).items())
+    binding_total = reference_binding_count + candidate_binding_count - matched_bindings
+    binding_score = round(matched_bindings / binding_total, 12) if binding_total else 1.0
 
     scores = {
         STRUCTURAL_EQUIVALENCE: _set_similarity(structural_left, structural_right),
@@ -399,7 +419,7 @@ def evaluate_legal_ir_semantic_equivalence(
             obligations_left,
             obligations_right,
         ),
-        PROOF_OBLIGATION_DELTA_SCORE: _proof_delta_score(proof_left, proof_right),
+        PROOF_OBLIGATION_DELTA_SCORE: min(_proof_delta_score(proof_left, proof_right), binding_score),
     }
     missing: set[str] = set()
     graph_status = "unsupported_graph"
@@ -479,6 +499,11 @@ def evaluate_legal_ir_semantic_equivalence(
                 "candidate": len(proof_right),
                 "reference": len(proof_left),
                 "symmetric_difference": int(proof_delta),
+            },
+            "reported_rule_proof_bindings": {
+                "candidate": candidate_binding_count,
+                "reference": reference_binding_count,
+                "matched": matched_bindings,
             },
             "temporal_window_signature_sizes": {
                 "candidate": len(temporal_right),
@@ -1024,6 +1049,12 @@ def _structural_signature(value: Any) -> frozenset[str]:
     return frozenset(tokens)
 
 
+def _reported_rule_signature(rule: Mapping[str, Any]) -> str:
+    """Identify reported rule structure independently of its proof labels."""
+    body = {key: value for key, value in rule.items() if key != "proof_obligation_ids"}
+    return _stable_hash(sorted(_structural_signature(body)))
+
+
 def _obligation_signature(value: Any) -> frozenset[str]:
     obligations: set[str] = set()
 
@@ -1347,7 +1378,7 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
             window = rule.get("temporal_window")
             if not isinstance(window, Mapping) or not window:
                 continue
-            signature = _stable_hash(sorted(_structural_signature(rule)))
+            signature = _reported_rule_signature(rule)
             counts[signature] = counts.get(signature, 0) + 1
             windows.add(f"rule-bound:{signature}:{counts[signature]}")
     return frozenset(windows)
@@ -1382,6 +1413,25 @@ def _proof_obligation_signature(value: Any) -> frozenset[str]:
 
     visit(value)
     return frozenset(_normalize_scalar(item) for item in proof_ids if item)
+
+
+def _rule_proof_bindings(value: Any) -> dict[str, Counter[frozenset[str]]]:
+    """Group exact reported proof IDs by occurrence of each legacy rule surface."""
+    rules = value.get("rules") if isinstance(value, Mapping) else None
+    bindings: dict[str, Counter[frozenset[str]]] = {}
+    if not isinstance(rules, Sequence) or isinstance(rules, (str, bytes, bytearray)):
+        return bindings
+    for rule in rules:
+        if not isinstance(rule, Mapping):
+            continue
+        labels = rule.get("proof_obligation_ids")
+        if not isinstance(labels, Sequence) or isinstance(labels, (str, bytes, bytearray)):
+            continue
+        identifiers = frozenset(label for label in labels if type(label) is str and label.strip())
+        if identifiers:
+            rule_digest = _reported_rule_signature(rule)
+            bindings.setdefault(rule_digest, Counter())[identifiers] += 1
+    return bindings
 
 
 def _contextual_values(value: Any, key_markers: Sequence[str]) -> set[str]:

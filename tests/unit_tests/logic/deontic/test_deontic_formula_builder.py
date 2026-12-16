@@ -4101,6 +4101,24 @@ def test_ir_formula_builder_suppresses_base_deadline_when_whichever_modifier_pre
     assert "Deadline30DaysAfterApplicationOr10DaysAfterInspection(x)" not in formula
 
 
+def test_composite_deadline_drops_only_matching_within_alias():
+    from ipfs_datasets_py.logic.deontic.formula_builder import _suppress_subsumed_whichever_deadlines
+
+    composite = "Deadline10DaysAfterApplicationOr5DaysAfterHearingWhicheverIsEarlier"
+    alias = "DeadlineWithin10DaysAfterApplicationOr5DaysAfterHearing"
+    unrelated = "DeadlineWithin11DaysAfterApplicationOr5DaysAfterHearing"
+    assert _suppress_subsumed_whichever_deadlines([alias, unrelated, composite]) == [unrelated, composite]
+
+
+def test_deadline_with_a_different_trigger_is_not_a_composite_alias():
+    from ipfs_datasets_py.logic.deontic.formula_builder import _suppress_subsumed_whichever_deadlines
+
+    base = "Deadline10DaysAfterApplicationOr5DaysAfterHearing"
+    composite = base + "WhicheverIsEarlier"
+    notice = base + "Notice"
+    assert _suppress_subsumed_whichever_deadlines([notice, base, composite]) == [notice, composite]
+
+
 def test_parser_and_formula_capture_whichever_is_earlier_deadline():
     element = extract_normative_elements(
         "The Director shall issue a permit within 10 days after application or "
@@ -4173,10 +4191,10 @@ def test_parser_and_formula_capture_no_later_than_deadline():
     assert norm.action == "publish notice"
     assert norm.temporal_constraints[0]["temporal_kind"] == "no_later_than"
     assert (
-        norm.temporal_constraints[0]["value"] == "30 calendar days after receipt of the application"
+        norm.temporal_constraints[0]["value"] == "no later than 30 calendar days after receipt of the application"
     )
     assert build_deontic_formula_from_ir(norm) == (
-        "O(∀x (Secretary(x) ∧ Deadline30CalendarDaysAfterReceiptApplication(x) → PublishNotice(x)))"
+        "O(∀x (Secretary(x) ∧ DeadlineNoLaterThan30CalendarDaysAfterReceiptApplication(x) → PublishNotice(x)))"
     )
 
 
@@ -4336,6 +4354,18 @@ def test_parser_and_formula_capture_after_consultation_prerequisite():
     assert build_deontic_formula_from_ir(norm) == (
         "O(∀x (Director(x) ∧ ProcedureAfterConsultationAdvisoryCommittee(x) → AdoptRules(x)))"
     )
+
+
+def test_absent_adjective_in_consultation_target_survives_exception_boundary():
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_temporal_constraint_details
+
+    for target in ("absent members", "the absent members", "the board"):
+        phrase = f"after consultation with {target}"
+        for suffix in (".", " unless there is an emergency.", " absent a quorum."):
+            source = f"The Director shall adopt rules {phrase}{suffix}"
+            observed = [record["raw_text"] for record in extract_temporal_constraint_details(source)
+                        if record["temporal_kind"] == "after_consultation"]
+            assert observed == [phrase], source
 
 
 def test_consultation_phrase_without_after_does_not_add_procedure_prerequisite():

@@ -238,6 +238,39 @@ def test_content_corruption_is_rejected_before_reference_scoring(construction):
         subject.score_authored_reference(value, target())
 
 
+@pytest.mark.parametrize("change", ["request_id", "partial_policy", "foreign_provenance", "foreign_trace"])
+def test_reference_scoring_refuses_resealed_reparse_for_another_request(construction, change):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CompilerRequest
+    from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTripResult
+
+    value = deepcopy(construction)
+    original = CompilerRequest.from_dict(value["request"])
+    result = CanonicalSemanticRoundTripResult.from_dict(value["roundtrip"]["native_result"])
+    assert result.t1_result is not None and result.t1_result.text is not None
+    assert result.l2_result is not None
+    selected = replace(original, source_text=result.t1_result.text, request_id=f"{original.request_id}:l2")
+    sibling = (
+        replace(selected, request_id="foreign-reparse") if change == "request_id"
+        else replace(selected, allow_explicit_partial=True)
+    )
+    offered = TypedDeonticCanonicalCompiler().compile(sibling)
+    assert offered.request_cid != result.l2_result.request_cid
+    assert offered.canonical_ir == result.l2_result.canonical_ir
+    if change == "foreign_provenance":
+        offered = replace(result.l2_result, provenance=offered.provenance)
+    elif change == "foreign_trace":
+        offered = replace(result.l2_result, component_trace=offered.component_trace)
+    value["roundtrip"]["native_result"] = replace(result, l2_result=offered).to_dict()
+    reseal(value)
+
+    assert subject.score_authored_reference(construction, target())["exact_ir"]
+    with pytest.raises(ValueError, match="L2 result is not bound to the selected compiler request"):
+        subject.score_authored_reference(value, target())
+
+
 @pytest.mark.parametrize("source", ["", " ", True, "x"*(subject.MAX_SOURCE_CHARS+1)])
 def test_source_inputs_are_bounded_nonblank_text(source):
     with pytest.raises(ValueError):

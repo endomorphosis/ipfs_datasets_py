@@ -7,6 +7,7 @@ separate, unavailable outcomes.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -163,6 +164,33 @@ def construct_panel_sources(panel, vocabulary, deadline):
     return results
 
 
+def _bind_panel_construction(row, output, vocabulary):
+    """Match the recorded compiler inputs to the independently selected row."""
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CompilerRequest
+
+    _require(type(output) is dict and set(output) == {"id", "input_sha256", "construction"}
+             and output["id"] == row["id"] and output["input_sha256"] == row["input_sha256"],
+             "construction identity differs from the selected panel input")
+    record = output["construction"]
+    _require(type(record) is dict, "construction record required for the selected panel input")
+    request = CompilerRequest(row["source_text"], row["id"], vocabulary)
+    _require(record.get("request") == request.to_dict(),
+             "compiler request differs from the selected panel input")
+
+    needs_context = row["context"]["role"] != "none_required"
+    policy = record.get("input_policy")
+    context = record.get("context_compilations")
+    _require(type(policy) is dict and policy.get("requires_context_resolution") is needs_context
+             and type(context) is list and len(context) == int(needs_context),
+             "context boundary differs from the selected panel input")
+    if needs_context:
+        identity = row["id"] + ":context"
+        premise = CompilerRequest(row["context"]["text"], f"{row['id']}:context:{identity}", vocabulary)
+        _require(type(context[0]) is dict and context[0].get("id") == identity
+                 and context[0].get("request") == premise.to_dict(),
+                 "context premise differs from the selected panel input")
+
+
 def _summarize_rows(rows):
     positives = [row for row in rows if row["row_kind"] == "positive"]
     negatives = [row for row in rows if row["row_kind"] in ("unsupported", "ambiguous")]
@@ -221,15 +249,20 @@ def run_richer_experiment(config_path, repository_root, workspace_root, output_d
 
     panel = build_alignment_richer_panel()
     panel_validation = validate_alignment_richer_panel(panel)
+    selected_panel_sha256 = _digest(panel)
     vocabulary = richer_training_vocabulary(panel)
     positive_rows = [row for row in panel["rows"] if row["row_kind"] == "positive"]
     training = [row for row in positive_rows if row["split"] == "train"]
     development = [row for row in positive_rows if row["split"] == "validation"]
     richer_codec = fit_legal_feature_codec([row["target"] for row in training])
-    constructions = construct_panel_sources(panel, vocabulary, deadline)
+    # Bind and score the same snapshot even if the constructor retains its rows.
+    constructions = copy.deepcopy(construct_panel_sources(panel, vocabulary, deadline))
+    _require(_digest(panel) == selected_panel_sha256, "selected panel changed during construction")
+    matched = tuple(zip(panel["rows"], constructions, strict=True))
+    for row, construction in matched:
+        _bind_panel_construction(row, construction, vocabulary)
     scored = []
-    for row, construction in zip(panel["rows"], constructions, strict=True):
-        _require(row["id"] == construction["id"], "construction row accounting differs")
+    for row, construction in matched:
         scored.append({**construction, "group_id": row["group_id"], "split": row["split"],
                        "row_kind": row["row_kind"], "authored_target": row["target"],
                        "posthoc_authored_score": score_authored_reference(construction["construction"], row["target"])})
@@ -239,6 +272,7 @@ def run_richer_experiment(config_path, repository_root, workspace_root, output_d
                         "training_rows": representation_collision_assay(training, codec),
                         "development_rows": representation_collision_assay(development, codec)}
     _deadline(deadline)
+    _require(_digest(panel) == selected_panel_sha256, "selected panel changed during scoring")
     _require(source_bindings == _source_bindings(repository), "executing source bytes changed during run")
     _require(config_binding["sha256"] == load_richer_config(config_path)[1]["sha256"], "configuration changed during run")
     load_alignment_config(base_path, expected_sha256=settings["study_config"]["sha256"])

@@ -381,6 +381,8 @@ class ExternalLegalExpertBenchmarkPacket:
             raise LegalIRExternalBenchmarkError("at least one citation is required")
         if not self.proof_obligations:
             raise LegalIRExternalBenchmarkError("at least one proof obligation is required")
+        if len({item.obligation_id for item in self.proof_obligations}) != len(self.proof_obligations):
+            raise LegalIRExternalBenchmarkError("duplicate proof obligation id")
         object.__setattr__(
             self,
             "expected_ir_families",
@@ -922,49 +924,90 @@ def _proof_score(
     prediction: Mapping[str, Any],
 ) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
     required = packet.required_proof_obligation_ids
-    predicted = _proof_obligation_ids(prediction)
+    expected = {item.obligation_id: item for item in packet.proof_obligations if item.required}
+    identifiers, declarations = _reported_proof_obligations(prediction)
+    conflicts: set[str] = set()
+    for row in declarations:
+        ids = {
+            identifier
+            for key in ("obligation_id", "id")
+            if key in row
+            for identifier in (_strings(row[key]) or ("",))
+        }
+        for identifier in ids.intersection(expected):
+            if len(ids) != 1 or _proof_declaration_conflicts(row, expected[identifier]):
+                conflicts.add(identifier)
+    predicted = identifiers - conflicts
     matched = tuple(obligation_id for obligation_id in required if obligation_id in predicted)
     score = len(matched) / len(required) if required else 1.0
     missing = tuple(obligation_id for obligation_id in required if obligation_id not in predicted)
+    blocks = []
+    if missing:
+        blocks.append("missing_required_proof_obligation")
+    if conflicts:
+        blocks.append("conflicting_proof_obligation_declaration")
     return (
         score,
-        {"matched": list(matched), "missing": list(missing), "required": list(required)},
-        ("missing_required_proof_obligation",) if missing else (),
+        {"matched": list(matched), "missing": list(missing), "required": list(required),
+         **({"conflicting": sorted(conflicts)} if conflicts else {})},
+        tuple(blocks),
     )
 
 
-def _proof_obligation_ids(prediction: Mapping[str, Any]) -> tuple[str, ...]:
-    raw = prediction.get("proof_obligations") or prediction.get("proof_obligation_ids") or ()
-    ids: list[str] = []
-    if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)):
-        for item in raw:
+def _proof_declaration_conflicts(
+    declared: Mapping[str, Any], expected: ProofObligationExpectation,
+) -> bool:
+    statement = unicodedata.normalize("NFC", expected.statement.strip())
+    for field in ("statement", "description"):
+        if field in declared:
+            value = declared[field]
+            if type(value) is not str or unicodedata.normalize("NFC", value.strip()) != statement:
+                return True
+    for field in ("family", "ir_family"):
+        if field in declared:
+            value = declared[field]
+            if type(value) is not str:
+                return True
+            try:
+                if _canonical_family(value) != expected.family:
+                    return True
+            except LegalIRExternalBenchmarkError:
+                return True
+    return False
+
+
+def _reported_proof_obligations(
+    prediction: Mapping[str, Any],
+) -> tuple[set[str], list[Mapping[str, Any]]]:
+    ids: set[str] = set()
+    declarations: list[Mapping[str, Any]] = []
+    proof_fields = ("proof_obligations", "proof_obligation_ids")
+    for field in proof_fields:
+        raw = prediction.get(field)
+        items = raw if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)) else (raw,)
+        for item in items:
             if isinstance(item, Mapping):
-                ids.extend(_strings(item.get("obligation_id") or item.get("id")))
+                declarations.append(item)
+                ids.update(_strings(item.get("obligation_id") or item.get("id")))
             else:
-                ids.extend(_strings(item))
-    else:
-        ids.extend(_strings(raw))
-    candidate_ir = prediction.get("candidate_ir") or prediction.get("predicted_ir")
-    if isinstance(candidate_ir, Mapping):
-        ids.extend(_ids_from_ir(candidate_ir))
-    return tuple(dict.fromkeys(ids))
+                ids.update(_strings(item))
 
-
-def _ids_from_ir(value: Any) -> tuple[str, ...]:
-    ids: list[str] = []
-
-    def visit(item: Any) -> None:
+    def visit(item: Any, *, in_proof_obligations: bool = False) -> None:
         if isinstance(item, Mapping):
+            if in_proof_obligations or "obligation_id" in item:
+                declarations.append(item)
             for key, child in item.items():
                 if str(key) in {"proof_obligation_ids", "proof_obligations", "obligation_id"}:
-                    ids.extend(_strings(child))
-                visit(child)
+                    ids.update(_strings(child))
+                visit(child, in_proof_obligations=key in proof_fields)
         elif isinstance(item, Sequence) and not isinstance(item, (str, bytes, bytearray)):
             for child in item:
-                visit(child)
+                visit(child, in_proof_obligations=in_proof_obligations)
 
-    visit(value)
-    return tuple(_string(item) for item in ids if _string(item))
+    candidate_ir = prediction.get("candidate_ir") or prediction.get("predicted_ir")
+    if isinstance(candidate_ir, Mapping):
+        visit(candidate_ir)
+    return ids, declarations
 
 
 def _decompiler_score(

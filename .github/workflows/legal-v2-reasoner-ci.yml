@@ -18,6 +18,7 @@ on:
       - "tests/unit/optimizers/logic_theorem_optimizer/test_proof_feedback_ablation.py"
       - "tests/integration/logic/test_canonical_semantic_roundtrip.py"
       - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
+      - "tests/unit_tests/logic/deontic/test_deontic_formula_builder.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
       - "ipfs_datasets_py/logic/autoformal/**"
@@ -90,6 +91,7 @@ on:
       - "tests/unit/optimizers/logic_theorem_optimizer/test_proof_feedback_ablation.py"
       - "tests/integration/logic/test_canonical_semantic_roundtrip.py"
       - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
+      - "tests/unit_tests/logic/deontic/test_deontic_formula_builder.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
       - "ipfs_datasets_py/logic/autoformal/**"
@@ -696,6 +698,7 @@ jobs:
           tests/unit/logic/legal_ir/test_canonical_compiler.py \
           tests/unit/logic/legal_ir/test_semantic_recompilation_gate.py \
           tests/integration/logic/test_canonical_semantic_roundtrip.py \
+          tests/unit/logic/formalization/autoencoder/test_alignment_richer_evaluation.py::test_reference_scoring_refuses_resealed_reparse_for_another_request \
           tests/unit/logic/legal_ir/test_canonical_decompiler.py \
           tests/unit/logic/legal_ir/test_canonical_decompiler_reconstruction.py \
           tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py \
@@ -704,6 +707,15 @@ jobs:
           tests/unit/logic/test_deontic_ir.py \
           tests/unit/logic/test_deontic_reference_readiness_integration.py \
           tests/unit/logic/test_temporal_constraint_inventory.py \
+          tests/unit/logic/test_family_qualification.py \
+          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py::test_deadline_with_a_different_trigger_is_not_a_composite_alias \
+          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py::test_absent_adjective_in_consultation_target_survives_exception_boundary \
+          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py::test_composite_deadline_drops_only_matching_within_alias \
+          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py::test_parser_and_formula_capture_whichever_is_earlier_deadline \
+          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py::test_parser_and_formula_capture_whichever_is_later_deadline \
+          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py::test_parser_and_formula_capture_no_later_than_deadline \
+          tests/unit/logic/formalization/autoencoder/test_alignment_richer_experiment.py::test_foreign_construction_cannot_score_as_the_selected_panel_input \
+          tests/unit/logic/formalization/autoencoder/test_alignment_richer_experiment.py::test_retained_construction_alias_cannot_change_a_later_panel_score \
           tests/unit_tests/logic/deontic/test_legal_norm_ir.py \
           tests/unit/logic/formalization/autoencoder/test_ir_legal_text_roundtrip.py \
           -q --tb=short --junitxml=legal-source-withheld-cycle-junit.xml
@@ -1042,9 +1054,15 @@ jobs:
               tests/unit/logic/autoformal/test_legal_norm_interpretation_review_v1.py::test_documentary_parent_review_retains_full_physical_closure
               tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_parent_content_blank_worksheet_retains_all_fourteen_original_slots
               tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_parent_worksheet_checks_producer_after_final_encoding
+              tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_mixed_parent_responses_and_collections_keep_both_candidates_pending
+              tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_mixed_parent_response_refuses_candidate_and_evidence_substitution
+              tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_mixed_parent_empty_collection_retains_documentary_requirements
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_closure_requires_exact_reviewed_source_version_bytes
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_refuses_hf_graph_different_from_independently_reviewed_graph
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_reviewed_hf_graph_allows_optional_legal_id
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_refuses_viewer_text_different_from_reviewed_law
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_viewer_corpus_may_include_unselected_sources
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_joins_viewer_id_to_payload_before_selecting
             )
             ;;
           *)

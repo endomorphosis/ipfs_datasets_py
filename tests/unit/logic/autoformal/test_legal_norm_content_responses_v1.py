@@ -1653,3 +1653,150 @@ def test_parent_worksheet_checks_producer_after_final_encoding(owner, fixtures, 
         parent_content_build(owner, value)
     assert encoded[-1] is not encoded[0]
     assert owner.__file__ == str(changed_owner)
+
+
+@pytest.fixture(scope="module")
+def mixed_response_originals(owner, fixtures, tmp_path_factory):
+    retained = fixtures.mixed_retained_reports.__wrapped__(tmp_path_factory)
+    directory = tmp_path_factory.mktemp("mixed-response-originals")
+    # Both exact hypotheses refer to one documentary occurrence. The authored
+    # responses below belong to this fictional source, not the retained law.
+    source = fixtures.fixture.documentary_parent_source(directory)
+    originals = []
+    for alternative in (0, 1):
+        replay = fixtures.mixed_parent_review_arguments(directory, retained,
+            alternative=alternative, source_value=source)
+        preparation = norm.prepare_mixed_parent_norm_review_evidence_v1(**replay)
+        arguments = dict(expected_preparation_sha256=owner.norm_content_sha256(preparation), **replay)
+        worksheet = owner.build_mixed_parent_norm_content_template_v1(preparation, **arguments)
+        originals.append((preparation, arguments, worksheet))
+    return originals
+
+
+def mixed_response_case(originals, index=0):
+    preparation, arguments, worksheet = deepcopy(originals)
+    response = worksheet["response"]
+    artifact = "fixture:mixed-response-evidence"
+    bodies = {artifact: b"Fictional declaration evidence for engineering tests only."}
+    reference = {"artifact_id": artifact, "sha256": sha(bodies[artifact])}
+    response.update(review_id=f"fixture:mixed-declaration-{index}",
+        principal_id="fixture:mixed-declared-principal", role="legal_review" if index == 0 else "formal_review",
+        issued_at_utc="2026-10-24T00:00:00Z")
+    response["process_declaration"]["independence_evidence_refs"] = [reference]
+    response["candidate_proposal"].update(decision="support" if index == 0 else "reject",
+        rationale="Fictional proposal about the exact retained hypothesis.", evidence_refs=[reference])
+    for answer in response["answers"]:
+        answer.update(disposition="unresolved", rationale="This obligation remains open.")
+        finding = answer["finding"]
+        finding["statement"] = "Fictional declaration with no governing legal interpretation."
+        if finding["family"] == "source_coverage":
+            for row in finding["coverage"]:
+                row["status"] = "uncertain"
+        elif finding["family"] == "unsupported_grammar":
+            finding["none_declared"] = False
+    meaning = answer_for(response, "source_meaning")
+    meaning.update(disposition="evidence_declared", evidence_refs=[reference])
+    meaning["finding"]["source_assertions"] = [{"source_row": preparation["source_rows"][0],
+        "assessment": "support" if index == 0 else "dispute"}]
+    manifest = {"schema": "legal-mixed-parent-norm-response-evidence/v1", "artifacts": [
+        {**reference, "bytes": len(bodies[artifact])}]}
+    return dict(preparation=preparation, build_arguments=arguments, response=response,
+        evidence_artifacts=bodies, evidence_manifest=manifest)
+
+
+def mixed_collection_case(value, reports):
+    return dict(preparation=value["preparation"], build_arguments=value["build_arguments"], reports=reports,
+        population_manifest={"schema": "legal-mixed-parent-norm-response-population/v1", "responses": [
+            {"review_id": report["response"]["review_id"], "report_sha256": norm.norm_review_sha256(report)}
+            for report in reports]}, evidence_artifacts=[value["evidence_artifacts"] for report in reports])
+
+
+def test_mixed_parent_responses_and_collections_keep_both_candidates_pending(owner, mixed_response_originals):
+    first, second = mixed_response_originals
+    assert first[0]["source_identity"] == second[0]["source_identity"]
+    assert first[0]["ast_sha256"] != second[0]["ast_sha256"]
+    assert [original[0]["correspondence"]["request"]["alternative_id"] for original in (first, second)] == [
+        "fictional-parent-mixed-0", "fictional-parent-mixed-1"]
+    populations = []
+    for alternative, originals in enumerate((first, second)):
+        value = mixed_response_case(originals)
+        response = owner.build_mixed_parent_norm_content_response_v1(value["preparation"], value["response"],
+            **parent_response_arguments(owner, value))
+        assert response["schema"] == "legal-mixed-parent-norm-content-response/v1"
+        assert response["response"]["candidate_proposal"]["native_ast_sha256"] is None
+        assert response["response"]["candidate_proposal"]["typed_expression_sha256"] == originals[0]["ast_sha256"]
+        assert response["authority"] and not any(response["authority"].values())
+        assert response["required_dependency_ids"] == originals[0]["required_dependency_ids"]
+        assert response["unresolved_obligation_ids"] == [
+            row["slot_id"] for row in value["response"]["answers"] if row["disposition"] == "unresolved"]
+        assert originals[2]["producer_pins"] == response["producer_pins"]
+        assert owner.validate_mixed_parent_norm_content_response_v1(response, value["preparation"], value["response"],
+            expected_report_sha256=owner.norm_content_sha256(response),
+            **parent_response_arguments(owner, value)) == response
+        with pytest.raises(ValueError, match="explicit unsigned parent review preparation required"):
+            parent_response_build(owner, value)
+        disagreement = mixed_response_case(originals, index=1)
+        if alternative == 1:
+            disagreement["response"]["principal_id"] += "-other"
+        rival = owner.build_mixed_parent_norm_content_response_v1(
+            disagreement["preparation"], disagreement["response"], **parent_response_arguments(owner, disagreement))
+        population = mixed_collection_case(value, [response, rival])
+        args = (value["preparation"], population["population_manifest"], population["reports"])
+        arguments = parent_collection_arguments(owner, population)
+        collection = owner.collect_mixed_parent_norm_content_responses_v1(*args, **arguments)
+        assert collection["schema"] == "legal-mixed-parent-norm-content-collection/v1"
+        assert collection["producer_pins"] == response["producer_pins"]
+        assert collection["source_identity"] == response["source_identity"]
+        assert collection["required_dependency_ids"] == originals[0]["required_dependency_ids"]
+        assert collection["original_obligations"] == originals[0]["obligations"]
+        assert [row["slot_id"] for row in collection["pending_questions"]] == originals[0]["obligation_ids"]
+        assert collection["distinct_declared_role_principal_pair_present"] is bool(alternative)
+        assert collection["repeated_declared_principal_ids"] == (
+            [] if alternative else [value["response"]["principal_id"]])
+        pending = next(row for row in collection["pending_questions"] if row["slot_id"] ==
+                       answer_for(value["response"], "source_meaning")["slot_id"])
+        assert "distinct_exact_answer_variants" in pending["issues"]
+        assert len(pending["answer_variant_refs"]) == 2
+        assert [row["proposal"]["decision"] for row in collection["candidate_proposals"]] == ["support", "reject"]
+        assert_parent_collection_unsigned(collection)
+        assert owner.validate_mixed_parent_norm_content_collection_v1(collection, *args,
+            expected_report_sha256=owner.norm_content_sha256(collection), **arguments) == collection
+        populations.append(population)
+    crossed = mixed_collection_case(populations[0], [populations[0]["reports"][0], populations[1]["reports"][1]])
+    with pytest.raises(ValueError, match="another exact parent preparation or correspondence"):
+        owner.collect_mixed_parent_norm_content_responses_v1(crossed["preparation"],
+            crossed["population_manifest"], crossed["reports"], **parent_collection_arguments(owner, crossed))
+
+
+def test_mixed_parent_response_refuses_candidate_and_evidence_substitution(owner, mixed_response_originals):
+    first, second = mixed_response_originals
+    value = mixed_response_case(first)
+    for field, offered in (("typed_expression_sha256", second[0]["ast_sha256"]), ("native_ast_sha256", "1" * 64)):
+        changed = deepcopy(value)
+        changed["response"]["candidate_proposal"][field] = offered
+        with pytest.raises(ValueError, match="candidate differs"):
+            owner.build_mixed_parent_norm_content_response_v1(changed["preparation"], changed["response"],
+                **parent_response_arguments(owner, changed))
+    changed = deepcopy(value)
+    changed["evidence_manifest"]["schema"] = owner.PARENT_EVIDENCE_SCHEMA
+    with pytest.raises(ValueError, match="explicit unsigned parent response evidence manifest required"):
+        owner.build_mixed_parent_norm_content_response_v1(changed["preparation"], changed["response"],
+            **parent_response_arguments(owner, changed))
+    changed = deepcopy(value)
+    changed["evidence_artifacts"].clear()
+    with pytest.raises(ValueError, match="complete exact parent evidence body is missing"):
+        owner.build_mixed_parent_norm_content_response_v1(changed["preparation"], changed["response"],
+            **parent_response_arguments(owner, changed))
+
+
+def test_mixed_parent_empty_collection_retains_documentary_requirements(owner, mixed_response_originals):
+    original = mixed_response_originals[0]
+    value = mixed_collection_case(mixed_response_case(original), [])
+    args = (value["preparation"], value["population_manifest"], value["reports"])
+    arguments = parent_collection_arguments(owner, value)
+    result = owner.collect_mixed_parent_norm_content_responses_v1(*args, **arguments)
+    assert result["producer_pins"] == original[2]["producer_pins"]
+    assert result["original_obligations"] == original[0]["obligations"]
+    assert result["answer_variants"] == []
+    assert all("no_supplied_declared_answer" in row["issues"] for row in result["pending_questions"])
+    assert_parent_collection_unsigned(result)

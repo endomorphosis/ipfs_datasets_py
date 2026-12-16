@@ -38,6 +38,16 @@ Missing verification supplies no failure-training label. Counterexample
 reduction requires independent replay. Conflicting obligation and
 translation identities invalidate carried evidence.
 
+The router keeps the checked statement and formula ID separately from
+the mutable Hammer goal. Generated edge obligations require comparison
+with the source triple. Deterministic attestations require literal
+booleans. When an executor attaches a route to a positive wrapper,
+[historical replay](../../../optimizers/logic_theorem_optimizer/legal_ir_proof_feedback_replay.py)
+derives a second result from the reconstruction and checks the trust
+policy, backend and checker before saving the wrapper. Wrapper receipt
+IDs remain distinct from reconstruction IDs. The new cache profile
+excludes older summaries that omitted the live route.
+
 The [release coordinator](../legal_release_coordinator_v1.py) compares
 canonical reviewed source-version bytes. A nonblank packaged scope
 label must identify the reviewed instrument. This prevents value
@@ -47,7 +57,11 @@ The [roundtrip owner](../../legal_ir/canonical_roundtrip.py) sends the
 fixed stage name `t1_decompile` to the source-withheld decompiler.
 Caller labels can contain the original text. They stay on the outer
 request and L1 receipt. Saved cycles must bind their T1 request to
-the canonical IR and policy. Older cycles with caller-derived stage
+the canonical IR and policy. Each saved compiler stage also checks
+its request and source identifiers, policy and configuration. Successful
+traces bind the input request to the returned IR. Detecting a wholly
+consistent replacement request still requires an independently selected
+outer request. Older cycles with caller-derived stage
 labels retain their historical evidence only. The [F18 guide](guides/legal_span_conditions_fullspan_training_v1.md#checking-a-saved-candidate-pair)
 explains which saved model outputs the comparison authenticates.
 

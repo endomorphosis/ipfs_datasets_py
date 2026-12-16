@@ -169,6 +169,128 @@ def test_missing_external_expectations_fail_packet_without_touching_canary_metri
     } <= set(report.packet_results[0].block_reasons)
 
 
+@pytest.mark.parametrize("mutation", [None, "statement", "family", "alias", "duplicate"])
+def test_reported_proof_declaration_cannot_contradict_expected_obligation(mutation):
+    packet = _packets()[0]
+    prediction = _prediction(packet)
+    prediction["proof_obligations"] = [item.to_dict() for item in packet.proof_obligations]
+    offered = prediction["proof_obligations"][0]
+    if mutation == "statement":
+        offered["statement"] = "Agency may withhold the notice."
+    elif mutation == "family":
+        offered["family"] = "provenance"
+    elif mutation == "alias":
+        offered["id"] = "unrelated-proof"
+    elif mutation == "duplicate":
+        prediction["proof_obligations"].append({**offered, "statement": "The applicant filed notice."})
+
+    [result] = evaluate_external_legal_expert_benchmark([packet], [prediction]).packet_results
+    assert result.accepted is (mutation is None)
+    assert result.scores["proof_obligations"] == (1.0 if mutation is None else 0.5)
+    assert ("conflicting_proof_obligation_declaration" in result.block_reasons) is (mutation is not None)
+
+
+@pytest.mark.parametrize("exchange", [False, True], ids=["renumbered", "obligations-exchanged"])
+def test_external_benchmark_keeps_proof_labels_on_their_reported_rules(exchange):
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    reference = packet.to_dict()["reference_ir"]
+    first, second = packet.required_proof_obligation_ids
+    reference["rules"] = [
+        {"id": "left", "modality": "obligation", "subject": "Agency",
+         "action": "file notice", "proof_obligation_ids": [first]},
+        {"id": "right", "modality": "permission", "subject": "Court",
+         "action": "review petition", "proof_obligation_ids": [second]},
+    ]
+    packet = replace(packet, reference_ir=reference)
+    prediction = _prediction(packet)
+    candidate = packet.to_dict()["reference_ir"]
+    if exchange:
+        candidate["rules"][0]["proof_obligation_ids"] = [second]
+        candidate["rules"][1]["proof_obligation_ids"] = [first]
+    candidate["rules"].reverse()
+    for index, rule in enumerate(candidate["rules"]):
+        rule["id"] = f"reordered-{index}"
+    prediction["candidate_ir"] = candidate
+
+    [result] = evaluate_external_legal_expert_benchmark([packet], [prediction]).packet_results
+    assert result.scores["proof_obligations"] == 1.0
+    assert result.accepted is (not exchange)
+    assert result.block_reasons == (("semantic_equivalence_failed",) if exchange else ())
+
+
+@pytest.mark.parametrize(
+    "field,shape,statement_matches,keep_outer,accepted",
+    [
+        ("candidate_ir", "list", False, True, False),
+        ("predicted_ir", "scalar", False, False, False),
+        ("candidate_ir", "record", False, False, False),
+        ("candidate_ir", "list", True, False, True),
+        ("candidate_ir", "metadata", False, True, True),
+    ],
+)
+def test_nested_reported_proof_declarations_use_the_same_reference(
+    field, shape, statement_matches, keep_outer, accepted
+):
+    from dataclasses import replace
+
+    packet = replace(_packets()[0], reference_ir={})
+    prediction = _prediction(packet)
+    obligation = packet.proof_obligations[0]
+    row = obligation.to_dict()
+    if not statement_matches:
+        row["statement"] = "The applicant filed notice."
+    if not keep_outer:
+        del prediction["proof_obligations"][0]
+    reports = {
+        "list": {"proof_obligations": [row]},
+        "scalar": {"proof_obligations": row},
+        "record": {"result": row},
+        "metadata": {"result": {"id": row["obligation_id"], "statement": row["statement"]}},
+    }
+    prediction[field] = {"report": reports[shape]}
+
+    [result] = evaluate_external_legal_expert_benchmark([packet], [prediction]).packet_results
+    assert result.accepted is accepted
+    assert result.scores["proof_obligations"] == (1.0 if accepted else 0.5)
+    assert ("conflicting_proof_obligation_declaration" in result.block_reasons) is (not accepted)
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_packet_rejects_duplicate_proof_obligation_expectations(required):
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    first = packet.proof_obligations[0]
+    duplicate = replace(first, required=required, statement="The applicant filed notice.")
+    with pytest.raises(LegalIRExternalBenchmarkError, match="duplicate proof obligation id"):
+        replace(packet, proof_obligations=(*packet.proof_obligations, duplicate))
+
+
+@pytest.mark.parametrize(
+    "outer_field,id_field",
+    [("proof_obligation_ids", "id"), ("proof_obligations", "obligation_id")],
+)
+@pytest.mark.parametrize("matches", [True, False])
+def test_legacy_id_shapes_check_their_explicit_declaration(outer_field, id_field, matches):
+    packet = _packets()[0]
+    prediction = _prediction(packet)
+    del prediction["proof_obligations"]
+    first, second = packet.proof_obligations
+    prediction[outer_field] = [
+        {
+            id_field: [first.obligation_id],
+            "statement": first.statement if matches else "The applicant filed notice.",
+        },
+        second.obligation_id,
+    ]
+
+    [result] = evaluate_external_legal_expert_benchmark([packet], [prediction]).packet_results
+    assert result.accepted is matches
+    assert ("conflicting_proof_obligation_declaration" in result.block_reasons) is (not matches)
+
+
 def test_packet_validation_rejects_training_or_poisoned_external_records() -> None:
     payload = _packets()[0].to_dict()
     payload["training_eligible"] = True
@@ -1150,3 +1272,20 @@ def test_external_benchmark_withholds_credit_for_unresolved_graph_even_on_exact_
     assert "graph_isomorphism" in semantic["missing_metrics"]
     assert result.scores["semantic_equivalence"] == 0.0
     assert report.to_dict()["external_validity"]["accepted_packet_count"] == 1
+
+@pytest.mark.parametrize("conflict", [False, True], ids=["agree", "disagree"])
+def test_declarations_agree_across_simultaneous_proof_aliases(conflict):
+    packet = _packets()[0]
+    prediction = _prediction(packet)
+    first, second = packet.proof_obligations
+    prediction["proof_obligations"] = [first.to_dict(), second.to_dict()]
+    prediction["proof_obligation_ids"] = [
+        {
+            "id": first.obligation_id,
+            "statement": first.statement + (" Extra claim." if conflict else ""),
+        },
+        second.obligation_id,
+    ]
+    [result] = evaluate_external_legal_expert_benchmark([packet], [prediction]).packet_results
+    assert result.accepted is (not conflict)
+    assert ("conflicting_proof_obligation_declaration" in result.block_reasons) is conflict

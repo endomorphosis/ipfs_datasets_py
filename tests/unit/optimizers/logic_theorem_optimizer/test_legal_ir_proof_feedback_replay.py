@@ -10,8 +10,24 @@ from dataclasses import replace
 
 import pytest
 
+from ipfs_datasets_py.logic.integration.reasoning.hammer import (
+    HammerBackendResult,
+    HammerBackendStatus,
+    HammerGoal,
+    HammerReconstruction,
+    HammerResult,
+    HammerStatus,
+    HammerTranslation,
+    HammerVerification,
+    PremiseSelection,
+)
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
     ProofFeedbackVersions,
+)
+from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import (
+    LegalIRProofRouteResult,
+    ProofRouteStatus,
+    ProofTrustLevel,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
     HistoricalHammerInventoryError,
@@ -125,6 +141,87 @@ def _inventory(tmp_path, *, statements=(RAW_STATEMENT,)):
     for index, statement in enumerate(statements):
         _write_cycle(inputs / f"cycle-{index}.json", [_obligation(f"old-{index}", statement)])
     return inputs, load_historical_hammer_obligations([inputs])
+
+
+def _fixture_verified_route(candidate):
+    return LegalIRProofRouteResult(
+        obligation_id=candidate.replay_obligation_id,
+        status=ProofRouteStatus.PROVED,
+        trust_level=ProofTrustLevel.KERNEL,
+        required_trust=ProofTrustLevel.KERNEL,
+        attempts=(),
+        hammer_result=HammerResult(
+            status=HammerStatus.PROVED,
+            goal=HammerGoal(
+                candidate.statement,
+                name=candidate.replay_obligation_id,
+                metadata={
+                    "obligation_id": candidate.replay_obligation_id,
+                    "replay_content_address": candidate.content_address,
+                },
+            ),
+            premise_selection=PremiseSelection([], {}, 0, 1),
+            translations={"smt-lib": HammerTranslation("smt-lib", "(assert false)", [], [])},
+            backend_results=[HammerBackendResult(
+                "z3", HammerBackendStatus.PROVED, True, 0.0, "smt-lib",
+            )],
+            reconstruction=HammerReconstruction(
+                "lean", "by trivial", "z3", True, "verified",
+                HammerVerification(True, "lean-kernel-current"),
+            ),
+        ),
+        elapsed_seconds=0.0,
+        stop_reason="verified-fictional-control",
+    )
+
+
+@pytest.mark.parametrize("transport", ["route", "wrapped-route"])
+@pytest.mark.parametrize("damage", ["matching", "sibling", "route-id", "goal-statement",
+                                    "goal-obligation", "goal-content-address"])
+def test_historical_replay_binds_verified_route_before_cache_and_feedback(tmp_path, transport, damage):
+    cycles, inventory = _inventory(tmp_path)
+    (chosen,) = inventory.obligations
+    sibling_file = tmp_path / "sibling.json"
+    _write_cycle(sibling_file, [_obligation("sibling", "Agency may withhold notice")])
+    (sibling,) = load_historical_hammer_obligations([sibling_file]).obligations
+    route = _fixture_verified_route(sibling if damage == "sibling" else chosen)
+    if damage == "route-id":
+        route = replace(route, obligation_id=sibling.replay_obligation_id)
+    if damage == "goal-statement":
+        route.hammer_result.goal.statement = sibling.statement
+    if damage == "goal-obligation":
+        route.hammer_result.goal.metadata["obligation_id"] = sibling.replay_obligation_id
+    if damage == "goal-content-address":
+        route.hammer_result.goal.metadata["replay_content_address"] = sibling.content_address
+    calls = []
+
+    def executor(candidate, context):
+        calls.append(candidate.content_address)
+        if transport == "wrapped-route":
+            return _fresh(candidate, context, route_result=route, trust_root_id="lean-kernel-current")
+        return route
+
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state",
+        policy=_policy(trusted_root_ids=("lean-kernel-current",)),
+    )
+    first = coordinator.run([cycles])
+    second = coordinator.run([cycles])
+    (fresh,), (repeat,) = first.outcomes, second.outcomes
+    assert not fresh.cache_hit
+    if damage == "matching":
+        assert repeat.cache_hit
+        assert calls == [chosen.content_address]
+        assert fresh.trusted_feedback_emitted and repeat.trusted_feedback_emitted
+        assert fresh.feedback_record.record_id == repeat.feedback_record.record_id
+    else:
+        for report, outcome in ((first, fresh), (second, repeat)):
+            assert not outcome.trusted_feedback_emitted
+            assert outcome.failure_class is ReplayFailureClass.RECEIPT_MISMATCH
+            assert not outcome.cache_hit
+            assert report.feedback_replay.records == ()
+        assert calls == [chosen.content_address, chosen.content_address]
+        assert not list(coordinator.state_dir.glob("cache/results/*.json"))
 
 
 def test_inventory_content_addresses_and_deduplicates_without_importing_trust(tmp_path):
@@ -500,11 +597,12 @@ def test_mutated_executor_authority_is_rechecked_before_cache_or_feedback(tmp_pa
     assert list((tmp_path / "state").rglob("results/*.json")) == []
 
 
-@pytest.mark.parametrize("legacy_profile", [None, "strict-proof-boolean-authority-v2"],
-                         ids=["pre-strict", "v2-flattened-aliases"])
-def test_pre_strict_boolean_cache_cannot_supply_current_training_feedback(tmp_path, legacy_profile):
-    # Flattening discarded the original invalid value or conflicting aliases.
-    # The historical positive record cannot recover that provenance.
+@pytest.mark.parametrize("legacy_profile", [None, "strict-proof-boolean-authority-v2",
+                                            "strict-proof-boolean-authority-v3",
+                                            "strict-proof-boolean-authority-v4"],
+                         ids=["pre-strict", "v2-flattened-aliases", "v3-unbound-route", "v4-unchecked-wrapper"])
+def test_legacy_cache_cannot_supply_current_training_feedback(tmp_path, legacy_profile):
+    # The historical positive envelope cannot recover omitted authority evidence.
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_proof_feedback_replay as owner
 
     cycles, inventory = _inventory(tmp_path)
@@ -556,6 +654,7 @@ def test_pre_strict_boolean_cache_cannot_supply_current_training_feedback(tmp_pa
     assert report.feedback_replay.records == ()
     assert report.to_dict()["trusted_feedback_count"] == 0
     assert legacy_path.read_bytes() == original_legacy_bytes
+    assert coordinator.cache.get(legacy_key).trusted is True
 
 
 @pytest.mark.parametrize("swap_values", [False, True], ids=["preferred-positive", "preferred-negative"])
@@ -653,3 +752,41 @@ def test_agreeing_executor_mapping_authority_aliases_retain_feedback_and_cache(t
         assert outcome.failure_class == ReplayFailureClass.NONE
         assert outcome.trusted_feedback_emitted is True
         assert len(report.feedback_replay.records) == 1
+
+
+@pytest.mark.parametrize("case", [
+    "proved-route", "failed-route", "precheck", "downgrade", "backend", "untyped-route",
+])
+def test_wrapped_proof_agrees_with_attached_route_status(tmp_path, case):
+    cycles, _ = _inventory(tmp_path)
+
+    def executor(candidate, context):
+        route = _fixture_verified_route(candidate)
+        if case == "failed-route":
+            route = replace(route, status=ProofRouteStatus.THEOREM_FAILED)
+        elif case == "precheck":
+            route = replace(route, status=ProofRouteStatus.PASSED)
+        elif case == "downgrade":
+            route = replace(route, trust_level=ProofTrustLevel.BACKEND)
+        wrapped = _fresh(
+            candidate, context, route_result=route, trust_root_id="lean-kernel-current",
+            backend="unrelated" if case == "backend" else "z3",
+        )
+        if case == "untyped-route":
+            return {**wrapped.to_cache_dict(), "route_result": {"status": "failed"}}
+        return wrapped
+
+    replay = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state",
+        policy=_policy(trusted_root_ids=("lean-kernel-current",)),
+    )
+    first = replay.run([cycles])
+    repeat = replay.run([cycles])
+    valid = case == "proved-route"
+    for report in (first, repeat):
+        [outcome] = report.outcomes
+        assert outcome.trusted_feedback_emitted is valid
+        assert bool(report.feedback_replay.records) is valid
+        if not valid:
+            assert outcome.failure_class == ReplayFailureClass.RECEIPT_MISMATCH
+    assert repeat.outcomes[0].cache_hit is valid

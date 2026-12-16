@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-window-complete-calendar-boundaries/v7"
-"""Version source-window, inclusive and complete named-date, and Unicode identity matching."""
+ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-typed-temporal-surfaces/v8"
+"""Version complete typed temporal surfaces and Unicode identity matching."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -444,7 +444,7 @@ def _named_calendar_atom_key(atom: str) -> str:
 
 
 def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
-    """Bind source windows and structured named dates to the complete phrase."""
+    """Bind typed temporal qualifiers to the complete observed phrase."""
     pieces = _flatten_strings(item)
     if not pieces:
         return ""
@@ -453,7 +453,7 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
         (piece for piece in pieces if piece.strip()), ""
     )
     kind = item.get("temporal_kind") if isinstance(item, Mapping) else None
-    if kind == "unsupported_named_date":
+    if kind in ("unsupported_named_date", "unsupported_numeric_date"):
         return ""
     named_date = kind in (
         "before_date", "after_date", "by_date", "on_date", "on_or_before_date", "on_or_after_date",
@@ -464,8 +464,14 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
         required_prefix = kind.removesuffix("_date").replace("_", " ") + " "
     elif kind == "within_duration" or key.startswith("within "):
         required_prefix = "within "
-    else:
+    elif kind is None:
         return _best_atom(item, candidates)
+    else:
+        # The normalized value can omit a comparator or an event prefix.
+        # Only the complete parser-observed text may match a typed qualifier.
+        if not isinstance(raw, str) or not raw.strip():
+            return ""
+        required_prefix = ""
     if not key.startswith(required_prefix):
         return ""
     if not surface.isascii():

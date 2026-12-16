@@ -1043,9 +1043,12 @@ def _route_features(
         )
         availability[route] = not unavailable
         if (
-            attempt.stage.value == "deterministic"
-            and status in {"passed", "proved"}
-            and attempt.trust_level >= ProofTrustLevel.DETERMINISTIC
+            route_result.trust_satisfied
+            and route_result.trust_level >= ProofTrustLevel.DETERMINISTIC
+            and attempt.stage.value == "deterministic"
+            and status == "proved"
+            and attempt.trust_level == ProofTrustLevel.DETERMINISTIC
+            and attempt.trust_level >= route_result.required_trust
         ):
             deterministic_trusted = True
     return availability, statuses, deterministic_trusted
@@ -1329,7 +1332,9 @@ def build_legal_ir_proof_feedback_record(
     complete audit envelope without pre-filtering it.  Its value is
     intentionally ignored and cannot affect either content or record identity.
     A checked positive training target requires the exact protocol obligation.
-    Legacy positive reconstruction also requires the matching routed proof.
+    Deterministic and reconstruction positives require the matching routed proof.
+    An explicit deterministic flag can suppress projection, but cannot supply
+    route authority.
     """
 
     del unverified_leanstral_assertions
@@ -1400,6 +1405,11 @@ def build_legal_ir_proof_feedback_record(
     if route_result is not None and route_result.obligation_id != obligation_id:
         raise ProofFeedbackTrustError("route result obligation does not match selected obligation")
     availability, route_statuses, route_deterministic = _route_features(route_result)
+    if deterministic_trusted is not None:
+        override = _trust_boolean(deterministic_trusted, "deterministic_trusted")
+        if override and not route_deterministic:
+            raise ProofFeedbackTrustError("deterministic feedback requires a proved route meeting the selected trust policy")
+        route_deterministic = override
     hammer_result = (
         getattr(route_result, "hammer_result", None) if route_result is not None else None
     )
@@ -1424,18 +1434,22 @@ def build_legal_ir_proof_feedback_record(
             raise ProofFeedbackTrustError("receipt obligation does not match selected obligation")
         if formula_id and receipt_map.get("input_formula_id") != formula_id:
             raise ProofFeedbackTrustError("receipt formula does not match selected formula")
+    if kernel.verified or route_deterministic:
         if hammer_result is None:
-            raise ProofFeedbackTrustError("positive reconstruction feedback requires routed statement binding")
+            raise ProofFeedbackTrustError("positive feedback requires routed statement binding")
         goal = hammer_result.goal
-        if goal.statement != statement:
+        if route_result.checked_statement != statement or goal.statement != statement:
             raise ProofFeedbackTrustError("routed proof statement does not match selected statement")
         if goal.metadata.get("obligation_id") not in (None, "", obligation_id):
             raise ProofFeedbackTrustError("routed proof obligation does not match selected obligation")
+        if route_result.checked_formula_id not in (None, formula_id):
+            raise ProofFeedbackTrustError("routed proof formula does not match selected formula")
         if formula_id and any(
             goal.metadata.get(field) not in (None, "", formula_id)
             for field in ("input_formula_id", "formula_id")
         ):
             raise ProofFeedbackTrustError("routed proof formula does not match selected formula")
+    if kernel.verified:
         if not route_result.trust_satisfied:
             raise ProofFeedbackTrustError("positive reconstruction feedback requires verified routed proof")
         if reconstruction_receipt is not None:
@@ -1495,9 +1509,7 @@ def build_legal_ir_proof_feedback_record(
         kernel_reconstruction=kernel,
         counterexample=counterexample,
         minimal_failing_contract=minimal_failing_contract,
-        deterministic_trusted=route_deterministic
-        if deterministic_trusted is None
-        else deterministic_trusted,
+        deterministic_trusted=route_deterministic,
         repair_label=repair_label
         or metadata.get("repair_label")
         or metadata.get("repair_lane")

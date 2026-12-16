@@ -460,6 +460,10 @@ _OVERRIDE_PATTERNS = [
     ("notwithstanding", rf"\bnotwithstanding\s+(.+?)(?:,|[.]$|$)"),
     ("without_regard_to", rf"\bwithout regard to\s+(.+?)(?:,|[.]$|$)"),
 ]
+_CONSULTATION_TARGET_WORD = (
+    r"(?!(?:unless|except|without|absent\s+(?:a|an|the|any|such|this)|if|when|where|provided\s+that|subject\s+to)\b)"
+    r"[A-Za-z][A-Za-z0-9'’\-]*"
+)
 _TEMPORAL_PATTERNS = [
     (
         "deadline",
@@ -471,8 +475,8 @@ _TEMPORAL_PATTERNS = [
         "on_date",
         rf"\bon\s+({_NAMED_CALENDAR_DATE})",
     ),
-    ("deadline", "by_numeric_date", r"\bby\s+(\d{1,2}/\d{1,2}/\d{2,4})"),
-    ("deadline", "by_numeric_date", r"\bby\s+(\d{1,2}-\d{1,2}-\d{2,4})"),
+    ("deadline", "by_numeric_date", r"\bby\s+(\d{1,2}/\d{1,2}/\d{2,4}(?P<numeric_year_tail>\w*))"),
+    ("deadline", "by_numeric_date", r"\bby\s+(\d{1,2}-\d{1,2}-\d{2,4}(?P<numeric_year_tail>\w*))"),
     (
         "deadline",
         "whichever_is_earlier",
@@ -531,7 +535,8 @@ _TEMPORAL_PATTERNS = [
     (
         "procedure",
         "after_consultation",
-        r"\b(after\s+consultation\s+with\s+(?:the\s+)?[A-Za-z][A-Za-z0-9'’\-]*(?:\s+[A-Za-z][A-Za-z0-9'’\-]*){0,6})\b",
+        rf"\b(after\s+consultation\s+with\s+(?:the\s+)?"
+        rf"{_CONSULTATION_TARGET_WORD}(?:\s+{_CONSULTATION_TARGET_WORD}){{0,6}})\b",
     ),
     ("period", "annually", r"\b(annually)\b"),
     ("period", "monthly", r"\b(monthly)\b"),
@@ -6773,7 +6778,9 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
             value = match.group(1).strip().lower()
             raw_text = match.group(0).strip()
             kind = temporal_kind
-            if kind in ("before_date", "after_date", "by_date", "on_date"):
+            if kind == "by_numeric_date" and match["numeric_year_tail"]:
+                kind = "unsupported_numeric_date"
+            elif kind in ("before_date", "after_date", "by_date", "on_date"):
                 year = match["calendar_year"]
                 if (
                     len(match["calendar_day"]) > 2
@@ -6802,7 +6809,7 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
                 display = f"on {display}"
             elif temporal_kind in {"not_later_than", "no_later_than"}:
                 display = f"{temporal_kind.replace('_', ' ')} {display}"
-            if kind in ("on_or_before_date", "on_or_after_date", "unsupported_named_date"):
+            if kind in ("on_or_before_date", "on_or_after_date", "unsupported_named_date", "unsupported_numeric_date"):
                 display = raw_text.lower()
             key = (constraint_type, display, match.start(), match.end())
             if key in seen:

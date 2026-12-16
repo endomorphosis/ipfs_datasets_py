@@ -892,6 +892,11 @@ class ReviewedLegalJointRetriever:
         _require(len(_raw(payload)) <= MAX_BYTES, "bounded source-only query payload required")
         frozen = copy.deepcopy(payload)
         query_input_sha256 = checkpoint_digest(frozen)
+        _require(type(preparation_inputs) is dict, "explicit reviewed query split inputs required")
+        split_pin = preparation_inputs.get("expected_split_manifest_sha256")
+        split_view = copy.deepcopy(preparation_inputs.get("split_manifest"))
+        _require(type(split_view) is dict and lanes._digest(split_view) == split_pin,
+                 "query split view differs from the independently selected manifest")
         self._integrity()
         lane = frozen["query_source_lane"]
         lane_check = lanes.validate_lane_bundle(lane, expected_bindings=frozen["expected_query_lane_bindings"])
@@ -910,7 +915,14 @@ class ReviewedLegalJointRetriever:
             at_time_utc=at_time_utc, observed_artifact_sha256s=observed_artifact_sha256s,
             observed_pins=observed_pins, evidence_artifacts=evidence_artifacts,
             current_endpoint_observations=current_endpoint_observations)
-        current = compile_masks(preparation, registry, policy, reviews, **replay)
+        # Admit the exact split used below to rank the query. A validator
+        # callback may restore or replace both live fields before this call.
+        ranking_inputs = dict(
+            preparation_inputs, split_manifest=split_view, expected_split_manifest_sha256=split_pin,
+        )
+        current = compile_masks(
+            preparation, registry, policy, reviews, **dict(replay, preparation_inputs=ranking_inputs),
+        )
         common = dict(schema="legal-joint-retrieval-result/" + version, purpose="structural_contrastive_training_examples",
             checkpoint_sha256=self._checkpoint_sha256,
             historical_training_handoff_sha256=self._checkpoint["training_handoff_sha256"],
@@ -964,8 +976,11 @@ class ReviewedLegalJointRetriever:
                 "matched_term_bonus":0.05, "score_decimal_places":6,
                 "max_document_bytes":2*1024*1024, "max_token_comparisons":4_000_000,
                 "truncation_permitted":False, "legal_applicability_verified":False}
-        manifest = splits.LegalIRSplitManifest.from_mapping(preparation_inputs["split_manifest"])
+        manifest = splits.LegalIRSplitManifest.from_mapping(split_view)
         _require(splits.validate_legal_ir_eval_splits(manifest).passed, "current source population has split leakage")
+        replay_fingerprints = any(field in manifest.metadata for field in (
+            "near_duplicate_jaccard_threshold", "campaign_split_profile", "unicode_data_version",
+        ))
         examples = {example.sample_id: example for example in manifest.examples}
         queries, ids = [], set()
         _require(len(lane["rows"]) == len(frozen["query_rows"]), "complete ordered query lane required")
@@ -977,9 +992,16 @@ class ReviewedLegalJointRetriever:
             ids.add(identifier)
             text = _text(query["source_text"], "query source text", 262144)
             sample = examples.get(query["split_sample_id"])
-            _require(sample is not None and sample.content_hash == splits._content_hash(text)
+            if replay_fingerprints:
+                content_hash, fingerprint = splits.legal_ir_split_source_fingerprint(text, metadata=manifest.metadata)
+            else:
+                content_hash = splits._content_hash(text)
+            _require(sample is not None and sample.content_hash == content_hash
                      and sample.lineage_group_id and manifest.assignments[sample.sample_id] == expected_query_split,
                      "query source/exposure identity or declared held-out split differs")
+            if replay_fingerprints:
+                _require(sample.token_fingerprint == fingerprint,
+                         "query source fingerprint differs from split population")
             _require(row["input"]["source_text"] == text and row["input"]["context"] == {
                 "role": "none_required", "text": "", "bindings": {}, "sha256": hashlib.sha256(b"").hexdigest()},
                 "query input cannot carry hidden target or undeclared context")

@@ -348,7 +348,8 @@ def test_multiple_real_compiled_clauses_keep_separate_source_and_duration_bindin
         assert report["source_sha256"] == hashlib.sha256(clause.text.encode()).hexdigest()
         slots = _parsed_frame_slots(report["families"]["frame_logic"]["formula"])
         assert slots["source_id", ()] == (row.clause_id,)
-        assert slots["temporal", ("0",)] == (f"{expected_quantity} days",)
+        assert slots["temporal", ("0",)] == (f"for at least {expected_quantity} days",)
+        assert slots["temporal_kind", ("0",)] == ("minimum_duration",)
         assert slots["temporal_quantity", ("0",)] == (str(expected_quantity),)
         assert report["admitted"] is False
     assert reports[0]["source_id"] != reports[1]["source_id"]
@@ -382,6 +383,65 @@ def test_identical_duplicate_temporal_sidecars_preserve_existing_export_contract
     assert frame["formula"].count('temporal_kind(0)->"minimum_duration"') == 2
     assert frame["formula"].count('temporal_quantity(0)->20') == 2
     assert report["admitted"] is report["formalized"] is False
+
+
+@pytest.mark.parametrize(("literal", "kind"), [
+    ("within_10_days", "minimum_duration"),
+    ("at_least_10_days", "within_duration"),
+    ("no more than 10 days", "minimum_duration"),
+    ("within 10 days", "minimum_duration"),
+    ("WITHIN 10 business days", "minimum_duration"),
+    ("at least 10 days", "within_duration"),
+    ("for a minimum of 10 calendar days", "within_duration"),
+])
+def test_single_duration_sidecar_cannot_invert_an_explicit_canonical_kind(literal, kind):
+    rule = {**RULE, "temporal": [literal], "temporal_records": [
+        {"temporal_kind": kind, "value": literal, "quantity": 10},
+    ]}
+    report = qualification.qualify_logic_families(TEXT, rule)
+    assert report["passed"] is False
+    assert report["diagnostics"][0]["code"] == "ValueError:temporal_sidecar_kind_differs_from_canonical_atom"
+    assert all(not row["passed"] and not row["formula"] for row in report["families"].values())
+
+
+@pytest.mark.parametrize(("literal", "value", "kind"), [
+    ("within_10_days", "within_10_days", "within_duration"),
+    ("at_least_10_days", "at_least_10_days", "minimum_duration"),
+    ("within 10 days", "10 days", "within_duration"),
+    ("at least 10 days", "at least 10 days", "minimum_duration"),
+    ("for a minimum of 10 calendar days", "10 calendar days", "minimum_duration"),
+    ("10 days", "10 days", "minimum_duration"),
+    ("10 days", "10 days", "within_duration"),
+])
+def test_compatible_duration_sidecar_keeps_original_atom_and_typed_kind(literal, value, kind):
+    rule = {**RULE, "temporal": [literal], "temporal_records": [
+        {"temporal_kind": kind, "value": value, "quantity": 10},
+    ]}
+    report = qualification.qualify_logic_families(TEXT, rule)
+    assert report["passed"] is True
+    frame = _parsed_frame_slots(report["families"]["frame_logic"]["formula"])
+    assert frame["temporal", ("0",)] == (literal,)
+    assert frame["temporal_kind", ("0",)] == (kind,)
+    assert frame["temporal_quantity", ("0",)] == ("10",)
+    assert kind + "(" in report["families"]["temporal_fol"]["formula"]
+
+
+def test_underscored_duration_retains_quantity():
+    rule = {**RULE, "temporal": ["within_10_days"], "temporal_records": [
+        {"temporal_kind": "within_duration", "value": "within_10_days", "quantity": 1},
+    ]}
+    report = qualification.qualify_logic_families(TEXT, rule)
+    assert report["passed"] is False
+    assert "quantity" in report["diagnostics"][0]["code"]
+
+
+def test_normalized_minimum_sidecar_refuses_two_explicit_canonical_candidates():
+    rule = {**RULE, "temporal": ["at least 10 days", "for a minimum of 10 days"], "temporal_records": [
+        {"temporal_kind": "minimum_duration", "value": "10 days", "quantity": 10},
+    ]}
+    report = qualification.qualify_logic_families(TEXT, rule)
+    assert report["passed"] is False
+    assert report["diagnostics"][0]["code"] == "ValueError:temporal_sidecar_not_bound_to_canonical_atom"
 
 
 def test_mandatory_eight_family_syntax_floor_does_not_qualify_full_semantics():

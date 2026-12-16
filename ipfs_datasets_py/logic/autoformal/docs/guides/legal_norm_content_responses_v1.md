@@ -154,14 +154,39 @@ content.validate_mixed_parent_norm_content_template_v1(
 Validation regenerates the entire blank
 `legal-mixed-parent-norm-content-template/v1` worksheet. Preserve the ordered
 context items, unresolved issues and interpretation questions. For the
-retained §7214 paragraph these total 19 per alternative. The mixed workflow
-ends here. The filled response and collection APIs below use the Object
-profile. Do not submit a mixed worksheet to them or treat it as review
-evidence.
+retained §7214 paragraph these total 19 per alternative. Keep the blank
+worksheet and the filled response as separate records. A blank worksheet
+contains no reviewer declarations.
+
+For a filled worksheet response, use
+`build_mixed_parent_norm_content_response_v1` and
+`validate_mixed_parent_norm_content_response_v1`. Use the same original
+mixed preparation, correspondence, and replay inputs that produced the
+worksheet. Supply independent commitments to the completed response and
+evidence manifest and provide every raw evidence body. The manifest uses
+`legal-mixed-parent-norm-response-evidence/v1`. Keep the original obligation
+order, typed expression digest, and null native AST digest. The original
+unavailable context requirements and governing-definition applicability
+remain unresolved.
+
+For a collection, use `collect_mixed_parent_norm_content_responses_v1` and
+`validate_mixed_parent_norm_content_collection_v1` with a
+`legal-mixed-parent-norm-response-population/v1` manifest. The manifest and
+ordered reports use the same request fields and evidence bounds described
+below. Every member must refer to the same exact preparation and
+correspondence. Two alternative IDs for one physical occurrence require
+separate collections. An empty collection preserves every pending question.
+Disagreeing declarations and repeated principal labels remain visible.
+Different labels supply no verified identity, independence or quorum. The
+mixed profile carries no selected interpretation or adjudication decision.
+Keep an independent process record separate. The v2 and v3 reviewed-norm
+admission checks exclude unsigned parent response and collection records,
+their manifests, and their pending and variant projections from the
+independent evidence required for a signed claim.
 
 ## Unsigned responses for parent occurrences
 
-The parent workflow binds a literal source occurrence to its original
+The Object parent workflow binds a literal source occurrence to its original
 correspondence and review preparation. It records what respondents supplied.
 Every question remains pending, even if all responses agree. The signed
 assessment workflow above uses a separate contract.

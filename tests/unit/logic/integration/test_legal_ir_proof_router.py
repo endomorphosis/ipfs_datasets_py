@@ -658,3 +658,34 @@ def test_unchecked_metadata_cannot_prove_a_drafted_event():
         policy=ProofRoutingPolicy(required_trust="native", enabled_routes=("native_cec",)),
     ).route(obligation, _goal(obligation), [])
     assert not route.trust_satisfied
+
+
+@pytest.mark.parametrize("route, metadata", [
+    ("deterministic_syntax", {"deterministic_syntax_valid": "false"}),
+    ("deterministic_contract", {"deterministic_contract_valid": 1, "contract_id": "f1"}),
+    ("deterministic_syntax", {"deterministic_syntax_valid": True, "triple_index": 2}),
+    ("deterministic_contract", {"deterministic_contract_valid": True, "contract_id": "f1", "triple_index": 2}),
+    ("deterministic_graph", {"deterministic_graph_valid": "false"}),
+    ("deterministic_graph", {"deterministic_graph_valid": True, "triple_index": 2}),
+    ("deterministic_graph", {"triple_index": True}),
+    ("deterministic_graph", {"triple_index": 1.5}),
+])
+def test_deterministic_proof_requires_literal_flag_and_exact_graph_position(route, metadata):
+    obligation = LegalIRProofObligation(
+        obligation_id="graph-1",
+        statement="kg_edge_typed(subject:f1, predicate:actor, object:agency)",
+        kind="knowledge_graph_edge_typing",
+        legal_ir_view="knowledge_graphs.neo4j_compat",
+        logic_family="frame",
+        metadata=metadata,
+    )
+    sample = {"frame_logic": {"triples": [
+        {"subject": "f1", "predicate": "actor", "object": "agency"},
+        {"subject": "f1", "predicate": "actor", "object": "court"},
+    ]}}
+    router = LegalIRProofRouter(
+        object(), policy=ProofRoutingPolicy(required_trust="deterministic", enabled_routes=(route,)),
+    )
+    result = router.route(obligation, _goal(obligation), (), sample_or_document=sample)
+    assert not result.trust_satisfied
+    assert not result.proved

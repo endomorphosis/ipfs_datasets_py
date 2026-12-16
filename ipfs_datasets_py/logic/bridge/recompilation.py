@@ -384,6 +384,28 @@ def evaluate_semantic_recompilation_gate(
             loss=("incomplete_recompilation", "no_semantic_admission_without_l1_t1_l2"),
         )
 
+    partial_stages = tuple(
+        {
+            "kind": "partial_compilation",
+            "stage": stage,
+            "unsupported_semantics": [issue.to_dict() for issue in result.unsupported_semantics],
+        }
+        for stage, result in (
+            ("l1_compile", roundtrip.l1_result),
+            ("l2_compile", roundtrip.l2_result),
+        )
+        if result is not None and result.unsupported_semantics
+    )
+    if partial_stages:
+        return _unadmitted_recompilation_gate(
+            roundtrip,
+            status=OperationStatus.ABSTAINED,
+            reconstruction_mode=resolved,
+            preservation_class=TranslationPreservationClass.UNSUPPORTED,
+            differences=partial_stages,
+            loss=("partially_compiled_semantics",),
+        )
+
     surface_differences = detect_surface_semantic_differences(l1, t1.text)
     if any(item.get("reason") == _UNSUPPORTED_FROZEN_SURFACE_REASON for item in surface_differences):
         return _unadmitted_recompilation_gate(

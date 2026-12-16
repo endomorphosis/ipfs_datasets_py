@@ -83,13 +83,15 @@ def _trusted_record(**overrides) -> LegalIRProofFeedbackRecord:
 
 
 def test_content_address_is_stable_and_record_is_source_free() -> None:
+    checked_obligation, route = _route_deterministic_graph()
     obligation = {
-        "obligation_id": "lir-obligation-source-free",
+        "obligation_id": checked_obligation.obligation_id,
+        "formula_id": checked_obligation.formula_id,
         "kind": "deontic_polarity",
         "legal_ir_view": "deontic.ir",
         "logic_family": "deontic",
         "sample_id": "sample-source-free",
-        "statement": RAW_LEGAL_TEXT,
+        "statement": checked_obligation.statement,
         "metadata": {
             "semantic_slots": {"actor": "The Secretary", "action": "publish the filing"},
             "repair_label": "operator_polarity",
@@ -97,6 +99,7 @@ def test_content_address_is_stable_and_record_is_source_free() -> None:
     }
     first = build_legal_ir_proof_feedback_record(
         obligation,
+        route_result=route,
         deterministic_trusted=True,
         evidence_ids=("evidence-1",),
         receipt_ids=("receipt-1",),
@@ -105,6 +108,7 @@ def test_content_address_is_stable_and_record_is_source_free() -> None:
     )
     second = build_legal_ir_proof_feedback_record(
         obligation,
+        route_result=route,
         deterministic_trusted=True,
         evidence_ids=("evidence-1",),
         receipt_ids=("receipt-1",),
@@ -120,6 +124,7 @@ def test_content_address_is_stable_and_record_is_source_free() -> None:
     assert payload["semantic_slots"] == {"action": "present", "actor": "present"}
     assert set(payload["semantic_slot_value_digests"]) == {"action", "actor"}
     assert RAW_LEGAL_TEXT not in encoded
+    assert checked_obligation.statement not in encoded
     assert "The Secretary" not in encoded
     assert "publish the filing" not in encoded
     assert RAW_LEANSTRAL_ASSERTION not in encoded
@@ -127,7 +132,8 @@ def test_content_address_is_stable_and_record_is_source_free() -> None:
     assert "proof_script" not in payload
     assert "raw_output" not in payload
     assert payload["evidence_ids"] == ["evidence-1"]
-    assert payload["receipt_ids"] == ["receipt-1"]
+    assert first.kernel_reconstruction.receipt_id
+    assert payload["receipt_ids"] == [first.kernel_reconstruction.receipt_id, "receipt-1"]
 
 
 def test_kernel_receipt_is_the_only_positive_authority_for_backend_proof() -> None:
@@ -283,7 +289,7 @@ def test_result_projection_extracts_only_categorical_route_backend_and_premise_d
         ProofRouteAttempt(
             stage=ProofRouteStage.DETERMINISTIC,
             route="deterministic_contract",
-            status=ProofRouteStatus.PASSED,
+            status=ProofRouteStatus.PROVED,
             trust_level=ProofTrustLevel.DETERMINISTIC,
             allocated_seconds=0.1,
         ),
@@ -324,7 +330,7 @@ def test_result_projection_extracts_only_categorical_route_backend_and_premise_d
         "deterministic_contract": True,
         "smt_atp_portfolio": True,
     }
-    assert record.route_statuses["deterministic_contract"] == "passed"
+    assert record.route_statuses["deterministic_contract"] == "proved"
     assert record.backend_outcomes == {"z3": "proved"}
     assert record.deterministic_trusted is True
     assert record.training_label == ProofFeedbackLabel.KERNEL_OR_DETERMINISTIC_TRUSTED
@@ -916,3 +922,149 @@ def test_proof_feedback_jsonl_refuses_repeated_fields_without_partial_import(tmp
         store.import_jsonl(jsonl)
     assert {path.name: path.read_bytes() for path in store.records_path.iterdir()} == before
     assert store.replay().records == (retained,)
+
+
+def _route_deterministic_graph(*, required_trust=ProofTrustLevel.DETERMINISTIC):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import LegalIRProofObligation
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import (
+        LegalIRProofRouter,
+        ProofRoutingPolicy,
+    )
+
+    obligation = LegalIRProofObligation(
+        obligation_id="authored-edge",
+        statement="kg_edge_typed(subject:renewal, predicate:requires, object:notice)",
+        kind="knowledge_graph_edge_typing",
+        legal_ir_view="knowledge_graph",
+        logic_family="graph",
+        sample_id="authored-sample",
+        formula_id="authored-formula",
+        metadata={"triple_index": 1},
+    )
+    router = LegalIRProofRouter(
+        object(),
+        policy=ProofRoutingPolicy(
+            required_trust=required_trust,
+            enabled_routes=("deterministic_graph",),
+        ),
+    )
+    goal = HammerGoal(
+        obligation.statement,
+        metadata={
+            "obligation_id": obligation.obligation_id,
+            "input_formula_id": obligation.formula_id,
+        },
+    )
+    route = router.route(
+        obligation,
+        goal,
+        (),
+        sample_or_document={
+            "frame_logic": {"triples": [
+                {"subject": "renewal", "predicate": "requires", "object": "notice"},
+            ]},
+        },
+    )
+    assert route.status is ProofRouteStatus.PROVED
+    assert route.trust_satisfied is (required_trust is ProofTrustLevel.DETERMINISTIC)
+    return obligation, route
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["matching", "higher-policy", "precheck-only", "cancelled", "downgraded-terminal",
+     "unrelated-statement", "unrelated-formula", "unrouted-override", "higher-policy-override",
+     "explicit-suppression"],
+)
+def test_deterministic_feedback_requires_selected_proof_authority(case) -> None:
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import ProofFeedbackTrustError
+
+    minimum = (
+        ProofTrustLevel.KERNEL if case.startswith("higher-policy") else ProofTrustLevel.DETERMINISTIC
+    )
+    obligation, route = _route_deterministic_graph(required_trust=minimum)
+    override = None
+    if case == "precheck-only":
+        route = replace(route, attempts=tuple(
+            replace(attempt, status=ProofRouteStatus.PASSED) if attempt.route == "deterministic_graph"
+            else attempt
+            for attempt in route.attempts
+        ))
+    elif case == "cancelled":
+        route = replace(route, status=ProofRouteStatus.CANCELLED, trust_level=ProofTrustLevel.NONE)
+    elif case == "downgraded-terminal":
+        route = replace(route, trust_level=ProofTrustLevel.BACKEND, required_trust=ProofTrustLevel.BACKEND)
+        assert route.trust_satisfied
+    elif case == "unrelated-statement":
+        obligation = replace(obligation, statement="kg_edge_typed(subject:notice, predicate:requires, object:renewal)")
+    elif case == "unrelated-formula":
+        obligation = replace(obligation, formula_id="different-reviewed-formula")
+    elif case == "unrouted-override":
+        route, override = None, True
+    elif case == "higher-policy-override":
+        override = True
+    elif case == "explicit-suppression":
+        override = False
+
+    refusals = {
+        "unrelated-statement": "routed proof statement",
+        "unrelated-formula": "routed proof formula",
+        "unrouted-override": "deterministic feedback requires a proved route",
+        "higher-policy-override": "deterministic feedback requires a proved route",
+    }
+    kwargs = dict(route_result=route, deterministic_trusted=override, versions=_versions())
+    if case in refusals:
+        with pytest.raises(ProofFeedbackTrustError, match=refusals[case]):
+            build_legal_ir_proof_feedback_record(obligation, **kwargs)
+        return
+
+    record = build_legal_ir_proof_feedback_record(obligation, **kwargs)
+    assert record.eligible_for_training is (case == "matching")
+    assert record.positive is (case == "matching")
+    assert record.route_statuses["deterministic_graph"] == ("passed" if case == "precheck-only" else "proved")
+    assert LegalIRProofFeedbackRecord.from_json(record.to_json()) == record
+
+@pytest.mark.parametrize("different", [False, True], ids=["same-goal", "same-ids-reversed-goal"])
+def test_deterministic_feedback_tracks_statement_checked_by_the_router(different):
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import ProofFeedbackTrustError
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import LegalIRProofRouter, ProofRoutingPolicy
+
+    checked, _ = _route_deterministic_graph()
+    selected = replace(
+        checked, statement="kg_edge_typed(subject:notice, predicate:requires, object:renewal)"
+    ) if different else checked
+    router = LegalIRProofRouter(object(), policy=ProofRoutingPolicy(
+        required_trust=ProofTrustLevel.DETERMINISTIC, enabled_routes=("deterministic_graph",)))
+    goal = HammerGoal(selected.statement, metadata={
+        "obligation_id": selected.obligation_id, "input_formula_id": selected.formula_id})
+    document = {"frame_logic": {"triples": [
+        {"subject": "renewal", "predicate": "requires", "object": "notice"},
+    ]}}
+    try:
+        result = router.route(checked, goal, (), sample_or_document=document)
+        record = build_legal_ir_proof_feedback_record(selected, route_result=result, versions=_versions())
+    except (ValueError, ProofFeedbackTrustError):
+        if not different:
+            raise
+        return
+    assert record.positive is (not different)
+
+
+@pytest.mark.parametrize("field", ["statement", "formula"])
+def test_mutating_routed_goal_cannot_relabel_a_proved_statement(field):
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import ProofFeedbackTrustError
+
+    checked, route = _route_deterministic_graph()
+    goal = route.hammer_result.goal
+    if field == "statement":
+        goal.statement = "kg_edge_typed(subject:notice, predicate:requires, object:renewal)"
+        selected = replace(checked, statement=goal.statement)
+    else:
+        goal.metadata["input_formula_id"] = "different-formula"
+        selected = replace(checked, formula_id="different-formula")
+    with pytest.raises(ProofFeedbackTrustError, match=f"routed proof {field}"):
+        build_legal_ir_proof_feedback_record(selected, route_result=route, versions=_versions())

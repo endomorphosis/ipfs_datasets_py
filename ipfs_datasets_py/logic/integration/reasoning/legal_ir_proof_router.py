@@ -253,6 +253,15 @@ class LegalIRProofRouteResult:
     stop_reason: str
     schema_version: str = LEGAL_IR_PROOF_ROUTER_SCHEMA_VERSION
 
+    # The Hammer goal is mutable. Keep the identities selected before dispatch
+    # separately, without including raw proof text in the public route summary.
+    checked_statement: Optional[str] = field(default=None, repr=False)
+    checked_formula_id: Optional[str] = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.checked_statement is None:
+            object.__setattr__(self, "checked_statement", self.hammer_result.goal.statement)
+
     @property
     def proved(self) -> bool:
         return self.status == ProofRouteStatus.PROVED
@@ -328,6 +337,11 @@ class LegalIRProofRouter:
         sample_or_document: Any = None,
         cancellation_event: Optional[threading.Event] = None,
     ) -> LegalIRProofRouteResult:
+        statement = obligation.statement
+        formula_id = obligation.formula_id or ""
+        if goal.statement != statement:
+            raise ValueError("proof goal does not match the selected obligation statement")
+        goal = replace(goal, metadata=dict(goal.metadata))
         started = self._clock()
         total_deadline = started + self.policy.total_timeout_seconds
         attempts: list[ProofRouteAttempt] = []
@@ -483,6 +497,8 @@ class LegalIRProofRouter:
             "proof_route_trust_level": trust.name.lower(),
             "proof_route_required_trust": self.policy.required_trust.name.lower(),
         }
+        if status == ProofRouteStatus.PROVED and final_hammer.goal.statement != statement:
+            raise ValueError("proved goal changed during routing")
         final_hammer.metadata.update(route_metadata)
         return LegalIRProofRouteResult(
             obligation_id=obligation.obligation_id,
@@ -491,6 +507,8 @@ class LegalIRProofRouter:
             required_trust=self.policy.required_trust,
             attempts=tuple(attempts),
             hammer_result=final_hammer,
+            checked_statement=statement,
+            checked_formula_id=formula_id,
             elapsed_seconds=max(0.0, self._clock() - started),
             stop_reason=stop_reason,
         )
@@ -555,6 +573,29 @@ class LegalIRProofRouter:
             return "no_backend_candidate_to_reconstruct"
         return ""
 
+    @staticmethod
+    def _explicit_deterministic_result(
+        request: ProofRouteRequest, stage: str,
+    ) -> Optional[ProofRouteOutcome]:
+        explicit = request.obligation.metadata.get(f"deterministic_{stage}_valid")
+        if explicit is None:
+            return None
+        if type(explicit) is not bool:
+            return ProofRouteOutcome(
+                ProofRouteStatus.UNSUPPORTED_TRANSLATION, reason=f"invalid_deterministic_{stage}_flag"
+            )
+        if explicit and request.obligation.kind == "knowledge_graph_edge_typing":
+            # Syntax and registry prechecks cannot discharge an edge.
+            # Even the graph route must compare the actual source triple.
+            if stage == "graph":
+                return None
+            return ProofRouteOutcome(ProofRouteStatus.PASSED, reason="graph_edge_requires_source_check")
+        return ProofRouteOutcome(
+            ProofRouteStatus.PROVED if explicit else ProofRouteStatus.THEOREM_FAILED,
+            ProofTrustLevel.DETERMINISTIC if explicit else ProofTrustLevel.NONE,
+            reason=f"explicit_deterministic_{stage}_check",
+        )
+
     def _deterministic_syntax(self, request: ProofRouteRequest) -> ProofRouteOutcome:
         statement = request.obligation.statement.strip()
         if not statement:
@@ -574,23 +615,15 @@ class LegalIRProofRouter:
             return ProofRouteOutcome(
                 ProofRouteStatus.THEOREM_FAILED, reason="unbalanced_obligation_syntax"
             )
-        explicit = request.obligation.metadata.get("deterministic_syntax_valid")
+        explicit = self._explicit_deterministic_result(request, "syntax")
         if explicit is not None:
-            return ProofRouteOutcome(
-                ProofRouteStatus.PROVED if bool(explicit) else ProofRouteStatus.THEOREM_FAILED,
-                ProofTrustLevel.DETERMINISTIC if bool(explicit) else ProofTrustLevel.NONE,
-                reason="explicit_deterministic_syntax_check",
-            )
+            return explicit
         return ProofRouteOutcome(ProofRouteStatus.PASSED, reason="syntax_precheck_passed")
 
     def _deterministic_graph(self, request: ProofRouteRequest) -> ProofRouteOutcome:
-        explicit = request.obligation.metadata.get("deterministic_graph_valid")
+        explicit = self._explicit_deterministic_result(request, "graph")
         if explicit is not None:
-            return ProofRouteOutcome(
-                ProofRouteStatus.PROVED if bool(explicit) else ProofRouteStatus.THEOREM_FAILED,
-                ProofTrustLevel.DETERMINISTIC if bool(explicit) else ProofTrustLevel.NONE,
-                reason="explicit_deterministic_graph_check",
-            )
+            return explicit
         # Generated edge obligations contain the three typed positions.  This
         # check establishes structural typing only; it does not infer a legal
         # theorem from arbitrary graph text.
@@ -625,11 +658,10 @@ class LegalIRProofRouter:
         triples = self._value(frame_logic, "triples") if frame_logic is not None else None
         if not isinstance(triples, Sequence) or isinstance(triples, (str, bytes, bytearray)):
             return None
-        try:
-            index = int(request.obligation.metadata.get("triple_index") or 0) - 1
-        except (TypeError, ValueError):
+        position = request.obligation.metadata.get("triple_index")
+        if type(position) is not int or not 1 <= position <= len(triples):
             return None
-        return triples[index] if 0 <= index < len(triples) else None
+        return triples[position - 1]
 
     @staticmethod
     def _value(value: Any, key: str) -> Any:
@@ -642,13 +674,9 @@ class LegalIRProofRouter:
         return re.sub(r"[^a-z0-9_.:-]+", "_", str(value or "").strip().lower()).strip("_")
 
     def _deterministic_contract(self, request: ProofRouteRequest) -> ProofRouteOutcome:
-        explicit = request.obligation.metadata.get("deterministic_contract_valid")
+        explicit = self._explicit_deterministic_result(request, "contract")
         if explicit is not None:
-            return ProofRouteOutcome(
-                ProofRouteStatus.PROVED if bool(explicit) else ProofRouteStatus.THEOREM_FAILED,
-                ProofTrustLevel.DETERMINISTIC if bool(explicit) else ProofTrustLevel.NONE,
-                reason="explicit_deterministic_contract_check",
-            )
+            return explicit
         # Contract identity and coverage scope are deterministic registry
         # checks, but by themselves do not establish the semantic statement.
         required = ("contract_id", "contract_view", "coverage_scope")
