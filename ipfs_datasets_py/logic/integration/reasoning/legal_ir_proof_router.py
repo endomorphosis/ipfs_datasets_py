@@ -35,8 +35,8 @@ from .hammer import (
 from .legal_ir_obligations import (
     LegalIRProofObligation,
     _document,
-    _document_hash,
-    _sample_id,
+    _require_graph_document_hashes,
+    _selected_graph_document_hashes,
 )
 
 
@@ -346,8 +346,10 @@ class LegalIRProofRouter:
         formula_id = obligation.formula_id or ""
         if goal.statement != statement:
             raise ValueError("proof goal does not match the selected obligation statement")
-        goal = replace(goal, metadata=dict(goal.metadata))
         started = self._clock()
+        graph_document_hashes = _selected_graph_document_hashes((obligation,))
+        _require_graph_document_hashes(graph_document_hashes, sample_or_document)
+        goal = replace(goal, metadata=dict(goal.metadata))
         total_deadline = started + self.policy.total_timeout_seconds
         attempts: list[ProofRouteAttempt] = []
         best: Optional[ProofRouteOutcome] = None
@@ -419,6 +421,7 @@ class LegalIRProofRouter:
                     status=ProofRouteStatus.ERROR,
                     reason=f"{type(exc).__name__}: {exc}",
                 )
+            _require_graph_document_hashes(graph_document_hashes, sample_or_document)
             route_finished = self._clock()
             elapsed = max(0.0, route_finished - route_started)
             post_cancellation = self._cancellation_reason(
@@ -504,6 +507,7 @@ class LegalIRProofRouter:
         }
         if status == ProofRouteStatus.PROVED and final_hammer.goal.statement != statement:
             raise ValueError("proved goal changed during routing")
+        _require_graph_document_hashes(graph_document_hashes, sample_or_document)
         final_hammer.metadata.update(route_metadata)
         return LegalIRProofRouteResult(
             obligation_id=obligation.obligation_id,
@@ -626,36 +630,21 @@ class LegalIRProofRouter:
         return ProofRouteOutcome(ProofRouteStatus.PASSED, reason="syntax_precheck_passed")
 
     def _deterministic_graph(self, request: ProofRouteRequest) -> ProofRouteOutcome:
-        is_edge = request.obligation.kind == "knowledge_graph_edge_typing"
-        metadata = request.obligation.metadata
-        document = None
-        if is_edge:
-            document = _document(request.sample_or_document)
-            if "document_hash" in metadata:
-                expected_hash = metadata["document_hash"]
-                if (
-                    type(expected_hash) is not str
-                    or not expected_hash
-                    or expected_hash != _document_hash(document, _sample_id(request.sample_or_document))
-                ):
-                    return ProofRouteOutcome(
-                        ProofRouteStatus.UNSUPPORTED_TRANSLATION,
-                        reason="graph_document_hash_mismatch",
-                    )
-            elif document is None:
-                document = request.sample_or_document
         explicit = self._explicit_deterministic_result(request, "graph")
         if explicit is not None:
             return explicit
         # Generated edge obligations contain the three typed positions.  This
         # check establishes structural typing only; it does not infer a legal
         # theorem from arbitrary graph text.
-        if is_edge:
+        if request.obligation.kind == "knowledge_graph_edge_typing":
             match = re.fullmatch(
                 r"kg_edge_typed\(subject:([^,]+),\s*predicate:([^,]+),\s*object:([^\)]+)\)",
                 request.obligation.statement,
             )
-            triple = self._graph_triple(document, metadata.get("triple_index"))
+            document = _document(request.sample_or_document)
+            if document is None:
+                document = request.sample_or_document
+            triple = self._graph_triple(document, request.obligation.metadata.get("triple_index"))
             if triple is None:
                 return ProofRouteOutcome(
                     ProofRouteStatus.PASSED,

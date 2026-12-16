@@ -10,7 +10,12 @@ from .hammer import HammerBackendRunner, HammerGoal, HammerPipeline, HammerPremi
 from .hammer_backends import backend_health_for_runners, hammer_backend_health_summary
 from .hammer_guidance import HammerGuidanceArtifact
 from .legal_ir_contract_telemetry import collect_legal_ir_contract_telemetry
-from .legal_ir_obligations import LegalIRProofObligation, generate_legal_ir_proof_obligations
+from .legal_ir_obligations import (
+    LegalIRProofObligation,
+    _require_graph_document_hashes,
+    _selected_graph_document_hashes,
+    generate_legal_ir_proof_obligations,
+)
 from .legal_ir_premises import export_legal_ir_premises
 from .legal_ir_premise_selection import (
     LEGAL_IR_PREMISE_SELECTION_SCHEMA_VERSION,
@@ -161,6 +166,8 @@ class LegalIRHammerRunner:
         ]
         if self.config.max_obligations > 0:
             resolved_obligations = resolved_obligations[: self.config.max_obligations]
+        graph_document_hashes = _selected_graph_document_hashes(resolved_obligations)
+        _require_graph_document_hashes(graph_document_hashes, sample_or_document)
         resolved_premises = list(
             premises
             if premises is not None
@@ -201,6 +208,9 @@ class LegalIRHammerRunner:
                 policy=policy,
                 route_runners=self.route_runners,
             )
+        # The built-in router fences the document around each route. A direct
+        # or injected producer also needs a check at the wrapper boundary.
+        check_producer_source = proof_router is None or self.proof_router is not None
         for obligation in resolved_obligations:
             goal = HammerGoal(
                 statement=obligation.statement,
@@ -219,6 +229,8 @@ class LegalIRHammerRunner:
                 },
             )
             route_result = None
+            if check_producer_source:
+                _require_graph_document_hashes(graph_document_hashes, sample_or_document)
             if proof_router is not None:
                 route_result = proof_router.route(
                     obligation,
@@ -229,6 +241,8 @@ class LegalIRHammerRunner:
                 result = route_result.hammer_result
             else:
                 result = pipeline.prove(goal, resolved_premises)
+            if check_producer_source:
+                _require_graph_document_hashes(graph_document_hashes, sample_or_document)
 
             # The producer can be injected. Check the result before any
             # adapter stamps it with the selected obligation's identifiers.
@@ -329,6 +343,7 @@ class LegalIRHammerRunner:
             translation_records.extend(records)
             reconstruction_receipts.append(receipt)
 
+        _require_graph_document_hashes(graph_document_hashes, sample_or_document)
         proved_count = sum(1 for artifact in artifacts if artifact.proved)
         trusted_count = sum(1 for artifact in artifacts if artifact.trusted)
         coverage_report = (
