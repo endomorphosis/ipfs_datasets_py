@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-window-complete-calendar-boundaries/v7"
-"""Version source-window, inclusive and complete named-date, and Unicode identity matching."""
+ATOM_PROJECTION_REVISION: Final = "ordered-ascii-identity-unicode-exact-window-calendar-boundaries/v8"
+"""Version ordered ASCII identity and the existing Unicode and temporal matching."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -223,12 +223,14 @@ def _jaccard(left: object, right: object) -> float:
         # ASCII residues do not justify equating distinct Unicode atoms.
         # Preserve complete text identity, including accents and codepoints.
         return float(left_text == right_text)
-    left_tokens, right_tokens = set(_tokens(left_text)), set(_tokens(right_text))
-    if not left_tokens and not right_tokens:
+    left_tokens, right_tokens = _tokens(left_text), _tokens(right_text)
+    left_terms, right_terms = set(left_tokens), set(right_tokens)
+    if not left_terms and not right_terms:
         return float(left_text == right_text)
-    if not left_tokens or not right_tokens:
-        return 0.0
-    return len(left_tokens & right_tokens) / len(left_tokens | right_tokens)
+    if left_terms == right_terms:
+        # Identical sets can name different actors or reverse qualifier roles.
+        return float(left_tokens == right_tokens)
+    return len(left_terms & right_terms) / len(left_terms | right_terms)
 
 
 def _best_atom(

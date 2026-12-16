@@ -530,6 +530,72 @@ def test_projection_keeps_measured_ascii_lexical_tie_breaking() -> None:
     assert projected.rules[0].actor == "agency_a"
 
 
+@pytest.mark.parametrize("include_exact", (True, False), ids=("exact-offered", "reordered-only"))
+@pytest.mark.parametrize(
+    ("facet", "vocabulary_facet", "source", "exact", "reordered", "missing_code"),
+    [
+        pytest.param(
+            "actor", "actors", "Transit Safety Board shall file notice.",
+            "transit_safety_board", "safety_transit_board",
+            "typed_deontic.unmapped_required_atom", id="actor",
+        ),
+        pytest.param(
+            "actor", "actors", "Walla Walla Licensing Board may file notice.",
+            "walla_walla_licensing_board", "walla_licensing_board",
+            "typed_deontic.unmapped_required_atom", id="repeated-actor-token",
+        ),
+        pytest.param(
+            "object", "objects", "Agency must not file resident landlord register.",
+            "resident_landlord_register", "landlord_resident_register",
+            "typed_deontic.unmapped_object", id="object",
+        ),
+        pytest.param(
+            "conditions", "qualifiers", "Agency may file notice if manager outranks director.",
+            "manager_outranks_director", "director_outranks_manager",
+            "typed_deontic.unmapped_condition", id="condition",
+        ),
+        pytest.param(
+            "exceptions", "qualifiers", "Agency shall file notice unless manager outranks director.",
+            "manager_outranks_director", "director_outranks_manager",
+            "typed_deontic.unmapped_exception", id="exception",
+        ),
+    ],
+)
+def test_real_compiler_distinguishes_reordered_atom_tokens(
+    include_exact, facet, vocabulary_facet, source, exact, reordered, missing_code,
+) -> None:
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import DecompilerRequest
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    offered = (reordered, exact) if include_exact else (reordered,)
+    vocabulary = _vocabulary(**{
+        "actors": ("agency",), "actions": ("file",), "objects": ("notice",),
+        vocabulary_facet: offered,
+    })
+    compiler = TypedDeonticCanonicalCompiler()
+    result = compiler.compile(_request(source, vocabulary=vocabulary))
+
+    if not include_exact:
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert {item.code for item in result.unsupported_semantics} == {missing_code}
+        return
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None and len(result.canonical_ir.rules) == 1
+    rule = result.canonical_ir.rules[0]
+    expected = (exact,) if facet in {"conditions", "exceptions"} else exact
+    assert getattr(rule, facet) == expected
+
+    decompiled = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(result.canonical_ir, "reordered-atom-replay")
+    )
+    assert decompiled.status is OperationStatus.SUCCESS and decompiled.text
+    replay = compiler.compile(_request(decompiled.text, vocabulary=vocabulary))
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.canonical_ir == result.canonical_ir
+
+
 @pytest.mark.parametrize(
     "actor,candidates",
     [

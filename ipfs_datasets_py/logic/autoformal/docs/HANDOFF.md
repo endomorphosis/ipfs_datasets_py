@@ -5497,6 +5497,22 @@ fidelity within the supported rule contract.
 [Qualification](/tmp/LegalIR-6cf-prose-roundtrip-j7zhm7b4/actual-quoted-prose-qualification.json)
 
 
+### Preserve explicit polarity when an actor has a negated surface
+
+Both source-withheld prose profiles abstain when the actor matches the
+typed parser's leading negated-subject grammar. The baseline rendered a
+permission for the opaque actor `no_clerk` as “No clerk may file notice.”
+The typed inverse recovered a prohibition for `clerk`. The renderer now
+reports unsupported actor semantics and issues neither text nor an
+attribution receipt. An explicit prohibition for `clerk` still renders
+“Clerk must not file notice” and recovers the same typed rule.
+
+All 26 focused cases passed after the change. Fourteen had failed on the
+baseline and 12 were unchanged controls. The six related local pytest
+modules passed all 660 cases. These fictional cases establish renderer and
+typed inverse behavior. [Canonical decompiler](../../legal_ir/canonical_decompiler.py)
+
+
 ### Compare a train-only source compiler on the same saved predictions
 
 The Legal384 scorer optionally compiles the same captured source texts
@@ -5951,6 +5967,22 @@ explicit-qualifier cases passed with the original parity fixtures restored
 to the local projection. The two reproduction runs and two earlier fixture
 projection failures remain in the qualification record.
 
+### Preserve word order in canonical compiler vocabulary matches
+
+The typed compiler previously treated reordered words as a complete
+match. It could assign a duty to “Safety Transit Board” from a sentence
+about “Transit Safety Board”, or reverse who outranks whom in a qualifier.
+Projection v8 requires the same ordered tokens, including repetitions,
+when the normalized word sets are identical. A reordered-only vocabulary
+entry follows the existing unmapped-facet abstention. Partial-overlap
+ranking, Unicode identity and the calendar rules retain their prior
+behavior.
+
+All ten new source cases exposed the defect before the fix. With the
+fix, all ten and the 634 preceding compiler and reconstruction tests
+passed. The frozen five-case parity evidence and selected adapter
+identity remain intact.
+
 ### Exercise historical proof feedback in legal CI
 
 The existing proof-feedback step now selects the historical replay suite.
@@ -6392,6 +6424,12 @@ The focused run and workflow results overlap. Both used pytest with
 `-c /dev/null --noconftest`. These are software tests on authored examples.
 No new legal review, proof, model quality or corpus eligibility follows.
 
+The external benchmark also retains separators and marker case within
+opaque numeric citation labels. Fictional articles 7.1 and 7-1 can group
+together for split isolation while each requires a separate match in
+scoring. Four of seven focused cases failed on the earlier scorer. The
+corrected benchmark, split, and promotion suites passed 319 local tests.
+
 ## Bind reported temporal windows to their rules
 
 LIR-23 now checks which reported rule carries each time limit. A candidate
@@ -6498,3 +6536,26 @@ different pairs. This includes every three-vertex directed graph with
 optional loops as a reference, with two comparisons per reference.
 NetworkX was used only for the independent check. These results do
 not establish legal source correspondence, admission or Lean proof.
+
+
+## LIR-23 checks which rule carries a reported proof ID
+
+Moving the same proof IDs between otherwise unchanged rules used to preserve
+the full score. The evaluator now compares pairs of exact proof ID and
+normalized rule content, including repeated associations. Rules and their
+proof lists may be reordered. The legacy fallback for uncovered shapes
+continues to report unscoped diagnostics.
+
+The old scorer failed six of seven focused cases. After the fix all 561
+local semantic, external benchmark, and promotion tests passed, including
+the seven focused cases. This covers proof attribution in reported
+benchmark inputs. The Lean verifier remains responsible for proof validity.
+
+The external benchmark folds whitespace runs when comparing required
+and forbidden phrases. A line break inside “may ignore” now triggers
+the same refusal as a space. A required phrase can still span a line
+break. Punctuation, authored substring matching, and the exact-reading
+comparison retain their existing behavior. In local fixtures, five of
+the eight new cases failed before the fix. All eight and all 531
+existing benchmark, semantic scoring, promotion and split checks passed
+after the fix.

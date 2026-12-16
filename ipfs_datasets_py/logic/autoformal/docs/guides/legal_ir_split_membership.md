@@ -81,6 +81,12 @@ obligation matching and semantic comparison therefore use the same answer.
 A missing prediction still counts against the selected population. Keep the
 original source text intact, including trailing whitespace on typed packets.
 
+Citation scoring retains punctuation and case inside opaque numeric provision
+designators. For example, fictional article 7.1 and article 7-1 are two
+requirements, and 7(A) differs from 7(a). ASCII label case, spacing, and the
+period on an introductory art. or sec. before the number can still be
+normalized. Split grouping can place those provisions in the same cluster.
+
 The external score cannot authorize training, select hyperparameters or
 replace independent review. A matched obligation ID alone does not
 establish a Lean proof.
