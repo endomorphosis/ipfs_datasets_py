@@ -257,13 +257,13 @@ def test_trust_mismatches_fail_closed(shadow_repo):
 # ---------------------------------------------------------------------------
 
 
-def _hammer_cache_key():
+def _hammer_cache_key(*, name="theorem:id", solver_version="4.12", lean_version="4.3"):
     return ProofCacheKey.build(
-        "theorem:id",
+        name,
         selected_premises=("p1",),
         translation_version="v1",
-        solver_identities={"z3": "4.12"},
-        lean_toolchain_identity={"lean": "4.3"},
+        solver_identities={"z3": solver_version},
+        lean_toolchain_identity={"lean": lean_version},
         theorem_registry="reg",
         policy={"mode": "test"},
         resource_budget={"timeout_ms": 100},
@@ -374,6 +374,188 @@ def test_hammer_cache_retained_flight_outcomes_are_independent_after_removal(mon
     assert follower.outcome.payload["evidence"]["steps"] == ["first"]
     leader.outcome.payload["evidence"]["steps"].append("caller note")
     assert follower.outcome.payload["evidence"]["steps"] == ["first"]
+
+
+def test_hammer_cache_clear_retires_the_producer_and_wakes_waiters(shadow_repo, monkeypatch, tmp_path):
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    file = tmp_path / "hammer-cache.json"
+    cache = PersistentProofCache(file)
+    cache.bind_shadow_repository(shadow_repo)
+    key = _hammer_cache_key()
+    started, release, joined = Event(), Event(), Event()
+
+    def producer():
+        started.set()
+        assert release.wait(timeout=5)
+        return ProofCacheOutcome.non_trusted("unknown", {"observation": "retired"})
+
+    def unexpected_producer():
+        pytest.fail("the waiter should join the existing flight")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        leader = pool.submit(cache.get_or_compute, key, producer)
+        try:
+            assert started.wait(timeout=5)
+            with cache._lock:
+                event = cache._flights[key.digest].event
+            wait = event.wait
+
+            def wait_for_retirement():
+                joined.set()
+                assert wait(timeout=5)
+
+            monkeypatch.setattr(event, "wait", wait_for_retirement)
+            follower = pool.submit(cache.get_or_compute, key, unexpected_producer)
+            assert joined.wait(timeout=5)
+            cache.clear()
+            assert event.is_set() and cache.stats()["in_flight"] == 0
+            waiter_reply = follower.result(timeout=5)
+            assert not leader.done()
+        finally:
+            release.set()
+        old_reply = leader.result(timeout=5)
+
+    assert waiter_reply.provenance.single_flight_shared
+    for reply in (old_reply, waiter_reply):
+        assert reply.outcome is None and not reply.hit and not reply.usable
+        assert reply.provenance.reason == "not_found"
+    assert cache.stats()["writes"] == cache.stats()["shadow_writes"] == 0
+    assert cache.get(key) is None and json.loads(file.read_text())["entries"] == []
+
+
+@pytest.mark.parametrize("old_raises", [False, True])
+def test_hammer_cache_late_producer_cleanup_preserves_the_replacement(old_raises):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    cache = PersistentProofCache()
+    key = _hammer_cache_key()
+    old_started, old_release = Event(), Event()
+    fresh_started, fresh_release = Event(), Event()
+
+    def old_producer():
+        old_started.set()
+        assert old_release.wait(timeout=5)
+        if old_raises:
+            raise LookupError("old fixture failure")
+        return ProofCacheOutcome.non_trusted("unknown", {"observation": "old"})
+
+    def fresh_producer():
+        fresh_started.set()
+        assert fresh_release.wait(timeout=5)
+        return ProofCacheOutcome.non_trusted("unknown", {"observation": "replacement"})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        old = pool.submit(cache.get_or_compute, key, old_producer)
+        try:
+            assert old_started.wait(timeout=5)
+            cache.clear()
+            assert cache.stats()["in_flight"] == 0
+            fresh = pool.submit(cache.get_or_compute, key, fresh_producer)
+            assert fresh_started.wait(timeout=5)
+            old_release.set()
+            if old_raises:
+                with pytest.raises(LookupError, match="old fixture failure"):
+                    old.result(timeout=5)
+            else:
+                old_reply = old.result(timeout=5)
+                assert not old_reply.usable and old_reply.outcome is None
+            assert cache.stats()["in_flight"] == 1
+            assert cache.get(key) is None
+        finally:
+            old_release.set()
+            fresh_release.set()
+        assert fresh.result(timeout=5).usable
+
+    assert cache.get(key).payload == {"observation": "replacement"}
+    assert cache.stats()["writes"] == 1 and cache.stats()["in_flight"] == 0
+
+
+@pytest.mark.parametrize("changed_identity", ["solver", "lean"])
+def test_hammer_cache_toolchain_invalidation_retires_only_stale_pending_work(changed_identity):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    cache = PersistentProofCache()
+    fresh = _hammer_cache_key()
+    stale_settings = {"solver_version": "old"} if changed_identity == "solver" else {"lean_version": "old"}
+    stale_pending = _hammer_cache_key(**stale_settings)
+    stale_cached = _hammer_cache_key(name="theorem:old-row", **stale_settings)
+    observation = ProofCacheOutcome.non_trusted("unknown", {"observation": "fixture"})
+    cache.put(stale_cached, observation)
+    stale_started, fresh_started, release = Event(), Event(), Event()
+
+    def producer(started):
+        started.set()
+        assert release.wait(timeout=5)
+        return observation
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        old = pool.submit(cache.get_or_compute, stale_pending, lambda: producer(stale_started))
+        new = pool.submit(cache.get_or_compute, fresh, lambda: producer(fresh_started))
+        try:
+            assert stale_started.wait(timeout=5) and fresh_started.wait(timeout=5)
+            assert cache.invalidate_stale_toolchains(
+                solver_identities={"z3": "4.12"}, lean_toolchain_identity={"lean": "4.3"},
+            ) == 1
+            assert cache.stats()["in_flight"] == 1
+            assert cache.stats()["invalidations"] == 1
+            assert cache.get(stale_cached) is None
+        finally:
+            release.set()
+        assert old.result(timeout=5).outcome is None
+        assert new.result(timeout=5).usable
+    assert cache.get(stale_pending) is None
+    assert cache.get(fresh).to_dict() == observation.to_dict()
+    assert cache.stats()["writes"] == 2
+
+
+@pytest.mark.parametrize("operation", ["clear", "toolchain"])
+def test_hammer_cache_failed_invalidation_preserves_pending_work_and_entries(
+    operation, monkeypatch, tmp_path,
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    cache = PersistentProofCache(tmp_path / "hammer-cache.json")
+    existing = _hammer_cache_key(name="theorem:existing")
+    pending = _hammer_cache_key(name="theorem:pending")
+    observation = ProofCacheOutcome.non_trusted("unknown", {"observation": "fixture"})
+    cache.put(existing, observation)
+    started, release = Event(), Event()
+
+    def producer():
+        started.set()
+        assert release.wait(timeout=5)
+        return observation
+
+    def fail_to_persist():
+        raise OSError("fixture write refusal")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(cache.get_or_compute, pending, producer)
+        try:
+            assert started.wait(timeout=5)
+            with monkeypatch.context() as patch:
+                patch.setattr(cache, "_persist_locked", fail_to_persist)
+                with pytest.raises(OSError, match="fixture write refusal"):
+                    if operation == "clear":
+                        cache.clear()
+                    else:
+                        cache.invalidate_stale_toolchains(
+                            solver_identities={"z3": "changed"}, lean_toolchain_identity={"lean": "4.3"},
+                        )
+            retained = cache.get(existing)
+            assert retained is not None and retained.to_dict() == observation.to_dict()
+            assert cache.stats()["in_flight"] == 1
+            assert cache.stats()["invalidations"] == 0
+        finally:
+            release.set()
+        assert future.result(timeout=5).usable
+    assert cache.get(pending).to_dict() == observation.to_dict()
 
 
 def test_every_legacy_backend_has_differential_receipts(shadow_repo):

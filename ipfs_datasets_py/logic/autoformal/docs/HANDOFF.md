@@ -6309,6 +6309,22 @@ The corrected run passed all 13 shadow-repository cases and the retained
 v1 legacy-cache check. This qualification exercised existing software
 fixtures with no native proof execution.
 
+## Retire in-flight Hammer work when proof reuse is invalidated
+
+A successful clear retires the active producers and wakes their waiting
+callers with a cache miss. Toolchain invalidation retires only flights
+bound to an obsolete solver or Lean identity. Before committing a result,
+a producer checks that it still owns the active flight under the cache
+lock. A delayed result or exception cannot publish over a replacement
+or remove the replacement's flight. The legacy removal count continues
+to report stored entries.
+
+When a persistent invalidation fails to write the new index, the prior
+entries and active flights remain available. Seven tests reproduced the
+old behavior on published main and on the preceding private trust fix.
+All 21 selected tests passed, including the complete shadow-repository
+suite and the persisted legacy registry observation.
+
 ## Proof reuse after context lookup
 
 Reading a caller-provided context can change shallow fields of a proof
