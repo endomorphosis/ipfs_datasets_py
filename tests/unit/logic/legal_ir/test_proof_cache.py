@@ -878,7 +878,7 @@ def test_partial_obligation_coverage_does_not_grant_whole_artifact_shadow_proof(
 
 @pytest.mark.parametrize("facet", ["legacy-schema", "legacy-native-v2", "unchecked-proposition", "wrong-compiled-source", "missing-native-identity", "wrong-guard-declaration"])
 def test_reissued_header_cannot_launder_invalid_kernel_evidence(facet: str) -> None:
-    _, artifact, _, binding, context = _bound_record()
+    _, artifact, original_receipt, binding, context = _bound_record()
     claim = IRClaim.from_dict(binding["claim"])
     request = BackendRequest.from_dict(binding["request"])
     attempt = BackendAttempt.from_dict(binding["attempt"])
@@ -897,7 +897,13 @@ def test_reissued_header_cannot_launder_invalid_kernel_evidence(facet: str) -> N
     else:
         payload["kernel_receipt"]["compiled_source_digest"] = "ab" * 32
     result = replace(result, payload=payload)
-    receipt = ProofReceipt.issue(claim, request, attempt, result, receipt_id="receipt:altered-kernel", verifier="fictional-test")
+    if facet == "unchecked-proposition":
+        # Reconstruct the historical header directly so this cache replay
+        # still tests old evidence that current issuance refuses to create.
+        receipt = replace(original_receipt, receipt_id="receipt:altered-kernel",
+                          result_digest=result.digest)
+    else:
+        receipt = ProofReceipt.issue(claim, request, attempt, result, receipt_id="receipt:altered-kernel", verifier="fictional-test")
     changed = deepcopy(binding)
     changed.update(receipt_digest=receipt.digest, result=result.to_dict())
     with pytest.raises(LegalProofIntegrityError):

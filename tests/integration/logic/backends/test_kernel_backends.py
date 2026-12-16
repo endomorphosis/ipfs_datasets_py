@@ -1191,7 +1191,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # negative cache controls changed the complete owner. This pin never follows edits itself.
 # The two fixture constructors used below retain their exact previous ASTs.
 # Before the v5 stderr checks: d696ce1c6734de5b6853a05dc59b03a252cf31ff7a142df6442d19371a4e0038
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "9b2fbaf17aa0b8a3c6e6d22a6889020986959e27980703658bd9595805e13011"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "99c268ee593db45b29f71233ff1d3f240dd6812649b6ce59fd44cf91cb52690c"
 
 
 def _load_native_proof_cache_fixture_owner():

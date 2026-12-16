@@ -1022,6 +1022,26 @@ def _verify_result_bindings(
         raise ProtocolValidationError(
             "claim, request, attempt, and result bindings are inconsistent"
         )
+    if result.backend_id == "lean" and result.is_theorem_proof:
+        # The request digest also commits to the backend payload, but that
+        # payload can ask Lean to check a different proposition from the one
+        # committed to by the obligation digest.
+        checked = result.payload.get("kernel_receipt")
+        declaration = request.payload.get("expected_declaration")
+        if (
+            not isinstance(checked, Mapping)
+            or not isinstance(declaration, str)
+            or not declaration
+            or request.payload.get("expected_proposition") != obligation.statement
+            or checked.get("request_digest") != request.digest
+            or checked.get("theorem_name") != declaration
+            or checked.get("expected_proposition") != obligation.statement
+            or checked.get("expected_proposition_checked") is not True
+            or checked.get("accepted") is not True
+        ):
+            raise ProtocolValidationError(
+                "Lean proof evidence does not match the selected obligation"
+            )
 
 
 @dataclass(frozen=True, slots=True)

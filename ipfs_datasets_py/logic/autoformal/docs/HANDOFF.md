@@ -4973,6 +4973,23 @@ Direct unified proof-entry age and expiry checks now reject nonfinite inputs. Di
 
 The selected fictional `lean-kernel-verification/v3` cache case passed on Datasets `92767195` with Lean 4.34.1. The run made one version probe and two compiler calls. It reopened the cache, reused the exact record, and refused three artifact and six context mismatches with zero additional Native calls. The Native and parent processes were reaped, and the recorded Source and resource custody closed. [Managed cache qualification](/tmp/LegalIR-D927-current-managed-cache-Native1-6FEDQDH7/actual-current-D927-native-proof-cache-qualified-closed.json)
 
+### Bind affirmative Lean receipt issuance to the selected obligation
+
+The shared receipt issuer now requires the selected claim obligation, request
+proposition and returned Lean check to carry the same statement. It checks the
+declared theorem, request digest and exact affirmative check flags before
+issuing either receipt type. Previously, a Lean request checking `True` could
+issue a receipt for a selected `False` obligation with a fully consistent outer
+digest chain. Translation metadata does not establish correspondence between
+different statements. Stored receipt formats and the cache's independent
+artifact, toolchain and current-profile replay checks retain their own roles.
+
+The fictional runner reproduced both issuance errors, with and without
+translation metadata. Both issuers now refuse the mismatches and issue the
+matching controls. The 22 targeted cases went from six passes and 16 failures
+to 22 passes. The three owning and adjacent suites passed 839 cases. Four
+installed-Lean cases were skipped because this run had no Native authorization.
+
 
 ## Phase 8 reviewed rich-context retention
 

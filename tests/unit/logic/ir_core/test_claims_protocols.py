@@ -613,3 +613,83 @@ def test_receipt_rejects_logic_family_changed_from_obligation(
             receipt_id="receipt:changed-logic-family",
             **{signer_option: "test-verifier"},
         )
+
+
+@pytest.mark.parametrize(
+    ("receipt_type", "signer_option"),
+    [(ProofReceipt, "verifier"), (ResultReceipt, "issuer")],
+)
+@pytest.mark.parametrize("variant", [
+    "exact", "translation-and-exact", "unchecked-other-backend",
+    "different-claim-statement", "different-request-proposition",
+    "different-checked-proposition", "different-checked-declaration",
+    "different-kernel-request", "missing-kernel-receipt",
+    "unchecked-proposition", "kernel-not-accepted",
+])
+def test_lean_receipt_issuance_joins_the_exact_checked_obligation(
+    receipt_type: type[ProofReceipt] | type[ResultReceipt], signer_option: str, variant: str,
+) -> None:
+    # The outer proof records are mutually consistent in every case. Only
+    # the relationship between the selected target and its evidence varies.
+    claim = IRClaim(
+        claim_id="claim:fictional-lean", declaration_id="declaration:fictional-lean",
+        statement="Two fictional proof obligations", assumptions=(),
+        obligations=(
+            ProofObligation("obligation:other", "True", logic_family="lean4"),
+            ProofObligation("obligation:selected",
+                            "False" if variant == "different-claim-statement" else "True",
+                            logic_family="lean4"),
+        ),
+    )
+    backend_id = "fake-backend" if variant == "unchecked-other-backend" else "lean"
+    payload = {
+        "expected_declaration": "selected",
+        "expected_proposition": "False" if variant == "different-request-proposition" else "True",
+    }
+    if variant == "translation-and-exact":
+        payload["translation"] = {
+            "translation_id": "translation:fixture",
+            "translation_digest": stable_digest({"fixture": "translation"}),
+            "source_family": "lean4", "target_family": "lean4", "fidelity": "exact",
+        }
+    request = BackendRequest.for_claim(
+        claim, "obligation:selected", request_id="request:fictional-lean",
+        requested_backend_id=backend_id, payload=payload,
+    )
+    # Exercise the same boundary after existing wire reconstruction. A
+    # factory-only check would leave this caller exposed.
+    request = BackendRequest.from_dict(request.to_dict())
+    attempt = replace(_attempt(request), backend_id=backend_id)
+    kernel_receipt = {
+        "expected_proposition": "False" if variant == "different-checked-proposition" else "True",
+        "theorem_name": "other" if variant == "different-checked-declaration" else "selected",
+        "request_digest": stable_digest({"fixture": "other request"})
+        if variant == "different-kernel-request" else request.digest,
+        "accepted": variant != "kernel-not-accepted",
+        "expected_proposition_checked": variant not in {
+            "unchecked-proposition", "unchecked-other-backend",
+        },
+    }
+    result_payload = {} if variant == "missing-kernel-receipt" else {"kernel_receipt": kernel_receipt}
+    result = ProofResult.for_attempt(
+        request, attempt, result_id="result:fictional-lean",
+        authority=ResultAuthority(
+            kind=AuthorityKind.THEOREM_PROOF, issuer="test-verifier",
+            method="fictional-kernel-result/v1", scope_digest=request.digest,
+            configuration_digest=stable_digest({"fixture": "lean proof policy"}),
+        ),
+        status=ResultStatus.PROVED, payload=result_payload,
+    )
+    if variant in {"exact", "translation-and-exact", "unchecked-other-backend"}:
+        receipt = receipt_type.issue(
+            claim, request, attempt, result, receipt_id="receipt:fictional-lean",
+            **{signer_option: "test-verifier"},
+        )
+        assert receipt.obligation_digest == claim.obligation("obligation:selected").digest
+        assert receipt.result_digest == result.digest
+    else:
+        with pytest.raises(ProtocolValidationError, match="Lean .*selected obligation"):
+            receipt_type.issue(
+                claim, request, attempt, result, receipt_id="receipt:fictional-lean",
+                **{signer_option: "test-verifier"},
+            )
