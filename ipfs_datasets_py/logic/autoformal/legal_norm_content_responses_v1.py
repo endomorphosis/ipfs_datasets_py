@@ -471,3 +471,948 @@ def validate_norm_content_assessment_v1(report, *args, expected_report_sha256, *
 
 __all__ = ["build_norm_content_template_v1", "build_norm_content_response_v1",
            "assess_norm_content_responses_v1", "validate_norm_content_assessment_v1", "norm_content_sha256"]
+
+
+# This is a manual unsigned worksheet, not an input to the existing signing,
+# response authentication or adjudication domains.
+PARENT_TEMPLATE_SCHEMA = "legal-parent-norm-content-template/v1"
+PARENT_TEMPLATE_PROFILE = "unsigned-parent-literal-content-worksheet/v1"
+_PARENT_CONTENT_PINS = None
+
+
+def _parent_content_pins():
+    global _PARENT_CONTENT_PINS
+    _need(hashlib.sha256(Path(__file__).read_bytes()).hexdigest() == _SELF_PIN,
+          "parent worksheet producer changed since import")
+    _need(hashlib.sha256(Path(norm.__file__).read_bytes()).hexdigest() == _NORM_PIN,
+          "parent review producer changed since worksheet import")
+    _need(hashlib.sha256(Path(json_reader.__file__).read_bytes()).hexdigest() == _READER_PIN,
+          "existing response transport producer changed since worksheet import")
+    pins = norm._parent_review_pins(norm._parent_review_owners())
+    for module, expected in ((json_reader, _READER_PIN),):
+        path = str(Path(module.__file__).resolve())
+        _need(path not in pins or pins[path] == expected,
+              "shared parent worksheet producer identities differ")
+        pins[path] = expected
+    pins[str(Path(__file__).resolve())] = _SELF_PIN
+    if _PARENT_CONTENT_PINS is None:
+        _PARENT_CONTENT_PINS = dict(pins)
+    _need(pins == _PARENT_CONTENT_PINS,
+          "parent worksheet producers changed since first use")
+    return dict(pins)
+
+
+def _parent_content_render(preparation, expected_preparation_sha256, pins):
+    correspondence = preparation["correspondence"]
+    answers = []
+    for obligation in preparation["obligations"]:
+        if obligation["kind"] == "original_parent_context":
+            finding = {"family": "original_parent_context", "statement": None,
+                       "original_sha256": norm_content_sha256(obligation["original"])}
+        else:
+            finding = _blank_finding(obligation, correspondence)
+        answers.append({"slot_id": obligation["slot_id"], "kind": obligation["kind"],
+            "obligation_sha256": norm_content_sha256(obligation), "disposition": None,
+            "rationale": None, "evidence_refs": [], "finding": finding})
+    response = {"review_id": None, "principal_id": None, "role": None, "issued_at_utc": None,
+        "process_declaration": {key: [] for key in sorted(_PROCESS_FIELDS)},
+        "exposure_declaration": {key: None for key in
+            ("candidate_interpretations_exposed", "organizer_source_metadata_exposed", "other_exposure")},
+        "candidate_proposal": {"decision": None,
+            "typed_expression_sha256": preparation["ast_sha256"],
+            "native_ast_sha256": preparation["native_ast_sha256"], "rationale": None, "evidence_refs": []},
+        "answers": answers, "governing_definition_use": None}
+    return {"schema": PARENT_TEMPLATE_SCHEMA, "profile": PARENT_TEMPLATE_PROFILE,
+        "status": "blank_unsigned_parent_worksheet_not_a_response",
+        "preparation": preparation, "preparation_sha256": expected_preparation_sha256,
+        "correspondence_sha256": preparation["correspondence_sha256"],
+        "source_identity": preparation["source_identity"],
+        "source_identity_sha256": preparation["source_identity_sha256"],
+        "original_parent_context": preparation["original_parent_context"],
+        "obligations": preparation["obligations"], "obligation_ids": preparation["obligation_ids"],
+        "source_rows": preparation["source_rows"],
+        "typed_context_inventory": preparation["typed_context_inventory"],
+        "dependency_manifest": preparation["dependency_manifest"],
+        "required_dependency_ids": preparation["required_dependency_ids"],
+        "response": response, "subject": None, "subject_sha256": None,
+        "signature": None, "clock": None, "registry": None, "policy": None,
+        "unsigned_only": True, "response_submission_allowed": False,
+        "original_signatures_cover_parent_template": False,
+        "external_context_nominations_applied": False,
+        "selected_interpretation": None, "accepted_interpretation": None, "governing_definition_use": None,
+        "norm_interpretation_ready": False, "authority": dict(FALSE_FLAGS),
+        "semantic_mask": 0, "consumer_mask": 0, "training_mask": 0, "evaluation_gold_mask": 0,
+        "human_reviews": 0, "signatures_constructed": 0, "admissions": 0,
+        "model_calls": 0, "training_calls": 0, "native_processes": 0, "producer_pins": pins,
+        "limitations": [
+            "This blank unsigned manual worksheet is not a submitted response, signing subject, credential, review or content adjudication.",
+            "All six parent-context obligations, caller issues and existing semantic questions remain open. Blank answers and evidence lists resolve nothing.",
+            "Exact source/occurrence custody and authored typed correspondence do not establish a whole paragraph, governing edition, complete legal meaning or definition applicability.",
+            "The original response, declaration-binding, signing and adjudication APIs retain their closed profiles and reject this parent worksheet.",
+            "No interpretation, governing definition use, learned target, graph admission, model, training, solver or Lean process is supplied.",
+        ]}
+
+
+def _parent_content_operation(preparation, expected_preparation_sha256, correspondence,
+                              expected_correspondence_sha256, correspondence_inputs,
+                              *, offered=None, expected_report_sha256=None, validating=False):
+    _sha(expected_preparation_sha256, "complete unsigned parent preparation")
+    _sha(expected_correspondence_sha256, "complete parent correspondence")
+    original = dict(preparation=preparation, expected_preparation_sha256=expected_preparation_sha256,
+        correspondence=correspondence, expected_correspondence_sha256=expected_correspondence_sha256,
+        correspondence_inputs=correspondence_inputs, offered=offered,
+        expected_report_sha256=expected_report_sha256)
+    detached, commitment = norm._snapshot(original)
+    preparation_raw = norm._wire(detached["preparation"])
+    _need(hashlib.sha256(preparation_raw).hexdigest() == expected_preparation_sha256,
+          "independently pinned complete parent review preparation differs")
+    _need(type(detached["preparation"]) is dict
+          and detached["preparation"].get("schema") == norm.PARENT_PREPARATION_SCHEMA
+          and detached["preparation"].get("profile") == norm.PARENT_REVIEW_PROFILE,
+          "explicit unsigned parent review preparation required")
+    _need(norm.norm_review_sha256(detached["correspondence"]) == expected_correspondence_sha256,
+          "independently pinned complete parent correspondence differs")
+    if validating:
+        _sha(expected_report_sha256, "complete unsigned parent worksheet")
+        offered_raw = norm._wire(detached["offered"])
+        _need(hashlib.sha256(offered_raw).hexdigest() == expected_report_sha256,
+              "independently pinned complete parent worksheet differs")
+        _need(type(detached["offered"]) is dict
+              and detached["offered"].get("schema") == PARENT_TEMPLATE_SCHEMA
+              and detached["offered"].get("profile") == PARENT_TEMPLATE_PROFILE,
+              "explicit unsigned parent worksheet profile required")
+    else:
+        offered_raw = None
+    parsed = norm._parent_review_preflight(detached["correspondence"], detached["correspondence_inputs"])
+    parsed_raw = norm._wire(parsed)
+    pins = _parent_content_pins()
+    trusted = norm._parent_review_pins(norm._parent_review_owners())
+    _need(norm._same(detached["preparation"].get("producer_pins"), trusted),
+          "parent review producer commitments differ from trusted owners")
+    source = norm._parent_review_owners()[2]
+    opening = checked = result = serialized = opening_raw = None
+    closing_returns = []
+    replay_started = False
+    primary = None
+    encoder = lambda value, maximum: norm._wire(value)  # Existing fixed8MiB recipe.
+
+    def input_fence():
+        _need(norm._parent_review_fingerprint(original) == commitment
+              and norm._parent_review_fingerprint(detached) == commitment,
+              "parent worksheet caller or detached inputs changed during operation")
+        _need(norm._parent_review_pure_wire(parsed) == parsed_raw,
+              "parent worksheet parsed requests changed during operation")
+
+    def fence():
+        _need(_parent_content_pins() == pins, "parent worksheet producers changed during operation")
+        input_fence()
+
+    def pure_returned_fence():
+        if opening_raw is not None:
+            _need(norm._parent_review_pure_wire(opening) == opening_raw
+                  and norm._parent_review_pure_wire(checked) == opening_raw,
+                  "parent worksheet returned preparation changed during operation")
+        for value, raw in closing_returns:
+            _need(norm._parent_review_pure_wire(value) == raw,
+                  "parent worksheet retained closing return changed during operation")
+
+    def returned_fence():
+        if opening_raw is not None:
+            source._parent_serialized_fence(opening, opening_raw, norm.MAX_BYTES, encoder)
+            source._parent_serialized_fence(checked, opening_raw, norm.MAX_BYTES, encoder)
+
+    def replay():
+        return norm.validate_parent_norm_review_evidence_v1(detached["preparation"],
+            detached["correspondence"], expected_report_sha256=expected_preparation_sha256,
+            expected_correspondence_sha256=expected_correspondence_sha256,
+            correspondence_inputs=detached["correspondence_inputs"])
+
+    def closing_replay():
+        if replay_started:
+            closing = replay()
+            source._parent_serialized_fence(closing, preparation_raw, norm.MAX_BYTES, encoder)
+            closing_returns.append((closing, preparation_raw))
+
+    def output_fence():
+        if serialized is not None:
+            def final_encoder(value, maximum):
+                raw = encoder(value, maximum)
+                fence()
+                pure_returned_fence()
+                return raw
+            source._parent_serialized_fence(result, serialized, norm.MAX_BYTES, final_encoder)
+
+    try:
+        fence()
+        replay_started = True
+        opening = replay()
+        opening_raw = norm._wire(opening)
+        _need(opening_raw == preparation_raw, "validated parent review preparation changed after return")
+        checked = json.loads(opening_raw)
+        fence()
+        result = _parent_content_render(checked, expected_preparation_sha256, pins)
+        serialized = norm._wire(result)
+        _need(not validating or serialized == offered_raw,
+              "parent worksheet differs from complete original regeneration")
+        result = json.loads(serialized)
+        return result
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        source._parent_finish((fence, returned_fence, closing_replay, fence,
+                               returned_fence, fence, output_fence), primary)
+
+
+def build_parent_norm_content_template_v1(preparation, *, expected_preparation_sha256,
+        correspondence, expected_correspondence_sha256, correspondence_inputs):
+    """Build a blank manual worksheet after exact original parent replay."""
+    return _parent_content_operation(preparation, expected_preparation_sha256, correspondence,
+        expected_correspondence_sha256, correspondence_inputs)
+
+
+def validate_parent_norm_content_template_v1(report, preparation, *, expected_report_sha256,
+        expected_preparation_sha256, correspondence, expected_correspondence_sha256, correspondence_inputs):
+    """Regenerate the exact unsigned worksheet, accepting no completed answers."""
+    return _parent_content_operation(preparation, expected_preparation_sha256, correspondence,
+        expected_correspondence_sha256, correspondence_inputs, offered=report,
+        expected_report_sha256=expected_report_sha256, validating=True)
+
+
+__all__ += ["build_parent_norm_content_template_v1", "validate_parent_norm_content_template_v1"]
+
+
+# Explicit filled-but-unsigned parent response. Existing template, signing and
+# adjudication profiles remain closed and retain their exact public behavior.
+from datetime import datetime as _ParentResponseDateTime
+import re as _parent_response_re
+
+PARENT_RESPONSE_SCHEMA = "legal-parent-norm-content-response/v1"
+PARENT_RESPONSE_PROFILE = "unsigned-parent-literal-content-response/v1"
+PARENT_EVIDENCE_SCHEMA = "legal-parent-norm-response-evidence/v1"
+PARENT_MAX_EVIDENCE_ARTIFACTS = 256
+PARENT_MAX_EVIDENCE_BYTES = 8 * 1024**2
+_PARENT_RESPONSE_ID = _parent_response_re.compile(r"[a-z0-9][a-z0-9_.:@/-]{0,255}\Z")
+_PARENT_RESPONSE_UTC = _parent_response_re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+_PARENT_RESPONSE_ROLES = frozenset(("legal_review", "formal_review"))
+
+
+def _parent_response_id(value, label):
+    _need(type(value) is str and _PARENT_RESPONSE_ID.fullmatch(value),
+          "canonical declared parent response " + label + " required")
+
+
+def _parent_response_time(value):
+    _need(type(value) is str and _PARENT_RESPONSE_UTC.fullmatch(value),
+          "explicit declared parent response UTC seconds required")
+    try:
+        _ParentResponseDateTime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ValueError("valid declared parent response UTC calendar required") from error
+
+
+def _parent_response_refs(values, evidence):
+    _need(type(values) is list and len(values) <= 8,
+          "bounded ordered parent response evidence references required")
+    seen = set()
+    for ref in values:
+        _keys(ref, {"artifact_id", "sha256"}, "parent response evidence reference")
+        _parent_response_id(ref["artifact_id"], "evidence artifact ID")
+        _sha(ref["sha256"], "parent response raw evidence")
+        _need(ref["artifact_id"] not in seen, "duplicate parent response evidence reference")
+        seen.add(ref["artifact_id"])
+        _need(evidence.get(ref["artifact_id"]) == ref["sha256"],
+              "parent response evidence reference is absent or has another exact raw hash")
+
+
+def _parent_response_preflight(preparation, response, evidence_manifest, evidence_artifacts,
+        expected_response_sha256, expected_evidence_manifest_sha256,
+        expected_preparation_sha256, expected_correspondence_sha256,
+        *, expected_report_sha256=None):
+    """Validate bounded ordinary declarations and every supplied body, before replay.
+
+    The offered preparation is not trusted here. Rejection during this cheap
+    pass never substitutes for genuine original-input replay on acceptance.
+    """
+    _sha(expected_response_sha256, "complete declared parent response input")
+    _sha(expected_evidence_manifest_sha256, "complete parent evidence manifest")
+    _need(norm_content_sha256(response) == expected_response_sha256,
+          "independently pinned complete parent response input differs")
+    _need(norm_content_sha256(evidence_manifest) == expected_evidence_manifest_sha256,
+          "independently pinned complete parent evidence manifest differs")
+    _keys(evidence_manifest, {"schema", "artifacts"}, "parent response evidence manifest")
+    _need(evidence_manifest["schema"] == PARENT_EVIDENCE_SCHEMA,
+          "explicit unsigned parent response evidence manifest required")
+    rows = evidence_manifest["artifacts"]
+    _need(type(rows) is list and len(rows) <= PARENT_MAX_EVIDENCE_ARTIFACTS,
+          "bounded complete parent response evidence population required")
+    _need(type(evidence_artifacts) is dict,
+          "explicit exact parent response raw evidence mapping required")
+    forbidden = {expected_preparation_sha256, expected_correspondence_sha256, expected_response_sha256}
+    if expected_report_sha256 is not None:
+        forbidden.add(expected_report_sha256)
+    evidence, observations, total = {}, [], 0
+    for row in rows:
+        _keys(row, {"artifact_id", "bytes", "sha256"}, "parent raw evidence manifest artifact")
+        identity = row["artifact_id"]
+        _parent_response_id(identity, "evidence artifact ID")
+        _sha(row["sha256"], "parent raw evidence artifact")
+        _need(identity not in evidence, "duplicate parent evidence manifest identity")
+        _need(type(row["bytes"]) is int and 0 < row["bytes"] <= PARENT_MAX_EVIDENCE_BYTES,
+              "positive exact integer parent evidence byte count required")
+        raw = evidence_artifacts.get(identity)
+        _need(type(raw) is bytes and len(raw) == row["bytes"],
+              "complete exact parent evidence body is missing or has another byte count")
+        total += len(raw)
+        _need(total <= PARENT_MAX_EVIDENCE_BYTES,
+              "complete parent evidence aggregate byte bound exceeded; no truncation")
+        raw_sha = hashlib.sha256(raw).hexdigest()
+        _need(raw_sha == row["sha256"], "parent evidence exact raw body SHA256 differs")
+        _need(raw_sha not in forbidden,
+              "parent response, preparation or correspondence cannot supply direct self-support")
+        evidence[identity] = raw_sha
+        observations.append({"artifact_id": identity, "bytes": len(raw), "sha256": raw_sha})
+    _need(set(evidence_artifacts) == set(evidence),
+          "parent raw evidence and manifest must have the exact same complete ID population")
+    _keys(response, INPUT_FIELDS, "declared unsigned parent response input")
+    for field in ("review_id", "principal_id"):
+        _parent_response_id(response[field], field)
+    _need(type(response["role"]) is str and response["role"] in _PARENT_RESPONSE_ROLES,
+          "declared legal_review or formal_review role required")
+    _parent_response_time(response["issued_at_utc"])
+    _keys(response["process_declaration"], _PROCESS_FIELDS, "declared parent response process")
+    for values in response["process_declaration"].values():
+        _parent_response_refs(values, evidence)
+    exposure = response["exposure_declaration"]
+    _keys(exposure, {"candidate_interpretations_exposed", "organizer_source_metadata_exposed", "other_exposure"},
+          "declared parent response exposure")
+    for field in ("candidate_interpretations_exposed", "organizer_source_metadata_exposed"):
+        _need(exposure[field] is None or type(exposure[field]) is bool,
+              "explicit boolean or unknown parent response exposure required")
+    if exposure["other_exposure"] is not None:
+        _text(exposure["other_exposure"], "declared parent response other exposure")
+    _need(response["governing_definition_use"] is None,
+          "parent response cannot select governing definition use")
+    proposal = response["candidate_proposal"]
+    _keys(proposal, {"decision", "typed_expression_sha256", "native_ast_sha256", "rationale", "evidence_refs"},
+          "exact existing parent candidate proposal")
+    _need(type(proposal["decision"]) is str and proposal["decision"] in {"support", "reject", "unresolved"},
+          "explicit parent candidate proposal declaration required")
+    _need(proposal["typed_expression_sha256"] == preparation["ast_sha256"]
+          and proposal["native_ast_sha256"] == preparation["native_ast_sha256"],
+          "parent response candidate differs from exact original typed/native ASTs")
+    _text(proposal["rationale"], "declared parent candidate rationale")
+    _parent_response_refs(proposal["evidence_refs"], evidence)
+    _need(proposal["decision"] == "unresolved" or bool(proposal["evidence_refs"]),
+          "parent support or rejection requires supplied raw evidence references")
+    obligations = preparation["obligations"]
+    _need(type(obligations) is list and 0 < len(obligations) <= norm.MAX_OBLIGATIONS,
+          "bounded complete parent review obligation population required")
+    answers = response["answers"]
+    _need(type(answers) is list and len(answers) == len(obligations),
+          "complete ordered parent response answers required")
+    unresolved = []
+    for answer, obligation in zip(answers, obligations, strict=True):
+        _keys(answer, {"slot_id", "kind", "obligation_sha256", "disposition", "rationale", "evidence_refs", "finding"},
+              "typed unsigned parent answer")
+        _need(answer["slot_id"] == obligation["slot_id"]
+              and answer["kind"] == obligation["kind"]
+              and answer["obligation_sha256"] == norm_content_sha256(obligation),
+              "parent answer differs from exact ordered original obligation")
+        _need(type(answer["disposition"]) is str and answer["disposition"] in DISPOSITIONS,
+              "explicit parent answer disposition required")
+        _text(answer["rationale"], "declared parent answer rationale")
+        _parent_response_refs(answer["evidence_refs"], evidence)
+        _need(answer["disposition"] == "unresolved" or bool(answer["evidence_refs"]),
+              "parent non-unresolved answer requires supplied raw evidence references")
+        if obligation["kind"] == "original_parent_context":
+            finding = answer["finding"]
+            _keys(finding, {"family", "statement", "original_sha256"}, "original parent context finding")
+            _need(finding["family"] == "original_parent_context"
+                  and finding["original_sha256"] == norm_content_sha256(obligation["original"]),
+                  "parent context finding names another original provenance requirement")
+            _text(finding["statement"], "declared parent context finding")
+            _need(answer["disposition"] == "unresolved",
+                  "all original required-unavailable parent context obligations must remain unresolved")
+        else:
+            # This existing checker is pure: it checks exact existing source,
+            # typed/context inventories and unresolved definition applicability.
+            _finding(answer["finding"], answer, obligation, preparation["correspondence"])
+        if answer["disposition"] == "unresolved":
+            unresolved.append(answer["slot_id"])
+    return {"evidence_artifact_observations": observations,
+            "evidence_bytes": total, "unresolved_obligation_ids": unresolved}
+
+
+def _parent_response_pins():
+    # Reuse the already trusted parent producer closure, not legacy signing or
+    # HTML-context owners. A response adds no new product dependency owner.
+    return _parent_content_pins()
+
+
+def _parent_response_render(preparation, response, evidence_manifest, preflight,
+        expected_preparation_sha256, expected_response_sha256,
+        expected_evidence_manifest_sha256, pins):
+    return {"schema": PARENT_RESPONSE_SCHEMA, "profile": PARENT_RESPONSE_PROFILE,
+        "status": "declared_unsigned_parent_response_not_authenticated",
+        "preparation": preparation, "preparation_sha256": expected_preparation_sha256,
+        "correspondence_sha256": preparation["correspondence_sha256"],
+        "source_identity": preparation["source_identity"],
+        "source_identity_sha256": preparation["source_identity_sha256"],
+        "original_parent_context": preparation["original_parent_context"],
+        "obligations": preparation["obligations"], "obligation_ids": preparation["obligation_ids"],
+        "source_rows": preparation["source_rows"],
+        "typed_context_inventory": preparation["typed_context_inventory"],
+        "dependency_manifest": preparation["dependency_manifest"],
+        "required_dependency_ids": preparation["required_dependency_ids"],
+        "response": response, "response_sha256": expected_response_sha256,
+        "evidence_manifest": evidence_manifest,
+        "evidence_manifest_sha256": expected_evidence_manifest_sha256,
+        "evidence_artifact_observations": preflight["evidence_artifact_observations"],
+        "evidence_bytes": preflight["evidence_bytes"],
+        "unresolved_obligation_ids": preflight["unresolved_obligation_ids"],
+        "evidence_references_raw_bytes_matched": True,
+        "subject": None, "subject_sha256": None,
+        "signature": None, "clock": None, "registry": None, "policy": None,
+        "unsigned_only": True, "legacy_signing_or_adjudication_submission_allowed": False,
+        "original_signatures_cover_parent_response": False,
+        "evidence_identity_verified": False, "evidence_independence_verified": False,
+        "evidence_truth_verified": False, "reviewer_declarations_verified": False,
+        "external_context_nominations_applied": False,
+        "selected_interpretation": None, "accepted_interpretation": None,
+        "governing_definition_use": None, "norm_interpretation_ready": False,
+        "authority": dict(FALSE_FLAGS),
+        "semantic_mask": 0, "consumer_mask": 0, "training_mask": 0, "evaluation_gold_mask": 0,
+        "human_reviews": 0, "signatures_constructed": 0, "admissions": 0,
+        "model_calls": 0, "training_calls": 0, "native_processes": 0,
+        "producer_pins": pins,
+        "limitations": [
+            "This is a structurally checked unsigned declaration, not an authenticated human review, accepted interpretation, signing subject or content adjudication.",
+            "Every supplied raw evidence body is present and byte-hash bound to the complete independent manifest. Matching bytes do not establish evidence identity, independence, truth or relevance.",
+            "Direct exact response/preparation/correspondence body hashes cannot supply self-support; alternate encodings or substantively circular documents are not adjudicated by this structural check.",
+            "All six original required-unavailable parent context requirements and definition applicability remain unresolved; declarations cannot change the original occurrence, context or undeclared edition.",
+            "Candidate support/rejection and non-unresolved non-context answers remain caller proposals only. Source/typed assertions do not resolve legal meaning, exhaustiveness or every-use definition applicability.",
+            "The whole selected literal may be an interior fragment or unclassified region. No source authenticity, governing choice, graph admission, model/training target, solver or Lean process is supplied.",
+            "Existing template, signed response, declaration-binding and adjudication consumers retain their closed profiles and do not accept this response as authority.",
+        ]}
+
+
+def _parent_response_operation(preparation, response, expected_preparation_sha256,
+        expected_response_sha256, evidence_manifest, expected_evidence_manifest_sha256,
+        evidence_artifacts, correspondence, expected_correspondence_sha256, correspondence_inputs,
+        *, offered=None, expected_report_sha256=None, validating=False):
+    _sha(expected_preparation_sha256, "complete unsigned parent preparation")
+    _sha(expected_correspondence_sha256, "complete parent correspondence")
+    original = dict(preparation=preparation, response=response,
+        expected_preparation_sha256=expected_preparation_sha256,
+        expected_response_sha256=expected_response_sha256,
+        evidence_manifest=evidence_manifest,
+        expected_evidence_manifest_sha256=expected_evidence_manifest_sha256,
+        evidence_artifacts=evidence_artifacts, correspondence=correspondence,
+        expected_correspondence_sha256=expected_correspondence_sha256,
+        correspondence_inputs=correspondence_inputs, offered=offered,
+        expected_report_sha256=expected_report_sha256)
+    detached, commitment = norm._snapshot(original)
+    preparation_raw = norm._wire(detached["preparation"])
+    _need(hashlib.sha256(preparation_raw).hexdigest() == expected_preparation_sha256,
+          "independently pinned complete parent preparation differs")
+    _need(type(detached["preparation"]) is dict
+          and detached["preparation"].get("schema") == norm.PARENT_PREPARATION_SCHEMA
+          and detached["preparation"].get("profile") == norm.PARENT_REVIEW_PROFILE,
+          "explicit unsigned parent review preparation required")
+    _need(norm.norm_review_sha256(detached["correspondence"]) == expected_correspondence_sha256,
+          "independently pinned complete parent correspondence differs")
+    if validating:
+        _sha(expected_report_sha256, "complete declared unsigned parent response report")
+        offered_raw = norm._wire(detached["offered"])
+        _need(hashlib.sha256(offered_raw).hexdigest() == expected_report_sha256,
+              "independently pinned complete parent response report differs")
+        _need(type(detached["offered"]) is dict
+              and detached["offered"].get("schema") == PARENT_RESPONSE_SCHEMA
+              and detached["offered"].get("profile") == PARENT_RESPONSE_PROFILE,
+              "explicit unsigned parent response profile required")
+    else:
+        offered_raw = None
+    parsed_correspondence = norm._parent_review_preflight(detached["correspondence"],
+        detached["correspondence_inputs"])
+    try:
+        parsed_response = _parent_response_preflight(detached["preparation"], detached["response"],
+            detached["evidence_manifest"], detached["evidence_artifacts"],
+            expected_response_sha256, expected_evidence_manifest_sha256,
+            expected_preparation_sha256, expected_correspondence_sha256,
+            expected_report_sha256=expected_report_sha256 if validating else None)
+    except (KeyError, IndexError, TypeError) as error:
+        raise ValueError("closed original parent response input inventories required") from error
+    parsed = {"correspondence": parsed_correspondence, "response": parsed_response}
+    parsed_raw = norm._wire(parsed)
+    pins = _parent_response_pins()
+    trusted = norm._parent_review_pins(norm._parent_review_owners())
+    _need(norm._same(detached["preparation"].get("producer_pins"), trusted),
+          "parent preparation producer commitments differ from trusted owners")
+    source = norm._parent_review_owners()[2]
+    opening = checked = result = serialized = opening_raw = None
+    closing_returns = []
+    replay_started = False
+    primary = None
+    encoder = lambda value, maximum: norm._wire(value)
+
+    def input_fence():
+        _need(norm._parent_review_fingerprint(original) == commitment
+              and norm._parent_review_fingerprint(detached) == commitment,
+              "parent response caller or detached inputs changed during operation")
+        _need(norm._parent_review_pure_wire(parsed) == parsed_raw,
+              "parent response parsed declarations changed during operation")
+
+    def fence():
+        _need(_parent_response_pins() == pins, "parent response producers changed during operation")
+        input_fence()
+
+    def pure_returned_fence():
+        if opening_raw is not None:
+            _need(norm._parent_review_pure_wire(opening) == opening_raw
+                  and norm._parent_review_pure_wire(checked) == opening_raw,
+                  "parent response returned preparation changed during operation")
+        for value, raw in closing_returns:
+            _need(norm._parent_review_pure_wire(value) == raw,
+                  "parent response retained closing return changed during operation")
+
+    def returned_fence():
+        if opening_raw is not None:
+            source._parent_serialized_fence(opening, opening_raw, norm.MAX_BYTES, encoder)
+            source._parent_serialized_fence(checked, opening_raw, norm.MAX_BYTES, encoder)
+
+    def replay():
+        return norm.validate_parent_norm_review_evidence_v1(detached["preparation"],
+            detached["correspondence"], expected_report_sha256=expected_preparation_sha256,
+            expected_correspondence_sha256=expected_correspondence_sha256,
+            correspondence_inputs=detached["correspondence_inputs"])
+
+    def closing_replay():
+        if replay_started:
+            closing = replay()
+            source._parent_serialized_fence(closing, preparation_raw, norm.MAX_BYTES, encoder)
+            closing_returns.append((closing, preparation_raw))
+
+    def output_fence():
+        if serialized is not None:
+            def final_encoder(value, maximum):
+                raw = encoder(value, maximum)
+                _need(_parent_response_pins() == pins,
+                      "parent response producers changed after final encoding")
+                input_fence()
+                pure_returned_fence()
+                return raw
+            source._parent_serialized_fence(result, serialized, norm.MAX_BYTES, final_encoder)
+
+    try:
+        fence()
+        replay_started = True
+        opening = replay()
+        opening_raw = norm._wire(opening)
+        _need(opening_raw == preparation_raw, "validated parent preparation changed after return")
+        checked = json.loads(opening_raw)
+        fence()
+        result = _parent_response_render(checked, detached["response"], detached["evidence_manifest"],
+            parsed["response"], expected_preparation_sha256, expected_response_sha256,
+            expected_evidence_manifest_sha256, pins)
+        serialized = norm._wire(result)
+        _need(not validating or serialized == offered_raw,
+              "unsigned parent response report differs from complete original regeneration")
+        result = json.loads(serialized)
+        return result
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        source._parent_finish((fence, returned_fence, closing_replay, fence,
+                               returned_fence, fence, output_fence), primary)
+
+
+def build_parent_norm_content_response_v1(preparation, response, *, expected_preparation_sha256,
+        expected_response_sha256, evidence_manifest, expected_evidence_manifest_sha256,
+        evidence_artifacts, correspondence, expected_correspondence_sha256, correspondence_inputs):
+    """Bind supplied typed declarations and raw evidence; authenticate no review."""
+    return _parent_response_operation(preparation, response, expected_preparation_sha256,
+        expected_response_sha256, evidence_manifest, expected_evidence_manifest_sha256,
+        evidence_artifacts, correspondence, expected_correspondence_sha256, correspondence_inputs)
+
+
+def validate_parent_norm_content_response_v1(report, preparation, response, *, expected_report_sha256,
+        expected_preparation_sha256, expected_response_sha256, evidence_manifest,
+        expected_evidence_manifest_sha256, evidence_artifacts, correspondence,
+        expected_correspondence_sha256, correspondence_inputs):
+    """Regenerate the entire unsigned parent declaration from all original inputs."""
+    return _parent_response_operation(preparation, response, expected_preparation_sha256,
+        expected_response_sha256, evidence_manifest, expected_evidence_manifest_sha256,
+        evidence_artifacts, correspondence, expected_correspondence_sha256, correspondence_inputs,
+        offered=report, expected_report_sha256=expected_report_sha256, validating=True)
+
+
+__all__ += ["build_parent_norm_content_response_v1", "validate_parent_norm_content_response_v1"]
+
+
+# A bounded inventory of supplied unsigned parent declarations.  This is not
+# the legacy signed assessment, a quorum, a selected view or content adjudication.
+PARENT_COLLECTION_SCHEMA = "legal-parent-norm-content-collection/v1"
+PARENT_COLLECTION_PROFILE = "unsigned-parent-literal-response-collection/v1"
+PARENT_POPULATION_SCHEMA = "legal-parent-norm-response-population/v1"
+PARENT_COLLECTION_VARIANT_SCHEMA = "legal-parent-norm-content-answer-variant/v1"
+PARENT_COLLECTION_PENDING_SCHEMA = "legal-parent-norm-content-pending-question/v1"
+PARENT_MAX_COLLECTION_RESPONSES = 32
+
+
+def _parent_collection_preflight(preparation, population_manifest, reports, evidence_artifacts,
+        expected_preparation_sha256, expected_correspondence_sha256, *, expected_report_sha256=None):
+    """Check the full ordered JSON population and all raw bodies before replay."""
+    _keys(population_manifest, {"schema", "responses"}, "parent response population manifest")
+    _need(population_manifest["schema"] == PARENT_POPULATION_SCHEMA,
+          "explicit unsigned parent response population required")
+    rows = population_manifest["responses"]
+    _need(type(rows) is list and len(rows) <= PARENT_MAX_COLLECTION_RESPONSES,
+          "bounded complete parent response population required")
+    _need(type(reports) is list and type(evidence_artifacts) is list
+          and len(reports) == len(rows) == len(evidence_artifacts),
+          "one ordered report and raw evidence mapping per population row required")
+    forbidden = {expected_preparation_sha256, expected_correspondence_sha256,
+                 norm_content_sha256(population_manifest)}
+    if expected_report_sha256 is not None:
+        forbidden.add(expected_report_sha256)
+    seen = set()
+    for row, report in zip(rows, reports, strict=True):
+        _keys(row, {"review_id", "report_sha256"}, "parent response population row")
+        _parent_response_id(row["review_id"], "population review_id")
+        _sha(row["report_sha256"], "complete population member report")
+        _need(row["review_id"] not in seen, "duplicate population review_id is not deduplicated")
+        seen.add(row["review_id"])
+        _need(norm_content_sha256(report) == row["report_sha256"],
+              "independently pinned complete population member report differs")
+        _need(type(report) is dict and report.get("schema") == PARENT_RESPONSE_SCHEMA
+              and report.get("profile") == PARENT_RESPONSE_PROFILE,
+              "explicit current raw-evidence unsigned parent response report required")
+        _need(report["preparation_sha256"] == expected_preparation_sha256
+              and report["correspondence_sha256"] == expected_correspondence_sha256,
+              "collection member belongs to another exact parent preparation or correspondence")
+        _need(type(report["response"]) is dict and report["response"]["review_id"] == row["review_id"],
+              "population review identity differs from exact response declaration")
+        _sha(report["response_sha256"], "complete member input response")
+        forbidden.add(row["report_sha256"])
+        forbidden.add(report["response_sha256"])
+    members, total = [], 0
+    for row, report, evidence in zip(rows, reports, evidence_artifacts, strict=True):
+        checked = _parent_response_preflight(preparation, report["response"], report["evidence_manifest"],
+            evidence, report["response_sha256"], report["evidence_manifest_sha256"],
+            expected_preparation_sha256, expected_correspondence_sha256,
+            expected_report_sha256=row["report_sha256"])
+        _need(norm._same(report["evidence_artifact_observations"], checked["evidence_artifact_observations"])
+              and type(report["evidence_bytes"]) is int and report["evidence_bytes"] == checked["evidence_bytes"]
+              and norm._same(report["unresolved_obligation_ids"], checked["unresolved_obligation_ids"]),
+              "member retained raw-evidence custody inventory differs from complete original declarations")
+        total += checked["evidence_bytes"]
+        _need(total <= PARENT_MAX_EVIDENCE_BYTES,
+              "whole collection raw evidence byte bound exceeded; no truncation")
+        _need(all(item["sha256"] not in forbidden
+                  for item in checked["evidence_artifact_observations"]),
+              "collection member, population or shared preparation bodies cannot supply cohort support")
+        members.append({"review_id": row["review_id"], "report_sha256": row["report_sha256"],
+            "response_sha256": report["response_sha256"],
+            "evidence_manifest_sha256": report["evidence_manifest_sha256"],
+            "evidence_artifact_observations": checked["evidence_artifact_observations"],
+            "evidence_bytes": checked["evidence_bytes"]})
+    return {"members": members, "evidence_bytes": total}
+
+
+def _parent_collection_pins():
+    return _parent_response_pins()
+
+
+def _parent_collection_render(preparation, population_manifest, validated, preflight,
+        expected_preparation_sha256, expected_population_manifest_sha256, pins):
+    results, proposals, variants, pending = [], [], [], []
+    principal_counts = {}
+    for index, (report, member) in enumerate(zip(validated, preflight["members"], strict=True)):
+        response = report["response"]
+        principal_counts[response["principal_id"]] = principal_counts.get(response["principal_id"], 0) + 1
+        results.append({"response_index": index, "review_id": response["review_id"],
+            "principal_id": response["principal_id"], "role": response["role"],
+            "report_sha256": member["report_sha256"], "response_sha256": member["response_sha256"],
+            "evidence_manifest_sha256": member["evidence_manifest_sha256"],
+            "response_record": response, "authenticated": False})
+        proposals.append({"response_result_index": index, "review_id": response["review_id"],
+            "principal_id": response["principal_id"], "role": response["role"],
+            "report_sha256": member["report_sha256"], "proposal": response["candidate_proposal"]})
+    legal = [row for row in results if row["role"] == "legal_review"]
+    formal = [row for row in results if row["role"] == "formal_review"]
+    pair = any(left["principal_id"] != right["principal_id"] for left in legal for right in formal)
+    repeated = [identity for identity, count in principal_counts.items() if count > 1]
+    for index, obligation in enumerate(preparation["obligations"]):
+        buckets = {}
+        for row in results:
+            answer = row["response_record"]["answers"][index]
+            digest = norm_content_sha256(answer)
+            bucket = buckets.setdefault(digest, {"answer": answer, "respondents": []})
+            bucket["respondents"].append({"response_result_index": row["response_index"],
+                "review_id": row["review_id"], "principal_id": row["principal_id"],
+                "role": row["role"], "report_sha256": row["report_sha256"]})
+        refs, respondents = [], []
+        for digest, bucket in buckets.items():
+            variant = {"schema": PARENT_COLLECTION_VARIANT_SCHEMA, "profile": PARENT_COLLECTION_PROFILE,
+                "slot_id": obligation["slot_id"], "answer_sha256": digest,
+                "answer": bucket["answer"], "respondents": bucket["respondents"]}
+            variants.append(variant)
+            refs.append({"variant_index": len(variants) - 1, "sha256": norm_content_sha256(variant)})
+            respondents.extend(bucket["respondents"])
+        issues = ["unsigned_declarations_not_authenticated", "separate_review_and_adjudication_required"]
+        if not respondents:
+            issues.append("no_supplied_declared_answer")
+        if any(bucket["answer"]["disposition"] == "unresolved" for bucket in buckets.values()):
+            issues.append("unresolved_typed_answer")
+        if len(buckets) > 1:
+            issues.append("distinct_exact_answer_variants")
+        if not legal:
+            issues.append("declared_legal_role_missing")
+        if not formal:
+            issues.append("declared_formal_role_missing")
+        if not pair:
+            issues.append("distinct_declared_role_principal_pair_missing")
+        if repeated:
+            issues.append("repeated_declared_principal_id")
+        if obligation["kind"] == "original_parent_context":
+            issues.append("original_parent_context_required_unavailable")
+        if obligation["kind"] == "original_unresolved_issue":
+            issues.append("original_unresolved_issue_retained")
+        if obligation.get("question") == "definition_applicability":
+            issues.append("definition_applicability_unresolved")
+        pending.append({"schema": PARENT_COLLECTION_PENDING_SCHEMA, "profile": PARENT_COLLECTION_PROFILE,
+            "slot_id": obligation["slot_id"], "kind": obligation["kind"],
+            "obligation_sha256": norm_content_sha256(obligation), "answer_variant_refs": refs,
+            "declared_respondents": respondents, "issues": issues, "decision": None,
+            "adjudicator_declaration": None, "status": "pending_unsigned_declarations_not_a_decision"})
+    return {"schema": PARENT_COLLECTION_SCHEMA, "profile": PARENT_COLLECTION_PROFILE,
+        "status": "all_supplied_unsigned_parent_declarations_retained_no_decision",
+        "preparation": preparation, "preparation_sha256": expected_preparation_sha256,
+        "correspondence_sha256": preparation["correspondence_sha256"],
+        "source_identity": preparation["source_identity"],
+        "source_identity_sha256": preparation["source_identity_sha256"],
+        "original_parent_context": preparation["original_parent_context"],
+        "original_obligations": preparation["obligations"], "obligation_ids": preparation["obligation_ids"],
+        "source_rows": preparation["source_rows"], "typed_context_inventory": preparation["typed_context_inventory"],
+        "dependency_manifest": preparation["dependency_manifest"],
+        "required_dependency_ids": preparation["required_dependency_ids"],
+        "population_manifest": population_manifest,
+        "population_manifest_sha256": expected_population_manifest_sha256,
+        "response_results": results, "candidate_proposals": proposals, "answer_variants": variants,
+        "pending_questions": pending, "member_evidence_observations": preflight["members"],
+        "evidence_bytes": preflight["evidence_bytes"],
+        "repeated_declared_principal_ids": repeated,
+        "distinct_declared_role_principal_pair_present": pair,
+        "supplied_population_fully_replayed": True,
+        "coverage_scope": "one_exact_parent_candidate_all_original_obligations_and_all_supplied_declarations",
+        "subject": None, "subject_sha256": None, "signature": None,
+        "clock": None, "registry": None, "policy": None,
+        "unsigned_only": True, "legacy_signing_or_adjudication_submission_allowed": False,
+        "declared_roles_authenticated": False, "reviewer_declarations_verified": False,
+        "evidence_identity_verified": False, "evidence_independence_verified": False,
+        "evidence_truth_verified": False, "quorum_established": False,
+        "source_context_closed": False, "external_context_nominations_applied": False,
+        "selected_interpretation": None, "accepted_interpretation": None,
+        "governing_definition_use": None, "norm_interpretation_ready": False,
+        "authority": dict(FALSE_FLAGS), "producer_pins": pins,
+        "semantic_mask": 0, "consumer_mask": 0, "training_mask": 0, "evaluation_gold_mask": 0,
+        "human_reviews": 0, "signatures_constructed": 0, "admissions": 0,
+        "model_calls": 0, "training_calls": 0, "native_processes": 0,
+        "counts": {"responses": len(results), "answer_variants": len(variants),
+            "pending_questions": len(pending), "declared_legal_role": len(legal),
+            "declared_formal_role": len(formal), "authenticated_responses": 0,
+            "applied_meaning_decisions": 0},
+        "limitations": [
+            "This inventory retains exactly the supplied ordered population, not all existing reviews, a legal census or an authenticated cohort.",
+            "Full exact answer bytes, including rationale, findings and evidence references, define variants in first-seen order. Different variants are not a semantic inconsistency proof or a vote.",
+            "Repeated principal declarations are retained, not deduplicated or treated as independent humans. Different principal strings across roles do not establish identity, independence, competence, authentication or quorum.",
+            "All unavailable parent-context requirements, source issues and definition applicability remain unresolved. No governing edition, accepted meaning or adjudicator decision is supplied.",
+            "Exact cohort response/report/population body hashes cannot supply supporting evidence. Alternate encodings, substantive circularity, evidence relevance, truth and actual independence are not adjudicated.",
+            "Full member reports must be freshly rebuilt under the selected producer generation from complete original response/evidence/replay inputs. Historical source-pinned reports are never normalized or re-labelled as current.",
+            "Existing signed assessment and adjudication profiles remain closed; this unsigned collection supplies no graph, model, training/gold, solver or Lean admission.",
+        ]}
+
+
+def _parent_collection_operation(preparation, population_manifest, reports, expected_preparation_sha256,
+        expected_population_manifest_sha256, evidence_artifacts, correspondence,
+        expected_correspondence_sha256, correspondence_inputs, *, offered=None,
+        expected_report_sha256=None, validating=False):
+    _sha(expected_preparation_sha256, "complete unsigned parent preparation")
+    _sha(expected_correspondence_sha256, "complete parent correspondence")
+    _sha(expected_population_manifest_sha256, "complete ordered parent response population")
+    original = dict(preparation=preparation, population_manifest=population_manifest, reports=reports,
+        expected_preparation_sha256=expected_preparation_sha256,
+        expected_population_manifest_sha256=expected_population_manifest_sha256,
+        evidence_artifacts=evidence_artifacts, correspondence=correspondence,
+        expected_correspondence_sha256=expected_correspondence_sha256,
+        correspondence_inputs=correspondence_inputs, offered=offered,
+        expected_report_sha256=expected_report_sha256)
+    detached, commitment = norm._snapshot(original)
+    preparation_raw = norm._wire(detached["preparation"])
+    _need(hashlib.sha256(preparation_raw).hexdigest() == expected_preparation_sha256,
+          "independently pinned complete parent preparation differs")
+    _need(type(detached["preparation"]) is dict
+          and detached["preparation"].get("schema") == norm.PARENT_PREPARATION_SCHEMA
+          and detached["preparation"].get("profile") == norm.PARENT_REVIEW_PROFILE,
+          "explicit unsigned parent review preparation required")
+    _need(norm_content_sha256(detached["correspondence"]) == expected_correspondence_sha256,
+          "independently pinned complete parent correspondence differs")
+    _need(norm_content_sha256(detached["population_manifest"]) == expected_population_manifest_sha256,
+          "independently pinned complete ordered parent response population differs")
+    if validating:
+        _sha(expected_report_sha256, "complete unsigned parent response collection")
+        offered_raw = norm._wire(detached["offered"])
+        _need(hashlib.sha256(offered_raw).hexdigest() == expected_report_sha256,
+              "independently pinned complete parent response collection differs")
+        _need(type(detached["offered"]) is dict
+              and detached["offered"].get("schema") == PARENT_COLLECTION_SCHEMA
+              and detached["offered"].get("profile") == PARENT_COLLECTION_PROFILE,
+              "explicit unsigned parent response collection profile required")
+    else:
+        offered_raw = None
+    parsed_correspondence = norm._parent_review_preflight(detached["correspondence"],
+        detached["correspondence_inputs"])
+    try:
+        parsed_population = _parent_collection_preflight(detached["preparation"],
+            detached["population_manifest"], detached["reports"], detached["evidence_artifacts"],
+            expected_preparation_sha256, expected_correspondence_sha256,
+            expected_report_sha256=expected_report_sha256 if validating else None)
+    except (KeyError, IndexError, TypeError) as error:
+        raise ValueError("closed original parent response population inventories required") from error
+    parsed = {"correspondence": parsed_correspondence, "population": parsed_population}
+    parsed_raw = norm._wire(parsed)
+    pins = _parent_collection_pins()
+    trusted = norm._parent_review_pins(norm._parent_review_owners())
+    _need(norm._same(detached["preparation"].get("producer_pins"), trusted),
+          "parent preparation producer commitments differ from trusted owners")
+    _need(all(norm._same(report.get("producer_pins"), pins) for report in detached["reports"]),
+          "member reports require fresh complete regeneration under selected producer generation")
+    source = norm._parent_review_owners()[2]
+    opening = checked = result = serialized = opening_raw = None
+    retained, validated = [], []
+    replay_started = False
+    primary = None
+    encoder = lambda value, maximum: norm._wire(value)
+
+    def input_fence():
+        _need(norm._parent_review_fingerprint(original) == commitment
+              and norm._parent_review_fingerprint(detached) == commitment,
+              "parent collection caller or detached population inputs changed during operation")
+        _need(norm._parent_review_pure_wire(parsed) == parsed_raw,
+              "parent collection parsed population changed during operation")
+
+    def fence():
+        _need(_parent_collection_pins() == pins, "parent collection producers changed during operation")
+        input_fence()
+
+    def pure_returned_fence():
+        if opening_raw is not None:
+            _need(norm._parent_review_pure_wire(opening) == opening_raw
+                  and norm._parent_review_pure_wire(checked) == opening_raw,
+                  "parent collection returned shared preparation changed during operation")
+        for value, raw in retained:
+            _need(norm._parent_review_pure_wire(value) == raw,
+                  "parent collection retained genuine member or closing return changed during operation")
+
+    def returned_fence():
+        if opening_raw is not None:
+            source._parent_serialized_fence(opening, opening_raw, norm.MAX_BYTES, encoder)
+            source._parent_serialized_fence(checked, opening_raw, norm.MAX_BYTES, encoder)
+        for value, raw in retained:
+            source._parent_serialized_fence(value, raw, norm.MAX_BYTES, encoder)
+
+    def replay_preparation():
+        return norm.validate_parent_norm_review_evidence_v1(detached["preparation"],
+            detached["correspondence"], expected_report_sha256=expected_preparation_sha256,
+            expected_correspondence_sha256=expected_correspondence_sha256,
+            correspondence_inputs=detached["correspondence_inputs"])
+
+    def closing_replay():
+        if replay_started:
+            closing = replay_preparation()
+            source._parent_serialized_fence(closing, preparation_raw, norm.MAX_BYTES, encoder)
+            retained.append((closing, preparation_raw))
+
+    def output_fence():
+        if serialized is not None:
+            def final_encoder(value, maximum):
+                raw = encoder(value, maximum)
+                _need(_parent_collection_pins() == pins,
+                      "parent collection producers changed after final encoding")
+                input_fence()
+                pure_returned_fence()
+                return raw
+            source._parent_serialized_fence(result, serialized, norm.MAX_BYTES, final_encoder)
+
+    try:
+        fence()
+        replay_started = True
+        if not detached["reports"]:
+            opening = replay_preparation()
+            opening_raw = norm._wire(opening)
+            _need(opening_raw == preparation_raw, "validated empty-population preparation changed after return")
+            checked = json.loads(opening_raw)
+            fence()
+        for report, member, raw_evidence in zip(detached["reports"], parsed_population["members"],
+                                                detached["evidence_artifacts"], strict=True):
+            value = validate_parent_norm_content_response_v1(report, detached["preparation"], report["response"],
+                expected_report_sha256=member["report_sha256"],
+                expected_preparation_sha256=expected_preparation_sha256,
+                expected_response_sha256=report["response_sha256"],
+                evidence_manifest=report["evidence_manifest"],
+                expected_evidence_manifest_sha256=report["evidence_manifest_sha256"],
+                evidence_artifacts=raw_evidence, correspondence=detached["correspondence"],
+                expected_correspondence_sha256=expected_correspondence_sha256,
+                correspondence_inputs=detached["correspondence_inputs"])
+            raw = norm._wire(value)
+            _need(hashlib.sha256(raw).hexdigest() == member["report_sha256"],
+                  "genuine member report changed after complete original validation")
+            retained.append((value, raw))
+            member_preparation_raw = norm._wire(value["preparation"])
+            _need(member_preparation_raw == preparation_raw,
+                  "genuine member contains another complete shared parent preparation")
+            if opening_raw is None:
+                opening = value["preparation"]
+                opening_raw = member_preparation_raw
+                checked = json.loads(opening_raw)
+            detached_value = json.loads(raw)
+            retained.append((detached_value, raw))
+            validated.append(detached_value)
+            fence()
+        result = _parent_collection_render(checked, detached["population_manifest"], validated,
+            parsed_population, expected_preparation_sha256, expected_population_manifest_sha256, pins)
+        serialized = norm._wire(result)
+        _need(not validating or serialized == offered_raw,
+              "unsigned collection differs from complete original population regeneration")
+        result = json.loads(serialized)
+        return result
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        source._parent_finish((fence, returned_fence, closing_replay, fence,
+                               returned_fence, fence, output_fence), primary)
+
+
+def collect_parent_norm_content_responses_v1(preparation, population_manifest, reports, *,
+        expected_preparation_sha256, expected_population_manifest_sha256, evidence_artifacts,
+        correspondence, expected_correspondence_sha256, correspondence_inputs):
+    """Retain all supplied current declarations and exact variants, choosing none."""
+    return _parent_collection_operation(preparation, population_manifest, reports,
+        expected_preparation_sha256, expected_population_manifest_sha256, evidence_artifacts,
+        correspondence, expected_correspondence_sha256, correspondence_inputs)
+
+
+def validate_parent_norm_content_collection_v1(report, preparation, population_manifest, reports, *,
+        expected_report_sha256, expected_preparation_sha256, expected_population_manifest_sha256,
+        evidence_artifacts, correspondence, expected_correspondence_sha256, correspondence_inputs):
+    """Regenerate the whole unsigned collection from the complete original population."""
+    return _parent_collection_operation(preparation, population_manifest, reports,
+        expected_preparation_sha256, expected_population_manifest_sha256, evidence_artifacts,
+        correspondence, expected_correspondence_sha256, correspondence_inputs,
+        offered=report, expected_report_sha256=expected_report_sha256, validating=True)
+
+
+__all__ += ["collect_parent_norm_content_responses_v1", "validate_parent_norm_content_collection_v1"]

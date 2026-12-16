@@ -326,21 +326,40 @@ def _assess_reviews(subject, registry, policy, reviews, dependency_manifest, *, 
         expected_manifest_sha256, at_time_utc, observed_artifact_sha256s, observed_pins, evidence_artifacts):
     """Shared verifier called only by fixed-domain, source-replaying wrappers."""
     _sha(expected_subject_sha256); _sha(expected_reviews_sha256)
+    # Own the bounded inputs before verifying the first signature. A caller
+    # may still hold aliases to a later claim, the trust keys, or the subject.
+    total = 0
+
+    def snapshot(value):
+        nonlocal total
+        raw = wire(value)
+        total += len(raw)
+        require(total <= MAX_BYTES, "aggregate review evidence bound exceeded")
+        return json.loads(raw)
+
+    subject = snapshot(subject)
     require(digest(subject) == expected_subject_sha256 and subject.get("schema") == domain.subject_schema,
             "independently pinned subject differs")
-    require(type(reviews) is list and len(reviews) <= MAX_REVIEWS and digest(reviews) == expected_reviews_sha256,
+    require(type(reviews) is list and len(reviews) <= MAX_REVIEWS,
+            "independently pinned complete review population differs")
+    reviews = snapshot(reviews)
+    require(len(reviews) <= MAX_REVIEWS and digest(reviews) == expected_reviews_sha256,
             "independently pinned complete review population differs")
     require(subject["dependency_manifest_sha256"] == expected_manifest_sha256, "selected dependency generation differs")
-    manifest = dependencies.validate_dependency_manifest(dependency_manifest, expected_manifest_sha256=expected_manifest_sha256)
+    manifest = dependencies.validate_dependency_manifest(snapshot(dependency_manifest),
+                                                        expected_manifest_sha256=expected_manifest_sha256)
     domain.subject_validator(subject, manifest)
+    registry, policy = snapshot(registry), snapshot(policy)
     keys, revoked = _trust(registry, policy, expected_registry_sha256, expected_policy_sha256,
                           action=domain.action, audience=domain.audience)
     evaluation = _time(at_time_utc)
-    current = dependencies.invalidate_dependencies(dependency_manifest, expected_manifest_sha256=expected_manifest_sha256,
+    current = dependencies.invalidate_dependencies(manifest, expected_manifest_sha256=expected_manifest_sha256,
         observed_artifact_sha256s=observed_artifact_sha256s, observed_pins=observed_pins)
     require(type(evidence_artifacts) is dict and len(evidence_artifacts) <= MAX_EVIDENCE,
             "bounded independent evidence bodies required")
-    total = sum(len(wire(v)) for v in (subject, registry, policy, reviews, dependency_manifest))
+    # Only exact immutable byte strings and string keys pass the checks below.
+    evidence_artifacts = evidence_artifacts.copy()
+    require(len(evidence_artifacts) <= MAX_EVIDENCE, "bounded independent evidence bodies required")
     for name, raw in evidence_artifacts.items():
         _id(name, "evidence identity"); require(type(raw) is bytes, "exact review evidence bytes required")
         total += len(raw)
@@ -416,7 +435,8 @@ def _assess_reviews(subject, registry, policy, reviews, dependency_manifest, *, 
     if not pairs: blockers.append("distinct_authorized_review_principals_missing")
     if not any(left["signed_context_declaration_complete"] and right["signed_context_declaration_complete"] for left, right in pairs):
         blockers.append("authenticated_complete_context_declarations_missing")
-    if any(key in current["stale_artifact_ids"] or key not in observed_artifact_sha256s for key in subject["required_dependency_ids"]):
+    if any(key in current["stale_artifact_ids"] or key not in current["observed_artifact_sha256s"]
+           for key in subject["required_dependency_ids"]):
         blockers.append("required_dependency_closure_not_current")
     prerequisites = not blockers
     blockers.extend(("downstream_semantic_validation_required", "downstream_Lean_kernel_admission_required"))

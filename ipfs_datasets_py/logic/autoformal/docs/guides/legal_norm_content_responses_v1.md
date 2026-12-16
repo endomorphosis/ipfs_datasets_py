@@ -131,3 +131,73 @@ The public 25,432-byte norm-review owner and its fixture match that original gen
 The signature fixtures used genuine Profile G Ed25519 API bindings from cryptography 49.0.0. The worker performed no extra signature operations and does not attest independent crypto operation counts or third-party binary equivalence. Six pinned initializer bypasses were declared; only `logic/__init__.py` was observed bypassed and five were unused. Checked source buffers do not establish code-object identity, the initial worker loader, cached third-party bytecode or full public-package/environment equivalence. Original compute/storage and source READs closed, retaining ten files / 2,803,822 bytes. The 24.405-second worker and 74.701-second owned interval are nested, not additive.
 
 Keep the older blank A/B templates bound to their original subjects. This source publication supplies no substantive response, signature authority, civil legal-as-of date, selected meaning, governing definition, second statutory norm, training target or graph/Lean admission. Obtain the missing independently supplied review/context/applicability inputs through the existing owners; declaration-binding, adjudication and applicability source migrations remain separate.
+
+## Unsigned responses for parent occurrences
+
+The parent workflow binds a literal source occurrence to its original
+correspondence and review preparation. It records what respondents supplied.
+Every question remains pending, even if all responses agree. The signed
+assessment workflow above uses a separate contract.
+
+Keep the original correspondence inputs and independent SHA-256 commitments
+for the preparation and correspondence. Supply them to all three operations.
+
+```python
+common = dict(
+    expected_preparation_sha256=preparation_sha256,
+    correspondence=correspondence,
+    expected_correspondence_sha256=correspondence_sha256,
+    correspondence_inputs=correspondence_inputs,
+)
+worksheet = content.build_parent_norm_content_template_v1(preparation, **common)
+```
+
+Use `validate_parent_norm_content_template_v1` to regenerate a **blank**
+worksheet from those inputs and its independently retained report hash.
+Fill a separate copy of the response fields. Keep every original obligation
+in order, including unresolved issues and missing context. Include the
+process and exposure declarations, proposal, answer dispositions and evidence
+references. Leave governing-definition applicability unresolved.
+
+```python
+report = content.build_parent_norm_content_response_v1(
+    preparation, filled_response, **common,
+    expected_response_sha256=response_sha256,
+    evidence_manifest=evidence_manifest,
+    expected_evidence_manifest_sha256=evidence_manifest_sha256,
+    evidence_artifacts=raw_bodies,
+)
+```
+
+The evidence manifest uses schema `legal-parent-norm-response-evidence/v1`.
+Its `artifacts` list contains up to 256 unique artifact IDs. Each entry
+has exactly `artifact_id`, `bytes` and `sha256`. Supply the raw bytes separately
+in a mapping keyed by artifact ID. The checks cover every declared body,
+including unused evidence. Use `norm_content_sha256` for the JSON records
+and SHA-256 of the unmodified bytes for individual bodies. To validate a
+response, call `validate_parent_norm_content_response_v1` with the report
+first, its independent `expected_report_sha256` and the original build inputs.
+
+For a collection, retain a manifest with schema
+`legal-parent-norm-response-population/v1` and an ordered `responses` list
+of zero to 32 entries. Each entry gives a unique `review_id` and the full
+`report_sha256`. Provide exactly one report and one raw evidence mapping per
+entry, in the same order. The aggregate evidence limit is 8 MiB. Each member
+must use the same original preparation, correspondence and current producers.
+Generate fresh reports after producer changes. Preserve historical records
+with their original identities.
+
+```python
+collection = content.collect_parent_norm_content_responses_v1(
+    preparation, population_manifest, reports, **common,
+    expected_population_manifest_sha256=population_sha256,
+    evidence_artifacts=ordered_raw_body_maps,
+)
+```
+
+Use `validate_parent_norm_content_collection_v1` with the collection first,
+its independent `expected_report_sha256` and the same original inputs.
+Validation regenerates all members. An empty population still requires
+replaying the preparation. Answer variants retain their original respondent
+indices. No signature, reviewer identity, quorum, accepted interpretation,
+training eligibility or proof authority follows from an unsigned response.

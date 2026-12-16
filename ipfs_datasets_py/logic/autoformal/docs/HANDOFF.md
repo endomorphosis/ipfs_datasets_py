@@ -6075,3 +6075,28 @@ sentence boundaries. Other semantic differences and statutory meaning
 still require separate evidence.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/canonical-rule-sentence-boundaries.json.DATA)
+
+## LIR-06 · Preserve signed decisions and collect unsigned parent responses
+
+A caller could change a rejection to support between Ed25519 verification
+and reporting. The shared verifier now reads the decision, principal and
+digest from the same bounded snapshot used for verification. It also retains
+the verified subject, trust data, evidence and dependency observations.
+All nine mutation cases failed before this correction and passed afterward.
+The focused proof and cache workflow now includes the graph review tests.
+
+An import check also found six missing public functions. The
+[response guide](guides/legal_norm_content_responses_v1.md) covers the
+restored worksheet, response and collection operations and their validators.
+The recovery kept the current dependency tests. One additional regression
+showed that a worksheet producer could change during final encoding.
+The worksheet now checks that identity again before returning.
+
+The local proof and cache step passed 1,134 tests with four existing
+deselections. The review suite passed 353, including 95 also in that step.
+All 122 response tests passed across seven disjoint groups. These checks
+used fictional inputs. Unsigned declarations, including unanimous ones,
+leave interpretation and governing definitions pending. The Title 10 pilot
+still requires independently reviewed source and meaning decisions.
+
+[Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/signed-review-and-parent-response-qualification.json.DATA)

@@ -474,6 +474,7 @@ jobs:
           tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_storage_capacity.py \
           tests/unit/logic/autoformal/test_corpus_graph.py \
           tests/unit/logic/autoformal/test_legal_graph_dependencies.py \
+          tests/unit/logic/autoformal/test_legal_graph_review.py \
           tests/unit/logic/test_duckdb_proof_migration.py \
           tests/unit/logic/test_duckdb_proof_store.py::test_exact_verification_cache_interop_bridge \
           tests/unit/logic/test_duckdb_proof_store.py::test_verification_cache_entry_can_be_put_directly \

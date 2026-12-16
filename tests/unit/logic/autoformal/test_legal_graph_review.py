@@ -327,3 +327,97 @@ def test_outputs_are_detached_from_caller_review_and_evidence_maps(case):
     case["reviews"][0]["interpretation"]["ambiguity"].append("Caller mutation")
     case["evidence"].clear()
     assert result == original
+
+
+@pytest.mark.parametrize("mutation", ["decision", "decision_and_principal"])
+def test_caller_late_mutation_cannot_reinterpret_authenticated_review(
+        case, monkeypatch, mutation):
+    case["registry"]["mode"] = case["policy"]["mode"] = "external_pinned_trust"
+    case["reviews"][0]["interpretation"]["decision"] = "reject"
+    refresh(case)
+
+    signed = deepcopy(case["reviews"][0])
+    signed_digest = review.digest(signed)
+    population_digest = review.digest(case["reviews"])
+    real_verify = review._verify_signature
+    verified_then_mutated = []
+    changed_principal = "fixture:caller-mutated-principal"
+
+    def verify_then_mutate_caller(signed_review, key):
+        status = real_verify(signed_review, key)
+        if signed_review["review_id"] == signed["review_id"]:
+            assert status == "valid"
+            # Mutate the original caller object, not the verifier argument.
+            caller_review = case["reviews"][0]
+            caller_review["interpretation"]["decision"] = "support"
+            if mutation == "decision_and_principal":
+                caller_review["principal_id"] = changed_principal
+            verified_then_mutated.append(signed["review_id"])
+        return status
+
+    monkeypatch.setattr(review, "_verify_signature", verify_then_mutate_caller)
+    result = assess(case)
+
+    assert verified_then_mutated == [signed["review_id"]]
+    row = result["reviews"][0]
+    assert row["status"] == "authenticated"
+    assert row["signature_status"] == "valid"
+    assert row["declared_decision"] == "reject"
+    assert row["principal_id"] == signed["principal_id"]
+    assert row["key_id"] == signed["key_id"]
+    assert row["role"] == signed["role"]
+    assert row["review_sha256"] == signed_digest
+    assert result["reviews_sha256"] == population_digest
+    assert "authenticated_review_conflict_or_ambiguity" in result["blockers"]
+    assert result["review_prerequisites_satisfied_under_selected_trust"] is False
+    assert result["accepted_view_eligible"] is False
+    assert all(result[field] is False for field in review.FALSE_AUTHORITY)
+
+    # Assessment must not restore or overwrite caller-owned inputs.
+    caller_review = case["reviews"][0]
+    assert caller_review["interpretation"]["decision"] == "support"
+    assert caller_review["principal_id"] == (
+        changed_principal
+        if mutation == "decision_and_principal"
+        else signed["principal_id"]
+    )
+    assert caller_review["signature"] == signed["signature"]
+    assert review.digest(case["reviews"]) != population_digest
+
+
+@pytest.mark.parametrize("changed_input", [
+    "remaining_review", "key_authority", "trust_mode", "policy", "subject", "evidence", "observations",
+])
+def test_review_report_uses_one_snapshot_through_all_signatures(case, monkeypatch, changed_input):
+    original = assess(case)
+    real_verify = review._verify_signature
+    verified = []
+
+    def verify_then_change_original(claim, key):
+        status = real_verify(claim, key)
+        verified.append(claim["review_id"])
+        if len(verified) == 1:
+            assert status == "valid"
+            if changed_input == "remaining_review":
+                case["reviews"][1]["interpretation"]["decision"] = "reject"
+            elif changed_input == "key_authority":
+                case["registry"]["keys"][1]["roles"].clear()
+            elif changed_input == "trust_mode":
+                case["registry"]["mode"] = "external_pinned_trust"
+            elif changed_input == "policy":
+                case["policy"]["max_review_age_seconds"] = 1
+            elif changed_input == "subject":
+                case["subject"]["context_slot_ids"].clear()
+            elif changed_input == "evidence":
+                case["evidence"].clear()
+            elif changed_input == "observations":
+                case["observed_artifacts"].clear()
+        return status
+
+    monkeypatch.setattr(review, "_verify_signature", verify_then_change_original)
+    result = assess(case)
+    assert verified == [row["review_id"] for row in original["reviews"]]
+    assert result == original
+    assert result["trust_mode"] == "synthetic_fixture"
+    assert result["review_prerequisites_satisfied_under_selected_trust"] is False
+    assert result["accepted_view_eligible"] is False
