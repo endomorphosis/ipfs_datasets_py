@@ -489,6 +489,62 @@ def test_transport_validation_returns_detached_recomputed_issues(vocabulary):
     assert checked["issues"][0]["code"] == "literal_span.atom_absent"
 
 
+@pytest.mark.parametrize("profile", [LITERAL, FIXED, ANCHORED])
+def test_transport_consumes_only_the_grounding_snapshot(vocabulary, monkeypatch, profile):
+    record = grounded("The assessor must retain application if fees paid.", vocabulary)
+    altered_ir = copy.deepcopy(record["canonical_ir"])
+    altered_ir["rules"][0]["conditions"].clear()
+    altered_proposal = json.dumps(
+        altered_ir, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    )
+    tokens = SPECIAL_TOKENS + [altered_proposal] if profile == FIXED else None
+    expected = subject.assess_decoder_transport(record, decoder_profile=profile, codec_tokens=tokens)
+    if profile == LITERAL:
+        assert "literal_span.atom_absent" in issue_codes(expected)
+    elif profile == FIXED:
+        assert issue_codes(expected) == {"fixed_codec.serialized_proposal_unrepresentable"}
+    else:
+        assert expected["outcome"] == "transport_compatible"
+
+    validate = subject.validate_grounded_source
+
+    def validate_and_release(caller_record):
+        checked = validate(caller_record)
+        if profile == LITERAL:
+            caller_record["anchors"].clear()
+        elif profile == FIXED:
+            caller_record["canonical_ir"] = altered_ir
+        else:
+            caller_record["content_sha256"] = "0" * 64
+        return checked
+
+    monkeypatch.setattr(subject, "validate_grounded_source", validate_and_release)
+    assert subject.assess_decoder_transport(record, decoder_profile=profile, codec_tokens=tokens) == expected
+
+
+def test_fixed_codec_seals_the_same_vocabulary_it_measures(vocabulary, monkeypatch):
+    record = grounded("The assessor must record evidence.", vocabulary)
+    tokens = SPECIAL_TOKENS + [serialized_proposal(record)]
+    saved_tokens = tokens.copy()
+    expected = subject.assess_decoder_transport(record, decoder_profile=FIXED, codec_tokens=saved_tokens)
+    assert expected["outcome"] == "transport_compatible"
+    assert expected["minimum_content_tokens"] == 1
+    measure = subject._minimum_codec_tokens
+
+    def measure_then_release(text, content_tokens):
+        minimum = measure(text, content_tokens)
+        tokens[-1] = "the next task's token"
+        return minimum
+
+    monkeypatch.setattr(subject, "_minimum_codec_tokens", measure_then_release)
+    receipt = subject.assess_decoder_transport(record, decoder_profile=FIXED, codec_tokens=tokens)
+    assert tokens != saved_tokens
+    assert receipt == expected
+    assert subject.validate_decoder_transport(receipt, record, codec_tokens=saved_tokens) == expected
+    with pytest.raises(ValueError, match="transport differs"):
+        subject.validate_decoder_transport(receipt, record, codec_tokens=tokens)
+
+
 def calendar_request(text, qualifier):
     vocabulary = CanonicalAtomVocabulary(
         actors=("assessor",), actions=("retain",), objects=("evidence",),

@@ -6231,6 +6231,20 @@ Statutory review and native proof authority remain pending.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/inclusive-calendar-source-grounding-qualification.json.DATA)
 
+### Measure decoder transport from the validated proposal
+
+Transport now assesses the detached grounding returned by deterministic source
+replay. The literal-span profile checks the validated anchors, the fixed codec
+measures the validated IR, and every receipt binds the validated source digest.
+Fixed-codec measurement and receipt hashing also use one ordered vocabulary
+snapshot, including the original IDs of the three special tokens.
+
+Four local regression cases exercise caller changes after source replay or
+codec measurement. All 494 selected software cases passed. A separate
+comparison replayed 25 stable-input receipts against the published assessor,
+including blocked and unavailable sources, named calendar dates and codec
+capacity refusals. All 25 receipts were unchanged.
+
 ## Proof cache rollback and retention scoring
 
 For a legacy disk cache, `LegalProofCache.put` writes the pending selector

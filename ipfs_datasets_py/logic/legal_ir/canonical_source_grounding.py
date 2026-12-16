@@ -26,6 +26,7 @@ DECODER_PROFILES = (
 )
 _QUALIFIERS = ("conditions", "exceptions", "temporal")
 _OPERATORS = {"conditions": "all", "exceptions": "any", "temporal": "all"}
+_MAX_CODEC_TOKENS = 4096
 _FALSE = {"target_access": False, "model_executed": False,
           "source_fidelity_established": False, "qualified": False, "proof_authority": False}
 
@@ -282,11 +283,14 @@ def assess_decoder_transport(record, *, decoder_profile, codec_tokens=None, outp
     Compatibility is scoped to this source proposal and the named static output
     contract. It does not select a checkpoint or accept a generated candidate.
     """
-    validate_grounded_source(record)
+    record = validate_grounded_source(record)
     _require(decoder_profile in DECODER_PROFILES, "unknown decoder transport profile")
     _require(type(output_cap) is int and 3 <= output_cap <= 4096, "bounded configured output cap required")
     if decoder_profile == DECODER_PROFILES[1]:
-        _require(type(codec_tokens) is list and 4 <= len(codec_tokens) <= 4096
+        _require(type(codec_tokens) is list, "bounded saved token vocabulary required")
+        # Measure and seal the same bounded snapshot of the caller's vocabulary.
+        codec_tokens = codec_tokens[:_MAX_CODEC_TOKENS + 1]
+        _require(4 <= len(codec_tokens) <= _MAX_CODEC_TOKENS
                  and all(type(token) is str and 0 < len(token) <= 4096 for token in codec_tokens),
                  "bounded saved token vocabulary required")
         _require(len(codec_tokens) == len(set(codec_tokens)), "codec tokens must be unique")
