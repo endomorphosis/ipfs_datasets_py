@@ -123,8 +123,7 @@ def _prediction(prediction, vocabulary, output_limit):
     return result
 
 
-def _row(reference, prediction, vocabulary, validate_rule, output_limit):
-    evidence = _prediction(prediction, vocabulary, output_limit)
+def _row(reference, evidence, validate_rule):
     gold = reference["target"]["rules"]
     generated = evidence["rules"]
     valid = {}
@@ -195,6 +194,8 @@ def score_predictions(rows, predictions, *, codec, validate_rule, output_limit=1
         and all(type(token) is str and 0 < len(token) <= 16384 for token in vocabulary)
         and len(set(vocabulary)) == len(vocabulary) and len(_raw(codec)) <= 4194304,
         "bounded unique content vocabulary with reserved IDs required")
+    codec_sha256 = digest(codec)
+    # Capture the selected data before the caller-supplied validator can run.
     reference_rows, seen = [], set()
     for row in rows:
         _require(type(row) is dict and _name(row.get("id")) and row["id"] not in seen,
@@ -205,8 +206,6 @@ def score_predictions(rows, predictions, *, codec, validate_rule, output_limit=1
             and 1 <= len(target["rules"]) <= 32 and type(row.get("clause_count")) is int
             and row["clause_count"] == len(target["rules"]), "complete target and exact clause count required")
         _require(len(_raw(target)) <= 1048576, "reference target exceeds byte limit")
-        for rule in target["rules"]:
-            _rule(rule, validate_rule)
         provenance = None
         if "source_text" in row:
             _require(type(row["source_text"]) is str and len(row["source_text"].encode()) <= 1048576,
@@ -226,17 +225,24 @@ def score_predictions(rows, predictions, *, codec, validate_rule, output_limit=1
     for prediction in predictions:
         _require(type(prediction) is dict and _name(prediction.get("id")) and prediction["id"] in seen
             and prediction["id"] not in indexed, "unknown or duplicate prediction identity")
-        indexed[prediction["id"]] = prediction
+        indexed[prediction["id"]] = _prediction(prediction, vocabulary, output_limit)
     control = _control(control, [row["id"] for row in reference_rows])
-    records = [_row(row, indexed.get(row["id"]), vocabulary, validate_rule, output_limit) for row in reference_rows]
+    selected = [
+        (row, indexed[row["id"]] if row["id"] in indexed else _prediction(None, vocabulary, output_limit))
+        for row in reference_rows
+    ]
+    for row in reference_rows:
+        for rule in row["target"]["rules"]:
+            _rule(rule, validate_rule)
+    records = [_row(row, evidence, validate_rule) for row, evidence in selected]
     metrics, facets = _aggregate(records)
     lengths = {}
     for length in sorted({row["clause_count"] for row in records}):
         counts, fields = _aggregate([row for row in records if row["clause_count"] == length])
         lengths[str(length)] = dict(metrics=counts, by_facet=fields)
-    report = dict(schema=SCHEMA, evaluation_sha256=digest(reference_rows), codec_sha256=digest(codec),
+    report = dict(schema=SCHEMA, evaluation_sha256=digest(reference_rows), codec_sha256=codec_sha256,
         validator_id=validator_id, validator_identity_authenticated=False, output_limit=output_limit,
-        control=control, complete_evaluation=len(indexed) == len(rows), metrics=metrics,
+        control=control, complete_evaluation=len(indexed) == len(reference_rows), metrics=metrics,
         by_length=lengths, by_facet=facets, rows=records,
         facet_alignment="original_rule_position_no_target_based_realignment",
         facet_scope="valid_generated_rule_content; complete ordered exactness additionally requires EOS",

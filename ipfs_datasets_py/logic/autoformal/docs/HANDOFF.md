@@ -2805,6 +2805,21 @@ The original parent planning flag remains **false**: control bytes exceeded its 
 
 The existing numerical worker's `generate_batch` accepts closed source-only records, six-field governing context and three-field source binding, with a separate three-field interpretation selector, and generates from BOS without labels; nested target/gold context refuses. Tests cover EOS/budgets, malformed/incomplete transport, state/gradients/RNG/modes, optimizer identity and restoration failures. Explicit marshal2 and tensor-byte checkpoint checks preserve guards and old bindings; changed fingerprints perform no silent migration. These non-pretrained tiny fixtures and authored logits qualify transport and custody, not learned statutory meaning, pretrained fit, corpus quality, Lean or convergence. Whole owning-module qualification remains open. CI now selects these 97 cases and tested HF pins, with worker/input-test path filters and existing Lean 4.34.1, ten-minute limit and job controls preserved; hosted CI is unverified.
 
+## Keep the selected decoder scoring cohort intact across validation
+
+The [source-fidelity scorer](../../formalization/autoencoder/decoder_source_fidelity.py)
+captures all selected reference rows, parsed prediction evidence, the codec
+identity and the control assignment before invoking the rule validator.
+An originally missing output stays in the denominator. Removing a row or
+adding a prediction during a callback cannot change coverage or turn a
+partial input batch into a complete evaluation.
+
+Six synthetic cases reproduced changes to the selected evidence through
+the ordinary scoring API. All 123 local scorer and benchmark-contract
+cases passed with the fix. The existing report preserves EOS and invalid
+generation counts independently of input coverage. This run qualifies the
+scoring contract with fixtures. Learned decoder quality remains pending.
+
 ## Reviewed retrieval: historical exposure reported; full295 qualified, 2026-11-09
 
 The [historical-exposure evidence](../../../../docs/autoformalization/evidence/legal-ir-reviewed-retrieval-historical-exposure-20261109.json) records the actual complete four-suite qualification: **295 passed, zero failures, errors, skips or deselections** (225.011 seconds), including the new checkpoint-history regression. The cohort contains 62 declaration, 105 mask, 59 joint-retrieval and 69 structured-report cases. The 29 frozen legacy-fixture import-metadata warnings remain preserved. Original parent Popen/wait, Source, native and sampled process custody closed without source drift. The original owner durably released the 2 MiB claim, retaining all ten ordinary files (889,071 bytes); 227 critical source pins and current product readback matched. This does not attest the complete transitive executed-import graph, a public tree or hosted CI.

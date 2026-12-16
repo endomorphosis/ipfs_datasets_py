@@ -140,6 +140,44 @@ def test_missing_prediction_kept_in_denominator_and_cannot_pass_comparison():
     assert subject.compare_nonregression(candidate,baseline)["accepted"] is False
 
 
+@pytest.mark.parametrize("change", ["drop_row", "target", "prediction", "codec", "control",
+                                     "fill_missing_prediction"])
+def test_validator_callback_cannot_change_selected_fidelity_evidence(change):
+    rows, predictions, codec = inputs()
+    control = {"kind": "conditioned", "source_assignment": {row["id"]: row["id"] for row in rows}}
+    originally_missing = predictions.pop() if change == "fill_missing_prediction" else None
+    expected = score(rows, predictions, codec, control=control)
+    called = False
+
+    def mutate_after_selection(target):
+        nonlocal called
+        if not called:
+            called = True
+            if change == "drop_row":
+                rows.pop()
+                predictions.pop()
+            elif change == "target":
+                rows[1]["target"]["rules"][0]["actor"] = "Substituted"
+            elif change == "prediction":
+                predictions[1]["token_ids"] = []
+            elif change == "codec":
+                token = predictions[1]["token_ids"][0]
+                codec["target_vocabulary"][token] = text({"rules": [rule("Substituted")]})
+            elif change == "control":
+                control["kind"] = "zero_condition"
+            else:
+                predictions.append(originally_missing)
+        return validator(target)
+
+    actual = subject.score_predictions(rows, predictions, codec=codec, control=control,
+                                       validate_rule=mutate_after_selection)
+    assert called
+    assert actual["metrics"]["rows"] == 2
+    assert actual["metrics"]["expected_rules"] == 3
+    assert actual["complete_evaluation"] is (change != "fill_missing_prediction")
+    assert actual == expected
+
+
 @pytest.mark.parametrize("which", ["duplicate", "unknown"])
 def test_ambiguous_prediction_identity_refused(which):
     rows,predictions,codec=inputs()
