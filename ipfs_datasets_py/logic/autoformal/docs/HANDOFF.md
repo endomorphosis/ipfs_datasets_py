@@ -6251,3 +6251,32 @@ module. The other retrieval steps and model fixtures were outside this run.
 
 This measures reported legacy fields. Statutory meaning, interpretation of
 relative time, canonical typed-IR validity and proof remain separate.
+
+## Keep conditions and exceptions attached to each reported rule
+
+In a fictional benchmark, the Agency and Court each had a duty to give
+notice. An emergency excused one duty and disqualification excused the
+other. Swapping the excuses left the reported words unchanged. The old
+scorer still gave full credit because it used the first populated
+condition field and ignored the additional exception on each rule.
+
+LIR-23 now compares each reported qualifier in the context of its rule.
+The [scorer](../../../optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py)
+distinguishes the roles of `condition`, `if`, `unless` and `exception`.
+The external benchmark rejects the exchange and still accepts reordered
+and renumbered rules. A supplied perfect score cannot override the
+observed mismatch.
+
+On December 16, 2026, the original scorer failed 14 of 189 focused cases.
+An additional baseline check found one outdated latent diagnostics test
+among 110 cases. The test now verifies that missing round-trip evidence
+leaves the report incomplete, then verifies that computing diagnostics
+preserves the complete score when both observations are supplied.
+
+The final local runs passed the same 504 distinct cases across metric,
+external benchmark, promotion, fuzzing, hard-negative and latent
+diagnostic tests. One used the repository pytest configuration and
+conftests. The other used `-c /dev/null --noconftest`. The ordered
+JUnit rosters matched. Earlier selections overlap these runs. These fixture checks establish how the scorer handles
+reported fields. Statutory review, canonical typed-IR fidelity, proof
+and model quality remain separate.

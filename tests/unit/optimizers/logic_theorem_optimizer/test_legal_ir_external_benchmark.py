@@ -979,3 +979,38 @@ def test_external_benchmark_detaches_nested_outputs_before_the_next_prediction(l
     report = evaluate_external_legal_expert_benchmark(packets, predictions)
     assert wrong["candidate_ir"] == first.reference_ir
     assert report.to_dict() == baseline.to_dict()
+
+
+@pytest.mark.parametrize("exchange", [False, True], ids=["reordered", "exceptions-exchanged"])
+def test_external_benchmark_preserves_exception_scope_across_rules(exchange):
+    """Two fictional duties have distinct exceptions despite the same reported round trip."""
+    from copy import deepcopy
+    from dataclasses import replace
+
+    selected, control = _packets()
+    reference = selected.to_dict()["reference_ir"]
+    agency = reference["rules"][0]
+    agency["exception"] = "during an emergency"
+    reference["rules"].append(dict(
+        agency, id="court-notice", subject="court", exception="on disqualification",
+    ))
+    selected = replace(selected, reference_ir=reference)
+    prediction = _prediction(selected)
+    candidate = deepcopy(reference)
+    candidate["rules"].reverse()
+    court, agency = candidate["rules"]
+    court["id"], agency["id"] = "first", "second"
+    if exchange:
+        agency["exception"], court["exception"] = court["exception"], agency["exception"]
+    prediction["candidate_ir"] = candidate
+
+    report = evaluate_external_legal_expert_benchmark(
+        [selected, control], [prediction, _prediction(control)],
+    )
+    result, retained = report.packet_results
+    assert retained.accepted
+    assert result.detail["semantic_equivalence"]["complete"]
+    assert all(value == 1.0 for name, value in result.scores.items() if name != "semantic_equivalence")
+    assert result.accepted is (not exchange)
+    assert result.block_reasons == (("semantic_equivalence_failed",) if exchange else ())
+    assert report.to_dict()["external_validity"]["accepted_packet_count"] == (1 if exchange else 2)

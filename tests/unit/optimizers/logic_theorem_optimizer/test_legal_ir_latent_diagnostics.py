@@ -366,6 +366,17 @@ def test_semantic_equivalence_gate_is_unchanged_by_latent_instrumentation() -> N
             }
         ]
     }
+    incomplete = evaluate_legal_ir_semantic_equivalence(left, left, family="deontic")
+    assert incomplete.complete is False
+    assert incomplete.missing_metrics == ("decompiler_round_trip_preservation",)
+
+    left["round_trip"] = {
+        "decompiled": "The agency must provide notice.",
+        "recompiled_ir": "O(agency, provide_notice)",
+    }
+    before = evaluate_legal_ir_semantic_equivalence(left, left, family="deontic")
+    evaluate_latent_diagnostics(synthetic_orthogonal_fixture())
     result = evaluate_legal_ir_semantic_equivalence(left, left, family="deontic")
+    assert result == before
     assert result.complete is True
     assert result.scores["obligation_equivalence"] == pytest.approx(1.0)

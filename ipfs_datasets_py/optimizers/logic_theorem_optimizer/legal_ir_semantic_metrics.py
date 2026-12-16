@@ -1047,6 +1047,31 @@ def _obligation_signature(value: Any) -> frozenset[str]:
                     obligations.add(f"text:{modality}:{_compact_clause(text)}")
 
     visit(value)
+
+    # Keep every reported conditional facet attached to its direct rule.
+    # Selecting only the first condition/exception loses coexisting qualifiers
+    # and their roles. Use the existing normalization, excluding IDs, proof
+    # labels, temporal fields and unrelated metadata. Count repeated clauses
+    # before taking the set, independently of rule order.
+    rules = value.get("rules") if isinstance(value, Mapping) else None
+    if isinstance(rules, Sequence) and not isinstance(rules, (str, bytes, bytearray)):
+        fields = {
+            "modality", "type", "norm_type", "obligation_type",
+            "subject", "actor", "agent", "party",
+            "action", "predicate", "verb", "duty", "obligation",
+            "condition", "unless", "if", "exception",
+        }
+        counts: dict[str, int] = {}
+        for rule in rules:
+            if not isinstance(rule, Mapping):
+                continue
+            selected = {_normalize_token(key): child for key, child in rule.items()
+                        if _normalize_token(key) in fields}
+            if not any(name in selected for name in ("condition", "unless", "if", "exception")):
+                continue
+            signature = _stable_hash(sorted(_structural_signature(selected)))
+            counts[signature] = counts.get(signature, 0) + 1
+            obligations.add(f"rule-conditional-bound:{signature}:{counts[signature]}")
     return frozenset(obligations)
 
 

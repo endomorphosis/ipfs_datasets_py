@@ -858,3 +858,13 @@ the rules or renumbering their IDs preserves the result. This comparison
 retains reported text such as the event that starts a period. It does not
 compute the legal deadline or resolve an ambiguous trigger. Unmeasured
 temporal fields still withhold complete temporal credit.
+
+## Conditions and exceptions in reported rules
+
+The legacy evaluator compares the scope of reported conditions and
+exceptions in the obligation score. Each qualifier retains its field
+name and the rule to which it belongs. A change from a condition to
+an exception can therefore change the result even if both statements
+contain the same words. The score preserves repeated occurrences while
+ignoring rule order and identifier changes. It does not infer whether
+two differently worded provisions have equivalent legal effects.
