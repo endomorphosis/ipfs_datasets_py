@@ -32,7 +32,12 @@ from .hammer import (
     HammerStatus,
     PremiseSelection,
 )
-from .legal_ir_obligations import LegalIRProofObligation
+from .legal_ir_obligations import (
+    LegalIRProofObligation,
+    _document,
+    _document_hash,
+    _sample_id,
+)
 
 
 LEGAL_IR_PROOF_ROUTER_SCHEMA_VERSION = "legal-ir-proof-router-v1"
@@ -621,18 +626,36 @@ class LegalIRProofRouter:
         return ProofRouteOutcome(ProofRouteStatus.PASSED, reason="syntax_precheck_passed")
 
     def _deterministic_graph(self, request: ProofRouteRequest) -> ProofRouteOutcome:
+        is_edge = request.obligation.kind == "knowledge_graph_edge_typing"
+        metadata = request.obligation.metadata
+        document = None
+        if is_edge:
+            document = _document(request.sample_or_document)
+            if "document_hash" in metadata:
+                expected_hash = metadata["document_hash"]
+                if (
+                    type(expected_hash) is not str
+                    or not expected_hash
+                    or expected_hash != _document_hash(document, _sample_id(request.sample_or_document))
+                ):
+                    return ProofRouteOutcome(
+                        ProofRouteStatus.UNSUPPORTED_TRANSLATION,
+                        reason="graph_document_hash_mismatch",
+                    )
+            elif document is None:
+                document = request.sample_or_document
         explicit = self._explicit_deterministic_result(request, "graph")
         if explicit is not None:
             return explicit
         # Generated edge obligations contain the three typed positions.  This
         # check establishes structural typing only; it does not infer a legal
         # theorem from arbitrary graph text.
-        if request.obligation.kind == "knowledge_graph_edge_typing":
+        if is_edge:
             match = re.fullmatch(
                 r"kg_edge_typed\(subject:([^,]+),\s*predicate:([^,]+),\s*object:([^\)]+)\)",
                 request.obligation.statement,
             )
-            triple = self._graph_triple(request)
+            triple = self._graph_triple(document, metadata.get("triple_index"))
             if triple is None:
                 return ProofRouteOutcome(
                     ProofRouteStatus.PASSED,
@@ -650,15 +673,11 @@ class LegalIRProofRouter:
             )
         return ProofRouteOutcome(ProofRouteStatus.PASSED, reason="graph_structure_precheck_passed")
 
-    def _graph_triple(self, request: ProofRouteRequest) -> Any:
-        document = self._value(request.sample_or_document, "modal_ir")
-        if document is None:
-            document = request.sample_or_document
+    def _graph_triple(self, document: Any, position: Any) -> Any:
         frame_logic = self._value(document, "frame_logic")
         triples = self._value(frame_logic, "triples") if frame_logic is not None else None
         if not isinstance(triples, Sequence) or isinstance(triples, (str, bytes, bytearray)):
             return None
-        position = request.obligation.metadata.get("triple_index")
         if type(position) is not int or not 1 <= position <= len(triples):
             return None
         return triples[position - 1]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -26,6 +27,7 @@ from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer import (
 )
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import (
     LegalIRProofObligation,
+    generate_legal_ir_proof_obligations,
 )
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_premises import premises_from_document
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import (
@@ -424,6 +426,65 @@ def test_canonical_graph_check_matches_the_source_graph_payload() -> None:
     graph = next(item for item in result.attempts if item.route == "deterministic_graph")
     assert graph.status == ProofRouteStatus.PROVED
     assert result.trust_satisfied
+
+
+@pytest.mark.parametrize("use_other_document", [False, True], ids=["same-document", "foreign-document"])
+@pytest.mark.parametrize("explicit_failure", [False, True], ids=["structural", "explicit-failure"])
+def test_generated_graph_edge_proof_requires_the_original_document(use_other_document, explicit_failure) -> None:
+    edge = {"subject": "f1", "predicate": "actor", "object": "agency"}
+    original = {
+        "document_id": "shared-document-id",
+        "formulas": [{
+            "formula_id": "f1",
+            "operator": {"family": "deontic", "symbol": "shall"},
+            "predicate": {"name": "notify", "arguments": ["agency"]},
+        }],
+        "frame_logic": {"triples": [edge]},
+    }
+    other = {
+        **original,
+        "frame_logic": {"triples": [edge, {"subject": "f2", "predicate": "recipient", "object": "clerk"}]},
+    }
+
+    def first_edge(document):
+        return next(
+            obligation for obligation in generate_legal_ir_proof_obligations(document)
+            if obligation.kind == "knowledge_graph_edge_typing"
+        )
+
+    obligation, other_obligation = first_edge(original), first_edge(other)
+    assert obligation.obligation_id == other_obligation.obligation_id
+    assert obligation.statement == other_obligation.statement
+    assert obligation.metadata["triple_index"] == other_obligation.metadata["triple_index"] == 1
+    assert obligation.metadata["document_hash"] != other_obligation.metadata["document_hash"]
+    if explicit_failure:
+        obligation = replace(obligation, metadata={**obligation.metadata, "deterministic_graph_valid": False})
+
+    report = run_legal_ir_hammer(
+        other if use_other_document else original,
+        config=LegalIRHammerConfig(
+            required_trust_level="deterministic",
+            enabled_proof_routes=("deterministic_graph",),
+        ),
+        obligations=[obligation],
+        premises=[],
+        backends=[],
+    )
+    route, = report.route_results
+    graph = next(attempt for attempt in route.attempts if attempt.route == "deterministic_graph")
+    if use_other_document:
+        assert graph.status is ProofRouteStatus.UNSUPPORTED_TRANSLATION
+        assert graph.reason == "graph_document_hash_mismatch"
+        assert graph.trust_level is ProofTrustLevel.NONE
+        assert not route.trust_satisfied
+        assert not route.proved
+    elif explicit_failure:
+        assert graph.status is ProofRouteStatus.THEOREM_FAILED
+        assert graph.reason == "explicit_deterministic_graph_check"
+        assert not route.trust_satisfied
+    else:
+        assert graph.status is ProofRouteStatus.PROVED
+        assert route.trust_satisfied
 
 
 def test_explicit_contract_check_can_discharge_before_native_or_solver() -> None:
