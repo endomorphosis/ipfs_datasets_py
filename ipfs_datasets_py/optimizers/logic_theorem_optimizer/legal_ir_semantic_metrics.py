@@ -389,8 +389,12 @@ def evaluate_legal_ir_semantic_equivalence(
     unsupported_right = _legacy_raw_ir_unsupported_paths(candidate_ir)
     counterexamples_left = _counterexample_signature(reference, unsupported_left)
     counterexamples_right = _counterexample_signature(candidate, unsupported_right)
-    proof_left = _proof_obligation_signature(reference)
-    proof_right = _proof_obligation_signature(candidate)
+    proof_rules_covered = not (unsupported_left or unsupported_right)
+    proof_signature = (
+        _reported_rule_proof_signature if proof_rules_covered else _proof_obligation_signature
+    )
+    proof_left = proof_signature(reference)
+    proof_right = proof_signature(candidate)
     proof_delta = float(len(proof_left ^ proof_right))
 
     scores = {
@@ -476,6 +480,7 @@ def evaluate_legal_ir_semantic_equivalence(
                 "reference": len(obligations_left),
             },
             "proof_obligation_counts": {
+                "scope": "reported_rule_associations" if proof_rules_covered else "unscoped_diagnostic",
                 "candidate": len(proof_right),
                 "reference": len(proof_left),
                 "symmetric_difference": int(proof_delta),
@@ -1355,6 +1360,25 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
 
 def _decompiler_round_trip_signature(value: Any) -> frozenset[str]:
     return _legacy_round_trip_observation(value)[0]
+
+
+def _reported_rule_proof_signature(value: Mapping[str, Any]) -> frozenset[str]:
+    """Identify reported proofs by their exact ID and the rule they qualify."""
+    counts: Counter[tuple[str, str]] = Counter()
+    for rule in value.get("rules", ()):
+        proof_ids = rule.get("proof_obligation_ids", ())
+        if not proof_ids:
+            continue
+        rule_fields = {key: field for key, field in rule.items() if key != "proof_obligation_ids"}
+        rule_signature = _stable_hash(sorted(_structural_signature(rule_fields)))
+        for proof_id in set(proof_ids):
+            if proof_id.strip():
+                counts[rule_signature, proof_id] += 1
+    return frozenset(
+        _stable_hash((rule_signature, proof_id, occurrence))
+        for (rule_signature, proof_id), count in counts.items()
+        for occurrence in range(count)
+    )
 
 
 def _proof_obligation_signature(value: Any) -> frozenset[str]:

@@ -48,6 +48,34 @@ def _prediction(packet: ExternalLegalExpertBenchmarkPacket) -> dict[str, object]
     }
 
 
+def test_external_benchmark_rejects_proof_ids_transferred_to_different_rules():
+    from copy import deepcopy
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    reference = deepcopy(packet.reference_ir)
+    first = reference["rules"][0]
+    first_ids, second_ids = ([identifier] for identifier in first["proof_obligation_ids"])
+    first["proof_obligation_ids"] = first_ids
+    second = {**first, "id": "second-rule", "subject": "records clerk",
+              "proof_obligation_ids": second_ids}
+    reference["rules"].append(second)
+    packet = replace(packet, reference_ir=reference)
+    prediction = _prediction(packet)
+    assert evaluate_external_legal_expert_benchmark((packet,), [prediction]).accepted
+
+    changed = deepcopy(reference)
+    changed["rules"][0]["proof_obligation_ids"] = second_ids
+    changed["rules"][1]["proof_obligation_ids"] = first_ids
+    prediction["candidate_ir"] = changed
+    row = evaluate_external_legal_expert_benchmark((packet,), [prediction]).packet_results[0]
+
+    assert row.scores["proof_obligations"] == 1
+    assert row.scores["semantic_equivalence"] < 1
+    assert row.block_reasons == ("semantic_equivalence_failed",)
+    assert not row.accepted
+
+
 def test_fixture_loads_versioned_external_expert_packets() -> None:
     packets = _packets()
 

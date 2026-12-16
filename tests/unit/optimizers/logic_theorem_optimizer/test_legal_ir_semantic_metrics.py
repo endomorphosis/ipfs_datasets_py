@@ -1847,3 +1847,86 @@ def test_incomplete_or_ambiguous_triple_withholds_graph_metric(collection, tripl
     assert GRAPH_ISOMORPHISM in result.missing_metrics
     assert GRAPH_ISOMORPHISM not in result.scores
     assert not _topology_raw_gate(reference, deepcopy(reference), reported_perfect=True).accepted
+
+
+def _reported_rule_proof_fixture(binding_dimension):
+    first = {"id": "r1", "modality": "obligation", "subject": "clerk",
+             "action": "send notice", "proof_obligation_ids": ["proof-a"]}
+    second = {**first, "id": "r2", "proof_obligation_ids": ["proof-b"]}
+    if binding_dimension == "actor":
+        second["subject"] = "inspector"
+    elif binding_dimension == "qualifier":
+        first["exception"] = "hazardous closure"
+        second["exception"] = "cancelled request"
+    else:
+        first["temporal_window"] = {"start": "2024-01-01"}
+        second["temporal_window"] = {"start": "2025-01-01"}
+    return {
+        "rules": [first, second],
+        "round_trip": {"decompiled": "reported text", "recompiled_ir": "reported norm"},
+    }
+
+
+@pytest.mark.parametrize("binding_dimension", ["actor", "qualifier", "time"])
+def test_raw_pair_refuses_proof_ids_exchanged_across_rules(binding_dimension):
+    reference = _reported_rule_proof_fixture(binding_dimension)
+    candidate = deepcopy(reference)
+    first, second = candidate["rules"]
+    first["proof_obligation_ids"], second["proof_obligation_ids"] = (
+        second["proof_obligation_ids"], first["proof_obligation_ids"],
+    )
+
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert result.complete and not result.missing_metrics
+    assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == 4
+    assert result.scores[PROOF_OBLIGATION_DELTA_SCORE] == 0
+    assert result.scores[OBLIGATION_EQUIVALENCE] == 1
+    assert result.scores[STRUCTURAL_EQUIVALENCE] == 1
+
+    def rendered(ir):
+        return {"view_family_metrics": {"deontic": {
+            **_all_semantic_scores(), "reference_ir": reference, "candidate_ir": ir}}}
+
+    report = compare_legal_ir_semantic_equivalence(
+        rendered(reference), rendered(candidate),
+        config=SemanticEquivalenceConfig(families=("deontic",)),
+    )
+    assert not report.accepted
+    assert PROOF_OBLIGATION_DELTA_SCORE in report.family_results["deontic"].threshold_failures
+
+
+def test_raw_pair_retains_proof_binding_when_rows_and_ids_are_reordered():
+    reference = _reported_rule_proof_fixture("actor")
+    reference["rules"][0]["proof_obligation_ids"].append("proof-c")
+    candidate = deepcopy(reference)
+    candidate["rules"].reverse()
+    for index, rule in enumerate(candidate["rules"]):
+        rule["id"] = f"renamed-{index}"
+        rule["proof_obligation_ids"].reverse()
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert result.complete
+    assert result.scores[PROOF_OBLIGATION_DELTA_SCORE] == 1
+    assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == 0
+
+
+def test_raw_pair_preserves_exact_spelling_of_reported_proof_id():
+    reference = _reported_rule_proof_fixture("actor")
+    candidate = deepcopy(reference)
+    candidate["rules"][0]["proof_obligation_ids"] = ["Proof-A"]
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert result.complete
+    assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == 2
+    assert result.scores[PROOF_OBLIGATION_DELTA_SCORE] < 1
+
+
+def test_raw_pair_counts_repeated_rule_proof_associations():
+    reference = _reported_rule_proof_fixture("actor")
+    duplicate = deepcopy(reference["rules"][0])
+    duplicate["id"] = "repeated-rule"
+    reference["rules"].append(duplicate)
+    candidate = deepcopy(reference)
+    candidate["rules"][2]["proof_obligation_ids"] = ["proof-b"]
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert result.complete
+    assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == 2
+    assert result.scores[PROOF_OBLIGATION_DELTA_SCORE] < 1

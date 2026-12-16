@@ -6479,3 +6479,17 @@ different pairs. This includes every three-vertex directed graph with
 optional loops as a reference, with two comparisons per reference.
 NetworkX was used only for the independent check. These results do
 not establish legal source correspondence, admission or Lean proof.
+
+
+## LIR-23 checks which rule carries a reported proof ID
+
+Moving the same proof IDs between otherwise unchanged rules used to preserve
+the full score. The evaluator now compares pairs of exact proof ID and
+normalized rule content, including repeated associations. Rules and their
+proof lists may be reordered. The legacy fallback for uncovered shapes
+continues to report unscoped diagnostics.
+
+The old scorer failed six of seven focused cases. After the fix all 561
+local semantic, external benchmark, and promotion tests passed, including
+the seven focused cases. This covers proof attribution in reported
+benchmark inputs. The Lean verifier remains responsible for proof validity.
