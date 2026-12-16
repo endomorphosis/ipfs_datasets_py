@@ -564,6 +564,71 @@ def test_reviewed_pair_preparation_replays_endpoints_and_preserves_rectangular_u
     assert all(len(vector) == 384 for vector in prepared["source_vectors"] + prepared["formal_vectors"])
 
 
+@pytest.mark.parametrize("profile", ["threshold", "unicode"])
+@pytest.mark.parametrize("case", ["unrelated", "overlap", "forged_fingerprint"])
+def test_reviewed_pair_preparation_replays_split_fingerprints(reviewed_pairs_v2, profile, case):
+    from dataclasses import replace
+    import unicodedata
+
+    from ipfs_datasets_py.logic.autoformal import legal_graph_dependencies as dependencies
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    inputs = deepcopy(reviewed_pairs_v2["preparation_inputs"])
+    original = splits.LegalIRSplitManifest.from_mapping(inputs["split_manifest"])
+    sampled_source = {
+        endpoint["split_sample_id"]: row["input"]["source_text"]
+        for endpoint, row in zip(inputs["body"]["source_endpoints"], inputs["source_lane"]["rows"], strict=True)
+    }
+    metadata = {**original.metadata, "near_duplicate_jaccard_threshold": 1.0}
+    if profile == "unicode":
+        metadata.update(campaign_split_profile=splits.UNICODE_CAMPAIGN_SPLIT_PROFILE,
+                        unicode_data_version=unicodedata.unidata_version)
+    train = tuple(replace(row, token_fingerprint=splits.legal_ir_split_source_fingerprint(
+        sampled_source[row.sample_id], metadata=metadata)[1]) for row in original.examples)
+    first = train[0]
+    holdout_text = ("Zebras migrate across distant grasslands." if case == "unrelated"
+                    else sampled_source[first.sample_id] + "!")
+    holdout = splits.LegalIRSplitExample.from_sample(
+        {"sample_id": "fixture:protected", "source_text": holdout_text,
+         "lineage_group_id": "fixture:independent-protected-lineage"})
+    holdout = replace(holdout, token_fingerprint=splits.legal_ir_split_source_fingerprint(
+        holdout_text, metadata=metadata)[1])
+    assert first.content_hash != holdout.content_hash
+    manifest = replace(original, examples=(*train, holdout), metadata=metadata,
+                       assignments={**original.assignments, holdout.sample_id: "holdout"})
+    assert manifest.guard_result().passed is (case == "unrelated")
+    if case == "forged_fingerprint":
+        manifest = replace(manifest, examples=(replace(first, token_fingerprint=("bad",)), *train[1:], holdout))
+        assert manifest.guard_result().passed
+
+    inputs["split_manifest"] = manifest.to_dict()
+    split_digest = lane._digest(inputs["split_manifest"])
+    inputs["expected_split_manifest_sha256"] = split_digest
+    body = inputs["body"]
+    body["split_manifest_sha256"] = split_digest
+    inputs["expected_body_sha256"] = lane._digest(body)
+    dependency = inputs["dependency_manifest"]
+    pins = {body["ledger_id"]: inputs["expected_body_sha256"], body["ledger_id"] + ":split": split_digest}
+    for artifact in dependency["artifacts"]:
+        if artifact["artifact_id"] in pins:
+            artifact["artifact_sha256"] = pins[artifact["artifact_id"]]
+    rebuilt = dependencies.build_dependency_manifest(
+        dependency["artifacts"], dependency["edges"], expected_artifact_ids=dependency["expected_artifact_ids"],
+    )
+    inputs.update(dependency_manifest=rebuilt, expected_manifest_sha256=rebuilt["manifest_sha256"])
+
+    if case == "forged_fingerprint":
+        with pytest.raises(ValueError, match="source fingerprint differs"):
+            subject.prepare_reviewed_relation_declaration_v2(**inputs)
+    elif case == "overlap":
+        with pytest.raises(splits.LegalIRSplitError):
+            subject.prepare_reviewed_relation_declaration_v2(**inputs)
+    else:
+        prepared = subject.prepare_reviewed_relation_declaration_v2(**inputs)
+        assert prepared["body"]["split_manifest_sha256"] == split_digest
+        assert prepared["semantic_label_admission"] is False
+
+
 @pytest.mark.parametrize("damage", ["source", "typed_ir", "endpoint_admission", "purpose", "context", "view", "vector",
     "vector_order", "split", "dependency_group", "unknown_pair", "fixture_opt_in"])
 def test_reviewed_pair_preparation_refuses_changed_endpoint_purpose_context_vectors_and_splits(reviewed_pairs_v2, damage):

@@ -3932,7 +3932,10 @@ def test_reviewed_source_bound_v5_ancestry_refuses_repinned_mismatch(
     assert registry.stage_calls == before
 
 
-def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path):
+@pytest.mark.parametrize("changed_endpoint", [
+    None, "parent", "current", "staged", "intermediate", "missing-parent-pin", "missing-current-pin",
+])
+def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path, changed_endpoint):
     data = _reviewed_mixed_cycle_fixture(tmp_path)
     first = data.kwargs["stage_artifact"]
     original = first, inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **data.kwargs)["receipt"]
@@ -3942,6 +3945,49 @@ def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path):
     current_receipt = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry,
         **dict(data.kwargs, stage_artifact=current, expected_stage_sha256=current["sha256"]))["receipt"]
     args = _reviewed_stage_ancestry_kwargs(data, original, (current, current_receipt))
+    if changed_endpoint in ("missing-parent-pin", "missing-current-pin"):
+        role = "parent" if changed_endpoint == "missing-parent-pin" else "current"
+        args[f"expected_{role}_training_binding_sha256"] = None
+        with pytest.raises(ValueError, match="exact lowercase reviewed SHA256"):
+            inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **args)
+        return
+    if changed_endpoint in ("staged", "intermediate"):
+        stage = _reviewed_doc(data.registry, current)
+        if changed_endpoint == "intermediate":
+            next_options = _reviewed_successor_options(data, data.deepcopy(options), data.registry,
+                                                       current, tmp_path / "third-v4")
+            last = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **next_options)
+            receipt = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry,
+                **dict(data.kwargs, stage_artifact=last, expected_stage_sha256=last["sha256"]))["receipt"]
+            args = _reviewed_stage_ancestry_kwargs(data, original, (last, receipt))
+            inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **args)
+        # Keep both endpoint receipts intact while changing the archived stage.
+        component = stage["consumer_receipt"]["components"][0]["receipt"]
+        assert component["input_sha256s"]["split_manifest"] == stage["split_manifest_artifact"]["sha256"]
+        component["input_sha256s"]["split_manifest"] = "0" * 64
+        if changed_endpoint == "intermediate":
+            middle = _reviewed_decoder_put_json(data.registry, tmp_path / "middle.json", stage)
+            stage = _reviewed_doc(data.registry, last)
+            stage["parent_artifact"] = middle
+        ref = _reviewed_decoder_put_json(data.registry, tmp_path / "current.json", stage)
+        args.update(stage_artifact=ref, expected_stage_sha256=ref["sha256"])
+        args["current_training_binding"]["stage_artifact_sha256"] = ref["sha256"]
+        args["expected_current_training_binding_sha256"] = data.fixtures.digest(args["current_training_binding"])
+        with pytest.raises(inputs.ReviewedDecoderInputValidationError,
+                           match="continuation staged component split commitment differs"):
+            inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **args)
+        return
+    if changed_endpoint is not None:
+        binding = data.deepcopy(args[f"{changed_endpoint}_training_binding"])
+        component = binding["current_consumer_receipt"]["components"][0]["receipt"]
+        assert component["input_sha256s"]["split_manifest"] == binding["split_manifest_sha256"]
+        component["input_sha256s"]["split_manifest"] = "0" * 64
+        args[f"{changed_endpoint}_training_binding"] = binding
+        args[f"expected_{changed_endpoint}_training_binding_sha256"] = data.fixtures.digest(binding)
+        with pytest.raises(inputs.ReviewedDecoderInputValidationError,
+                           match="continuation binding component split commitment differs"):
+            inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **args)
+        return
     proof = inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **args)
     stage_refs = (first, current)
     documents = [_reviewed_doc(data.registry, ref) for ref in stage_refs]

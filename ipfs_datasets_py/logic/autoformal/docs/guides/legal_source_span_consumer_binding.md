@@ -115,6 +115,11 @@ checks it against the held-out references. When comparing saved reports,
 before scoring. Both use `_screen_reviewed_heldout_context` in
 `legal_structured_retrieval`. The check covers exact reference identities,
 digests, complete canonical IR and typed expression subtrees.
+It also checks the exact typed expression with its computed
+`content_digest` omitted, matching the supported decoder codec.
+The screen rejects that exact subtree and its SHA256 with or without the
+`sha256:` prefix. A different expression may still be used if it satisfies
+the existing source, split and review requirements.
 
 The screen also checks JSON in text, including quoted examples, object keys,
 nested strings and examples surrounded by annotations. It leaves accepted

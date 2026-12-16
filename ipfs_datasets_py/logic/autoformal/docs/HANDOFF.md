@@ -97,6 +97,41 @@ The [qualification record](https://github.com/endomorphosis/lift_coding/blob/mai
 identifies the code and test hashes. This evidence grants no statutory
 admission, model training permission or legal interpretation.
 
+## Split evidence across retrieval and continuation
+
+The [reviewed pair declarations](../../formalization/autoencoder/alignment_relation_declarations.py)
+recompute each enrolled endpoint's source fingerprint with the split owner's
+selected profile. Two fictional overlaps could pass when the manifest carried
+an unrelated fingerprint. The check covers threshold-only and Unicode
+profiles and retains the content-hash check for earlier manifests.
+An explicit grouped profile still needs its similarity threshold when a
+projection drops the original builder metadata.
+
+The [split payload reader](../../../optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py)
+preserves saved refusals and operation restrictions in both the outer payload
+and the nested manifest after checking current split evidence. A pass in one
+view cannot erase the other view's refusal. This also applies when the
+same view carries both saved guard names.
+
+The [V4 continuation validator](../training_cycle_inputs.py) checks that every
+component cites its own stage's split, including intermediate positive stages
+and both endpoint receipts. Supply independent SHA256 values for both
+training bindings. Rehashing an inconsistent receipt or its enclosing
+stage still fails. Valid inputs keep the existing proof format.
+
+The [rich-context screen](../../../optimizers/logic_theorem_optimizer/legal_structured_retrieval.py)
+also excludes the held-out expression in the digest-omitted form supported
+by the existing codec. This check applies before producer dispatch and
+during saved-result validation.
+
+For LIR-17 and LIR-20, 649 distinct local software tests passed. These
+include the original 591 cases and controls for saved results, V5 ancestry,
+conflicting guards and missing commitments. A separate isolated run repeated
+53 cases. The [qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/reviewed-split-evidence.json.DATA)
+keeps the original failures and the added checks separate. Preserve earlier
+source and checkpoint identities. These fixtures grant no training or
+review authority and establish no model-quality result.
+
 ## Governing-definition dependency controls and Unicode payload identity
 
 The V3 span-consumer regression independently varies the dependency bytes and matching digest, the version, or both. Each rejects the old binding before callbacks and accepts a fresh fictional binding over the unchanged selected source and typed IR. All 22 selected ordinary tests passed, including 19 retained cases. [Consumer qualification](/tmp/LegalIR-80168-governing-definition-controls22-98ycciz8/actual-current-80168-definition-split-controls-ordinary22-qualified-closed.json)

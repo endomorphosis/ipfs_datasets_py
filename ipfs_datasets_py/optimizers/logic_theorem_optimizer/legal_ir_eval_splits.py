@@ -1116,9 +1116,10 @@ def validate_legal_ir_eval_splits(
     campaign = metadata.get("ir_split_schema") == IR_SPLIT_MANIFEST_SCHEMA
     # Nonempty content-grouped builder output always carries the threshold.
     # Legacy lineage-only campaigns and metadata-free projections did not.
-    grouped = (
-        "campaign_split_profile" in metadata or any(not item.lineage_group_id for item in examples)
-        if campaign else "seed" in metadata
+    # A declared grouping profile still applies in a projection without
+    # the builder's schema or seed.
+    grouped = "campaign_split_profile" in metadata or (
+        any(not item.lineage_group_id for item in examples) if campaign else "seed" in metadata
     )
     if "near_duplicate_jaccard_threshold" in metadata or (examples and grouped):
         threshold = metadata.get("near_duplicate_jaccard_threshold")
@@ -1377,7 +1378,7 @@ def require_codex_todo_projection_split(
 
 
 def split_guard_from_payload(payload: Mapping[str, Any]) -> LegalIRSplitGuardResult | None:
-    """Check any full split manifest before using a saved guard summary."""
+    """Check full split manifests and retain restrictions from their saved guards."""
 
     nested = payload.get("legal_ir_split_manifest")
     manifests = [nested] if isinstance(nested, Mapping) else []
@@ -1426,14 +1427,30 @@ def split_guard_from_payload(payload: Mapping[str, Any]) -> LegalIRSplitGuardRes
             raise
         return LegalIRSplitGuardResult(passed=False)
 
-    if "passed" in payload and ("violations" in payload or "blocked_operations" in payload):
-        value: Any = payload
-    else:
-        value = payload.get("legal_ir_split_guard")
-    if not isinstance(value, Mapping):
-        value = payload.get("split_guard")
-    if not isinstance(value, Mapping):
+    # Saved restrictions are cumulative. A producer can include an inline
+    # summary and both aliases alongside a recomputed passing manifest.
+    guards: list[LegalIRSplitGuardResult] = []
+    for view in (payload, nested):
+        if not isinstance(view, Mapping):
+            continue
+        inline = "passed" in view and ("violations" in view or "blocked_operations" in view)
+        for value in (view if inline else None, view.get("legal_ir_split_guard"), view.get("split_guard")):
+            if isinstance(value, Mapping):
+                guard = _saved_split_guard(value)
+                if guard not in guards:
+                    guards.append(guard)
+    if not guards:
         return current
+    if len(guards) == 1:
+        return guards[0]
+    return LegalIRSplitGuardResult(
+        passed=all(guard.passed for guard in guards),
+        violations=tuple(item for guard in guards for item in guard.violations),
+        blocked_operations=tuple(dict.fromkeys(op for guard in guards for op in guard.blocked_operations)),
+    )
+
+
+def _saved_split_guard(value: Mapping[str, Any]) -> LegalIRSplitGuardResult:
     violations = tuple(
         LegalIRLeakageViolation(
             kind=_string(item.get("kind")),

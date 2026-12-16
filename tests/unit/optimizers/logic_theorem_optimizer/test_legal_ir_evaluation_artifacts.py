@@ -5135,12 +5135,15 @@ def test_reviewed_source_only_retention_keeps_returned_all_error_outputs():
     assert report["after_outcome_counts"]["error"] == len(rows)
 
 
-@pytest.mark.parametrize("encoding", ["typed-expression", "full-canonical-ir", "nested-expression", "annotated-expression", "unrelated-json"])
+@pytest.mark.parametrize("encoding", [
+    "typed-expression", "full-canonical-ir", "nested-expression", "annotated-expression",
+    "digest-omitted-expression", "unrelated-digest-omitted-expression", "unrelated-json",
+])
 def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, encoding):
     import json
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
 
-    _, original, _, _, _ = _rich_v3_heldout_case()
+    _, original, populations, _, _ = _rich_v3_heldout_case()
     reference = original["rows"][2]["canonical_ir"]
     if encoding == "full-canonical-ir":
         payload = reference
@@ -5148,6 +5151,13 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
         payload = {"authored_context": [reference["typed_expression"]]}
     elif encoding == "unrelated-json":
         payload = {"authored_context": ["Read independently reviewed TRAIN examples.", 1, True, None]}
+    elif encoding in ("digest-omitted-expression", "unrelated-digest-omitted-expression"):
+        complete = (populations["train"][2]["canonical_ir"]["typed_expression"]
+                    if encoding == "unrelated-digest-omitted-expression" else reference["typed_expression"])
+        expression = deepcopy(complete)
+        del expression["content_digest"]
+        assert mixed.ast.TypedExpression.from_dict(expression).to_dict() == complete
+        payload = expression
     else:
         payload = reference["typed_expression"]
     text = json.dumps(payload, ensure_ascii=False,
@@ -5174,7 +5184,7 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
                        for entry in row["context"]["retrieved"]) for row in arguments)
         return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
 
-    if encoding == "unrelated-json":
+    if encoding in ("unrelated-json", "unrelated-digest-omitted-expression"):
         _, options, _, _, _ = _rich_v3_heldout_case()
         result = _producer_evaluate(options, producer)
         assert len(calls) == 1
@@ -5195,6 +5205,7 @@ def reviewed_rich_JSON_screen_inputs():
 @pytest.mark.parametrize("encoding, refused", [
     ("duplicate-member", True), ("quoted-target", True),
     ("quoted-identity", True), ("quoted-digest", True),
+    ("omitted-digest", True), ("prefixed-omitted-digest", True),
     ("nested-quoted-target", True), ("array-whitespace", True),
     ("deep-container", True), ("nonfinite-container", True),
     ("ordinary-prose", False), ("malformed-container-prose", False),
@@ -5215,6 +5226,9 @@ def test_reviewed_heldout_JSON_text_filter_keeps_parser_guards(reviewed_rich_JSO
         text = json.dumps(heldout["dependency_group"]["component_id"])
     elif encoding == "quoted-digest":
         text = json.dumps("sha256:" + _producer_digest(target))
+    elif encoding in ("omitted-digest", "prefixed-omitted-digest"):
+        digest = _producer_digest({key: value for key, value in target.items() if key != "content_digest"})
+        text = digest if encoding == "omitted-digest" else "sha256:" + digest
     elif encoding == "nested-quoted-target":
         text = json.dumps({"authored_context": target_text})
     elif encoding == "array-whitespace":
@@ -5243,14 +5257,16 @@ def test_reviewed_heldout_JSON_text_filter_keeps_parser_guards(reviewed_rich_JSO
     assert context == before
 
 
-@pytest.mark.parametrize("encoding", ["direct", "nested", "annotated", "unrelated"])
+@pytest.mark.parametrize("encoding", ["direct", "nested", "annotated", "digest-omitted-expression", "unrelated"])
 def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_scoring(
         reviewed_aggregate_rich_retention_artifacts, monkeypatch, encoding):
     import json
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
 
     fixture = reviewed_aggregate_rich_retention_artifacts
-    target = fixture["rows"][2]["canonical_ir"]["typed_expression"]
+    target = deepcopy(fixture["rows"][2]["canonical_ir"]["typed_expression"])
+    if encoding == "digest-omitted-expression":
+        del target["content_digest"]
     text = json.dumps(target, sort_keys=True, indent=2)
     if encoding == "nested":
         text = json.dumps({"source_notes": [text]})

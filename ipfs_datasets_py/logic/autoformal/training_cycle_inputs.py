@@ -2837,10 +2837,10 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
     domain = "V5" if source_bound else "V4"
     need(type(admission_profile) is str and admission_profile == REVIEWED_MIXED_ADMISSION_PROFILE,
          f"explicit same-domain {domain} continuation profile required")
+    for expected in (expected_stage_sha256, expected_parent_training_binding_sha256,
+                     expected_current_training_binding_sha256, expected_split_config_sha256):
+        _reviewed_sha(expected)
     if source_bound:
-        for expected in (expected_stage_sha256, expected_parent_training_binding_sha256,
-                         expected_current_training_binding_sha256, expected_split_config_sha256):
-            _reviewed_sha(expected)
         opening_sources = _reviewed_source_bound_ancestry_sources(consumer, splits)
         pins, decoder_implementation, stage_implementation, bound_implementation = opening_sources
         need(type(expected_source_sha256) is dict and pins == expected_source_sha256,
@@ -2920,6 +2920,13 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
          "independent continuation stage commitment differs")
     chain, seen = [], set()
     bound_stages = {}
+
+    def check_v4_split(receipt, stage, origin):
+        split_sha = stage["split_manifest_artifact"]["sha256"]
+        need(all(component["receipt"]["input_sha256s"].get("split_manifest") == split_sha
+                 for component in receipt["components"]),
+             f"continuation {origin} component split commitment differs from staged split")
+
     while True:
         need(len(chain) < MAX_REVIEWED_HISTORY and selected["sha256"] not in seen,
              "unsupported continuation ancestry depth or cycle")
@@ -2957,6 +2964,7 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
                     stage, rows, read_raw, consumer, bound_implementation)
             else:
                 _reviewed_component_parent_memberships(stage["consumer_receipt"], rows, consumer, admission_version="v3")
+                check_v4_split(stage["consumer_receipt"], stage, "staged")
         chain.append((selected, stage, rows, history, manifest))
         if selected["sha256"] == previous["stage_artifact_sha256"]:
             break
@@ -3058,6 +3066,8 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
                      and (selected.get("bound_component_identity"), selected.get("bound_component_inputs_sha256"))
                          == components[stored["component_id"]],
                      "source-bound continuation endpoint component differs from staged transport or split")
+        else:
+            check_v4_split(current_receipt, stage, "binding")
         commitments = binding.get("row_commitments")
         need(type(commitments) is list and len(commitments) == len(rows),
              "continuation binding full row commitments are required")

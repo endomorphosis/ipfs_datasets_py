@@ -391,6 +391,9 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
         and manifest.partition_names == splits.LEGAL_IR_EVAL_SPLITS, "exact canonical split manifest required")
     examples = {row.sample_id: row for row in manifest.examples}
     _require(set(examples) == set(manifest.assignments), "complete split assignment population required")
+    replay_fingerprints = any(field in manifest.metadata for field in (
+        "near_duplicate_jaccard_threshold", "campaign_split_profile", "unicode_data_version",
+    ))
     artifact_pins[value["ledger_id"] + ":split"] = expected_split_manifest_sha256
     endpoint_results, vectors, scopes, used_admissions, unavailable = {}, {}, set(), set(), []
     for side in ("source", "formal"):
@@ -421,9 +424,18 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
                 and endpoint["input_sha256"] == row["input_sha256"] and endpoint["vector_sha256"] == row["vector_sha256"],
                 "producer input/view/vector binding differs from reviewed endpoint")
             sample = examples.get(endpoint["split_sample_id"])
-            _require(sample is not None and sample.content_hash == splits._content_hash(unit["source_text"])
+            if replay_fingerprints:
+                content_hash, fingerprint = splits.legal_ir_split_source_fingerprint(
+                    unit["source_text"], metadata=manifest.metadata,
+                )
+            else:
+                content_hash = splits._content_hash(unit["source_text"])
+            _require(sample is not None and sample.content_hash == content_hash
                 and sample.lineage_group_id and endpoint["exposure_group"] == sample.lineage_group_id,
                 "endpoint exposure group or exact source differs from split population")
+            if replay_fingerprints:
+                _require(sample.token_fingerprint == fingerprint,
+                         "reviewed endpoint source fingerprint differs from split population")
             deps = entry["kwargs"]["preparation_inputs"]["dependency_manifest"]["expected_artifact_ids"]
             _require(endpoint["dependency_group_sha256"] == lanes._digest(deps), "complete endpoint dependency group differs")
             splits.authorize_legal_ir_split_use(manifest, operation="training", items=[{"sample_id": sample.sample_id}])

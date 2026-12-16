@@ -444,8 +444,15 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     source_identity_fields = ("id", "unit_id", "source_version_cid", "occurrence_cid", "source_artifact_id",
                               "ir_artifact_id")
     identities.update(unit[field] for unit in group["source_units"] for field in source_identity_fields)
-    targets = {bound._guard(target).sha256 for row in reference_rows
-               for target in (row["canonical_ir"], row["canonical_ir"]["typed_expression"])}
+    targets = set()
+    for row in reference_rows:
+        canonical_ir = row["canonical_ir"]
+        expression = canonical_ir["typed_expression"]
+        targets.update((bound._guard(canonical_ir).sha256, bound._guard(expression).sha256))
+        if type(expression) is dict and "content_digest" in expression:
+            # The digest-omitted decoder codec can recover this one computed field.
+            model_expression = {key: child for key, child in expression.items() if key != "content_digest"}
+            targets.add(bound._guard(model_expression).sha256)
     digests = targets | {group["declaration_sha256"], group["dependency_manifest_sha256"],
                          heldout_evaluation["dependency_group_sha256"]}
     digests.update(artifact["artifact_sha256"] for artifact in group["dependencies"])

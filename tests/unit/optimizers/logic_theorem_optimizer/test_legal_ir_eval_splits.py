@@ -41,6 +41,7 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_eval_splits im
     require_training_split,
     seal_ir_campaign_splits,
     split_guard_blocks_operation,
+    split_guard_from_payload,
     validate_legal_ir_eval_splits,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_hparam_scheduler import (
@@ -988,6 +989,47 @@ def test_current_clean_split_respects_existing_compact_guard(stored_refusal: boo
         assert compiler_guidance_promotion_gate(payload)["promotion_allowed"] is (not stored_refusal)
 
 
+@pytest.mark.parametrize("direct_view", [False, True], ids=["nested-only", "agreeing-views"])
+@pytest.mark.parametrize("guard_name", ["legal_ir_split_guard", "split_guard", "both"])
+@pytest.mark.parametrize("stored_refusal", [False, True], ids=["operation-block", "refusal"])
+def test_nested_saved_split_restrictions_survive_outer_pass(direct_view, guard_name, stored_refusal):
+    clean = LegalIRSplitManifest(
+        examples=(LegalIRSplitExample.from_sample({"sample_id": "fixture", "text": "Agency shall file."}),),
+        assignments={"fixture": CANARY_SPLIT},
+        config_digest="nested-saved-split-evidence-control",
+    ).to_dict()
+    outer_guard = {
+        "passed": True,
+        "blocked_operations": [HPARAM_SELECTION_OPERATION],
+    }
+    saved_guard = {
+        "passed": not stored_refusal,
+        "blocked_operations": [REPRESENTATION_PROMOTION_OPERATION],
+    }
+    nested = {key: value for key, value in clean.items() if key != "legal_ir_split_guard"}
+    if guard_name == "both":
+        nested.update(legal_ir_split_guard=clean["legal_ir_split_guard"], split_guard=saved_guard)
+    else:
+        nested[guard_name] = saved_guard
+    payload = {
+        **(clean if direct_view else {}),
+        "legal_ir_split_manifest": nested,
+        "legal_ir_split_guard": outer_guard,
+        "applied_count": 2,
+        "quality_gate": "pass",
+    }
+
+    assert split_guard_blocks_operation(nested, REPRESENTATION_PROMOTION_OPERATION)
+    assert split_guard_blocks_operation(payload, REPRESENTATION_PROMOTION_OPERATION)
+    assert split_guard_blocks_operation(payload, HPARAM_SELECTION_OPERATION)
+    assert split_guard_blocks_operation(payload, TRAINING_OPERATION) is stored_refusal
+    result = split_guard_from_payload(payload)
+    assert result is not None
+    assert result.passed is not stored_refusal
+    assert result.blocked_operations == (HPARAM_SELECTION_OPERATION, REPRESENTATION_PROMOTION_OPERATION)
+    assert compiler_guidance_promotion_gate(payload)["promotion_block_reason"] == "split_guard_blocked"
+
+
 @pytest.mark.parametrize(
     "profile",
     ["generic", None, "dependency-grouped-campaign-split/v1", "unicode-campaign-split/v1"],
@@ -1148,6 +1190,24 @@ def test_grouped_builder_split_guard_requires_retained_near_threshold(profile: s
     else:
         payload["metadata"]["near_duplicate_jaccard_threshold"] = None
 
+    with pytest.raises(ValueError, match="near_duplicate_jaccard_threshold"):
+        validate_legal_ir_eval_splits(payload)
+
+
+@pytest.mark.parametrize("profile", ["dependency-grouped-campaign-split/v1", "unicode-campaign-split/v1"])
+def test_explicit_grouped_profile_needs_threshold_without_builder_metadata(profile):
+    manifest = build_ir_campaign_splits(
+        [{"sample_id": "train", "text": "File the report."},
+         {"sample_id": "held", "text": "File the report!"}],
+        _citation_split_config(), split_profile=profile,
+    )
+    payload = manifest.to_dict(include_digest=False)
+    payload["assignments"].update(train=TRAIN_SPLIT, held=HOLDOUT_SPLIT)
+    for example in payload["examples"]:
+        example.pop("near_duplicate_key", None)
+    for key in ("seed", "ir_split_schema", "near_duplicate_jaccard_threshold"):
+        payload["metadata"].pop(key, None)
+    assert payload["metadata"]["campaign_split_profile"] == profile
     with pytest.raises(ValueError, match="near_duplicate_jaccard_threshold"):
         validate_legal_ir_eval_splits(payload)
 
