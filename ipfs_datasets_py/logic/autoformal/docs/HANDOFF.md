@@ -226,11 +226,12 @@ formula identifiers before it creates guidance and receipts. When a router
 is used, its recorded checked statement and identifiers must also agree.
 The same check applies to results from injected proof producers. Guidance
 keeps the selected obligation ID when the caller adds candidate annotations.
-Generated deterministic graph obligations also bind the current document
-hash before the route compares the indexed triple or considers an explicit
-graph outcome. A matching triple in a different document leaves this route
-without a proof verdict. Solver and reconstruction routes retain their
-independent proof checks.
+Generated graph obligations bind the current document hash before a proof
+producer runs. The check covers the deterministic route, solver fallbacks,
+and the direct or injected Hammer producer. The runner retains the
+selected digest through the proof call and refuses a result if the source
+changes before publication. A mismatched source is a request validation
+error, with no theorem verdict or training feedback for that request.
 
 Local software checks passed 2,095 distinct cases across the kernel, in-memory
 cache and feedback selections. One optional Z3 test skipped. The mock
