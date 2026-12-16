@@ -984,3 +984,32 @@ def test_malformed_named_calendar_date_requires_temporal_abstention(phrase, trun
     assert any(item.code == "typed_deontic.unmapped_temporal"
                and item.disposition is UnsupportedDisposition.ABSTAIN
                for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(("phrase", "offered"), [
+    ("before April 31, 2030", "before_april_31_2030"),
+    ("on February 29, 2025", "on_february_29_2025"),
+    ("on or after February 30", "on_or_after_february_30"),
+])
+def test_impossible_calendar_date_abstains_even_with_exact_vocabulary(phrase, offered):
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(f"Company A shall submit backup report {phrase}.",
+                 vocabulary=_vocabulary(qualifiers=(offered,)))
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert any(item.code == "typed_deontic.unmapped_temporal" for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(("phrase", "qualifier"), [
+    ("by June 12 and archive the record", "by_june_12"),
+    ("by 02/30/2025", "by_02/30/2025"),
+])
+def test_temporal_projection_rejects_unsupported_scope_or_date(phrase, qualifier):
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(f"Company A shall submit backup report {phrase}.",
+                 vocabulary=_vocabulary(qualifiers=(qualifier,)))
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert any(item.code == "typed_deontic.unmapped_temporal" for item in result.unsupported_semantics)

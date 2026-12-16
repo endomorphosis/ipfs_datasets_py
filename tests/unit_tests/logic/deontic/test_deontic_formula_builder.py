@@ -46,7 +46,7 @@ def test_ir_formula_builder_uses_slot_details_without_raw_parser_lists():
     formula = build_deontic_formula_from_ir(norm)
 
     assert formula == (
-        "O(∀x (Director(x) ∧ Approval(x) ∧ Deadline10DaysAfterApplication(x) "
+        "O(∀x (Director(x) ∧ Approval(x) ∧ DeadlineWithin10DaysAfterApplication(x) "
         "∧ ¬ApplicationIsIncomplete(x) → IssuePermit(x)))"
     )
 
@@ -2524,6 +2524,16 @@ def test_retention_duration_duty_uses_temporal_slot_not_action_tail():
     assert "exception_requires_scope_review" in blocked["llm_repair"]["reasons"]
 
 
+def _without_parser_recovery(element):
+    """Model legacy rows with detail spans but no full action or recovery frame."""
+    sparse = dict(element)
+    sparse.pop("legal_frame", None)
+    sparse.pop("llm_repair", None)
+    sparse["field_spans"] = dict(element["field_spans"])
+    sparse["field_spans"].pop("action", None)
+    return sparse
+
+
 def test_ir_formula_builder_uses_detail_only_action_verb_and_object_slots():
     element = dict(extract_normative_elements("The inspector shall approve the discharge.")[0])
     element["action"] = []
@@ -2535,6 +2545,9 @@ def test_ir_formula_builder_uses_detail_only_action_verb_and_object_slots():
         "action_object": [28, 41],
     }
 
+    hydrated = LegalNormIR.from_parser_element(element)
+    assert hydrated.action == element["legal_frame"]["action"]
+    element = _without_parser_recovery(element)
     norm = LegalNormIR.from_parser_element(element)
     formula = build_deontic_formula_from_ir(norm)
     record = build_deontic_formula_record_from_ir(norm)
@@ -2544,6 +2557,7 @@ def test_ir_formula_builder_uses_detail_only_action_verb_and_object_slots():
     assert norm.action_object == "the discharge"
     assert formula == "O(∀x (Inspector(x) → ApproveDischarge(x)))"
     assert record["formula"] == formula
+    assert build_deontic_formula_from_ir(hydrated) == formula
 
     blocked = extract_normative_elements(
         "The Secretary shall publish the notice except as provided in section 552."
@@ -2577,6 +2591,9 @@ def test_ir_formula_builder_uses_detail_only_action_component_records():
     field_spans["action_object"] = [28, 41]
     element["field_spans"] = field_spans
 
+    hydrated = LegalNormIR.from_parser_element(element)
+    assert hydrated.action == element["legal_frame"]["action"]
+    element = _without_parser_recovery(element)
     norm = LegalNormIR.from_parser_element(element)
     formula = build_deontic_formula_from_ir(norm)
     record = build_deontic_formula_record_from_ir(norm)
@@ -2587,6 +2604,7 @@ def test_ir_formula_builder_uses_detail_only_action_component_records():
     assert formula == "O(∀x (Inspector(x) → ApproveDischarge(x)))"
     assert "Action(x)" not in formula
     assert record["formula"] == formula
+    assert build_deontic_formula_from_ir(hydrated) == formula
 
 
 def test_ir_formula_builder_uses_detail_only_regulated_object_slot():
@@ -2606,6 +2624,9 @@ def test_ir_formula_builder_uses_detail_only_regulated_object_slot():
     field_spans["action_object"] = [28, 40]
     element["field_spans"] = field_spans
 
+    hydrated = LegalNormIR.from_parser_element(element)
+    assert hydrated.action == element["legal_frame"]["action"]
+    element = _without_parser_recovery(element)
     norm = LegalNormIR.from_parser_element(element)
     formula = build_deontic_formula_from_ir(norm)
     record = build_deontic_formula_record_from_ir(norm)
@@ -2618,6 +2639,7 @@ def test_ir_formula_builder_uses_detail_only_regulated_object_slot():
     assert "Inspect(x)" not in formula
     assert "Action(x)" not in formula
     assert record["formula"] == formula
+    assert build_deontic_formula_from_ir(hydrated) == formula
 
     blocked = extract_normative_elements(
         "The Secretary shall publish the notice except as provided in section 552."
@@ -2644,6 +2666,9 @@ def test_ir_formula_builder_uses_detail_only_regulated_activity_object_slot():
     field_spans["action_object"] = [28, 46]
     element["field_spans"] = field_spans
 
+    hydrated = LegalNormIR.from_parser_element(element)
+    assert hydrated.action == element["legal_frame"]["action"]
+    element = _without_parser_recovery(element)
     norm = LegalNormIR.from_parser_element(element)
     formula = build_deontic_formula_from_ir(norm)
     record = build_deontic_formula_record_from_ir(norm)
@@ -2656,6 +2681,7 @@ def test_ir_formula_builder_uses_detail_only_regulated_activity_object_slot():
     assert "Monitor(x)" not in formula
     assert "Action(x)" not in formula
     assert record["formula"] == formula
+    assert build_deontic_formula_from_ir(hydrated) == formula
 
     blocked = extract_normative_elements(
         "The Secretary shall publish the notice except as provided in section 552."
@@ -2683,6 +2709,9 @@ def test_ir_formula_builder_uses_detail_only_recipient_slot():
     field_spans["action_recipient"] = [23, 36]
     element["field_spans"] = field_spans
 
+    hydrated = LegalNormIR.from_parser_element(element)
+    assert hydrated.action == element["legal_frame"]["action"]
+    element = _without_parser_recovery(element)
     norm = LegalNormIR.from_parser_element(element)
     formula = build_deontic_formula_from_ir(norm)
     record = build_deontic_formula_record_from_ir(norm)
@@ -2695,6 +2724,7 @@ def test_ir_formula_builder_uses_detail_only_recipient_slot():
     assert formula == "O(∀x (Clerk(x) → NotifyApplicant(x)))"
     assert "Notify(x)" not in formula
     assert record["formula"] == formula
+    assert build_deontic_formula_from_ir(hydrated) == formula
 
     blocked = extract_normative_elements(
         "The Secretary shall publish the notice except as provided in section 552."
@@ -2791,6 +2821,9 @@ def test_ir_formula_builder_uses_detail_only_applicability_slots():
     field_spans["target"] = [24, 53]
     element["field_spans"] = field_spans
 
+    hydrated = LegalNormIR.from_parser_element(element)
+    assert hydrated.action == element["legal_frame"]["action"]
+    element = _without_parser_recovery(element)
     norm = LegalNormIR.from_parser_element(element)
     formula = build_deontic_formula_from_ir(norm)
     record = build_deontic_formula_record_from_ir(norm)
@@ -2804,6 +2837,7 @@ def test_ir_formula_builder_uses_detail_only_applicability_slots():
     assert norm.to_dict()["action"] == "food carts and mobile vendors"
     assert formula == "AppliesTo(ThisSection, FoodCartsAndMobileVendors)"
     assert record["formula"] == formula
+    assert build_deontic_formula_from_ir(hydrated) == formula
 
     blocked = extract_normative_elements(
         "The Secretary shall publish the notice except as provided in section 552."
@@ -2824,7 +2858,7 @@ def test_ir_formula_builder_uses_detail_only_exemption_slots():
             "type": "exemption",
             "target": "emergency repairs",
             "requirement": "permit requirements",
-            "span": [0, 54],
+            "span": [0, 53],
         }
     ]
     field_spans = dict(element.get("field_spans") or {})
@@ -2832,6 +2866,9 @@ def test_ir_formula_builder_uses_detail_only_exemption_slots():
     field_spans["exemption_requirement"] = [34, 53]
     element["field_spans"] = field_spans
 
+    hydrated = LegalNormIR.from_parser_element(element)
+    assert hydrated.action == element["legal_frame"]["action"]
+    element = _without_parser_recovery(element)
     norm = LegalNormIR.from_parser_element(element)
     formula = build_deontic_formula_from_ir(norm)
     record = build_deontic_formula_record_from_ir(norm)
@@ -2845,6 +2882,7 @@ def test_ir_formula_builder_uses_detail_only_exemption_slots():
     assert norm.to_dict()["action"] == "permit requirements"
     assert formula == "ExemptFrom(EmergencyRepairs, PermitRequirements)"
     assert record["formula"] == formula
+    assert build_deontic_formula_from_ir(hydrated) == formula
     assert record["proof_ready"] is True
 
     blocked = extract_normative_elements(
@@ -2907,12 +2945,18 @@ def test_ir_formula_builder_uses_detail_only_penalty_sanction_slot():
         "min_amount": "$100",
         "max_amount": "$500",
         "recurrence": "per violation",
-        "span": [31, 97],
+        "span": [31, 100],
     }
     field_spans = dict(element.get("field_spans") or {})
-    field_spans["penalty"] = [31, 97]
+    field_spans["penalty"] = element["penalty"]["span"]
+    assert element["text"][31:100] == (
+        "civil fine of not less than $100 and not more than $500 per violation"
+    )
     element["field_spans"] = field_spans
 
+    hydrated = LegalNormIR.from_parser_element(element)
+    assert hydrated.action == element["legal_frame"]["action"]
+    element = _without_parser_recovery(element)
     norm = LegalNormIR.from_parser_element(element)
     formula = build_deontic_formula_from_ir(norm)
     record = build_deontic_formula_record_from_ir(norm)
@@ -2925,6 +2969,7 @@ def test_ir_formula_builder_uses_detail_only_penalty_sanction_slot():
         "O(∀x (Violation(x) → IncurCivilFineNotLessThan100AndNotMoreThan500PerViolation(x)))"
     )
     assert record["formula"] == formula
+    assert build_deontic_formula_from_ir(hydrated) == formula
     assert record["proof_ready"] is True
 
     blocked = extract_normative_elements(
@@ -2954,6 +2999,10 @@ def test_ir_formula_builder_preserves_detail_only_recipient_slot():
     field_spans["action_recipient"] = [38, 51]
     element["field_spans"] = field_spans
 
+    assert LegalNormIR.from_parser_element(element).recipient == "applicant"
+    element = _without_parser_recovery(element)
+    element["field_spans"]["action"] = [19, 34]
+    assert element["text"][19:34] == "send the notice"
     norm = LegalNormIR.from_parser_element(element)
     formula = build_deontic_formula_from_ir(norm)
     record = build_deontic_formula_record_from_ir(norm)
@@ -3022,19 +3071,10 @@ def test_ir_formula_builder_uses_detail_only_condition_and_exception_alias_slots
 
 
 def test_formula_record_preserves_capped_condition_slots_as_omitted_provenance():
-    element = dict(
-        extract_normative_elements(
-            "The Director shall issue a permit if all requirements are met."
-        )[0]
+    element, = extract_normative_elements(
+        "The Director shall issue a permit if all requirements are met, if fees are paid, if "
+        "inspection is complete, if notice is posted, if records are retained."
     )
-    element["condition_details"] = [
-        {"type": "if", "value": "all requirements are met", "span": [37, 61]},
-        {"type": "if", "value": "fees are paid", "span": [63, 76]},
-        {"type": "if", "value": "inspection is complete", "span": [78, 100]},
-        {"type": "if", "value": "notice is posted", "span": [102, 118]},
-        {"type": "if", "value": "records are retained", "span": [120, 140]},
-    ]
-    element["conditions"] = [record["value"] for record in element["condition_details"]]
 
     norm = LegalNormIR.from_parser_element(element)
     formula = build_deontic_formula_from_ir(norm)
@@ -3052,31 +3092,31 @@ def test_formula_record_preserves_capped_condition_slots_as_omitted_provenance()
             "field": "condition",
             "predicate": "NoticeIsPosted",
             "reason": "condition is preserved in IR but omitted from capped deontic formula antecedents",
-            "span": [102, 118],
+            "span": norm.conditions[3]["span"],
         },
         {
             "value": "records are retained",
             "field": "condition",
             "predicate": "RecordsAreRetained",
             "reason": "condition is preserved in IR but omitted from capped deontic formula antecedents",
-            "span": [120, 140],
+            "span": norm.conditions[4]["span"],
         },
     ]
+    assert len(norm.conditions) == 5
+    for item in norm.conditions:
+        start, end = item["span"]
+        assert norm.source_text[start:end] == item["raw_text"] == item["value"]
+    assert "formula_condition_cap_exceeded" in record["blockers"]
+    assert record["proof_ready"] is False
+    assert record["requires_validation"] is record["repair_required"] is True
+    assert record["deterministic_resolution"] == {}
 
 
 def test_formula_record_preserves_capped_exception_slots_as_omitted_provenance():
-    element = dict(
-        extract_normative_elements(
-            "The applicant shall obtain a permit unless approval is denied."
-        )[0]
+    element, = extract_normative_elements(
+        "The applicant shall obtain a permit unless approval is denied, unless the "
+        "application is incomplete, unless the fee is unpaid, unless the site is unsafe."
     )
-    element["exception_details"] = [
-        {"type": "unless", "value": "approval is denied", "span": [45, 63]},
-        {"type": "unless", "value": "the application is incomplete", "span": [65, 94]},
-        {"type": "unless", "value": "the fee is unpaid", "span": [96, 113]},
-        {"type": "unless", "value": "the site is unsafe", "span": [115, 133]},
-    ]
-    element["exceptions"] = [record["value"] for record in element["exception_details"]]
 
     norm = LegalNormIR.from_parser_element(element)
     formula = build_deontic_formula_from_ir(norm)
@@ -3092,9 +3132,17 @@ def test_formula_record_preserves_capped_exception_slots_as_omitted_provenance()
             "field": "exception",
             "predicate": "SiteIsUnsafe",
             "reason": "exception is preserved in IR but omitted from capped deontic formula antecedents",
-            "span": [115, 133],
+            "span": norm.exceptions[3]["span"],
         }
     ]
+    assert len(norm.exceptions) == 4
+    for item in norm.exceptions:
+        start, end = item["span"]
+        assert norm.source_text[start:end] == item["raw_text"] == item["value"]
+    assert "formula_exception_cap_exceeded" in record["blockers"]
+    assert record["proof_ready"] is False
+    assert record["requires_validation"] is record["repair_required"] is True
+    assert record["deterministic_resolution"] == {}
 
 
 def test_ir_formula_record_preserves_blocked_reference_exception_slots():
@@ -3776,13 +3824,10 @@ def test_external_resolved_reference_exception_formula_record_remains_blocked():
 
 
 def test_mixed_substantive_and_reference_exception_formula_record_remains_blocked():
-    element = extract_normative_elements(
-        "The Secretary shall publish the notice except as provided in section 552."
-    )[0]
-    element = dict(element)
-    element["exception_details"] = list(element["exception_details"]) + [
-        {"type": "unless", "value": "publication is impossible", "span": [0, 0]}
-    ]
+    element, = extract_normative_elements(
+        "The Secretary shall publish the notice unless publication is impossible, "
+        "except as provided in section 552."
+    )
     element["resolved_cross_references"] = [
         {
             "reference_type": "section",
@@ -3791,6 +3836,7 @@ def test_mixed_substantive_and_reference_exception_formula_record_remains_blocke
             "same_document": True,
         }
     ]
+
     norm = LegalNormIR.from_parser_element(element)
 
     record = build_deontic_formula_record_from_ir(norm)
@@ -3798,6 +3844,9 @@ def test_mixed_substantive_and_reference_exception_formula_record_remains_blocke
     assert record["proof_ready"] is False
     assert record["requires_validation"] is True
     assert record["deterministic_resolution"] == {}
+    assert len(norm.exceptions) == 2
+    assert "¬PublicationIsImpossible(x)" in record["formula"]
+    assert "formula_reference_exception_unresolved" in record["blockers"]
 
 
 def test_override_with_exception_formula_record_remains_blocked():
@@ -4178,7 +4227,7 @@ def test_parser_and_formula_capture_not_more_than_deadline():
     assert norm.temporal_constraints[0]["quantity"] == 10
     assert norm.temporal_constraints[0]["unit"] == "day"
     assert build_deontic_formula_from_ir(norm) == (
-        "O(∀x (Director(x) ∧ Deadline10DaysAfterApplicationIsComplete(x) → IssuePermit(x)))"
+        "O(∀x (Director(x) ∧ DeadlineNotMoreThan10DaysAfterApplicationIsComplete(x) → IssuePermit(x)))"
     )
 
 
@@ -4241,7 +4290,7 @@ def test_parser_and_formula_capture_upon_receipt_prerequisite():
         "span": [0, 30],
     } in element["procedure"]["event_relations"]
     assert build_deontic_formula_from_ir(norm) == (
-        "O(∀x (Bureau(x) ∧ ProcedureUponReceiptApplication(x) → InspectPremises(x)))"
+        "O(∀x (Bureau(x) ∧ ProcedureUponReceiptApplication(x) → InspectPremisesBeforeApproval(x)))"
     )
 
 
@@ -4257,7 +4306,7 @@ def test_non_receipt_procedure_ordering_does_not_add_receipt_prerequisite():
         relation.get("relation") != "triggered_by_receipt_of"
         for relation in element.get("procedure", {}).get("event_relations", [])
     )
-    assert formula == "O(∀x (Bureau(x) → InspectPremises(x)))"
+    assert formula == "O(∀x (Bureau(x) → InspectPremisesBeforeApproval(x)))"
     assert "ProcedureUponReceipt" not in formula
 
 
@@ -4267,12 +4316,12 @@ def test_after_notice_without_hearing_does_not_use_notice_and_hearing_prerequisi
     )[0]
     norm = LegalNormIR.from_parser_element(element)
 
-    assert norm.action == "adopt rules"
+    assert norm.action == "adopt rules after notice is mailed"
     assert all(
         constraint.get("temporal_kind") != "after_notice_and_hearing"
         for constraint in norm.temporal_constraints
     )
-    assert build_deontic_formula_from_ir(norm) == ("O(∀x (Commission(x) → AdoptRules(x)))")
+    assert build_deontic_formula_from_ir(norm) == ("O(∀x (Commission(x) → AdoptRulesAfterNoticeIsMailed(x)))")
 
 
 def test_parser_and_formula_capture_after_public_notice_and_hearing_prerequisite():
@@ -4307,13 +4356,13 @@ def test_after_public_notice_without_hearing_does_not_use_notice_and_hearing_pre
     )[0]
     norm = LegalNormIR.from_parser_element(element)
 
-    assert norm.action == "adopt rules"
+    assert norm.action == "adopt rules after public notice is mailed"
     assert all(
         constraint.get("temporal_kind") != "after_notice_and_hearing"
         for constraint in norm.temporal_constraints
     )
     formula = build_deontic_formula_from_ir(norm)
-    assert formula == "O(∀x (Commission(x) → AdoptRules(x)))"
+    assert formula == "O(∀x (Commission(x) → AdoptRulesAfterPublicNoticeIsMailed(x)))"
     assert "ProcedureAfterPublicNoticeAndHearing" not in formula
 
 
@@ -4831,30 +4880,10 @@ def test_substantive_subject_to_condition_remains_formula_antecedent():
 
 
 def test_multiple_substantive_conditions_remain_formula_antecedents():
-    element = extract_normative_elements(
-        "The Director shall issue a permit if all requirements are met."
-    )[0]
-    element = dict(element)
-    element["condition_details"] = [
-        {
-            "type": "if",
-            "value": "all requirements are met",
-            "raw_text": "all requirements are met",
-            "span": [37, 61],
-        },
-        {
-            "type": "when",
-            "value": "fees are paid",
-            "raw_text": "fees are paid",
-            "span": [0, 0],
-        },
-        {
-            "type": "provided_that",
-            "value": "inspection is complete",
-            "raw_text": "inspection is complete",
-            "span": [0, 0],
-        },
-    ]
+    element, = extract_normative_elements(
+        "The Director shall issue a permit if all requirements are met, "
+        "when fees are paid, provided that inspection is complete."
+    )
 
     norm = LegalNormIR.from_parser_element(element)
     formula = build_deontic_formula_from_ir(norm)
@@ -4865,17 +4894,18 @@ def test_multiple_substantive_conditions_remain_formula_antecedents():
         "∧ InspectionIsComplete(x) → IssuePermit(x)))"
     )
     assert build_deontic_formula(element) == formula
+    assert [row["clause_type"] for row in norm.conditions] == ["if", "when", "provided_that"]
 
 
 def test_duplicate_condition_aliases_are_not_repeated_in_formula():
-    element = extract_normative_elements(
-        "The Director shall issue a permit if all requirements are met."
-    )[0]
-    element = dict(element)
+    element, = extract_normative_elements(
+        "The Director shall issue a permit if all requirements are met, when fees are paid."
+    )
+    first, second = element["condition_details"]
     element["condition_details"] = [
-        {"type": "if", "value": "all requirements are met", "span": [37, 61]},
-        {"type": "if", "normalized_text": "all requirements are met", "span": [37, 61]},
-        {"type": "when", "value": "fees are paid", "span": [0, 0]},
+        {"type": "if", "value": first["raw_text"], "span": first["span"]},
+        {"type": "if", "normalized_text": first["normalized_text"], "span": first["span"]},
+        second,
     ]
 
     norm = LegalNormIR.from_parser_element(element)
@@ -4885,19 +4915,18 @@ def test_duplicate_condition_aliases_are_not_repeated_in_formula():
         "O(∀x (Director(x) ∧ AllRequirementsAreMet(x) ∧ FeesArePaid(x) → IssuePermit(x)))"
     )
     assert formula.count("AllRequirementsAreMet(x)") == 1
+    assert len(norm.conditions) == 3
+    assert norm.conditions[0]["span"] == norm.conditions[1]["span"]
 
 
 def test_reference_condition_filtering_preserves_other_substantive_conditions():
-    text = "Subject to section 552, the Secretary shall publish the notice."
-    element = extract_normative_elements(text)[0]
-    element = dict(element)
-    element["condition_details"] = [
-        {"type": "subject_to", "value": "section 552", "span": [11, 22]},
-        {"type": "if", "value": "notice is complete", "span": [0, 0]},
-        {"type": "when", "value": "publication is required", "span": [0, 0]},
-    ]
+    element, = extract_normative_elements(
+        "Subject to section 552, the Secretary shall publish the notice "
+        "if notice is complete, when publication is required."
+    )
+    start = element["text"].index("section 552")
     element["cross_reference_details"] = [
-        {"reference_type": "section", "target": "552", "span": [11, 22]}
+        {"reference_type": "section", "target": "552", "span": [start, start + len("section 552")]}
     ]
 
     norm = LegalNormIR.from_parser_element(element)
@@ -4910,6 +4939,10 @@ def test_reference_condition_filtering_preserves_other_substantive_conditions():
     assert "Section552" not in formula
     assert "cross_reference_requires_resolution" in norm.quality.parser_warnings
     assert norm.proof_ready is False
+    assert len(norm.conditions) == 3
+    record = build_deontic_formula_record_from_ir(norm)
+    assert record["proof_ready"] is False
+    assert "formula_reference_condition_unresolved" in record["blockers"]
 
 
 def test_resolved_reference_condition_formula_record_is_proof_ready_without_reference_predicate():
@@ -5227,6 +5260,7 @@ def test_ir_procedure_value_alias_uses_event_relations_without_formula_strengthe
         0
     ]
     element = dict(element)
+    start = element["text"].index("before approval")
     element["procedure"] = {
         "event_relations": [
             {
@@ -5234,7 +5268,7 @@ def test_ir_procedure_value_alias_uses_event_relations_without_formula_strengthe
                 "relation": "before",
                 "anchor_event": "issuance",
                 "raw_text": "before approval",
-                "span": [43, 58],
+                "span": [start, start + len("before approval")],
             }
         ]
     }
@@ -5243,7 +5277,7 @@ def test_ir_procedure_value_alias_uses_event_relations_without_formula_strengthe
     formula = build_deontic_formula_from_ir(norm)
 
     assert norm.procedure["value"] == "inspection before issuance"
-    assert formula == "O(∀x (Bureau(x) → InspectPremises(x)))"
+    assert formula == "O(∀x (Bureau(x) → InspectPremisesBeforeApproval(x)))"
     assert "ProcedureBeforeIssuance" not in formula
 
 
@@ -5260,28 +5294,34 @@ def test_ir_procedure_value_alias_falls_back_to_trigger_and_terminal_events():
 def test_ir_source_span_falls_back_to_support_span_for_legacy_elements():
     element = extract_normative_elements("The tenant must pay rent monthly.")[0]
     element = dict(element)
-    element.pop("source_span", None)
-    element["support_span"] = [4, 34]
+    source = element.pop("source_span")
+    assert source == [0, 32]
+    element["support_span"] = [4, 32]
+    element["support_text"] = element["text"][4:32]
+    assert LegalNormIR.from_parser_element(element).source_span.to_list() == source
+    element.pop("llm_repair")
 
     norm = LegalNormIR.from_parser_element(element)
 
-    assert norm.source_span.to_list() == [4, 34]
-    assert norm.support_span.to_list() == [4, 34]
-    assert norm.to_dict()["source_span"] == [4, 34]
-    assert norm.to_dict()["support_span"] == [4, 34]
+    assert norm.source_span.to_list() == [4, 32]
+    assert norm.support_span.to_list() == [4, 32]
+    assert norm.to_dict()["source_span"] == [4, 32]
+    assert norm.to_dict()["support_span"] == [4, 32]
     assert build_deontic_formula_from_ir(norm) == build_deontic_formula(element)
 
 
 def test_ir_explicit_source_span_still_takes_precedence_over_support_span():
     element = extract_normative_elements("The tenant must pay rent monthly.")[0]
     element = dict(element)
-    element["source_span"] = [0, 34]
-    element["support_span"] = [4, 34]
+    element["source_span"] = [0, 32]
+    element["support_span"] = [4, 32]
 
+    element["support_text"] = element["text"][4:32]
+    element["llm_repair"] = {"prompt_context": {"source_span": [4, 32]}}
     norm = LegalNormIR.from_parser_element(element)
 
-    assert norm.source_span.to_list() == [0, 34]
-    assert norm.support_span.to_list() == [4, 34]
+    assert norm.source_span.to_list() == [0, 32]
+    assert norm.support_span.to_list() == [4, 32]
 
 
 def test_detail_only_substantive_exception_infers_obligation_operator_for_resolution():
@@ -7365,7 +7405,7 @@ def test_public_participation_triggers_become_formula_prerequisites_without_acti
     assert "AdoptRuleAfterConsultationBoard" not in formula
 
 
-def test_assessment_imposition_light_verb_duties_export_operative_predicates():
+def test_assessment_and_civil_penalty_light_verbs_preserve_action_spans():
     examples = [
         (
             "The Director shall make an assessment of the fee.",
@@ -7574,7 +7614,7 @@ def test_classification_reclassification_light_verb_duties_export_operative_pred
     assert "exception_requires_scope_review" in blocked["llm_repair"]["reasons"]
 
 
-def test_redaction_anonymization_light_verb_duties_export_operative_predicates():
+def test_redaction_anonymization_light_verbs_for_file_and_index():
     examples = [
         (
             "The Agency shall perform redaction of the file.",
@@ -7850,7 +7890,7 @@ def test_enforcement_remedy_light_verb_duties_export_operative_predicates():
     assert "exception_requires_scope_review" in blocked["llm_repair"]["reasons"]
 
 
-def test_recordation_memorialization_light_verb_duties_export_operative_predicates():
+def test_recordation_memorialization_light_verbs_for_lien_and_order():
     examples = [
         (
             "The Clerk shall make a recordation of the lien.",
@@ -7891,7 +7931,7 @@ def test_recordation_memorialization_light_verb_duties_export_operative_predicat
     assert "exception_requires_scope_review" in blocked["llm_repair"]["reasons"]
 
 
-def test_ratification_confirmation_light_verb_duties_export_operative_predicates():
+def test_ratification_confirmation_light_verbs_for_agreement_and_order():
     examples = [
         (
             "The Council shall make a ratification of the agreement.",
@@ -8096,7 +8136,7 @@ def test_transcription_translation_light_verb_duties_export_operative_predicates
     assert "exception_requires_scope_review" in blocked["llm_repair"]["reasons"]
 
 
-def test_codification_recodification_light_verb_duties_export_operative_predicates():
+def test_codification_recodification_light_verbs_for_ordinance_and_chapter():
     examples = [
         (
             "The Clerk shall make a codification of the ordinance.",
@@ -8383,7 +8423,7 @@ def test_delegation_reservation_light_verb_duties_export_operative_predicates():
     assert "exception_requires_scope_review" in blocked["llm_repair"]["reasons"]
 
 
-def test_ratification_confirmation_light_verb_duties_export_operative_predicates():
+def test_ratification_confirmation_light_verbs_for_decision_and_order():
     examples = [
         (
             "The Board shall make a ratification of the decision.",
@@ -8465,7 +8505,7 @@ def test_codification_consolidation_light_verb_duties_export_operative_predicate
     assert "exception_requires_scope_review" in blocked["llm_repair"]["reasons"]
 
 
-def test_revocation_suspension_light_verb_duties_export_operative_predicates():
+def test_revocation_suspension_light_verbs_for_permit_and_license():
     examples = [
         (
             "The Director shall make a revocation of the permit.",
@@ -8822,9 +8862,14 @@ def test_assessment_imposition_light_verb_duties_export_operative_predicates():
         assert build_deontic_formula_from_ir(norm) == expected_formula
         assert record["formula"] == expected_formula
         assert rejected_predicate not in expected_formula
-        assert record["proof_ready"] is True
-        assert record["requires_validation"] is False
-        assert record["repair_required"] is False
+        # Normalizing a bare penalty does not establish its amount or sanction.
+        if action == "order imposition of the penalty":
+            assert "penalty_requires_amount_or_sanction_review" in record["blockers"]
+            assert record["proof_ready"] is False
+            assert record["requires_validation"] is record["repair_required"] is True
+        else:
+            assert record["proof_ready"] is True
+            assert record["requires_validation"] is record["repair_required"] is False
 
     blocked = extract_normative_elements(
         "The Secretary shall publish the notice except as provided in section 552."

@@ -7,6 +7,7 @@ formalization pass.
 
 import re
 import hashlib
+from datetime import date
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -162,9 +163,13 @@ _NAMED_CALENDAR_DATE = (
 )
 _PARENTHETICAL_LABEL = r"(?:\s*\([A-Za-z0-9]+\))*"
 _ACTION_TEMPORAL_CUT = (
-    rf"before\s+(?:{_CALENDAR_MONTH}|\d)"
-    rf"|after\s+(?:{_CALENDAR_MONTH}|\d|notice|consultation)"
-    rf"|on\s+(?:or\s+(?:before|after)\s+)?(?:{_CALENDAR_MONTH})\s+\d"
+    # Cut only a complete calendar or hearing phrase. A medial date
+    # (e.g. "file by June 1 and retain a copy") must not hide later words.
+    rf"(?:(?:(?:on\s+or\s+)?(?:before|after)|on|by)\s+{_NAMED_CALENDAR_DATE}"
+    r"|by\s+(?:\d{1,2}/\d{1,2}/|\d{1,2}-\d{1,2}-)\d{2,4}\w*"
+    r"|after\s+(?:public\s+)?notice\s+and\s+hearing)"
+    r"(?=\s*(?:[.;]|$)|,?\s+(?:if|when|where|provided\s+that|unless|except|without|subject\s+to)\b)"
+    r"|after\s+consultation"
     rf"|within\s+(?:{_DIGIT_DURATION}|every\s+subsequent\s+term\s+of\s+{_SPELLED_DURATION}|{_SPELLED_DURATION})"
 )
 _MODAL_RE = re.compile(
@@ -233,7 +238,7 @@ _MODAL_RE = re.compile(
         is\s+designated\s+to|are\s+designated\s+to|
         is\s+appointed\s+to|are\s+appointed\s+to|
         is\s+empowered\s+to|are\s+empowered\s+to|
-        may(?!\s+\d{1,2}(?:st|nd|rd|th)?(?:,\s*|\s+)\d{4}\b)|is\s+authorized\s+to|are\s+authorized\s+to|
+        may(?!\s+\d{1,2}(?:st|nd|rd|th)?\b)|is\s+authorized\s+to|are\s+authorized\s+to|
         is\s+permitted\s+to|are\s+permitted\s+to|
         is\s+entitled\s+to|are\s+entitled\s+to
     )
@@ -2243,6 +2248,12 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
         modal = re.sub(r"\s+", " ", match.group("modal").lower()).strip()
         norm_type, deontic_operator = classify_modal(modal)
         raw_subject = match.group("subject")
+        # The remainder of a calendar qualifier can resemble a second
+        # permission ("on or before May 31st"). A numeric action such as
+        # "may 3D print" without a calendar preposition is still a permission.
+        if (modal == "may" and match.group("action")[0].isdigit()
+                and re.search(r"\b(?:before|after|on|by)\s*$", raw_subject, re.I)):
+            continue
         coordinated = _coordinated_no_head(sentence, match)
         if coordinated:
             raw_subject = f"{coordinated} {raw_subject}"
@@ -6763,10 +6774,43 @@ def extract_temporal_constraint_details(sentence: str) -> List[Dict[str, Any]]:
     return extract_temporal_constraint_inventory(sentence)["retained"]
 
 
+def _possible_numeric_date(value: str) -> bool:
+    """Reject impossible dates without deciding whether day or month comes first."""
+    first, second, year = re.split(r"[/-]", value)
+    if len(year) not in (2, 4) or not value.isascii():
+        return False
+    # A two-digit year can belong to any century. 00 can be a leap year.
+    check_year = int(year) if len(year) == 4 else 2000 + int(year)
+    for month, day in ((first, second), (second, first)):
+        try:
+            date(check_year, int(month), int(day))
+        except ValueError:
+            continue
+        return True
+    return False
+
+
+def _possible_named_date(match: re.Match[str]) -> bool:
+    """Reject impossible dates without inventing a year for recurring dates."""
+    if not match.group(1).isascii():
+        return False
+    month = match.group(1).split()[0].lower()
+    # A yearless February 29 can occur. Check it against a leap year.
+    try:
+        date(
+            int(match["calendar_year"] or "2000"),
+            _CALENDAR_MONTH.split("|").index(month) + 1,
+            int(match["calendar_day"]),
+        )
+    except ValueError:
+        return False
+    return True
+
+
 def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
     """Expose temporal observations and the clauses that exclude them.
 
-    Retained details preserve the legacy extractor's order and content. Excluded
+    Retain extractor order and mark impossible dates as unsupported. Excluded
     details keep the same fields, together with every containing condition or
     exception. Spans are offsets into the original, unmodified sentence.
     """
@@ -6778,7 +6822,9 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
             value = match.group(1).strip().lower()
             raw_text = match.group(0).strip()
             kind = temporal_kind
-            if kind == "by_numeric_date" and match["numeric_year_tail"]:
+            if kind == "by_numeric_date" and (
+                match["numeric_year_tail"] or not _possible_numeric_date(value)
+            ):
                 kind = "unsupported_numeric_date"
             elif kind in ("before_date", "after_date", "by_date", "on_date"):
                 year = match["calendar_year"]
@@ -6787,6 +6833,7 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
                     or match["calendar_day_tail"]
                     or (year is not None and len(year) != 4)
                     or match["calendar_year_tail"]
+                    or not _possible_named_date(match)
                 ):
                     kind = "unsupported_named_date"
                 elif kind in ("before_date", "after_date") and raw_text[:2].casefold() == "on":
@@ -6974,7 +7021,10 @@ def _extract_clause_details(
 def build_formal_logic_record(element: Dict[str, Any]) -> Dict[str, Any]:
     """Build a single parquet-friendly row for formal-logic/proof pipelines."""
     source_id = element.get("source_id") or build_source_id(element)
-    formula = build_deontic_formula(element)
+    from ipfs_datasets_py.logic.deontic.formula_builder import parser_element_to_formula_record
+
+    current = parser_element_to_formula_record(element)
+    formula = current["formula"]
     identity = {
         "source_id": source_id,
         "formula": formula,
@@ -6984,6 +7034,19 @@ def build_formal_logic_record(element: Dict[str, Any]) -> Dict[str, Any]:
         json.dumps(identity, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()
     readiness = element.get("export_readiness") or build_export_readiness(element)
+    # Keep parser denial authoritative. Cached promotion cannot clear omissions
+    # or unsupported semantics in the formula we actually send to a prover.
+    blockers = list(readiness.get("blockers") or [])
+    validation = readiness.get("requires_validation", [])
+    if isinstance(validation, list):
+        validation = list(validation)
+    if not current["proof_ready"]:
+        blockers.extend(reason for reason in current["blockers"] if reason not in blockers)
+        if isinstance(validation, list):
+            if "human_or_llm_semantic_review" not in validation:
+                validation.append("human_or_llm_semantic_review")
+        else:
+            validation = True
     return {
         "formula_id": f"formula:{formula_hash[:24]}",
         "source_id": source_id,
@@ -6994,9 +7057,10 @@ def build_formal_logic_record(element: Dict[str, Any]) -> Dict[str, Any]:
         "formal_terms": element.get("formal_terms", {}),
         "logic_frame": element.get("logic_frame", {}),
         "legal_frame": element.get("legal_frame", {}),
-        "proof_candidate": bool(readiness.get("proof_ready")),
+        "proof_candidate": readiness.get("proof_ready") is True and current["proof_ready"],
         "formal_logic_targets": readiness.get("formal_logic_targets", []),
-        "requires_validation": readiness.get("requires_validation", []),
+        "blockers": blockers,
+        "requires_validation": validation,
         "parser_warnings": element.get("parser_warnings", []),
         "conflict_links": element.get("conflict_links", []),
         "enforcement_links": element.get("enforcement_links", []),
@@ -7087,8 +7151,8 @@ def build_proof_obligation_record(element: Dict[str, Any]) -> Dict[str, Any]:
         "proof_candidate": formal_record["proof_candidate"],
         "proof_systems": proof_systems,
         "blocked": not formal_record["proof_candidate"],
-        "blockers": readiness.get("blockers", []),
-        "requires_validation": readiness.get("requires_validation", []),
+        "blockers": formal_record["blockers"],
+        "requires_validation": formal_record["requires_validation"],
         "conflict_links": element.get("conflict_links", []),
         "enforcement_links": element.get("enforcement_links", []),
         "provenance": formal_record["provenance"],

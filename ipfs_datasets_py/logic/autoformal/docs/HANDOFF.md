@@ -111,13 +111,21 @@ admission receipt remains separate. The physical viewer and signed
 process controls used fictional inputs. Neither statutory worksheet
 has acquired a review.
 
-The broader formula checks retained 23 existing failures and two
-existing export failures. All 25 matched the original assertion messages.
-Two composite deadline cases passed after the fix. A third expectation
-now retains the explicit “no later than” comparator. Investigate the
-remaining procedure and condition projections before using those exports
-as evidence of semantic fidelity. Keep independent review, managed SQL
-validation and the installed Lean checks separate from these results.
+The earlier broader checks recorded 23 formula and two export failures.
+Preserve that result with its sources. The follow-up reproduced all 25,
+then exercised the [formula and queue safeguards](ARCHITECTURE.md#temporal-qualifiers-and-proof-readiness)
+on complete parser rows, sparse legacy rows and source-backed clauses.
+A hard formula blocker now prevents a legacy proof candidate even when a
+saved parser flag allows promotion. A bare penalty still requires review.
+
+The 63 focused cases passed after the calendar, duration, procedure,
+validation and confirmation changes. Seven previously shadowed formula
+tests now have distinct names. The source-withheld CI step runs both full
+[formula](../../../../tests/unit_tests/logic/deontic/test_deontic_formula_builder.py)
+and [export](../../../../tests/unit_tests/logic/deontic/test_deontic_exports.py)
+modules, including the unresolved-reference warnings and cap controls.
+These local software checks do not change either statutory worksheet,
+supply independent reviews or establish a new Lean result.
 
 ## Proof reuse across callers and invalidation
 

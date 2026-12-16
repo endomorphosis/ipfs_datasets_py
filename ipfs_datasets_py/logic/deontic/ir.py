@@ -7,6 +7,24 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 
+def temporal_boundary_splits_action(field_spans: object, item: object) -> bool:
+    """Recognize a calendar or hearing qualifier inside an unfinished action."""
+    if not isinstance(item, Mapping) or item.get("temporal_kind") not in (
+        "before_date", "after_date", "on_or_before_date", "on_or_after_date",
+        "on_date", "by_date", "by_numeric_date", "after_notice_and_hearing",
+    ):
+        return False
+    action = field_spans.get("action") if isinstance(field_spans, Mapping) else None
+    temporal = item.get("span")
+    if any(
+        not isinstance(span, (list, tuple)) or len(span) != 2
+        or any(type(offset) is not int for offset in span)
+        for span in (action, temporal)
+    ):
+        return False
+    return 0 <= action[0] < temporal[0] < temporal[1] < action[1]
+
+
 def _coerce_text_value(value: Any) -> str:
     """Return a stable text projection for mixed legacy/parser slot values."""
 

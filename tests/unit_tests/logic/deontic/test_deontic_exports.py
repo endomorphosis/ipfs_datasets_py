@@ -194,8 +194,8 @@ def test_deterministic_parser_capability_profiles_cover_deadlines_procedure_and_
         "sanction_clause",
     ]
     assert [record["formula"] for record in records] == [
-        "O(∀x (Director(x) ∧ Deadline10DaysAfterApplication(x) → IssuePermit(x)))",
-        "O(∀x (Bureau(x) ∧ ProcedureUponReceiptApplication(x) → InspectPremises(x)))",
+        "O(∀x (Director(x) ∧ DeadlineWithin10DaysAfterApplication(x) → IssuePermit(x)))",
+        "O(∀x (Bureau(x) ∧ ProcedureUponReceiptApplication(x) → InspectPremisesBeforeApproval(x)))",
         "O(∀x (Violation(x) → IncurCivilFineNotLessThan100AndNotMoreThan500PerViolation(x)))",
     ]
     assert [record["norm_type"] for record in records] == [
@@ -235,12 +235,12 @@ def test_deterministic_parser_capability_family_precedence_distinguishes_periods
         (
             "The Director shall issue a permit within 10 days after application.",
             "temporal_deadline_duty",
-            "O(∀x (Director(x) ∧ Deadline10DaysAfterApplication(x) → IssuePermit(x)))",
+            "O(∀x (Director(x) ∧ DeadlineWithin10DaysAfterApplication(x) → IssuePermit(x)))",
         ),
         (
             "Upon receipt of an application, the Bureau shall inspect the premises before approval.",
             "procedural_event_duty",
-            "O(∀x (Bureau(x) ∧ ProcedureUponReceiptApplication(x) → InspectPremises(x)))",
+            "O(∀x (Bureau(x) ∧ ProcedureUponReceiptApplication(x) → InspectPremisesBeforeApproval(x)))",
         ),
         (
             "This section applies to food carts.",
@@ -1620,7 +1620,7 @@ def test_ir_procedure_event_relation_records_preserve_ordering_provenance_withou
     assert before_record["relation_record"]["relation"] == "before"
 
     formula = build_deontic_formula_from_ir(norm)
-    assert formula == "O(∀x (Bureau(x) ∧ ProcedureUponReceiptApplication(x) → InspectPremises(x)))"
+    assert formula == "O(∀x (Bureau(x) ∧ ProcedureUponReceiptApplication(x) → InspectPremisesBeforeApproval(x)))"
     assert "ProcedureBeforeIssuance" not in formula
 
 
@@ -2210,6 +2210,7 @@ def test_formula_resolved_substantive_exception_is_not_active_repair_detail():
     assert details[0]["active_repair_warnings"] == [
         "cross_reference_requires_resolution",
         "exception_requires_scope_review",
+        "formula_reference_exception_unresolved",
     ]
 
 
@@ -3487,8 +3488,9 @@ def test_parser_elements_for_metrics_clears_only_formula_resolved_repair_markers
     ]
     assert [row["repair_required_warnings"] for row in rows[:3]] == [[], [], []]
     assert [row["active_repair_warnings"] for row in rows[:3]] == [[], [], []]
-    assert rows[3]["repair_required_warnings"] == rows[3]["parser_warnings"]
-    assert rows[3]["active_repair_warnings"] == rows[3]["parser_warnings"]
+    expected = [*rows[3]["parser_warnings"], "formula_reference_exception_unresolved"]
+    assert rows[3]["repair_required_warnings"] == expected
+    assert rows[3]["active_repair_warnings"] == expected
     assert rows[3]["llm_repair"]["reasons"]
     assert rows[3]["llm_repair"].get("prompt_context")
 
@@ -3547,8 +3549,10 @@ def test_active_repair_details_ignore_formula_resolved_rows():
     assert detail["active_repair_warnings"] == [
         "cross_reference_requires_resolution",
         "exception_requires_scope_review",
+        "formula_reference_exception_unresolved",
     ]
-    assert detail["parser_warnings"] == detail["active_repair_warnings"]
+    assert detail["parser_warnings"] == elements[3]["parser_warnings"]
+    assert "formula_reference_exception_unresolved" not in detail["parser_warnings"]
     assert detail["llm_repair"]["required"] is True
     assert "cross_reference_requires_resolution" in detail["llm_repair"]["reasons"]
     assert detail["llm_repair"].get("prompt_context")
@@ -3593,6 +3597,7 @@ def test_active_repair_summary_counts_only_unresolved_repair_probes():
     assert summary["repair_required_details"][0]["active_repair_warnings"] == [
         "cross_reference_requires_resolution",
         "exception_requires_scope_review",
+        "formula_reference_exception_unresolved",
     ]
     assert summary["repair_required_details"][0]["deterministic_resolution"] == {}
 
@@ -3634,6 +3639,7 @@ def test_normalize_repair_required_details_filters_formula_resolved_raw_details(
     assert details[0]["active_repair_warnings"] == [
         "cross_reference_requires_resolution",
         "exception_requires_scope_review",
+        "formula_reference_exception_unresolved",
     ]
     assert details[0]["deterministic_resolution"] == {}
     assert details[0]["llm_repair"]["required"] is True
@@ -3648,7 +3654,9 @@ def test_normalize_repair_required_details_adds_missing_active_projected_detail(
 
     assert len(details) == 1
     assert details[0]["source_id"] == element["source_id"]
-    assert details[0]["active_repair_warnings"] == element["parser_warnings"]
+    assert details[0]["active_repair_warnings"] == [
+        *element["parser_warnings"], "formula_reference_exception_unresolved"
+    ]
     assert details[0]["deterministic_resolution"] == {}
 
 
@@ -3701,6 +3709,7 @@ def test_normalize_repair_required_evaluation_filters_formula_resolved_details()
     assert detail["active_repair_warnings"] == [
         "cross_reference_requires_resolution",
         "exception_requires_scope_review",
+        "formula_reference_exception_unresolved",
     ]
     assert detail["deterministic_resolution"] == {}
 
@@ -4142,6 +4151,7 @@ def test_normalize_repair_required_evaluation_recovers_parser_rows_from_samples(
     assert normalized["repair_required_details"][0]["active_repair_warnings"] == [
         "cross_reference_requires_resolution",
         "exception_requires_scope_review",
+        "formula_reference_exception_unresolved",
     ]
     assert normalized["metrics"]["repair_required_count"] == 1
     assert normalized["metrics"]["repair_required_rate"] == 0.25
@@ -4204,6 +4214,7 @@ def test_normalize_repair_required_evaluation_recovers_parser_rows_from_repair_p
     assert detail["active_repair_warnings"] == [
         "cross_reference_requires_resolution",
         "exception_requires_scope_review",
+        "formula_reference_exception_unresolved",
     ]
     assert detail["deterministic_resolution"] == {}
     assert normalized["metrics"]["repair_required_count"] == 1
@@ -4291,6 +4302,7 @@ def test_normalize_repair_required_evaluation_preserves_rich_prompt_context_slot
     assert detail["active_repair_warnings"] == [
         "cross_reference_requires_resolution",
         "exception_requires_scope_review",
+        "formula_reference_exception_unresolved",
     ]
     assert detail["deterministic_resolution"] == {}
     assert normalized["metrics"]["repair_required_count"] == 1
@@ -4378,7 +4390,7 @@ def test_normalize_repair_required_evaluation_recovers_stalled_detail_payload_sh
     ]
     assert (
         normalized["repair_required_details"][0]["active_repair_warnings"]
-        == unresolved["parser_warnings"]
+        == [*unresolved["parser_warnings"], "formula_reference_exception_unresolved"]
     )
     assert normalized["metrics"]["repair_required_count"] == 1
     assert normalized["metrics"]["coverage_gaps"] == []
@@ -4451,7 +4463,7 @@ def test_normalize_repair_required_evaluation_recovers_detail_only_rows_without_
     ]
     assert (
         normalized["repair_required_details"][0]["active_repair_warnings"]
-        == unresolved["parser_warnings"]
+        == [*unresolved["parser_warnings"], "formula_reference_exception_unresolved"]
     )
     assert normalized["metrics"]["repair_required_count"] == 1
     assert normalized["metrics"]["coverage_gaps"] == []
@@ -5488,6 +5500,7 @@ def test_metrics_projection_keeps_context_only_document_text_mismatch_blocked():
     assert projected[0]["active_repair_warnings"] == [
         "cross_reference_requires_resolution",
         "exception_requires_scope_review",
+        "formula_reference_exception_unresolved",
     ]
     assert projected[0]["export_readiness"]["formula_repair_required"] is True
     assert parser_element_has_active_repair(projected[0]) is True

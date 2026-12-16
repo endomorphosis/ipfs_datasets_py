@@ -26,6 +26,36 @@ use reflexivity for literal commitments. Both paths test string
 nonemptiness by UTF-8 byte count, which avoids reducing a list of
 characters in the kernel.
 
+## Temporal qualifiers and proof readiness
+
+For LIR-07 and LIR-23, the [deontic parser](../../deontic/utils/deontic_parser.py)
+keeps a complete date or hearing qualifier separate from the action at
+a clause boundary. In “file by June 12 and archive the record”, cutting
+at the date would drop the second instruction. The parser retains the
+action and the [IR](../../deontic/ir.py) uses the two spans to detect
+this unresolved attachment. Formula promotion stops, and the
+[typed compiler](../../legal_ir/canonical_compiler.py) abstains on
+that qualifier. The compiler records projection revision v9. Keep earlier
+outputs with their original compiler configuration and sources.
+
+The [formula builder](../../deontic/formula_builder.py) preserves the
+calendar relation, numeric field boundaries and duration comparator.
+Numeric dates must be possible in at least one day/month order. This
+check leaves locale and century undecided. February 29 without a year
+is possible. A date the parser marks unsupported stays in the evidence
+and blocks promotion. The check covers the parser’s named calendar and
+numeric `by` forms. It does not compute a legal deadline.
+
+All distinct supported temporal predicates and explicit procedure
+prerequisites survive rendering. Ordering alone remains provenance.
+The existing three-condition and three-exception limits still apply.
+An omitted substantive predicate blocks the formula. The legacy proof
+queue now requires both parser permission and current formula readiness.
+It preserves the caller’s Boolean or list validation format. The
+[typed exports](../../deontic/exports.py) keep parser diagnostics
+separate from active formula blockers. Eligibility for checking supplies
+no proof or legal review.
+
 ## Proof feedback and evaluation
 
 The [proof router](../../integration/reasoning/legal_ir_proof_router.py)

@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-typed-temporal-surfaces/v8"
-"""Version complete typed temporal surfaces and Unicode identity matching."""
+ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-typed-calendar-boundaries/v9"
+"""Version typed temporal surfaces, calendar validation and action boundaries."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -527,6 +527,8 @@ def _project_legal_norms(
     norms: Sequence[object],
     vocabulary: CanonicalAtomVocabulary,
 ) -> tuple[tuple[_ProjectedRule, ...], tuple[_UnsupportedProjection, ...]]:
+    from ipfs_datasets_py.logic.deontic.ir import temporal_boundary_splits_action
+
     if not isinstance(vocabulary, CanonicalAtomVocabulary):
         raise CanonicalContractError("vocabulary must be CanonicalAtomVocabulary")
     if not isinstance(norms, Sequence) or isinstance(norms, (str, bytes, bytearray)):
@@ -643,8 +645,11 @@ def _project_legal_norms(
                 )
             )
 
+        # A medial calendar or hearing phrase leaves unresolved words in
+        # the action. A close lexical object match cannot discard them.
         temporal_atoms = [
-            _temporal_atom(item, vocabulary.qualifiers)
+            "" if temporal_boundary_splits_action(data.get("field_spans"), item)
+            else _temporal_atom(item, vocabulary.qualifiers)
             for item in temporal
             if _clean_text(" ".join(_flatten_strings(item)))
         ]

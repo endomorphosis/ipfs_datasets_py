@@ -198,3 +198,73 @@ def test_frame_renderer_is_not_reported_as_using_deontic_antecedent_caps():
     record = build_deontic_formula_record_from_ir(norm)
     assert record["formula"].startswith("AppliesTo(")
     assert not set(record["blockers"]) & MARKERS
+
+
+@pytest.mark.parametrize("count", [3, 4, 5])
+def test_every_distinct_deadline_remains_in_the_formula(count):
+    phrases = [f"within {n} days" for n in range(2, count + 2)]
+    source = "The Director shall issue a permit " + ", ".join(phrases) + "."
+    row, = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(row)
+    assert [item["raw_text"] for item in norm.temporal_constraints] == phrases
+    record = build_deontic_formula_record_from_ir(norm)
+    for n in range(2, count + 2):
+        assert record["formula"].count(f"DeadlineWithin{n}Days(x)") == 1
+    assert record["proof_ready"] is True
+    assert record["formula"] == build_deontic_formula_from_ir(norm)
+
+
+def test_fourth_explicit_prerequisite_survives_aliases_and_ordering():
+    from ipfs_datasets_py.logic.deontic.exports import build_procedure_event_records_from_ir
+
+    anchors = ["application", "report", "notice", "certificate"]
+    source = ", ".join(f"Upon receipt of the {anchor}" for anchor in anchors)
+    source += ", the Bureau shall inspect the premises before approval."
+    row, = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(row)
+    relations = []
+    for anchor in anchors:
+        phrase = f"Upon receipt of the {anchor}"
+        start = source.index(phrase)
+        relations.append({
+            "event": "inspection", "relation": "triggered_by_receipt_of",
+            "anchor_event": anchor, "raw_text": phrase, "span": [start, start + len(phrase)],
+        })
+    relations.append(dict(relations[0]))
+    start = source.index("before approval")
+    relations.append({
+        "event": "inspection", "relation": "before", "anchor_event": "issuance",
+        "raw_text": "before approval", "span": [start, start + len("before approval")],
+    })
+    norm = replace(norm, procedure={"event_relations": relations})
+    formula = build_deontic_formula_from_ir(norm)
+    events = build_procedure_event_records_from_ir(norm)
+    assert [event["is_formula_antecedent"] for event in events] == [True] * 5 + [False]
+    for anchor in anchors:
+        assert formula.count(f"ProcedureUponReceipt{anchor.title()}(x)") == 1
+    assert "ProcedureBefore" not in formula
+
+
+@pytest.mark.parametrize("comparator, prefix", [
+    ("at least", "AtLeast"), ("a minimum of", "Minimum"),
+    ("no more than", "NoMoreThan"), ("not more than", "NotMoreThan"),
+])
+def test_duration_bounds_keep_comparator_in_predicate(comparator, prefix):
+    source = f"The Director shall retain logs for {comparator} 5 days."
+    element, = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(element)
+    record = build_deontic_formula_record_from_ir(norm)
+    assert f"Deadline{prefix}5Days(x)" in record["formula"]
+    assert "Deadline5Days(x)" not in record["formula"]
+
+
+@pytest.mark.parametrize("kind, expected", [
+    ("minimum_duration", "Minimum"),
+    ("no_more_than", "NoMoreThan"),
+    ("not_more_than", "NotMoreThan"),
+])
+def test_structured_duration_bound_without_raw_text_retains_direction(kind, expected):
+    item = {"type": "deadline", "temporal_kind": kind, "value": "5 days"}
+    norm = replace(source_norm(), temporal_constraints=[item])
+    formula = build_deontic_formula_from_ir(norm)
+    assert f"Deadline{expected}5Days(x)" in formula

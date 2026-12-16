@@ -19,6 +19,7 @@ on:
       - "tests/integration/logic/test_canonical_semantic_roundtrip.py"
       - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
       - "tests/unit_tests/logic/deontic/test_deontic_formula_builder.py"
+      - "tests/unit_tests/logic/deontic/test_deontic_exports.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
       - "ipfs_datasets_py/logic/autoformal/**"
@@ -92,6 +93,7 @@ on:
       - "tests/integration/logic/test_canonical_semantic_roundtrip.py"
       - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
       - "tests/unit_tests/logic/deontic/test_deontic_formula_builder.py"
+      - "tests/unit_tests/logic/deontic/test_deontic_exports.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
       - "ipfs_datasets_py/logic/autoformal/**"
@@ -708,12 +710,10 @@ jobs:
           tests/unit/logic/test_deontic_reference_readiness_integration.py \
           tests/unit/logic/test_temporal_constraint_inventory.py \
           tests/unit/logic/test_family_qualification.py \
-          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py::test_deadline_with_a_different_trigger_is_not_a_composite_alias \
-          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py::test_absent_adjective_in_consultation_target_survives_exception_boundary \
-          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py::test_composite_deadline_drops_only_matching_within_alias \
-          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py::test_parser_and_formula_capture_whichever_is_earlier_deadline \
-          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py::test_parser_and_formula_capture_whichever_is_later_deadline \
-          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py::test_parser_and_formula_capture_no_later_than_deadline \
+          tests/unit/logic/test_deontic_formula_omission_integration.py \
+          tests/unit/logic/test_deontic_formula_omission_readiness.py \
+          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py \
+          tests/unit_tests/logic/deontic/test_deontic_exports.py \
           tests/unit/logic/formalization/autoencoder/test_alignment_richer_experiment.py::test_foreign_construction_cannot_score_as_the_selected_panel_input \
           tests/unit/logic/formalization/autoencoder/test_alignment_richer_experiment.py::test_retained_construction_alias_cannot_change_a_later_panel_score \
           tests/unit_tests/logic/deontic/test_legal_norm_ir.py \

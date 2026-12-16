@@ -40,6 +40,8 @@ def _formula_validation_blockers(record: Mapping[str, Any] | None) -> List[str]:
     return [
         blocker for blocker in record.get("blockers", [])
         if blocker in {
+            "formula_calendar_date_unresolved",
+            "formula_temporal_scope_unresolved",
             "formula_condition_cap_exceeded",
             "formula_exception_cap_exceeded",
             "formula_external_applicability_unresolved",

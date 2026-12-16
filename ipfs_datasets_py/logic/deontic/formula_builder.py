@@ -7,7 +7,7 @@ from dataclasses import replace
 from functools import lru_cache
 from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
-from .ir import LegalNormIR, canonical_modality_operator
+from .ir import LegalNormIR, canonical_modality_operator, temporal_boundary_splits_action
 
 
 _MENTAL_STATE_TERMS = {
@@ -2520,8 +2520,16 @@ def build_deontic_formula_record_from_ir(norm: LegalNormIR) -> Dict[str, Any]:
     )
     coordination_evidence = _unresolved_coordination_evidence(norm)
     coordination_blockers = ["formula_coordination_scope_unresolved"] if coordination_evidence else []
+    temporal_blockers = []
+    if any(
+        item.get("temporal_kind") in ("unsupported_named_date", "unsupported_numeric_date")
+        for item in norm.temporal_constraints if isinstance(item, Mapping)
+    ):
+        temporal_blockers.append("formula_calendar_date_unresolved")
+    if any(temporal_boundary_splits_action(norm.field_spans, item) for item in norm.temporal_constraints):
+        temporal_blockers.append("formula_temporal_scope_unresolved")
     hard_blockers = (
-        cap_blockers + reference_blockers + inline_blockers
+        cap_blockers + temporal_blockers + reference_blockers + inline_blockers
         + duty_scope_blockers + coordination_blockers
     )
     if hard_blockers:
@@ -2991,12 +2999,12 @@ def _formula_temporal_predicates(items: Iterable[Dict[str, Any]]) -> List[str]:
     for item in items:
         if not isinstance(item, dict):
             continue
-        predicate = normalize_predicate_name(_temporal_predicate_text(item))
+        predicate = _temporal_predicate_name(item)
         if not predicate or predicate == "P" or predicate in seen:
             continue
         predicates.append(predicate)
         seen.add(predicate)
-    return _suppress_subsumed_whichever_deadlines(predicates)[:3]
+    return _suppress_subsumed_whichever_deadlines(predicates)
 
 
 def _formula_procedure_predicates(procedure: Dict[str, Any]) -> List[str]:
@@ -3031,7 +3039,7 @@ def _formula_procedure_predicates(procedure: Dict[str, Any]) -> List[str]:
             predicates.append(predicate)
             seen.add(predicate)
 
-    return predicates[:3]
+    return predicates
 
 
 def _procedure_trigger_formula_prefix(relation: str) -> str:
@@ -3818,6 +3826,33 @@ def _is_reference_exception(
     if _LEGAL_REFERENCE_TEXT_RE.search(normalized):
         return normalized.startswith(("as provided", "provided in", "under ", "pursuant to "))
     return any(reference and reference in normalized for reference in reference_values)
+
+
+def _temporal_predicate_name(item: Dict[str, Any]) -> str:
+    """Preserve typed comparators and field boundaries lost by stop-word removal."""
+    kind = item.get("temporal_kind")
+    value = str(item.get("value") or item.get("raw_text") or "").strip()
+    if kind in (
+        "before_date", "after_date", "on_or_before_date", "on_or_after_date",
+        "by_date", "on_date", "by_numeric_date",
+    ) and value:
+        relation = kind.removesuffix("_date").removesuffix("_numeric").replace("_", " ")
+        payload = " ".join(value.lower().split()).removeprefix(relation + " ")
+        # 1/23 and 12/3 must remain distinct. Do not infer a numeric date locale.
+        payload = payload.replace("/", " slash ").replace("-", " dash ")
+        prefix = normalize_predicate_name(item.get("type") or "Temporal")
+        return prefix + relation.title().replace(" ", "") + _normalize_duration_term(payload)
+    if kind in ("not_more_than", "no_more_than", "minimum_duration") and value:
+        prefix = normalize_predicate_name(item.get("type") or "Temporal")
+        if kind == "minimum_duration":
+            raw = str(item.get("raw_text") or value).strip()
+            label = "AtLeast" if re.match(r"at\s+least\b", raw, re.I) else "Minimum"
+            value = re.sub(r"^(?:at\s+least|(?:a\s+)?minimum\s+of)\s+", "", value, flags=re.I)
+        else:
+            label = "NoMoreThan" if kind == "no_more_than" else "NotMoreThan"
+            value = re.sub(r"^(?:no|not)\s+more\s+than\s+", "", value, flags=re.I)
+        return prefix + label + _normalize_duration_term(value)
+    return normalize_predicate_name(_temporal_predicate_text(item))
 
 
 def _temporal_predicate_text(item: Dict[str, Any]) -> str:
@@ -5838,42 +5873,6 @@ def _normalize_recordation_memorialization_light_verb_action(action_text: str) -
     return text
 
 
-def _normalize_ratification_confirmation_light_verb_action(action_text: str) -> str:
-    """Project ratification and confirmation nominalizations."""
-
-    text = str(action_text or "").strip()
-    if not text:
-        return text
-
-    ratification_patterns = [
-        r"^(?:make|makes|made|making|complete|completes|completed|completing|enter|enters|entered|entering|issue|issues|issued|issuing|approve|approves|approved|approving|adopt|adopts|adopted|adopting)\s+"
-        r"(?:a\s+|the\s+)?ratification\s+(?:of|for)\s+(?:the\s+)?(.+)$",
-        r"^(?:make|makes|made|making|complete|completes|completed|completing|enter|enters|entered|entering|issue|issues|issued|issuing|approve|approves|approved|approving|adopt|adopts|adopted|adopting)\s+"
-        r"ratifications\s+(?:of|for)\s+(?:the\s+)?(.+)$",
-        r"^ratification\s+(?:of|for)\s+(?:the\s+)?(.+)$",
-    ]
-    for pattern in ratification_patterns:
-        match = _compiled_normalization_pattern(pattern).match(text)
-        if match:
-            target = _normalized_light_verb_target(match.group(1))
-            return f"ratify {target}" if target else text
-
-    confirmation_patterns = [
-        r"^(?:make|makes|made|making|complete|completes|completed|completing|enter|enters|entered|entering|issue|issues|issued|issuing|provide|provides|provided|providing|approve|approves|approved|approving)\s+"
-        r"(?:a\s+|the\s+)?confirmation\s+(?:of|for)\s+(?:the\s+)?(.+)$",
-        r"^(?:make|makes|made|making|complete|completes|completed|completing|enter|enters|entered|entering|issue|issues|issued|issuing|provide|provides|provided|providing|approve|approves|approved|approving)\s+"
-        r"confirmations\s+(?:of|for)\s+(?:the\s+)?(.+)$",
-        r"^confirmation\s+(?:of|for)\s+(?:the\s+)?(.+)$",
-    ]
-    for pattern in confirmation_patterns:
-        match = _compiled_normalization_pattern(pattern).match(text)
-        if match:
-            target = _normalized_light_verb_target(match.group(1))
-            return f"confirm {target}" if target else text
-
-    return text
-
-
 def _normalize_attestation_notarization_light_verb_action(action_text: str) -> str:
     """Project attestation and notarization nominalizations."""
 
@@ -6270,42 +6269,6 @@ def _normalize_delegation_reservation_light_verb_action(action_text: str) -> str
         if match:
             target = _normalized_light_verb_target(match.group(1))
             return f"reserve {target}" if target else text
-
-    return text
-
-
-def _normalize_ratification_confirmation_light_verb_action(action_text: str) -> str:
-    """Project ratification and confirmation nominalizations."""
-
-    text = str(action_text or "").strip()
-    if not text:
-        return text
-
-    ratification_patterns = [
-        r"^(?:make|makes|made|making|complete|completes|completed|completing|perform|performs|performed|performing|effect|effects|effected|effecting|execute|executes|executed|executing|issue|issues|issued|issuing|approve|approves|approved|approving|record|records|recorded|recording)\s+"
-        r"(?:a\s+|the\s+)?ratification\s+(?:of|for)\s+(?:the\s+)?(.+)$",
-        r"^(?:make|makes|made|making|complete|completes|completed|completing|perform|performs|performed|performing|effect|effects|effected|effecting|execute|executes|executed|executing|issue|issues|issued|issuing|approve|approves|approved|approving|record|records|recorded|recording)\s+"
-        r"ratifications\s+(?:of|for)\s+(?:the\s+)?(.+)$",
-        r"^ratification\s+(?:of|for)\s+(?:the\s+)?(.+)$",
-    ]
-    for pattern in ratification_patterns:
-        match = _compiled_normalization_pattern(pattern).match(text)
-        if match:
-            target = _normalized_light_verb_target(match.group(1))
-            return f"ratify {target}" if target else text
-
-    confirmation_patterns = [
-        r"^(?:make|makes|made|making|complete|completes|completed|completing|perform|performs|performed|performing|effect|effects|effected|effecting|execute|executes|executed|executing|issue|issues|issued|issuing|approve|approves|approved|approving|record|records|recorded|recording|provide|provides|provided|providing)\s+"
-        r"(?:a\s+|the\s+)?confirmation\s+(?:of|for)\s+(?:the\s+)?(.+)$",
-        r"^(?:make|makes|made|making|complete|completes|completed|completing|perform|performs|performed|performing|effect|effects|effected|effecting|execute|executes|executed|executing|issue|issues|issued|issuing|approve|approves|approved|approving|record|records|recorded|recording|provide|provides|provided|providing)\s+"
-        r"confirmations\s+(?:of|for)\s+(?:the\s+)?(.+)$",
-        r"^confirmation\s+(?:of|for)\s+(?:the\s+)?(.+)$",
-    ]
-    for pattern in confirmation_patterns:
-        match = _compiled_normalization_pattern(pattern).match(text)
-        if match:
-            target = _normalized_light_verb_target(match.group(1))
-            return f"confirm {target}" if target else text
 
     return text
 
@@ -7251,9 +7214,9 @@ def _normalize_ratification_confirmation_light_verb_action(action_text: str) -> 
             return f"ratify {target}" if target else text
 
     confirmation_patterns = [
-        r"^(?:make|makes|made|making|complete|completes|completed|completing|perform|performs|performed|performing|execute|executes|executed|executing|provide|provides|provided|providing|record|records|recorded|recording|require|requires|required|requiring|order|orders|ordered|ordering|authorize|authorizes|authorized|authorizing|approve|approves|approved|approving|create|creates|created|creating|maintain|maintains|maintained|maintaining|conduct|conducts|conducted|conducting|prepare|prepares|prepared|preparing)\s+"
+        r"^(?:make|makes|made|making|complete|completes|completed|completing|perform|performs|performed|performing|execute|executes|executed|executing|issue|issues|issued|issuing|provide|provides|provided|providing|record|records|recorded|recording|require|requires|required|requiring|order|orders|ordered|ordering|authorize|authorizes|authorized|authorizing|approve|approves|approved|approving|create|creates|created|creating|maintain|maintains|maintained|maintaining|conduct|conducts|conducted|conducting|prepare|prepares|prepared|preparing)\s+"
         r"(?:an?\s+|the\s+)?confirmation\s+(?:of|for)\s+(?:the\s+)?(.+)$",
-        r"^(?:make|makes|made|making|complete|completes|completed|completing|perform|performs|performed|performing|execute|executes|executed|executing|provide|provides|provided|providing|record|records|recorded|recording|require|requires|required|requiring|order|orders|ordered|ordering|authorize|authorizes|authorized|authorizing|approve|approves|approved|approving|create|creates|created|creating|maintain|maintains|maintained|maintaining|conduct|conducts|conducted|conducting|prepare|prepares|prepared|preparing)\s+"
+        r"^(?:make|makes|made|making|complete|completes|completed|completing|perform|performs|performed|performing|execute|executes|executed|executing|issue|issues|issued|issuing|provide|provides|provided|providing|record|records|recorded|recording|require|requires|required|requiring|order|orders|ordered|ordering|authorize|authorizes|authorized|authorizing|approve|approves|approved|approving|create|creates|created|creating|maintain|maintains|maintained|maintaining|conduct|conducts|conducted|conducting|prepare|prepares|prepared|preparing)\s+"
         r"confirmations\s+(?:of|for)\s+(?:the\s+)?(.+)$",
         r"^confirmation\s+(?:of|for)\s+(?:the\s+)?(.+)$",
     ]
