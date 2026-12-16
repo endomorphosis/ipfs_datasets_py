@@ -7,7 +7,12 @@ from dataclasses import replace
 from functools import lru_cache
 from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
-from .ir import LegalNormIR, canonical_modality_operator, temporal_boundary_splits_action
+from .ir import (
+    ACTION_UPPER_BOUND_UNREPRESENTED,
+    LegalNormIR,
+    canonical_modality_operator,
+    temporal_boundary_splits_action,
+)
 
 
 _MENTAL_STATE_TERMS = {
@@ -2528,9 +2533,12 @@ def build_deontic_formula_record_from_ir(norm: LegalNormIR) -> Dict[str, Any]:
         temporal_blockers.append("formula_calendar_date_unresolved")
     if any(temporal_boundary_splits_action(norm.field_spans, item) for item in norm.temporal_constraints):
         temporal_blockers.append("formula_temporal_scope_unresolved")
+    upper_bound_blockers = (
+        [ACTION_UPPER_BOUND_UNREPRESENTED] if norm.has_unrepresented_action_upper_bound else []
+    )
     hard_blockers = (
         cap_blockers + temporal_blockers + reference_blockers + inline_blockers
-        + duty_scope_blockers + coordination_blockers
+        + duty_scope_blockers + coordination_blockers + upper_bound_blockers
     )
     if hard_blockers:
         # Neither parser promotion nor saved readiness can attest omitted

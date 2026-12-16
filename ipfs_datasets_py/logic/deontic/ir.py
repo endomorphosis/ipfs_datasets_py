@@ -7,6 +7,78 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 
+ACTION_UPPER_BOUND_UNREPRESENTED = "action_upper_bound_unrepresented"
+_ACTION_UPPER_BOUND = re.compile(r"\b(no|not)\s+more\s+than\b", re.IGNORECASE)
+# Group 1 is the complete duration consumed by the temporal parser. A day
+# prefix in "3 day-shift trainees" must never qualify as a time limit.
+ACTION_UPPER_BOUND_TIME_PATTERN = (
+    r"\s+((?P<quantity>\d+)\s+(?:(?P<calendar>business|calendar)\s+)?"
+    r"(?P<unit>day|week|month|year)s?(?:\s+after\s+.+?)?)"
+    r"(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)"
+)
+_UPPER_BOUND_TIME = re.compile(ACTION_UPPER_BOUND_TIME_PATTERN, re.IGNORECASE)
+
+
+def action_upper_bound_is_unrepresented(
+    source_text: object, field_spans: object, temporal_constraints: object, action_text: object,
+) -> bool:
+    """Hold a truncated action unless the same source limit is a typed deadline."""
+    if not isinstance(source_text, str):
+        return False
+    action = field_spans.get("action") if isinstance(field_spans, Mapping) else None
+    has_span = (
+        isinstance(action, (list, tuple)) and len(action) == 2
+        and all(type(offset) is int for offset in action)
+        and 0 <= action[0] < action[1] <= len(source_text)
+    )
+    bound = None
+    if has_span:
+        end = action[1]
+        while end < len(source_text) and source_text[end].isspace():
+            end += 1
+        bound = _ACTION_UPPER_BOUND.match(source_text, end)
+    if bound is None:
+        # Earlier records can lack reliable offsets. An adjacent literal
+        # count still blocks promotion, but cannot supply a trusted span.
+        if not isinstance(action_text, str) or not action_text.strip():
+            return False
+        label = action_text.strip().casefold()
+        for candidate in _ACTION_UPPER_BOUND.finditer(source_text):
+            end = candidate.start()
+            while end and source_text[end - 1].isspace():
+                end -= 1
+            offset = end - len(label)
+            if (offset >= 0 and (not offset or not source_text[offset - 1].isalnum())
+                    and source_text[offset:end].casefold() == label):
+                return True
+        return False
+
+    start = bound.start()
+    duration = _UPPER_BOUND_TIME.match(source_text, bound.end())
+    if duration is None or not isinstance(temporal_constraints, (list, tuple)):
+        return True
+    try:
+        quantity = int(duration["quantity"])
+    except ValueError:
+        return True
+    kind = bound[1].lower() + "_more_than"
+    for item in temporal_constraints:
+        if not isinstance(item, Mapping) or item.get("type") != "deadline" or item.get("temporal_kind") != kind:
+            continue
+        span = item.get("span")
+        if (
+            isinstance(span, (list, tuple)) and len(span) == 2
+            and all(type(offset) is int for offset in span)
+            and span[0] == start and span[1] == duration.end()
+            and item.get("raw_text") == source_text[start:span[1]]
+            and type(item.get("quantity")) is int and item["quantity"] == quantity
+            and item.get("unit") == duration["unit"].lower()
+            and item.get("calendar") == (duration["calendar"] or "calendar").lower()
+        ):
+            return False
+    return True
+
+
 def temporal_boundary_splits_action(field_spans: object, item: object) -> bool:
     """Recognize a calendar or hearing qualifier inside an unfinished action."""
     if not isinstance(item, Mapping) or item.get("temporal_kind") not in (
@@ -3244,10 +3316,22 @@ class LegalNormIR:
         )
 
     @property
+    def has_unrepresented_action_upper_bound(self) -> bool:
+        return (
+            ACTION_UPPER_BOUND_UNREPRESENTED in self.quality.parser_warnings
+            or (
+                self.canonical_modality in {"O", "P", "F"}
+                and action_upper_bound_is_unrepresented(
+                    self.source_text, self.field_spans, self.temporal_constraints, self.action,
+                )
+            )
+        )
+
+    @property
     def proof_ready(self) -> bool:
         """Return whether this norm can be theorem-promoted without repair."""
 
-        return bool(self.quality.promotable_to_theorem)
+        return bool(self.quality.promotable_to_theorem) and not self.has_unrepresented_action_upper_bound
 
     @property
     def blockers(self) -> List[str]:
@@ -3263,7 +3347,10 @@ class LegalNormIR:
     def decoder_requires_validation(self) -> bool:
         """Return whether parser warnings block decoder-quality reconstruction."""
 
-        return parser_warnings_require_decoder_validation(self.quality.parser_warnings)
+        return (
+            self.has_unrepresented_action_upper_bound
+            or parser_warnings_require_decoder_validation(self.quality.parser_warnings)
+        )
 
     @property
     def canonical_modality(self) -> str:

@@ -1013,3 +1013,87 @@ def test_temporal_projection_rejects_unsupported_scope_or_date(phrase, qualifier
     assert result.status is OperationStatus.ABSTAINED
     assert result.canonical_ir is None
     assert any(item.code == "typed_deontic.unmapped_temporal" for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "recipient"),
+    [
+        pytest.param("three", "harbor director", id="original-fictional-clause"),
+        pytest.param("four", "harbor director", id="changed-ceiling"),
+        pytest.param("three", "harbor registrar", id="changed-recipient"),
+    ],
+)
+def test_unrepresented_action_upper_bound_abstains_even_in_partial_mode(
+    ceiling: str, recipient: str
+) -> None:
+    source = (
+        f"The agency may detail not more than {ceiling} officers assigned to "
+        f"the relief corps to assist the {recipient} in inspecting docks."
+    )
+    vocabulary = _vocabulary(actions=("detail",))
+    compiler = TypedDeonticCanonicalCompiler()
+
+    for allow_partial in (False, True):
+        result = compiler.compile(
+            _request(source, vocabulary=vocabulary, allow_explicit_partial=allow_partial)
+        )
+
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert result.error is not None
+        assert result.error.code.value == "unsupported_semantics"
+        assert any(
+            issue.code == "typed_deontic.unrepresented_action_upper_bound"
+            and issue.disposition is UnsupportedDisposition.ABSTAIN
+            for issue in result.unsupported_semantics
+        )
+
+
+def test_partial_upper_bound_keeps_only_the_independent_deadline_rule() -> None:
+    counted = (
+        "The agency may detail not more than three officers assigned to "
+        "the relief corps to assist the harbor director in inspecting docks."
+    )
+    independent = "Company A shall submit backup report within 10 days."
+    vocabulary = _vocabulary(actions=("detail", "submit"))
+    compiler = TypedDeonticCanonicalCompiler()
+    control = compiler.compile(_request(independent, vocabulary=vocabulary))
+
+    assert control.status is OperationStatus.SUCCESS
+    assert control.unsupported_semantics == ()
+    assert control.canonical_ir is not None
+    [control_rule] = control.canonical_ir.rules
+    assert (control_rule.modality, control_rule.actor, control_rule.action, control_rule.object) == (
+        "O", "company_a", "submit", "backup_report"
+    )
+    assert control_rule.temporal == ("within_10_days",)
+
+    source = f"{counted} {independent}"
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    partial = compiler.compile(
+        _request(source, vocabulary=vocabulary, allow_explicit_partial=True)
+    )
+
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    assert any(
+        issue.code == "typed_deontic.unrepresented_action_upper_bound"
+        and issue.disposition is UnsupportedDisposition.ABSTAIN
+        for issue in strict.unsupported_semantics
+    )
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir == control.canonical_ir
+    assert any(
+        issue.code == "typed_deontic.unrepresented_action_upper_bound"
+        and issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+        for issue in partial.unsupported_semantics
+    )
+
+
+def test_typed_projection_keeps_unrepresented_count_warning() -> None:
+    norm = _Norm({
+        "norm_type": "obligation", "actor": "agency", "action": "file",
+        "quality": {"parser_warnings": ["action_upper_bound_unrepresented"]},
+    })
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms((norm,), _vocabulary())

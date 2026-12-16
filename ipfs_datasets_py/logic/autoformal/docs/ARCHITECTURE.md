@@ -73,8 +73,20 @@ at the date would drop the second instruction. The parser retains the
 action and the [IR](../../deontic/ir.py) uses the two spans to detect
 this unresolved attachment. Formula promotion stops, and the
 [typed compiler](../../legal_ir/canonical_compiler.py) abstains on
-that qualifier. The compiler records projection revision v9. Keep earlier
-outputs with their original compiler configuration and sources.
+that qualifier. Projection revision v9 introduced these boundary checks.
+
+Projection revision v10 also holds an action cut before “no more than”
+or “not more than” unless a typed deadline accounts for the source span,
+amount, unit and calendar. The parser and IR use the same duration
+grammar, including the end of the phrase. For example, “3 day-shift
+trainees” cannot satisfy the deadline check with “3 day”. A retained
+warning also blocks the flat projection. Formula export checks the
+source again before using a saved readiness decision.
+
+Explicit partial compilation can keep a separate supported rule while
+reporting the omitted one. With no supported rule left it abstains. The
+counted clause still needs a reviewed relational representation.
+Earlier outputs retain their own compiler configurations and sources.
 
 The [formula builder](../../deontic/formula_builder.py) preserves the
 calendar relation, numeric field boundaries and duration comparator.

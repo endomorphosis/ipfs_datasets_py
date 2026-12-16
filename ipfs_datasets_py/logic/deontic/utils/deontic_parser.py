@@ -12,6 +12,12 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from ipfs_datasets_py.logic.deontic.ir import (
+    ACTION_UPPER_BOUND_TIME_PATTERN,
+    ACTION_UPPER_BOUND_UNREPRESENTED,
+    action_upper_bound_is_unrepresented,
+)
+
 
 PARSER_SCHEMA_VERSION = "deterministic_deontic_v12"
 PARSER_REQUIRED_FIELDS = [
@@ -510,12 +516,12 @@ _TEMPORAL_PATTERNS = [
     (
         "deadline",
         "not_more_than",
-        r"\bnot\s+more\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
+        r"\bnot\s+more\s+than" + ACTION_UPPER_BOUND_TIME_PATTERN,
     ),
     (
         "deadline",
         "no_more_than",
-        r"\bno\s+more\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
+        r"\bno\s+more\s+than" + ACTION_UPPER_BOUND_TIME_PATTERN,
     ),
     (
         "deadline",
@@ -6452,6 +6458,12 @@ def score_scaffold_quality(element: Dict[str, Any]) -> Dict[str, Any]:
     ):
         warnings.append("procedure_timeline_requires_event_order_review")
         score -= 0.04
+    if norm_type in {"obligation", "permission", "prohibition"} and action_upper_bound_is_unrepresented(
+        element.get("text"), element.get("field_spans"), element.get("temporal_constraint_details"),
+        element.get("action"),
+    ):
+        warnings.append(ACTION_UPPER_BOUND_UNREPRESENTED)
+
     if norm_type != "purpose" and len(re.findall(r"[A-Za-z][A-Za-z0-9'’\-]*", action_text)) > 18:
         warnings.append("overlong_action_span")
         score -= 0.10

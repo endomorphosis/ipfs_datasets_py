@@ -1,5 +1,27 @@
 # Current handoff
 
+## Counted actions in the flat compiler
+
+LIR-07 and LIR-10. On the retained §7214 occurrence beginning at
+character 407 and byte 408, the flat compiler dropped the quantity and
+recipient. The original and two synthetic changes to the cap and recipient
+all returned the same permission with an empty object. Both strict and
+explicit partial requests now abstain. Formula export withholds proof
+readiness. This refusal preserves an unresolved clause for review.
+It supplies no interpretation or decision on either worksheet.
+
+All 2,006 local source-withheld cycle cases passed, including ten new
+controls. An initial import error affected 18 temporal inventory cases
+before the parser import was corrected. The separate converter suite
+retained 124 passes, 12 failures and one skip with identical outcomes
+before and after the change. The skipped async case passed when selected
+with the installed plugin. The remaining failures include older expected
+field shapes, a cross-reference warning and inspection events.
+
+For §7213, check the approval condition and its attachment separately
+before treating a surface match as a complete interpretation. Keep
+governing-definition, edition and authority decisions pending.
+
 ## Reviewed definitions and retained evidence
 
 LIR-09, LIR-14 and LIR-21. The mixed preservation regression follows two

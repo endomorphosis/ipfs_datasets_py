@@ -70,6 +70,13 @@ Separate software scopes passed58 cases,1 default incremental control and6 selec
 
 ## Reviewed source-use identity and concrete preservation
 
+An action ending before “not more than three officers” can lose both the
+count and the recipient. The [typed compiler](../legal_ir/canonical_compiler.py)
+now reports unsupported semantics for this flat projection. It can
+still preserve a separate supported duty in explicit partial mode.
+A complete meaning for the retained §7214 occurrence remains pending.
+
+
 The [nested governing definition check](docs/ARCHITECTURE.md#nested-governing-definitions)
 keeps the chosen definition bound to each generated instance even when the
 source and typed expression match. The [retained evidence checks](docs/ARCHITECTURE.md#retained-type-observations-and-storage)

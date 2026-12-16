@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-typed-calendar-boundaries/v9"
-"""Version typed temporal surfaces, calendar validation and action boundaries."""
+ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-typed-calendar-boundaries/v10"
+"""Version typed temporal surfaces and abstention on unrepresented action bounds."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -527,7 +527,11 @@ def _project_legal_norms(
     norms: Sequence[object],
     vocabulary: CanonicalAtomVocabulary,
 ) -> tuple[tuple[_ProjectedRule, ...], tuple[_UnsupportedProjection, ...]]:
-    from ipfs_datasets_py.logic.deontic.ir import temporal_boundary_splits_action
+    from ipfs_datasets_py.logic.deontic.ir import (
+        ACTION_UPPER_BOUND_UNREPRESENTED,
+        action_upper_bound_is_unrepresented,
+        temporal_boundary_splits_action,
+    )
 
     if not isinstance(vocabulary, CanonicalAtomVocabulary):
         raise CanonicalContractError("vocabulary must be CanonicalAtomVocabulary")
@@ -538,6 +542,24 @@ def _project_legal_norms(
     unsupported: list[_UnsupportedProjection] = []
     for norm_index, norm in enumerate(norms):
         data = _norm_data(norm)
+        norm_type = _clean_text(data.get("norm_type")).lower()
+        quality = data.get("quality")
+        warnings = quality.get("parser_warnings") if isinstance(quality, Mapping) else None
+        if norm_type in _SUPPORTED_NORM_TYPES and (
+            (isinstance(warnings, (list, tuple)) and ACTION_UPPER_BOUND_UNREPRESENTED in warnings)
+            or action_upper_bound_is_unrepresented(
+                data.get("source_text"), data.get("field_spans"),
+                data.get("temporal_constraints"), data.get("action"),
+            )
+        ):
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.unrepresented_action_upper_bound",
+                message="The action ends before an upper bound that lacks a represented time qualifier.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
+
         for field_name in _UNREPRESENTED_SEMANTIC_FIELDS:
             if not _has_semantic_value(data.get(field_name)):
                 continue
@@ -556,7 +578,6 @@ def _project_legal_norms(
                 )
             )
 
-        norm_type = _clean_text(data.get("norm_type")).lower()
         if norm_type not in _SUPPORTED_NORM_TYPES:
             unsupported.append(
                 _UnsupportedProjection(

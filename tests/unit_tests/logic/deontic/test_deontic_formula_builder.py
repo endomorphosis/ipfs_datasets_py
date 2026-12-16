@@ -10903,3 +10903,114 @@ def test_consent_release_instrument_duties_export_operative_predicates():
     assert blocked["llm_repair"]["required"] is True
     assert "cross_reference_requires_resolution" in blocked["llm_repair"]["reasons"]
     assert "exception_requires_scope_review" in blocked["llm_repair"]["reasons"]
+
+
+def test_parser_blocks_counted_action_when_upper_bound_would_be_dropped():
+    for text in (
+        "The registrar may select not more than three trainees to assist the clerk.",
+        "The registrar may select no more than 4 trainees to assist the librarian.",
+    ):
+        element, = extract_normative_elements(text)
+        norm = LegalNormIR.from_parser_element(element)
+        row = build_deontic_formula_record_from_ir(norm)
+
+        # Preserve the unresolved literal for review and keep the flat
+        # candidate scaffold out of proof dispatch.
+        assert norm.source_text == text.removesuffix(".")
+        assert not norm.temporal_constraints
+        assert "action_upper_bound_unrepresented" in norm.quality.parser_warnings
+        assert not norm.proof_ready
+        assert not row["proof_ready"]
+        assert row["deterministic_resolution"] == {}
+
+
+def test_source_bound_upper_bound_cannot_reuse_legacy_proof_readiness():
+    from dataclasses import replace
+
+    plain, = extract_normative_elements("The registrar may select.")
+    held = LegalNormIR.from_parser_element(plain)
+    assert held.proof_ready
+    text = "The registrar may select not more than 3 trainees within 10 days"
+    start = text.index("within")
+    ready = replace(
+        held.quality,
+        export_readiness={
+            "formula_proof_ready": True, "formula_requires_validation": False,
+            "formula_repair_required": False,
+            "deterministic_resolution": {"resolution_type": "persisted_fixture"},
+        },
+    )
+    legacy = replace(
+        held, source_text=text, quality=ready, temporal_constraints=[{
+            "temporal_kind": "within", "type": "deadline", "quantity": 10,
+            "unit": "day", "raw_text": "within 10 days", "span": [start, len(text)],
+        }],
+    )
+
+    assert not legacy.proof_ready
+    assert legacy.decoder_requires_validation
+    row = build_deontic_formula_record_from_ir(legacy)
+    assert not row["proof_ready"]
+    assert "action_upper_bound_unrepresented" in row["blockers"]
+    assert row["deterministic_resolution"] == {}
+
+
+def test_upper_bound_does_not_hold_a_separate_duty_or_quoted_surface():
+    counted, other = extract_normative_elements(
+        "The registrar may select no more than 3 trainees; the clerk must file a report."
+    )
+    quoted, = extract_normative_elements(
+        'The office may list "not more than three" in a notice.'
+    )
+    assert "action_upper_bound_unrepresented" in counted["parser_warnings"]
+    for element in (other, quoted):
+        norm = LegalNormIR.from_parser_element(element)
+        assert "action_upper_bound_unrepresented" not in norm.quality.parser_warnings
+        assert build_deontic_formula_record_from_ir(norm)["proof_ready"]
+
+
+def test_action_upper_bound_allows_only_the_source_bound_deadline_amount():
+    from dataclasses import replace
+
+    source = "The Director shall issue a permit not more than 10 days after the application is complete."
+    element, = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(element)
+    assert norm.proof_ready
+    assert build_deontic_formula_record_from_ir(norm)["proof_ready"]
+
+    deadline, = norm.temporal_constraints
+    changed = replace(norm, temporal_constraints=[dict(deadline, quantity=11)])
+    assert not changed.proof_ready
+    row = build_deontic_formula_record_from_ir(changed)
+    assert not row["proof_ready"]
+    assert "action_upper_bound_unrepresented" in row["blockers"]
+
+
+def test_action_upper_bound_refuses_partial_deadline_and_missing_action_span():
+    from dataclasses import replace
+
+    text = "The registrar may select not more than 3 days after approval."
+    element, = extract_normative_elements(text)
+    parsed = LegalNormIR.from_parser_element(element)
+    assert parsed.proof_ready
+    deadline, = parsed.temporal_constraints
+    # A historical row must not clear a count by matching just a time-unit
+    # prefix or by dropping the trigger from an otherwise valid deadline.
+    for tail, prefix in (
+        ("3 day-shift trainees", "3 day"),
+        ("3 day care workers", "3 day"),
+        ("3 days after approval", "3 days"),
+    ):
+        source = "The registrar may select not more than " + tail
+        raw = "not more than " + prefix
+        start = source.index(raw)
+        incomplete = dict(deadline, raw_text=raw, span=[start, start + len(raw)])
+        norm = replace(parsed, source_text=source, temporal_constraints=[incomplete])
+        assert not norm.proof_ready
+        assert not build_deontic_formula_record_from_ir(norm)["proof_ready"]
+
+    counted = "The registrar may select not more than 3 trainees"
+    for spans in ({}, {"action": [18, 25]}, {"action": [18, 26]}):
+        stale = replace(parsed, source_text=counted, field_spans=spans, temporal_constraints=[])
+        assert not stale.proof_ready
+        assert not build_deontic_formula_record_from_ir(stale)["proof_ready"]
