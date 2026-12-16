@@ -657,6 +657,19 @@ Fresh canonical software checks pass **470 kernel/cache cases**, with three nati
 
 All 24 backlog IDs/statuses and existing resource limits remain unchanged. Retained 2024 Title 10 meaning, definitions and two genuinely distinct statutory uses still need real review. Current native qualification and V4 numerical fitting remain open. Next under LIR-20: complete the explicit multi-component V4 rich-context/evaluator route over V3 endpoint consumers, retaining source-group exclusions, governing definitions, whole-context bounds and separate live permission. Its private source work is preserved separately and is not adopted by this change. Private archives and model checkpoints remain on hold.
 
+## LIR-20 keeps alternate labels for one provision revision together
+
+The held-out guard also compares the signed release, edition and provision
+tuple used by reviewed admission. When those three fields match across
+TRAIN and HOLDOUT, the evaluation refuses before dispatch even if the
+source labels, extracted bytes and governing contexts differ. Distinct
+provisions from the same release and edition can still reach the producer
+after the other split and dependency checks pass.
+
+Both V2 and V3 reproduced the overlap on independently signed fictional
+components. The repaired guard passed 43 local cases covering these
+components, prior split checks, and checkpoint source isolation.
+
 ## Stable relational roundtrip scoring inputs — 2026-11-15
 
 The existing relational prose scorer now detaches the canonical TypedExpression, ordered role ledger and scoring-only governing observations before rendering or inverse compilation. It checks both caller-owned and detached inputs before invoking the inverse and before returning a report. Mutations refuse the complete score rather than produce mixed-epoch measurements. Original source text and governing observations still stay off the inverse interface; no missing field is filled from the reference, and no parser, model or semantic interpretation is added. Stable score schemas and measurements remain unchanged.

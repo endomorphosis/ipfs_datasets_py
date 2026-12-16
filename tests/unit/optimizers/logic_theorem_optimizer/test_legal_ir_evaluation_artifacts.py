@@ -2380,7 +2380,8 @@ def _fixture_reprofile_unicode_split(splits, manifest, rows):
 
 
 def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source_identity=False,
-        defer_heldout_check=False, training_prefix="T", split_overlap=None, shared_extracted_view=False):
+        defer_heldout_check=False, training_prefix="T", split_overlap=None, shared_extracted_view=False,
+        revision_overlap=None):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as ch
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
@@ -2434,12 +2435,21 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
                     end_utf8=len(extracted[:end].encode("utf-8")))
                 source_bindings[unit_id] = dict(source_version=source, occurrence=occurrence,
                     raw_bytes=raw, extracted_text=extracted)
-        elif shared_source_identity and partition == "holdout":
+        elif partition == "holdout" and (shared_source_identity or revision_overlap is not None):
             from ipfs_datasets_py.logic.autoformal import corpus_source
             source_bindings = {}
+            instrument = "fixture:rich-mixed-" + prefix.lower()
             for index, text in enumerate(texts):
+                unit_id = f"{instrument}/unit-{index + 1}"
+                identity = dict(source_id=unit_id, release_id=instrument,
+                                edition="fictional-edition-1", provision_id=unit_id)
                 train_source = components["train"]["declaration"]["units"][index]["source_version"]
-                identity = {key: train_source[key] for key in ("source_id", "release_id", "edition", "provision_id")}
+                if shared_source_identity:
+                    identity = {key: train_source[key] for key in identity}
+                elif index == 2:
+                    identity.update(release_id=train_source["release_id"], edition=train_source["edition"])
+                    if revision_overlap == "same-provision":
+                        identity["provision_id"] = train_source["provision_id"]
                 raw = text.encode("utf-8")
                 source = corpus_source.build_source_version(**identity, raw_bytes=raw,
                     expected_raw_sha256=ch.source_digest(text), extracted_text=text,
@@ -2449,7 +2459,6 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
                     expected_raw_sha256=ch.source_digest(text), extracted_text=text,
                     expected_extracted_sha256=ch.source_digest(text), start_char=0, end_char=len(text),
                     start_utf8=0, end_utf8=len(raw))
-                unit_id = "fixture:rich-mixed-" + prefix.lower() + "/unit-" + str(index + 1)
                 source_bindings[unit_id] = dict(source_version=source, occurrence=occurrence,
                     raw_bytes=raw, extracted_text=text)
         if partition == "train" and training_prefix != "T":
@@ -2659,6 +2668,47 @@ def test_reviewed_rich_heldout_shared_source_identity_rejects_before_actual_prod
     with pytest.raises(ValueError, match=diagnostic):
         _producer_evaluate(options, lambda arguments: calls.append(arguments))
     assert calls == []
+
+
+@pytest.mark.parametrize("version", ["v2", "v3"])
+@pytest.mark.parametrize("revision_overlap", ["same-provision", "distinct-provision"])
+def test_reviewed_rich_heldout_groups_revisions_across_source_aliases(version, revision_overlap):
+    ch, options, populations, _, components = _rich_v3_heldout_case(
+        version=version, defer_heldout_check=True, revision_overlap=revision_overlap)
+    context = options["reviewed_training_context"]
+    assert options["binding"].receipt()["status"] == context["binding"].receipt()["status"] == "ready"
+    assert ch.splits.require_legal_ir_split_guard(context["split_manifest"]).passed
+    train = components["train"]["declaration"]
+    query = components["holdout"]["declaration"]
+    assert train["governing_context"]["instrument_id"] != query["governing_context"]["instrument_id"]
+    left, right = (component["units"][2]["source_version"] for component in (train, query))
+    assert left["source_id"] != right["source_id"]
+    assert (left["release_id"], left["edition"]) == (right["release_id"], right["edition"])
+    shared_revision = revision_overlap == "same-provision"
+    assert (left["provision_id"] == right["provision_id"]) is shared_revision
+    assert left["raw_artifact"]["sha256"] != right["raw_artifact"]["sha256"]
+    assert left["extracted_view"]["sha256"] != right["extracted_view"]["sha256"]
+    assert left["record_cid"] != right["record_cid"]
+    assert train["units"][2]["occurrence"]["record_cid"] != query["units"][2]["occurrence"]["record_cid"]
+    for field in ("release_id", "provision_id"):
+        assert all(train["units"][index]["source_version"][field] !=
+                   query["units"][index]["source_version"][field] for index in (0, 1))
+
+    calls = []
+
+    def producer(arguments):
+        calls.append(arguments)
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    if shared_revision:
+        with pytest.raises(ValueError, match="heldout and TRAIN share a reviewed declared provision revision"):
+            _producer_evaluate(options, producer)
+        assert calls == []
+    else:
+        artifact = _producer_evaluate(options, producer)
+        assert len(calls) == 1
+        assert [row["id"] for row in calls[0]] == [row["id"] for row in populations["holdout"]]
+        assert artifact.to_dict()["metrics"]["complete_norm_payload"]["denominator"] == 3
 
 
 @pytest.mark.parametrize("damage", ["missing_identity", "identity_type", "extra_identity_field",

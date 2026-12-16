@@ -313,6 +313,12 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
         heldout_sources.add(tuple(identity[key] for key in source_fields))
     require(not training_sources.intersection(heldout_sources),
              "heldout and TRAIN share a reviewed declared legal source identity")
+    # Admission identifies a provision revision by its release, edition and
+    # provision. Alternate source labels must stay in the same evaluation split.
+    training_revisions = {(release, edition, provision) for _, release, edition, provision in training_sources}
+    heldout_revisions = ((release, edition, provision) for _, release, edition, provision in heldout_sources)
+    require(training_revisions.isdisjoint(heldout_revisions),
+             "heldout and TRAIN share a reviewed declared provision revision")
     # Different raw encodings and nonoverlapping spans can still belong to
     # the same reviewed document. Keep the complete extracted view together.
     training_views = {unit["source_version"]["extracted_view"]["sha256"] for unit in training_units}
