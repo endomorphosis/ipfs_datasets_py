@@ -56,6 +56,25 @@ selecting a reading. Keep the unsigned worksheets outside signing, proof
 and corpus admission. Current V2 and V3 admissions also reject empty
 attachments and recognized blank forms as independent review evidence.
 
+The existing response owner now supports unsigned responses and collections
+for documentary mixed worksheets. It checks the exact prepared candidate,
+review questions and documentary producer evidence before retaining an answer.
+Each collection keeps one exact alternative attached to the shared occurrence
+and carries explicit pending status for missing or conflicting answers. The
+[response guide](guides/legal_norm_content_responses_v1.md) describes the
+separate mixed wire profiles. The three new local cases and all 122
+existing response cases passed. The new cases use the documentary
+selection with authored responses. Both alternatives remain unresolved,
+with zero independent reviews and both use masks at zero. The semantic
+admission shard selects these same three cases.
+
+The shared v2 and v3 admission check now excludes unsigned Object and
+mixed parent responses, collections, and their supporting manifests and
+projections from independent process evidence. Twelve signed fictional
+controls reproduced the previous acceptance when these documents were
+the only process evidence. A separate independent process record still
+passes the same check.
+
 The local admission workflow selections passed 746 cases. Normal pytest
 passed 666 cases, including all 273 tests in the review and response
 modules. The selections share 32 IDs, for 1,380 distinct passes. The
@@ -6102,6 +6121,15 @@ These are injected software fixtures. No proof or training run follows.
 
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-official-review-and-feedback-qualification.json.DATA)
 
+### Bind historical proof feedback to the selected obligation
+
+The replay adapter now compares the returned obligation and normalized
+proposition with the selected route before writing feedback to the cache.
+A mismatch returns `receipt_mismatch`. The v4 authority profile keeps
+prior cache rows readable for diagnostics and requires a fresh check for
+current reuse. Eleven authored cases reproduced the false acceptance on
+the previous implementation. The tests include valid warm reuse and
+byte-for-byte preservation of the earlier cache.
 
 ### Preserve structured before/after dates in the canonical compiler
 
@@ -6577,6 +6605,20 @@ module. The other retrieval steps and model fixtures were outside this run.
 
 This measures reported legacy fields. Statutory meaning, interpretation of
 relative time, canonical typed-IR validity and proof remain separate.
+
+## Keep reported proof obligations attached to their rules
+
+LIR-23 now compares each reported proof label with its rule body, retaining
+repeated occurrences and ignoring rule order and local rule IDs. The
+external expert evaluator checks declared statements and families in
+both the selected candidate IR and the supplied obligation declarations.
+It refuses duplicate expected obligation IDs at packet validation.
+Three local reproduction runs preserved 8, 5 and 2 failures. The current
+run passed 664 cases across semantic metrics, the external benchmark,
+historical replay and direct proof feedback. These are software fixtures
+and share coverage with earlier runs. The scores measure reported
+obligations. Installed Lean and source interpretation have separate
+evidence.
 
 ## Keep conditions and exceptions attached to each reported rule
 

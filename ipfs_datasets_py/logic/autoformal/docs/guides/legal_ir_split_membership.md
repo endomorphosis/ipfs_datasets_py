@@ -81,6 +81,14 @@ obligation matching and semantic comparison therefore use the same answer.
 A missing prediction still counts against the selected population. Keep the
 original source text intact, including trailing whitespace on typed packets.
 
-The external score cannot authorize training, select hyperparameters or
-replace independent review. A matched obligation ID alone does not
-establish a Lean proof.
+Give each expected proof obligation a unique ID. The evaluator reports a
+conflict when a declaration on the prediction or its selected candidate IR
+gives that ID a different statement or family. A duplicate matching claim
+cannot clear a conflict. When rule bodies are available on both sides,
+semantic comparison checks which body carries each reported obligation ID,
+including repeated bodies, independent of their order or rule IDs.
+
+External benchmark scores measure the supplied reports. Lean kernel checking
+establishes proof validity, and independent review establishes whether the
+formalization preserves the intended legal reading. The benchmark remains
+reserved for external evaluation.
