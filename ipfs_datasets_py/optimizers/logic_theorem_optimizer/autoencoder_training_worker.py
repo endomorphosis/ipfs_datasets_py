@@ -4284,6 +4284,9 @@ class TorchReviewedDecoderBackend:
 
             def current():
                 execution_guard()
+                if (type(self.max_sequence_tokens) is not int or
+                        self.max_sequence_tokens != configuration["max_sequence_tokens"]):
+                    raise TrainingJobValidationError("generation context limit changed after capacity check")
                 if llama_model:
                     _reviewed_builtin_llama_rotary_buffers(model_owner)
                 if qwen2_model:

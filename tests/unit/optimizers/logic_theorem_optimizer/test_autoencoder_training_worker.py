@@ -3012,6 +3012,32 @@ def test_reviewed_generation_rechecks_guard_and_source_after_forward(monkeypatch
     assert torch.equal(rng, torch.get_rng_state()) and backend.model.training is True
 
 
+@pytest.mark.parametrize("when", ["before_forward", "after_forward"])
+def test_reviewed_generation_rejects_context_limit_drift_after_full_preflight(monkeypatch, when):
+    torch, backend, training = _torch_reviewed_backend_fixture("causal_lm")
+    source = _reviewed_generation_source_records(training)
+    source_length = len(source[0]["source_token_ids"])
+    requested_output = 3
+    changed_limit = source_length + 1
+    assert changed_limit < source_length + requested_output <= backend.max_sequence_tokens
+    calls = _reviewed_generation_script(monkeypatch, torch, backend, source,
+                                        [backend.tokenizer.eos_token_id])
+    original_rng = torch.get_rng_state().clone()
+    changes = []
+
+    def guard():
+        if not changes and not backend.model.training and (when == "before_forward" or calls):
+            backend.max_sequence_tokens = changed_limit
+            changes.append(changed_limit)
+
+    with pytest.raises(worker.TrainingJobValidationError, match="generation context limit changed"):
+        backend.generate_batch(source, max_output_tokens=requested_output, execution_guard=guard)
+    assert changes == [changed_limit]
+    assert len(calls) == int(when == "after_forward")
+    assert backend._optimizer_steps == 0 and backend.model.training is True
+    assert torch.equal(torch.get_rng_state(), original_rng)
+
+
 @pytest.mark.parametrize("fault", ["target", "prefix", "bool_id", "source_mismatch", "context_limit", "guard"])
 def test_reviewed_generation_refuses_target_or_invalid_source_before_forward(fault):
     torch, backend, training = _torch_reviewed_backend_fixture()

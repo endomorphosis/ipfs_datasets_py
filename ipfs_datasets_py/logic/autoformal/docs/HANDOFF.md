@@ -1829,6 +1829,19 @@ Twenty original missing-API failures reproduce the gap; all149 selected positive
 
 Next: explicitly import the original pinned pretrained weights into a fresh source-pinned pair, then run each complete frozen fixture source with ChatML,3500 output positions and the same declared20s per-row loop budget under original hard resource bounds. Independently bind the actual native frames/tokens and complete producer dispositions before evaluating quality. This software qualification is not actual timed/framed pretrained execution, reviewed producer/CLI adoption, rich-context qualification, fitting, fair A–F gains or statutory/corpus/Lean admission. Preserve all old checkpoints, failures and legal-review gaps. [Exact original red/green evidence](../../../../workspace/test-logs/federal-corpus-audits/legal-ir-peer-revision-reconciliation-20261109-v01/legal-generation-time-source-v01/qualification-summary.json).
 
+## Keep the complete decoder capacity check current during generation
+
+The existing Torch source-conditioned generator rechecks the exact context
+limit captured at entry whenever it replays its execution guard. If the
+limit changes after preflight, generation stops before the next forward or
+withholds its result when the change occurs after a forward. The complete
+source and requested BOS-to-EOS output budget must still fit as a whole.
+
+Two authored causal-decoder cases reproduced successful returns under a
+narrowed limit. After the fix, both refuse the change while preserving numeric
+state restoration. The focused local source-only transport and capacity suite
+passed 22 cases. Actual pretrained generation remains outside this evidence.
+
 ## Qualified completed-ledger recovery installed; original storage claim closed — 2026-11-14
 
 The existing recovery owner now has actual146-case qualification (92 new controls plus54 preserved regressions), and the unchanged focused watcher compatibility scope passes49 cases. Original Source/native/process/genuine-wait and durable storage custody close for both requests. Source42/733 installs only the qualified recovery owner2a, its owning testsdef4 and watcherac93. Independent readback confirms the fresh Source29 capture, exact loaded unit with unchanged limits, closed original controller, restored timer and healthy four-lane fence. The queued writer uses the existing original default300; the earlier token-free WRITE0 refusal and its separately restored window remain preserved. [Exact current receipts](../../../../workspace/test-logs/federal-corpus-audits/owned-daemon-resource-control/retained-capacity-watchdog-v01/census-lock-followthrough-v01/completed-body-finalization-recovery-v01/v5-coherent-maintained-docs-preparation-v01/current-Nov14-Source3-C5-I256-watch31-independent-failure-five-docs-proposals-v14/Nov14-Source3-C5-storage-closeout-frontier-v07-watch31-independent-failed.json).
