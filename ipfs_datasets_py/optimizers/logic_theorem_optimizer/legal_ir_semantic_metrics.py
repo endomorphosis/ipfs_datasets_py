@@ -394,8 +394,23 @@ def evaluate_legal_ir_semantic_equivalence(
     proof_delta = float(len(proof_left ^ proof_right))
     bindings_left = _rule_proof_bindings(reference)
     bindings_right = _rule_proof_bindings(candidate)
-    binding_total = sum((bindings_left | bindings_right).values())
-    matched_bindings = sum((bindings_left & bindings_right).values())
+    reference_binding_count = sum(
+        len(ids) * count for groups in bindings_left.values() for ids, count in groups.items()
+    )
+    candidate_binding_count = sum(
+        len(ids) * count for groups in bindings_right.values() for ids, count in groups.items()
+    )
+    matched_bindings = 0
+    for rule_digest in bindings_left.keys() & bindings_right.keys():
+        left = bindings_left[rule_digest]
+        right = bindings_right[rule_digest]
+        if sum(left.values()) == sum(right.values()) == 1:
+            matched_bindings += len(next(iter(left)) & next(iter(right)))
+        else:
+            # Repeated surfaces have no stable occurrence order. Match the
+            # multiset of complete groups to distinguish splits and reassignments.
+            matched_bindings += sum(len(ids) * count for ids, count in (left & right).items())
+    binding_total = reference_binding_count + candidate_binding_count - matched_bindings
     binding_score = round(matched_bindings / binding_total, 12) if binding_total else 1.0
 
     scores = {
@@ -486,8 +501,8 @@ def evaluate_legal_ir_semantic_equivalence(
                 "symmetric_difference": int(proof_delta),
             },
             "reported_rule_proof_bindings": {
-                "candidate": sum(bindings_right.values()),
-                "reference": sum(bindings_left.values()),
+                "candidate": candidate_binding_count,
+                "reference": reference_binding_count,
                 "matched": matched_bindings,
             },
             "temporal_window_signature_sizes": {
@@ -1400,10 +1415,10 @@ def _proof_obligation_signature(value: Any) -> frozenset[str]:
     return frozenset(_normalize_scalar(item) for item in proof_ids if item)
 
 
-def _rule_proof_bindings(value: Any) -> Counter[tuple[str, str]]:
-    """Count exact reported proof IDs attached to each legacy rule surface."""
+def _rule_proof_bindings(value: Any) -> dict[str, Counter[frozenset[str]]]:
+    """Group exact reported proof IDs by occurrence of each legacy rule surface."""
     rules = value.get("rules") if isinstance(value, Mapping) else None
-    bindings: Counter[tuple[str, str]] = Counter()
+    bindings: dict[str, Counter[frozenset[str]]] = {}
     if not isinstance(rules, Sequence) or isinstance(rules, (str, bytes, bytearray)):
         return bindings
     for rule in rules:
@@ -1412,10 +1427,10 @@ def _rule_proof_bindings(value: Any) -> Counter[tuple[str, str]]:
         labels = rule.get("proof_obligation_ids")
         if not isinstance(labels, Sequence) or isinstance(labels, (str, bytes, bytearray)):
             continue
-        identifiers = {label for label in labels if type(label) is str and label.strip()}
+        identifiers = frozenset(label for label in labels if type(label) is str and label.strip())
         if identifiers:
             rule_digest = _reported_rule_signature(rule)
-            bindings.update((rule_digest, identifier) for identifier in identifiers)
+            bindings.setdefault(rule_digest, Counter())[identifiers] += 1
     return bindings
 
 

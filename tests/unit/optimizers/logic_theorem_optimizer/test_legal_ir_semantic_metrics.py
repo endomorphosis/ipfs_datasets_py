@@ -171,6 +171,42 @@ def test_reported_proof_obligation_score_binds_labels_to_rules(mutation):
                if metric != PROOF_OBLIGATION_DELTA_SCORE)
 
 
+
+@pytest.mark.parametrize(
+    ("reference_groups", "candidate_groups", "expected_score"),
+    [
+        ([["a", "b"], ["c", "d"]], [["d", "c"], ["b", "a", "a"]], 1.0),
+        ([["a", "b"], ["c", "d"]], [["a", "c"], ["b", "d"]], 5 / 13),
+        ([["a", "b"], []], [["a"], ["b"]], 5 / 9),
+        ([["a", "b"], []], [["a", "c"], []], 6 / 8),
+    ],
+    ids=["reorder-and-deduplicate", "regroup", "split", "single-occurrence-partial-credit"],
+)
+def test_reported_proof_score_preserves_groups_on_repeated_rule_surfaces(
+    reference_groups, candidate_groups, expected_score
+):
+    def payload(groups, id_prefix):
+        result = _reference_ir()
+        template = result["rules"][0]
+        result["rules"] = [
+            {**template, "id": f"{id_prefix}-{index}", "proof_obligation_ids": labels}
+            for index, labels in enumerate(groups)
+        ]
+        result["rules"].append({
+            **template, "id": "other", "subject": "Court",
+            "proof_obligation_ids": ["a", "b", "c", "d", "po-notice"],
+        })
+        return result
+
+    reference = payload(reference_groups, "reference")
+    candidate = payload(candidate_groups, "candidate")
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+
+    assert result.complete
+    assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == 0
+    assert result.scores[PROOF_OBLIGATION_DELTA_SCORE] == pytest.approx(expected_score)
+
+
 def test_explicit_metric_payload_accepts_delta_alias_and_fails_closed_on_missing() -> None:
     complete = semantic_equivalence_from_metrics(
         {
