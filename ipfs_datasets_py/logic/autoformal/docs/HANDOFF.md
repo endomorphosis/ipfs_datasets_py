@@ -1,5 +1,26 @@
 # Current handoff
 
+## Follow the selected definition through the graph
+
+LIR-09, LIR-11, LIR-14 and LIR-21. The graph used to carry structural
+containment even when the reviewed IR also specified a typed application.
+A consumer following only definition-use edges could therefore miss the
+governing definition. The [adapter and selector guide](guides/legal_corpus_norm_definition_adapter.md#nested-uses-in-reviewed-graphs)
+describes the direction, evidence and replay requirements for the new edge.
+
+Local software checks passed 611 distinct cases, including 602 in the
+review suite. The additional project and consumer cases include
+a fictional source-history replay with four distinct occurrences, two
+direct norm uses and one nested choice. The generated project carries
+20 preservation obligations. The supervised consumer accepted all four
+fixture targets and refused a removed link after the caller recomputed
+the row and exposure hashes. The fixture masks remain zero. No Lean run,
+cross-unit application proof, model update or statutory admission followed.
+
+Next, check exhaustive physical crosswalk coverage of the new edge under
+the same signed fixture. Keep both §7213 approval readings and the two
+§7214 alternatives pending. Each pair describes a single occurrence.
+
 ## Keep §7213 approval scope open
 
 LIR-07 and LIR-10. The retained §7213 occurrence and a synthetic change

@@ -1188,13 +1188,17 @@ def reviewed_graph_entity_selector_inputs(declaration):
 
 def test_reviewed_graph_entity_selectors_match_genuine_canonical_projection(
         reviewed_graph_baseline_v3, reviewed_graph_record_v3):
-    from collections import Counter
-
     declaration = reviewed_graph_baseline_v3["case"]["declaration"]
     canonical = reviewed_graph_record_v3["graph"]
     selectors = owner.prepare_reviewed_norm_graph_entity_selectors_v1(
         **reviewed_graph_entity_selector_inputs(declaration)
     )
+    assert_selector_parity(canonical, selectors)
+
+
+def assert_selector_parity(canonical, selectors):
+    from collections import Counter
+
     canonical_nodes = {
         node["record_cid"]: (node["node_type"], None if node["node_type"] == "scope" else node["stable_id"])
         for node in canonical["nodes"]
@@ -1313,3 +1317,134 @@ def test_reviewed_graph_entity_selectors_definition_competition(reviewed_graph_b
         use["definition_unit_id"] + ":" + use["defined_predicate"]
         for use in inputs["definition_uses"]
     }
+
+
+@pytest.fixture(scope="module", params=["v2", "v3"])
+def nested_reviewed_graph(request, reviewed_graph_baseline_v2, reviewed_graph_baseline_v3):
+    """The dependent's typed head has two candidates, but only one signed parent."""
+    fixture = reviewed_graph_baseline_v3["helper"]
+    mixed = request.param == "v3"
+    original = reviewed_graph_baseline_v3 if mixed else reviewed_graph_baseline_v2
+    reviewer = original["admission_owner"]
+    case = fixture.cloned(original["case"])
+    dependent, other, selected = fixture._competing_definition_fixture(case)
+    dependent["parent_unit_ids"] = [selected["unit_id"]]
+    if mixed:
+        case["preparation"] = fixture.prepare(reviewer, case)
+        fixture.refresh_signed_reviews(case, reviewer)
+        admission = fixture.assess(reviewer, case)
+        build = owner.build_reviewed_norm_graph_v3
+        validate = owner.validate_reviewed_norm_graph_v3
+    else:
+        fixture.fixture.reviewed_refresh_signed_preparation_v2(reviewer, case)
+        admission = fixture.fixture.assess_reviewed_fixture_v2(reviewer, case)
+        build = owner.build_reviewed_norm_graph_v2
+        validate = owner.validate_reviewed_norm_graph_v2
+    fixture.assert_signatures_valid(case)
+    assert admission["semantic_use_eligible"] and admission["fixture_only"]
+    args, kwargs = fixture.fixture.reviewed_assessment_arguments_v2(reviewer, case)
+    kwargs["expected_admission_sha256"] = reviewer.norm_content_adjudication_sha256(admission)
+    graph = build(admission, *args, **kwargs)
+
+    def replay(value):
+        return validate(value, admission, *args,
+            expected_graph_sha256=owner.norm_definition_graph_sha256(value), **kwargs)
+
+    selector_inputs = reviewed_graph_entity_selector_inputs(case["declaration"])
+    nested = {"use_unit_id": dependent["unit_id"], "definition_unit_id": selected["unit_id"],
+              "defined_predicate": "AppointedByBoard"}
+    return graph, selector_inputs, nested, other["unit_id"], replay
+
+
+def test_reviewed_graph_nested_definition_has_a_replayable_edge(nested_reviewed_graph):
+    graph, inputs, nested, _, replay = nested_reviewed_graph
+    snapshot = graph["graph"]
+    assert replay(graph) == graph
+    source, target = nested["use_unit_id"], nested["definition_unit_id"]
+    nodes = {row["stable_id"]: row["record_cid"] for row in snapshot["nodes"]
+             if row["node_type"] == "definition_assertion"}
+    asts = {row["unit_id"]: row for row in graph["ast_records"]}
+    links = [link for link in json.loads(asts[source]["ast_json"])["definition_uses"]
+             if link["use_unit_id"] == source]
+    assert len(links) == 1 and links[0]["definition_unit_id"] == target
+    assert links[0]["evidence_refs"] == []
+    assert links[0] in json.loads(asts[target]["ast_json"])["definition_uses"]
+    uses = [edge for edge in snapshot["edges"] if edge["relation"] == "USES_DEFINITION"]
+    derived = [edge for edge in uses if edge["src_cid"] in nodes.values()]
+    assert len(derived) == 1
+    assert derived[0] == corpus_graph.build_edge(
+        src_cid=nodes[source], dst_cid=nodes[target], relation="USES_DEFINITION",
+        evidence_cids=[asts[source]["record_cid"], asts[target]["record_cid"],
+                       graph["admission_record"]["record_cid"]])
+    assert any(edge["relation"] == "CONTAINS" and edge["src_cid"] == nodes[target]
+               and edge["dst_cid"] == nodes[source] for edge in snapshot["edges"])
+    # Norm ordinals and direct signed evidence are unchanged.
+    assert len(graph["definition_use_records"]) == graph["counts"]["definition_uses"] == 3
+    assert sorted(edge["ordinal"] for edge in uses if edge["ordinal"] is not None) == [0, 1, 2]
+    assert graph["counts"]["edges"] == len(snapshot["edges"])
+    assert not any(graph["authority"].values()) and not snapshot["admitted"]
+    assert graph["training_mask"] == graph["evaluation_gold_mask"] == 0
+    ordinary = owner.prepare_reviewed_norm_graph_entity_selectors_v1(**inputs)
+    proposed = owner.prepare_reviewed_norm_graph_entity_selectors_v1(**inputs, nested_definition_uses=[nested])
+    assert ordinary["nodes"] == proposed["nodes"]
+    assert len(proposed["edges"]) == len(ordinary["edges"]) + 1
+    assert_selector_parity(snapshot, proposed)
+
+
+@pytest.mark.parametrize("damage", ["remove", "redirect", "reverse", "exchange-evidence"])
+def test_resealed_nested_edge_cannot_redirect_the_reviewed_choice(nested_reviewed_graph, damage):
+    original, _, nested, other, replay = nested_reviewed_graph
+    record = deepcopy(original)
+    nodes, edges = record["graph"]["nodes"], record["graph"]["edges"]
+    by_id = {row["stable_id"]: row["record_cid"] for row in nodes
+             if row["node_type"] == "definition_assertion"}
+    edge, = [row for row in edges if row["relation"] == "USES_DEFINITION"
+             and row["src_cid"] == by_id[nested["use_unit_id"]]]
+    edges.remove(edge)
+    if damage == "redirect":
+        edge["dst_cid"] = by_id[other]
+    elif damage == "reverse":
+        edge["src_cid"], edge["dst_cid"] = edge["dst_cid"], edge["src_cid"]
+    elif damage == "exchange-evidence":
+        edge["evidence_cids"][:2] = reversed(edge["evidence_cids"][:2])
+    if damage != "remove":
+        edges.append(reseal(edge))
+    record["graph"] = corpus_graph.build_graph_snapshot(nodes, edges)
+    record["counts"]["edges"] = len(edges)
+    with pytest.raises(contracts.CorpusContractError, match="reviewed graph differs"):
+        replay(reseal(record))
+
+
+@pytest.mark.parametrize("damage", [
+    "missing-parent", "wrong-symbol", "duplicate", "competition", "wrong-direction",
+    "norm-endpoint", "cycle", "unknown-field", "non-list",
+])
+def test_nested_selector_requires_explicit_consistent_parent(nested_reviewed_graph, damage):
+    _, original, use, other, _ = nested_reviewed_graph
+    inputs = deepcopy(original)
+    nested = [dict(use)]
+    by_id = {row["unit_id"]: row for row in inputs["units"]}
+    source, target = use["use_unit_id"], use["definition_unit_id"]
+    if damage == "missing-parent":
+        by_id[source]["parent_unit_ids"] = []
+    elif damage == "wrong-symbol":
+        nested[0]["defined_predicate"] = "DifferentSense"
+    elif damage == "duplicate":
+        nested.append(dict(use))
+    elif damage == "competition":
+        by_id[source]["parent_unit_ids"].append(other)
+        nested.append(dict(use, definition_unit_id=other))
+    elif damage == "wrong-direction":
+        nested[0].update(use_unit_id=target, definition_unit_id=source, defined_predicate="CoveredOfficer")
+    elif damage == "norm-endpoint":
+        norm = next(row for row in inputs["units"] if row["kind"] == "norm")
+        norm["parent_unit_ids"] = [target]
+        nested[0]["use_unit_id"] = norm["unit_id"]
+    elif damage == "cycle":
+        by_id[target]["parent_unit_ids"] = [source]
+    elif damage == "unknown-field":
+        nested[0]["reviewed"] = True
+    else:
+        nested = use
+    with pytest.raises(contracts.CorpusContractError):
+        owner.prepare_reviewed_norm_graph_entity_selectors_v1(**inputs, nested_definition_uses=nested)

@@ -1478,7 +1478,7 @@ def _lir02_repin(arguments):
     return arguments
 
 
-def _lir02_complete_case(tmp_path, owner, *, mixed=False):
+def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False):
     from ipfs_datasets_py.logic.autoformal import corpus_source
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
     application_fixture = helper().helper()
@@ -1493,6 +1493,31 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False):
          "that officer may inspect the register under that supervisor at that event and time."
          if mixed else "A covered officer may inspect the register."),
     ]
+    norm_fixture = _lir02_fixture_module("test_legal_norm_content_adjudication_v1.py")
+    if mixed:
+        from ipfs_datasets_py.logic.autoformal import legal_relational_norm_v1 as relational
+        from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as mixed_admission
+        from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed_fixture
+
+        def mixed_targets(component):
+            component["declaration"]["schema"] = mixed_admission.REVIEWED_DECLARATION_SCHEMA
+            for unit in component["declaration"]["units"]:
+                unit["relational_profile"] = relational.PROFILE
+            mixed_fixture.set_mixed_ir(component)
+
+    if nested:
+        # Construct the four authored paragraphs before signing any document history.
+        assert mixed
+        texts[0] = texts[0].replace("Café Board", "Board")
+        case = norm_fixture.reviewed_norm_fixture_v2(
+            admission, fixture_namespace="lir02-handoff", source_texts=texts)
+        mixed_targets(case)
+        mixed_fixture._reviewed_two_definition_fixture(case, recursive=False)
+        units = case["declaration"]["units"]
+        texts = [unit["occurrence"]["span_text"] for unit in units]
+        unit_ids = [unit["unit_id"] for unit in units]
+    else:
+        unit_ids = ["fixture:lir02-handoff/unit-" + str(i + 1) for i in range(len(texts))]
     document = alignment_fixture.redocument(alignment_fixture.document(1), (
         '<html><head><meta charset="utf-8"><title>Fictional component</title></head><body>'
         '<h3 class="section-head">§1. Fictional covered officers</h3><!-- field-start:statute -->'
@@ -1543,7 +1568,7 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False):
                and key["public_key_hex"] not in public for key in step["revision_registry"]["keys"])
     history_report = helper().assess(history_owner, data, steps)
     records = catalog(data)
-    assert len(data["preparation"]["requests"]) >= 3
+    assert len(data["preparation"]["requests"]) >= len(texts)
     first_choice = choice(data)
     version_cid = first_choice["source_version_ref"]["record_cid"]
     occurrences = []
@@ -1552,14 +1577,14 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False):
                    if row.get("source_version_cid") == version_cid and row.get("span_text") == text]
         assert matches, "fixture must use an existing complete occurrence, never guessed geometry"
         occurrences.append(matches[0])
-    assert len({row["record_cid"] for row in occurrences}) == 3
+    assert len({row["record_cid"] for row in occurrences}) == len(texts) == (4 if nested else 3)
     data = signed_case(owner, data, history_report)
-    # Select actual request/document memberships, not the first three ordinals:
+    # Select actual request/document memberships, not contiguous ordinals:
     # the complete request population can interleave different document views.
     document_cid = first_choice["document_observation_ref"]["record_cid"]
     ordinals = [ordinal for ordinal in range(len(data["preparation"]["requests"]))
-                if choice(data, ordinal)["document_observation_ref"]["record_cid"] == document_cid][:3]
-    assert len(ordinals) == 3
+                if choice(data, ordinal)["document_observation_ref"]["record_cid"] == document_cid][:len(texts)]
+    assert len(ordinals) == len(texts)
     choices = []
     for ordinal, occurrence in zip(ordinals, occurrences, strict=True):
         current = current_group(history_report, ordinal)
@@ -1579,29 +1604,37 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False):
     for ordinal, selected in enumerate(choices):
         document_record = records[selected["document_observation_ref"]["record_cid"]]
         index = document_record["document_index"]
-        source_bindings["fixture:lir02-handoff/unit-" + str(ordinal + 1)] = {
+        source_bindings[unit_ids[ordinal]] = {
             "source_version": records[selected["source_version_ref"]["record_cid"]],
             "occurrence": records[selected["source_occurrence_ref"]["record_cid"]],
             "raw_bytes": original["document_inputs"][index]["raw_bytes"],
             "extracted_text": alignment_report["official_documents"][index]["view_report"]["document"]["document_text"],
         }
-    norm_fixture = _lir02_fixture_module("test_legal_norm_content_adjudication_v1.py")
-    case = norm_fixture.reviewed_norm_fixture_v2(
-        admission, fixture_namespace="lir02-handoff", source_texts=texts,
-        source_bindings=source_bindings)
+    if nested:
+        # Replace the standalone fixture occurrences with the exact selected
+        # document spans. Rebuild all path coverage and occurrence references.
+        for unit in units:
+            selected = source_bindings[unit["unit_id"]]
+            occurrence = selected["occurrence"]
+            assert unit["occurrence"]["span_text"] == occurrence["span_text"]
+            unit.update(source_version=deepcopy(selected["source_version"]), occurrence=deepcopy(occurrence))
+            case["source_inputs"][unit["unit_id"]] = {
+                key: selected[key] for key in ("raw_bytes", "extracted_text")}
+            for row in unit["coverage"]:
+                row.update({key: occurrence[key] for key in ("start_char", "end_char", "start_utf8", "end_utf8")})
+        for use in case["declaration"]["definition_uses"]:
+            use["use_occurrence_cid"] = source_bindings[use["use_unit_id"]]["occurrence"]["record_cid"]
+    else:
+        case = norm_fixture.reviewed_norm_fixture_v2(
+            admission, fixture_namespace="lir02-handoff", source_texts=texts,
+            source_bindings=source_bindings)
     # This edition is copied explicitly from the preserved fixture source record.
     # Rebuild all existing preparation/dependency/review subjects after the edit.
     case["declaration"]["governing_context"]["governing_edition"] = (
         source_bindings["fixture:lir02-handoff/unit-1"]["source_version"]["edition"])
     if mixed:
-        from ipfs_datasets_py.logic.autoformal import legal_relational_norm_v1 as relational
-        from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as mixed_admission
-        from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed_fixture
-
-        case["declaration"]["schema"] = mixed_admission.REVIEWED_DECLARATION_SCHEMA
-        for unit in case["declaration"]["units"]:
-            unit["relational_profile"] = relational.PROFILE
-        mixed_fixture.set_mixed_ir(case)
+        if not nested:
+            mixed_targets(case)
         case["preparation"] = mixed_fixture.prepare(mixed_admission, case)
         mixed_fixture.refresh_signed_reviews(case, mixed_admission)
     else:

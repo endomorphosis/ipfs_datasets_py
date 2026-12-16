@@ -3422,13 +3422,21 @@ def test_physical_realization_api_refuses_none_request_on_healthy_legacy_control
 
 
 def test_reviewed_source_bound_preservation_v4_retains_signed_mixed_graph_and_children(tmp_path):
+    _check_source_bound_mixed_project(tmp_path, nested=False)
+
+
+def test_nested_governing_definition_reaches_source_bound_project_and_consumer(tmp_path):
+    _check_source_bound_mixed_project(tmp_path, nested=True)
+
+
+def _check_source_bound_mixed_project(tmp_path, *, nested):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments, _lir02_complete_case
 
-    fixture = _lir02_complete_case(tmp_path, source_owner, mixed=True)
+    fixture = _lir02_complete_case(tmp_path, source_owner, mixed=True, nested=nested)
     source_inputs = _lir02_arguments(fixture)
     source_report = source_owner.prepare_bound_norm_component_v2(**source_inputs)
     args, replay = fixture["norm_fixture"].reviewed_assessment_arguments_v2(admission_owner, fixture["case"])
@@ -3476,10 +3484,11 @@ def test_reviewed_source_bound_preservation_v4_retains_signed_mixed_graph_and_ch
     for pins in (graph["producer_pins"], identity["producer_pins"]):
         assert all(manifest["producer_pins"][path] == digest for path, digest in pins.items())
     assert bindings["units"] == manifest["units"]
-    assert len(manifest["units"]) == len(graph["unit_records"]) == 3
+    expected_count = 4 if nested else 3
+    assert len(manifest["units"]) == len(graph["unit_records"]) == expected_count
     assert [unit["unit_id"] for unit in manifest["units"]] == [unit["unit_id"] for unit in graph["unit_records"]]
-    assert [unit["child_family"] for unit in manifest["units"]] == ["deontic_fol", "deontic_fol", "tdfol"]
-    assert len(manifest["preservation_obligations"]) == len(set(manifest["preservation_obligations"])) == 15
+    assert [unit["child_family"] for unit in manifest["units"]] == ["deontic_fol"] * (expected_count - 1) + ["tdfol"]
+    assert len(manifest["preservation_obligations"]) == len(set(manifest["preservation_obligations"])) == 5 * expected_count
     for unit in manifest["units"]:
         child = files[unit["child_manifest_path"]]
         assert sha(child.encode("utf-8")) == unit["child_manifest_sha256"]
@@ -3507,6 +3516,51 @@ def test_reviewed_source_bound_preservation_v4_retains_signed_mixed_graph_and_ch
             graph, admission, *args, bound_component_inputs=bound_inputs,
             expected_bound_component_inputs_sha256="0" * 64, **preservation_options,
         )
+
+    if nested:
+        from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_fixture_module
+
+        assert len({unit["source_occurrence_cid"] for unit in manifest["units"]}) == 4
+        assert len(graph["definition_use_records"]) == 2
+        dependent, parent = manifest["units"][:2]
+        assert dependent["parent_unit_ids"] == [parent["unit_id"]]
+        nodes = {row["stable_id"]: row["record_cid"] for row in graph["graph"]["nodes"]
+                 if row["node_type"] == "definition_assertion"}
+        edge, = [row for row in graph["graph"]["edges"] if row["relation"] == "USES_DEFINITION"
+                 and row["src_cid"] in nodes.values()]
+        assert edge["src_cid"] == nodes[dependent["unit_id"]]
+        assert edge["dst_cid"] == nodes[parent["unit_id"]]
+        assert edge["evidence_cids"] == [dependent["graph_ast_record_cid"], parent["graph_ast_record_cid"],
+                                         graph["admission_record"]["record_cid"]]
+        assert manifest["support_profile"]["cross_unit_definition_application_proved"] is False
+
+        span_fixture = _lir02_fixture_module("test_legal_span_consumer_binding.py", consumer=True)
+        _, _, _, rows, options = span_fixture.reviewed_public_mixed_consumer_case(current=fixture["case"])
+        targets = {entry["unit_id"]: json.loads(entry["ast_json"]) for entry in graph["ast_records"]}
+        assert {row["unit_id"]: row["canonical_ir"] for row in rows} == targets
+        binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+            rows, bound_component_inputs=bound_inputs, **options)
+        receipt = consumer.validate_reviewed_source_span_consumer_binding_v3(
+            binding, rows, bound_component_inputs=bound_inputs, split_manifest=options["split_manifest"],
+            admission_inputs=options["admission_inputs"], exposure_records=options["exposure_records"])
+        assert receipt["status"] == "ready" and receipt["ready_row_count"] == 4
+        assert receipt["bound_component_inputs_sha256"] == bound_sha256
+        assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+        assert not any(receipt[key] for key in ("training_executed", "proof_authority", "corpus_admitted"))
+
+        # A caller can recompute row and exposure digests but cannot erase
+        # the selected parent from a target authenticated by independent review.
+        assert rows[0]["unit_id"] == dependent["unit_id"]
+        target = rows[0]["canonical_ir"]
+        link, = [use for use in target["definition_uses"] if use["use_unit_id"] == dependent["unit_id"]]
+        assert link["definition_unit_id"] == parent["unit_id"]
+        target["definition_uses"].remove(link)
+        options["exposure_records"][0]["canonical_ir_sha256"] = span_fixture.digest(target)
+        options["expected_rows_sha256"] = span_fixture.digest(rows)
+        options["expected_exposure_sha256"] = span_fixture.digest(options["exposure_records"])
+        with pytest.raises(ValueError, match="complete row target differs"):
+            consumer.prepare_reviewed_source_span_consumer_binding_v3(
+                rows, bound_component_inputs=bound_inputs, **options)
 
 
 def test_reviewed_source_bound_realization_v2_retains_conditional_both_uses(tmp_path):
@@ -3650,6 +3704,16 @@ def test_mixed_preservation_binds_the_reviewed_nested_definition_choice():
         assert link["definition_unit_id"] == parent_id
         assert link["target_typed_paths"] == ["/root/arguments/0/arguments/1"]
         assert link["evidence_refs"] == []
+        node_ids = {row["stable_id"]: row["record_cid"] for row in graph["graph"]["nodes"]
+                    if row["node_type"] == "definition_assertion"}
+        selected = [edge["dst_cid"] for edge in graph["graph"]["edges"]
+                    if edge["relation"] == "USES_DEFINITION" and edge["src_cid"] == node_ids[dependent_id]]
+        assert selected == [node_ids[parent_id]]
+        bindings = json.loads(dict(prepared.files)["reviewed-input-bindings.json"])
+        assert bindings["reviewed_graph_sha256"] == graph_sha
+        assert bindings["definition_use_record_cids"] == [
+            row["record_cid"] for row in graph["definition_use_records"]
+        ]
         unit, = [row for row in manifest["units"] if row["unit_id"] == dependent_id]
         assert unit["parent_unit_ids"] == [parent_id]
         assert unit["complete_ir_sha256"] == graph_ast["ast_sha256"] == sha(canonical_dag_json_bytes(ir))

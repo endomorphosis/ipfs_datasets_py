@@ -294,6 +294,12 @@ graph identity and structured retrieval the same definition selection.
 Declared norm uses retain their independent review evidence. The derived
 link carries no additional evidence and grants no authority.
 
+The reviewed graph adapter emits each nested application once from the
+dependent definition’s IR. It identifies both ASTs and the admission
+record without issuing a new review record. Structural containment runs
+in the opposite direction. The [selector contract](guides/legal_corpus_norm_definition_adapter.md#nested-uses-in-reviewed-graphs)
+explains how to cover both edges in a proposed crosswalk.
+
 In the mixed V3 project, the selected parent enters the complete IR digest
 and the child source-use binding. Two reviewed choices can share one
 typed expression and source occurrence but require different generated

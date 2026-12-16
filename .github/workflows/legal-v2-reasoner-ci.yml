@@ -638,6 +638,7 @@ jobs:
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_incomplete_or_unqualified_execution_preserves_failed_receipt_and_frozen_project[uppercase_contradiction]' \
           'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_binary' \
           'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_mixed_preservation_binds_the_reviewed_nested_definition_choice' \
+          'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_nested_governing_definition_reaches_source_bound_project_and_consumer' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_elaboration_v2.py::test_checked_release_type_capture_refuses_errors_in_selected_inputs' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_index_v2.py::test_official_index_refuses_changes_to_the_proposed_entry_during_store_io' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_index_v2.py::test_official_index_refuses_a_miss_when_the_selected_key_changes' \

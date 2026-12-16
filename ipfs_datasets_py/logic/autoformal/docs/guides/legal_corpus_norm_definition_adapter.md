@@ -357,3 +357,41 @@ application, so this structure cannot produce an admissible signed
 graph. A predicate can have different definitions across distinct uses.
 Different predicates can govern the same use. Final admission still
 verifies the actual typed paths and exact source and review evidence.
+
+## Nested uses in reviewed graphs
+
+A structural parent can contain a definition without governing a typed
+predicate in its body. For the unsigned crosswalk, supply the optional
+`nested_definition_uses` list explicitly. Each entry has exactly three
+fields. In this example the definition of a covered officer depends on
+the definition of appointment by the board.
+
+```json
+[
+  {
+    "use_unit_id": "covered-officer",
+    "definition_unit_id": "board-appointment",
+    "defined_predicate": "AppointedByBoard"
+  }
+]
+```
+
+Both endpoints must be definitions. The governing definition must be a
+declared parent of the dependent and define the named predicate. A second
+choice for that predicate on the same dependent is invalid. Omitting the
+list requests no nested edges. This input selects candidate addresses
+only. Signed review replay determines whether the typed paths, argument
+roles and sorts actually match.
+
+The reviewed V2, V3 and source-bound V4 graphs emit one
+`USES_DEFINITION` edge from the dependent to the governing assertion.
+The edge has no ordinal. Its evidence identifies the dependent AST,
+the governing AST and the admission record, in that order. The reverse
+`CONTAINS` edge still records structure. A repeated application in the
+same body keeps all typed paths in the IR. Only direct normative uses
+contribute to `definition_use_records` and their ordered evidence.
+
+Regenerate current graphs and dependent manifests with the current
+producer pins. A crosswalk over a nested component must cover the
+additional edge. Preserve earlier reports and signatures under their
+original identities. Entity selection alone cannot establish eligibility.

@@ -83,7 +83,10 @@ The two unsigned readings still need independent review.
 
 The [nested governing definition check](docs/ARCHITECTURE.md#nested-governing-definitions)
 keeps the chosen definition bound to each generated instance even when the
-source and typed expression match. The [retained evidence checks](docs/ARCHITECTURE.md#retained-type-observations-and-storage)
+source and typed expression match. Reviewed graphs now expose that choice
+as a [dependency between definitions](docs/guides/legal_corpus_norm_definition_adapter.md#nested-uses-in-reviewed-graphs).
+A source-bound example also checks that the complete supervised target
+retains the same choice. The [retained evidence checks](docs/ARCHITECTURE.md#retained-type-observations-and-storage)
 reject conflicting diagnostics and stale store observations. The fictional
 project remains uncompiled and provides no statutory admission.
 

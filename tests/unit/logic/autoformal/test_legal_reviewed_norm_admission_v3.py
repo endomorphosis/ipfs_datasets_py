@@ -1382,6 +1382,13 @@ def test_nested_definition_preserves_repeated_paths_without_matching_spelling_al
         ]
     else:
         assert links == []
+    # Repeated typed paths form one pair. Containment alone cannot select a sense.
+    node_ids = {node["stable_id"]: node["record_cid"] for node in graph["graph"]["nodes"]
+                if node["node_type"] == "definition_assertion"}
+    selected = [(edge["src_cid"], edge["dst_cid"]) for edge in graph["graph"]["edges"]
+                if edge["relation"] == "USES_DEFINITION" and edge["src_cid"] in node_ids.values()]
+    expected = [(node_ids[dependent["unit_id"]], node_ids[parent["unit_id"]])] if identity == "same" else []
+    assert selected == expected
     assert len(graph["definition_use_records"]) == len(mixed_case["declaration"]["definition_uses"]) == 2
     assert not any(graph["authority"].values())
 
