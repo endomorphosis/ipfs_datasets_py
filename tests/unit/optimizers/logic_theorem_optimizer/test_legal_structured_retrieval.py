@@ -269,7 +269,7 @@ def test_hashed_order_breaks_repeated_template_alignment_across_families():
     assert all(query["family_group"] != after["donor_family_group"] for query, after in zip(queries, result))
 
 
-def _reviewed_rich_case(*, query_family="query-family", query_lineage="query-component", version="v2"):
+def _reviewed_rich_case(*, query_family="query-family", query_lineage="query-component", version="v2", current=None):
     """Use the existing actual fictional source/AST/signature admission fixture."""
     import importlib.util
     from pathlib import Path
@@ -280,7 +280,7 @@ def _reviewed_rich_case(*, query_family="query-family", query_lineage="query-com
     spec.loader.exec_module(helper)
     factory = (helper.reviewed_public_consumer_case if version == "v2"
                else helper.reviewed_public_mixed_consumer_case)
-    admission_helper, admission, case, rows, options = factory()
+    admission_helper, admission, case, rows, options = factory() if current is None else factory(current=current)
     queries = [{"id": "unseen-query", "source_text": "Unseen lighthouse operators may archive weather messages after a storm."}]
     manifest = helper.splits.LegalIRSplitManifest(
         examples=tuple(helper.splits.LegalIRSplitExample.from_sample({"sample_id": r["id"], "text": r["source_text"],
@@ -1511,3 +1511,30 @@ def test_heldout_near_duplicates_reject_invalid_cutoffs(threshold):
         structured._require_disjoint_heldout_near_duplicates(
             queries, training, {"near_duplicate_jaccard_threshold": threshold}
         )
+
+
+@pytest.mark.parametrize("choice", ["first", "alternative"])
+def test_nested_definition_choice_reaches_only_selected_rich_context(choice):
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    current = fixture.mixed_base.__wrapped__(admission, None)
+    dependent, first, alternative = fixture._competing_definition_fixture(current)
+    selected = first if choice == "first" else alternative
+    dependent["parent_unit_ids"] = [selected["unit_id"]]
+    current["preparation"] = fixture.prepare(admission, current)
+    fixture.refresh_signed_reviews(current, admission)
+    case = _reviewed_rich_case(version="v3", current=current)
+    duty_id = current["declaration"]["definition_uses"][0]["use_unit_id"]
+    rows = {row["unit_id"]: row for row in case[4]}
+    selections = copy.deepcopy(case[-1])
+    selections[0]["retrieved_ids"] = [rows[duty_id]["id"]]
+    payload = _consume_rich(case, lambda value: value, selections=selections, version="v3")
+    examples = payload["rows"][0]["examples"]
+    assert [row["unit_id"] for row in examples] == [duty_id, dependent["unit_id"], selected["unit_id"]]
+    for row in examples:
+        assert row["canonical_ir"] == rows[row["unit_id"]]["canonical_ir"]
+        assert row["source_text"] == rows[row["unit_id"]]["source_text"]
+    assert payload["binding_receipt"]["training_mask"] == payload["binding_receipt"]["evaluation_gold_mask"] == 0
+    assert not any(payload[key] for key in ("query_target_access", "training_executed",
+                                            "legal_applicability_established", "corpus_admitted"))

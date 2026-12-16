@@ -697,15 +697,43 @@ def _reviewed_definition_dependencies(body, units):
         heads.setdefault(predicate_key(ir, left["symbol"]), set()).add(identity)
         definitions[identity] = ir, ast.LogicNode.from_dict(right)
 
+    by_id = {unit["unit_id"]: unit for unit in units}
     for identity, (ir, right) in definitions.items():
+        selected = {}
         for term in right.walk():
-            if term.kind is not ast.NodeKind.PREDICATE:
+            if term.kind is not ast.NodeKind.PREDICATE or term.symbol in selected:
                 continue
             candidates = heads.get(predicate_key(ir, term.symbol), set()) - {identity}
             if candidates:
-                _need(len(candidates & parents[identity]) == 1,
+                matching = candidates & parents[identity]
+                _need(len(matching) == 1,
                       "cyclic or unresolved reviewed governing dependency: "
                       "exactly one matching local definition parent required")
+                selected[term.symbol], = matching
+        if not selected:
+            continue
+
+        # The head cannot occur on its own RHS. All selected predicates
+        # therefore occur only in the body. Keep their reviewed path order.
+        unit = by_id[identity]
+        paths = {symbol: [] for symbol in selected}
+        for path in unit["typed_paths"]:
+            node = ir["typed_expression"]
+            for token in path.split("/")[1:]:
+                node = node[int(token)] if type(node) is list else node[token]
+            if type(node) is dict and node.get("kind") == "predicate" and node["symbol"] in paths:
+                paths[node["symbol"]].append(path)
+        for symbol, parent in selected.items():
+            _need(paths[symbol], "reviewed definition body lacks a typed predicate path")
+            # Only the canonical projection gains the derived edge. Leave the
+            # signed declaration and its independently evidenced norm uses
+            # untouched. A parent selection supplies no separate evidence.
+            link = {"definition_unit_id": parent, "defined_predicate": symbol,
+                    "use_unit_id": identity, "use_occurrence_cid": unit["occurrence_cid"],
+                    "target_typed_paths": paths[symbol], "applicability": "governing",
+                    "interpretation_id": body["interpretation_id"], "evidence_refs": []}
+            ir["definition_uses"].append(link)
+            by_id[parent]["canonical_ir"]["definition_uses"].append(link)
 
     declared_uses = {(use["use_unit_id"], use["defined_predicate"]) for use in body["definition_uses"]}
     for unit in units:
