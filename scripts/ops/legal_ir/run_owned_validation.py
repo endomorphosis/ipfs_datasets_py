@@ -2437,6 +2437,7 @@ ORDINARY_VALIDATION_JOB_SCHEMA = 'owned-validation-job/v1'
 ORDINARY_VALIDATION_EXISTING_BINDING_SCHEMA = 'owned-validation-existing-binding/v1'
 ORDINARY_VALIDATION_BINDING_PATH_ENV = 'IPFS_DATASETS_VALIDATION_BINDING_PATH'
 ORDINARY_VALIDATION_BINDING_SHA256_ENV = 'IPFS_DATASETS_VALIDATION_BINDING_SHA256'
+ORDINARY_VALIDATION_OPERATOR_CONFIG_SCHEMA = 'owned-validation-operator-config/v1'
 
 
 def _ordinary_preparation_need(condition, message):
@@ -2541,16 +2542,113 @@ def _ordinary_preparation_binding_fields(binding):
     return root_paths, ledger, state, limit
 
 
+def _ordinary_default_operator_config_path():
+    # Worker owners deliberately replace HOME for isolated jobs. Use the
+    # operating-system account home so a fresh agent sees the same selection.
+    import pwd
+    return Path(pwd.getpwuid(os.geteuid()).pw_dir)/'.config/ipfs-datasets/validation-binding.json'
+
+
+def _ordinary_operator_config_ancestors(path, *, create=False):
+    """Only the account/root may control automatically trusted configuration."""
+    for parent in reversed(path.parents):
+        try:
+            info = parent.lstat()
+        except FileNotFoundError:
+            if not create:
+                raise
+            try:
+                parent.mkdir(mode=0o700)
+            except FileExistsError:
+                pass
+            # Persist the new directory entry even if a peer created it.
+            fd = os.open(parent.parent, os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            info = parent.lstat()
+        _ordinary_preparation_need(stat.S_ISDIR(info.st_mode)
+            and info.st_uid in (0, os.geteuid())
+            and not stat.S_IMODE(info.st_mode) & 0o022,
+            'operator configuration ancestor is not protected')
+    _ordinary_preparation_need(path.parent.lstat().st_uid == os.geteuid(),
+        'operator configuration directory must belong to this account')
+
+
+def _ordinary_operator_config_identity(path):
+    _ordinary_operator_config_ancestors(path)
+    info = path.lstat()
+    _ordinary_preparation_need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+        and info.st_uid == os.geteuid() and not stat.S_IMODE(info.st_mode) & 0o077,
+        'operator configuration must be an account-owned private regular file')
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _publish_ordinary_operator_config(config, selection):
+    """Sync the complete selection before exposing its name to other workers.
+
+    Linux O_TMPFILE keeps a failed or interrupted write anonymous. linkat
+    through /proc installs a single link exclusively, so there is no partial
+    file or hardlink window for snapshot() and no replacing a concurrent save.
+    """
+    _ordinary_preparation_need(hasattr(os, 'O_TMPFILE') and os.link in os.supports_dir_fd
+        and os.link in os.supports_follow_symlinks,
+        'saving operator configuration requires Linux anonymous file publication')
+    raw = json.dumps(selection, sort_keys=True, indent=2, allow_nan=False).encode()+b'\n'
+    directory = os.open(config.parent, os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        fd = os.open('.', os.O_TMPFILE|os.O_WRONLY, 0o600, dir_fd=directory)
+        with os.fdopen(fd, 'wb') as stream:
+            os.fchmod(fd, 0o600)
+            stream.write(raw)
+            stream.flush()
+            os.fsync(fd)
+            os.link(f'/proc/self/fd/{fd}', config.name, dst_dir_fd=directory, follow_symlinks=True)
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def configure_ordinary_validation_binding(binding_path, expected_binding_sha256,
+        *, operator_config=None):
+    """Persist an explicitly selected binding/pin, without inspecting resources.
+
+    This is a local account configuration operation, not resource admission or
+    an approval generator. Existing configuration is never overwritten. A new
+    selection requires an explicit new file or operator-managed replacement.
+    """
+    path, raw, binding = _ordinary_preparation_document(
+        binding_path, expected_binding_sha256, 'existing binding')
+    roots, ledger, state, _ = _ordinary_preparation_binding_fields(binding)
+    config = _ordinary_preparation_path(
+        _ordinary_default_operator_config_path() if operator_config is None else operator_config,
+        'operator configuration')
+    _ordinary_preparation_need(config != path, 'configuration must differ from binding')
+    # Even a missing control file must never become a config file or directory.
+    for resource in (ledger, state, *roots):
+        _ordinary_preparation_need(config != resource and config not in resource.parents
+            and resource not in config.parents, 'operator configuration overlaps selected resource')
+    _ordinary_operator_config_ancestors(config, create=True)
+    _ordinary_preparation_need(snapshot(path) == raw, 'selected binding changed before configuration')
+    _publish_ordinary_operator_config(config, dict(schema=ORDINARY_VALIDATION_OPERATOR_CONFIG_SCHEMA,
+        binding_path=str(path), binding_sha256=expected_binding_sha256))
+    return resolve_ordinary_validation_binding(environment={}, operator_config=config)
+
+
 def resolve_ordinary_validation_binding(binding_path=None, expected_binding_sha256=None,
-        *, environment=None):
+        *, environment=None, operator_config=None):
     """Resolve a configured locator/pin, never infer one from live resources.
 
     A complete explicit pair takes precedence. A partial explicit pair is never
     combined with environment data. Otherwise the operator supplies the two
     environment values once for all jobs in its existing worker configuration.
+    When both are absent, use the account's protected persistent configuration.
+    Never fall back from incomplete/invalid explicit or environment selections.
     A resolved result validates only the pinned binding document; preparation
     and the original owner still perform live checks and native admission.
     """
+    config_identity = None
     explicit = binding_path is not None or expected_binding_sha256 is not None
     result = {'schema': 'owned-validation-binding-resolution/v1',
         'status': 'configuration_missing',
@@ -2566,7 +2664,36 @@ def resolve_ordinary_validation_binding(binding_path=None, expected_binding_sha2
             result.update(status='configuration_invalid', error='environment dictionary required')
             return result
         values = dict(os.environ) if environment is None else environment.copy()
+        if any(name in values and values[name] is None for name in names):
+            result.update(status='configuration_invalid', error='environment values must be strings')
+            return result
         binding_path, expected_binding_sha256 = (values.get(name) for name in names)
+        if binding_path is None and expected_binding_sha256 is None:
+            try:
+                config = _ordinary_preparation_path(
+                    _ordinary_default_operator_config_path() if operator_config is None else operator_config,
+                    'operator configuration')
+                try:
+                    config_identity = _ordinary_operator_config_identity(config)
+                except FileNotFoundError:
+                    if operator_config is not None:
+                        raise ValueError('selected operator configuration is missing')
+                else:
+                    config_raw = snapshot(config)
+                    saved = _ordinary_preparation_decode(config_raw, 'operator configuration')
+                    _ordinary_preparation_need(type(saved) is dict
+                        and set(saved) == {'schema', 'binding_path', 'binding_sha256'}
+                        and saved['schema'] == ORDINARY_VALIDATION_OPERATOR_CONFIG_SCHEMA,
+                        'closed operator configuration required')
+                    binding_path, expected_binding_sha256 = saved['binding_path'], saved['binding_sha256']
+                    _ordinary_preparation_need(binding_path is not None and expected_binding_sha256 is not None,
+                        'complete operator configuration required')
+                    names = ('binding_path', 'binding_sha256')
+                    result.update(selection_source='operator_config', operator_config_path=str(config),
+                        operator_config_sha256=hashlib.sha256(config_raw).hexdigest())
+            except (ValueError, OSError, KeyError) as error:
+                result.update(status='configuration_invalid', error=str(error)[:512])
+                return result
     result['missing_configuration'] = [name for name, value in
         zip(names, (binding_path, expected_binding_sha256)) if value is None]
     if result['missing_configuration']:
@@ -2580,6 +2707,9 @@ def resolve_ordinary_validation_binding(binding_path=None, expected_binding_sha2
         path, _, binding = _ordinary_preparation_document(
             binding_path, expected_binding_sha256, 'existing binding')
         _ordinary_preparation_binding_fields(binding)
+        if config_identity is not None:
+            _ordinary_preparation_need(_ordinary_operator_config_identity(config) == config_identity,
+                'operator configuration changed during resolution')
     except (ValueError, OSError) as error:
         result.update(status='configuration_invalid', error=str(error)[:512])
         return result
@@ -2698,19 +2828,42 @@ def main(argv=None):
     parser.add_argument('--prepare-only',action='store_true')
     parser.add_argument('--binding-status',action='store_true',
         help='Report the explicit or configured binding without opening resources')
+    parser.add_argument('--operator-config',type=Path,
+        help='Protected persistent operator configuration (default: account home .config/ipfs-datasets/validation-binding.json)')
+    parser.add_argument('--configure-binding',action='store_true',
+        help='Exclusively save an explicitly selected binding/path and independent hash; never admit or run')
     args = parser.parse_args(argv)
+    if args.configure_binding:
+        if any((args.binding_status, args.request is not None,
+                args.expected_request_sha256 is not None, args.resource_ledger is not None,
+                args._child, args.job is not None, args.expected_job_sha256 is not None,
+                args.prepared_request is not None, args.prepare_only)):
+            parser.error('configure-binding cannot be mixed with status, job or execution modes')
+        if args.binding is None or args.expected_binding_sha256 is None:
+            parser.error('configure-binding requires an explicit binding and independent hash')
+        try:
+            selection = configure_ordinary_validation_binding(args.binding,
+                args.expected_binding_sha256, operator_config=args.operator_config)
+        except (ValueError, OSError, KeyError) as error:
+            selection = dict(schema='owned-validation-binding-resolution/v1',
+                status='configuration_invalid', error=str(error)[:512],
+                live_resources_verified=False, admitted=False,
+                authority_granted=False, admission_attempted=False)
+        print(json.dumps(selection, sort_keys=True, allow_nan=False))
+        return 0 if selection['status'] == 'binding_resolved' else 78
     if args.binding_status:
         if any((args.request is not None, args.expected_request_sha256 is not None,
                 args.resource_ledger is not None, args._child, args.job is not None,
                 args.expected_job_sha256 is not None, args.prepared_request is not None,
                 args.prepare_only)):
             parser.error('binding-status cannot be mixed with job or execution modes')
-        selection = resolve_ordinary_validation_binding(args.binding, args.expected_binding_sha256)
+        selection = resolve_ordinary_validation_binding(args.binding, args.expected_binding_sha256,
+            operator_config=args.operator_config)
         print(json.dumps(selection, sort_keys=True, allow_nan=False))
         return 0 if selection['status'] == 'binding_resolved' else 78
     prepared_mode = any((args.job is not None, args.expected_job_sha256 is not None,
         args.binding is not None, args.expected_binding_sha256 is not None,
-        args.prepared_request is not None, args.prepare_only))
+        args.prepared_request is not None, args.prepare_only, args.operator_config is not None))
     legacy_mode = any((args.request is not None, args.expected_request_sha256 is not None,
         args.resource_ledger is not None, args._child))
     if prepared_mode and legacy_mode:
@@ -2724,7 +2877,7 @@ def main(argv=None):
         if 'ipfs_datasets_py' in sys.modules:
             raise RuntimeError('run owned validation in a fresh process')
         if args.binding is None:
-            selection = resolve_ordinary_validation_binding()
+            selection = resolve_ordinary_validation_binding(operator_config=args.operator_config)
             if selection['status'] != 'binding_resolved':
                 print(json.dumps(selection, sort_keys=True, allow_nan=False))
                 return 78

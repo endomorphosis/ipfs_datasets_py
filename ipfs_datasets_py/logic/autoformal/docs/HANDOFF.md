@@ -5666,7 +5666,45 @@ runtime and dependency installation remain unverified.
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank/physical-native-ci-routing-qualification.json.DATA)
 
 
-## Configure local validation once per worker environment
+## Reuse an approved validation binding after a restart
+
+`scripts/ops/legal_ir/run_owned_validation.py` lets the host operator save an
+approved selection once for workers that share a Unix account. Keep the
+binding document on persistent storage. Use its absolute path and the
+independently approved SHA-256, even when the original worker has exited.
+
+```sh
+python -B scripts/ops/legal_ir/run_owned_validation.py \
+  --configure-binding --binding "$APPROVED_BINDING_PATH" \
+  --expected-binding-sha256 "$APPROVED_BINDING_SHA256"
+python -B scripts/ops/legal_ir/run_owned_validation.py --binding-status
+```
+
+Setup and status never reserve capacity. Setup records only the schema,
+document path and digest. The default file is
+`.config/ipfs-datasets/validation-binding.json` under the effective
+account's home directory from the OS account database. Changing a job's
+`HOME` leaves this selection intact. To use a separate file, supply the
+same absolute `--operator-config` path for setup, status and each job.
+
+Choose a path outside the ledger, scheduler file and resource roots.
+The parent directory must belong to the account. Each ancestor must
+belong to root or the account and deny group and other writes. Setup
+creates missing directories with mode 0700. The file is private, mode
+0600, and cannot be overwritten by another setup command. Saving needs
+Linux anonymous file support and `/proc/self/fd`. If setup reports an
+error, check status before acting. A failure syncing the parent can
+occur after the complete selection is visible. For rotation, use a new
+protected path or have the operator manage the existing selection.
+
+Workers first check explicit arguments, then the pair of environment
+variables below. They consult the saved selection only when both
+higher-priority sources are absent. An incomplete or invalid pair stops
+resolution. An approved file and its independent digest are still
+required for first setup. Never infer them from a running scheduler or
+the contents of an old ledger.
+
+### Configure local validation once per worker environment
 
 The existing `scripts/ops/legal_ir/run_owned_validation.py` supports an operator-configured pinned binding. Set these two values together in the existing supervisor/worker environment:
 
@@ -5683,7 +5721,7 @@ Agents can inspect configuration without importing project resource owners or op
 python -B scripts/ops/legal_ir/run_owned_validation.py --binding-status
 ```
 
-The JSON schema is `owned-validation-binding-resolution/v1`. A resolved pinned document returns `binding_resolved` and exit code 0. Missing, incomplete or invalid configuration returns its precise status, missing configuration names or bounded error, and exit code 78. Every status reports `live_resources_verified=false`, `admission_attempted=false`, `admitted=false` and `authority_granted=false`. The status command reads the binding document only; it does not verify that referenced live resources are currently usable. It does not modify the task board or impose a global scheduler hold.
+The JSON schema is `owned-validation-binding-resolution/v1`. A resolved pinned document returns `binding_resolved` and exit code 0. Missing, incomplete or invalid configuration returns its precise status, missing configuration names or bounded error, and exit code 78. Every status reports `live_resources_verified=false`, `admission_attempted=false`, `admitted=false` and `authority_granted=false`. Status reads only the selected configuration and pinned binding documents. Preparation still has to verify live resources. It does not modify the task board or impose a global scheduler hold.
 
 Once configured, agents can reuse the normal job interface without binding arguments on each job:
 
@@ -5699,8 +5737,23 @@ Omit `--prepare-only` to continue through the existing resource admission path. 
 
 This removes repeated per-job coordinator-return configuration assembly. The operator must seed its approved binding once. Missing configuration produces machine-readable facts for existing owner-input/retry handling; this CLI does not create another queue, dispatch a model run, modify legal admission, or grant authority from observed/default scheduler state. Live worker configuration and decoder51 remain separate deployment selections.
 
-On the current source revision, 151 focused cases passed with the normal pytest configuration. The additional case checks that deeply nested invalid JSON produces a typed refusal. The operator still needs to seed the worker environment with its approved binding. This test run excluded decoder execution and live worker admission.
+Before persistent account configuration, 151 focused cases passed with the normal pytest configuration. The additional case checks that deeply nested invalid JSON produces a typed refusal. That revision required the environment pair for unattended reuse. This test run excluded decoder execution and live worker admission.
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-operator-binding-qualification.json.DATA)
+
+ On December 16, 2026, the original CLI rejected the save option. The first
+ candidate made an unsynced selection visible to another worker. Additional
+ checks exposed a configuration replacement during resolution, null values
+ falling back to saved data and setup paths that could occupy missing resource
+ files. These cases now fail safely. The fresh-process and interruption tests
+ use private fixtures. The first local CI collection lacked the tracked
+ `benchmarks/logic_pipeline` package in the sparse checkout. Restoring its
+ Python sources from the same revision resolved collection.
+
+ The normal focused run passed 236 cases. The local proof, cache and storage
+ CI step passed 1,519 including 64 of those same cases. Four installed Lean
+ cases stayed in their separate lane. The operator's first approved selection,
+ decoder validation and any production runs remain pending.
+ [Local qualification](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/operator-config-recovery.json.DATA)
 
 
 ### Refresh current selections in a warm proof cache

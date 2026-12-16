@@ -11336,6 +11336,11 @@ def _ordinary_job_binding_case(control):
         scheduler_state_path=str(control['scheduler'].state_path),
         expected_scheduler_policy_sha256=control['policy_digest'])
     parent = control['source'].parent
+    # These environment controls must not consume the account's real saved selection.
+    import pwd
+    import uuid
+    missing = Path(pwd.getpwuid(os.geteuid()).pw_dir) / uuid.uuid4().hex / 'binding.json'
+    module._ordinary_default_operator_config_path = lambda: missing
     job_path, binding_path = (parent/(attempt.name+'-job.json'), parent/(attempt.name+'-binding.json'))
     _write_json(job_path, job); _write_json(binding_path, binding)
     return dict(module=module, attempt=attempt, job=job, binding=binding,
@@ -12034,3 +12039,49 @@ def test_operator_binding_status_reports_excess_json_nesting(private_control, mo
     assert result['error'] == 'invalid existing binding JSON'
     _assert_operator_binding_no_admission(result)
     assert not case['request_path'].exists()
+
+
+@pytest.mark.parametrize('drift', [None, 'policy', 'root', 'limit'])
+def test_operator_binding_saved_selection_rechecks_live_fixture(
+        private_control, monkeypatch, capsys, drift):
+    """A fresh job still uses ordinary V5 preparation and its existing inspectors."""
+    import pwd
+    import tempfile
+    case = _ordinary_job_binding_case(private_control)
+    module = case['module']
+    _ordinary_job_binding_sys(module, monkeypatch, fresh=True)
+    for key in (module.ORDINARY_VALIDATION_BINDING_PATH_ENV, module.ORDINARY_VALIDATION_BINDING_SHA256_ENV):
+        monkeypatch.delenv(key, raising=False)
+    if drift == 'policy':
+        case['binding']['expected_scheduler_policy_sha256'] = '0' * 64
+    elif drift == 'root':
+        case['binding']['expected_roots'][0]['inode'] += 1
+    elif drift == 'limit':
+        case['binding']['expected_ledger_limit_bytes'] += 1
+    _write_json(case['binding_path'], case['binding'])
+    before = _ordinary_job_binding_state(private_control)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('saving and preparing must not reserve, admit or execute')
+    monkeypatch.setattr(validation.ValidationResourceReservation, 'open', forbidden)
+    monkeypatch.setattr(native.GlobalResourceScheduler, 'acquire', forbidden)
+    monkeypatch.setattr(native_disk.DaemonResourceReservation, '_write', forbidden)
+    monkeypatch.setattr(module.subprocess, 'Popen', forbidden)
+    with tempfile.TemporaryDirectory(dir=pwd.getpwuid(os.geteuid()).pw_dir) as protected:
+        config = Path(protected) / 'selection.json'
+        monkeypatch.setattr(module, '_ordinary_default_operator_config_path', lambda: config)
+        capsys.readouterr()
+        assert module.main(['--configure-binding', '--binding', str(case['binding_path']),
+            '--expected-binding-sha256', _sha(case['binding_path'])]) == 0
+        selected = json.loads(capsys.readouterr().out)
+        assert selected['selection_source'] == 'operator_config'
+        _assert_operator_binding_no_admission(selected)
+        args = _operator_binding_job_arguments(case) + ['--prepare-only']
+        if drift is None:
+            assert module.main(args) == 0
+            assert _json(case['request_path']) == _ordinary_job_binding_expected(case)
+        else:
+            with pytest.raises(_ordinary_job_binding_errors()):
+                module.main(args)
+            assert not case['request_path'].exists()
+        assert _ordinary_job_binding_state(private_control) == before
+        assert not tuple(case['attempt'].iterdir())

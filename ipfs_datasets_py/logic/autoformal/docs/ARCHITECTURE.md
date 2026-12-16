@@ -1,5 +1,29 @@
 # Architecture and owner map
 
+## Validation binding across worker restarts
+
+The ordinary validation CLI resolves its existing V5 resource binding
+from a complete explicit pair, the two worker environment values, or an
+account-owned selection, in that order. Missing or invalid members of a
+supplied pair prevent fallback. Legacy request and child execution keep
+their own interfaces.
+
+`--configure-binding` requires the operator's explicit document path
+and independent digest. It validates the existing six-field document
+and records only `schema`, `binding_path` and `binding_sha256` in
+`owned-validation-operator-config/v1`. On Linux it syncs the full file
+while unnamed, creates the final link exclusively and syncs the
+directory. An interrupted write before publication leaves no visible
+selection. Competing writers cannot overwrite each other. Unsupported
+anonymous-file publication fails closed.
+
+Discovery checks the account and path permissions and verifies that
+the selection's identity stays stable through the document read. Every
+job rechecks the binding digest and passes through the original
+preparation, root and scheduler policy checks, admission and cleanup.
+A saved selection conveys no lease, budget renewal or permission to
+run a model. See [worker setup](HANDOFF.md#reuse-an-approved-validation-binding-after-a-restart).
+
 ## Current Lean verifier profile
 
 New accepted Lean receipts and proof-cache reuse require `lean-kernel-verification/v4`. This profile treats LF and CRLF as record boundaries and preserves Unicode separators inside JSON strings. The receipt format remains `lean-kernel-receipt/v3` and the adapter remains `LeanKernelBackend@1`. Archived v2 and v3 verifier records retain their original identities and cannot authorize reuse. See [current acceptance rules](HANDOFF.md#lean-diagnostic-records-and-cache-reuse) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
