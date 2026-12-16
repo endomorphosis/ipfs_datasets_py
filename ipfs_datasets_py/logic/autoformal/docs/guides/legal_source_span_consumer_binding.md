@@ -176,3 +176,11 @@ This is an exact structural check. A paraphrase or a different encoding can
 escape it. Rechecking saved context neither replays a current training
 admission nor revalidates its review signatures. Historical reports retain
 their original digests and scope.
+
+V3 ranked context preparation records the checkpoint from the completed
+ranking candidate, matching V4 aggregate preparation. A retriever refresh
+after ranking cannot relabel the selected examples with the successor
+checkpoint. A signed fictional fixture exercised the actual ranking and
+context replay before replacing the retriever's checkpoint. The archived
+selection remains tied to the original ranking. Live decoder admission
+continues to use its separate policy checks.

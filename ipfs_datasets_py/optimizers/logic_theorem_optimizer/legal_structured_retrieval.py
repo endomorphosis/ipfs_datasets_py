@@ -1244,7 +1244,7 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
         ranking_scope="fresh_at_preparation_only_not_later_context_authority",
         candidate_sha256=joint.checkpoint_digest(candidate),
         current_index_handoff_sha256=candidate["current_index_handoff_sha256"],
-        checkpoint_sha256=joint.checkpoint_digest(retriever.checkpoint),
+        checkpoint_sha256=candidate["checkpoint_sha256"],
         context_payload_sha256=reviewed_context_inputs_sha256(payload),
         query_identity_bindings=identities, selected_endpoint_refs=endpoint_refs,
         decoder_context_admitted=False, legal_applicability_verified=False,

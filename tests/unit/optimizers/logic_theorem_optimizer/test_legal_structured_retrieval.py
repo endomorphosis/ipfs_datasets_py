@@ -1093,6 +1093,41 @@ def test_ranked_v3_selection_reaches_existing_complete_context_consumer(rich_v3_
     assert len(provenance["selected_endpoint_refs"][0]["endpoint_refs"]) == 4
 
 
+def test_ranked_v3_provenance_keeps_checkpoint_that_actually_ranked_examples(
+        rich_v3_call_arguments, rich_v3_case, monkeypatch):
+    args, options = rich_v3_call_arguments
+    fixture_owner, signed_case, *_, retriever = rich_v3_case
+    joint = structured.joint
+    ranking_checkpoint = joint.checkpoint_digest(retriever.checkpoint)
+    train_args, train_options = fixture_owner.reviewed_mask_arguments_v2(signed_case)
+    alternate = joint.train_reviewed_retriever_v3(*train_args, **train_options,
+        steps=0, joint_dimension=8)["checkpoint"]
+    alternate_sha256 = joint.checkpoint_digest(alternate)
+    assert alternate_sha256 != ranking_checkpoint
+    restored = joint.ReviewedLegalJointRetriever(alternate, expected_checkpoint_sha256=alternate_sha256)
+    consume = structured.consume_reviewed_contexts_v3
+    context_replays = []
+
+    def refresh_after_context_replay(*call_args, **call_options):
+        payload = consume(*call_args, **call_options)
+        assert payload["rows"][0]["examples"]
+        assert joint.checkpoint_digest(retriever.checkpoint) == ranking_checkpoint
+        # Simulate the retriever changing after the actual ranking and context replay.
+        for field in ("_checkpoint", "_checkpoint_sha256", "_model", "_state_sha256"):
+            monkeypatch.setattr(retriever, field, getattr(restored, field))
+        retriever._integrity()
+        context_replays.append(payload)
+        return payload
+
+    monkeypatch.setattr(structured, "consume_reviewed_contexts_v3", refresh_after_context_replay)
+    prepared = structured.prepare_reviewed_ranked_training_context_v3(*args, **options)
+    assert len(context_replays) == 1
+    assert joint.checkpoint_digest(retriever.checkpoint) == alternate_sha256
+    receipt = prepared["selection_provenance"]
+    assert receipt["checkpoint_sha256"] == ranking_checkpoint
+    assert receipt["context_payload_sha256"] == structured.reviewed_context_inputs_sha256(context_replays[0])
+
+
 def test_ranked_v3_selection_replays_current_review_when_later_consumed(rich_v3_call_arguments):
     args, inputs = rich_v3_call_arguments
     prepared = structured.prepare_reviewed_ranked_training_context_v3(*args, **inputs)
