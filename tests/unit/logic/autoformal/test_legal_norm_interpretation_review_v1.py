@@ -641,7 +641,9 @@ assert content.__all__ == ['build_norm_content_template_v1','build_norm_content_
     'build_parent_norm_content_template_v1','validate_parent_norm_content_template_v1',
     'build_mixed_parent_norm_content_template_v1','validate_mixed_parent_norm_content_template_v1',
     'build_parent_norm_content_response_v1','validate_parent_norm_content_response_v1',
-    'collect_parent_norm_content_responses_v1','validate_parent_norm_content_collection_v1']
+    'build_mixed_parent_norm_content_response_v1','validate_mixed_parent_norm_content_response_v1',
+    'collect_parent_norm_content_responses_v1','validate_parent_norm_content_collection_v1',
+    'collect_mixed_parent_norm_content_responses_v1','validate_mixed_parent_norm_content_collection_v1']
 assert owner.PREPARATION_SCHEMA == 'legal-norm-interpretation-review-evidence/v1'
 assert owner.SUBJECT_SCHEMA == 'legal-norm-interpretation-review-subject/v1'
 assert owner.CLAIM_SCHEMA == 'legal-norm-interpretation-review-signed-claim/v1'
@@ -653,7 +655,7 @@ print(json.dumps({'operation_imports':attempts,'exports':owner.__all__, 'content
         cwd=str(root), capture_output=True, text=True, timeout=20, check=True)
     observed = json.loads(result.stdout)
     assert observed["operation_imports"] == [] and len(observed["exports"]) == 11
-    assert len(observed["content_exports"]) == 13
+    assert len(observed["content_exports"]) == 17
 
 
 def test_counted_review_full_public_replay_retains_original_join_and_zero_authority(

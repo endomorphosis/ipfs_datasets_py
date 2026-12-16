@@ -1195,6 +1195,39 @@ def test_reviewed_v2_source_or_ir_payload_cannot_replace_independent_process_evi
     assert report["semantic_use_eligible"] is False
 
 
+@pytest.mark.parametrize("schema", [
+    "legal-parent-norm-content-response/v1",
+    "legal-parent-norm-content-collection/v1",
+    "legal-parent-norm-content-answer-variant/v1",
+    "legal-parent-norm-content-pending-question/v1",
+    "legal-parent-norm-response-evidence/v1",
+    "legal-parent-norm-response-population/v1",
+    "legal-mixed-parent-norm-content-response/v1",
+    "legal-mixed-parent-norm-content-collection/v1",
+    "legal-mixed-parent-norm-content-answer-variant/v1",
+    "legal-mixed-parent-norm-content-pending-question/v1",
+    "legal-mixed-parent-norm-response-evidence/v1",
+    "legal-mixed-parent-norm-response-population/v1",
+])
+def test_reviewed_v2_unsigned_parent_documents_cannot_replace_independent_process_evidence(
+        owner, reviewed_case_v2, schema):
+    case = reviewed_case_v2
+    identity = "fixture:unsigned-parent-process-alias"
+    raw = wire({"schema": schema})
+    case["evidence"][identity] = raw
+    attachment = {"artifact_id": identity, "sha256": sha(raw)}
+    for claim in case["reviews"]:
+        for obligation in claim["context_closure"]["obligations"]:
+            obligation["evidence_refs"] = [obligation["evidence_refs"][0], deepcopy(attachment)]
+    reviewed_resign_v2(case)
+
+    report = assess_reviewed_fixture_v2(owner, case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert report["semantic_use_eligible"] is False
+    assert report["blockers"] == ["whole_body_and_independent_process_evidence_required_for_each_review_obligation"]
+    assert report["permitted_uses"] == []
+
+
 # Complete candidate syntax uses a single explicitly fictional, unreviewed
 # provision. It does not synthesize a three-unit review, signer or approval.
 def complete_candidate_fixture_v1():

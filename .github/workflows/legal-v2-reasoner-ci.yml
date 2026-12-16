@@ -1032,6 +1032,9 @@ jobs:
               tests/unit/logic/autoformal/test_legal_norm_interpretation_review_v1.py::test_documentary_parent_review_retains_full_physical_closure
               tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_parent_content_blank_worksheet_retains_all_fourteen_original_slots
               tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_parent_worksheet_checks_producer_after_final_encoding
+              tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_mixed_parent_responses_and_collections_keep_both_candidates_pending
+              tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_mixed_parent_response_refuses_candidate_and_evidence_substitution
+              tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_mixed_parent_empty_collection_retains_documentary_requirements
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_closure_requires_exact_reviewed_source_version_bytes
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_refuses_hf_graph_different_from_independently_reviewed_graph
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_reviewed_hf_graph_allows_optional_legal_id

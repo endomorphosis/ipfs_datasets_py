@@ -139,6 +139,38 @@ def test_semantic_metrics_detect_obligation_graph_temporal_and_proof_delta() -> 
     assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == pytest.approx(2.0)
 
 
+@pytest.mark.parametrize("mutation", ["reorder", "exchange", "multiplicity", "identifier-case"])
+def test_reported_proof_obligation_score_binds_labels_to_rules(mutation):
+    from copy import deepcopy
+
+    reference = _reference_ir()
+    first = reference["rules"][0]
+    second = {**first, "id": "fictional-second", "subject": "Court",
+              "proof_obligation_ids": ["Po-Review"]}
+    reference["rules"].append(second)
+    if mutation == "multiplicity":
+        reference["rules"].append({**second, "id": "fictional-third"})
+    candidate = deepcopy(reference)
+    if mutation == "exchange":
+        a, b = candidate["rules"]
+        a["proof_obligation_ids"], b["proof_obligation_ids"] = (
+            b["proof_obligation_ids"], a["proof_obligation_ids"])
+    elif mutation == "multiplicity":
+        candidate["rules"][-1]["proof_obligation_ids"] = list(first["proof_obligation_ids"])
+    elif mutation == "identifier-case":
+        candidate["rules"][1]["proof_obligation_ids"] = ["po-review"]
+    candidate["rules"].reverse()
+    for index, rule in enumerate(candidate["rules"]):
+        rule["id"] = f"renumbered-{index}"
+
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert result.complete
+    assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == 0
+    assert (result.scores[PROOF_OBLIGATION_DELTA_SCORE] == 1.0) is (mutation == "reorder")
+    assert all(score == 1.0 for metric, score in result.scores.items()
+               if metric != PROOF_OBLIGATION_DELTA_SCORE)
+
+
 def test_explicit_metric_payload_accepts_delta_alias_and_fails_closed_on_missing() -> None:
     complete = semantic_equivalence_from_metrics(
         {

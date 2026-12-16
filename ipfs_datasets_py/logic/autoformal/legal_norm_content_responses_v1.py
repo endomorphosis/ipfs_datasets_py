@@ -738,6 +738,9 @@ import re as _parent_response_re
 PARENT_RESPONSE_SCHEMA = "legal-parent-norm-content-response/v1"
 PARENT_RESPONSE_PROFILE = "unsigned-parent-literal-content-response/v1"
 PARENT_EVIDENCE_SCHEMA = "legal-parent-norm-response-evidence/v1"
+MIXED_PARENT_RESPONSE_SCHEMA = "legal-mixed-parent-norm-content-response/v1"
+MIXED_PARENT_RESPONSE_PROFILE = "unsigned-mixed-parent-literal-content-response/v1"
+MIXED_PARENT_EVIDENCE_SCHEMA = "legal-mixed-parent-norm-response-evidence/v1"
 PARENT_MAX_EVIDENCE_ARTIFACTS = 256
 PARENT_MAX_EVIDENCE_BYTES = 8 * 1024**2
 _PARENT_RESPONSE_ID = _parent_response_re.compile(r"[a-z0-9][a-z0-9_.:@/-]{0,255}\Z")
@@ -776,7 +779,7 @@ def _parent_response_refs(values, evidence):
 def _parent_response_preflight(preparation, response, evidence_manifest, evidence_artifacts,
         expected_response_sha256, expected_evidence_manifest_sha256,
         expected_preparation_sha256, expected_correspondence_sha256,
-        *, expected_report_sha256=None):
+        *, expected_report_sha256=None, mixed=False):
     """Validate bounded ordinary declarations and every supplied body, before replay.
 
     The offered preparation is not trusted here. Rejection during this cheap
@@ -789,7 +792,8 @@ def _parent_response_preflight(preparation, response, evidence_manifest, evidenc
     _need(norm_content_sha256(evidence_manifest) == expected_evidence_manifest_sha256,
           "independently pinned complete parent evidence manifest differs")
     _keys(evidence_manifest, {"schema", "artifacts"}, "parent response evidence manifest")
-    _need(evidence_manifest["schema"] == PARENT_EVIDENCE_SCHEMA,
+    evidence_schema = MIXED_PARENT_EVIDENCE_SCHEMA if mixed else PARENT_EVIDENCE_SCHEMA
+    _need(evidence_manifest["schema"] == evidence_schema,
           "explicit unsigned parent response evidence manifest required")
     rows = evidence_manifest["artifacts"]
     _need(type(rows) is list and len(rows) <= PARENT_MAX_EVIDENCE_ARTIFACTS,
@@ -898,10 +902,37 @@ def _parent_response_pins():
     return _parent_content_pins()
 
 
+def _parent_declaration_replay(correspondence_inputs, read_pins, *, mixed):
+    """Share the selected preparation replay and pin fence across declarations and collections."""
+    owners = norm._parent_review_owners()
+    source = owners[2]
+    if not mixed:
+        def replay(*args, **kwargs):
+            return norm.validate_parent_norm_review_evidence_v1(*args, **kwargs)
+
+        return source, norm._parent_review_pins(owners), read_pins, replay
+
+    replay = norm.validate_mixed_parent_norm_review_evidence_v1
+    replay_code = replay.__code__
+    scope_replay = correspondence_inputs["scope_replay_inputs"]
+    trusted = source._with_documentary_pins(norm._parent_review_pins(owners, mixed=True), scope_replay)
+
+    def current_pins():
+        current = source._with_documentary_pins(_parent_content_pins(mixed=True), scope_replay)
+        validate = norm.validate_mixed_parent_norm_review_evidence_v1
+        _need(validate is replay and getattr(validate, "__code__", None) is replay_code,
+              "mixed parent review validator changed during declarations or collection")
+        return current
+
+    return source, trusted, current_pins, replay
+
+
 def _parent_response_render(preparation, response, evidence_manifest, preflight,
         expected_preparation_sha256, expected_response_sha256,
-        expected_evidence_manifest_sha256, pins):
-    return {"schema": PARENT_RESPONSE_SCHEMA, "profile": PARENT_RESPONSE_PROFILE,
+        expected_evidence_manifest_sha256, pins, *, mixed=False):
+    schema = MIXED_PARENT_RESPONSE_SCHEMA if mixed else PARENT_RESPONSE_SCHEMA
+    profile = MIXED_PARENT_RESPONSE_PROFILE if mixed else PARENT_RESPONSE_PROFILE
+    return {"schema": schema, "profile": profile,
         "status": "declared_unsigned_parent_response_not_authenticated",
         "preparation": preparation, "preparation_sha256": expected_preparation_sha256,
         "correspondence_sha256": preparation["correspondence_sha256"],
@@ -948,7 +979,7 @@ def _parent_response_render(preparation, response, evidence_manifest, preflight,
 def _parent_response_operation(preparation, response, expected_preparation_sha256,
         expected_response_sha256, evidence_manifest, expected_evidence_manifest_sha256,
         evidence_artifacts, correspondence, expected_correspondence_sha256, correspondence_inputs,
-        *, offered=None, expected_report_sha256=None, validating=False):
+        *, offered=None, expected_report_sha256=None, validating=False, mixed=False):
     _sha(expected_preparation_sha256, "complete unsigned parent preparation")
     _sha(expected_correspondence_sha256, "complete parent correspondence")
     original = dict(preparation=preparation, response=response,
@@ -964,9 +995,12 @@ def _parent_response_operation(preparation, response, expected_preparation_sha25
     preparation_raw = norm._wire(detached["preparation"])
     _need(hashlib.sha256(preparation_raw).hexdigest() == expected_preparation_sha256,
           "independently pinned complete parent preparation differs")
+    preparation_schema, preparation_profile = (
+        (norm.MIXED_PARENT_PREPARATION_SCHEMA, norm.MIXED_PARENT_REVIEW_PROFILE) if mixed else
+        (norm.PARENT_PREPARATION_SCHEMA, norm.PARENT_REVIEW_PROFILE))
     _need(type(detached["preparation"]) is dict
-          and detached["preparation"].get("schema") == norm.PARENT_PREPARATION_SCHEMA
-          and detached["preparation"].get("profile") == norm.PARENT_REVIEW_PROFILE,
+          and detached["preparation"].get("schema") == preparation_schema
+          and detached["preparation"].get("profile") == preparation_profile,
           "explicit unsigned parent review preparation required")
     _need(norm.norm_review_sha256(detached["correspondence"]) == expected_correspondence_sha256,
           "independently pinned complete parent correspondence differs")
@@ -975,29 +1009,31 @@ def _parent_response_operation(preparation, response, expected_preparation_sha25
         offered_raw = norm._wire(detached["offered"])
         _need(hashlib.sha256(offered_raw).hexdigest() == expected_report_sha256,
               "independently pinned complete parent response report differs")
+        schema = MIXED_PARENT_RESPONSE_SCHEMA if mixed else PARENT_RESPONSE_SCHEMA
+        profile = MIXED_PARENT_RESPONSE_PROFILE if mixed else PARENT_RESPONSE_PROFILE
         _need(type(detached["offered"]) is dict
-              and detached["offered"].get("schema") == PARENT_RESPONSE_SCHEMA
-              and detached["offered"].get("profile") == PARENT_RESPONSE_PROFILE,
+              and detached["offered"].get("schema") == schema
+              and detached["offered"].get("profile") == profile,
               "explicit unsigned parent response profile required")
     else:
         offered_raw = None
     parsed_correspondence = norm._parent_review_preflight(detached["correspondence"],
-        detached["correspondence_inputs"])
+        detached["correspondence_inputs"], mixed=mixed)
     try:
         parsed_response = _parent_response_preflight(detached["preparation"], detached["response"],
             detached["evidence_manifest"], detached["evidence_artifacts"],
             expected_response_sha256, expected_evidence_manifest_sha256,
             expected_preparation_sha256, expected_correspondence_sha256,
-            expected_report_sha256=expected_report_sha256 if validating else None)
+            expected_report_sha256=expected_report_sha256 if validating else None, mixed=mixed)
     except (KeyError, IndexError, TypeError) as error:
         raise ValueError("closed original parent response input inventories required") from error
     parsed = {"correspondence": parsed_correspondence, "response": parsed_response}
     parsed_raw = norm._wire(parsed)
-    pins = _parent_response_pins()
-    trusted = norm._parent_review_pins(norm._parent_review_owners())
+    source, trusted, current_pins, validate_preparation = _parent_declaration_replay(
+        detached["correspondence_inputs"], _parent_response_pins, mixed=mixed)
+    pins = current_pins()
     _need(norm._same(detached["preparation"].get("producer_pins"), trusted),
           "parent preparation producer commitments differ from trusted owners")
-    source = norm._parent_review_owners()[2]
     opening = checked = result = serialized = opening_raw = None
     closing_returns = []
     replay_started = False
@@ -1012,7 +1048,7 @@ def _parent_response_operation(preparation, response, expected_preparation_sha25
               "parent response parsed declarations changed during operation")
 
     def fence():
-        _need(_parent_response_pins() == pins, "parent response producers changed during operation")
+        _need(current_pins() == pins, "parent response producers changed during operation")
         input_fence()
 
     def pure_returned_fence():
@@ -1030,7 +1066,7 @@ def _parent_response_operation(preparation, response, expected_preparation_sha25
             source._parent_serialized_fence(checked, opening_raw, norm.MAX_BYTES, encoder)
 
     def replay():
-        return norm.validate_parent_norm_review_evidence_v1(detached["preparation"],
+        return validate_preparation(detached["preparation"],
             detached["correspondence"], expected_report_sha256=expected_preparation_sha256,
             expected_correspondence_sha256=expected_correspondence_sha256,
             correspondence_inputs=detached["correspondence_inputs"])
@@ -1045,7 +1081,7 @@ def _parent_response_operation(preparation, response, expected_preparation_sha25
         if serialized is not None:
             def final_encoder(value, maximum):
                 raw = encoder(value, maximum)
-                _need(_parent_response_pins() == pins,
+                _need(current_pins() == pins,
                       "parent response producers changed after final encoding")
                 input_fence()
                 pure_returned_fence()
@@ -1062,7 +1098,7 @@ def _parent_response_operation(preparation, response, expected_preparation_sha25
         fence()
         result = _parent_response_render(checked, detached["response"], detached["evidence_manifest"],
             parsed["response"], expected_preparation_sha256, expected_response_sha256,
-            expected_evidence_manifest_sha256, pins)
+            expected_evidence_manifest_sha256, pins, mixed=mixed)
         serialized = norm._wire(result)
         _need(not validating or serialized == offered_raw,
               "unsigned parent response report differs from complete original regeneration")
@@ -1096,7 +1132,28 @@ def validate_parent_norm_content_response_v1(report, preparation, response, *, e
         offered=report, expected_report_sha256=expected_report_sha256, validating=True)
 
 
-__all__ += ["build_parent_norm_content_response_v1", "validate_parent_norm_content_response_v1"]
+def build_mixed_parent_norm_content_response_v1(preparation, response, *, expected_preparation_sha256,
+        expected_response_sha256, evidence_manifest, expected_evidence_manifest_sha256,
+        evidence_artifacts, correspondence, expected_correspondence_sha256, correspondence_inputs):
+    """Bind an unsigned declaration to one exact mixed parent candidate."""
+    return _parent_response_operation(preparation, response, expected_preparation_sha256,
+        expected_response_sha256, evidence_manifest, expected_evidence_manifest_sha256,
+        evidence_artifacts, correspondence, expected_correspondence_sha256, correspondence_inputs, mixed=True)
+
+
+def validate_mixed_parent_norm_content_response_v1(report, preparation, response, *, expected_report_sha256,
+        expected_preparation_sha256, expected_response_sha256, evidence_manifest,
+        expected_evidence_manifest_sha256, evidence_artifacts, correspondence,
+        expected_correspondence_sha256, correspondence_inputs):
+    """Regenerate the complete mixed declaration from original inputs and evidence."""
+    return _parent_response_operation(preparation, response, expected_preparation_sha256,
+        expected_response_sha256, evidence_manifest, expected_evidence_manifest_sha256,
+        evidence_artifacts, correspondence, expected_correspondence_sha256, correspondence_inputs,
+        offered=report, expected_report_sha256=expected_report_sha256, validating=True, mixed=True)
+
+
+__all__ += ["build_parent_norm_content_response_v1", "validate_parent_norm_content_response_v1",
+            "build_mixed_parent_norm_content_response_v1", "validate_mixed_parent_norm_content_response_v1"]
 
 
 # A bounded inventory of supplied unsigned parent declarations.  This is not
@@ -1106,14 +1163,22 @@ PARENT_COLLECTION_PROFILE = "unsigned-parent-literal-response-collection/v1"
 PARENT_POPULATION_SCHEMA = "legal-parent-norm-response-population/v1"
 PARENT_COLLECTION_VARIANT_SCHEMA = "legal-parent-norm-content-answer-variant/v1"
 PARENT_COLLECTION_PENDING_SCHEMA = "legal-parent-norm-content-pending-question/v1"
+MIXED_PARENT_COLLECTION_SCHEMA = "legal-mixed-parent-norm-content-collection/v1"
+MIXED_PARENT_COLLECTION_PROFILE = "unsigned-mixed-parent-literal-response-collection/v1"
+MIXED_PARENT_POPULATION_SCHEMA = "legal-mixed-parent-norm-response-population/v1"
+MIXED_PARENT_COLLECTION_VARIANT_SCHEMA = "legal-mixed-parent-norm-content-answer-variant/v1"
+MIXED_PARENT_COLLECTION_PENDING_SCHEMA = "legal-mixed-parent-norm-content-pending-question/v1"
 PARENT_MAX_COLLECTION_RESPONSES = 32
 
 
 def _parent_collection_preflight(preparation, population_manifest, reports, evidence_artifacts,
-        expected_preparation_sha256, expected_correspondence_sha256, *, expected_report_sha256=None):
+        expected_preparation_sha256, expected_correspondence_sha256, *, expected_report_sha256=None, mixed=False):
     """Check the full ordered JSON population and all raw bodies before replay."""
+    population_schema = MIXED_PARENT_POPULATION_SCHEMA if mixed else PARENT_POPULATION_SCHEMA
+    response_schema = MIXED_PARENT_RESPONSE_SCHEMA if mixed else PARENT_RESPONSE_SCHEMA
+    response_profile = MIXED_PARENT_RESPONSE_PROFILE if mixed else PARENT_RESPONSE_PROFILE
     _keys(population_manifest, {"schema", "responses"}, "parent response population manifest")
-    _need(population_manifest["schema"] == PARENT_POPULATION_SCHEMA,
+    _need(population_manifest["schema"] == population_schema,
           "explicit unsigned parent response population required")
     rows = population_manifest["responses"]
     _need(type(rows) is list and len(rows) <= PARENT_MAX_COLLECTION_RESPONSES,
@@ -1134,8 +1199,8 @@ def _parent_collection_preflight(preparation, population_manifest, reports, evid
         seen.add(row["review_id"])
         _need(norm_content_sha256(report) == row["report_sha256"],
               "independently pinned complete population member report differs")
-        _need(type(report) is dict and report.get("schema") == PARENT_RESPONSE_SCHEMA
-              and report.get("profile") == PARENT_RESPONSE_PROFILE,
+        _need(type(report) is dict and report.get("schema") == response_schema
+              and report.get("profile") == response_profile,
               "explicit current raw-evidence unsigned parent response report required")
         _need(report["preparation_sha256"] == expected_preparation_sha256
               and report["correspondence_sha256"] == expected_correspondence_sha256,
@@ -1150,7 +1215,7 @@ def _parent_collection_preflight(preparation, population_manifest, reports, evid
         checked = _parent_response_preflight(preparation, report["response"], report["evidence_manifest"],
             evidence, report["response_sha256"], report["evidence_manifest_sha256"],
             expected_preparation_sha256, expected_correspondence_sha256,
-            expected_report_sha256=row["report_sha256"])
+            expected_report_sha256=row["report_sha256"], mixed=mixed)
         _need(norm._same(report["evidence_artifact_observations"], checked["evidence_artifact_observations"])
               and type(report["evidence_bytes"]) is int and report["evidence_bytes"] == checked["evidence_bytes"]
               and norm._same(report["unresolved_obligation_ids"], checked["unresolved_obligation_ids"]),
@@ -1174,7 +1239,11 @@ def _parent_collection_pins():
 
 
 def _parent_collection_render(preparation, population_manifest, validated, preflight,
-        expected_preparation_sha256, expected_population_manifest_sha256, pins):
+        expected_preparation_sha256, expected_population_manifest_sha256, pins, *, mixed=False):
+    schema = MIXED_PARENT_COLLECTION_SCHEMA if mixed else PARENT_COLLECTION_SCHEMA
+    profile = MIXED_PARENT_COLLECTION_PROFILE if mixed else PARENT_COLLECTION_PROFILE
+    variant_schema = MIXED_PARENT_COLLECTION_VARIANT_SCHEMA if mixed else PARENT_COLLECTION_VARIANT_SCHEMA
+    pending_schema = MIXED_PARENT_COLLECTION_PENDING_SCHEMA if mixed else PARENT_COLLECTION_PENDING_SCHEMA
     results, proposals, variants, pending = [], [], [], []
     principal_counts = {}
     for index, (report, member) in enumerate(zip(validated, preflight["members"], strict=True)):
@@ -1203,7 +1272,7 @@ def _parent_collection_render(preparation, population_manifest, validated, prefl
                 "role": row["role"], "report_sha256": row["report_sha256"]})
         refs, respondents = [], []
         for digest, bucket in buckets.items():
-            variant = {"schema": PARENT_COLLECTION_VARIANT_SCHEMA, "profile": PARENT_COLLECTION_PROFILE,
+            variant = {"schema": variant_schema, "profile": profile,
                 "slot_id": obligation["slot_id"], "answer_sha256": digest,
                 "answer": bucket["answer"], "respondents": bucket["respondents"]}
             variants.append(variant)
@@ -1230,12 +1299,12 @@ def _parent_collection_render(preparation, population_manifest, validated, prefl
             issues.append("original_unresolved_issue_retained")
         if obligation.get("question") == "definition_applicability":
             issues.append("definition_applicability_unresolved")
-        pending.append({"schema": PARENT_COLLECTION_PENDING_SCHEMA, "profile": PARENT_COLLECTION_PROFILE,
+        pending.append({"schema": pending_schema, "profile": profile,
             "slot_id": obligation["slot_id"], "kind": obligation["kind"],
             "obligation_sha256": norm_content_sha256(obligation), "answer_variant_refs": refs,
             "declared_respondents": respondents, "issues": issues, "decision": None,
             "adjudicator_declaration": None, "status": "pending_unsigned_declarations_not_a_decision"})
-    return {"schema": PARENT_COLLECTION_SCHEMA, "profile": PARENT_COLLECTION_PROFILE,
+    return {"schema": schema, "profile": profile,
         "status": "all_supplied_unsigned_parent_declarations_retained_no_decision",
         "preparation": preparation, "preparation_sha256": expected_preparation_sha256,
         "correspondence_sha256": preparation["correspondence_sha256"],
@@ -1286,7 +1355,7 @@ def _parent_collection_render(preparation, population_manifest, validated, prefl
 def _parent_collection_operation(preparation, population_manifest, reports, expected_preparation_sha256,
         expected_population_manifest_sha256, evidence_artifacts, correspondence,
         expected_correspondence_sha256, correspondence_inputs, *, offered=None,
-        expected_report_sha256=None, validating=False):
+        expected_report_sha256=None, validating=False, mixed=False):
     _sha(expected_preparation_sha256, "complete unsigned parent preparation")
     _sha(expected_correspondence_sha256, "complete parent correspondence")
     _sha(expected_population_manifest_sha256, "complete ordered parent response population")
@@ -1301,9 +1370,12 @@ def _parent_collection_operation(preparation, population_manifest, reports, expe
     preparation_raw = norm._wire(detached["preparation"])
     _need(hashlib.sha256(preparation_raw).hexdigest() == expected_preparation_sha256,
           "independently pinned complete parent preparation differs")
+    preparation_schema, preparation_profile = (
+        (norm.MIXED_PARENT_PREPARATION_SCHEMA, norm.MIXED_PARENT_REVIEW_PROFILE) if mixed else
+        (norm.PARENT_PREPARATION_SCHEMA, norm.PARENT_REVIEW_PROFILE))
     _need(type(detached["preparation"]) is dict
-          and detached["preparation"].get("schema") == norm.PARENT_PREPARATION_SCHEMA
-          and detached["preparation"].get("profile") == norm.PARENT_REVIEW_PROFILE,
+          and detached["preparation"].get("schema") == preparation_schema
+          and detached["preparation"].get("profile") == preparation_profile,
           "explicit unsigned parent review preparation required")
     _need(norm_content_sha256(detached["correspondence"]) == expected_correspondence_sha256,
           "independently pinned complete parent correspondence differs")
@@ -1314,30 +1386,34 @@ def _parent_collection_operation(preparation, population_manifest, reports, expe
         offered_raw = norm._wire(detached["offered"])
         _need(hashlib.sha256(offered_raw).hexdigest() == expected_report_sha256,
               "independently pinned complete parent response collection differs")
+        schema = MIXED_PARENT_COLLECTION_SCHEMA if mixed else PARENT_COLLECTION_SCHEMA
+        profile = MIXED_PARENT_COLLECTION_PROFILE if mixed else PARENT_COLLECTION_PROFILE
         _need(type(detached["offered"]) is dict
-              and detached["offered"].get("schema") == PARENT_COLLECTION_SCHEMA
-              and detached["offered"].get("profile") == PARENT_COLLECTION_PROFILE,
+              and detached["offered"].get("schema") == schema
+              and detached["offered"].get("profile") == profile,
               "explicit unsigned parent response collection profile required")
     else:
         offered_raw = None
     parsed_correspondence = norm._parent_review_preflight(detached["correspondence"],
-        detached["correspondence_inputs"])
+        detached["correspondence_inputs"], mixed=mixed)
     try:
         parsed_population = _parent_collection_preflight(detached["preparation"],
             detached["population_manifest"], detached["reports"], detached["evidence_artifacts"],
             expected_preparation_sha256, expected_correspondence_sha256,
-            expected_report_sha256=expected_report_sha256 if validating else None)
+            expected_report_sha256=expected_report_sha256 if validating else None, mixed=mixed)
     except (KeyError, IndexError, TypeError) as error:
         raise ValueError("closed original parent response population inventories required") from error
     parsed = {"correspondence": parsed_correspondence, "population": parsed_population}
     parsed_raw = norm._wire(parsed)
-    pins = _parent_collection_pins()
-    trusted = norm._parent_review_pins(norm._parent_review_owners())
+    source, trusted, current_pins, validate_preparation = _parent_declaration_replay(
+        detached["correspondence_inputs"], _parent_collection_pins, mixed=mixed)
+    pins = current_pins()
+    mixed_member_validator = validate_mixed_parent_norm_content_response_v1 if mixed else None
+    mixed_member_code = getattr(mixed_member_validator, "__code__", None)
     _need(norm._same(detached["preparation"].get("producer_pins"), trusted),
           "parent preparation producer commitments differ from trusted owners")
     _need(all(norm._same(report.get("producer_pins"), pins) for report in detached["reports"]),
           "member reports require fresh complete regeneration under selected producer generation")
-    source = norm._parent_review_owners()[2]
     opening = checked = result = serialized = opening_raw = None
     retained, validated = [], []
     replay_started = False
@@ -1352,7 +1428,11 @@ def _parent_collection_operation(preparation, population_manifest, reports, expe
               "parent collection parsed population changed during operation")
 
     def fence():
-        _need(_parent_collection_pins() == pins, "parent collection producers changed during operation")
+        _need(current_pins() == pins, "parent collection producers changed during operation")
+        if mixed:
+            validate = validate_mixed_parent_norm_content_response_v1
+            _need(validate is mixed_member_validator and getattr(validate, "__code__", None) == mixed_member_code,
+                  "mixed member response validator changed during collection")
         input_fence()
 
     def pure_returned_fence():
@@ -1372,7 +1452,7 @@ def _parent_collection_operation(preparation, population_manifest, reports, expe
             source._parent_serialized_fence(value, raw, norm.MAX_BYTES, encoder)
 
     def replay_preparation():
-        return norm.validate_parent_norm_review_evidence_v1(detached["preparation"],
+        return validate_preparation(detached["preparation"],
             detached["correspondence"], expected_report_sha256=expected_preparation_sha256,
             expected_correspondence_sha256=expected_correspondence_sha256,
             correspondence_inputs=detached["correspondence_inputs"])
@@ -1387,9 +1467,7 @@ def _parent_collection_operation(preparation, population_manifest, reports, expe
         if serialized is not None:
             def final_encoder(value, maximum):
                 raw = encoder(value, maximum)
-                _need(_parent_collection_pins() == pins,
-                      "parent collection producers changed after final encoding")
-                input_fence()
+                fence()
                 pure_returned_fence()
                 return raw
             source._parent_serialized_fence(result, serialized, norm.MAX_BYTES, final_encoder)
@@ -1405,7 +1483,8 @@ def _parent_collection_operation(preparation, population_manifest, reports, expe
             fence()
         for report, member, raw_evidence in zip(detached["reports"], parsed_population["members"],
                                                 detached["evidence_artifacts"], strict=True):
-            value = validate_parent_norm_content_response_v1(report, detached["preparation"], report["response"],
+            validate_member = mixed_member_validator if mixed else validate_parent_norm_content_response_v1
+            value = validate_member(report, detached["preparation"], report["response"],
                 expected_report_sha256=member["report_sha256"],
                 expected_preparation_sha256=expected_preparation_sha256,
                 expected_response_sha256=report["response_sha256"],
@@ -1430,7 +1509,7 @@ def _parent_collection_operation(preparation, population_manifest, reports, expe
             validated.append(detached_value)
             fence()
         result = _parent_collection_render(checked, detached["population_manifest"], validated,
-            parsed_population, expected_preparation_sha256, expected_population_manifest_sha256, pins)
+            parsed_population, expected_preparation_sha256, expected_population_manifest_sha256, pins, mixed=mixed)
         serialized = norm._wire(result)
         _need(not validating or serialized == offered_raw,
               "unsigned collection differs from complete original population regeneration")
@@ -1463,4 +1542,24 @@ def validate_parent_norm_content_collection_v1(report, preparation, population_m
         offered=report, expected_report_sha256=expected_report_sha256, validating=True)
 
 
-__all__ += ["collect_parent_norm_content_responses_v1", "validate_parent_norm_content_collection_v1"]
+def collect_mixed_parent_norm_content_responses_v1(preparation, population_manifest, reports, *,
+        expected_preparation_sha256, expected_population_manifest_sha256, evidence_artifacts,
+        correspondence, expected_correspondence_sha256, correspondence_inputs):
+    """Retain all supplied unsigned declarations for one exact mixed candidate."""
+    return _parent_collection_operation(preparation, population_manifest, reports,
+        expected_preparation_sha256, expected_population_manifest_sha256, evidence_artifacts,
+        correspondence, expected_correspondence_sha256, correspondence_inputs, mixed=True)
+
+
+def validate_mixed_parent_norm_content_collection_v1(report, preparation, population_manifest, reports, *,
+        expected_report_sha256, expected_preparation_sha256, expected_population_manifest_sha256,
+        evidence_artifacts, correspondence, expected_correspondence_sha256, correspondence_inputs):
+    """Regenerate the whole mixed collection without choosing an interpretation."""
+    return _parent_collection_operation(preparation, population_manifest, reports,
+        expected_preparation_sha256, expected_population_manifest_sha256, evidence_artifacts,
+        correspondence, expected_correspondence_sha256, correspondence_inputs,
+        offered=report, expected_report_sha256=expected_report_sha256, validating=True, mixed=True)
+
+
+__all__ += ["collect_parent_norm_content_responses_v1", "validate_parent_norm_content_collection_v1",
+            "collect_mixed_parent_norm_content_responses_v1", "validate_mixed_parent_norm_content_collection_v1"]
