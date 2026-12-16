@@ -1,0 +1,1910 @@
+{
+  "base_main": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+  "local_branches": [
+    {
+      "ancestor_of_origin_main": true,
+      "head": "9eeed0d159d4fb7c2287143d64ec4d9ddbbb04f6",
+      "ref": "refs/heads/agent/conditions-batch-public-main-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "3e868fde85c8a507c11b1533deb729d40e36023f",
+      "ref": "refs/heads/agent/legal-ir-asset-reconciliation-20261016"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "e2dec5b7c13c98d49d03ce04904eced3a9eb0387",
+      "ref": "refs/heads/agent/legal-ir-conditions-batch-compatibility-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "adce3ed285598d6c9d659313d733286403459163",
+      "ref": "refs/heads/agent/legal-ir-coordinate-corpus-custody-20261021"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d4f62d9db14d6064359d881d82695611cfc6d763",
+      "ref": "refs/heads/agent/legal-ir-coordinate-eligibility-20261020"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "f9253ab4491b7b1cfdbbd09eb0350877ad75e986",
+      "ref": "refs/heads/agent/legal-ir-coordinate-entity-census-20261021"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "73841dee310d74f5425130e2b81114e18851ee4a",
+      "ref": "refs/heads/agent/legal-ir-coordinate-graph-intake-20261021"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "2eed195955f10b6a054e1cd61bee8b23fe4646d4",
+      "ref": "refs/heads/agent/legal-ir-coordinate-graph-v3-port-20261021"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "2186b38351bab840c9c85a5055a947d81d673c69",
+      "ref": "refs/heads/agent/legal-ir-coordinate-source-correspondence-20261021"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "3623a46f713037b05f33236e7a308959aa206d09",
+      "ref": "refs/heads/agent/legal-ir-coordinate-supported-target-20261021"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "7916e51ba6607bc5350631667740f847cdf37667",
+      "ref": "refs/heads/agent/legal-ir-definition-use-native-preparation-integration-20261015"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "832c9d3b28f68c55237c4af2e99dd9ec5c137db5",
+      "ref": "refs/heads/agent/legal-ir-definition-use-review-v2-integration-20261015"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "ece13d02a6f390330a25aca373c86d68eaeba75b",
+      "ref": "refs/heads/agent/legal-ir-definition-use-v2-integration-20261015"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "f50c9adb284f4b9fefdea505ea201f20eb2274f7",
+      "ref": "refs/heads/agent/legal-ir-definition-v2-integration-20261015"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "56abb75457f1b57ceaef02c08dcdccba5ec6bb03",
+      "ref": "refs/heads/agent/legal-ir-definition-v2-review-integration-20261015"
+    },
+    {
+      "ancestor_of_origin_main": false,
+      "head": "dbacb17e3ca75042aca45061ebd1a4b8a646ecfc",
+      "ref": "refs/heads/agent/legal-ir-empty-source-guard-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "41bca809929493f922095090cc3b0726adda759f",
+      "ref": "refs/heads/agent/legal-ir-execution-plan-refresh-20261016"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "96338f30daf01407ebd19073cb7be818613b67ee",
+      "ref": "refs/heads/agent/legal-ir-fixed-view-vocabulary-20261015"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "21b910232e4f80f38d35f8985fced06982465313",
+      "ref": "refs/heads/agent/legal-ir-full-norm-main-integration-20261020"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "077184f148ce497e8b2d3d2a10030a1185bac75b",
+      "ref": "refs/heads/agent/legal-ir-graph-endpoints-20261015"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "35ba5f8d765b19838e99296ea87f2130e2287231",
+      "ref": "refs/heads/agent/legal-ir-headroom-bootstrap-200-20261017"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "495ef1b3acec19660304d718e9d1e48150be7172",
+      "ref": "refs/heads/agent/legal-ir-headroom-capacity-20261017"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d270cabbd7e67eba5e0c4d7426138b0db37cafee",
+      "ref": "refs/heads/agent/legal-ir-lean-diagnostic-docs-20261027"
+    },
+    {
+      "ancestor_of_origin_main": false,
+      "head": "ac7d085a34258281ccab0e07df73a0b3d64d50cc",
+      "ref": "refs/heads/agent/legal-ir-mixed-graph-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "9e48c1337a73774132c3fef9fe8bebcec1cf1c10",
+      "ref": "refs/heads/agent/legal-ir-native-request-closeout-20261017"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "85486f354c950376a46aee00ca3240c85f721e8e",
+      "ref": "refs/heads/agent/legal-ir-origin-main-merge-20261020"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "9a9650ae548f07db892bd28a3e20f6b34cbf5505",
+      "ref": "refs/heads/agent/legal-ir-preparation-correctness-integration-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "627579830ff5bdea01609b58dde08801b2185c0e",
+      "ref": "refs/heads/agent/legal-ir-programme-engineering-20261026"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "4e1bda64d50f3bc3ba69878a0d6eafd9bfbe4b9a",
+      "ref": "refs/heads/agent/legal-ir-programme-main-delivery-20261020"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "798ba876b6210b08f1a2980f9843ed0661368072",
+      "ref": "refs/heads/agent/legal-ir-programme-plan-20261026"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "2a125da37b4189ff06c44780aef1a3e58044fb0c",
+      "ref": "refs/heads/agent/legal-ir-programme-public-main-20261026"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "eb023a439a23c59acdfaf485c66127f5202ecc8f",
+      "ref": "refs/heads/agent/legal-ir-programme-public-main-observed-20261026-v2"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "fb11ff0109981668da836316566f00a64cf8fe75",
+      "ref": "refs/heads/agent/legal-ir-programme-publication-base-20261026"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "9d9f1e3fdfe2265e50c0c6271d4af6fa70315312",
+      "ref": "refs/heads/agent/legal-ir-programme-publication-readback-20261026"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d0aa929f04254fe036bd0b687f2bb54423bb917d",
+      "ref": "refs/heads/agent/legal-ir-programme-source-publication-20261026"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "0ae59458167b3438bc4d112d0ffb3bf63a7f30c0",
+      "ref": "refs/heads/agent/legal-ir-retained-source-correspondence-20261015"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "431c9c7715ba7165dbec27f362410ac7dd23983a",
+      "ref": "refs/heads/agent/legal-ir-selected-landing-20261020"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "43a937761c936fdb3feb083071b97b47f17dd3eb",
+      "ref": "refs/heads/agent/legal-ir-source-custody-reconciliation-20261021"
+    },
+    {
+      "ancestor_of_origin_main": false,
+      "head": "d90fb1d391d9c6973431df67af2227df7d1834bb",
+      "ref": "refs/heads/agent/legal-ir-source-dossier-port-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "95bf722c058ce6b9ba97c784d5914e6b664f7860",
+      "ref": "refs/heads/agent/legal-ir-source-review-correspondence-20261015"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "334c03b285022ecdfbee2aebf177126c1ffaee50",
+      "ref": "refs/heads/agent/legal-ir-source-review-integration-20261015"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "763f01c1996f3d369b7c969f5d90a964ed7bb006",
+      "ref": "refs/heads/agent/legal-ir-typed-semantic-integration-20261015"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "ff07d332e99a4f15cc9d5f864a1b0b275ac51d3d",
+      "ref": "refs/heads/agent/legal-ir-uscode-plan-20261015"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "00edc35f330563f22c40b8c7a2421ff841d50431",
+      "ref": "refs/heads/agent/legal-ir-width-prerequisites-20261021"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "eb18ab0d24557de46d9bd804e8da69d41049874f",
+      "ref": "refs/heads/agent/router-signed-scope-closing-datasets-20261014"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "4b50ae4aac65da9166bd3b24608f32ba7e9fb23d",
+      "ref": "refs/heads/agent/router-source-delivery-fences-datasets-20261014"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "f4a823231ad52c9252504810a1b00ed4738346b6",
+      "ref": "refs/heads/agent/source-query-replay-datasets-20261014"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "03d0dac7397bea25b3c7363ff07a7299df3dd4ad",
+      "ref": "refs/heads/agent/uscode-identity-recovery-20261011"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "60de941b5926b23439db801cb8bda51f464aaed4",
+      "ref": "refs/heads/backup/no-large-or-keys/publication/main-20261004/datasets"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "844e2e67f31ad30bf772659632457a0a04f8f20e",
+      "ref": "refs/heads/backup/no-large-or-keys/publication/main-refresh-20261004/datasets-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "15b0a5b3929d788bb0736b70272d0f31835cb867",
+      "ref": "refs/heads/backup/no-large-or-keys/recovery/local-source-20261004"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "64bc5734dc82db72e955f2e809b770127e9b6cfc",
+      "ref": "refs/heads/codex/alignment-decoder-768-20261003"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "7732a5808828083afb1cd19d126d987991136375",
+      "ref": "refs/heads/codex/codebase-numerical-replay-20261003"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "c022cce84473efd62df4ef4fba4be20e654614fd",
+      "ref": "refs/heads/codex/ledger-metadata-publication-legal-ir-ledger-main-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "2b9f325a080001272ac6dd3949cff5a4566281eb",
+      "ref": "refs/heads/codex/legal-counted-frame-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "4e4ea1afa0226c62fdd28e1678cd4046feb90218",
+      "ref": "refs/heads/codex/legal-definition-v2-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "8f33492f4a639aa0ee3218653c63e467cd01d3ea",
+      "ref": "refs/heads/codex/legal-definition-v2-review-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "6b5ee085a9ffc4cb2492552ca31b335badfd1fc1",
+      "ref": "refs/heads/codex/legal-definition-v2-use-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "74f5d98c8ffff3c284cffddf430091b5fc4c6f8c",
+      "ref": "refs/heads/codex/legal-ir-norm-binding-serialization-20261016-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "74f5d98c8ffff3c284cffddf430091b5fc4c6f8c",
+      "ref": "refs/heads/codex/legal-ir-norm-content-declaration-20261016-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "74f5d98c8ffff3c284cffddf430091b5fc4c6f8c",
+      "ref": "refs/heads/codex/legal-ir-target-eligibility-20261016-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "886e578d35a487b061fabe876c27992b850dc88f",
+      "ref": "refs/heads/codex/legal-norm-scope-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "2b87326cb73f4f09d12aff3ccb68e0a6142a686c",
+      "ref": "refs/heads/codex/legal-original-text-roundtrip-retained-20261004"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "06e387eb447d4d5cf21049a7df17e20b3879a023",
+      "ref": "refs/heads/codex/legal-paired-manifest-inventory-20261016-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "52e9007ac32980e85a38faa36a8dfb978c89a079",
+      "ref": "refs/heads/codex/legal-relational-norm-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "11a5d50dc04cc57d029f4556d49ef4ccea98df64",
+      "ref": "refs/heads/codex/legal-source-responses-20261014-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "c5149abeac4c4f5f735125c190d324efe19ab7c4",
+      "ref": "refs/heads/codex/legal-source-structured-sampling-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "49bf6d67f7617cecd59bcd9bb09e4602a56ec742",
+      "ref": "refs/heads/codex/legal-source-typed-join-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "64e93527bed84ecadaab70a570d82a177a859967",
+      "ref": "refs/heads/codex/legal-split-feature-20261013-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "e25c119bc668fcdaa9157ef94faca5a1f882ac1f",
+      "ref": "refs/heads/codex/legal-statutory-correspondence-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "9c79e4d476e72dcce42e34666a3faecabbb80e25",
+      "ref": "refs/heads/codex/legal-temporal-adapter-20261013-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d00ace8bd0ac96c30cf4a4e12b1d442876390539",
+      "ref": "refs/heads/codex/legal-v2-native-build-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d00ace8bd0ac96c30cf4a4e12b1d442876390539",
+      "ref": "refs/heads/codex/legal-v2-native-integration-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "9ff4d29ea36d5a495d7f9f321fb1d9def73aa98e",
+      "ref": "refs/heads/codex/legal-v2-native-preparation-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "4a88f05b1feb35c77db11c8442b2ccfd714ba672",
+      "ref": "refs/heads/codex/legal-v2-tdfol-integration-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "e289e1bc059f3ad975bc2c3072a077a676337e4a",
+      "ref": "refs/heads/codex/legal-v2-use-review-20261015-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "ecb233f000ef9938629bf8efb4facc6ad0194d8b",
+      "ref": "refs/heads/codex/lir14-same-unit-consumer-regression"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "fecc4ecbf2b6a2c7453af7d2f0d749e2b7d9bc52",
+      "ref": "refs/heads/codex/numerical-value-contracts-20261011"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "cdae06198a229760ca139d48f9e311e80d0df8c6",
+      "ref": "refs/heads/codex/source-unit-numerical-links-20261011"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d1643c2c621f45f0ca0080e017fe6717b093e478",
+      "ref": "refs/heads/codex/source-v2-warm-start-20261004"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "22104a445af5ca2a462f17ce423ea50ea35df23b",
+      "ref": "refs/heads/delivery/legal-ir-0101-inventory-union-20261029"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "c3bf59072ce2053a35573cf6ffeebaaafb01dd77",
+      "ref": "refs/heads/docs/legal-ir-accelerator-merge-status-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "afe7dba3405a3b81a2b13c7a6f16da381de8f47f",
+      "ref": "refs/heads/docs/legal-ir-dual-namespace-watchdog-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "e698e1214134a0592d273854ce140e53df514b3c",
+      "ref": "refs/heads/docs/legal-ir-outer-v2-consumer-qualification-20261029"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "c20be7e9873fb14160c54cd8c2afab4c797fda5e",
+      "ref": "refs/heads/docs/legal-ir-qualified-wire-consumers-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d10a75395c9186a6fdf1d3e936495d53f82148b5",
+      "ref": "refs/heads/docs/legal-ir-runtime-policy-verification-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "bc3fbfd518d08fc071dd101837bba1e7aaeb728f",
+      "ref": "refs/heads/docs/legal-ir-watchdog-recovery-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "c8d59ca6cc44618a83a747d2bc2d099a681cb142",
+      "ref": "refs/heads/docs/legal-ir-watchdog-required-ci-precision-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "cfcaa28e8f1d2e5f99bdd3c70011bd6470cf7451",
+      "ref": "refs/heads/feat/legal-ir-capability-purpose-inventory-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "e7173338df4665b58f49fcbe17e449753f87f349",
+      "ref": "refs/heads/feat/legal-ir-conditions-fullspan-owner-adoption-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "72033843e204247f5cbdf7d6615172ec04964e55",
+      "ref": "refs/heads/feat/legal-ir-context150-owner-integration-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "8b9017c01d1e3fc517688cc8a18e3a8dfac8e9d1",
+      "ref": "refs/heads/feat/legal-ir-current-native-probe-20261029"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "8a6aabe85ca9b9137aca54607495ec3eb0da8bcb",
+      "ref": "refs/heads/feat/legal-ir-f18-frozen-scoring-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "b07a8ea56f2f5ba42daa382af2ffecb250d5fa7b",
+      "ref": "refs/heads/feat/legal-ir-f18-native-training-controller-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "305365370b299df53daf77db7e998cbe40d59e54",
+      "ref": "refs/heads/feat/legal-ir-f18-optimizer-recipe-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "6c53d073a2d4b3465f92575fd0e77b6e6f1d4809",
+      "ref": "refs/heads/feat/legal-ir-f18-optimizer-runtime-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "ddabb5be72ea4451380ea8965e18b04db77962b0",
+      "ref": "refs/heads/feat/legal-ir-f18-v2-saved-scoring-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "dd248ef4011d5c8ae6836e62fe4546449bb47d8d",
+      "ref": "refs/heads/feat/legal-ir-f18-v2-source-capture-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "a718d546ba147ec7269771bf9c20aec52a62bb38",
+      "ref": "refs/heads/feat/legal-ir-f18-v2-trainer-integration-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "22cfb0dc3c01618d450bebe71c9fd005462510a3",
+      "ref": "refs/heads/feat/legal-ir-inventory-headroom-port-20261029"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "6fac80ac6050cfc0923d5bf6b146456a5d301286",
+      "ref": "refs/heads/feat/legal-ir-outer-v2-saved-consumer-20261029"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "ca65882ec4a9f7894b676183a5b86348acfe4de2",
+      "ref": "refs/heads/feat/legal-ir-reviewed-programme-packets-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "0035e3bb6be27251afea5e8ce68cb7e28b37b5ff",
+      "ref": "refs/heads/feat/legal-ir-v2-native-numerical-probe-20261030"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "3f1691d59cc0a310750c0b441b51d3528b17eb85",
+      "ref": "refs/heads/feat/legal-relational-counted-preservation-20261109"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "ddabb5be72ea4451380ea8965e18b04db77962b0",
+      "ref": "refs/heads/fix/legal-ir-0101-inventory-union-20261029"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "2116bf8950b99ff848c2df70826b481cbb66bf65",
+      "ref": "refs/heads/fix/legal-ir-handoff-acceptance-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d8e0e655d166edde409855b35287de615f96d80c",
+      "ref": "refs/heads/fix/legal-ir-native-cache-roundtrip-20261109"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "a95a3e2d7f5fbbd1fb10bcf1d3f954e8d7cb6e74",
+      "ref": "refs/heads/fix/legal-ir-proof-bindings-v3-20261108"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "0561ed9262d1184b3141008008499019a4f29a39",
+      "ref": "refs/heads/fix/legal-ir-released-receipt-externalization-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "65a798ad928fb0b7efd04029a73e26d87acdb422",
+      "ref": "refs/heads/fix/legal-ir-reviewed-admission-v2-main-20261108"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "a7c5381791e776ca6302c54b245742457fb09fc2",
+      "ref": "refs/heads/implementation/lirae-const-a1-95e3651d6bef-attempt-1-1792483773"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "74f5d98c8ffff3c284cffddf430091b5fc4c6f8c",
+      "ref": "refs/heads/implementation/lirae-const-a2-55761947a650-attempt-1-1792483162"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "4c94180fa5dbdc0677dd187a84b5f1d6ea18aa54",
+      "ref": "refs/heads/implementation/lirae-const-a3-70e2573b03ec-attempt-1-1792487719"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "c463723889b8c42e2aab27ecd429014a9d2dd8e7",
+      "ref": "refs/heads/implementation/lirae-const-a5-9c8a59f9a570-attempt-1-1792488124"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "fd8fe58e866848be38b1d6419f4f977680215b47",
+      "ref": "refs/heads/implementation/lirae-const-a7-7e18642d9f9e-attempt-1-1792487751"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d1d226bf5d097d005a4fcc03ff17eb6a35e9563c",
+      "ref": "refs/heads/implementation/lirae-const-am02-bf6a631940dd-attempt-1-1792487625"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "9261cb394774e9a0f7cf8c48500a829c50d01b37",
+      "ref": "refs/heads/implementation/lirae-const-am03-e8aaf0d1b88e-attempt-1-1792488094"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "365d99000136ede7f2972002368f3c232c4e4260",
+      "ref": "refs/heads/implementation/lirae-const-am04-557f488cd978-attempt-1-1792487959"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "959df02c02541a8c63899ed6cc7f76196179ef96",
+      "ref": "refs/heads/implementation/lirae-const-am05-c3b6f94901a7-attempt-1-1792488306"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "a7a0d1859140bd2de6c60ea9de30552a13c865cc",
+      "ref": "refs/heads/implementation/lirae-const-am06-2f7ccf2f5096-attempt-1-1792488383"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "3129fb697cd951b5f745821dc4e36ecc9ef098cd",
+      "ref": "refs/heads/implementation/lirae-const-am07-25a3eef11255-attempt-1-1792488498"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "9f62d828b1d1f5e951caef4b1e4e02fac5ced2ff",
+      "ref": "refs/heads/implementation/lirae-const-am08-8b288b0101bd-attempt-1-1792489609"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "9d466e0cf11838ed3d5cf5715ad142c120596cfa",
+      "ref": "refs/heads/implementation/lirae-const-am10-c4cb667554d0-attempt-1-1792489609"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "a0727830cbb2ed78c0e1ee6a04eca5c6ee2c1659",
+      "ref": "refs/heads/implementation/lirae-const-am11-58fd4b1acbc0-attempt-1-1792489790"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "075f024c5cc00228f013320191fd1feeaf83085c",
+      "ref": "refs/heads/implementation/lirae-const-am12-0b2d1c4679cc-attempt-1-1792490129"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "7a9bbe957248ba0213e112bf427a6f28ac6d09ed",
+      "ref": "refs/heads/implementation/lirae-const-am13-5716944979a5-attempt-1-1792490310"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "3be9a8f3615a7f5f9d5a8b94520cc42e5cf61351",
+      "ref": "refs/heads/implementation/lirae-const-am14-7f3977c1763e-attempt-1-1792489824"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "b3b9bd8a2f71269f0525738fe53b37302eb4d27d",
+      "ref": "refs/heads/implementation/lirae-const-am15-798d2e88f9b6-attempt-1-1792488540"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "f6dc247a439be46adf41161ed13dc100b4d02352",
+      "ref": "refs/heads/implementation/lirae-const-am16-72b23e6e9b18-attempt-1-1792490126"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "b2723f407fbb7f6ceebd070cb6baad89b08ec70c",
+      "ref": "refs/heads/implementation/lirae-const-am17-967572bffcab-attempt-1-1792488723"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "a7864093ec5ee858258f7e7656b2028d53bed076",
+      "ref": "refs/heads/implementation/lirae-const-am18-aa12fee27df4-attempt-1-1792490534"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d73c71807c5c73c2bd200e3922d111878ba9536d",
+      "ref": "refs/heads/implementation/lirae-const-am19-66cca44772a1-attempt-1-1792490367"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "0214cf0b3652350ac56d7359062ec50c235761c3",
+      "ref": "refs/heads/implementation/lirae-const-am20-0babacc9022c-attempt-1-1792487748"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "fe802a577e29efa287bbcd10571d2424ac8f4922",
+      "ref": "refs/heads/implementation/lirae-const-am21-1cae49792150-attempt-1-1792488075"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "dc23bd6c34c8cbce7e914ac13dee0a0ff4e273fb",
+      "ref": "refs/heads/implementation/lirae-const-am22-f4b5f2e67c97-attempt-1-1792489608"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d463024788e28d4d8321035c221e00468cc49e99",
+      "ref": "refs/heads/implementation/lirae-const-am23-6c4e43b11764-attempt-1-1792490712"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "100332fd35eb4eef12d6d8417179cc1edbb97905",
+      "ref": "refs/heads/implementation/lirae-const-am24-2277a63bc482-attempt-1-1792489869"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "b4335b763878943186771c097ab8997d07bb0841",
+      "ref": "refs/heads/implementation/lirae-const-am24-2277a63bc482-attempt-1-1792490125"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "3e68ea4175878b6afbe8707f82ed2b82a65a3860",
+      "ref": "refs/heads/implementation/lirae-const-am25-5ea4ee84b8a9-attempt-1-1792490536"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "385359f042e69547916abf5633ef8801db8fd9fe",
+      "ref": "refs/heads/implementation/lirae-const-am26-46c4ff4f1457-attempt-1-1792490891"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "25e9987fc36f7ba46a0c0e06270ee3a2469c333b",
+      "ref": "refs/heads/implementation/lirae-const-am27-fcceba420082-attempt-1-1792491077"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "a6c3452e0d996a82db4630e339fe1b6638e128c1",
+      "ref": "refs/heads/implementation/lirae-const-ancillary-3a02b7706fde-attempt-1-1792493051"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "88249792074ac46a57e79215607b3563efcaec64",
+      "ref": "refs/heads/implementation/lirae-const-preamble-9c30ccf5c07c-attempt-1-1792491283"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "8ef0a5fd3c0e9cd42e5feed6a81aba75649bb6ff",
+      "ref": "refs/heads/implementation/lirae-cont-occurrence-validate-01-4dbe3ea85d76-attempt-3-1793142077"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "4532e55e662c155549d7f9c7ee972468a6653631",
+      "ref": "refs/heads/implementation/lirae-cont-validation-lifecycle-validate-01-f2f772879049-attempt-3-1793142076"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "e061490f56f21d0f5a36aed4aef30deea82e088d",
+      "ref": "refs/heads/implementation/lirae-lir02-source-01-a70d5d9538f7-attempt-3-1793061301"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "3026f2a82ae4eb74b0da9032e6eddeaeb0b15947",
+      "ref": "refs/heads/implementation/lirae-lir03-lean-packet-02-605424141253-attempt-1-1793175111"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "b7e9bf3b71d1b0262a26a0b93956e64c9e1c14cf",
+      "ref": "refs/heads/implementation/lirae-lir03-model-packet-01-e6ef7c8c1c57-attempt-1-1793175113"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "30a9bc5f1b47cde7fe2cd174683ac6e1b9345f6c",
+      "ref": "refs/heads/implementation/lirae-lir03-source-packet-01-2a45010cd727-attempt-1-1793175108"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "e0b655999495443ed478cb43dd911493ca8dfb9f",
+      "ref": "refs/heads/implementation/lirae-lir07-ir-02-e2fe56d4e43c-attempt-2-1793058638"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "62a9ee0d0874bf2eab48fbe84f124abcf48754e0",
+      "ref": "refs/heads/implementation/lirae-lir12-lean-03-24c83ac10d07-attempt-2-1793072582"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "dfd869ecd4e54d7143249a307466f073c880f263",
+      "ref": "refs/heads/implementation/lirae-lir17-profile-03-3e43d5ec4217-attempt-1-1793056511"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "70e77a0614c5b9b68ce3b8e5df9f49acf9e319fd",
+      "ref": "refs/heads/implementation/lirae-method-01-d13f4a6bbaa3-attempt-1-1792488963"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "5a85aec403072d229274f2a0657f09cd1d912b96",
+      "ref": "refs/heads/implementation/lirae-usc-t03-2a8e36956536-attempt-1-1792492250"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "93b8a4bd5f6c3ddb20f37a9cd5b817850b7708a6",
+      "ref": "refs/heads/implementation/lirae-usc-t04-dba760c74242-attempt-1-1792489530"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "87cc2db71c21a3dd18038ebb8ff0afe217602328",
+      "ref": "refs/heads/implementation/lirae-usc-t05-p01-a4fa1b4e2d34-attempt-1-1792492075"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "cda58a1e0bb52a2d671f0d64aa1f96e41ed8705b",
+      "ref": "refs/heads/implementation/lirae-usc-t05-p02-30d57358eccf-attempt-1-1792490307"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "a2c032c6325e682e562346d1376c08ccfcc706d2",
+      "ref": "refs/heads/implementation/lirae-usc-t06-b0e0a4e372d6-attempt-1-1792492159"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "310e4717441e585e5dec57950614a820d41206e2",
+      "ref": "refs/heads/implementation/lirae-usc-t07-p03-81d67aa87637-attempt-1-1792492073"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "119b1ed394e446bed58e77936f447f5ee073f13e",
+      "ref": "refs/heads/implementation/lirae-usc-t08-b8e87b2915e7-attempt-1-1792492160"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "8422c066579469eb4fbc07be6f71f6f990314a5b",
+      "ref": "refs/heads/implementation/lirae-usc-t09-29d6ce8759d9-attempt-1-1792492336"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "ac168a4baf4f0415ae02d2e92e9fdc97b9c81823",
+      "ref": "refs/heads/implementation/lirae-usc-t10-p01-fbdbf2bc5ca3-attempt-1-1792492414"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "7a594af50bd7ca7c7a98a13d30685353508b1646",
+      "ref": "refs/heads/implementation/lirae-usc-t10-p02-1f041ab63527-attempt-1-1792492335"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "5cca44b5a3f8fcd2028bfb7e5fd38766e255841c",
+      "ref": "refs/heads/implementation/lirae-usc-t10-p04-46b9d976337f-attempt-1-1792492333"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "aa7826714a659903ed97c06d81651969bcae926c",
+      "ref": "refs/heads/implementation/lirae-usc-t11-b3356c9c10ed-attempt-1-1792492409"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "98e93952726c9506e2efa45a7c7ed881a45c77fb",
+      "ref": "refs/heads/implementation/lirae-usc-t14-989afbfec3d4-attempt-1-1792492247"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "bc3e3ee95e90a3d6744dc3708e3ce225b09b70bc",
+      "ref": "refs/heads/implementation/lirae-usc-t15-p01-ed0aab83d5c9-attempt-1-1792492494"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "7e14cee7d2f2b119571d0a6f848ac2e0c6de6107",
+      "ref": "refs/heads/implementation/lirae-usc-t16-p01-739b86c240f7-attempt-1-1792492587"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "993e6767a3063d098c8e2d882612bd613fc3fbd2",
+      "ref": "refs/heads/implementation/lirae-usc-t16-p02-93d0277fa0a6-attempt-1-1792492667"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "98b1dace3b23a5293bc5a765f96197abea368e4f",
+      "ref": "refs/heads/implementation/lirae-usc-t16-p03-8d3309018a56-attempt-1-1792492668"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "24676936c41498ae2ca35bf50723c68bbb999151",
+      "ref": "refs/heads/implementation/lirae-usc-t16-p04-272074f9a922-attempt-1-1792493051"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "39bfdb7f730598ae8f0bf00208ccbc8624a3574c",
+      "ref": "refs/heads/implementation/lirae-usc-t16-p05-d9f3661ff3c9-attempt-1-1792492669"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "5c10129300460306ca8b47c8af92be3cd87870e2",
+      "ref": "refs/heads/implementation/lirae-usc-t16-p06-60af8aac6f6e-attempt-1-1792492330"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "b2a84f89bc31bf1f9181806088de9ee771c5214b",
+      "ref": "refs/heads/implementation/lirae-usc-t17-f2c2fbad9811-attempt-1-1792493051"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "df3baa22a80b147ce39012cd58fff3f935e0a709",
+      "ref": "refs/heads/implementation/lirae-usc-t18-p01-3470249f35df-attempt-1-1792492407"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "13fae87308e0f4e1249a6ab4a6ea6e5852e4fa98",
+      "ref": "refs/heads/implementation/lirae-usc-t18-p02-b21fd36596a8-attempt-1-1792492488"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "ccd9728e780861bd7e7a2f022aeeaee511449307",
+      "ref": "refs/heads/implementation/lirae-usc-t19-p01-cb629b87b0a8-attempt-1-1792493126"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "3fa57c0157812346b0b607ab2814c897a08d042c",
+      "ref": "refs/heads/implementation/lirae-usc-t19-p02-3876b772e322-attempt-1-1792493055"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "de6d870c686a6bacea119c733ebd57cd19a6b86c",
+      "ref": "refs/heads/implementation/lirae-usc-t20-p01-7edb980eac2f-attempt-1-1792493210"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "daa00e32656d9117677a8da7483c30be58b82cb4",
+      "ref": "refs/heads/implementation/lirae-usc-t22-p01-76fefc22c8cd-attempt-1-1792493210"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "4be86f3c97041661787f3d7ef3f915aabb35621f",
+      "ref": "refs/heads/implementation/lirae-usc-t22-p02-e64eca3cf028-attempt-1-1792492585"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d2a9b438e4a1d1eeb8d12b2299a72025457538c5",
+      "ref": "refs/heads/implementation/lirae-usc-t22-p03-e5ee7220a083-attempt-1-1792492666"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "82294ab1a17e71249cb3139f52abad0c3a24686c",
+      "ref": "refs/heads/implementation/lirae-usc-t22-p04-01b874559fa8-attempt-1-1792493460"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "66ccc98e1d6bb9ec6b44c367767db9d8698394a9",
+      "ref": "refs/heads/implementation/lirae-usc-t25-p01-71496b82ddfb-attempt-1-1792493293"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "251515611448289584d0baff04705190be4c5fc7",
+      "ref": "refs/heads/implementation/lirae-usc-t25-p03-335b03f68e84-attempt-1-1792493540"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "cf055ca2970a84ed67c0ae6c38a634e771fd9816",
+      "ref": "refs/heads/implementation/lirae-usc-t26-p01-9ec275dabd60-attempt-1-1792493617"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "7af0c9192001a0c21b813110601d9a83b4fe7cec",
+      "ref": "refs/heads/implementation/lirae-usc-t26-p02-0b3bd61203d4-attempt-1-1792493387"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "630cbaf0c28d617f8096ad7161416aec336b51ff",
+      "ref": "refs/heads/implementation/lirae-usc-t26-p03-802cc3c553f2-attempt-1-1792493463"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "2be15cafdb02938d7a5ab6d5b8ed249f887da3c3",
+      "ref": "refs/heads/implementation/lirae-usc-t27-b17e9a54db88-attempt-1-1792493108"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "e3a027a585c8f882ad74229972fb4166718e84ec",
+      "ref": "refs/heads/implementation/lirae-usc-t28-6f9b8e6ea1a1-attempt-1-1792493544"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "f58c2bf5dc8ea2dc5757db056af4466ad3e13d65",
+      "ref": "refs/heads/implementation/lirae-usc-t29-814cb53feb81-attempt-1-1792493627"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "5ff1598e60da82d4af6e033e8b1f414dadd081f2",
+      "ref": "refs/heads/implementation/lirae-usc-t32-8b05fa4a1ef5-attempt-1-1792493202"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "ce81a202be699536cd361b38fd06d16ef9c7dd04",
+      "ref": "refs/heads/implementation/lirae-usc-t33-p01-663431646240-attempt-1-1792493791"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "1dc512b3e057bf80245beeb52dfe3b65418569d7",
+      "ref": "refs/heads/implementation/lirae-usc-t36-p02-86584a6f5d9e-attempt-1-1792493941"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "083611c41534815219090a967c14c5913e37ecd1",
+      "ref": "refs/heads/implementation/lirae-usc-t37-4858179dfcb3-attempt-1-1792493936"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "78989fbf200f3e5f80efb42f9f8c79af7af70bf0",
+      "ref": "refs/heads/implementation/lirae-usc-t38-p01-f98938486747-attempt-1-1792493390"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "c767df1ecbf33a85e336c8d56201d53f5ed6493f",
+      "ref": "refs/heads/implementation/lirae-usc-t38-p02-e46e9cf7b355-attempt-1-1792493385"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "fbe8619c73b1bce5987bf690a75625814d51b85a",
+      "ref": "refs/heads/implementation/lirae-usc-t40-96b19be85595-attempt-1-1792493466"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "847bbb88caec9c5d96e66c2d58cd2b2e7d79b4b4",
+      "ref": "refs/heads/implementation/lirae-usc-t41-60d5a4d976e8-attempt-1-1792494010"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "b797bffe4a316a87cb8469ad9c130e6081e748ab",
+      "ref": "refs/heads/implementation/lirae-usc-t42-p01-fc879626b1ea-attempt-1-1792493460"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "c1ece3988d8528cac019d6edd2577fbdde6ae538",
+      "ref": "refs/heads/implementation/lirae-usc-t42-p02-224570d122cf-attempt-1-1792494089"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "de7bae043a3c9d6be07ee0d69fc837f71cf14312",
+      "ref": "refs/heads/implementation/lirae-usc-t42-p03-112322f3e8bd-attempt-1-1792494160"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "fe7f862bb6bd0e3e6452a06f49f89afcd399f2ea",
+      "ref": "refs/heads/implementation/lirae-usc-t42-p04-56758a8b9d68-attempt-1-1792494080"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "5e201677ecac81da1a78756a763452f6cf2a3422",
+      "ref": "refs/heads/implementation/lirae-usc-t42-p05-107642ad19a9-attempt-1-1792493545"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "343f9902e686f37fcfa43193f5ee2705a05155f2",
+      "ref": "refs/heads/implementation/lirae-usc-t42-p06-42e6e7a190bc-attempt-1-1792494261"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "0e70eeec00dba525d4b69dd4b3a709952a8a2b10",
+      "ref": "refs/heads/implementation/lirae-usc-t42-p07-3bb527fc3095-attempt-1-1792494356"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "9bea2a827b56c1c8658680ccb9b5ce137b224f82",
+      "ref": "refs/heads/implementation/lirae-usc-t42-p08-e98362e69695-attempt-1-1792493539"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "7d5b7f344721c965a06d4f4889392e0906eac168",
+      "ref": "refs/heads/implementation/lirae-usc-t44-bc37f300dc66-attempt-1-1792494290"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "10b46d897747a87c9d9e7c8f7999465196bda79e",
+      "ref": "refs/heads/implementation/lirae-usc-t45-a291ec1b14cd-attempt-1-1792493617"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "781fc3dfe56d0a812a6a3f965cd811b70c8b2f9e",
+      "ref": "refs/heads/implementation/lirae-usc-t46-304d131e1ca2-attempt-1-1792493704"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "580399f95d087063f59a1c177671ce4e78613a86",
+      "ref": "refs/heads/implementation/lirae-usc-t47-cb52960772a2-attempt-1-1792493791"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "8b4e16d250b2a49ccaefa68b7ac4af1ba002854a",
+      "ref": "refs/heads/implementation/lirae-usc-t49-p01-e806181bdb2e-attempt-1-1792493711"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "c758add03feac523653ffbb9c4464b722524df05",
+      "ref": "refs/heads/implementation/lirae-usc-t50-p02-b16df7db900a-attempt-1-1792494431"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "a76a4033aaf17a7f81e92dacd12246f26d6ad9a8",
+      "ref": "refs/heads/implementation/lirae-usc-t51-a435f21b784e-attempt-1-1792493864"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "90975576834c350832c823b7967183f033fd26e1",
+      "ref": "refs/heads/implementation/lirae-usc-tna-f799c1fd6222-attempt-1-1792494500"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "93a71eb11717781cd5428fb6373f1b11b407bcc0",
+      "ref": "refs/heads/implementation/lirae-width-08-de439dc592c4-attempt-1-1792563475"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "8bc0d1cd75425802d6ceaac28875157143a1a4ac",
+      "ref": "refs/heads/implementation/lirae-width-4096-cde58ad59b68-attempt-1-1792563475"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "c20683cfdc094b0af6114a55d5d711ad86d237a3",
+      "ref": "refs/heads/implementation/lirae-width-768-78e48c21e3c0-attempt-1-1792495542"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "f3066bca2aab5bae75d44b04d8cf851d3f7a4851",
+      "ref": "refs/heads/legal-ir-conditions-persisted-resume-delivery-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "0c9de5887404202df68b1e120db9492c85566b1a",
+      "ref": "refs/heads/legal-ir-f18-source-parity-delivery-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "72823303eabf36991b805828e32f8ea9445d2036",
+      "ref": "refs/heads/legal-ir-job-packet-cli-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "99f98d03c3fc982d2537ed7a4d5c996edd3f8b49",
+      "ref": "refs/heads/legal-ir-job-packet-index-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "9e60e2549c166f89a8f3f3fb677d0f41278d41a6",
+      "ref": "refs/heads/legal-ir-plaintext-definition-landing"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "87bb65489f0ef9dc52a30f2ebfa4f2f27378227b",
+      "ref": "refs/heads/legal-ir-retained-auth-reconciliation-20261027"
+    },
+    {
+      "ancestor_of_origin_main": false,
+      "head": "362650fc688ba34d2de6b95f32e97f7914edae4d",
+      "ref": "refs/heads/legal-ir/conditions-persisted-resume-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "03ddc7465d6073a30d2873aaae16d9258eb225e0",
+      "ref": "refs/heads/legal-ir/f18-conditions-diagnosis-20261028"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "590483978264e22b1ff0d5520f91af21cb2c4f7c",
+      "ref": "refs/heads/legal-ir/f18-hf-weight-publication-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "23c77272121af10bbc1728cc5776087d24e1f583",
+      "ref": "refs/heads/legal-ir/f18-initial-parity-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "717d65a7e0b55a360c36e153acf5a76e75a60df8",
+      "ref": "refs/heads/legal-ir/f18-trainer-binding-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "eb1aeb9988e62b2bcd41c84f78dfc90704a8aa1b",
+      "ref": "refs/heads/legal-ir/lean-safe-replay-cache-20261027"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "3f1691d59cc0a310750c0b441b51d3528b17eb85",
+      "ref": "refs/heads/main"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "1362b60ff1b52226e9ecee729375cb434fffe9eb",
+      "ref": "refs/heads/preserve/inflight-source-20261114"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d95427c9e087c841ddf05d37c06cb35a28ba7f84",
+      "ref": "refs/heads/preserve/inflight-v4-context-20261115"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "393633609cf2ff8b7459b55c671c9376455640cb",
+      "ref": "refs/heads/preserve/patent-review-20261114"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "0339fc6a6420c3968fff4e1e841fb0a076fbd0ef",
+      "ref": "refs/heads/preserve/trust-envelope-variant-20261114"
+    },
+    {
+      "ancestor_of_origin_main": false,
+      "head": "5eedd23dd8b8ae4e2cac1716f00f1fcaf19a2801",
+      "ref": "refs/heads/publication/main-20261004/datasets"
+    },
+    {
+      "ancestor_of_origin_main": false,
+      "head": "23540627b1cf6515df0fd84c9417b4cbdb91234a",
+      "ref": "refs/heads/publication/main-refresh-20261004/datasets-01"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "c76bcfc274899d95944365dfaf35554ce729ce77",
+      "ref": "refs/heads/publish/reconciled-worktrees-main-20261114"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "cf97da21cee2f18f99f5c592372b0a637022e680",
+      "ref": "refs/heads/reconcile/all-leaf-main-pins-20261115"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "a7c2ebbbb6b14e37e2a6205297ca6c3b24f889c2",
+      "ref": "refs/heads/reconcile/current-ledger-archival-20261111"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "84aab812d4f1e3062522fabe45fd18a5e824ba16",
+      "ref": "refs/heads/reconcile/job-packet-cli-history-20261109"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "6e6b3349ff42150e316c32043257ff8642f6385d",
+      "ref": "refs/heads/reconcile/job-packet-index-history-20261109"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "a5f214ba0c5cf495a0adebb9f355288ad1b76fe2",
+      "ref": "refs/heads/reconcile/programme-plan-history-20261109"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "e6f48e9521b4faad398e8e1f0cb4503943a1cc95",
+      "ref": "refs/heads/reconcile/width-prerequisite-history-20261109"
+    },
+    {
+      "ancestor_of_origin_main": false,
+      "head": "b8a9bb35a8234d1c12204f2bae34d2a0c2635056",
+      "ref": "refs/heads/recovery/local-source-20261004"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "7e41ebf203653235f9c269bbe46a7297be0bae7b",
+      "ref": "refs/heads/rescue/lirae-const-am08-8b288b0101bd-attempt-1-1792488693-protected-path-interrupted"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "cd460d5399042451058fb61d697c534898e9e110",
+      "ref": "refs/heads/rescue/lirae-const-am10-c4cb667554d0-attempt-1-1792488587-protected-path-interrupted"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "a6800ac93fa9b34a0e1ea2a6c1d82b58903e7de6",
+      "ref": "refs/heads/rescue/lirae-const-am22-f4b5f2e67c97-attempt-1-1792488550-protected-path-interrupted"
+    },
+    {
+      "ancestor_of_origin_main": false,
+      "head": "3a8bd9e948abb77f7d228c9ff8554200da124471",
+      "ref": "refs/heads/rescue/lirae-cont-occurrence-validate-01-4dbe3ea85d76-attempt-1-1793140618-failed-validation"
+    },
+    {
+      "ancestor_of_origin_main": false,
+      "head": "9c08f5efea82f112f3854f9798025a7a5d0d0ceb",
+      "ref": "refs/heads/rescue/lirae-cont-occurrence-validate-01-4dbe3ea85d76-attempt-2-1793140938-failed-validation"
+    },
+    {
+      "ancestor_of_origin_main": false,
+      "head": "5b2cbd94fe7d1b850da8cb22ec973caf2bb4badf",
+      "ref": "refs/heads/rescue/lirae-cont-validation-lifecycle-validate-01-f2f772879049-attempt-1-1793140613-failed-validation"
+    },
+    {
+      "ancestor_of_origin_main": false,
+      "head": "d59c140ca7034bbea101413ac275deb771ecd840",
+      "ref": "refs/heads/rescue/lirae-cont-validation-lifecycle-validate-01-f2f772879049-attempt-2-1793140934-failed-validation"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "af3219dd1d833c37d598d7e51b304a2d50908e05",
+      "ref": "refs/heads/rescue/lirae-lir02-source-01-a70d5d9538f7-attempt-2-1793058689-timed-out"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "167c025aab7aafacf6a294bb2f9ce3c614b9ae3f",
+      "ref": "refs/heads/rescue/lirae-lir12-lean-03-24c83ac10d07-attempt-1-1793068668-timed-out"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "8fc89b20f1896b52d867e2b7ce827d511d8e99a4",
+      "ref": "refs/heads/rescue/lirae-lir12-lean-03-24c83ac10d07-attempt-3-1793060813-timed-out"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "7bbca38689ccbbe13be7a7e9f9b548e4d8fa81dd",
+      "ref": "refs/heads/rescue/lirae-lir12-lean-03-24c83ac10d07-attempt-4-1793065036-timed-out"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "ffdbb18b63393d08230dcadd523e85a1f797f8d2",
+      "ref": "refs/heads/rescue/lirae-usc-t02-p01-91547a6b71b6-attempt-1-1792490781-failed-validation"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "6bdeda28989be2bfd04483ed73302a69e9ac7e51",
+      "ref": "refs/heads/rescue/lirae-usc-t05-p01-b6abb95275ce-attempt-1-1792490128-failed-validation"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "5d9a229d956f08ab921dafdfeff5041c419405ea",
+      "ref": "refs/heads/rescue/lirae-usc-t06-ccfd6864a3e9-attempt-1-1792490709-failed-validation"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "65acc194c57ebbd2875b4858f7aa2fd2a970939d",
+      "ref": "refs/heads/rescue/lirae-usc-t07-p01-3042ca7a52b0-attempt-1-1792491285-failed-validation"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "6ac53d0afccb4c9e11f0f701b39cbc32e686212f",
+      "ref": "refs/heads/rescue/lirae-usc-t07-p03-521a8acbf23f-attempt-1-1792491075-failed-validation"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "57dca85d7a41cac532b3130e789612c268ff8118",
+      "ref": "refs/heads/rescue/lirae-usc-t10-p03-d2bf082fbece-attempt-1-1792491195-failed-validation"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "d24c2aaf0baa448391f19d5ae4536af4bd37cbc6",
+      "ref": "refs/heads/sync-preserved/20261109-0ae9cb5e5437"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "b9daa81c34a22340b036132abb4c51576e1e21e6",
+      "ref": "refs/heads/sync/proof-bindings-main-20261109"
+    },
+    {
+      "ancestor_of_origin_main": true,
+      "head": "1cc4e60770e7df800051df041c54acd23c3392b6",
+      "ref": "refs/heads/work/reviewed-source-use-bindings-20261115"
+    }
+  ],
+  "patch_equivalent_ancestry_merges": [
+    {
+      "merge_commit": "7e05dd80fc85c0bedf7bdec3cae480aac5802775",
+      "patch_equivalent_to_main": true,
+      "source_commit": "dbacb17e3ca75042aca45061ebd1a4b8a646ecfc",
+      "source_ref": "refs/heads/agent/legal-ir-empty-source-guard-20261027",
+      "tree_unchanged": true
+    },
+    {
+      "merge_commit": "0769b6456d10e10a5c37f3e682263fda70d3a12c",
+      "patch_equivalent_to_main": true,
+      "source_commit": "ac7d085a34258281ccab0e07df73a0b3d64d50cc",
+      "source_ref": "refs/heads/agent/legal-ir-mixed-graph-20261027",
+      "tree_unchanged": true
+    },
+    {
+      "merge_commit": "101e6868a06a9ccabbc093e834c36db408e36cb6",
+      "patch_equivalent_to_main": true,
+      "source_commit": "d90fb1d391d9c6973431df67af2227df7d1834bb",
+      "source_ref": "refs/heads/agent/legal-ir-source-dossier-port-20261027",
+      "tree_unchanged": true
+    },
+    {
+      "merge_commit": "0d472a0f2f211c8e2107728365c5330ab586988b",
+      "patch_equivalent_to_main": true,
+      "source_commit": "362650fc688ba34d2de6b95f32e97f7914edae4d",
+      "source_ref": "refs/heads/legal-ir/conditions-persisted-resume-20261027",
+      "tree_unchanged": true
+    },
+    {
+      "merge_commit": "6e1b7a6a282649a54c29c6c157f18657d512120d",
+      "patch_equivalent_to_main": true,
+      "source_commit": "3a8bd9e948abb77f7d228c9ff8554200da124471",
+      "source_ref": "refs/heads/rescue/lirae-cont-occurrence-validate-01-4dbe3ea85d76-attempt-1-1793140618-failed-validation",
+      "tree_unchanged": true
+    },
+    {
+      "merge_commit": "6b349abbbdf657fe494156c7e569226e29b771be",
+      "patch_equivalent_to_main": true,
+      "source_commit": "9c08f5efea82f112f3854f9798025a7a5d0d0ceb",
+      "source_ref": "refs/heads/rescue/lirae-cont-occurrence-validate-01-4dbe3ea85d76-attempt-2-1793140938-failed-validation",
+      "tree_unchanged": true
+    },
+    {
+      "merge_commit": "a7dab7a5a26957553225362cb405899609697198",
+      "patch_equivalent_to_main": true,
+      "source_commit": "5b2cbd94fe7d1b850da8cb22ec973caf2bb4badf",
+      "source_ref": "refs/heads/rescue/lirae-cont-validation-lifecycle-validate-01-f2f772879049-attempt-1-1793140613-failed-validation",
+      "tree_unchanged": true
+    },
+    {
+      "merge_commit": "1f6cd53b43e9a5dbde60a20e82cc2dcc2246ba1c",
+      "patch_equivalent_to_main": true,
+      "source_commit": "d59c140ca7034bbea101413ac275deb771ecd840",
+      "source_ref": "refs/heads/rescue/lirae-cont-validation-lifecycle-validate-01-f2f772879049-attempt-2-1793140934-failed-validation",
+      "tree_unchanged": true
+    }
+  ],
+  "raw_snapshot_reason": "All three canonical snapshot tip contents are accounted in historical-head-coverage.json by existing Main objects and four hash-verified Publicus archives. Raw historical ancestry is not imported.",
+  "remote_nonancestor_refs_retained": [
+    {
+      "head": "dbacb17e3ca75042aca45061ebd1a4b8a646ecfc",
+      "ref": "refs/remotes/origin/agent/legal-ir-empty-source-guard-20261027"
+    },
+    {
+      "head": "ac7d085a34258281ccab0e07df73a0b3d64d50cc",
+      "ref": "refs/remotes/origin/agent/legal-ir-mixed-graph-20261027"
+    },
+    {
+      "head": "03b6ddd1c083f03efc8e5527f3c404533157631b",
+      "ref": "refs/remotes/origin/agent/legal-ir-native-request-closeout-20261017"
+    },
+    {
+      "head": "d90fb1d391d9c6973431df67af2227df7d1834bb",
+      "ref": "refs/remotes/origin/agent/legal-ir-source-dossier-port-20261027"
+    },
+    {
+      "head": "63054bcce61e1dc9c7f6572c229a25db6217b184",
+      "ref": "refs/remotes/origin/agent/legal-ir-source-package-intake-main-integration-20261020"
+    },
+    {
+      "head": "4c5e99f7bdda839b4c5965253daf931f5ed0e4f9",
+      "ref": "refs/remotes/origin/codex/legal-ir-lexical-closing-custody-20261026-v01"
+    },
+    {
+      "head": "3796c37ff5d13fdec0c6296260c605ff7c5f20e6",
+      "ref": "refs/remotes/origin/hf-dataset-scrapers-20261107"
+    },
+    {
+      "head": "2017c91a7634ca06984492ce72aaab17a6be9099",
+      "ref": "refs/remotes/origin/implementation/dqk-001-24cdd2f030f8-attempt-1-1786301578"
+    },
+    {
+      "head": "5fd7d584b9078cec53d3c715e5cb73555ef1b77c",
+      "ref": "refs/remotes/origin/implementation/dqk-001-24cdd2f030f8-attempt-1-1786307092"
+    },
+    {
+      "head": "a3e28ae075dc78b0c57298b071685e1000dd6f97",
+      "ref": "refs/remotes/origin/implementation/dqk-001-24cdd2f030f8-attempt-2-1786300772"
+    },
+    {
+      "head": "c6898e0e07dc5a501a663edeafb518c78db448eb",
+      "ref": "refs/remotes/origin/implementation/dqk-002-3bb1894a8050-attempt-1-1786301059"
+    },
+    {
+      "head": "11b5b4a50e03afe1e748e0f700a78473dfcac328",
+      "ref": "refs/remotes/origin/implementation/dqk-002-3bb1894a8050-attempt-1-1786321636"
+    },
+    {
+      "head": "5fd7d584b9078cec53d3c715e5cb73555ef1b77c",
+      "ref": "refs/remotes/origin/implementation/dqk-002-3bb1894a8050-attempt-2-1786307110"
+    },
+    {
+      "head": "e0a3fed97e791c77dd419105e7f72beb02bdc559",
+      "ref": "refs/remotes/origin/implementation/dqk-002-3bb1894a8050-attempt-2-1786320764"
+    },
+    {
+      "head": "11b46725ff8d7be3027b30dca428c1b4bdb5cacb",
+      "ref": "refs/remotes/origin/implementation/dqk-002-3bb1894a8050-attempt-2-1786321292"
+    },
+    {
+      "head": "657f63890875d117adf279419733c3857cd22f60",
+      "ref": "refs/remotes/origin/implementation/dqk-003-e52b9f059b1c-attempt-4-1786319141"
+    },
+    {
+      "head": "a85e518a88b1421e6a82aa84c431ae99b849820f",
+      "ref": "refs/remotes/origin/implementation/dqk-004-47a77593eb91-attempt-1-1786320540"
+    },
+    {
+      "head": "32ed07dfb353be7eebfaa0c016021ed026cee915",
+      "ref": "refs/remotes/origin/implementation/dqk-004-47a77593eb91-attempt-4-1786319147"
+    },
+    {
+      "head": "d69029fa5acd52d21155b9d915e456ea04cf93b9",
+      "ref": "refs/remotes/origin/implementation/dqk-005-73b87c58fc88-attempt-1-1786322876"
+    },
+    {
+      "head": "ec35e957f622a9f0f709de2d09da17c7cd920bf6",
+      "ref": "refs/remotes/origin/implementation/dqk-057-a9cc77f602e9-attempt-1-1786320536"
+    },
+    {
+      "head": "0e3db86c6964eea97c92741d9127ee547ea2e300",
+      "ref": "refs/remotes/origin/implementation/dqk-057-a9cc77f602e9-attempt-1-1786320942"
+    },
+    {
+      "head": "97ae90abb7c5309e0183ca28649536481c0a7edc",
+      "ref": "refs/remotes/origin/implementation/dqk-057-a9cc77f602e9-attempt-1-1786321373"
+    },
+    {
+      "head": "a7a83b8d89282b371ab8a66c6145cea2f56a2d8e",
+      "ref": "refs/remotes/origin/implementation/dqk-057-a9cc77f602e9-attempt-3-1786302166"
+    },
+    {
+      "head": "362650fc688ba34d2de6b95f32e97f7914edae4d",
+      "ref": "refs/remotes/origin/legal-ir/conditions-persisted-resume-20261027"
+    },
+    {
+      "head": "6b221917d35b77baa6efb06bb5537820d6230003",
+      "ref": "refs/remotes/origin/refactor/legal-scrapers-phase1-on-a010a5d98"
+    },
+    {
+      "head": "38f88a6c14e27cebcd3b07574fabda17df4dcb05",
+      "ref": "refs/remotes/origin/rescue/dqk-001-24cdd2f030f8-attempt-1-1786300393-failed-validation"
+    },
+    {
+      "head": "4f6854bdb2bafa669c37b2a88c776788260604ea",
+      "ref": "refs/remotes/origin/rescue/dqk-001-24cdd2f030f8-attempt-1-1786315735-failed-validation"
+    },
+    {
+      "head": "e8a12924c204fea5fa68b032fbcafb8311b5067c",
+      "ref": "refs/remotes/origin/rescue/dqk-001-24cdd2f030f8-attempt-3-1786310720-failed-validation"
+    },
+    {
+      "head": "9b614daa3a4506c31d2b92c8a1b7e77266955e87",
+      "ref": "refs/remotes/origin/rescue/dqk-002-3bb1894a8050-attempt-1-1786300664-failed-validation"
+    },
+    {
+      "head": "01f3dc0de8fb7f765882d56376fdfe8f75911c0f",
+      "ref": "refs/remotes/origin/rescue/dqk-002-3bb1894a8050-attempt-2-1786309460-failed-validation"
+    },
+    {
+      "head": "2cf78cb7e5b90dde176357f8cb5a3ff79df14dcd",
+      "ref": "refs/remotes/origin/rescue/dqk-015-dcfe7f80e929-attempt-1-1786324662-failed-validation"
+    },
+    {
+      "head": "539407aeff3dd08d68ed8feadda199a7f18b2747",
+      "ref": "refs/remotes/origin/rescue/dqk-015-dcfe7f80e929-attempt-1-1786326485-failed-validation"
+    },
+    {
+      "head": "79681421491968f32a52512fc1a5a3479820592c",
+      "ref": "refs/remotes/origin/rescue/dqk-015-dcfe7f80e929-attempt-1-1786328961-failed-validation"
+    },
+    {
+      "head": "60b8e137870fd656e59aa91175aecd6059824ed4",
+      "ref": "refs/remotes/origin/rescue/dqk-015-dcfe7f80e929-attempt-2-1786325750-failed-validation"
+    },
+    {
+      "head": "91d1137b12e7335f73770f906f4b08fcb15bfcab",
+      "ref": "refs/remotes/origin/rescue/dqk-015-dcfe7f80e929-attempt-2-1786327466-failed-validation"
+    },
+    {
+      "head": "d8b39a7995d7b8c8dedc9a2e1aca05ad935e558e",
+      "ref": "refs/remotes/origin/rescue/dqk-015-dcfe7f80e929-attempt-3-1786326807-failed-validation"
+    },
+    {
+      "head": "5aab5ae3cd0dc53acafd7597115e8ea0843a543d",
+      "ref": "refs/remotes/origin/rescue/dqk-015-dcfe7f80e929-attempt-4-1786327749-failed-validation"
+    },
+    {
+      "head": "549fb908c17bb778700bfd87c43b844c6970d53c",
+      "ref": "refs/remotes/origin/rescue/dqk-016-ce2eb8c85a22-attempt-1-1786332453-failed-validation"
+    },
+    {
+      "head": "880feacffbccb0aaa73aa6c35271c2f2ab547148",
+      "ref": "refs/remotes/origin/rescue/dqk-016-ce2eb8c85a22-attempt-1-1786333146-failed-validation"
+    },
+    {
+      "head": "5ba6e706397e84663e7a3950056221aecf313675",
+      "ref": "refs/remotes/origin/rescue/dqk-016-ce2eb8c85a22-attempt-2-1786334125-failed-validation"
+    },
+    {
+      "head": "d3d07a9af2ee6312a48c84f2b2dd1a30bd5e3659",
+      "ref": "refs/remotes/origin/rescue/dqk-017-b6e853ea2149-attempt-1-1786334609-failed-validation"
+    },
+    {
+      "head": "a4807e2978526b3f1d9f6594a988aec063876354",
+      "ref": "refs/remotes/origin/rescue/dqk-020-8abc11d4b72f-attempt-1-1786325965-failed-validation"
+    },
+    {
+      "head": "79b0264fcbfa269d8949ef718568fa5ec2900182",
+      "ref": "refs/remotes/origin/rescue/dqk-020-8abc11d4b72f-attempt-2-1786324275-failed-validation"
+    },
+    {
+      "head": "49ef26183c0353c79d7087f75f33c40a737f0955",
+      "ref": "refs/remotes/origin/rescue/dqk-020-8abc11d4b72f-attempt-2-1786327612-failed-validation"
+    },
+    {
+      "head": "9cd96e45c34ebf383b32ad129d581bf91f8b16c8",
+      "ref": "refs/remotes/origin/rescue/dqk-020-8abc11d4b72f-attempt-3-1786324923-failed-validation"
+    },
+    {
+      "head": "e76881aa9ca10a00ea937bc69df9425687334f8f",
+      "ref": "refs/remotes/origin/rescue/dqk-020-8abc11d4b72f-attempt-3-1786327816-failed-validation"
+    },
+    {
+      "head": "f3c2516b46d8ac4f0e411fdb48b2e016cb6c1c9d",
+      "ref": "refs/remotes/origin/rescue/dqk-020-8abc11d4b72f-attempt-4-1786325456-failed-validation"
+    },
+    {
+      "head": "b5ed6125e1e21d988cf60b3b1bb788384652c6c2",
+      "ref": "refs/remotes/origin/rescue/dqk-021-19666d5f0f00-attempt-1-1786331326-failed-validation"
+    },
+    {
+      "head": "63c405e001a0f1dcedebe745b1e330d91cefc329",
+      "ref": "refs/remotes/origin/rescue/dqk-021-19666d5f0f00-attempt-1-1786332453-failed-validation"
+    },
+    {
+      "head": "8936a459bddd7f9390d4be626366337c60625726",
+      "ref": "refs/remotes/origin/rescue/dqk-021-19666d5f0f00-attempt-2-1786334122-failed-validation"
+    },
+    {
+      "head": "b68218362a557701cab165babbe932ef18cf0d75",
+      "ref": "refs/remotes/origin/rescue/dqk-027-1a5fadc95d65-attempt-1-1786340826-failed-validation"
+    },
+    {
+      "head": "5c421b1c45dbf24765fd7895e7cf9512b8d88eb4",
+      "ref": "refs/remotes/origin/rescue/dqk-029-9d69d89a8cc6-attempt-1-1786342306-failed-validation"
+    },
+    {
+      "head": "e8d8ffa3b9eff503dce0e25f75ac3efdd4a06c04",
+      "ref": "refs/remotes/origin/rescue/dqk-031-2a274a7f55ad-attempt-1-1786325183-failed-validation"
+    },
+    {
+      "head": "5dd144478f1eaf1e2a8b05b81b95e137670c2432",
+      "ref": "refs/remotes/origin/rescue/dqk-031-2a274a7f55ad-attempt-1-1786326126-failed-validation"
+    },
+    {
+      "head": "84dcae1a065f83fb24f05274302001bc7375fe27",
+      "ref": "refs/remotes/origin/rescue/dqk-031-2a274a7f55ad-attempt-2-1786326551-failed-validation"
+    },
+    {
+      "head": "7dfdb8df20105f377ad23d954ade4d6ed2ea1000",
+      "ref": "refs/remotes/origin/rescue/dqk-031-2a274a7f55ad-attempt-3-1786326946-failed-validation"
+    },
+    {
+      "head": "ebd39a60be932709db9f38765ce85213ccdb5f9c",
+      "ref": "refs/remotes/origin/rescue/dqk-033-09ff1b05f44c-attempt-1-1786328326-failed-validation"
+    },
+    {
+      "head": "cfdfc3f553bb7b1f700a80b300dc3bbe70b917d6",
+      "ref": "refs/remotes/origin/rescue/dqk-033-09ff1b05f44c-attempt-1-1786328978-failed-validation"
+    },
+    {
+      "head": "0770b2f77bddde844d1cb41348bda9dbbeecc6b7",
+      "ref": "refs/remotes/origin/rescue/dqk-035-d3a67069b4ef-attempt-1-1786325354-failed-validation"
+    },
+    {
+      "head": "f1a71766fa3caaec060aa7f7b1d41888186fcdbf",
+      "ref": "refs/remotes/origin/rescue/dqk-035-d3a67069b4ef-attempt-1-1786327635-failed-validation"
+    },
+    {
+      "head": "1be4268a5af5e31a878eca673713158d9863d282",
+      "ref": "refs/remotes/origin/rescue/dqk-035-d3a67069b4ef-attempt-2-1786324273-failed-validation"
+    },
+    {
+      "head": "5cf35cba76f1975aa8703c18b04125f746aa5846",
+      "ref": "refs/remotes/origin/rescue/dqk-035-d3a67069b4ef-attempt-2-1786327047-failed-validation"
+    },
+    {
+      "head": "e001ae55c6e29d3990282c4c442f0f1aea6a248f",
+      "ref": "refs/remotes/origin/rescue/dqk-035-d3a67069b4ef-attempt-3-1786326156-failed-validation"
+    },
+    {
+      "head": "00e507b5af11d31c3ec80d3372736e6ecce68843",
+      "ref": "refs/remotes/origin/rescue/dqk-035-d3a67069b4ef-attempt-4-1786326323-failed-validation"
+    },
+    {
+      "head": "f53ab2559d7b357c0ded0fe5e450565ab3107ee7",
+      "ref": "refs/remotes/origin/rescue/dqk-039-023bfc416f3e-attempt-1-1786343543-failed-validation"
+    },
+    {
+      "head": "35e213657996c28ec2cfb500d615ff583dc0ae34",
+      "ref": "refs/remotes/origin/rescue/dqk-046-ff64ab77c823-attempt-1-1786391103-failed-validation"
+    },
+    {
+      "head": "3a5699273cf3a4aaf89edbf2632602d519d81e11",
+      "ref": "refs/remotes/origin/rescue/dqk-049-6576a159ac8b-attempt-1-1786377138-failed-validation"
+    },
+    {
+      "head": "596d3ece3534af2fcabb83676a97ba0d3f1b6b93",
+      "ref": "refs/remotes/origin/rescue/dqk-053-c94fd4c4018f-attempt-1-1786428435-failed-validation"
+    },
+    {
+      "head": "a15e96292339fcf15457c87893861c30198e7a73",
+      "ref": "refs/remotes/origin/rescue/dqk-053-c94fd4c4018f-attempt-1-1786429273-failed-validation"
+    },
+    {
+      "head": "3523d5621105e91686971ce82fc9e1dc6993065d",
+      "ref": "refs/remotes/origin/rescue/dqk-055-530b60096bbb-attempt-1-1786465102-failed-validation"
+    },
+    {
+      "head": "3fee3c0e76544fc9ba1ce719d328a87a1dd9c0f0",
+      "ref": "refs/remotes/origin/rescue/dqk-057-a9cc77f602e9-attempt-1-1786308014-failed-validation"
+    },
+    {
+      "head": "a7c1b76c6fdb491a5752998ae0e4bdeb0df8120c",
+      "ref": "refs/remotes/origin/rescue/dqk-057-a9cc77f602e9-attempt-2-1786273121-failed-validation"
+    },
+    {
+      "head": "a46087fcbb0114b1aa62e307446b9c688db101a9",
+      "ref": "refs/remotes/origin/rescue/dqk-057-a9cc77f602e9-attempt-3-1786311091-failed-validation"
+    },
+    {
+      "head": "93014989cd91f976384017dc2d5ec4d651ef7632",
+      "ref": "refs/remotes/origin/rescue/dqk-061-50cff6eedfda-attempt-2-1786460066-failed-validation"
+    },
+    {
+      "head": "63b0ce00094e138cb491b9eff953af483feff2f3",
+      "ref": "refs/remotes/origin/rescue/dqk-061-50cff6eedfda-attempt-3-1786460928-failed-validation"
+    },
+    {
+      "head": "5c7a597ee7635d4a75ff8f51392ba7311e0534b8",
+      "ref": "refs/remotes/origin/rescue/dqk-062-4838adf1117e-attempt-1-1786420090-failed-validation"
+    },
+    {
+      "head": "ad72868711cdc4faa1a4aabfc25338cdb44cf42a",
+      "ref": "refs/remotes/origin/rescue/dqk-064-96e944bce321-attempt-1-1786432339-failed-validation"
+    },
+    {
+      "head": "203d42b4bd35a97ab29e99462e98b32cb177a397",
+      "ref": "refs/remotes/origin/rescue/dqk-066-4b8c3a27dcd3-attempt-1-1786422947-failed-validation"
+    },
+    {
+      "head": "04add97fc6d8272423e1d695358f848c0af8008b",
+      "ref": "refs/remotes/origin/rescue/dqk-068-1b195befc821-attempt-1-1786419015-failed-validation"
+    },
+    {
+      "head": "217eaceaad30f5efdedd127df541e319723e84e9",
+      "ref": "refs/remotes/origin/rescue/dqk-068-1b195befc821-attempt-2-1786419802-failed-validation"
+    },
+    {
+      "head": "df6dafde77abf7055083ef49dbc3738dcce70423",
+      "ref": "refs/remotes/origin/rescue/dqk-071-014fda07fd68-attempt-1-1786419013-failed-validation"
+    },
+    {
+      "head": "701d4501f682fe11c624a199c71bbcc18ff5fb87",
+      "ref": "refs/remotes/origin/rescue/dqk-073-3b26e7b93a4e-attempt-1-1786433270-failed-validation"
+    },
+    {
+      "head": "9dda333bf8c3428bc5c468c6bf1c8b73f9f2e55b",
+      "ref": "refs/remotes/origin/rescue/dqk-073-3b26e7b93a4e-attempt-1-1786460064-failed-validation"
+    },
+    {
+      "head": "5a27061a0c93285fab884bb64b6eaca13ed53b31",
+      "ref": "refs/remotes/origin/rescue/dqk-074-92a48cac4ff6-attempt-1-1786419013-failed-validation"
+    },
+    {
+      "head": "e47de4c3dd1008ed1e00ca47268a0da98a6c90fb",
+      "ref": "refs/remotes/origin/rescue/dqk-077-06f3c232de84-attempt-1-1786419012-failed-validation"
+    },
+    {
+      "head": "f89a379a500f76421231466595bec627b9f70893",
+      "ref": "refs/remotes/origin/rescue/dqk-077-06f3c232de84-attempt-1-1786424607-failed-validation"
+    },
+    {
+      "head": "4ae977f7cd5e464aeb14d0ee2bd2633089c363ce",
+      "ref": "refs/remotes/origin/rescue/dqk-077-06f3c232de84-attempt-2-1786425430-failed-validation"
+    },
+    {
+      "head": "0a1879564b3aced099d17ab7f1cf6afa71da3466",
+      "ref": "refs/remotes/origin/rescue/dqk-079-53db8e090f90-attempt-2-1786460524-failed-validation"
+    },
+    {
+      "head": "24db7dbf505150103d5ebe04cf08c04ac022807e",
+      "ref": "refs/remotes/origin/rescue/dqk-079-53db8e090f90-attempt-2-1786463101-failed-validation"
+    },
+    {
+      "head": "f2b80fe55ba83b636ef53724084eb86a9584a97c",
+      "ref": "refs/remotes/origin/rescue/dqk-079-53db8e090f90-attempt-3-1786460064-failed-validation"
+    },
+    {
+      "head": "ba8e32b762226842beaaa591199212b444fc1b45",
+      "ref": "refs/remotes/origin/rescue/dqk-080-2f264a5aa736-attempt-1-1786340826-failed-validation"
+    },
+    {
+      "head": "65b80893c22623c555701e14b1640f0d8f1ed0b8",
+      "ref": "refs/remotes/origin/rescue/dqk-082-db16bf076ece-attempt-1-1786325038-failed-validation"
+    },
+    {
+      "head": "7eee11b539e7625eaed28c2a612edbb3fcdb3d47",
+      "ref": "refs/remotes/origin/rescue/dqk-082-db16bf076ece-attempt-1-1786325996-failed-validation"
+    },
+    {
+      "head": "f5dfeb5bbd155188646da782fb4f0ca62d22a0e1",
+      "ref": "refs/remotes/origin/rescue/dqk-082-db16bf076ece-attempt-2-1786324276-failed-validation"
+    },
+    {
+      "head": "58ba3eb51e6ffa5f402d4dfaf8a4d38d5b0d6f8e",
+      "ref": "refs/remotes/origin/rescue/dqk-082-db16bf076ece-attempt-2-1786326640-failed-validation"
+    },
+    {
+      "head": "c9c0e2c9cef70eb88a77dcdfc12ecb2fe947e4f2",
+      "ref": "refs/remotes/origin/rescue/dqk-085-7908668c2c8e-attempt-1-1786376320-failed-validation"
+    },
+    {
+      "head": "08aac8e1b5586f80721aaf895b75afab5433aca8",
+      "ref": "refs/remotes/origin/rescue/dqk-089-a0c742bd3aa6-attempt-1-1786420083-failed-validation"
+    },
+    {
+      "head": "a928a67122f4e5b33ca32fba94d5206222b5c07b",
+      "ref": "refs/remotes/origin/rescue/dqk-101-964fad8cb6a7-attempt-1-1786462707-protected-path-interrupted"
+    },
+    {
+      "head": "ffd2232020b14076a176f9eb0cef9d80184b52e5",
+      "ref": "refs/remotes/origin/rescue/dqk-104-7b8efea14062-attempt-1-1786379827-failed-validation"
+    },
+    {
+      "head": "849b1070ff9df1d37131f2f4843d8c6d0262e4d4",
+      "ref": "refs/remotes/origin/rescue/dqk-rebind-pre-squash-849b1070f"
+    },
+    {
+      "head": "92552a54c1e5135d9e12896c4d6a74fed61d12b7",
+      "ref": "refs/remotes/origin/rescue/dqk-task-validation-toolchain-20260809"
+    },
+    {
+      "head": "b747914b8450ce7bd7777e1d5e9b742965e2c245",
+      "ref": "refs/remotes/origin/rescue/kgp-008-a37ff592a898-attempt-1-1785363049-failed-validation"
+    },
+    {
+      "head": "d4be9b43491e6f201e617c3d08ca74a0d2de86a6",
+      "ref": "refs/remotes/origin/rescue/kgp-018-2aa2734b5693-attempt-1-1785369009-failed-validation"
+    },
+    {
+      "head": "0efafc686dd4a153aeb8b90f77567f34087bd465",
+      "ref": "refs/remotes/origin/rescue/kgp-018-2aa2734b5693-attempt-2-1785369474-failed-validation"
+    },
+    {
+      "head": "91116cca7acb623023f7d63ead7aef58a80237b7",
+      "ref": "refs/remotes/origin/rescue/kgp-023-89f3c06a1dc6-attempt-1-1785370720-failed-validation"
+    },
+    {
+      "head": "de098ce90a1334f3e11918031fd8fe51f05e82e6",
+      "ref": "refs/remotes/origin/rescue/kgp-023-89f3c06a1dc6-attempt-2-1785373004-failed-validation"
+    },
+    {
+      "head": "ce2132f1edbc0b50e191a090dfda52b1f1c1703c",
+      "ref": "refs/remotes/origin/rescue/kgp-029-fa2d8a856fae-attempt-1-1785370995-failed-validation"
+    },
+    {
+      "head": "6f2a7175e558d74a21a2eaa59ec1aa16551a9abf",
+      "ref": "refs/remotes/origin/rescue/kgp-047-b53ea0d3a5b6-attempt-1-1785436104-failed-validation"
+    },
+    {
+      "head": "9df0e79b13265a24a0151784fd2633456a4b42a4",
+      "ref": "refs/remotes/origin/rescue/kgp-047-b53ea0d3a5b6-attempt-1-1785437377-failed-validation"
+    },
+    {
+      "head": "c6b30b62679180c8fb02e2f59299c7eb57c65b81",
+      "ref": "refs/remotes/origin/rescue/kgp-047-b53ea0d3a5b6-attempt-1-1785438488-failed-validation"
+    },
+    {
+      "head": "5b5a1a1cf4c20acdf8ace7ce828e5d42d0723cde",
+      "ref": "refs/remotes/origin/rescue/kgp-047-b53ea0d3a5b6-attempt-2-1785436526-protected-path-interrupted"
+    },
+    {
+      "head": "6a3e38808ddeddbf641398dae451770c16120019",
+      "ref": "refs/remotes/origin/rescue/kgp-047-b53ea0d3a5b6-attempt-2-1785437436-failed-validation"
+    },
+    {
+      "head": "f1593115b441fdb88a71c42114c4b4b4e19300cc",
+      "ref": "refs/remotes/origin/rescue/kgp-047-b53ea0d3a5b6-attempt-3-1785437766-failed-validation"
+    },
+    {
+      "head": "aeaab6a88d8739eb57aa7080f122ab6d8120a306",
+      "ref": "refs/remotes/origin/rescue/kgp-048-b7d66e418262-attempt-1-1785436458-failed-validation"
+    },
+    {
+      "head": "e9fb5c45890fbc99a723c98fa207a779ae03b672",
+      "ref": "refs/remotes/origin/rescue/kgp-048-b7d66e418262-attempt-2-1785436725-protected-path-interrupted"
+    },
+    {
+      "head": "3a8bd9e948abb77f7d228c9ff8554200da124471",
+      "ref": "refs/remotes/origin/rescue/lirae-cont-occurrence-validate-01-4dbe3ea85d76-attempt-1-1793140618-failed-validation"
+    },
+    {
+      "head": "9c08f5efea82f112f3854f9798025a7a5d0d0ceb",
+      "ref": "refs/remotes/origin/rescue/lirae-cont-occurrence-validate-01-4dbe3ea85d76-attempt-2-1793140938-failed-validation"
+    },
+    {
+      "head": "5b2cbd94fe7d1b850da8cb22ec973caf2bb4badf",
+      "ref": "refs/remotes/origin/rescue/lirae-cont-validation-lifecycle-validate-01-f2f772879049-attempt-1-1793140613-failed-validation"
+    },
+    {
+      "head": "d59c140ca7034bbea101413ac275deb771ecd840",
+      "ref": "refs/remotes/origin/rescue/lirae-cont-validation-lifecycle-validate-01-f2f772879049-attempt-2-1793140934-failed-validation"
+    },
+    {
+      "head": "76d23ad49d0bdee91588a095b4452e3e9f081e46",
+      "ref": "refs/remotes/origin/rescue/worktree/implementation-dqk-020-8abc11d4b72f-attempt-1-1786323684-2e9544717d13"
+    },
+    {
+      "head": "78a98dd233104df90f2280a350d378649911178d",
+      "ref": "refs/remotes/origin/rescue/worktree/implementation-dqk-025-1751ee93b3a4-attempt-1-1786323682-8480fe27db7c"
+    },
+    {
+      "head": "be76b793cd4778c5c0a0061a64662cda2e38bb95",
+      "ref": "refs/remotes/origin/rescue/worktree/implementation-dqk-035-d3a67069b4ef-attempt-1-1786323681-24e371887f38"
+    },
+    {
+      "head": "012af7f15886ecb8dc6195fc713af357dcce5043",
+      "ref": "refs/remotes/origin/rescue/worktree/implementation-dqk-079-53db8e090f90-attempt-1-1786461447-c0a61bc65a9d"
+    },
+    {
+      "head": "0a4aa833cc3b5d14c9429279bea156c36c3eb989",
+      "ref": "refs/remotes/origin/tip-after-046-complete"
+    },
+    {
+      "head": "5e1ed9444485faf21108d7f5d9d0000505fe40d5",
+      "ref": "refs/remotes/origin/unified-legal-scrapers-migration-2025-12-20"
+    }
+  ],
+  "remote_ref_scope": "Eight recorded remote heads are integrated as verified unchanged-tree ancestry merges. The other 117 are immutable historical source references indexed on Main, not runtime activation; see historical-remote-ref-coverage.json.",
+  "schema": "legal-autoformal-branch-preservation-coverage/v1",
+  "unmerged_raw_snapshot_refs": [
+    {
+      "ancestor_of_origin_main": false,
+      "head": "5eedd23dd8b8ae4e2cac1716f00f1fcaf19a2801",
+      "ref": "refs/heads/publication/main-20261004/datasets"
+    },
+    {
+      "ancestor_of_origin_main": false,
+      "head": "23540627b1cf6515df0fd84c9417b4cbdb91234a",
+      "ref": "refs/heads/publication/main-refresh-20261004/datasets-01"
+    },
+    {
+      "ancestor_of_origin_main": false,
+      "head": "b8a9bb35a8234d1c12204f2bae34d2a0c2635056",
+      "ref": "refs/heads/recovery/local-source-20261004"
+    }
+  ]
+}

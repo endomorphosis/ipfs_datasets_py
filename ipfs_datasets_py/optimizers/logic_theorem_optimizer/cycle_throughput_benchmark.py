@@ -595,28 +595,32 @@ def _state_measurement(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any]
     }
 
 
-def _io_measurement(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    read_total = write_total = 0
-    read_observed = write_observed = False
-    for summary in summaries:
-        read, has_read = _number(
-            summary,
-            ("bytes_read", "io_bytes_read", "read_bytes", "disk_read_bytes"),
-        )
-        written, has_written = _number(
-            summary,
-            ("bytes_written", "io_bytes_written", "write_bytes", "disk_write_bytes"),
-        )
-        read_total += int(read)
-        write_total += int(written)
-        read_observed |= has_read
-        write_observed |= has_written
-    return {
-        "bytes_read": read_total,
-        "bytes_written": write_total,
-        "bytes_read_observed": read_observed,
-        "bytes_written_observed": write_observed,
+def _io_measurement(
+    summaries: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, Any], list[str]]:
+    measurements: dict[str, Any] = {}
+    gaps: list[str] = []
+    counters = {
+        "bytes_read": ("bytes_read", "io_bytes_read", "read_bytes", "disk_read_bytes"),
+        "bytes_written": ("bytes_written", "io_bytes_written", "write_bytes", "disk_write_bytes"),
     }
+    for name, aliases in counters.items():
+        total = 0
+        missing = []
+        for index, summary in enumerate(summaries):
+            value, observed = _number(summary, aliases)
+            if observed:
+                total += int(value)
+            else:
+                missing.append(index)
+        any_observed = len(missing) < len(summaries)
+        measurements[name] = total
+        measurements[f"{name}_observed"] = any_observed
+        if any_observed:
+            gaps.extend(f"io.{name}.summary[{index}]" for index in missing)
+        else:
+            gaps.append(f"io.{name}")
+    return measurements, gaps
 
 
 def _lane_counter(
@@ -969,12 +973,12 @@ def _completeness(
     phases: Mapping[str, Any],
     resources: Mapping[str, Any],
     state: Mapping[str, Any],
-    io: Mapping[str, Any],
     lanes: Mapping[str, Any],
     families: Mapping[str, Any],
     phase_gaps: Sequence[str],
+    io_gaps: Sequence[str],
 ) -> dict[str, Any]:
-    missing = list(phase_gaps)
+    missing = [*phase_gaps, *io_gaps]
     if not any(
         bool(value.get("observed")) for value in phases.values() if isinstance(value, Mapping)
     ):
@@ -990,10 +994,6 @@ def _completeness(
         missing.append("state.cardinality")
     if not state.get("state_bytes_observed"):
         missing.append("state.state_bytes")
-    if not io.get("bytes_read_observed"):
-        missing.append("io.bytes_read")
-    if not io.get("bytes_written_observed"):
-        missing.append("io.bytes_written")
     for lane, required in {
         "leanstral": ("startup_count", "startup_seconds", "reuse_count", "request_count"),
         "hammer": ("attempt_count", "proved_count", "reconstructed_count", "work_seconds"),
@@ -1167,17 +1167,17 @@ def build_cycle_throughput_baseline(
     phases, time_breakdown, phase_gaps = _phase_measurements(summaries, total_elapsed)
     resources = _resource_measurement(summaries)
     state = _state_measurement(summaries)
-    io = _io_measurement(summaries)
+    io, io_gaps = _io_measurement(summaries)
     lanes = _lane_measurements(summaries)
     families = _family_guardrails(summaries)
     completeness = _completeness(
         phases=phases,
         resources=resources,
         state=state,
-        io=io,
         lanes=lanes,
         families=families,
         phase_gaps=phase_gaps,
+        io_gaps=io_gaps,
     )
     if strict and not completeness["complete"]:
         raise BaselineEvidenceError(

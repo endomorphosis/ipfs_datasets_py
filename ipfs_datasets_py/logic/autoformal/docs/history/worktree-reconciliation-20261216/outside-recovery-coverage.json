@@ -1,0 +1,631 @@
+{
+  "archive": {
+    "bytes": 667639,
+    "path": "outside-recovery-variants.zip",
+    "sha256": "edd328b688c0688d139109293fad7bbcbc6dd4e166753195ea32f3c44fafcc0b"
+  },
+  "clones": [
+    {
+      "branches": [
+        "refs/heads/main 2600ae21b840acb97e265190ad194f1ab2662080"
+      ],
+      "head": "2600ae21b840acb97e265190ad194f1ab2662080",
+      "head_coverage": [
+        {
+          "counts": {
+            "gitlinks": 10,
+            "main_history_blob": 41268
+          },
+          "head": "2600ae21b840acb97e265190ad194f1ab2662080",
+          "unmatched_blobs": []
+        }
+      ],
+      "origin": "https://github.com/endomorphosis/ipfs_datasets_py.git",
+      "path": "/home/barberb/codex-recovery/2026-12-16/datasets-phase8-current",
+      "status": [
+        " M ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_structured_retrieval.py",
+        " M tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_evaluation_artifacts.py"
+      ]
+    },
+    {
+      "branches": [
+        "refs/heads/main bbd3beef2cd9cf424df7c4afc57c16c81aaf3a67"
+      ],
+      "head": "bbd3beef2cd9cf424df7c4afc57c16c81aaf3a67",
+      "head_coverage": [
+        {
+          "counts": {
+            "gitlinks": 10,
+            "main_history_blob": 41268
+          },
+          "head": "bbd3beef2cd9cf424df7c4afc57c16c81aaf3a67",
+          "unmatched_blobs": []
+        }
+      ],
+      "origin": "https://github.com/endomorphosis/ipfs_datasets_py.git",
+      "path": "/home/barberb/codex-recovery/2026-12-16/datasets-current",
+      "status": [
+        " M ipfs_datasets_py/logic/legal_ir/proof_cache.py",
+        " M tests/unit/logic/legal_ir/test_proof_cache.py"
+      ]
+    },
+    {
+      "branches": [
+        "refs/heads/main ec8beed00c60c1764f2c5781bec63b48115bbe54"
+      ],
+      "head": "ec8beed00c60c1764f2c5781bec63b48115bbe54",
+      "head_coverage": [
+        {
+          "counts": {
+            "gitlinks": 10,
+            "main_history_blob": 41268
+          },
+          "head": "ec8beed00c60c1764f2c5781bec63b48115bbe54",
+          "unmatched_blobs": []
+        }
+      ],
+      "origin": "https://github.com/endomorphosis/ipfs_datasets_py.git",
+      "path": "/home/barberb/codex-recovery/2026-12-16/datasets-cost-current-v02",
+      "status": [
+        " M ipfs_datasets_py/optimizers/logic_theorem_optimizer/cycle_throughput_benchmark.py",
+        " M tests/unit/optimizers/logic_theorem_optimizer/test_cycle_throughput_benchmark.py"
+      ]
+    },
+    {
+      "branches": [
+        "refs/heads/main be357031715f2352f4e073ce729adb4af863aa52"
+      ],
+      "head": "be357031715f2352f4e073ce729adb4af863aa52",
+      "head_coverage": [
+        {
+          "counts": {
+            "gitlinks": 10,
+            "main_history_blob": 41268
+          },
+          "head": "be357031715f2352f4e073ce729adb4af863aa52",
+          "unmatched_blobs": []
+        }
+      ],
+      "origin": "https://github.com/endomorphosis/ipfs_datasets_py.git",
+      "path": "/home/barberb/codex-recovery/2026-12-16/datasets-semantic-temporal-current",
+      "status": [
+        " M ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py",
+        " M tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_semantic_metrics.py"
+      ]
+    },
+    {
+      "branches": [
+        "refs/heads/main b40b1a8585074541733545254b3f755cd17830ad"
+      ],
+      "head": "b40b1a8585074541733545254b3f755cd17830ad",
+      "head_coverage": [
+        {
+          "counts": {
+            "gitlinks": 10,
+            "main_history_blob": 41268
+          },
+          "head": "b40b1a8585074541733545254b3f755cd17830ad",
+          "unmatched_blobs": []
+        }
+      ],
+      "origin": "https://github.com/endomorphosis/ipfs_datasets_py.git",
+      "path": "/home/barberb/codex-recovery/2026-12-16/datasets-phase6-current",
+      "status": [
+        " M ipfs_datasets_py/logic/legal_ir/canonical_decompiler.py",
+        " M tests/unit/logic/legal_ir/test_canonical_decompiler.py"
+      ]
+    },
+    {
+      "branches": [
+        "refs/heads/main d93b9584c60519f8dc62fc5d5101fd8e05113803"
+      ],
+      "head": "d93b9584c60519f8dc62fc5d5101fd8e05113803",
+      "head_coverage": [
+        {
+          "counts": {
+            "gitlinks": 10,
+            "main_history_blob": 41269
+          },
+          "head": "d93b9584c60519f8dc62fc5d5101fd8e05113803",
+          "unmatched_blobs": []
+        }
+      ],
+      "origin": "https://github.com/endomorphosis/ipfs_datasets_py.git",
+      "path": "/home/barberb/codex-recovery/2026-12-16/datasets-phase2-current",
+      "status": []
+    },
+    {
+      "branches": [
+        "refs/heads/main be357031715f2352f4e073ce729adb4af863aa52"
+      ],
+      "head": "be357031715f2352f4e073ce729adb4af863aa52",
+      "head_coverage": [
+        {
+          "counts": {
+            "gitlinks": 10,
+            "main_history_blob": 41268
+          },
+          "head": "be357031715f2352f4e073ce729adb4af863aa52",
+          "unmatched_blobs": []
+        }
+      ],
+      "origin": "https://github.com/endomorphosis/ipfs_datasets_py.git",
+      "path": "/home/barberb/codex-recovery/2026-12-16/datasets-external-benchmark-current",
+      "status": [
+        " M ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py",
+        " M tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py"
+      ]
+    },
+    {
+      "branches": [
+        "refs/heads/main 11f5381e2955a7eb8175a407342d8232c537f8ca"
+      ],
+      "head": "11f5381e2955a7eb8175a407342d8232c537f8ca",
+      "head_coverage": [
+        {
+          "counts": {
+            "gitlinks": 10,
+            "main_history_blob": 41269
+          },
+          "head": "11f5381e2955a7eb8175a407342d8232c537f8ca",
+          "unmatched_blobs": []
+        }
+      ],
+      "origin": "https://github.com/endomorphosis/ipfs_datasets_py.git",
+      "path": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/unconditional-role-wire-private-v01/datasets-current",
+      "status": [
+        " M ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py",
+        " M tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_semantic_metrics.py"
+      ]
+    },
+    {
+      "branches": [
+        "refs/heads/main f958e05ab9c7d55a221b2c4ff80e4a6cc61daedb"
+      ],
+      "head": "f958e05ab9c7d55a221b2c4ff80e4a6cc61daedb",
+      "head_coverage": [
+        {
+          "counts": {
+            "gitlinks": 10,
+            "main_history_blob": 41269
+          },
+          "head": "f958e05ab9c7d55a221b2c4ff80e4a6cc61daedb",
+          "unmatched_blobs": []
+        }
+      ],
+      "origin": "https://github.com/endomorphosis/ipfs_datasets_py.git",
+      "path": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/graph-topology-private-v01/datasets-current",
+      "status": [
+        " M tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_semantic_metrics.py"
+      ]
+    },
+    {
+      "branches": [
+        "refs/heads/main d93b9584c60519f8dc62fc5d5101fd8e05113803"
+      ],
+      "head": "d93b9584c60519f8dc62fc5d5101fd8e05113803",
+      "head_coverage": [
+        {
+          "counts": {
+            "gitlinks": 10,
+            "main_history_blob": 41269
+          },
+          "head": "d93b9584c60519f8dc62fc5d5101fd8e05113803",
+          "unmatched_blobs": []
+        }
+      ],
+      "origin": "https://github.com/endomorphosis/ipfs_datasets_py.git",
+      "path": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/condition-exception-association-private-v01/datasets-current",
+      "status": [
+        " M ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py",
+        " M tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_semantic_metrics.py"
+      ]
+    },
+    {
+      "branches": [
+        "refs/heads/recovery/legalir-20261216 78b2f634372cd1bb302832aafee62367c5fb39eb",
+        "refs/heads/recovery/opaque-citation-designators ff8c121f7b33aa8f310e9f612e43d06d28b657a3"
+      ],
+      "head": "ff8c121f7b33aa8f310e9f612e43d06d28b657a3",
+      "head_coverage": [
+        {
+          "counts": {
+            "gitlinks": 10,
+            "main_history_blob": 41272
+          },
+          "head": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+          "unmatched_blobs": []
+        },
+        {
+          "counts": {
+            "gitlinks": 10,
+            "main_history_blob": 41268,
+            "non_main_blob": 4
+          },
+          "head": "ff8c121f7b33aa8f310e9f612e43d06d28b657a3",
+          "unmatched_blobs": [
+            {
+              "blob": "6f3c0c6de81ac065382c86cb2420b5f592d189af",
+              "mode": "100644",
+              "path": "ipfs_datasets_py/logic/autoformal/docs/HANDOFF.md"
+            },
+            {
+              "blob": "3845c65659e8466a99ab0320313f0dd1a9bf8e9d",
+              "mode": "100644",
+              "path": "ipfs_datasets_py/logic/autoformal/docs/guides/legal_ir_split_membership.md"
+            },
+            {
+              "blob": "f85e2f8bd57df6a04f9e250ec90533f5935f9d90",
+              "mode": "100644",
+              "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py"
+            },
+            {
+              "blob": "29de1a68c6cabd2f563749f5d0283a2f761339bc",
+              "mode": "100644",
+              "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py"
+            }
+          ]
+        }
+      ],
+      "origin": "/home/barberb/lift_coding/workspace/legalir-calendar-date-replay-MQmlucza/datasets",
+      "path": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-opaque-citation/datasets",
+      "status": []
+    }
+  ],
+  "limits": [
+    "Copies are pinned at the recorded observation time; active owners may continue afterward.",
+    "No original checkout, index, candidate or production default was modified."
+  ],
+  "recorded_at_utc": "2026-12-16T09:21:20.386228+00:00",
+  "records": [
+    {
+      "bytes": 93071,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/datasets-phase8-current",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "4d048100db8cd3f78b103d52fb5efbb3a9327ec0",
+      "head": "2600ae21b840acb97e265190ad194f1ab2662080",
+      "member": "blobs/421550845ee5387838511338baadb335d21bef10ad88957145f1e3a4c369c69a.txt",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_structured_retrieval.py",
+      "sha256": "421550845ee5387838511338baadb335d21bef10ad88957145f1e3a4c369c69a",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 328335,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/datasets-phase8-current",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "cd4a78d0ca70f9de9a7fc2094e77c5dc4342fca7",
+      "head": "2600ae21b840acb97e265190ad194f1ab2662080",
+      "member": "blobs/dd31b83d2b87075329d37b685f43b34ba0f05afd02667211f1085ffbf3711c23.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_evaluation_artifacts.py",
+      "sha256": "dd31b83d2b87075329d37b685f43b34ba0f05afd02667211f1085ffbf3711c23",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 71315,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/datasets-current",
+      "disposition": "already_in_main_history",
+      "git_blob": "b834487a61800e8787e71dc77e8df7929a561414",
+      "head": "bbd3beef2cd9cf424df7c4afc57c16c81aaf3a67",
+      "path": "ipfs_datasets_py/logic/legal_ir/proof_cache.py",
+      "sha256": "6c2342b5a1bfbf1b7372ec77577f2317ab8bf5245872c89bc4b82cdd5b96157e",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 154593,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/datasets-current",
+      "disposition": "already_in_main_history",
+      "git_blob": "0466cd4a15664ac04b07ac911799f4c7e7da3240",
+      "head": "bbd3beef2cd9cf424df7c4afc57c16c81aaf3a67",
+      "path": "tests/unit/logic/legal_ir/test_proof_cache.py",
+      "sha256": "04cfb082e3e288319c43b78035b1f507ac03f9f5fc1246ee740888498640b763",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 51050,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/datasets-cost-current-v02",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "a23d0ecd9dd1053d8ccd5f5c23190ac0bbac8852",
+      "head": "ec8beed00c60c1764f2c5781bec63b48115bbe54",
+      "member": "blobs/91a494f846aa4f8e8bf41486fe603cdf47e3a0cff8f28c225f75aed939bf6c77.txt",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/cycle_throughput_benchmark.py",
+      "sha256": "91a494f846aa4f8e8bf41486fe603cdf47e3a0cff8f28c225f75aed939bf6c77",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 17005,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/datasets-cost-current-v02",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "5cf6bce8ab43e28a0d071c6e0f423be02aa36f76",
+      "head": "ec8beed00c60c1764f2c5781bec63b48115bbe54",
+      "member": "blobs/a53b9b8e82fd2f39c52290c9267661cb4ef56e2e5c2b3fbf4bda5f9b419dc4c9.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_cycle_throughput_benchmark.py",
+      "sha256": "a53b9b8e82fd2f39c52290c9267661cb4ef56e2e5c2b3fbf4bda5f9b419dc4c9",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 121690,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/datasets-semantic-temporal-current",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "efd0c0b6adad5c697efafc0987ada617436b0fa1",
+      "head": "be357031715f2352f4e073ce729adb4af863aa52",
+      "member": "blobs/412e357fc87f58a9eedb635cc1c84de3529e9b6ba0fdd9f9deb1074499ac8169.txt",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py",
+      "sha256": "412e357fc87f58a9eedb635cc1c84de3529e9b6ba0fdd9f9deb1074499ac8169",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 65185,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/datasets-semantic-temporal-current",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "625e1a58ded7f65b728ea04959a0821f4246049b",
+      "head": "be357031715f2352f4e073ce729adb4af863aa52",
+      "member": "blobs/e70952ef581b56c0976ada92289fdcb6db9ec28ed606146527d7f9e0f80c429c.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_semantic_metrics.py",
+      "sha256": "e70952ef581b56c0976ada92289fdcb6db9ec28ed606146527d7f9e0f80c429c",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 20932,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/datasets-phase6-current",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "314236c2ea2481ad63e792652afbd29d52185014",
+      "head": "b40b1a8585074541733545254b3f755cd17830ad",
+      "member": "blobs/9f679e038e23b1019acd19fe5f24aa243cacf0642045960001f234dd87bff131.txt",
+      "path": "ipfs_datasets_py/logic/legal_ir/canonical_decompiler.py",
+      "sha256": "9f679e038e23b1019acd19fe5f24aa243cacf0642045960001f234dd87bff131",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 41310,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/datasets-phase6-current",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "5813233d1874a0eee63d320e018e1f4d613dc2fe",
+      "head": "b40b1a8585074541733545254b3f755cd17830ad",
+      "member": "blobs/2b2f5fce1ec6d5f025726195390a1ad87262303963c31c8141f8c9d08af1507f.txt",
+      "path": "tests/unit/logic/legal_ir/test_canonical_decompiler.py",
+      "sha256": "2b2f5fce1ec6d5f025726195390a1ad87262303963c31c8141f8c9d08af1507f",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 41822,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/datasets-external-benchmark-current",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "2258b67c59b1060877f0a0ec91fc1c4c621fc102",
+      "head": "be357031715f2352f4e073ce729adb4af863aa52",
+      "member": "blobs/eebe5243082ebf85559e0437308e5f6d843c88c5160e2d44b509f0ee80f30ef9.txt",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py",
+      "sha256": "eebe5243082ebf85559e0437308e5f6d843c88c5160e2d44b509f0ee80f30ef9",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 38368,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/datasets-external-benchmark-current",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "fa3027f4b4db66217ed13216eb0fecd64d058918",
+      "head": "be357031715f2352f4e073ce729adb4af863aa52",
+      "member": "blobs/c105f8c2cf8fd66ea40ca90914af4a00895d8c65e1b77399f97c0a37b3991604.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py",
+      "sha256": "c105f8c2cf8fd66ea40ca90914af4a00895d8c65e1b77399f97c0a37b3991604",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 122995,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/unconditional-role-wire-private-v01/datasets-current",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "8b96d18e037c052d2e52f4924ff22ec0b04e97ee",
+      "head": "11f5381e2955a7eb8175a407342d8232c537f8ca",
+      "member": "blobs/e7952440cfacb5d88294606db54da962a88605348e43b64fda3a26c3ae0aac06.txt",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py",
+      "sha256": "e7952440cfacb5d88294606db54da962a88605348e43b64fda3a26c3ae0aac06",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 77363,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/unconditional-role-wire-private-v01/datasets-current",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "b16851ebb89a47ebbc2f49b9c9d2894ec751c9bd",
+      "head": "11f5381e2955a7eb8175a407342d8232c537f8ca",
+      "member": "blobs/777b4957cc73350059faa03e7d9ccb95e5487b29a797bef72398fcbe0ae792dd.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_semantic_metrics.py",
+      "sha256": "777b4957cc73350059faa03e7d9ccb95e5487b29a797bef72398fcbe0ae792dd",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 89417,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/graph-topology-private-v01/datasets-current",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "05c009a455bc16f5f8867760a07a086c171b605b",
+      "head": "f958e05ab9c7d55a221b2c4ff80e4a6cc61daedb",
+      "member": "blobs/34e958c3aac97b77818fc94f881b5fea7cae59c61abbe9d28b6b6806c2f262b5.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_semantic_metrics.py",
+      "sha256": "34e958c3aac97b77818fc94f881b5fea7cae59c61abbe9d28b6b6806c2f262b5",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 122991,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/condition-exception-association-private-v01/datasets-current",
+      "disposition": "already_in_main_history",
+      "git_blob": "c039ed472b910cf6ddabd328fd56a0361b89224d",
+      "head": "d93b9584c60519f8dc62fc5d5101fd8e05113803",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py",
+      "sha256": "a0b5b4bb5f0863df21060a8957f67f8d8e4d693d4e395e4578de18e1175da131",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 73470,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/condition-exception-association-private-v01/datasets-current",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "6f95b2c6536e52d899147edb2d6774628fe4c15e",
+      "head": "d93b9584c60519f8dc62fc5d5101fd8e05113803",
+      "member": "blobs/072970097ce47c00bee5b510fe2a46a9f157cb6bbe93cc44336b85a0f1dbc583.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_semantic_metrics.py",
+      "sha256": "072970097ce47c00bee5b510fe2a46a9f157cb6bbe93cc44336b85a0f1dbc583",
+      "source_kind": "dirty_recovery_file",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 1298409,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-opaque-citation/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "6f3c0c6de81ac065382c86cb2420b5f592d189af",
+      "head": "ff8c121f7b33aa8f310e9f612e43d06d28b657a3",
+      "member": "blobs/fdc6e7d0922d345399bb088a033d3c037f12ae02e84c6da265aab5b9be0d546f.txt",
+      "path": "ipfs_datasets_py/logic/autoformal/docs/HANDOFF.md",
+      "sha256": "fdc6e7d0922d345399bb088a033d3c037f12ae02e84c6da265aab5b9be0d546f",
+      "source_kind": "committed_recovery_candidate"
+    },
+    {
+      "bytes": 4798,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-opaque-citation/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "3845c65659e8466a99ab0320313f0dd1a9bf8e9d",
+      "head": "ff8c121f7b33aa8f310e9f612e43d06d28b657a3",
+      "member": "blobs/56abaeae6b42d6d5fe685d3b406783daecfed0431e0c92d38016e31bf542456c.txt",
+      "path": "ipfs_datasets_py/logic/autoformal/docs/guides/legal_ir_split_membership.md",
+      "sha256": "56abaeae6b42d6d5fe685d3b406783daecfed0431e0c92d38016e31bf542456c",
+      "source_kind": "committed_recovery_candidate"
+    },
+    {
+      "bytes": 43250,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-opaque-citation/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "f85e2f8bd57df6a04f9e250ec90533f5935f9d90",
+      "head": "ff8c121f7b33aa8f310e9f612e43d06d28b657a3",
+      "member": "blobs/6046745f8eec422e366af2c9f92e3e208dfa8611ab0eb9a4a301f7cd9a2b23a6.txt",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py",
+      "sha256": "6046745f8eec422e366af2c9f92e3e208dfa8611ab0eb9a4a301f7cd9a2b23a6",
+      "source_kind": "committed_recovery_candidate",
+      "syntax_parse": "passed"
+    },
+    {
+      "bytes": 52507,
+      "checkout": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-opaque-citation/datasets",
+      "disposition": "archived_unadopted_source_variant",
+      "git_blob": "29de1a68c6cabd2f563749f5d0283a2f761339bc",
+      "head": "ff8c121f7b33aa8f310e9f612e43d06d28b657a3",
+      "member": "blobs/c8da2c84e696e1c4cec1ed13b12745050379ec4b4b840c7b7538265c498fab99.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py",
+      "sha256": "c8da2c84e696e1c4cec1ed13b12745050379ec4b4b840c7b7538265c498fab99",
+      "source_kind": "committed_recovery_candidate",
+      "syntax_parse": "passed"
+    }
+  ],
+  "schema": "datasets-outside-recovery-source-coverage/v1",
+  "scope": "Eleven specified recovery clones outside the workspace; exact observed branch tips and dirty source. Historical candidates are not runtime integration or new qualification.",
+  "source_read_leases": [
+    {
+      "canonical_root": "/home/barberb/codex-recovery/2026-12-16/datasets-phase8-current",
+      "cooperative": true,
+      "lock_path": "/home/barberb/codex-recovery/2026-12-16/datasets-phase8-current/workspace/control-plane/source-leases/source.lock",
+      "mode": "read",
+      "schema_version": "autoencoder-source-lease/v1",
+      "waited_seconds": 3.929692320525646e-05
+    },
+    {
+      "canonical_root": "/home/barberb/codex-recovery/2026-12-16/datasets-current",
+      "cooperative": true,
+      "lock_path": "/home/barberb/codex-recovery/2026-12-16/datasets-current/workspace/control-plane/source-leases/source.lock",
+      "mode": "read",
+      "schema_version": "autoencoder-source-lease/v1",
+      "waited_seconds": 3.7329038605093956e-05
+    },
+    {
+      "canonical_root": "/home/barberb/codex-recovery/2026-12-16/datasets-cost-current-v02",
+      "cooperative": true,
+      "lock_path": "/home/barberb/codex-recovery/2026-12-16/datasets-cost-current-v02/workspace/control-plane/source-leases/source.lock",
+      "mode": "read",
+      "schema_version": "autoencoder-source-lease/v1",
+      "waited_seconds": 3.208091948181391e-05
+    },
+    {
+      "canonical_root": "/home/barberb/codex-recovery/2026-12-16/datasets-semantic-temporal-current",
+      "cooperative": true,
+      "lock_path": "/home/barberb/codex-recovery/2026-12-16/datasets-semantic-temporal-current/workspace/control-plane/source-leases/source.lock",
+      "mode": "read",
+      "schema_version": "autoencoder-source-lease/v1",
+      "waited_seconds": 3.014504909515381e-05
+    },
+    {
+      "canonical_root": "/home/barberb/codex-recovery/2026-12-16/datasets-phase6-current",
+      "cooperative": true,
+      "lock_path": "/home/barberb/codex-recovery/2026-12-16/datasets-phase6-current/workspace/control-plane/source-leases/source.lock",
+      "mode": "read",
+      "schema_version": "autoencoder-source-lease/v1",
+      "waited_seconds": 3.1297095119953156e-05
+    },
+    {
+      "canonical_root": "/home/barberb/codex-recovery/2026-12-16/datasets-phase2-current",
+      "cooperative": true,
+      "lock_path": "/home/barberb/codex-recovery/2026-12-16/datasets-phase2-current/workspace/control-plane/source-leases/source.lock",
+      "mode": "read",
+      "schema_version": "autoencoder-source-lease/v1",
+      "waited_seconds": 3.4784083254635334e-05
+    },
+    {
+      "canonical_root": "/home/barberb/codex-recovery/2026-12-16/datasets-external-benchmark-current",
+      "cooperative": true,
+      "lock_path": "/home/barberb/codex-recovery/2026-12-16/datasets-external-benchmark-current/workspace/control-plane/source-leases/source.lock",
+      "mode": "read",
+      "schema_version": "autoencoder-source-lease/v1",
+      "waited_seconds": 3.020802978426218e-05
+    },
+    {
+      "canonical_root": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/unconditional-role-wire-private-v01/datasets-current",
+      "cooperative": true,
+      "lock_path": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/unconditional-role-wire-private-v01/datasets-current/workspace/control-plane/source-leases/source.lock",
+      "mode": "read",
+      "schema_version": "autoencoder-source-lease/v1",
+      "waited_seconds": 3.1952979043126106e-05
+    },
+    {
+      "canonical_root": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/graph-topology-private-v01/datasets-current",
+      "cooperative": true,
+      "lock_path": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/graph-topology-private-v01/datasets-current/workspace/control-plane/source-leases/source.lock",
+      "mode": "read",
+      "schema_version": "autoencoder-source-lease/v1",
+      "waited_seconds": 3.344099968671799e-05
+    },
+    {
+      "canonical_root": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/condition-exception-association-private-v01/datasets-current",
+      "cooperative": true,
+      "lock_path": "/home/barberb/codex-recovery/2026-12-16/semantic-temporal-rule-binding/condition-exception-association-private-v01/datasets-current/workspace/control-plane/source-leases/source.lock",
+      "mode": "read",
+      "schema_version": "autoencoder-source-lease/v1",
+      "waited_seconds": 3.488105721771717e-05
+    },
+    {
+      "canonical_root": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-opaque-citation/datasets",
+      "cooperative": true,
+      "lock_path": "/home/barberb/codex-recovery/2026-12-16/external-benchmark-opaque-citation/datasets/workspace/control-plane/source-leases/source.lock",
+      "mode": "read",
+      "schema_version": "autoencoder-source-lease/v1",
+      "waited_seconds": 3.3313059248030186e-05
+    }
+  ],
+  "source_reads_released": true,
+  "summary": {
+    "clones": 11,
+    "dispositions": {
+      "already_in_main_history": 3,
+      "archived_unadopted_source_variant": 18
+    },
+    "records": 21,
+    "unique_new_bodies": 18
+  }
+}

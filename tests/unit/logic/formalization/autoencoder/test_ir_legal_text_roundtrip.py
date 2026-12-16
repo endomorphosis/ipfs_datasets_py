@@ -1223,6 +1223,27 @@ def test_civil_deadline_roundtrip_abstains_on_unsupported_prose():
     assert report["measurements"]["proof_validity_verified"] is False
 
 
+@pytest.mark.parametrize("candidate", ["", " \t\n"], ids=["empty", "whitespace"])
+def test_civil_deadline_roundtrip_retains_blank_candidate(candidate):
+    from datetime import date
+
+    report = scorer.score_deadline_legal_text_roundtrip(
+        _civil_deadline_roundtrip_reference("calendar_days"), candidate,
+        anchor_dates={"notice": date(2024, 5, 24)}, original_text=candidate,
+    )
+    assert report["status"] == "unsupported_candidate_abstained"
+    assert report["input_count"] == report["abstention_count"] == 1
+    assert report["supported_count"] == 0
+    assert report["normalized_candidate_prose"] is None
+    assert report["reference_due_dates"] == ["2024-05-26"]
+    assert report["candidate_due_dates"] is None
+    measurements = report["measurements"]
+    assert measurements["original_utf8_exact"] is True
+    assert measurements["canonical_prose_exact"] is False
+    assert measurements["complete_typed_structure_exact"] is False
+    assert measurements["due_dates_exact"] is None
+
+
 @pytest.mark.parametrize(("clause", "with_calendar"), [
     pytest.param('within 2 calendar days after event "filing"', False, id="missing-candidate-anchor"),
     pytest.param('within 2 business days after event "notice"', False, id="missing-candidate-calendar"),
@@ -1431,6 +1452,30 @@ def test_effective_date_roundtrip_refuses_unrepresented_applicability(text):
     assert report["measurements"]["effective_dates_exact"] is None
     assert report["measurements"]["start_conditions_exact_as_of"] is None
     assert not report["measurements"]["complete_typed_structure_exact"]
+
+
+@pytest.mark.parametrize("candidate", ["", " \t\n"], ids=["empty", "whitespace"])
+def test_effective_date_roundtrip_retains_blank_candidate(candidate):
+    from datetime import date
+
+    report = scorer.score_effective_date_legal_text_roundtrip(
+        _effective_norm_reference("2030-02-01"), candidate,
+        as_of_date=date(2030, 2, 1), original_text=candidate,
+    )
+    assert report["status"] == "unsupported_candidate_abstained"
+    assert report["input_count"] == report["abstention_count"] == 1
+    assert report["supported_count"] == 0
+    assert report["normalized_candidate_prose"] is None
+    assert report["reference_effective_dates"] == [
+        {"statement_index": 0, "effective_from": "2030-02-01", "started_on_as_of": True},
+    ]
+    assert report["candidate_effective_dates"] is None
+    measurements = report["measurements"]
+    assert measurements["original_utf8_exact"] is True
+    assert measurements["canonical_prose_exact"] is False
+    assert measurements["complete_typed_structure_exact"] is False
+    assert measurements["effective_dates_exact"] is None
+    assert measurements["start_conditions_exact_as_of"] is None
 
 
 def test_effective_date_wire_is_closed_and_legacy_wires_stay_exact():

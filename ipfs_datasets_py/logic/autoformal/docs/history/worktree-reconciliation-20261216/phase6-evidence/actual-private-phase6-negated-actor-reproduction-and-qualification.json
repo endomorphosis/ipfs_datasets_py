@@ -1,0 +1,191 @@
+{
+  "scope": "Private Phase 6 source-withheld normalized prose guard and owning tests.",
+  "base": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+  "isolated_checkout": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/datasets",
+  "implementation": "Reuse the typed deontic parser's leading negated-subject check on the existing actor surface. Refuse the unsupported rendering with actor/negated_subject and withhold output and receipt. Leave explicit rule modality and actor unchanged.",
+  "observed_baseline": {
+    "body": {
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/actual-baseline-negated-actor-replay.json",
+      "bytes": 16521,
+      "sha256": "7de5c242194f9f37bfeec7ca536f1823824f2573daf80548c3262cb921b7e9f9"
+    },
+    "profiles": [
+      "typed_deontic_must_paraphrase_v1",
+      "typed_deontic_must_paraphrase_named_calendar_dates_v2"
+    ],
+    "input": {
+      "modality": "P",
+      "actor": "no_clerk",
+      "action": "file",
+      "object": "notice"
+    },
+    "success_text": "No clerk may file notice.",
+    "typed_inverse": {
+      "modality": "F",
+      "actor": "clerk",
+      "action": "file",
+      "object": "notice"
+    },
+    "same_input_and_inverse_cid": false
+  },
+  "files": [
+    {
+      "path": "ipfs_datasets_py/logic/legal_ir/canonical_decompiler.py",
+      "mode": "100644",
+      "before": {
+        "bytes": 21487,
+        "sha256": "73c75e612fb8c5a53cb54f492a54774b9d78ae4f97f00e5b0ad3438918f0212f",
+        "blob": "00b06dba3a442e7ab94e2be20593ee71568901a2"
+      },
+      "after": {
+        "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/datasets/ipfs_datasets_py/logic/legal_ir/canonical_decompiler.py",
+        "bytes": 21781,
+        "sha256": "76644aea3640ad61328703eec966ae6eaca5b87da11216c433f3ed420c84f2d0",
+        "blob": "e03c9c4aa5fb69df5d343e3d92fb421cc4c4a5d8"
+      }
+    },
+    {
+      "path": "tests/unit/logic/legal_ir/test_canonical_decompiler.py",
+      "mode": "100644",
+      "before": {
+        "bytes": 43634,
+        "sha256": "f903c91c7625a32668b980f08343e9d162543ce75ae4150c496b1fab2df8c8d2",
+        "blob": "a45f71a0df7356b881a8809322612cabe0069d40"
+      },
+      "after": {
+        "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/datasets/tests/unit/logic/legal_ir/test_canonical_decompiler.py",
+        "bytes": 47413,
+        "sha256": "198cd905d2f267d149bd79d7eb37bda8f1268bb09648d68200573d5436585947",
+        "blob": "4f0ebce67369dad5ed151f02984b182fcf4f3df8"
+      },
+      "entire_old_file_is_exact_prefix": true,
+      "appended_bytes": 3779,
+      "appended_sha256": "9547aef91e13344159fb661b078bc73296f8b1eee57d1bd61d1879624bcc0332"
+    }
+  ],
+  "patches": {
+    "forward": {
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/owner-and-owning-test.forward.patch",
+      "bytes": 5532,
+      "sha256": "5fd016584d282830510ef9c49d662dbea8c0d3ccc884a0db682f6f327ce8bb4b"
+    },
+    "inverse": {
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/owner-and-owning-test.inverse.patch",
+      "bytes": 5532,
+      "sha256": "89f82d54dee4d23acfeb6c1fca1d8a5d63e125680c68155bdb962d3e82bc3aad"
+    },
+    "forward_apply_check_against_unchanged_index": true,
+    "inverse_apply_check_against_candidate_worktree": true,
+    "whitespace_check_passed": true
+  },
+  "qualification": {
+    "interpreter": "/home/barberb/lift_coding/.venv/bin/python",
+    "python": "3.12.3",
+    "pytest": "8.3.4",
+    "configuration": "pytest.ini and repository conftests",
+    "focused_red": {
+      "cases": 26,
+      "status": {
+        "failure": 14,
+        "error": 0,
+        "skipped": 0
+      },
+      "pass": 12,
+      "junit": {
+        "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/focused-red.xml",
+        "bytes": 23496,
+        "sha256": "691d4d0cbbc123a027fd844e8ff2bff13bda3b3b6eef709c94cd25be3867d448"
+      },
+      "log": {
+        "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/focused-red.log",
+        "bytes": 14914,
+        "sha256": "6cb052672e6a335d2f65c1531a9c7f886bf6f98c2dfeed0bfdbf893bbaa41b55"
+      },
+      "returncode": 1
+    },
+    "focused_green": {
+      "cases": 26,
+      "status": {
+        "failure": 0,
+        "error": 0,
+        "skipped": 0
+      },
+      "pass": 26,
+      "junit": {
+        "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/focused-green.xml",
+        "bytes": 5953,
+        "sha256": "a4d29ef21ac869ca0a6abfecf146ca830f49a7730403f249b0f64911fbcf0f41"
+      },
+      "log": {
+        "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/focused-green.log",
+        "bytes": 772,
+        "sha256": "aad57e28961ad7610398a756e209b18b5eeb274acf6d816ec3fb29b641b58899"
+      },
+      "returncode": 0
+    },
+    "focused_same_ordered_roster": true,
+    "first_related_six_module_candidate": {
+      "cases": 660,
+      "status": {
+        "failure": 1,
+        "error": 0,
+        "skipped": 0
+      },
+      "pass": 659,
+      "junit": {
+        "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/related-ordinary-six-modules.xml",
+        "bytes": 128907,
+        "sha256": "01c2176fef51584a6c8d7555240e54e28bfa76412cca6e247a36bb749aab59fe"
+      },
+      "log": {
+        "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/related-ordinary-six-modules.log",
+        "bytes": 2748,
+        "sha256": "f1752dad7ca4131d4cc29301cc2f8ae902198e5c20cb8945729f503394c0e911"
+      },
+      "returncode": 1
+    },
+    "first_related_failure": "Sparse checkout lacked tracked benchmarks.logic_pipeline; original test failed during import.",
+    "recovery_details": "Materialized the existing benchmarks/logic_pipeline directory in the private sparse checkout. The command reported unrelated missing legacy docs blob warnings, which did not prevent the benchmark donor from materializing or alter either patch file. With no source edit between cohorts, the one failing test passed alone and in the full replay.",
+    "restored_donor_single_test": {
+      "pass": 1,
+      "junit": {
+        "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/donor-restoration-frozen-adapter.xml",
+        "bytes": 382,
+        "sha256": "977c5edc11f84f9e8a43bb8d772ffa322e971a6e3e215c0e5ec56780c785e2ae"
+      },
+      "log": {
+        "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/donor-restoration-frozen-adapter.log",
+        "bytes": 677,
+        "sha256": "6e47e7ef283388755b1fdab2d9784e497b2e67d9c373b6d84f09654319cf55c0"
+      }
+    },
+    "final_related_six_modules": {
+      "cases": 660,
+      "status": {
+        "failure": 0,
+        "error": 0,
+        "skipped": 0
+      },
+      "pass": 660,
+      "junit": {
+        "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/related-ordinary-six-modules-final.xml",
+        "bytes": 128373,
+        "sha256": "ef1baa5da6624a0a299fa048cc32d031711184294cff59dd526e1a33bc26441b"
+      },
+      "log": {
+        "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/related-ordinary-six-modules-final.log",
+        "bytes": 1962,
+        "sha256": "caa8a583c327cb6d849c88deeb566506e81d3fca65bf8e40c6bf8db728c4d757"
+      },
+      "returncode": 0
+    },
+    "first_and_final_same_ordered_roster": true,
+    "focused_overlap_with_final": 26,
+    "retained_cases_in_final": 634
+  },
+  "shared_checkout_changed": false,
+  "canonical_source_lease_or_write": false,
+  "native_lean_or_hosted_ci_run": false,
+  "model_or_statutory_qualification": false,
+  "published": false
+}

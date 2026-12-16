@@ -1,0 +1,122 @@
+{
+  "base_commit": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+  "evidence_classification": "recovered and hash-checked original results; source and patch syntax checked for publication",
+  "limits": [
+    "Original unit and fictional-sample scope is retained; no scientific/live pipeline qualification or model training is asserted.",
+    "Four unrelated unqualified restored variants and the separate phase6 candidate are archived, not mixed into this runtime change."
+  ],
+  "new_tests_executed": false,
+  "original_results": {
+    "roundtrip_pass": 1075,
+    "roundtrip_red_failures": 4,
+    "roundtrip_subtests": 26,
+    "throughput_pass": 307,
+    "throughput_red_failures": 2
+  },
+  "recovered_qualification": {
+    "bytes": 6709,
+    "sha256": "42077b700d16c0293a58d15ed76edd43b1cccf23742166417552e6e6e7f669ae"
+  },
+  "runtime_files": [
+    {
+      "bytes": 57488,
+      "path": "ipfs_datasets_py/logic/formalization/autoencoder/ir_legal_text_roundtrip.py",
+      "sha256": "d4952d64e61c98abe3fa5f21763b64de57952a7945e287a22569e762459302a4"
+    },
+    {
+      "bytes": 100315,
+      "path": "tests/unit/logic/formalization/autoencoder/test_ir_legal_text_roundtrip.py",
+      "sha256": "97743d719d66f5134b638fd7d0d877162e5d39fc0782fabf99ae719009221b61"
+    },
+    {
+      "bytes": 52299,
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/cycle_throughput_benchmark.py",
+      "sha256": "272c86670a544e935c2ea70042dc061db960126194b2f0bdb584874c96b87383"
+    },
+    {
+      "bytes": 24691,
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_cycle_throughput_benchmark.py",
+      "sha256": "beab83468a6be074b072063558f52df4db0e2e7cdf785824d245af5dcc25514b"
+    }
+  ],
+  "schema": "legal-autoformal-scoring-publication-verification/v1",
+  "verified_original_evidence": [
+    {
+      "bytes": 4656,
+      "kind": "red_evidence",
+      "lane": "roundtrip",
+      "relative_path": "roundtrip-red/junit.xml",
+      "sha256": "dded06be9885197895cfd851f06805ab34d497182d7bd3a8966bdcdc54bcd06d"
+    },
+    {
+      "bytes": 4566,
+      "kind": "red_evidence",
+      "lane": "roundtrip",
+      "relative_path": "roundtrip-red/pytest.log",
+      "sha256": "4ece2753cebde72622714f067c65ab08a328a1620448134ed0adf2090190a14d"
+    },
+    {
+      "bytes": 4772,
+      "kind": "green_evidence",
+      "lane": "roundtrip",
+      "relative_path": "roundtrip-green/invocation.json",
+      "sha256": "d1c479b4c02dd0f46ff9358e9ade16dff7290be8e1c06d0e8a0ec8d3a839d602"
+    },
+    {
+      "bytes": 147206,
+      "kind": "green_evidence",
+      "lane": "roundtrip",
+      "relative_path": "roundtrip-green/junit.xml",
+      "sha256": "0cdf2f74aa413ebd71ac407b5fbdcbee3689fde6ce30ec28ad8442806177e48b"
+    },
+    {
+      "bytes": 0,
+      "kind": "green_evidence",
+      "lane": "roundtrip",
+      "relative_path": "roundtrip-green/pytest.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "bytes": 1288,
+      "kind": "green_evidence",
+      "lane": "roundtrip",
+      "relative_path": "roundtrip-green/pytest.stdout",
+      "sha256": "6bfd68eea03297e5f9a550881d2e021b9fb194df29bc456f97ef28171ec8ded9"
+    },
+    {
+      "bytes": 6799,
+      "kind": "green_evidence",
+      "lane": "roundtrip",
+      "relative_path": "roundtrip-green/terminal.json",
+      "sha256": "c4542ff2749e184a884bb55f99e9a693077a2713d91e1d86a87ebf20548aec7a"
+    },
+    {
+      "bytes": 1742,
+      "kind": "red_evidence",
+      "lane": "throughput",
+      "relative_path": "throughput-red/junit.xml",
+      "sha256": "03c3b743afacaf71bb2519cc580713b0f4ed5744739068de9be2c614cdb897e5"
+    },
+    {
+      "bytes": 1326,
+      "kind": "red_evidence",
+      "lane": "throughput",
+      "relative_path": "throughput-red/pytest.log",
+      "sha256": "ac19bb379290f74ae3ca5192aa34e44ae57af2295074567e3044c8cbb8894231"
+    },
+    {
+      "bytes": 63780,
+      "kind": "green_evidence",
+      "lane": "throughput",
+      "relative_path": "throughput-green-v02/junit.xml",
+      "sha256": "9572e3e81078cbf3496348e2f437cc0484a5371d80bd8c0be5e89ec5fcd7f0ef"
+    },
+    {
+      "bytes": 925,
+      "kind": "green_evidence",
+      "lane": "throughput",
+      "relative_path": "throughput-green-v02/pytest.log",
+      "sha256": "cef506b9beeb8b6d6db004f70d9336bc55be207ace6359f5aba61503094e7244"
+    }
+  ]
+}

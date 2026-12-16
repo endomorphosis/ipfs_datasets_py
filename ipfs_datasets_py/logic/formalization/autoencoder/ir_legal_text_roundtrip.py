@@ -931,7 +931,7 @@ def _compile_extended_roundtrip(reference_ir, candidate_text, *, profile, origin
              "bounded candidate and optional original source text required")
     reference_wire = reference_ir.to_dict()
     reference = type(reference_ir).from_dict(reference_wire)
-    candidate = compile_extended(candidate_text, profile=profile)
+    candidate = compile_extended(candidate_text, profile=profile) if candidate_text.strip() else None
     reference_prose = decompile_extended(reference, profile=profile)
     candidate_prose = None if candidate is None else decompile_extended(candidate, profile=profile)
     measurements = {

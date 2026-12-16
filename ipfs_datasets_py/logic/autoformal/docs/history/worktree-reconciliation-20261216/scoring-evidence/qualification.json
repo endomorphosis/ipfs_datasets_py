@@ -1,0 +1,182 @@
+{
+  "base_commit": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+  "patch_apply_checks": {
+    "forward_persistent_checkout": true,
+    "reverse_isolated_checkout": true
+  },
+  "roundtrip_pytest_subtests": 26,
+  "lanes": {
+    "roundtrip": {
+      "module": "ipfs_datasets_py/logic/formalization/autoencoder/ir_legal_text_roundtrip.py",
+      "tests": "tests/unit/logic/formalization/autoencoder/test_ir_legal_text_roundtrip.py",
+      "green": "roundtrip-green",
+      "red": "roundtrip-red",
+      "green_count": 1075,
+      "red_count": 4,
+      "files": [
+        {
+          "relative_path": "ipfs_datasets_py/logic/formalization/autoencoder/ir_legal_text_roundtrip.py",
+          "base_bytes": 57452,
+          "base_sha256": "75e00f9a771caa503bb7a68d4d12ed533c9a3100e4a185c3083db7599fe8c2ee",
+          "post_bytes": 57488,
+          "post_sha256": "d4952d64e61c98abe3fa5f21763b64de57952a7945e287a22569e762459302a4"
+        },
+        {
+          "relative_path": "tests/unit/logic/formalization/autoencoder/test_ir_legal_text_roundtrip.py",
+          "base_bytes": 98152,
+          "base_sha256": "9c8c98e3a7f2543f4411e37b1305f573c5cb6edfaa540afb352f1c190d4b385f",
+          "post_bytes": 100315,
+          "post_sha256": "97743d719d66f5134b638fd7d0d877162e5d39fc0782fabf99ae719009221b61"
+        }
+      ],
+      "patch": {
+        "relative_path": "roundtrip.patch",
+        "bytes": 3781,
+        "sha256": "30dea9511f505ab4d86e8a0a2a98c9f71e0ed080a201fc63e442a95ab7577a2a"
+      },
+      "red_result": {
+        "pass": 0,
+        "failure": 4,
+        "error": 0,
+        "skipped": 0
+      },
+      "green_result": {
+        "pass": 1075,
+        "failure": 0,
+        "error": 0,
+        "skipped": 0
+      },
+      "red_evidence": [
+        {
+          "relative_path": "roundtrip-red/junit.xml",
+          "bytes": 4656,
+          "sha256": "dded06be9885197895cfd851f06805ab34d497182d7bd3a8966bdcdc54bcd06d"
+        },
+        {
+          "relative_path": "roundtrip-red/pytest.log",
+          "bytes": 4566,
+          "sha256": "4ece2753cebde72622714f067c65ab08a328a1620448134ed0adf2090190a14d"
+        }
+      ],
+      "green_evidence": [
+        {
+          "relative_path": "roundtrip-green/invocation.json",
+          "bytes": 4772,
+          "sha256": "d1c479b4c02dd0f46ff9358e9ade16dff7290be8e1c06d0e8a0ec8d3a839d602"
+        },
+        {
+          "relative_path": "roundtrip-green/junit.xml",
+          "bytes": 147206,
+          "sha256": "0cdf2f74aa413ebd71ac407b5fbdcbee3689fde6ce30ec28ad8442806177e48b"
+        },
+        {
+          "relative_path": "roundtrip-green/pytest.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "relative_path": "roundtrip-green/pytest.stdout",
+          "bytes": 1288,
+          "sha256": "6bfd68eea03297e5f9a550881d2e021b9fb194df29bc456f97ef28171ec8ded9"
+        },
+        {
+          "relative_path": "roundtrip-green/terminal.json",
+          "bytes": 6799,
+          "sha256": "c4542ff2749e184a884bb55f99e9a693077a2713d91e1d86a87ebf20548aec7a"
+        }
+      ]
+    },
+    "throughput": {
+      "module": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/cycle_throughput_benchmark.py",
+      "tests": "tests/unit/optimizers/logic_theorem_optimizer/test_cycle_throughput_benchmark.py",
+      "green": "throughput-green-v02",
+      "red": "throughput-red",
+      "green_count": 307,
+      "red_count": 2,
+      "files": [
+        {
+          "relative_path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/cycle_throughput_benchmark.py",
+          "base_bytes": 52243,
+          "base_sha256": "2c3b4552cdbc6df7cf317cb29ea669a5bb5e1919bf05b06c4fbac530b55270d1",
+          "post_bytes": 52299,
+          "post_sha256": "272c86670a544e935c2ea70042dc061db960126194b2f0bdb584874c96b87383"
+        },
+        {
+          "relative_path": "tests/unit/optimizers/logic_theorem_optimizer/test_cycle_throughput_benchmark.py",
+          "base_bytes": 23327,
+          "base_sha256": "b1f9510340df38c000bc50ea5a0d57aeadfddaf98820abb0ebaeb97ca27bb749",
+          "post_bytes": 24691,
+          "post_sha256": "beab83468a6be074b072063558f52df4db0e2e7cdf785824d245af5dcc25514b"
+        }
+      ],
+      "patch": {
+        "relative_path": "throughput.patch",
+        "bytes": 5741,
+        "sha256": "52528ced0809b23d9af12c235aee147b73e28b4bd13c6d2b409101f33aaeb981"
+      },
+      "red_result": {
+        "pass": 2,
+        "failure": 2,
+        "error": 0,
+        "skipped": 0
+      },
+      "green_result": {
+        "pass": 307,
+        "failure": 0,
+        "error": 0,
+        "skipped": 0
+      },
+      "red_evidence": [
+        {
+          "relative_path": "throughput-red/junit.xml",
+          "bytes": 1742,
+          "sha256": "03c3b743afacaf71bb2519cc580713b0f4ed5744739068de9be2c614cdb897e5"
+        },
+        {
+          "relative_path": "throughput-red/pytest.log",
+          "bytes": 1326,
+          "sha256": "ac19bb379290f74ae3ca5192aa34e44ae57af2295074567e3044c8cbb8894231"
+        }
+      ],
+      "green_evidence": [
+        {
+          "relative_path": "throughput-green-v02/junit.xml",
+          "bytes": 63780,
+          "sha256": "9572e3e81078cbf3496348e2f437cc0484a5371d80bd8c0be5e89ec5fcd7f0ef"
+        },
+        {
+          "relative_path": "throughput-green-v02/pytest.log",
+          "bytes": 925,
+          "sha256": "cef506b9beeb8b6d6db004f70d9336bc55be207ace6359f5aba61503094e7244"
+        }
+      ]
+    }
+  },
+  "complete_benchmark_compatibility": {
+    "old_and_new_full_matched_reports_equal": true,
+    "digest": "a58f7fb1891adabf6fc6c4227010d09a7fe0df7f11826a9d0fbd6b9fe6c650c7"
+  },
+  "preserved_attempts": {
+    "initial_sparse_checkout": "read-tree exited 128 on locally missing blob objects; missing test context restored from byte-matched durable checkout",
+    "initial_gate_run": {
+      "counts": {
+        "pass": 233,
+        "failure": 74,
+        "error": 0,
+        "skipped": 0
+      },
+      "pytest_log": {
+        "relative_path": "throughput-green/pytest.log",
+        "bytes": 59321,
+        "sha256": "60793a3e8d2f846940c617bf3c2d04e50489b677362187747cc7971f3e72531c"
+      },
+      "junit": {
+        "relative_path": "throughput-green/junit.xml",
+        "bytes": 124471,
+        "sha256": "930a6dd8f7731109e8c92501f2e1410f7e524d0004882d7a5e9e6f4fa79d8717"
+      },
+      "cause": "installed HACC script resolved from partial checkout, corrected with the four exact committed scripts and origin checks"
+    }
+  },
+  "scope": "Local fictional sample and scoring contracts. Scientific and live pipeline qualification remain open. Private patches prepared for existing integration owner."
+}

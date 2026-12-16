@@ -1,0 +1,16 @@
+# Source and worktree reconciliation, 2026-12-16
+
+This archive preserves superseded and unadopted source variants without replacing newer implementations on main. The source archive is data: do not import or activate its bodies as current product code.
+
+- `manifest.json` accounts for 661 selected source paths across the primary checkout and dirty worktrees: 527 match exact published Main/preservation-tip bytes; 134 variants are stored as 132 unique hash-addressed bodies in `source-variants.zip`.
+- `supplemental-variants.json` preserves four unqualified restored proof-cache/span-binding source/test variants and the separate three-file negated-actor candidate. Its original qualification remains in `phase6-evidence`; combining it with current owners remains a separate validation step.
+- `branch-coverage.json` records 265 original local branch tips. Of these, 254 were already ancestors of Main and eight were patch-equivalent; the latter now have real ancestry merges with unchanged source trees. The three canonical historical snapshots and six nested recovery snapshots have complete tip-content coverage in Main history or existing Publicus archives; raw snapshot ancestry remains separate. `historical-remote-ref-coverage.json` indexes the exact 125 recorded remote heads: eight ancestry merges and 117 historical references, including 734 unique non-Main blobs. Historical alternatives are not active runtime implementations.
+- `scoring-evidence` retains the exact already-tested blank-candidate abstention and complete I/O-measurement fixes, their four active source/test postimages, original report identities and physical-clone audit. Recovered results are 1,075 roundtrip cases plus 26 reported subtests, and 307 throughput cases, with four and two deliberate failing baseline controls. These tests were not rerun for this publication; original scope and limitations remain explicit.
+
+The restored scoring clone's apparent mass deletions came from its unreconstructed index. A physical audit compared 18,759 files (501,902,832 bytes) with its base commit and found eight source/test differences. Only the four selected qualified files are installed; the others remain archived. Missing checkout files, planner state, control databases, trained checkpoints and proof-cache payloads were not staged as source changes. Artifact publication is accounted separately.
+
+For present work use [the canonical handoff](../../HANDOFF.md) and [catalog](../../work_catalog.json). All original worktrees, active leases, receipts and checkpoints remain untouched.
+
+`historical-head-coverage.json` includes promised objects in the partial clone: 185,361 reachable object IDs, 47,252 promised objects not local, and no missing trees. All six nested snapshot tip blobs were already in Main history. The four old evidence archives missing from Main total 625,978,536 bytes and are exact matches to the immutable Publicus release identified in `historical-git-archive-coverage.json`; no duplicate upload was required.
+
+`outside-recovery-coverage.json` accounts for eleven additionally discovered `/home/barberb/codex-recovery/2026-12-16` clones: 21 observed source records, three already in Main history and 18 unique unadopted bodies retained in `outside-recovery-variants.zip`. These recovery candidates are preserved, not activated or given new qualification.

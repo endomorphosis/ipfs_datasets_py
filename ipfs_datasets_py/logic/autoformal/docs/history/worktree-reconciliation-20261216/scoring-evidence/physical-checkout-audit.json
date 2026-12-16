@@ -1,0 +1,67 @@
+{
+  "base_commit": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+  "bytes_hashed": 501902832,
+  "excluded_large_or_symlink_count": 8,
+  "index_rewritten": false,
+  "missing_paths_not_treated_as_deletions": true,
+  "missing_physical_path_count": 18412,
+  "physical_files_compared": 18759,
+  "source_differences": [
+    {
+      "actual_blob": "70a21983a7f63b54ef66f1a9f14e4ba4ee01628d",
+      "base_blob": "9f7e7a45e1db29fb4906bdbabdd7edc78ceec89b",
+      "bytes": 57488,
+      "path": "ipfs_datasets_py/logic/formalization/autoencoder/ir_legal_text_roundtrip.py",
+      "sha256": "d4952d64e61c98abe3fa5f21763b64de57952a7945e287a22569e762459302a4"
+    },
+    {
+      "actual_blob": "debf96a20be05cffb616fbaf2398218239189ee3",
+      "base_blob": "94a98f0e6caabe2db7fd3ff4a10c55a9df4b03f8",
+      "bytes": 72722,
+      "path": "ipfs_datasets_py/logic/legal_ir/proof_cache.py",
+      "sha256": "0cf6b4f5c0e9350700c0b85677f0ff9b1d06ff4b2e0bfdc904dd8c7f3d3c63eb"
+    },
+    {
+      "actual_blob": "4007e877f820fc3b9411ba15a8508ff125bc34fd",
+      "base_blob": "27851ccf7666ea1d8dc286c90ad87769473abc6c",
+      "bytes": 52299,
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/cycle_throughput_benchmark.py",
+      "sha256": "272c86670a544e935c2ea70042dc061db960126194b2f0bdb584874c96b87383"
+    },
+    {
+      "actual_blob": "cc70b19bd7fa9ec4f4c65c94745b06a4564bceac",
+      "base_blob": "da94c3e6ef250239188d685ec74725c0233b72a3",
+      "bytes": 58861,
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_span_consumer_binding.py",
+      "sha256": "0663057d95394e603f02ee6c699a826265932e741da6039342bbb546c17ec005"
+    },
+    {
+      "actual_blob": "e414b840cc0e780aefcfc3c2402bf96bcd425f5e",
+      "base_blob": "beefd8bfc863cc0dc385ec37c4450edc76c4a340",
+      "bytes": 100315,
+      "path": "tests/unit/logic/formalization/autoencoder/test_ir_legal_text_roundtrip.py",
+      "sha256": "97743d719d66f5134b638fd7d0d877162e5d39fc0782fabf99ae719009221b61"
+    },
+    {
+      "actual_blob": "2a81c9ac03ee89630fd39e268a4683cbd1a0f945",
+      "base_blob": "9aa5e9302e00971f75f12c2d99ecefec1ab06d1f",
+      "bytes": 160055,
+      "path": "tests/unit/logic/legal_ir/test_proof_cache.py",
+      "sha256": "473bbf3bd0a18fa349388ecf83239a83b65e819d50c5579da5617f44a71a2bb9"
+    },
+    {
+      "actual_blob": "2c2a0729499ef75bb4c6ab3c1112b6a8834e191e",
+      "base_blob": "f86d2f1a8a80b438955d593280ee121486b94abf",
+      "bytes": 24691,
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_cycle_throughput_benchmark.py",
+      "sha256": "beab83468a6be074b072063558f52df4db0e2e7cdf785824d245af5dcc25514b"
+    },
+    {
+      "actual_blob": "63f751b146214b0d546d21e6ed34d08964161ca1",
+      "base_blob": "dd8b532fd2960e03675c108d0265760273009c5c",
+      "bytes": 101093,
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_span_consumer_binding.py",
+      "sha256": "e017c11cb00264348a0316964abaeeeaea24f81f5f9d818ee1b24b98d0827cb0"
+    }
+  ]
+}

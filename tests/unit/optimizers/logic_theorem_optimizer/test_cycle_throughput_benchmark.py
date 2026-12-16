@@ -195,6 +195,37 @@ def test_missing_evidence_fails_closed_but_can_be_diagnosed() -> None:
     assert "io.bytes_written" in diagnostic.to_dict()["completeness"]["missing_measurements"]
 
 
+@pytest.mark.parametrize("counter", ["bytes_read", "bytes_written"])
+def test_cycle_io_counter_cannot_be_missing_from_one_summary(counter: str) -> None:
+    first = _summary("cold")
+    second = _summary("cold")
+    del second["io_telemetry"][counter]
+
+    with pytest.raises(BaselineEvidenceError, match=rf"io\.{counter}\.summary\[1\]"):
+        build_cycle_throughput_baseline([first, second], cache_state="cold")
+
+    diagnostic = build_cycle_throughput_baseline([first, second], cache_state="cold", strict=False)
+    assert diagnostic.complete is False
+    assert diagnostic.to_dict()["completeness"]["missing_measurements"] == [
+        f"io.{counter}.summary[1]"
+    ]
+    assert diagnostic.measurements["io"][counter] == first["io_telemetry"][counter]
+    assert diagnostic.measurements["io"][f"{counter}_observed"] is True
+
+
+@pytest.mark.parametrize("counter", ["bytes_read", "bytes_written"])
+def test_cycle_io_counter_accepts_explicit_zero_in_one_summary(counter: str) -> None:
+    first = _summary("cold")
+    second = _summary("cold")
+    second["io_telemetry"][counter] = 0
+
+    baseline = build_cycle_throughput_baseline([first, second], cache_state="cold")
+
+    assert baseline.complete is True
+    assert baseline.measurements["io"][counter] == first["io_telemetry"][counter]
+    assert baseline.measurements["io"][f"{counter}_observed"] is True
+
+
 def test_digest_is_stable_across_telemetry_ids_and_timestamps_and_detects_tampering() -> None:
     first = build_cycle_throughput_baseline(
         [_summary("cold", volatile_suffix="first")], cache_state="cold"

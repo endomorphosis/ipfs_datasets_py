@@ -1,0 +1,65 @@
+{
+  "archive_sha256": "6e00d845fa9fc33b2ab2a2cb583a67abe94ecbee3850140e847cf0d77b2c23fe",
+  "records": [
+    {
+      "bytes": 72722,
+      "checkout": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/scoring-correctness-05mqn8os/datasets",
+      "disposition": "unadopted_variant_without_selected_qualification",
+      "member": "blobs/0cf6b4f5c0e9350700c0b85677f0ff9b1d06ff4b2e0bfdc904dd8c7f3d3c63eb.txt",
+      "path": "ipfs_datasets_py/logic/legal_ir/proof_cache.py",
+      "sha256": "0cf6b4f5c0e9350700c0b85677f0ff9b1d06ff4b2e0bfdc904dd8c7f3d3c63eb"
+    },
+    {
+      "bytes": 58861,
+      "checkout": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/scoring-correctness-05mqn8os/datasets",
+      "disposition": "unadopted_variant_without_selected_qualification",
+      "member": "blobs/0663057d95394e603f02ee6c699a826265932e741da6039342bbb546c17ec005.txt",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_span_consumer_binding.py",
+      "sha256": "0663057d95394e603f02ee6c699a826265932e741da6039342bbb546c17ec005"
+    },
+    {
+      "bytes": 160055,
+      "checkout": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/scoring-correctness-05mqn8os/datasets",
+      "disposition": "unadopted_variant_without_selected_qualification",
+      "member": "blobs/473bbf3bd0a18fa349388ecf83239a83b65e819d50c5579da5617f44a71a2bb9.txt",
+      "path": "tests/unit/logic/legal_ir/test_proof_cache.py",
+      "sha256": "473bbf3bd0a18fa349388ecf83239a83b65e819d50c5579da5617f44a71a2bb9"
+    },
+    {
+      "bytes": 101093,
+      "checkout": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/scoring-correctness-05mqn8os/datasets",
+      "disposition": "unadopted_variant_without_selected_qualification",
+      "member": "blobs/e017c11cb00264348a0316964abaeeeaea24f81f5f9d818ee1b24b98d0827cb0.txt",
+      "path": "tests/unit/optimizers/logic_theorem_optimizer/test_legal_span_consumer_binding.py",
+      "sha256": "e017c11cb00264348a0316964abaeeeaea24f81f5f9d818ee1b24b98d0827cb0"
+    },
+    {
+      "bytes": 1298926,
+      "checkout": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/datasets",
+      "commit": "df7dcb7d805a0144d28f538e70ab4cb5f8970d90",
+      "disposition": "retained_qualified_candidate_not_combined_runtime_qualification",
+      "member": "blobs/f6739a5d7e2b79f331378d2a86d6ac7a0f83542caec6299122f8d052035130f1.txt",
+      "path": "ipfs_datasets_py/logic/autoformal/docs/HANDOFF.md",
+      "sha256": "f6739a5d7e2b79f331378d2a86d6ac7a0f83542caec6299122f8d052035130f1"
+    },
+    {
+      "bytes": 21781,
+      "checkout": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/datasets",
+      "commit": "df7dcb7d805a0144d28f538e70ab4cb5f8970d90",
+      "disposition": "retained_qualified_candidate_not_combined_runtime_qualification",
+      "member": "blobs/76644aea3640ad61328703eec966ae6eaca5b87da11216c433f3ed420c84f2d0.txt",
+      "path": "ipfs_datasets_py/logic/legal_ir/canonical_decompiler.py",
+      "sha256": "76644aea3640ad61328703eec966ae6eaca5b87da11216c433f3ed420c84f2d0"
+    },
+    {
+      "bytes": 47413,
+      "checkout": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase6-negated-actor-private-HeYDN44K/datasets",
+      "commit": "df7dcb7d805a0144d28f538e70ab4cb5f8970d90",
+      "disposition": "retained_qualified_candidate_not_combined_runtime_qualification",
+      "member": "blobs/198cd905d2f267d149bd79d7eb37bda8f1268bb09648d68200573d5436585947.txt",
+      "path": "tests/unit/logic/legal_ir/test_canonical_decompiler.py",
+      "sha256": "198cd905d2f267d149bd79d7eb37bda8f1268bb09648d68200573d5436585947"
+    }
+  ],
+  "schema": "legal-autoformal-supplemental-source-history/v1"
+}

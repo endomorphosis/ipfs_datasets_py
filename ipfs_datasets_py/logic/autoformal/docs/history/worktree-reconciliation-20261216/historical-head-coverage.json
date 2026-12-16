@@ -1,0 +1,153 @@
+{
+  "base_main": "78b2f634372cd1bb302832aafee62367c5fb39eb",
+  "heads": [
+    {
+      "additional_main_history_matches": 424,
+      "all_tip_blobs_reachable_in_main": true,
+      "checkout": "/home/barberb/lift_coding/hallucinate_app/ipfs_datasets_py",
+      "disposition": "tip content already in Main history; local raw snapshot ancestry retained separately",
+      "head": "94c1552d6b4163181e7fbc22d49d24c57268ef3e",
+      "ref": "refs/heads/sync-preserved/20261109-64917e7a95c4",
+      "tip_blob_counts": {
+        "gitlinks": 10,
+        "not_tip_matched": 424,
+        "published_same_path_blob": 11413
+      }
+    },
+    {
+      "additional_main_history_matches": 870,
+      "all_tip_blobs_reachable_in_main": true,
+      "checkout": "/home/barberb/lift_coding/hallucinate_app/ipfs_accelerate_py/ipfs_datasets_py",
+      "disposition": "tip content already in Main history; local raw snapshot ancestry retained separately",
+      "head": "55d160f3ff3151aec5cbc26b5cc619158f31a9b8",
+      "ref": "refs/heads/sync-preserved/20261109-8522321e301c",
+      "tip_blob_counts": {
+        "gitlinks": 10,
+        "not_tip_matched": 870,
+        "published_same_path_blob": 11600
+      }
+    },
+    {
+      "additional_main_history_matches": 441,
+      "all_tip_blobs_reachable_in_main": true,
+      "checkout": "/home/barberb/lift_coding/hallucinate_app/ipfs_datasets_py/.tools/ipfs_kit_py/ipfs_accelerate_py/ipfs_datasets_py",
+      "disposition": "tip content already in Main history; local raw snapshot ancestry retained separately",
+      "head": "b0f925c6b6dc532e97e994b2730a1e7e747b7eaa",
+      "ref": "refs/heads/sync-preserved/20261109-c10ad0e48b15",
+      "tip_blob_counts": {
+        "gitlinks": 10,
+        "not_tip_matched": 441,
+        "published_same_path_blob": 11172
+      }
+    },
+    {
+      "additional_main_history_matches": 1188,
+      "all_tip_blobs_reachable_in_main": true,
+      "checkout": "/home/barberb/lift_coding/hallucinate_app/ipfs_accelerate_py/ipfs_datasets_py/.tools/ipfs_kit_py/ipfs_accelerate_py/ipfs_datasets_py",
+      "disposition": "tip content already in Main history; local raw snapshot ancestry retained separately",
+      "head": "6009a4288f1f59f239636ddddc60548730059183",
+      "ref": "refs/heads/sync-preserved/20261109-63aeab6834ea",
+      "tip_blob_counts": {
+        "gitlinks": 10,
+        "not_tip_matched": 1188,
+        "published_same_path_blob": 8852
+      }
+    },
+    {
+      "additional_main_history_matches": 1188,
+      "all_tip_blobs_reachable_in_main": true,
+      "checkout": "/home/barberb/lift_coding/hallucinate_app/ipfs_accelerate_py/ipfs_datasets_py/.tools/ipfs_kit_py/ipfs_accelerate_py/ipfs_datasets_py",
+      "disposition": "tip content already in Main history; local raw snapshot ancestry retained separately",
+      "head": "a79a6399144a54da2ddab814125832472cfcc3cb",
+      "ref": "refs/heads/sync-preserved/20261109-78f06b1ced27",
+      "tip_blob_counts": {
+        "gitlinks": 10,
+        "not_tip_matched": 1188,
+        "published_same_path_blob": 8852
+      }
+    },
+    {
+      "additional_main_history_matches": 1076,
+      "all_tip_blobs_reachable_in_main": true,
+      "checkout": "/home/barberb/lift_coding/hallucinate_app/ipfs_accelerate_py/ipfs_datasets_py/.tools/ipfs_kit_py/ipfs_accelerate_py/ipfs_datasets_py/ipfs_accelerate_py/ipfs_datasets_py",
+      "disposition": "tip content already in Main history; local raw snapshot ancestry retained separately",
+      "head": "7fbdf825271f736b7ed4b65900a4d4006cca74ee",
+      "ref": "refs/heads/sync-preserved/20261109-d58b97253e0a",
+      "tip_blob_counts": {
+        "gitlinks": 10,
+        "not_tip_matched": 1076,
+        "published_same_path_blob": 8763
+      }
+    },
+    {
+      "all_tip_blobs_covered": true,
+      "counts": {
+        "gitlinks": 10,
+        "published_history_blob": 28608
+      },
+      "disposition": "tip content already in Main history or exact immutable Publicus archive; raw snapshot ancestry retained separately",
+      "head": "5eedd23dd8b8ae4e2cac1716f00f1fcaf19a2801",
+      "ref": "refs/heads/publication/main-20261004/datasets",
+      "sanitized_commit": null,
+      "unmatched_blobs": []
+    },
+    {
+      "all_tip_blobs_covered": true,
+      "counts": {
+        "gitlinks": 10,
+        "published_history_blob": 28622
+      },
+      "disposition": "tip content already in Main history or exact immutable Publicus archive; raw snapshot ancestry retained separately",
+      "head": "23540627b1cf6515df0fd84c9417b4cbdb91234a",
+      "ref": "refs/heads/publication/main-refresh-20261004/datasets-01",
+      "sanitized_commit": null,
+      "unmatched_blobs": []
+    },
+    {
+      "all_tip_blobs_covered": true,
+      "counts": {
+        "gitlinks": 10,
+        "published_history_blob": 25462,
+        "unmatched_blob": 4
+      },
+      "disposition": "tip content already in Main history or exact immutable Publicus archive; raw snapshot ancestry retained separately",
+      "head": "b8a9bb35a8234d1c12204f2bae34d2a0c2635056",
+      "ref": "refs/heads/recovery/local-source-20261004",
+      "sanitized_commit": "5c451c239418147f7fdf117a377d7a8b1188b378",
+      "sanitized_commit_in_main": true,
+      "unmatched_blobs": [
+        {
+          "blob": "3328ec7edccf75229b3d402d31a7af1fe8d1dfe5",
+          "mode": "100644",
+          "path": "docs/implementation/reports/evidence/decoder-action-binding-20261003/evidence.tar.xz"
+        },
+        {
+          "blob": "0be6b6e0639997edb9029c3e32700532c540c0f2",
+          "mode": "100644",
+          "path": "docs/implementation/reports/evidence/decoder-action-consistency-20261003/evidence.tar.xz"
+        },
+        {
+          "blob": "81530fd237ea4b1f929dd631cae0a6532d61c6bc",
+          "mode": "100644",
+          "path": "docs/implementation/reports/evidence/decoder-context-boundary-training-20261003/evidence.tar.xz"
+        },
+        {
+          "blob": "ef215b8ffb1ed15505a0145a50dd080528fcdccf",
+          "mode": "100644",
+          "path": "docs/implementation/reports/evidence/decoder-generated-field-training-r2-20261003/evidence.tar.xz"
+        }
+      ]
+    }
+  ],
+  "method": [
+    "GIT_NO_LAZY_FETCH=1 git rev-list --objects --missing=print origin/main",
+    "GIT_NO_LAZY_FETCH=1 git rev-list --objects --filter=blob:none --missing=print origin/main",
+    "exact ls-tree blob IDs compared including promised reachable object IDs"
+  ],
+  "missing_tree_objects": 0,
+  "promised_not_local_objects": 47252,
+  "reachability_inventory_sha256": "d95468c2b1925b63fed42a495f8099fca0b6a2b3a4a203cb1888c84450c233c5",
+  "reachable_objects": 185361,
+  "schema": "datasets-historical-head-content-coverage/v1",
+  "scope": "tip content; raw sensitive history is not imported as ancestry"
+}

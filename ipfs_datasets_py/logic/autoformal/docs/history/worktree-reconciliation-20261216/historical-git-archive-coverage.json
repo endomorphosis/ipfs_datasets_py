@@ -1,0 +1,52 @@
+{
+  "artifacts": [
+    {
+      "bytes": 106911344,
+      "immutable_url": "https://huggingface.co/datasets/Publicus/autoformalization-artifacts/resolve/19a5821e4f5be35d9c652ded4bf6dd26e93ba4de/releases/20261004-git-large-evidence-v1/docs/implementation/reports/evidence/decoder-action-binding-20261003/evidence.tar.xz",
+      "original_git_blob_oid": "3328ec7edccf75229b3d402d31a7af1fe8d1dfe5",
+      "path": "releases/20261004-git-large-evidence-v1/docs/implementation/reports/evidence/decoder-action-binding-20261003/evidence.tar.xz",
+      "repo_id": "Publicus/autoformalization-artifacts",
+      "repo_type": "dataset",
+      "revision": "19a5821e4f5be35d9c652ded4bf6dd26e93ba4de",
+      "sha256": "1830569d1c79cfdd897531655ba3283799edf9da0f5891347cf8bbb82f487ec6",
+      "status": "original_git_blob_matches_existing_HF_payload_exactly"
+    },
+    {
+      "bytes": 196205088,
+      "immutable_url": "https://huggingface.co/datasets/Publicus/autoformalization-artifacts/resolve/19a5821e4f5be35d9c652ded4bf6dd26e93ba4de/releases/20261004-git-large-evidence-v1/docs/implementation/reports/evidence/decoder-action-consistency-20261003/evidence.tar.xz",
+      "original_git_blob_oid": "0be6b6e0639997edb9029c3e32700532c540c0f2",
+      "path": "releases/20261004-git-large-evidence-v1/docs/implementation/reports/evidence/decoder-action-consistency-20261003/evidence.tar.xz",
+      "repo_id": "Publicus/autoformalization-artifacts",
+      "repo_type": "dataset",
+      "revision": "19a5821e4f5be35d9c652ded4bf6dd26e93ba4de",
+      "sha256": "c64296732d874ca3179e0b17a94aa522eca1dc63e1af81cd9cab7757f4ffb87b",
+      "status": "original_git_blob_matches_existing_HF_payload_exactly"
+    },
+    {
+      "bytes": 119263308,
+      "immutable_url": "https://huggingface.co/datasets/Publicus/autoformalization-artifacts/resolve/19a5821e4f5be35d9c652ded4bf6dd26e93ba4de/releases/20261004-git-large-evidence-v1/docs/implementation/reports/evidence/decoder-context-boundary-training-20261003/evidence.tar.xz",
+      "original_git_blob_oid": "81530fd237ea4b1f929dd631cae0a6532d61c6bc",
+      "path": "releases/20261004-git-large-evidence-v1/docs/implementation/reports/evidence/decoder-context-boundary-training-20261003/evidence.tar.xz",
+      "repo_id": "Publicus/autoformalization-artifacts",
+      "repo_type": "dataset",
+      "revision": "19a5821e4f5be35d9c652ded4bf6dd26e93ba4de",
+      "sha256": "178cf075698ad20de36bc114e6bbd5102632f35b555ab861623a49c9cf42b0f0",
+      "status": "original_git_blob_matches_existing_HF_payload_exactly"
+    },
+    {
+      "bytes": 203598796,
+      "immutable_url": "https://huggingface.co/datasets/Publicus/autoformalization-artifacts/resolve/19a5821e4f5be35d9c652ded4bf6dd26e93ba4de/releases/20261004-git-large-evidence-v1/docs/implementation/reports/evidence/decoder-generated-field-training-r2-20261003/evidence.tar.xz",
+      "original_git_blob_oid": "ef215b8ffb1ed15505a0145a50dd080528fcdccf",
+      "path": "releases/20261004-git-large-evidence-v1/docs/implementation/reports/evidence/decoder-generated-field-training-r2-20261003/evidence.tar.xz",
+      "repo_id": "Publicus/autoformalization-artifacts",
+      "repo_type": "dataset",
+      "revision": "19a5821e4f5be35d9c652ded4bf6dd26e93ba4de",
+      "sha256": "868f2d28b691f8815568146af45c224f112e8eb324ce29b4ca2c5d9ebf2d8abc",
+      "status": "original_git_blob_matches_existing_HF_payload_exactly"
+    }
+  ],
+  "bytes": 625978536,
+  "count": 4,
+  "new_upload": false,
+  "schema": "historical-git-archives-existing-HF-coverage/v1"
+}

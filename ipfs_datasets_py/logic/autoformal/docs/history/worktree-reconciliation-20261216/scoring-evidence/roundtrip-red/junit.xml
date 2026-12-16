@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="4" skipped="0" tests="4" time="0.549" timestamp="2026-12-16T08:59:07.188510+00:00" hostname="spark-b271"><testcase classname="tests.unit.logic.formalization.autoencoder.test_ir_legal_text_roundtrip" name="test_civil_deadline_roundtrip_retains_blank_candidate[empty]" time="0.132"><failure message="ValueError: source must be nonempty text">tests/unit/logic/formalization/autoencoder/test_ir_legal_text_roundtrip.py:1230: in test_civil_deadline_roundtrip_retains_blank_candidate
+    report = scorer.score_deadline_legal_text_roundtrip(
+ipfs_datasets_py/logic/formalization/autoencoder/ir_legal_text_roundtrip.py:879: in score_deadline_legal_text_roundtrip
+    reference, candidate, reference_prose, candidate_prose, measurements = _compile_extended_roundtrip(
+ipfs_datasets_py/logic/formalization/autoencoder/ir_legal_text_roundtrip.py:934: in _compile_extended_roundtrip
+    candidate = compile_extended(candidate_text, profile=profile)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ipfs_datasets_py/logic/legal_ir/extended_compiler.py:132: in compile_extended
+    raise ValueError("source must be nonempty text")
+E   ValueError: source must be nonempty text</failure></testcase><testcase classname="tests.unit.logic.formalization.autoencoder.test_ir_legal_text_roundtrip" name="test_civil_deadline_roundtrip_retains_blank_candidate[whitespace]" time="0.001"><failure message="ValueError: source must be nonempty text">tests/unit/logic/formalization/autoencoder/test_ir_legal_text_roundtrip.py:1230: in test_civil_deadline_roundtrip_retains_blank_candidate
+    report = scorer.score_deadline_legal_text_roundtrip(
+ipfs_datasets_py/logic/formalization/autoencoder/ir_legal_text_roundtrip.py:879: in score_deadline_legal_text_roundtrip
+    reference, candidate, reference_prose, candidate_prose, measurements = _compile_extended_roundtrip(
+ipfs_datasets_py/logic/formalization/autoencoder/ir_legal_text_roundtrip.py:934: in _compile_extended_roundtrip
+    candidate = compile_extended(candidate_text, profile=profile)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ipfs_datasets_py/logic/legal_ir/extended_compiler.py:132: in compile_extended
+    raise ValueError("source must be nonempty text")
+E   ValueError: source must be nonempty text</failure></testcase><testcase classname="tests.unit.logic.formalization.autoencoder.test_ir_legal_text_roundtrip" name="test_effective_date_roundtrip_retains_blank_candidate[empty]" time="0.000"><failure message="ValueError: source must be nonempty text">tests/unit/logic/formalization/autoencoder/test_ir_legal_text_roundtrip.py:1461: in test_effective_date_roundtrip_retains_blank_candidate
+    report = scorer.score_effective_date_legal_text_roundtrip(
+ipfs_datasets_py/logic/formalization/autoencoder/ir_legal_text_roundtrip.py:965: in score_effective_date_legal_text_roundtrip
+    reference, candidate, reference_prose, candidate_prose, measurements = _compile_extended_roundtrip(
+ipfs_datasets_py/logic/formalization/autoencoder/ir_legal_text_roundtrip.py:934: in _compile_extended_roundtrip
+    candidate = compile_extended(candidate_text, profile=profile)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ipfs_datasets_py/logic/legal_ir/extended_compiler.py:132: in compile_extended
+    raise ValueError("source must be nonempty text")
+E   ValueError: source must be nonempty text</failure></testcase><testcase classname="tests.unit.logic.formalization.autoencoder.test_ir_legal_text_roundtrip" name="test_effective_date_roundtrip_retains_blank_candidate[whitespace]" time="0.000"><failure message="ValueError: source must be nonempty text">tests/unit/logic/formalization/autoencoder/test_ir_legal_text_roundtrip.py:1461: in test_effective_date_roundtrip_retains_blank_candidate
+    report = scorer.score_effective_date_legal_text_roundtrip(
+ipfs_datasets_py/logic/formalization/autoencoder/ir_legal_text_roundtrip.py:965: in score_effective_date_legal_text_roundtrip
+    reference, candidate, reference_prose, candidate_prose, measurements = _compile_extended_roundtrip(
+ipfs_datasets_py/logic/formalization/autoencoder/ir_legal_text_roundtrip.py:934: in _compile_extended_roundtrip
+    candidate = compile_extended(candidate_text, profile=profile)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ipfs_datasets_py/logic/legal_ir/extended_compiler.py:132: in compile_extended
+    raise ValueError("source must be nonempty text")
+E   ValueError: source must be nonempty text</failure></testcase></testsuite></testsuites>
