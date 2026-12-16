@@ -369,9 +369,11 @@ def _reviewed_pair_fixture(*, norm_fixture_options=None, lineage_group_id="fixtu
     else:
         # Reuse the complete independent fictional TRAIN review without
         # regenerating, transforming or resigning its meaning/interpretation.
-        assert admission_version == "v3" and include_definition is True
-        assert norm_fixture_options is None and type(shared_split_manifest) is dict
-        assert type(sample_ids_by_unit) is dict
+        assert admission_version == "v3" and norm_fixture_options is None
+        if include_definition:
+            assert type(shared_split_manifest) is dict and type(sample_ids_by_unit) is dict
+        else:
+            assert shared_split_manifest is None and sample_ids_by_unit is None
         from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
         norm_case = helper.clone_source(reviewed_norm_case)
         assert norm_case["declaration"]["schema"] == admission.REVIEWED_DECLARATION_SCHEMA
@@ -387,7 +389,13 @@ def _reviewed_pair_fixture(*, norm_fixture_options=None, lineage_group_id="fixtu
         "REVIEWED_CLAIM_SCHEMA": "alignment-reviewed-pair-signed-claim/" + suffix}
 
     assert type(include_definition) is bool
-    admitted = norm_report["units"] if include_definition else norm_report["units"][1:]
+    admitted = norm_report["units"]
+    if not include_definition:
+        # Select both uses by role, even when more than one definition governs them.
+        # The signed admission and dependency manifest still cover every unit.
+        uses = {unit["unit_id"] for unit in norm_case["declaration"]["units"] if unit["kind"] == "norm"}
+        admitted = [unit for unit in admitted if unit["unit_id"] in uses]
+        assert len(admitted) == len(uses) == 2  # Fixed two-by-three relation grid below.
     unit_indices = {unit["unit_id"]: index for index, unit in enumerate(admitted)}
     profile = role(lane.PROFILE_SCHEMA, lane_id="native384", stage="raw_embedding", dimension=384,
         producer={"profile_id": "fixture:gte-compatible-native384", "model_id": "fixture:no-actual-encoder-run",

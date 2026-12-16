@@ -1610,3 +1610,154 @@ def test_reviewed_admission_checks_the_snapshot_used_to_rank(
         assert result["status"] != "retrieval_completed" and not result["retrieved_count"]
     else:
         assert result["status"] == "retrieval_completed" and result["retrieved_count"] == 1
+
+
+@pytest.mark.parametrize("mode", ["lexical", "raw", "joint"])
+@pytest.mark.parametrize("temperature", [1e-40, float.fromhex("0x0.0000000000001p-1022")])
+def test_reviewed_tiny_temperature_returns_finite_weighted_context(
+    reviewed_fixture_owner, reviewed_case, reviewed_query_case, mode, temperature,
+):
+    import math
+
+    args, inputs = _reviewed_case_arguments(reviewed_fixture_owner, reviewed_case)
+    checkpoint = retrieval.train_reviewed_retriever(
+        *args, **inputs, steps=0, temperature=temperature,
+    )["checkpoint"]
+    retriever = retrieval.ReviewedLegalJointRetriever(
+        checkpoint, expected_checkpoint_sha256=retrieval.checkpoint_digest(checkpoint),
+    )
+    case, query, lane, expected = reviewed_query_case
+    outcome = _structural_call(
+        retriever, reviewed_fixture_owner, case, query, lane, expected, top_k=3, mode=mode,
+    )
+    assert outcome["status"] == "retrieval_completed"
+    assert outcome["retrieved_count"] == 1
+    row = outcome["rows"][0]
+    highest_score = max(row["scores"])
+    exponentials = [math.exp((score - highest_score) / temperature) for score in row["scores"]]
+    expected_weights = [weight / sum(exponentials) for weight in exponentials]
+    assert row["weights"] == pytest.approx(expected_weights, abs=1e-7)
+    assert sum(row["weights"]) == pytest.approx(1.0)
+    assert all(math.isfinite(value) for value in row["context"])
+    candidates = {entry["id"]: entry["vector"]
+                  for entry in case["preparation_inputs"]["formal_lane"]["rows"]}
+    expected_context = sum(
+        torch.tensor(candidates[identity]) * weight
+        for identity, weight in zip(row["retrieved_ids"], expected_weights, strict=True)
+    )
+    assert torch.allclose(torch.tensor(row["context"]), expected_context, rtol=0, atol=1e-6)
+    assert outcome["query_target_access"] is outcome["decoder_context_admitted"] is False
+    assert retriever.checkpoint == checkpoint
+
+
+def _rebind_reviewed_index(owner, case, successor):
+    """Keep the pair body and representations, re-review the changed endpoint dependency."""
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+
+    updated = owner.reviewed_pair_clone_v2(case)
+    inputs = updated["preparation_inputs"]
+    identity, = inputs["endpoint_admissions"]
+    args, kwargs = successor["norm_fixture"].reviewed_assessment_arguments_v2(admission, successor["case"])
+    report = admission.assess_reviewed_norm_admission_v3(*args, **kwargs)
+    assert report["semantic_use_eligible"] and report["fixture_only"]
+    digest = admission.norm_content_adjudication_sha256(report)
+    inputs["endpoint_admissions"][identity] = {
+        "report": report, "args": list(args), "kwargs": kwargs, "expected_report_sha256": digest,
+    }
+    updated["current_endpoint_observations"][identity] = {
+        key: copy.deepcopy(kwargs[key]) for key in ("observed_artifact_sha256s", "observed_pins")
+    }
+    artifact = inputs["body"]["ledger_id"] + ":admission:" + identity
+    artifact_pin, = [row for row in inputs["dependency_manifest"]["artifacts"] if row["artifact_id"] == artifact]
+    assert artifact_pin["artifact_sha256"] != digest
+    artifact_pin["artifact_sha256"] = updated["observed_artifacts"][artifact] = digest
+    owner.refresh_reviewed_pair_ledger_v3(updated)
+    return updated
+
+
+def test_reviewed_checkpoint_replays_governing_correction_outside_both_indexed_norms(
+        reviewed_fixture_owner, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import (
+        _lir02_complete_case, _lir02_corrected_governing_case,
+    )
+
+    owner = reviewed_fixture_owner
+    initial = _lir02_complete_case(tmp_path, sources, mixed=True, nested=True)
+    successor = _lir02_corrected_governing_case(initial)
+    for fixture in (initial, successor):
+        bound = sources.prepare_bound_norm_component_v2(**fixture["arguments"])
+        assert bound["norm_preparation"] == fixture["case"]["preparation"]
+    dependent, parent, duty, permission = initial["case"]["declaration"]["units"]
+    assert dependent["parent_unit_ids"] == [parent["unit_id"]]
+    uses = {duty["unit_id"], permission["unit_id"]}
+    pairs = owner.fixtures.reviewed_pair_fixture_v3(
+        reviewed_norm_case=initial["case"], include_definition=False)
+    index, query, lane, expected = _reviewed_structural_query_fixture(owner, pairs, admission_version="v3")
+    updated = _rebind_reviewed_index(owner, index, successor)
+    before, after = index["preparation"], updated["preparation"]
+    assert before["body"] == after["body"]
+    assert before["ordered_endpoint_sha256"] != after["ordered_endpoint_sha256"]
+    assert {row["unit_id"] for row in before["source_endpoints"]} == uses
+    assert {row["unit_id"] for row in before["formal_endpoints"]} == uses
+
+    args, options = owner.reviewed_mask_arguments_v2(index)
+    fitted = retrieval.train_reviewed_retriever_v3(*args, **options, steps=3, joint_dimension=8)
+    assert fitted["report"]["optimizer_steps"] == 3 and fitted["report"]["changed_parameter_names"]
+    checkpoint = fitted["checkpoint"]
+    path = tmp_path / "reviewed-joint.json"
+    pin = retrieval.checkpoint_digest(checkpoint)
+    file_pin = retrieval.save_checkpoint(checkpoint, path)
+    model = retrieval.ReviewedLegalJointRetriever(
+        retrieval.load_checkpoint(path, file_pin), expected_checkpoint_sha256=pin)
+
+    def rank(current):
+        return _structural_call(model, owner, current, query, lane, expected, top_k=3, mode="joint")
+
+    first = rank(index)
+    assert first["status"] == "retrieval_completed" and first["retrieved_count"] == 1
+    assert first["current_index_differs_from_training"] is False
+    assert first["current_index_handoff_sha256"] == checkpoint["training_handoff_sha256"]
+
+    # Change only the observation of the governing IR, leaving both endpoints and signatures intact.
+    identity, = index["current_endpoint_observations"]
+    ir = parent["ir_artifact_id"]
+    new_digest = updated["current_endpoint_observations"][identity]["observed_artifact_sha256s"][ir]
+    stale = owner.reviewed_pair_clone_v2(index)
+    observed = stale["current_endpoint_observations"][identity]["observed_artifact_sha256s"]
+    assert new_digest != observed[ir]
+    observed[ir] = new_digest
+    with monkeypatch.context() as guard:
+        guard.setattr(model._model, "forward", lambda *_: pytest.fail("stale index reached projection"))
+        denied = rank(stale)
+    assert denied["status"] == "abstained_current_index_unavailable"
+    assert "endpoint_current_training_admission_unavailable:" + identity in denied["abstention_reasons"]
+    assert denied["model_forward_executed"] is False and denied["retrieved_count"] == 0
+    assert denied["rows"][0]["context"] is None and denied["rows"][0]["retrieved_ids"] == []
+
+    # A change inside the real projection must withhold the in-flight result as well.
+    racing = owner.reviewed_pair_clone_v2(index)
+    forward = model._model.forward
+
+    def supersede(*inputs):
+        result = forward(*inputs)
+        racing["current_endpoint_observations"][identity]["observed_artifact_sha256s"][ir] = new_digest
+        return result
+
+    with monkeypatch.context() as guard:
+        guard.setattr(model._model, "forward", supersede)
+        with pytest.raises(ValueError, match="current index eligibility changed during inference"):
+            rank(racing)
+
+    revised = rank(updated)
+    assert revised["status"] == "retrieval_completed" and revised["retrieved_count"] == 1
+    assert revised["checkpoint_sha256"] == pin and model.checkpoint == checkpoint
+    assert revised["current_index_handoff_sha256"] != first["current_index_handoff_sha256"]
+    assert revised["rows"][0]["retrieved_ids"] == first["rows"][0]["retrieved_ids"]
+    selected = revised["rows"][0]["retrieved_endpoint_refs"]
+    assert {item["unit_id"] for item in selected} == uses
+    assert {item["admission_sha256"] for item in selected} == {
+        updated["preparation_inputs"]["endpoint_admissions"][identity]["expected_report_sha256"]}
+    assert not revised["decoder_context_admitted"] and not revised["legal_applicability_verified"]
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == file_pin
+    assert revised["current_index_differs_from_training"] is True

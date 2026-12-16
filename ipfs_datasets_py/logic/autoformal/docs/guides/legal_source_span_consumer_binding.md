@@ -124,6 +124,27 @@ held-out query's token-set or Unicode fingerprint from the exact text
 submitted for ranking. An omitted or substituted fingerprint stops
 ranking. Older unprofiled split views still use their content-hash check.
 
+For reviewed V2, V3 and V4 retrieval, compare the checkpoint’s
+`training_handoff_sha256` with the returned `current_index_handoff_sha256`
+when tracing a query. The `current_index_differs_from_training` flag
+compares the pair body and the ordered source and formal endpoints.
+A newly reviewed governing definition can change the endpoint admission
+even when the same two uses rank in the same order. A missing historical
+endpoint digest cannot establish equality. The flag is diagnostic.
+The caller still needs current observations and the independently
+selected split. An old snapshot alone cannot reveal a superseding review.
+
+Keep the original checkpoint when refreshing the index. A mismatch
+between observed governing IR and its review stops retrieval. A change
+during projection prevents the result from reaching the caller.
+Use the current endpoint references for subsequent context validation.
+Ranking alone grants no decoder or legal use.
+
+For very small positive query temperatures, the reviewed retriever
+subtracts the best selected score before division if the usual float32
+scaling would be unsafe. This keeps the best logit at zero and preserves
+ties. Training and the legacy numerical checkpoint path are unchanged.
+
 Before the producer receives context, `evaluate_reviewed_source_span_producer_artifact`
 checks it against the held-out references. When comparing saved reports,
 `compare_reviewed_source_span_retention` checks the recorded examples again

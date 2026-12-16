@@ -1086,9 +1086,24 @@ class ReviewedLegalJointRetriever:
                         ranked = sorted(range(len(eligible)), key=lambda i: (-float(similarities[i]), endpoints[eligible[i]]["id"]))
                 selected = ranked[:top_k]
                 scores = [lexical_scores[i] if mode == "lexical" else float(similarities[i]) for i in selected]
-                weights = (torch.full((top_k,), 1/top_k, device="cpu") if mode == "random" else
-                    torch.softmax(torch.tensor(scores, dtype=torch.float32, device="cpu") /
-                        self._checkpoint["config"]["temperature"], dim=0))
+                if mode == "random":
+                    weights = torch.full((top_k,), 1/top_k, device="cpu")
+                else:
+                    temperature = self._checkpoint["config"]["temperature"]
+                    logits = None
+                    if temperature >= torch.finfo(torch.float32).tiny:
+                        logits = torch.tensor(scores, dtype=torch.float32, device="cpu") / temperature
+                    if logits is None or not bool(torch.isfinite(logits).all()):
+                        _require(all(math.isfinite(score) for score in scores),
+                                 "finite reviewed retrieval scores required")
+                        # Center before scaling so the best score has a zero logit.
+                        # Python division keeps temperatures below float32's range nonzero.
+                        best_score = max(scores)
+                        logits = torch.tensor(
+                            [(score - best_score) / temperature for score in scores],
+                            dtype=torch.float32, device="cpu",
+                        )
+                    weights = torch.softmax(logits, dim=0)
                 context = (formal[selected] * weights[:, None]).sum(dim=0).tolist()
             chosen = [endpoints[eligible[i]] for i in selected]
             results.append({"id": query["id"], "source_sha256": raw_source_sha256, "status": "retrieved",
@@ -1109,7 +1124,12 @@ class ReviewedLegalJointRetriever:
         self._integrity()
         return {**common, **({"lexical_profile":lexical_profile} if lexical_profile is not None else {}),
             "status": "retrieval_completed", "rows": results, "mode": mode,
-            "current_index_differs_from_training": current["body_sha256"] != history["body_sha256"],
+            # The same pair body can carry newly reviewed endpoint admissions
+            # when a governing definition changes outside the ranked rows.
+            "current_index_differs_from_training": (
+                current["body_sha256"] != history["body_sha256"]
+                or current["ordered_endpoint_sha256"] != history.get("ordered_endpoint_sha256")
+            ),
             "query_input_sha256": query_input_sha256, "query_lane_bundle_sha256": lane_check["bundle_sha256"],
             "query_split_guard_verified": True, "query_source_runtime_computation_proven": False,
             "query_target_access": False, "training_target_exemplars_accessed": True,

@@ -91,9 +91,38 @@ The first combined consumer run timed out locally. The split checks
 passed within the original limits. Run the current jobs before relying
 on hosted coverage.
 
-Next, check the same supersession at the reviewed retrieval boundary.
-An older checkpoint must retain its provenance while a query using
-current dependencies must reject stale governing context.
+### Reviewed retrieval after a governing definition changes
+
+LIR-17 and LIR-20 now exercise the same correction in a signed V3
+retrieval fixture. Only the two uses are indexed. Their admission
+still covers both definitions. Changing the observed governing IR
+without a fresh review stops ranking before projection. Changing it
+during projection withholds the result. Both protections already
+worked. After a fresh fixture review the ranked IDs stayed the same
+but the endpoint references changed. The old report incorrectly
+called this the training index because it compared only the pair body.
+The retriever now compares the ordered endpoint digest too.
+
+Three CPU optimizer steps on fictional vectors used three positives
+and one permitted negative. The unknown pair and the analogy supplied
+no negative labels. The correction needed no weight update. The saved
+checkpoint retained its original training history. Neither current
+legal applicability nor decoder context admission follows from a rank.
+
+At positive temperatures of 1e-40 and 5e-324, five of six V2 retrieval
+cases previously produced a nonfinite context. The reviewed retriever
+now centers scores before scaling when float32 division is unsafe.
+All six lexical, raw and joint checks passed. This change covers
+retrieval only. The legacy numerical implementation is unchanged.
+
+Local software checks passed 109 joint, 321 relation and objective,
+and 30 selected structured-context cases. The contracts job uses
+the same pinned fixture dependencies as the consumer job. Hosted
+execution and performance on reviewed statutory data remain open.
+
+Next, replay a retained V3 rich context with fresh governing evidence.
+Check that the consumer rejects the stale binding before invocation,
+then inspect which definition the replacement context exposes.
 
 ## Verify the physical release against reviewed sources
 
