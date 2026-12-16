@@ -1387,14 +1387,33 @@ def test_nested_definition_preserves_repeated_paths_without_matching_spelling_al
 
 
 @pytest.mark.parametrize("domain", ("v2", "v3"))
-@pytest.mark.parametrize("attachment", ("subject", "ast", "source_binding", "context_packet", "units"))
+@pytest.mark.parametrize("attachment", (
+    "subject", "ast", "source_binding", "context_packet", "units",
+    "producer_pins", "previous_declaration", "independent_with_reference",
+))
 @pytest.mark.parametrize("mode", ("sole", "reformatted", "supplemental"))
 def test_reviewed_subject_material_is_not_independent_process_evidence(
         sibling, v2_saved, mixed_case, domain, attachment, mode):
     case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    previous = deepcopy(case["declaration"])
+    if attachment == "previous_declaration":
+        case["declaration"]["permitted_uses"] = ["formalization"]
+        assert previous != case["declaration"]
+        if domain == "v2":
+            fixture.reviewed_refresh_signed_preparation_v2(legacy, case)
+        else:
+            case["preparation"] = prepare(sibling, case)
+            refresh_signed_reviews(case, sibling)
     prepared = case["preparation"]
     subject = prepared["subject"]
     document = {
+        "producer_pins": prepared["producer_pins"],
+        "previous_declaration": previous,
+        "independent_with_reference": {
+            "schema": "fixture:independent-review-process/v1",
+            "examined": {"schema": previous["schema"], "producer_pins": prepared["producer_pins"]},
+            "statement": "Fictional reviewer independently examined the referenced units.",
+        },
         "subject": subject,
         "units": prepared["units"],
         "ast": [{key: row[key] for key in (
@@ -1404,7 +1423,7 @@ def test_reviewed_subject_material_is_not_independent_process_evidence(
         "context_packet": {"declaration": case["declaration"], "producer_pins": prepared["producer_pins"]},
     }[attachment]
     raw = legacy.norm._wire(document)
-    if attachment not in ("subject", "units"):
+    if attachment in ("ast", "source_binding", "context_packet"):
         assert fixture.sha(raw) == subject[attachment + "_sha256"]
     if mode == "reformatted":
         raw = json.dumps(document, ensure_ascii=True, indent=1).encode("utf-8-sig")
@@ -1423,7 +1442,7 @@ def test_reviewed_subject_material_is_not_independent_process_evidence(
     report = (fixture.assess_reviewed_fixture_v2(legacy, case) if domain == "v2"
               else assess(sibling, case))
     assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
-    independent = mode == "supplemental"
+    independent = mode == "supplemental" or attachment == "independent_with_reference"
     assert report["semantic_use_eligible"] is independent, report["blockers"]
     assert report["blockers"] == ([] if independent else [
         "whole_body_and_independent_process_evidence_required_for_each_review_obligation"])

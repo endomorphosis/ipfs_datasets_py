@@ -78,11 +78,11 @@ LEAN_KERNEL_RECEIPT_VERSION: Final = "lean-kernel-receipt/v3"
 # Version this token whenever trust-relevant source, obligation, dependency,
 # native-identity or diagnostic acceptance rules change. It names the verifier
 # rules, not an execution grant; never infer it when decoding old receipts.
-LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v6"
+LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v7"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v2"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES: Final = (
     LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE, "lean-kernel-verification/v3",
-    "lean-kernel-verification/v4", "lean-kernel-verification/v5",
+    "lean-kernel-verification/v4", "lean-kernel-verification/v5", "lean-kernel-verification/v6",
 )
 LEAN_SOURCE_BINDING_VERSION: Final = "lean-source-binding/v1"
 LEAN_AXIOM_REPORT_VERSION: Final = "lean-axiom-report/v2"
@@ -110,7 +110,7 @@ _INTERPOLATING_SYNTAX = frozenset({
     "throwNamedError", "throwNamedErrorAt", "logNamedError", "logNamedErrorAt",
     "logNamedWarning", "logNamedWarningAt", "throwError", "throwErrorAt",
 })
-_DECL = re.compile(r"^\s*(?:theorem|lemma)\s+([^\s:(=]+)", re.MULTILINE)
+_DECL = re.compile(r"^\s*(?:theorem|lemma)\s+([^\s:(=\[{⦃]+)", re.MULTILINE)
 _LEAN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z0-9_][A-Za-z0-9_']*)*\Z")
 _AXIOM_MARKER = re.compile(r"\b(?:axioms?|sorryAx)\b")
 _AXIOM_MESSAGE = re.compile(
@@ -503,10 +503,16 @@ class LeanKernelReceipt:
                 raise LeanKernelError("accepted v3 receipts require observed native executable/version identity and a post-compile check")
             if (self.plane is not CapabilityPlane.NATIVE or self.toolchain.plane is not self.plane
                     or self.toolchain.kernel_id != "lean"
-                    or self.toolchain.metadata.get("axiom_policy_digest") != policy_digest
-                    or tuple(self.toolchain.metadata.get("approved_axioms", ())) != approved
-                    or tuple(self.toolchain.metadata.get("approved_imports", ())) != approved_imports):
+                    or self.toolchain.metadata.get("axiom_policy_digest") != policy_digest):
                 raise LeanKernelError("accepted receipts require the exact native toolchain and approved-axiom profile")
+            # FrozenMap stores JSON arrays as tuples. Never interpret object
+            # keys, string characters or a missing field as a current policy.
+            for field, expected in (("approved_axioms", approved), ("approved_imports", approved_imports)):
+                observed = self.toolchain.metadata.get(field)
+                if _archived_profile:
+                    observed = tuple(self.toolchain.metadata.get(field, ()))
+                if type(observed) is not tuple or observed != expected:
+                    raise LeanKernelError(f"accepted receipts require the exact {field} policy array")
 
     @classmethod
     def from_dict(
@@ -1795,6 +1801,18 @@ class LeanKernelBackend:
         self._validate_request(request)
         execution_started = time.monotonic()
         request_deadline = execution_started + request.bounds.timeout_ms / 1000
+        # One policy governs source screening, native dispatch, the dependency
+        # report and the published receipt, even when probes call back into us.
+        approved_axioms = _approved_axioms(self.approved_axioms)
+        approved_imports = _approved_imports(self.approved_imports)
+        policy_digest = lean_axiom_policy_digest(approved_axioms, approved_imports)
+
+        def require_current_policy() -> None:
+            if (self.approved_axioms != approved_axioms or self.approved_imports != approved_imports
+                    or self.axiom_policy_digest != policy_digest):
+                raise LeanKernelError("Lean verification policy changed during the request")
+
+        require_current_policy()
         native_observation_usage: dict[str, int] = {}
         source, _source_format, translation = _payload_source(request)
         binding = LeanSourceBinding.bind(request, source)
@@ -1804,6 +1822,7 @@ class LeanKernelBackend:
                 reason="request cancelled before native identity or proof execution"),
             wasm=KernelCapabilityState.unavailable(plane=CapabilityPlane.WASM, kernel_id=self.backend_id,
                 reason="request cancelled before capability callbacks")) if pre_cancelled else self.probe_capabilities())
+        require_current_policy()
         resolved_plane = _enum(plane, CapabilityPlane, "plane")
 
         payload = request.payload.to_dict()
@@ -1822,9 +1841,9 @@ class LeanKernelBackend:
         receipt_bindings = dict(submitted_source=source, expected_obligation_declaration=guard,
             native_identity=None, native_identity_checked_after_compile=False, expected_proposition=expected_proposition,
             expected_proposition_digest=content_digest(expected_proposition), expected_proposition_checked=False,
-            compiled_source_digest=content_digest(instrumented_source), approved_axioms=self.approved_axioms,
-            approved_imports=self.approved_imports,
-            axiom_policy_digest=self.axiom_policy_digest)
+            compiled_source_digest=content_digest(instrumented_source), approved_axioms=approved_axioms,
+            approved_imports=approved_imports,
+            axiom_policy_digest=policy_digest)
         imports = extract_lean_imports(source)
         generated_proof = extract_generated_proof(source, theorem_name)
         source_tree = KernelSourceTreeBinding.from_files(
@@ -1832,7 +1851,7 @@ class LeanKernelBackend:
             primary_path="Main.lean",
         )
         incomplete = scan_lean_incomplete_or_unsafe(source)
-        if not set(imports).issubset(self.approved_imports) or "Main" in imports:
+        if not set(imports).issubset(approved_imports) or "Main" in imports:
             incomplete += ("lean_source_contains_unapproved_import",)
 
         identity: LeanNativeIdentity | None = None
@@ -1852,8 +1871,26 @@ class LeanKernelBackend:
                 capability = replace(capability, native=KernelCapabilityState.unavailable(
                     plane=CapabilityPlane.NATIVE, kernel_id=self.backend_id,
                     reason=str(error), executable=self.executable))
+        require_current_policy()
         if resolved_plane is CapabilityPlane.NATIVE:
             plane_state = capability.native
+            metadata = {
+                "approved_axioms": list(approved_axioms),
+                "approved_imports": list(approved_imports),
+                "native_identity_digest": identity.identity_digest if identity is not None else "",
+                "native_library_scope": LEAN_NATIVE_LIBRARY_SCOPE,
+                "verification_profile": LEAN_KERNEL_VERIFICATION_PROFILE,
+                "axiom_policy_digest": policy_digest,
+            }
+            if self._managed_resource_runner:
+                metadata["native_resource_profile"] = {
+                    "cpu_slots": self._runner.cpu_slots,
+                    "child_process_slots": self._runner.child_process_slots,
+                    "address_space_bytes": max(LEAN_NATIVE_ADDRESS_SPACE_FLOOR_BYTES, request.bounds.max_memory_bytes),
+                    "resident_memory_bytes": request.bounds.max_memory_bytes,
+                    "environment": self._native_resource_environment(),
+                    "resident_memory_enforcement": "sampled_process_tree_rss",
+                }
             toolchain = KernelToolchainBinding(
                 toolchain_id=f"toolchain:lean:native:{self.backend_version}",
                 kernel_id=self.backend_id,
@@ -1862,22 +1899,7 @@ class LeanKernelBackend:
                 version=identity.actual_version if identity is not None else plane_state.version or self.backend_version,
                 command_template=" ".join(("{lean}", *self._native_resource_arguments(),
                                            "--json", "{source_file}")),
-                metadata=FrozenMap({"approved_axioms": list(self.approved_axioms),
-                    "approved_imports": list(self.approved_imports),
-                    "native_identity_digest": identity.identity_digest if identity is not None else "",
-                    "native_library_scope": LEAN_NATIVE_LIBRARY_SCOPE, "verification_profile": LEAN_KERNEL_VERIFICATION_PROFILE,
-                    "axiom_policy_digest": self.axiom_policy_digest, "native_resource_profile": {
-                    "cpu_slots": self._runner.cpu_slots,
-                    "child_process_slots": self._runner.child_process_slots,
-                    "address_space_bytes": max(LEAN_NATIVE_ADDRESS_SPACE_FLOOR_BYTES, request.bounds.max_memory_bytes),
-                    "resident_memory_bytes": request.bounds.max_memory_bytes,
-                    "environment": self._native_resource_environment(),
-                    "resident_memory_enforcement": "sampled_process_tree_rss",
-                }} if self._managed_resource_runner else {"approved_axioms": list(self.approved_axioms),
-                    "approved_imports": list(self.approved_imports),
-                    "native_identity_digest": identity.identity_digest if identity is not None else "",
-                    "native_library_scope": LEAN_NATIVE_LIBRARY_SCOPE, "verification_profile": LEAN_KERNEL_VERIFICATION_PROFILE,
-                    "axiom_policy_digest": self.axiom_policy_digest}),
+                metadata=FrozenMap(metadata),
             )
         else:
             plane_state = (
@@ -2048,6 +2070,7 @@ class LeanKernelBackend:
             executable=identity.resolved_executable if identity is not None else None)
         # Instrumentation and cancellation observation consume the same request budget.
         cancelled_before_compile = _tool_is_cancelled(cancellation)
+        require_current_policy()
         dispatch_time = time.monotonic()
         remaining_seconds = request_deadline - dispatch_time
         if remaining_seconds <= 0 or cancelled_before_compile:
@@ -2074,7 +2097,7 @@ class LeanKernelBackend:
             eval_diagnostics = ("returned Lean runtime differs from the selected compiler runtime",)
         else:
             accepted, axiom_report, eval_diagnostics = evaluate_lean_kernel_output(
-                process, declaration=guard or theorem_name, approved_axioms=self.approved_axioms,
+                process, declaration=guard or theorem_name, approved_axioms=approved_axioms,
                 expected_source_path=tool_request.argv[-1], expected_source_line=axiom_line,
             )
         diagnostics.extend(eval_diagnostics)
@@ -2082,6 +2105,7 @@ class LeanKernelBackend:
             identity_unchanged = identity is not None and self._recheck_native_identity(identity)
         except (LeanKernelError, OSError, ValueError):
             identity_unchanged = False
+        require_current_policy()
         receipt_bindings["native_identity_checked_after_compile"] = identity_unchanged
         request_deadline_expired = time.monotonic() >= request_deadline
         usage = replace(usage, elapsed_ms=max(0, round((time.monotonic() - execution_started) * 1000)),
@@ -2191,6 +2215,7 @@ class LeanKernelBackend:
             status = ResultStatus.ERROR
             reason = "backend request cancelled during final evidence validation"
         else:
+            require_current_policy()
             return outcome
 
         diagnostics.append(reason)

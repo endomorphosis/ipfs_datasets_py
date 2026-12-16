@@ -503,6 +503,8 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
     "legal-mixed-parent-norm-response-population/v1",
     TEMPLATE_SCHEMA,
     "legal-norm-definition-applicability-template/v1",
+    REVIEWED_DECLARATION_SCHEMA,
+    "legal-reviewed-mixed-sort-norm-declaration/v3",
     REVIEWED_SUBJECT_SCHEMA,
     "legal-reviewed-mixed-sort-norm-subject/v3",
     "legal-reviewed-norm-preparation/v2",
@@ -555,6 +557,7 @@ def _is_review_input(raw, excluded_hashes):
 def _review_input_hashes(prepared):
     subject = prepared["subject"]
     return {norm_content_adjudication_sha256(subject), norm_content_adjudication_sha256(prepared["units"]),
+            norm_content_adjudication_sha256(prepared["producer_pins"]),
             subject["ast_sha256"], subject["source_binding_sha256"], subject["context_packet_sha256"]}
 
 

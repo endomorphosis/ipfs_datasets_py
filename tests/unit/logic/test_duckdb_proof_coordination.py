@@ -461,7 +461,7 @@ def test_coordinator_ceiling_cannot_replace_an_existing_proof():
 
 @pytest.mark.parametrize("version", [
     "legacy", "bound-v2", "bound-v2-coherent-coverage/v1", "bound-v2-coherent-coverage/v2",
-    "bound-v2-coherent-coverage/v3",
+    "bound-v2-coherent-coverage/v3", "bound-v2-coherent-coverage/v4",
 ])
 def test_coordinator_keeps_withheld_legal_rows_out_of_advisory_retry(version):
     from dataclasses import replace

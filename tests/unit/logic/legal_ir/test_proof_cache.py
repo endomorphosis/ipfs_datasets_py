@@ -1155,7 +1155,7 @@ def test_current_lean_verification_profile_survives_bound_cache_wire_replay(tmp_
     assert reopened.theorem_receipt_results(expected_context=context) == (receipt,)
 
 
-@pytest.mark.parametrize("version", ["v2", "v3", "v4", "v5"])
+@pytest.mark.parametrize("version", ["v2", "v3", "v4", "v5", "v6"])
 def test_retired_lean_verification_receipt_remains_archival_without_cache_authority(tmp_path: Path, version: str) -> None:
     from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelError, LeanKernelReceipt
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
@@ -1253,7 +1253,7 @@ def test_current_cache_reuse_refuses_missing_or_mutated_expected_verification_pr
 @pytest.mark.parametrize("profile", [None, "lean-kernel-verification/older", False, 1,
                                     ["lean-kernel-verification/v1"], {"profile": "lean-kernel-verification/v1"}, "lean-kernel-verification/v1",
                                     "lean-kernel-verification/v3", "lean-kernel-verification/v4",
-                                    "lean-kernel-verification/v5"])
+                                    "lean-kernel-verification/v5", "lean-kernel-verification/v6"])
 def test_current_cache_refuses_an_unsupported_loaded_lean_verifier_profile_before_parser(monkeypatch, profile: Any) -> None:
     """An old cached v3 Python module is not upgraded by its wire version."""
     from ipfs_datasets_py.logic.backends.kernel import lean
@@ -1448,6 +1448,7 @@ def test_artifact_coverage_requires_one_proof_context(variant, projection):
 @pytest.mark.parametrize(("legacy_version", "had_complete_context"), [
     ("legacy", False), ("bound-v2", False), ("bound-v2-coherent-coverage/v1", True),
     ("bound-v2-coherent-coverage/v2", True), ("bound-v2-coherent-coverage/v3", True),
+    ("bound-v2-coherent-coverage/v4", True),
 ])
 def test_old_aggregate_cache_authority_is_unusable_but_retained(legacy_version, had_complete_context):
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (

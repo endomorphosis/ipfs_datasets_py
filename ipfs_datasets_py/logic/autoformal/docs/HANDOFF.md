@@ -1,8 +1,44 @@
 # Current handoff
 
+## Lean policy and independent review evidence
+
+LIR-14 and LIR-15 use `lean-kernel-verification/v7` and
+`bound-v2-coherent-coverage/v5` for new proof credit. Previously a capability
+probe could change the policy used to check the submitted source. A runner
+could also withdraw an approval while a proof was in flight and still
+receive a successful result. The backend snapshots one policy before the
+first callback, uses it throughout verification and checks for changes
+before dispatch and publication. The theorem reader now handles binders
+immediately after the name, including implicit and instance arguments.
+
+Both lists of approved dependencies must appear explicitly in the
+toolchain metadata, even when empty. The [fictional v6 receipt](../../../../tests/fixtures/legal_ir/proof_cache/verifier_v6/fictional_bound_proof_record.json)
+records the previous behavior. The verifier read object keys as approved
+imports even though their values were false. The existing storage path can
+still read this record. It cannot authorize current proof reuse. Keep the
+original receipts and aggregate rows under their recorded identities.
+
+For LIR-05 and LIR-06, the [review contract](ARCHITECTURE.md#proof-and-review-input-integrity)
+now excludes standalone producer inventories and both current and prior
+unsigned declarations as sole evidence of independent review. A separate
+record may still cite those materials. The two §7214 worksheets remain
+alternatives for one occurrence. No new governing edition, interpretation,
+definition or review decision was supplied.
+
+The 61 focused proof cases had 22 failures before the changes, including
+the retirement controls. The 48 signed review cases had eight. All 109
+passed after the changes. Six isolated local software selections passed
+2,869 distinct tests, including those cases. One optional Z3 case skipped.
+These runs used pytest without project conftests. The next checks are the
+existing native proof-cache round trip and managed persistence tests when
+their respective resources are selected. The earlier sliced registry
+run retains its original inputs and result.
+
 ## Lean verifier v6 and independent review evidence
 
-LIR-14 and LIR-15 now require `lean-kernel-verification/v6` for new
+This section records the previous qualification.
+
+LIR-14 and LIR-15 required `lean-kernel-verification/v6` for new
 accepted receipts and `bound-v2-coherent-coverage/v4` for current aggregate
 proof coverage. An escaped import could disappear during scanning. A
 theorem inside an unrecognized namespace or syntax quotation could be

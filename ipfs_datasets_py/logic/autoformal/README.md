@@ -2,7 +2,16 @@
 
 ## Current Lean verifier profile
 
-New accepted Lean receipts and proof-cache reuse require `lean-kernel-verification/v6`. A single bound dependency report must appear on stdout. The verifier checks decoded diagnostics on both streams, including named Lean errors, and refuses ambiguous imports and declaration scopes. LF and CRLF delimit records. Unicode separators inside JSON strings remain data. The receipt format stays `lean-kernel-receipt/v3` and the adapter stays `LeanKernelBackend@1`. Verifier v2 through v5 records remain readable for inspection and cannot authorize reuse. The aggregate projection now requires `bound-v2-coherent-coverage/v4`. See [current acceptance rules](docs/HANDOFF.md#lean-diagnostic-records-and-cache-reuse) and [the earlier v3 qualification](docs/HANDOFF.md#evidence610--current-lean-verifier-profile).
+New proof receipts and cache reuse require `lean-kernel-verification/v7`.
+The backend fixes the approved axioms and imports before observing the
+toolchain. It checks that policy again before dispatch and before returning
+success. The verifier requires one bound dependency report on stdout and
+checks decoded diagnostics on both streams. LF and CRLF delimit records.
+Unicode separators in JSON strings remain data.
+
+The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
+`LeanKernelBackend@1`. Verifier v2 through v6 receipts remain readable as
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v5`. See [current acceptance rules](docs/HANDOFF.md#lean-policy-and-independent-review-evidence) and [the earlier v3 qualification](docs/HANDOFF.md#evidence610--current-lean-verifier-profile).
 
 ## Authenticated checkpoint continuation — local software implementation
 

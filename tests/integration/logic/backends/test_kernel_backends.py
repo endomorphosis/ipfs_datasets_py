@@ -1327,7 +1327,8 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the v5 stderr checks: d696ce1c6734de5b6853a05dc59b03a252cf31ff7a142df6442d19371a4e0038
 # Before strict sequence replay and manifest checks: 9b2fbaf17aa0b8a3c6e6d22a6889020986959e27980703658bd9595805e13011
 # Before the verifier-v5 archival fixture: d62cf0e28d807b5d793a16ee5a2ecdbb8eee7b6b076c89856e3506d5850c9dd3
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "dd3b5d19cf8537f3c61ae904e51e556c94aaa44b7505897c91d6ac53f355200a"
+# Before the verifier-v6 archival fixture: dd3b5d19cf8537f3c61ae904e51e556c94aaa44b7505897c91d6ac53f355200a
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "6e1b2be33bf690273e5885b02cee326abaf033038df1f620167f1b095e75f9cb"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -1483,7 +1484,7 @@ def _assert_lean_native_v3_proof_cache_round_trip(
         expected_proposition=obligation.statement, bounds=bounds))
     assert profile_outcome.result.status is ResultStatus.PROVED and profile_outcome.receipt.accepted
     assert profile_outcome.receipt.native_identity.actual_version == version
-    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v6"
+    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v7"
     context = dict(schema_version=LEGAL_PROOF_CONTEXT_SCHEMA_VERSION, jurisdiction="fictional",
         interpretation_digest=stable_digest({"fictional_interpretation": 1}),
         dependency_versions={"fictional-definition": stable_digest({"definition": 1}),
@@ -2060,7 +2061,7 @@ def test_lean_fresh_backend_receipt_explicitly_binds_current_verification_profil
 @pytest.mark.parametrize("profile", [None, "lean-kernel-verification/v0", True, {}, [], 1,
                                     "lean-kernel-verification/v1", "lean-kernel-verification/v2",
                                     "lean-kernel-verification/v3", "lean-kernel-verification/v4",
-                                    "lean-kernel-verification/v5"])
+                                    "lean-kernel-verification/v5", "lean-kernel-verification/v6"])
 def test_lean_old_or_wrong_verification_profile_cannot_be_reissued_as_current(profile):
     outcome, _, _ = _bound_lean_outcome()
     value = copy.deepcopy(outcome.receipt.to_dict())
@@ -3293,3 +3294,117 @@ def test_lean_partial_or_unmatched_namespace_close_cannot_change_the_selected_sc
               "theorem wanted : True := by trivial\n")
     with pytest.raises(LeanKernelError):
         _bound_lean_outcome(source=source)
+
+
+@pytest.mark.parametrize("field", ["approved_axioms", "approved_imports"])
+@pytest.mark.parametrize("shape", ["absent", "mapping", "text", "empty-map", "list"])
+def test_lean_policy_replay_requires_explicit_allowlist_arrays(field, shape):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    source = "theorem wanted : True := by trivial\n"
+    approved = () if field == "approved_axioms" and shape in {"absent", "empty-map"} else ("X",)
+    imports = () if field == "approved_imports" and shape in {"absent", "empty-map"} else ("Y",)
+    runner, _ = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    backend = LeanKernelBackend(runner=runner, native_identity_probe=_fictional_native_identity,
+        native_probe=lambda: _available_native("lean", "lean"),
+        approved_axioms=approved, approved_imports=imports)
+    request = _request(family="lean4", encoding="lean4", source=source,
+        expected_declaration="wanted", expected_proposition="True")
+    receipt = backend.run(request).receipt
+    assert receipt.accepted and receipt.axiom_policy_digest == lean.lean_axiom_policy_digest(approved, imports)
+    wire = receipt.to_dict()
+    metadata = wire["toolchain"]["metadata"]
+    names = metadata[field]
+    if shape == "list":
+        assert LeanKernelReceipt.from_dict(wire).to_dict() == wire
+        return
+    if shape == "absent":
+        del metadata[field]
+    elif shape == "text":
+        metadata[field], = names
+    else:
+        metadata[field] = {name: False for name in names}
+    wire["receipt_id"] = "lean-kernel-receipt:" + stable_digest(
+        {key: value for key, value in wire.items() if key != "receipt_id"})
+    with pytest.raises(LeanKernelError, match="policy|approved"):
+        LeanKernelReceipt.from_dict(wire)
+
+
+@pytest.mark.parametrize("change", ["allow-axiom", "allow-import", "withdraw-axiom", "unchanged"])
+def test_lean_capability_observation_cannot_reselect_proof_policy(change):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    requires_module = change == "allow-import"
+    source = ("import Unreviewed\n" if requires_module else "") + "theorem wanted : True := by trivial\n"
+    report = ("'wanted' does not depend on any axioms" if requires_module
+              else "'wanted' depends on axioms: [Classical.choice]")
+    runner, calls = _process_runner(_axiom_message(report))
+
+    def observe():
+        if change == "allow-axiom":
+            backend.approved_axioms = ("Classical.choice",)
+        elif change == "allow-import":
+            backend.approved_imports = ("Unreviewed",)
+        elif change == "withdraw-axiom":
+            backend.approved_axioms = ()
+        backend.axiom_policy_digest = lean.lean_axiom_policy_digest(
+            backend.approved_axioms, backend.approved_imports)
+        return _available_native("lean", "lean")
+
+    approved = ("Classical.choice",) if change in {"withdraw-axiom", "unchanged"} else ()
+    backend = LeanKernelBackend(runner=runner, native_probe=observe,
+        native_identity_probe=_fictional_native_identity, approved_axioms=approved)
+    request = _request(family="lean4", encoding="lean4", source=source,
+        expected_declaration="wanted", expected_proposition="True")
+    if change == "unchanged":
+        assert backend.run(request).receipt.accepted and len(calls) == 1
+        return
+    with pytest.raises(LeanKernelError, match="policy"):
+        backend.run(request)
+    assert calls == []
+
+
+@pytest.mark.parametrize("phase", ["identity", "compiler", "after-compile"])
+def test_lean_current_policy_withdrawal_prevents_success(phase):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    runner, calls = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    probes = []
+
+    def withdraw():
+        backend.approved_imports = ()
+        backend.axiom_policy_digest = lean.lean_axiom_policy_digest((), ())
+
+    def identity():
+        probes.append(True)
+        if phase == "identity" or phase == "after-compile" and len(probes) == 2:
+            withdraw()
+        return _fictional_native_identity()
+
+    class WithdrawingRunner(BoundedToolRunner):
+        def run(self, request, **kwargs):
+            result = runner.run(request, **kwargs)
+            if phase == "compiler":
+                withdraw()
+            return result
+
+    backend = LeanKernelBackend(runner=WithdrawingRunner(), native_identity_probe=identity,
+        native_probe=lambda: _available_native("lean", "lean"))
+    request = _request(family="lean4", encoding="lean4",
+        source="import Init\ntheorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True")
+    with pytest.raises(LeanKernelError, match="policy"):
+        backend.run(request)
+    assert len(calls) == int(phase != "identity")
+
+
+@pytest.mark.parametrize("opener,closer", [("{", "}"), ("⦃", "⦄"), ("[", "]"), ("(", ")")])
+def test_lean_adjacent_binder_does_not_change_the_declaration_name(opener, closer):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    binder = "i : Inhabited Nat" if opener == "[" else "P : Prop"
+    source = f"theorem wanted{opener}{binder}{closer} : True := by trivial\n"
+    assert lean.extract_lean_theorem_name(source) == "wanted"
+    assert lean.extract_generated_proof(source, "wanted") == source.strip()
+    with pytest.raises(LeanKernelError, match="one source theorem"):
+        lean.extract_generated_proof(source, "want")
