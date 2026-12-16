@@ -6011,3 +6011,28 @@ misplaced dates, and resealed changes to anchors and profile pins.
 Statutory review and native proof authority remain pending.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/inclusive-calendar-source-grounding-qualification.json.DATA)
+
+## Proof cache rollback and retention scoring
+
+For a legacy disk cache, `LegalProofCache.put` writes the pending selector
+snapshot before publishing the record to memory or the shadow repository.
+If both attempts to replace the index fail, the caller receives the error.
+Rollback removes only a payload created by that write. A filesystem error
+while checking for an earlier payload stops the write. An exact-CID disk
+read in another cache waits for the writer to finish. The tests cover
+synchronous failures and concurrent lookups. Recovery after a machine
+loses power between file replacements remains unverified.
+
+The local proof, cache and storage step passed 1,074 cases with four native
+cases deselected. A separate run passed three native Lean 4.34.1 controls,
+including the fictional disk-cache round trip. The namespaced test was
+outside these three. None of the fixtures grants statutory approval.
+
+`compare_reviewed_source_span_retention` validates both saved panels
+before scoring either one. The baseline scored the first panel despite
+two invalid admission snapshots and an incomplete output list in separate
+second-panel controls. All three now reject before scoring. Two disjoint
+local selections passed 41 and 14 cases. These checks cover saved evidence.
+Current TRAIN admission and review signatures were not replayed.
+
+[Qualification and recovery record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/proof-cache-rollback-and-retention-qualification.json.DATA)

@@ -1078,23 +1078,39 @@ class LegalProofCache:
                     # Load the current committed selection before the new record exists.
                     prior_indexes = self._records, self._profile_index, self._source_index
                     self._reload_disk_cache()
+                created_record = None
                 try:
+                    record_path = self._record_path(record.content_cid) if legacy_index else None
+                    missing = False
+                    if record_path is not None:
+                        # Unknown metadata must never authorize rollback of an existing CID.
+                        try:
+                            os.lstat(record_path)
+                        except FileNotFoundError:
+                            missing = True
                     self._persist_record(record)
-                except BaseException:
+                    if missing:
+                        created_record = record_path
+                    # DQK-067 leaves mutable JSON untouched after cutover.
+                    if legacy_index:
+                        self._persist_index(record)
+                except BaseException as error:
                     if prior_indexes is not None:
                         self._records, self._profile_index, self._source_index = prior_indexes
                         self._disk_selectors_need_reload = True
+                    if created_record is not None and isinstance(error, Exception):
+                        # A cold cache can discover a record without an explicit
+                        # selector. Remove only the payload of this failed put.
+                        created_record.unlink(missing_ok=True)
                     raise
                 self._index_record(record)
-                # DQK-067 leaves mutable JSON untouched after cutover.
-                if legacy_index:
+                if record_path is not None:
+                    # The replacement already committed. Losing its stamp
+                    # requires a reload; it cannot undo the durable selection.
                     try:
-                        self._persist_index()
-                    except Exception:
-                        try:
-                            self._persist_index()
-                        except Exception:
-                            pass
+                        self._disk_index_stamp = self._current_disk_index_stamp()
+                    except OSError:
+                        self._disk_selectors_need_reload = True
         self._shadow_write(record)
         return record
 
@@ -1107,13 +1123,15 @@ class LegalProofCache:
             if record is not None:
                 self._hits += 1
                 return record.verify_integrity()
-            path = self._record_path(cid)
-            if path is None or not path.is_file():
-                self._misses += 1
-                raise LegalProofCacheError(
-                    f"proof record not found for content_cid={cid!r}"
-                )
-            record = self._load_record_file(path)
+            # A writer may still roll this payload back if its index write fails.
+            with self._disk_cache_lock(exclusive=False):
+                path = self._record_path(cid)
+                if path is None or not path.is_file():
+                    self._misses += 1
+                    raise LegalProofCacheError(
+                        f"proof record not found for content_cid={cid!r}"
+                    )
+                record = self._load_record_file(path)
             if record.content_cid != cid:
                 raise LegalProofIntegrityError(
                     "on-disk proof record CID does not match requested CID"
@@ -1192,8 +1210,9 @@ class LegalProofCache:
         with self._lock:
             if cid in self._records:
                 return True
-            path = self._record_path(cid)
-            return path is not None and path.is_file()
+            with self._disk_cache_lock(exclusive=False):
+                path = self._record_path(cid)
+                return path is not None and path.is_file()
 
     def profiles(self) -> tuple[str, ...]:
         with self._lock:
@@ -1364,7 +1383,7 @@ class LegalProofCache:
             return
         _atomic_write_json(path, record.to_dict())
 
-    def _persist_index(self) -> None:
+    def _persist_index(self, record: LegalProofRecord) -> None:
         path = self._index_path()
         if path is None:
             return
@@ -1398,17 +1417,21 @@ class LegalProofCache:
                     repo.assert_json_rewrite_allowed(
                         "legal_ir", path=str(path), backend=self._shadow_backend
                     )
-        _atomic_write_json(path, self._index_snapshot())
-        self._disk_index_stamp = self._current_disk_index_stamp()
+        payload = self._index_snapshot(pending=record)
+        try:
+            _atomic_write_json(path, payload)
+        except OSError:
+            _atomic_write_json(path, payload)
 
-    def _index_snapshot(self) -> dict[str, Any]:
-        return {
+    def _index_snapshot(self, *, pending: LegalProofRecord | None = None) -> dict[str, Any]:
+        cids = self._records.keys()
+        snapshot = {
             "interface": LEGAL_PROOF_CACHE_INTERFACE,
             "profiles": {
                 profile: cid
                 for profile, cid in sorted(self._profile_index.items())
             },
-            "record_cids": sorted(self._records),
+            "record_cids": sorted(cids if pending is None else cids | {pending.content_cid}),
             "schema_version": LEGAL_PROOF_INDEX_SCHEMA_VERSION,
             "source_digests": {
                 digest: {
@@ -1418,6 +1441,10 @@ class LegalProofCache:
                 for digest, profiles in sorted(self._source_index.items())
             },
         }
+        if pending is not None:
+            snapshot["profiles"][pending.profile] = pending.content_cid
+            snapshot["source_digests"].setdefault(pending.source_digest, {})[pending.profile] = pending.content_cid
+        return snapshot
 
     def export_index_json_compat(self, path: Path | str | None = None) -> dict[str, Any]:
         """Explicit legacy index.json export (DQK-067 compatibility only)."""

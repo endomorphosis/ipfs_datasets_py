@@ -1183,11 +1183,12 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 
 
 # Historical fixture pins: 158b5f0c0a25ea42778f0a718477eaa0a6b8c4f053f3987ef3cd8e5517f82b23
-# before 51d2c414, then 27ede074ceb68cd91d50eada99b9c6f02216607e22610bc63db4fde69e17fb4c.
+# before 51d2c414, then 27ede074ceb68cd91d50eada99b9c6f02216607e22610bc63db4fde69e17fb4c
+# and d688db76fe055cdaf324c14b9da40dd112629f3f98a060b035d1c3f8c1c984f1.
 # Current reviewed constructors explicitly bind the current verifier profile;
 # negative cache controls changed the complete owner. This pin never follows edits itself.
 # The two fixture constructors used below retain their exact previous ASTs.
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "d688db76fe055cdaf324c14b9da40dd112629f3f98a060b035d1c3f8c1c984f1"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "dc588ebbea36fed73ff96a7050ace9674c43ecd1a4ff2f60aa2a2cacda4131e8"
 
 
 def _load_native_proof_cache_fixture_owner():

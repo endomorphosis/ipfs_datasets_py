@@ -2127,6 +2127,202 @@ def test_failed_record_replace_preserves_committed_cache_indexes(tmp_path: Path,
     assert reopened.get(replacement.content_cid).to_dict() == replacement.to_dict()
 
 
+@pytest.mark.parametrize("scenario", ["first-write", "same-selector", "new-profile", "new-source", "archived-cid"])
+def test_failed_index_replace_preserves_committed_proof_selection(tmp_path, monkeypatch, scenario):
+    import os
+
+    root = tmp_path / "cache"
+    cache = LegalProofCache(root=root)
+    artifact = _legal_artifact()
+    replacement_artifact = artifact
+    if scenario == "new-source":
+        replacement_artifact = _legal_artifact(_reviewed_fixture(text="Agency shall publish revised notices."))
+    profile = "legal-new" if scenario == "new-profile" else "legal-strict"
+    revision = LegalProofRecord.build(replacement_artifact, profile=profile, jurisdiction="fictional-revision")
+    if scenario == "archived-cid":
+        cache.put(revision)
+    previous = None
+    if scenario != "first-write":
+        previous = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-current")
+        assert revision.content_cid != previous.content_cid
+    observer = LegalProofCache(root=root)
+    before = {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    initial_cids = cache.cids()
+    replace_file = os.replace
+    writes, projections = [], []
+
+    def refuse_selector(source, target, **kwargs):
+        if target == root / "index.json":
+            assert Path(source).is_file()
+            writes.append(target)
+            raise OSError("could not replace the proof index")
+        return replace_file(source, target, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", refuse_selector)
+        patch.setattr(cache, "_shadow_write", projections.append)
+        with pytest.raises(OSError, match="could not replace the proof index"):
+            cache.put(revision)
+    assert len(writes) == 2
+    assert not projections
+    assert {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
+    for view in (cache, observer, LegalProofCache(root=root)):
+        assert view.cids() == initial_cids
+        assert view.contains(revision.content_cid) is (scenario == "archived-cid")
+        if previous is not None:
+            assert view.get_by_profile(previous.profile).content_cid == previous.content_cid
+            assert view.get_by_source_digest(previous.source_digest).content_cid == previous.content_cid
+        if previous is None or revision.profile != previous.profile:
+            with pytest.raises(LegalProofCacheError, match="no proof record indexed"):
+                view.get_by_profile(revision.profile)
+        if previous is None or revision.source_digest != previous.source_digest:
+            with pytest.raises(LegalProofCacheError, match="no proof record for source_digest"):
+                view.get_by_source_digest(revision.source_digest)
+
+    assert cache.put(revision).to_dict() == revision.to_dict()
+    for view in (cache, observer, LegalProofCache(root=root)):
+        assert view.get_by_profile(revision.profile).content_cid == revision.content_cid
+        assert view.get_by_source_digest(revision.source_digest, profile=revision.profile).content_cid == revision.content_cid
+
+
+def test_record_metadata_error_cannot_remove_a_committed_proof(tmp_path, monkeypatch):
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    stored = cache.put(_legal_artifact(), profile="legal-strict")
+    path = tmp_path / "records" / f"{stored.content_cid}.json"
+    original = path.read_bytes()
+    lstat, replace_file = os.lstat, os.replace
+
+    def fail_metadata(target, **kwargs):
+        if target == path:
+            raise OSError("record metadata unavailable")
+        return lstat(target, **kwargs)
+
+    def fail_selector(source, target, **kwargs):
+        if target == tmp_path / "index.json":
+            raise OSError("index unavailable")
+        return replace_file(source, target, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "lstat", fail_metadata)
+        patch.setattr(os, "replace", fail_selector)
+        with pytest.raises(OSError) as failure:
+            cache.put(stored)
+    assert path.is_file() and path.read_bytes() == original
+    assert str(failure.value) == "record metadata unavailable"
+    reopened = LegalProofCache(root=tmp_path)
+    assert reopened.get_by_profile(stored.profile).to_dict() == stored.to_dict()
+
+
+@pytest.mark.parametrize("operation", ["contains", "get"])
+def test_other_cache_cannot_read_a_record_during_index_rollback(tmp_path, monkeypatch, operation):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    from threading import Event
+
+    writer = LegalProofCache(root=tmp_path)
+    observer = LegalProofCache(root=tmp_path)
+    record = LegalProofRecord.build(_legal_artifact(), profile="legal-strict")
+    cid = record.content_cid
+    staged, reading = Event(), Event()
+    lock = observer._disk_cache_lock
+
+    @contextmanager
+    def observe_read_lock(*, exclusive):
+        assert not exclusive
+        reading.set()
+        with lock(exclusive=False):
+            yield
+
+    def fail_index(*args):
+        assert (tmp_path / "records" / f"{cid}.json").is_file()
+        staged.set()
+        assert reading.wait(10)
+        raise OSError("index unavailable")
+
+    def lookup():
+        assert staged.wait(10)
+        try:
+            if operation == "contains":
+                return observer.contains(cid)
+            try:
+                observer.get(cid)
+            except LegalProofCacheError as exc:
+                assert "not found" in str(exc)
+                return False
+            return True
+        finally:
+            # An unlocked read can finish while the writer still owns the directory.
+            reading.set()
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as pool:
+        patch.setattr(observer, "_disk_cache_lock", observe_read_lock)
+        patch.setattr(writer, "_persist_index", fail_index)
+        result = pool.submit(lookup)
+        with pytest.raises(OSError, match="index unavailable"):
+            writer.put(record)
+        assert result.result(timeout=10) is False
+    assert not observer.contains(cid) and not observer.cids()
+    writer.put(record)
+    assert observer.contains(cid)
+    assert observer.get(cid).to_dict() == record.to_dict()
+
+
+def test_transient_index_replace_failure_can_commit_on_the_second_attempt(tmp_path, monkeypatch):
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    previous = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-original")
+    revision = LegalProofRecord.build(artifact, profile=previous.profile, jurisdiction="fictional-revision")
+    replace_file = os.replace
+    attempts = []
+
+    def refuse_first_selector(source, target, **kwargs):
+        if target == tmp_path / "index.json":
+            attempts.append(target)
+            if len(attempts) == 1:
+                raise OSError("transient index replacement failure")
+        return replace_file(source, target, **kwargs)
+
+    monkeypatch.setattr(os, "replace", refuse_first_selector)
+    assert cache.put(revision).to_dict() == revision.to_dict()
+    assert len(attempts) == 2
+    assert cache.get_by_profile(revision.profile).content_cid == revision.content_cid
+    assert LegalProofCache(root=tmp_path).get_by_profile(revision.profile).content_cid == revision.content_cid
+
+
+def test_index_stamp_failure_after_commit_keeps_the_committed_proof(tmp_path, monkeypatch):
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    previous = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-original")
+    revision = LegalProofRecord.build(artifact, profile=previous.profile, jurisdiction="fictional-revision")
+    replace_file, original_stamp = os.replace, cache._current_disk_index_stamp
+    replacements = []
+
+    def observe_selector(source, target, **kwargs):
+        result = replace_file(source, target, **kwargs)
+        if target == tmp_path / "index.json":
+            replacements.append(target)
+        return result
+
+    def fail_stamp():
+        if replacements:
+            raise OSError("index metadata temporarily unavailable")
+        return original_stamp()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", observe_selector)
+        patch.setattr(cache, "_current_disk_index_stamp", fail_stamp)
+        assert cache.put(revision).to_dict() == revision.to_dict()
+    assert len(replacements) == 1
+    assert cache.get_by_profile(revision.profile).content_cid == revision.content_cid
+    assert LegalProofCache(root=tmp_path).get_by_profile(revision.profile).content_cid == revision.content_cid
+
+
 @pytest.mark.parametrize("with_index", [True, False], ids=["with-index", "without-index"])
 def test_reload_rejects_renamed_record_without_losing_verified_indexes(
     tmp_path: Path, with_index: bool

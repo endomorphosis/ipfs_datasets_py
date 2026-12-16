@@ -1943,6 +1943,34 @@ def test_reviewed_retention_rechecks_both_pinned_observed_admission_rows(
         _compare_reviewed_retention(*panels)
 
 
+@pytest.mark.parametrize("damage,error_match", (
+    ("admission_before", "retention producer or admission commitment differs"),
+    ("admission_after", "retention producer or admission commitment differs"),
+    ("producer_outputs", "retention requires a complete ordered output"),
+))
+def test_reviewed_retention_validates_second_panel_before_scoring_first(
+        reviewed_retention_artifacts, damage, error_match, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    before, after, _ = reviewed_retention_artifacts
+    offered = after.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    if damage == "producer_outputs":
+        payload[damage].pop()
+        changed = _reseal_reviewed_retention(after, offered)
+    else:
+        payload[damage]["permitted_uses"].remove("heldout_evaluation")
+        # Preserve the common frozen admission pin and recompute the outer
+        # commitment, so this exercises the inner observation check.
+        offered["metadata"]["content_sha256"] = _producer_digest(payload)
+        changed = type(after).from_dict(offered)
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+        lambda *_: pytest.fail("a malformed second panel reached comparison scoring"))
+    with pytest.raises(ValueError, match=error_match):
+        _compare_reviewed_retention(before, changed)
+
+
 @pytest.mark.parametrize("signal", ("kernel_or_deterministic_trusted", "verified_counterexample"))
 def test_reviewed_retention_proof_feedback_cannot_relabel_wrong_interpretation(signal):
     _, _, _, _, rows, _, options = _producer_public_heldout_case()

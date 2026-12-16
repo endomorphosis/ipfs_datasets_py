@@ -2483,7 +2483,7 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
 
     rich_retention = "rich_training_context" in prior_config
 
-    def rescore(artifact, offered, payload, config, *, validate_only=False):
+    def validate_panel(artifact, payload, config):
         references = payload["reference_population"]
         outputs = payload.get("producer_outputs")
         require(type(outputs) is list and len(outputs) == len(references)
@@ -2534,20 +2534,20 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                     state_hash=stable_digest(config["checkpoint_declarations"]),
                     metric_schema=COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA, configuration=config),
                 "retention evaluation cache key differs from its complete observation")
-        if validate_only:
-            return None
+
+    def rescore(offered, payload):
         report = evaluate_complete_norm_payloads([dict(case_id=row["id"], reference=row["canonical_ir"],
             candidate=output["candidate"], outcome=output["outcome"])
-            for row, output in zip(references, outputs, strict=True)])
+            for row, output in zip(payload["reference_population"], payload["producer_outputs"], strict=True)])
         require(report == payload.get("comparison") == offered["metrics"].get("complete_norm_payload"),
                 "stored retention scores differ from complete rescoring")
         return report
 
+    # Authenticate both saved observations before any scorer call, including
+    # validation of retained TRAIN references in a rich comparison.
+    validate_panel(before, prior_payload, prior_config)
+    validate_panel(after, next_payload, next_config)
     if rich_retention:
-        # Authenticate both saved observation commitments before any metric
-        # call, including validation of the retained TRAIN reference payloads.
-        rescore(before, previous, prior_payload, prior_config, validate_only=True)
-        rescore(after, current, next_payload, next_config, validate_only=True)
         training_references = {}
         for records in prior_config["retrieved_examples"].values():
             for record in records:
@@ -2563,8 +2563,8 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
             raise InvalidEvaluationArtifactError(
                 "complete canonical saved TRAIN reference payloads required") from error
 
-    prior_scores = rescore(before, previous, prior_payload, prior_config)
-    next_scores = rescore(after, current, next_payload, next_config)
+    prior_scores = rescore(previous, prior_payload)
+    next_scores = rescore(current, next_payload)
     labels = {(1, 1): "retained", (1, 0): "lost", (0, 1): "gained", (0, 0): "still_incorrect"}
     counts = dict.fromkeys(labels.values(), 0)
     cases = []
