@@ -7006,6 +7006,27 @@ still requires independently reviewed source and meaning decisions.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/signed-review-and-parent-response-qualification.json.DATA)
 
+## LIR-17 and LIR-20 · Recheck source and review at context dispatch
+
+A profiled split could assign a held-out query a missing or unrelated
+fingerprint. The direct context callback saw the corresponding TRAIN
+example even when the real query and TRAIN text shared every split
+feature. The [existing context consumer](guides/legal_source_span_consumer_binding.md#held-out-evaluation-with-reviewed-train-examples)
+now replays the enrolled query's source fingerprint. Older unprofiled
+splits retain their content-hash check.
+
+Eight V2 and V3 cases reproduced the false dispatch, and four authentic
+controls passed on the previous code. All 12 cases passed with the fix.
+A separate V4 test exercised the aggregate callback without Torch.
+Two source-bound tests carried a signed fictional nested definition
+correction through both unchanged normative uses. The saved context was
+refused before dispatch when the governing observation changed. The
+closing replay withheld the result when that observation changed inside
+the callback. A fresh TRAIN binding exposed the corrected definition.
+The existing reviewed-retrieval CI step selects the entire owning module.
+These fixture results leave substantive statutory review and model
+qualification open.
+
 ## LIR-20 · Keep held-out answers out of reviewed retrieval
 
 A fictional training example could carry the query's typed expression as

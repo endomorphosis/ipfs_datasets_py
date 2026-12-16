@@ -642,8 +642,8 @@ def _consume_reviewed_contexts(binding, training_rows, *, split_manifest,
         _require(query["id"] not in seen, "unique rich query IDs required")
         seen.add(query["id"])
         enrolled = examples.get(query["id"])
-        _require(enrolled is not None and enrolled.content_hash == bound.splits._content_hash(query["source_text"]),
-                 "query source differs from enrolled split source")
+        _require(enrolled is not None, "query source differs from enrolled split source")
+        bound._check_split_example_source(enrolled, query["source_text"], manifest.metadata, reviewed=True)
 
     def construct(rows):
         # Only the existing consumer supplies these detached, revalidated rows.

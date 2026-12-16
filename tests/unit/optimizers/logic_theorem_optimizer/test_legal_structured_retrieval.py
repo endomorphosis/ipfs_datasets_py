@@ -1538,3 +1538,163 @@ def test_nested_definition_choice_reaches_only_selected_rich_context(choice):
     assert payload["binding_receipt"]["training_mask"] == payload["binding_receipt"]["evaluation_gold_mask"] == 0
     assert not any(payload[key] for key in ("query_target_access", "training_executed",
                                             "legal_applicability_established", "corpus_admitted"))
+
+
+@pytest.mark.parametrize("version", ("v2", "v3"))
+@pytest.mark.parametrize("profile", ("token", "unicode"))
+@pytest.mark.parametrize("fingerprint", ("authentic", "unrelated", "omitted"))
+def test_rich_context_replays_the_enrolled_query_fingerprint(version, profile, fingerprint):
+    from dataclasses import replace
+    import unicodedata
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as bound
+
+    case = _reviewed_rich_case(version=version)
+    _, _, _, _, training, options, _, queries, selections = case
+    query = queries[0]
+    selected = next(row for row in training if row["id"] == selections[0]["retrieved_ids"][0])
+    if fingerprint != "authentic":
+        query["source_text"] = selected["source_text"] + "!"
+        selections[0]["source_sha256"] = hashlib.sha256(query["source_text"].encode()).hexdigest()
+    metadata = {"near_duplicate_jaccard_threshold": 0.82,
+                "campaign_split_profile": splits.DEDUPLICATED_CAMPAIGN_SPLIT_PROFILE}
+    if profile == "unicode":
+        metadata.update(campaign_split_profile=splits.UNICODE_CAMPAIGN_SPLIT_PROFILE,
+                        unicode_data_version=unicodedata.unidata_version)
+    manifest = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
+    texts = {row["id"]: row["source_text"] for row in [*training, *queries]}
+    examples = []
+    for example in manifest.examples:
+        identity = example.sample_id
+        digest, features = splits.legal_ir_split_source_fingerprint(texts[identity], metadata=metadata)
+        if identity == query["id"] and fingerprint != "authentic":
+            features = () if fingerprint == "omitted" else splits.legal_ir_split_source_fingerprint(
+                "distant pulsars", metadata=metadata)[1]
+        examples.append(replace(example, content_hash=digest, token_fingerprint=features))
+    manifest = replace(manifest, examples=tuple(examples), metadata=metadata)
+    splits.require_legal_ir_split_guard(manifest)
+    options["split_manifest"] = manifest.to_dict()
+    options["expected_split_manifest_sha256"] = case[0].digest(options["split_manifest"])
+    binding = getattr(bound, "prepare_reviewed_source_span_consumer_binding_" + version)(training, **options)
+    assert binding.receipt()["status"] == "ready"
+    case = (*case[:6], binding, queries, selections)
+    calls = []
+    if fingerprint == "authentic":
+        _consume_rich(case, calls.append, version=version)
+        assert len(calls) == 1 and calls[0]["rows"][0]["source_text"] == query["source_text"]
+        assert calls[0]["query_target_access"] is False
+        return
+
+    query_hash, actual = splits.legal_ir_split_source_fingerprint(query["source_text"], metadata=metadata)
+    train_hash, expected = splits.legal_ir_split_source_fingerprint(selected["source_text"], metadata=metadata)
+    assert query_hash != train_hash and actual == expected and actual
+    honest = replace(manifest, examples=tuple(
+        replace(example, token_fingerprint=actual) if example.sample_id == query["id"] else example
+        for example in manifest.examples))
+    with pytest.raises(splits.LegalIRSplitError):
+        splits.require_legal_ir_split_guard(honest)
+    with pytest.raises(ValueError, match="source fingerprint differs from split manifest example"):
+        _consume_rich(case, calls.append, version=version)
+    assert calls == []
+
+
+@pytest.mark.parametrize("invalidation_point", ("before-callback", "inside-callback"))
+def test_rich_context_requires_fresh_binding_after_nested_governing_correction(tmp_path_factory, invalidation_point):
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as fixture
+
+    seed, successor = fixture.nested_governing_correction.__wrapped__(tmp_path_factory)
+    dependent, parent, duty, permission = seed["case"]["declaration"]["units"]
+    selected_units = [duty["unit_id"], permission["unit_id"]]
+
+    def prepare(current):
+        case = _reviewed_rich_case(version="v3", current=current["case"])
+        _, _, _, _, rows, options, _, queries, selections = case
+        by_unit = {row["unit_id"]: row for row in rows}
+        selections[0]["retrieved_ids"] = [by_unit[key]["id"] for key in selected_units]
+        replay = fixture._component_inputs(current)
+        binding = fixture.owner.prepare_reviewed_source_span_consumer_binding_v3(
+            rows, **options, bound_component_inputs=replay)
+        assert binding.receipt()["status"] == "ready"
+        return (*case[:6], binding, queries, selections), by_unit, {
+            "bound_component_inputs": replay,
+            "expected_bound_component_inputs_sha256": fixture.owner.reviewed_admission_inputs_sha256(replay),
+        }
+
+    old, before, old_replay = prepare(seed)
+    fresh, after, fresh_replay = prepare(successor)
+    parent_unit = parent["unit_id"]
+    assert before[parent_unit]["canonical_ir"] != after[parent_unit]["canonical_ir"]
+    assert all(before[unit_id] == after[unit_id] for unit_id in selected_units)
+    assert old[6].receipt()["admission_identity_sha256"] != fresh[6].receipt()["admission_identity_sha256"]
+    expected_units = {*selected_units, dependent["unit_id"], parent_unit}
+
+    def check_context(payload, rows):
+        examples = {item["unit_id"]: item for item in payload["rows"][0]["examples"]}
+        assert set(examples) == expected_units
+        assert payload["rows"][0]["retrieved_ids"] == [rows[key]["id"] for key in selected_units]
+        for unit_id in expected_units:
+            assert examples[unit_id]["canonical_ir"] == rows[unit_id]["canonical_ir"]
+        assert payload["query_target_access"] is payload["legal_applicability_established"] is False
+
+    old_payload = _consume_rich(old, lambda value: value, version="v3", **old_replay)
+    check_context(old_payload, before)
+    inputs = old[5]["admission_inputs"]
+    artifact = parent["ir_artifact_id"]
+    revised_digest = successor["case"]["observed_artifacts"][artifact]
+    assert revised_digest != inputs["observed_artifact_sha256s"][artifact]
+    callbacks = []
+
+    def observe_correction():
+        inputs["observed_artifact_sha256s"] = {**inputs["observed_artifact_sha256s"], artifact: revised_digest}
+
+    def callback(value):
+        callbacks.append(value)
+        observe_correction()
+        return "superseded context"
+
+    if invalidation_point == "before-callback":
+        observe_correction()
+    with pytest.raises(ValueError, match="reviewed source-span consumer batch is blocked"):
+        _consume_rich(old, callback, version="v3", **old_replay)
+    assert len(callbacks) == int(invalidation_point == "inside-callback")
+    # A current handoff also cannot be combined with the old prepared binding.
+    with pytest.raises(ValueError, match="independent bound component commitment differs"):
+        _consume_rich(old, callbacks.append, version="v3", **fresh_replay)
+    assert len(callbacks) == int(invalidation_point == "inside-callback")
+    new_payload = _consume_rich(fresh, lambda value: value, version="v3", **fresh_replay)
+    check_context(new_payload, after)
+
+
+def test_aggregate_v4_checks_profiled_query_source_before_dispatch(aggregate_v4_software_case):
+    from dataclasses import replace
+
+    case = aggregate_v4_software_case
+    helper, bound = case["helper"], case["bound"]
+    query = case["query_rows"][0]
+    query["source_text"] = case["chosen"]["source_text"] + "!"
+    case["retrieval_rows"][0]["source_sha256"] = helper.source_digest(query["source_text"])
+    manifest = helper.splits.LegalIRSplitManifest.from_mapping(case["split_manifest"])
+    metadata = {**manifest.metadata, "near_duplicate_jaccard_threshold": 0.82}
+    query_hash, actual = helper.splits.legal_ir_split_source_fingerprint(query["source_text"], metadata=metadata)
+    _, selected = helper.splits.legal_ir_split_source_fingerprint(case["chosen"]["source_text"], metadata=metadata)
+    assert actual == selected and actual
+    examples = tuple(replace(example, content_hash=query_hash, token_fingerprint=())
+                     if example.sample_id == query["id"] else example for example in manifest.examples)
+    manifest = replace(manifest, examples=examples, metadata=metadata)
+    helper.splits.require_legal_ir_split_guard(manifest)
+    case["split_manifest"] = manifest.to_dict()
+    for component in case["components"]:
+        rows, admission, exposure = (component[key] for key in ("training_rows", "admission_inputs", "exposure_records"))
+        binding = bound.prepare_reviewed_source_span_consumer_binding_v3(
+            rows, expected_rows_sha256=helper.digest(rows), split_manifest=case["split_manifest"],
+            expected_split_manifest_sha256=helper.digest(case["split_manifest"]), admission_inputs=admission,
+            expected_admission_inputs_sha256=bound.reviewed_admission_inputs_sha256(admission),
+            exposure_records=exposure, expected_exposure_sha256=helper.digest(exposure),
+            operation="training", allow_fictional_fixture=True)
+        assert binding.receipt()["status"] == "ready"
+        component["binding"] = binding
+    calls = []
+    with pytest.raises(ValueError, match="source fingerprint differs from split manifest example"):
+        _consume_aggregate_v4_software(case, calls.append)
+    assert calls == [] and case["torch_attempts"] == []

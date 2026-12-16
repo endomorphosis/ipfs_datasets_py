@@ -122,7 +122,10 @@ The reviewed joint retriever uses the independently pinned split view from
 the start of retrieval. For a fingerprinted split, it recomputes the
 held-out query's token-set or Unicode fingerprint from the exact text
 submitted for ranking. An omitted or substituted fingerprint stops
-ranking. Older unprofiled split views still use their content-hash check.
+ranking. The V2 and V3 rich-context consumers and the V4 aggregate
+consumer also replay this source check before handing complete TRAIN
+examples to a callback. This protects direct callers that supply their
+own ranked IDs. Older unprofiled splits retain their content-hash check.
 
 For reviewed V2, V3 and V4 retrieval, compare the checkpoint’s
 `training_handoff_sha256` with the returned `current_index_handoff_sha256`
@@ -138,7 +141,11 @@ Keep the original checkpoint when refreshing the index. A mismatch
 between observed governing IR and its review stops retrieval. A change
 during projection prevents the result from reaching the caller.
 Use the current endpoint references for subsequent context validation.
-Ranking alone grants no decoder or legal use.
+A superseding governing definition requires a fresh source-bound context
+binding. A changed governing observation invalidates the saved context
+before the callback receives it. If the observation changes inside the callback,
+the closing replay withholds the result. Any callback side effects remain
+the caller's responsibility. Ranking alone grants no decoder or legal use.
 
 For very small positive query temperatures, the reviewed retriever
 subtracts the best selected score before division if the usual float32
