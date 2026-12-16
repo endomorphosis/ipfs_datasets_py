@@ -3268,6 +3268,43 @@ def physical_source_use_whole_norm_control_v2(physical_closure_material_v3):
     return reviewed_physical_whole_norm_control_v2(physical_closure_material_v3)
 
 
+@pytest.mark.parametrize("profile", ("source-only", "physical-v3", "physical-v4"))
+def test_closure_requires_exact_reviewed_source_version_bytes(request, profile):
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as transport
+
+    if profile == "source-only":
+        closure = request.getfixturevalue("closure_component")
+        validate = replay_closure
+    elif profile == "physical-v3":
+        closure = request.getfixturevalue("physical_closure_component_v3")
+        validate = replay_direct_physical_closure_v3
+    else:
+        closure = request.getfixturevalue("physical_source_use_whole_norm_control_v2")["physical_request"]
+
+        def validate(value):
+            raw = transport.encode_parent_replay_value_v1(value,
+                max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+            return release.validate_uscode_release_closure_v4(raw,
+                expected_request_sha256=hashlib.sha256(raw).hexdigest())
+
+    closure = deepcopy(closure)
+    row = next(row for row in closure["artifacts"] if row["family"] == "source_version")
+    version = json.loads(row["payload"])
+    view = version["extracted_view"]
+    assert type(view["character_length"]) is int
+    view["character_length"] = float(view["character_length"])
+    changed = _physical_wire(version)
+    assert version == json.loads(row["payload"])
+    assert changed != row["payload"]
+    row.update(payload=changed, bytes=len(changed), sha256=hashlib.sha256(changed).hexdigest())
+
+    with pytest.raises(release.ReleaseCoordinatorError,
+            match="source version/edition/occurrence component link differs"):
+        validate(closure)
+
+
 def test_physical_v4_complete_source_use_whole_norm_project_is_independently_replayed(
         physical_source_use_whole_norm_control_v2):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release

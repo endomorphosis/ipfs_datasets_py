@@ -6531,3 +6531,19 @@ different pairs. This includes every three-vertex directed graph with
 optional loops as a reference, with two comparisons per reference.
 NetworkX was used only for the independent check. These results do
 not establish legal source correspondence, admission or Lean proof.
+
+## LIR-21 binds release source-version bytes to reviewed admission
+
+The shared corpus-release validator requires each supplied source-version
+artifact to match the exact canonical bytes of the source version replayed
+from its reviewed unit. A recomputed artifact hash covers the supplied bytes.
+The separate comparison ties those bytes to the reviewed declaration,
+including the declared edition and extracted-view coordinates.
+
+The source-only and physical V3/V4 tests cover a character length encoded
+as a float with the same numeric value as the reviewed integer. The previous
+record comparison accepted that artifact after its outer digest was updated.
+The corrected comparison requires the exact bytes of the reviewed version.
+All three regression cases reproduced on the baseline. The corrected local
+cohort passed all 36 cases, with the retained source-only and physical
+replays, consistency refusals and authority checks.

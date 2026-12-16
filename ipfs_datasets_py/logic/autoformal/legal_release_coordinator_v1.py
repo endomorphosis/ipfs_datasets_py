@@ -860,8 +860,8 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
         _need(source_id != ir_id and source_id not in required and ir_id not in required,
               "source/IR artifact identities overlap")
         required.update((source_id, ir_id))
-        version = ordinary(source_id, "source_version")
-        _need(version == unit["source_version"], "source version/edition/occurrence component link differs")
+        _need(payload(source_id, "source_version") == _canonical(unit["source_version"]),
+              "source version/edition/occurrence component link differs")
         _need(payload(ir_id, "ir") == kwargs["preparation_inputs"]["relational_inputs"][unit["unit_id"]]["request_raw"],
               "complete typed IR artifact link differs")
     dependency = ordinary(component["dependency"], "dependency")
