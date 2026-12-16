@@ -888,13 +888,13 @@ def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
     theorem = next(row for row in task.theorem_registry["theorems"]
                    if row["template_id"] == "modal_operator_preserved")
 
-    def validate(supplement):
+    def validate(supplement, *, main_proof="by decide"):
         proposal = LeanstralProposal.from_mapping({
             "schema_version": LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
             "task_id": task.task_id,
             "target_modal_ir_hash": task.modal_ir_hash,
             "compiler_change_spec_id": task.compiler_change_spec["spec_id"],
-            "proof": "by decide",
+            "proof": main_proof,
             "theorem_proofs": {theorem["theorem_id"]: supplement} if supplement is not None else {},
         })
         return validate_leanstral_proposal(
@@ -914,13 +914,103 @@ def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
     assert main["receipt_id"] != extra["receipt_id"]
     assert main["request_digest"] != extra["request_digest"]
 
+    verbose_proof = "by\n  -- Longer proof of the same generated goal.\n  decide"
+    verbose = validate("by decide", main_proof=verbose_proof)
+    assert verbose.accepted, verbose.reasons
+    short_reward = checked.to_dict()["proof_reward"]
+    long_reward = verbose.to_dict()["proof_reward"]
+    assert short_reward["comparison_sha256"] == long_reward["comparison_sha256"]
+    assert main_only.to_dict()["proof_reward"]["comparison_sha256"] != short_reward["comparison_sha256"]
+    assert long_reward["proof_utf8_bytes"] == len(verbose_proof.encode("utf-8")) + len(b"by decide")
+    assert long_reward["reward"] < short_reward["reward"]
+
     rejected = validate("by exact Nat.zero")
     assert not rejected.accepted
     assert rejected.reasons == ("lean_proposal_kernel_error",)
     assert not rejected.kernel_receipts
+    assert "proof_reward" not in rejected.to_dict()
     last = json.loads((tmp_path / "commands.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert last["returncode"] == 1 and not last["resource_exhausted"] and not last["timed_out"]
     assert "type mismatch" in last["stdout"].lower() and "Nat.zero" in last["stdout"]
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="explicit native Lean resource authorization required",
+)
+def test_lean_native_proof_policy_learns_on_a_separate_source(tmp_path):
+    from hashlib import sha256
+
+    from ipfs_datasets_py.logic.modal import LeanstralProofPolicy, train_leanstral_proof_policy
+    from ipfs_datasets_py.logic.modal.leanstral import (
+        LEANSTRAL_PROPOSAL_SCHEMA_VERSION, LegalIRLeanTask, LeanstralProposal,
+        validate_leanstral_proposal,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
+
+    backend, bounds = _native_registry_kernel(tmp_path)
+    recipes = {
+        "direct-decide": "by decide",
+        "have-then-decide": "by\n  have h : True := True.intro\n  decide",
+    }
+
+    def fixture(section, text):
+        sample = build_us_code_sample(title="0", section=section, text=text)
+        task = LegalIRLeanTask.from_sample(sample, autoencoder_guidance={})
+        theorem_id = next(row["theorem_id"] for row in task.theorem_registry["theorems"]
+                          if row["template_id"] == "modal_operator_preserved")
+        proposals = {
+            strategy: LeanstralProposal.from_mapping({
+                "schema_version": LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
+                "task_id": task.task_id,
+                "target_modal_ir_hash": task.modal_ir_hash,
+                "compiler_change_spec_id": task.compiler_change_spec["spec_id"],
+                "proof": proof,
+                "theorem_proofs": {theorem_id: "by decide"},
+            })
+            for strategy, proof in recipes.items()
+        }
+        return sample, task, theorem_id, proposals
+
+    # Two authored examples, unrelated to operative statutory text.
+    train, task, supplement, proposals = fixture("1", "The board shall publish a report.")
+    policy = LeanstralProofPolicy(tuple(recipes))
+    trained, training_checks = train_leanstral_proof_policy(
+        policy, task, proposals, proof_sample=train, required_theorem_ids=(supplement,),
+        lean_kernel_backend=backend, lean_kernel_bounds=bounds,
+    )
+    assert len(training_checks) == 2 and all(row.accepted for row in training_checks)
+    assert [row.proof_reward.checked_proof_body_count for row in training_checks] == [2, 2]
+    assert trained.logits != policy.logits
+
+    holdout, task, _, heldout_proposals = fixture("2", "The registrar shall retain records.")
+    checks = {
+        strategy: validate_leanstral_proposal(
+            task, proposal, proof_sample=holdout, lean_kernel_backend=backend,
+            lean_kernel_bounds=bounds,
+        )
+        for strategy, proposal in heldout_proposals.items()
+    }
+    assert all(row.accepted for row in checks.values())
+    assert len({row.proof_reward.comparison_sha256 for row in checks.values()}) == 1
+    assert checks["direct-decide"].proof_reward.comparison_sha256 != training_checks[0].proof_reward.comparison_sha256
+    assert sha256(holdout.text.encode()).hexdigest() not in trained.source_sha256s
+    scores = {key: row.proof_reward.score for key, row in checks.items()}
+    def expected(weights):
+        return sum(score * weights[key] for key, score in scores.items())
+
+    assert trained.probabilities()["direct-decide"] > 0.5
+    assert expected(trained.probabilities()) > expected(policy.probabilities())
+    (tmp_path / "proof-policy.json").write_text(json.dumps({
+        "examples": "authored_engineering_fixtures",
+        "training": [row.to_dict() for row in training_checks],
+        "holdout": {key: row.to_dict() for key, row in checks.items()},
+        "initial_policy": policy.probabilities(),
+        "trained_policy": trained.probabilities(),
+        "trained_logits": trained.logits,
+        "heldout_uniform_reward": expected(policy.probabilities()),
+        "heldout_trained_reward": expected(trained.probabilities()),
+    }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
 @pytest.mark.parametrize("customization", [
@@ -3408,3 +3498,383 @@ def test_lean_adjacent_binder_does_not_change_the_declaration_name(opener, close
     assert lean.extract_generated_proof(source, "wanted") == source.strip()
     with pytest.raises(LeanKernelError, match="one source theorem"):
         lean.extract_generated_proof(source, "want")
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="explicit native Lean resource authorization required",
+)
+def test_lean_native_cold_cache_proof_policy_same_obligation_and_rendered_length(tmp_path):
+    backend, bounds = _native_registry_kernel(tmp_path)
+    version = os.environ.get("IPFS_DATASETS_LEAN_VERSION", "4.34.1")
+    _exercise_cold_cache_policy(tmp_path, backend, bounds, version)
+
+
+def test_cold_cache_policy_replays_selection_and_refuses_fictional_compiler(tmp_path):
+    runner, calls = _process_runner(_axiom_message(
+        "'cache_native_fixture' does not depend on any axioms"))
+    backend = LeanKernelBackend(
+        runner=runner, native_probe=lambda: _available_native("lean", "lean"),
+        native_identity_probe=_fictional_native_identity,
+    )
+    bounds = ExecutionBounds(timeout_ms=30000, max_steps=100,
+                             max_memory_bytes=512 * 1024**2, max_output_bytes=65536)
+    _exercise_cold_cache_policy(tmp_path, backend, bounds, "test", fictional=True)
+    assert len(calls) == 3
+    assert not (tmp_path / "native-cold-cache-proof-policy.json").exists()
+
+
+def _exercise_cold_cache_policy(tmp_path, backend, bounds, version, *, fictional=False):
+    """Use the same disk and target path for mock refusals and the opt-in native test."""
+    from dataclasses import replace
+    from hashlib import sha256
+
+    from ipfs_datasets_py.logic.backends.kernel import lean
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackPartition,
+        ProofFeedbackPartitionPolicy,
+        ProofFeedbackTrainingTarget,
+        build_legal_ir_proof_feedback_record,
+        proof_feedback_sample_digest,
+    )
+    from ipfs_datasets_py.logic.ir_core.claims import Assumption, IRClaim, ProofObligation
+    from ipfs_datasets_py.logic.ir_core.protocols import (
+        AttemptStatus,
+        AuthorityKind,
+        BackendAttempt,
+        ProofReceipt,
+        ProofResult,
+        ResultAuthority as ProtocolResultAuthority,
+    )
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import (
+        LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION,
+        LEGAL_PROOF_CONTEXT_SCHEMA_VERSION,
+        LegalProofCache,
+        build_legal_proof_binding,
+    )
+    from ipfs_datasets_py.logic.modal.leanstral import (
+        LeanstralProofPolicy,
+        LeanstralProofReward,
+        train_leanstral_proof_policy_from_cache,
+    )
+    from ipfs_datasets_py.logic.parsers.kernel_targets import (
+        KernelGeneratedSource,
+        KernelTargetGenerator,
+        KernelTargetKind,
+        TargetTheoryModel,
+    )
+
+    fixture_owner = _load_native_proof_cache_fixture_owner()
+    sample = fixture_owner._reviewed_fixture(
+        sample_id="fictional-native-cache-policy-provision",
+        citation="FICTIONAL Cache Policy Test Act 1",
+        section="1",
+        text="A fictional board shall publish a fictional bulletin.",
+    )
+    artifact = fixture_owner._legal_artifact(sample)
+    source_ref = artifact.source_map.sources[0].ref_id
+    assumption = Assumption(
+        "assumption:fictional-cache-policy", "True", source_refs=(source_ref,),
+    )
+    obligation = ProofObligation(
+        "obligation:fictional-cache-policy", "True",
+        assumption_ids=(assumption.assumption_id,), logic_family="lean4",
+        source_refs=(source_ref,),
+        metadata={"fixture_only": True, "statutory_meaning_claimed": False},
+    )
+    artifact = replace(artifact, assumptions=(assumption,), proof_obligations=(obligation,))
+    theory, first_generated, _unused_translation = _native_cache_generated_fixture(
+        artifact, obligation, version,
+    )
+    theorem_id = theory.theorems[0].theorem_id
+    theory_pin = stable_digest(theory.to_dict())
+    artifact_pin, obligation_pin = artifact.digest, obligation.digest
+    sample_pin = proof_feedback_sample_digest(sample)
+    assert theory.theorems[0].attributes["formal_artifact_digest"] == artifact_pin
+    assert theory.theorems[0].attributes["proof_obligation_digest"] == obligation_pin
+    bodies = {
+        "direct": "exact True.intro",
+        "redundant": "have witness : True := True.intro\nexact witness",
+    }
+    generator = KernelTargetGenerator()
+    generated = {
+        strategy: generator.generate(
+            theory, kernel_target=KernelTargetKind.LEAN,
+            theorem_id=theorem_id, proof_body=body,
+        )
+        for strategy, body in bodies.items()
+    }
+    assert generated["direct"].to_dict() == first_generated.to_dict()
+    for strategy, value in generated.items():
+        replayed = generator.generate(
+            TargetTheoryModel.from_dict(theory.to_dict()),
+            kernel_target=KernelTargetKind.LEAN, theorem_id=theorem_id,
+            proof_body=bodies[strategy],
+        )
+        assert replayed.to_dict() == value.to_dict()
+        assert KernelGeneratedSource.from_dict(value.to_dict()).to_dict() == value.to_dict()
+        assert value.theorem_identity.statement == obligation.statement
+        assert value.theorem_identity.theorem_name == first_generated.theorem_identity.theorem_name
+    assert generated["direct"].source != generated["redundant"].source
+
+    # The profile bootstrap establishes the exact toolchain before the
+    # common proof-reuse context is selected. Both candidate requests are RAW
+    # lean4 and intentionally carry no proof-specific translation sidecar.
+    profile_outcome = backend.run(_request(
+        family="lean4", encoding="lean4", source=generated["direct"].source,
+        expected_declaration=first_generated.theorem_identity.theorem_name,
+        expected_proposition=obligation.statement, bounds=bounds,
+    ))
+    assert profile_outcome.result.status is ResultStatus.PROVED
+    assert profile_outcome.receipt.accepted
+    assert profile_outcome.receipt.native_identity.actual_version == version
+    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v7"
+    context = dict(
+        schema_version=LEGAL_PROOF_CONTEXT_SCHEMA_VERSION,
+        jurisdiction="fictional",
+        interpretation_digest=stable_digest({"fictional_cache_policy_interpretation": 1}),
+        dependency_versions={
+            "fictional-definition": stable_digest({"definition": 1}),
+            "kernel_target_theory": theory_pin,
+        },
+        backend_id="lean", backend_version=version,
+        toolchain=profile_outcome.receipt.toolchain.to_dict(),
+        expected_declaration=first_generated.theorem_identity.theorem_name,
+        expected_proposition=obligation.statement,
+        axiom_policy_digest=profile_outcome.receipt.axiom_policy_digest,
+    )
+    frozen_context = copy.deepcopy(context)
+    claim = IRClaim(
+        claim_id="claim:fictional-cache-proof-policy",
+        declaration_id=artifact.declaration_id, statement="True",
+        assumptions=artifact.assumptions, obligations=(obligation,), domain="legal",
+        source_refs=(source_ref,),
+        metadata={"artifact_digest": artifact_pin,
+                  "source_digest": artifact.declaration_digest,
+                  "proof_context_digest": stable_digest(context)},
+    )
+    cache_root = tmp_path / "checked-two-proof-cache"
+    cache_profile = "fictional-native-cache-proof-policy-v1"
+    candidates, evidence, record_cids, selected_ids = {}, {}, {}, {}
+    training_partition = ProofFeedbackPartitionPolicy(
+        holdout_fraction=0.0, salt="fictional-cache-policy-train-only",
+    )
+    issuer = "fictional-compiler" if fictional else "native-cache-policy-integration"
+    method = "fictional-compiler" if fictional else "actual-Lean-kernel/v3"
+    for strategy, body in bodies.items():
+        request = BackendRequest.for_claim(
+            claim, obligation.obligation_id,
+            request_id="request:fictional-cache-policy:" + strategy,
+            requested_backend_id="lean", bounds=bounds,
+            payload={"encoding": "lean4", "source": generated[strategy].source,
+                     "expected_declaration": context["expected_declaration"],
+                     "expected_proposition": obligation.statement,
+                     "legal_proof_context": context},
+        )
+        outcome = backend.run(request)
+        assert outcome.result.status is ResultStatus.PROVED and outcome.receipt.accepted
+        checked_source, _, translation = lean._payload_source(request)
+        assert checked_source == outcome.receipt.submitted_source == generated[strategy].source
+        assert translation is None and outcome.receipt.translation is None
+        assert outcome.receipt.request_digest == request.digest
+        assert outcome.receipt.expected_proposition_checked
+        assert outcome.receipt.native_identity_checked_after_compile
+        assert outcome.receipt.native_identity.actual_version == version
+        assert outcome.receipt.toolchain.to_dict() == context["toolchain"]
+        assert outcome.receipt.axiom_report.axioms == ()
+        attempt = BackendAttempt(
+            attempt_id="attempt:fictional-cache-policy:" + strategy,
+            request_digest=request.digest, backend_id="lean", backend_version=version,
+            status=AttemptStatus.SUCCEEDED, bounds=request.bounds,
+            usage=outcome.result.usage, output_digest=stable_digest(outcome.to_dict()),
+        )
+        result = ProofResult.for_attempt(
+            request, attempt, result_id="result:fictional-cache-policy:" + strategy,
+            authority=ProtocolResultAuthority(
+                kind=AuthorityKind.THEOREM_PROOF, issuer=issuer,
+                method=method, scope_digest=request.digest,
+                configuration_digest=stable_digest(context),
+            ),
+            status=outcome.result.status,
+            payload={"kernel_receipt": outcome.receipt.to_dict(),
+                     "fictional_source_fixture_only": True},
+        )
+        receipt = ProofReceipt.issue(
+            claim, request, attempt, result,
+            receipt_id="receipt:fictional-cache-policy:" + strategy,
+            verifier=issuer,
+        )
+        binding = build_legal_proof_binding(
+            artifact, receipt, claim=claim, request=request, attempt=attempt,
+            result=result, context=context,
+        )
+        record = LegalProofCache(root=cache_root).put(
+            artifact, profile=cache_profile, jurisdiction="fictional",
+            theorem_receipts=(receipt,), proof_bindings=(binding,),
+        )
+        # This exact-CID load is cold even after the second body changes the
+        # source/profile selector. It never selects the first record by accident.
+        cold = LegalProofCache(root=cache_root)
+        loaded = cold.get(record.content_cid)
+        assert loaded.schema_version == LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION
+        assert loaded.to_dict() == record.to_dict()
+        assert loaded.theorem_receipt_results(
+            expected_context=context, obligation_id=obligation.obligation_id,
+        ) == (receipt,)
+        unselected_target = ProofFeedbackTrainingTarget(
+            sample_id=sample.sample_id, sample_sha256=sample_pin,
+            obligation_id=obligation.obligation_id,
+            obligation_type="fictional_native_theorem", legal_ir_view="TDFOL.native",
+            formal_obligation_sha256=obligation_pin,
+            reviewed_target_sha256=context["interpretation_digest"],
+            dependency_manifest_sha256=stable_digest(context["dependency_versions"]),
+            legal_proof_record=loaded, current_sample=sample,
+            expected_artifact_digest=artifact_pin,
+            expected_legal_proof_digest=loaded.content_digest,
+            expected_proof_receipt_digest=receipt.digest,
+            expected_proof_context=context,
+        )
+        feedback = build_legal_ir_proof_feedback_record(
+            obligation, training_target=unselected_target,
+            partition_policy=training_partition,
+        )
+        assert feedback.positive and feedback.eligible_for_training
+        assert feedback.partition is ProofFeedbackPartition.TRAIN
+        assert feedback.kernel_reconstruction.verified
+        target = replace(unselected_target, expected_feedback_record_id=feedback.record_id)
+        assert target.matches(feedback)
+        selected_ids[strategy] = feedback.record_id
+        candidates[strategy] = (body, target, feedback)
+        record_cids[strategy] = record.content_cid
+        evidence[strategy] = {
+            "body": body, "generated": generated[strategy].to_dict(),
+            "native_outcome": outcome.to_dict(), "request": request.to_dict(),
+            "attempt": attempt.to_dict(), "result": result.to_dict(),
+            "protocol_receipt": receipt.to_dict(), "binding": binding,
+            "cache_cid": record.content_cid, "cache_record_digest": loaded.content_digest,
+            "feedback": feedback.to_dict(),
+        }
+
+    assert len(set(record_cids.values())) == 2
+    assert len({candidate[1].expected_proof_receipt_digest for candidate in candidates.values()}) == 2
+    assert len({candidate[1].expected_feedback_record_id for candidate in candidates.values()}) == 2
+    assert all(candidate[1].expected_proof_context.to_dict() == frozen_context
+               for candidate in candidates.values())
+    for strategy, candidate in candidates.items():
+        reloaded = LegalProofCache(root=cache_root).get(record_cids[strategy])
+        assert reloaded.content_digest == candidate[1].expected_legal_proof_digest
+        assert reloaded.theorem_receipt_results(
+            expected_context=context, obligation_id=obligation.obligation_id,
+        )[0].digest == candidate[1].expected_proof_receipt_digest
+
+    policy = LeanstralProofPolicy(("direct", "redundant"))
+    original_policy = copy.deepcopy(policy)
+
+    def update(proposals, *, selected=selected_ids, partition=training_partition, initial=policy):
+        return train_leanstral_proof_policy_from_cache(
+            initial, theory=theory, expected_theory_sha256=theory_pin,
+            theorem_id=theorem_id, candidates=proposals, expected_feedback_ids=selected,
+            partition_policy=partition,
+        )
+
+    swapped = dict(candidates)
+    swapped["direct"] = (bodies["redundant"], candidates["direct"][1], candidates["direct"][2])
+    with pytest.raises(ValueError, match="cached Lean source differs from rendered proof"):
+        update(swapped)
+    with pytest.raises(ValueError, match="selected strategy"):
+        update({"direct": candidates["redundant"], "redundant": candidates["direct"]})
+    with pytest.raises(ValueError, match="distinct checked proof sources"):
+        update(dict.fromkeys(policy.strategies, candidates["direct"]),
+               selected=dict.fromkeys(policy.strategies, selected_ids["direct"]))
+    with pytest.raises(ValueError, match="selected partition policy"):
+        update(candidates, partition=ProofFeedbackPartitionPolicy(holdout_fraction=1.0))
+    with pytest.raises(ValueError, match="one selected feedback"):
+        update(candidates, selected={"direct": selected_ids["direct"]})
+    body, target, feedback = candidates["direct"]
+    holdout_feedback = build_legal_ir_proof_feedback_record(
+        obligation, training_target=target,
+        partition_policy=ProofFeedbackPartitionPolicy(holdout_fraction=1.0, salt="cache-policy-holdout-control"),
+    )
+    assert holdout_feedback.partition is ProofFeedbackPartition.HOLDOUT
+    assert holdout_feedback.positive and holdout_feedback.eligible_for_training
+    holdout_target = replace(target, expected_feedback_record_id=holdout_feedback.record_id)
+    assert holdout_target.matches(holdout_feedback)
+    stale_feedback = copy.deepcopy(feedback)
+    stale_feedback.semantic_slots["actor"] = "present"
+    assert stale_feedback.record_id != stale_feedback.expected_record_id and not target.matches(stale_feedback)
+    for refused_candidate in ((body, holdout_target, holdout_feedback), (body, target, stale_feedback)):
+        refused = dict(candidates, direct=refused_candidate)
+        with pytest.raises(ValueError, match="exact current checked training evidence"):
+            update(refused)
+    assert policy == original_policy
+    if fictional:
+        with pytest.raises(ValueError, match="genuine native Lean observation"):
+            update(candidates)
+        assert policy == original_policy
+        return
+
+    command_path = tmp_path / "commands.jsonl"
+    before_cache_learning = command_path.read_bytes()
+    native_commands = [json.loads(line) for line in before_cache_learning.splitlines()]
+    assert sum(row["command"][-1:] == ["--version"] for row in native_commands) == 1
+    assert sum(row["command"][-2:] == ["--json", "Main.lean"] for row in native_commands) == 3
+    updated, rewards = update(candidates)
+    assert [item.submitted_source_sha256 for item in rewards] == [
+        sha256(generated[key].source.encode()).hexdigest() for key in policy.strategies
+    ]
+    assert policy == original_policy
+    assert len(rewards) == 2 and all(type(reward) is LeanstralProofReward for reward in rewards)
+    assert len({reward.comparison_sha256 for reward in rewards}) == 1
+    assert len({reward.submitted_source_sha256 for reward in rewards}) == 2
+    assert [reward.checked_proof_body_count for reward in rewards] == [1, 1]
+    assert [reward.proof_utf8_bytes for reward in rewards] == [len(body.encode()) for body in bodies.values()]
+    assert rewards[0].score > rewards[1].score
+    assert updated.logits != policy.logits
+    assert updated.probabilities()["direct"] > policy.probabilities()["direct"]
+    assert updated.source_sha256s == (sha256(sample.text.encode()).hexdigest(),)
+    assert command_path.read_bytes() == before_cache_learning
+
+    # The renderer normalizes splitlines to LF. CRLF is the same checked
+    # proof body, and must not incur a different byte penalty or policy update.
+    crlf = dict(candidates)
+    crlf["redundant"] = (bodies["redundant"].replace("\n", "\r\n"),
+                         candidates["redundant"][1], candidates["redundant"][2])
+    crlf_policy, crlf_rewards = update(crlf)
+    assert crlf_policy == updated and crlf_rewards == rewards
+    assert policy == original_policy
+    assert command_path.read_bytes() == before_cache_learning
+
+    with pytest.raises(ValueError, match="already observed this source"):
+        update(candidates, initial=updated)
+    assert policy == original_policy and command_path.read_bytes() == before_cache_learning
+    assert theory_pin == stable_digest(theory.to_dict())
+    assert artifact_pin == artifact.digest and obligation_pin == obligation.digest
+    assert context == frozen_context and sample_pin == proof_feedback_sample_digest(sample)
+    (tmp_path / "native-cold-cache-proof-policy.json").write_text(
+        json.dumps({
+            "scope": "two real raw-Lean proofs for one fictional fixture obligation",
+            "artifact_digest": artifact_pin, "obligation_digest": obligation_pin,
+            "theory_sha256": theory_pin, "context": context,
+            "evidence": evidence,
+            "initial_policy": {"strategies": policy.strategies, "logits": policy.logits,
+                               "probabilities": policy.probabilities()},
+            "updated_policy": {"strategies": updated.strategies, "logits": updated.logits,
+                               "probabilities": updated.probabilities(),
+                               "source_sha256s": updated.source_sha256s,
+                               "toolchain_hash": updated.toolchain_hash},
+            "rewards": [reward.to_dict() for reward in rewards],
+            "same_context_cold_cache_replay": True,
+            "crlf_rendered_proof_replay_equal": True,
+            "swapped_body_refused": True,
+            "swapped_strategies_refused": True,
+            "independent_partition_checked": True,
+            "selected_feedback_ids": selected_ids,
+            "holdout_feedback_refused": True,
+            "stale_feedback_identity_refused": True,
+            "duplicate_source_refused": True,
+            "native_commands_added_by_cache_learning_or_refusal": 0,
+            "fictional_fixture_only": True,
+            "statutory_meaning_or_corpus_admission": False,
+            "resource_admission_scope": "caller-owned; not granted by this test",
+        }, sort_keys=True, indent=2) + "\n", encoding="utf-8",
+    )

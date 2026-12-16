@@ -13,6 +13,15 @@ The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v6 receipts remain readable as
 history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v5`. See [current acceptance rules](docs/HANDOFF.md#lean-policy-and-independent-review-evidence) and [the earlier v3 qualification](docs/HANDOFF.md#evidence610--current-lean-verifier-profile).
 
+## Checked proof feedback
+
+For LIR-22, [proof strategy learning](docs/ARCHITECTURE.md#checked-proof-strategies)
+compares different Lean submissions for one task. Only fully checked
+comparisons can change the strategy ordering. Reuse requires the selected
+TRAIN records, proof receipts and current verifier profile. See the
+[held-out token results](docs/TRAINING_HISTORY.md#proof-length-and-held-out-generation)
+for the limits of the earlier experiment.
+
 ## Authenticated checkpoint continuation — local software implementation
 
 The existing recovery CLI accepts `--checkpoint-input --expected-checkpoint-sha256` to use a saved checkpoint directly for the next observation or owned-operation event. It authenticates the exact bytes, validates the saved state, and retains the consumed checkpoint reference. Automation no longer needs to manually extract `next_frontier`.

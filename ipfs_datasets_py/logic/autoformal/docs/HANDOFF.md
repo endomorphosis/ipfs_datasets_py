@@ -1,5 +1,27 @@
 # Current handoff
 
+## Checked proof feedback and strategy selection
+
+LIR-14, LIR-15 and LIR-22 now connect verified Lean proposals and checked
+proof-cache feedback to the [existing strategy policy](ARCHITECTURE.md#checked-proof-strategies).
+The former target check could accept a consistent TRAIN record keyed to a
+different sample. Both training paths now reject this mismatch and the
+target rechecks feedback content after reading the selected sample.
+
+Local software checks passed 2,095 distinct cases across the kernel, in-memory
+cache and feedback selections. One optional Z3 test skipped. The mock
+compiler control uses the real disk cache and verifies refusal of mock
+evidence. Separate checks loaded both historical training records and
+confirmed that v7 withholds reuse. The [experiment history](TRAINING_HISTORY.md#proof-length-and-held-out-generation)
+keeps the original v5 results separate.
+
+Next, run the existing pinned Lean 4.34.1 job under the resource owner.
+It now includes the distinct-source policy comparison and the cold-cache
+comparison. Verify the current proof bindings and zero additional compiler
+calls during cache learning. Both new native cases and managed SQL remain
+unrun in this qualification. The pending statutory worksheets and their
+independent review requirements are unchanged.
+
 ## Lean policy and independent review evidence
 
 LIR-14 and LIR-15 use `lean-kernel-verification/v7` and

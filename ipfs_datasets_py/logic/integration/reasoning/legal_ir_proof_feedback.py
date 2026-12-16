@@ -1260,9 +1260,19 @@ class ProofFeedbackTrainingTarget:
             return False
         if not record.positive:
             return self.legal_proof_record is None
+        # The checked projection always splits on the selected sample. A
+        # self-consistent record can still carry another sample's split key.
+        if (record.partition_key_digest != _digest(self.sample_id)
+                or type(record.partition_policy) is not ProofFeedbackPartitionPolicy
+                or record.partition is not record.partition_policy.assign(self.sample_id)):
+            return False
         try:
             kernel = self._checked_kernel_feedback()
-        except ProofFeedbackTrustError:
+            # A frozen feedback record still owns mutable slot maps. Recheck
+            # their canonical identity after reading the selected sample.
+            if record.record_id != record.expected_record_id:
+                return False
+        except (TypeError, ValueError, RecursionError):
             return False
         return (not record.deterministic_trusted
                 and record.kernel_reconstruction == kernel

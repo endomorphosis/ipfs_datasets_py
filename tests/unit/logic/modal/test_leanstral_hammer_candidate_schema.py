@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
@@ -151,6 +152,13 @@ def test_proposal_binds_main_and_supplied_registry_proofs(missing_supplement):
     assert " := " + proposed_body in submitted
     assert validation.accepted is (not missing_supplement)
     assert len(validation.kernel_receipts) == (1 if missing_supplement else 2)
+    if missing_supplement:
+        assert "proof_reward" not in validation.to_dict()
+    else:
+        reward = validation.to_dict()["proof_reward"]
+        assert reward["submitted_source_sha256"] == sha256(submitted.encode("utf-8")).hexdigest()
+        assert reward["checked_proof_body_count"] == 2
+        assert reward["proof_utf8_bytes"] == len(proposal.proof.encode("utf-8")) + len(proposed_body.encode("utf-8"))
     assert leanstral_draft_guidance(task, proposal, validation).trusted is validation.accepted
 
 
@@ -191,6 +199,109 @@ def test_proposal_keeps_receipt_coverage_when_caller_mutates_proof_map(monkeypat
     assert validation.accepted
     assert len(inputs) == len(validation.kernel_receipts) == 2
     assert targets[-1] == f"LegalIR.{theorem['theorem_name']}"
+    reward = validation.to_dict()["proof_reward"]
+    assert reward["checked_proof_body_count"] == 2
+    assert reward["proof_utf8_bytes"] == 2 * len("by decide".encode("utf-8"))
+
+
+def test_verified_proof_reward_favors_shorter_bodies_for_the_same_obligations():
+    task = _task()
+    theorem_id = task.theorem_registry["theorems"][0]["theorem_id"]
+    short = _proposal(task, theorem_proofs={theorem_id: "by decide"})
+    long = replace(short, proof="by\n  -- Café padding\n  decide")
+    reduced = replace(short, theorem_proofs={})
+
+    def score(proposal):
+        backend, _, _ = _bound_registry_backend()
+        result = validate_leanstral_proposal(
+            task, proposal, proof_sample=_sample(), lean_kernel_backend=backend,
+            lean_kernel_bounds=_BOUND_LIMITS,
+        )
+        assert result.accepted
+        return result.to_dict()["proof_reward"]
+
+    short_reward, long_reward, reduced_reward = map(score, (short, long, reduced))
+    assert short_reward["comparison_sha256"] == long_reward["comparison_sha256"]
+    assert short_reward["comparison_sha256"] != reduced_reward["comparison_sha256"]
+    assert short_reward["submitted_source_sha256"] != long_reward["submitted_source_sha256"]
+    assert long_reward["proof_utf8_bytes"] - short_reward["proof_utf8_bytes"] == len(
+        long.proof.encode("utf-8")) - len(short.proof.encode("utf-8"))
+    assert short_reward["length_penalty"] < long_reward["length_penalty"]
+    assert 0 < long_reward["reward"] < short_reward["reward"] <= 1
+    assert long_reward["length_penalty"] + long_reward["reward"] == pytest.approx(1)
+
+
+def test_proof_policy_learns_from_one_exact_checked_comparison(monkeypatch):
+    task = _task()
+    theorem_id = task.theorem_registry["theorems"][0]["theorem_id"]
+    concise = _proposal(task, theorem_proofs={theorem_id: "by decide"})
+    verbose = replace(concise, proof="by\n  -- padding\n  decide",
+                      theorem_proofs=dict(concise.theorem_proofs))
+    policy = owner.LeanstralProofPolicy(("concise", "verbose"))
+    backend, inputs, _ = _bound_registry_backend()
+    submitted = []
+    run = backend.run
+
+    def record(request):
+        submitted.append(request)
+        verbose.theorem_proofs.clear()
+        return run(request)
+
+    monkeypatch.setattr(backend, "run", record)
+    proposals = {"verbose": verbose, "concise": concise}
+    args = dict(proof_sample=_sample(), required_theorem_ids=(theorem_id,),
+                lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS)
+    updated, validations = owner.train_leanstral_proof_policy(policy, task, proposals, **args)
+
+    assert len(inputs) == 4
+    assert [row.proof_reward.checked_proof_body_count for row in validations] == [2, 2]
+    assert validations[0].proof_reward.comparison_sha256 == validations[1].proof_reward.comparison_sha256
+    assert submitted[-1].bounds.max_output_bytes < submitted[0].bounds.max_output_bytes
+    assert policy.probabilities() == {"concise": 0.5, "verbose": 0.5}
+    assert updated.probabilities()["concise"] > 0.5
+    assert sum(updated.probabilities().values()) == pytest.approx(1.0)
+    with pytest.raises(ValueError, match="already observed"):
+        owner.train_leanstral_proof_policy(updated, task, proposals, **args)
+    assert len(inputs) == 4
+
+
+def test_proof_policy_refuses_dropped_obligation_before_checking():
+    task = _task()
+    theorem_id = task.theorem_registry["theorems"][0]["theorem_id"]
+    policy = owner.LeanstralProofPolicy(("complete", "dropped"))
+    backend, inputs, _ = _bound_registry_backend()
+    with pytest.raises(ValueError, match="required theorem"):
+        owner.train_leanstral_proof_policy(
+            policy, task, {"complete": _proposal(task, theorem_proofs={theorem_id: "by decide"}),
+                           "dropped": _proposal(task)},
+            proof_sample=_sample(), required_theorem_ids=(theorem_id,),
+            lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+        )
+    assert inputs == []
+
+
+def test_proof_policy_keeps_weights_if_one_alternative_has_an_incomplete_check(monkeypatch):
+    task = _task()
+    policy = owner.LeanstralProofPolicy(("good", "unavailable"))
+    backend, inputs, _ = _bound_registry_backend()
+    run = backend.run
+
+    def refuse_second(request):
+        if inputs:
+            raise ValueError("injected tool failure")
+        return run(request)
+
+    monkeypatch.setattr(backend, "run", refuse_second)
+    updated, validations = owner.train_leanstral_proof_policy(
+        policy, task, {"good": _proposal(task), "unavailable": replace(_proposal(task), proof="by\n  decide")},
+        proof_sample=_sample(), required_theorem_ids=(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+    assert updated is policy
+    assert len(inputs) == 1
+    assert [row.accepted for row in validations] == [True, False]
+    assert validations[1].proof_reward is None
+    assert validations[1].reasons == ("lean_proposal_kernel_error",)
 
 
 @pytest.mark.parametrize("change", ["missing_sample", "sample", "target", "registry"])
@@ -427,3 +538,78 @@ def test_model_sends_proof_bodies_only(which, body):
     )
     assert not result.accepted
     assert not inputs
+
+
+@pytest.mark.parametrize("field", ["strategies", "logits", "source_sha256s"])
+def test_proof_policy_rejects_mapping_in_place_of_ordered_values(field):
+    values = dict(strategies=("first", "second"), logits=(0.0, 0.5),
+                  source_sha256s=("b" * 64,), toolchain_hash="d" * 64)
+    values[field] = dict.fromkeys(values[field], False)
+    with pytest.raises(ValueError, match="sequence"):
+        owner.LeanstralProofPolicy(**values)
+
+
+def test_proof_policy_rejects_duplicate_required_ids_before_kernel():
+    task = _task()
+    theorem_id = task.theorem_registry["theorems"][0]["theorem_id"]
+    policy = owner.LeanstralProofPolicy(("direct", "alternative"))
+    backend, inputs, _ = _bound_registry_backend()
+    proposals = {name: _proposal(task, theorem_proofs={theorem_id: "by decide"})
+                 for name in policy.strategies}
+    with pytest.raises(ValueError, match="required theorem"):
+        owner.train_leanstral_proof_policy(
+            policy, task, proposals, proof_sample=_sample(), required_theorem_ids=[theorem_id, theorem_id],
+            lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+        )
+    assert not inputs
+
+
+def test_proof_policy_rechecks_sample_after_last_kernel_callback(monkeypatch):
+    task, sample = _task(), _sample()
+    policy = owner.LeanstralProofPolicy(("direct", "alternative"))
+    backend, inputs, _ = _bound_registry_backend()
+    original = backend.run
+    proposals = {"direct": _proposal(task),
+                 "alternative": replace(_proposal(task), proof="by\n  decide")}
+
+    def change_on_last(request):
+        outcome = original(request)
+        if len(inputs) == 2:
+            sample.modal_ir.formulas.clear()
+        return outcome
+
+    monkeypatch.setattr(backend, "run", change_on_last)
+    updated, validations = owner.train_leanstral_proof_policy(
+        policy, task, proposals, proof_sample=sample, required_theorem_ids=(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+    assert len(inputs) == len(validations) == 2 and all(result.accepted for result in validations)
+    assert not sample.modal_ir.formulas
+    assert updated is policy
+
+
+@pytest.mark.parametrize("mode", ["exact", "trimmed", "other-supplement"])
+def test_policy_compares_distinct_rendered_modules_before_consuming_source(mode):
+    task = _task()
+    theorem_id = task.theorem_registry["theorems"][0]["theorem_id"]
+    backend, inputs, _ = _bound_registry_backend()
+    policy = owner.LeanstralProofPolicy(("first", "second"))
+    proposal = _proposal(task, theorem_proofs={theorem_id: "by decide"})
+    supplement = {"exact": "by decide", "trimmed": "by decide \n",
+                  "other-supplement": "by\n  -- Café\n  decide"}[mode]
+    updated, results = owner.train_leanstral_proof_policy(
+        policy, task, {"first": proposal, "second": replace(proposal, theorem_proofs={theorem_id: supplement})},
+        proof_sample=_sample(), required_theorem_ids=[theorem_id],
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+    assert len(inputs) == 4 and all(item.accepted for item in results)
+    a, b = (item.proof_reward for item in results)
+    assert a.comparison_sha256 == b.comparison_sha256
+    if mode == "other-supplement":
+        assert a.submitted_source_sha256 != b.submitted_source_sha256
+        assert b.proof_utf8_bytes == len("by decide".encode()) + len(supplement.encode())
+        assert updated.probabilities()["first"] > 0.5
+        assert len(updated.source_sha256s) == 1
+    else:
+        assert a.submitted_source_sha256 == b.submitted_source_sha256
+        assert updated is policy and updated.source_sha256s == ()

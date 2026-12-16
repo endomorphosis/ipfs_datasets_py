@@ -546,6 +546,8 @@ jobs:
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_quoted_identifier_preserves_expected_goal \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_registry_target_matches_only_its_generated_proposition \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_proposal_requires_both_submitted_proofs \
+          --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_proof_policy_learns_on_a_separate_source \
+          --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_cold_cache_proof_policy_same_obligation_and_rendered_length \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_audit_checks_complete_generated_registry \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v3_expected_declaration_distinguishes_namespaced_decoy \
           -q --tb=short --junitxml=legal-autoformal-contracts-junit.xml
@@ -561,6 +563,8 @@ jobs:
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_quoted_identifier_preserves_expected_goal \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_registry_target_matches_only_its_generated_proposition \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_proposal_requires_both_submitted_proofs \
+          tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_proof_policy_learns_on_a_separate_source \
+          tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_cold_cache_proof_policy_same_obligation_and_rendered_length \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_audit_checks_complete_generated_registry \
           --basetemp=native-lean-cases \
           -v --tb=short --junitxml=native-lean-v3-junit.xml
@@ -574,6 +578,8 @@ jobs:
             "test_lean_native_quoted_identifier_preserves_expected_goal": 1,
             "test_lean_native_registry_target_matches_only_its_generated_proposition": 1,
             "test_lean_native_proposal_requires_both_submitted_proofs": 1,
+            "test_lean_native_proof_policy_learns_on_a_separate_source": 1,
+            "test_lean_native_cold_cache_proof_policy_same_obligation_and_rendered_length": 1,
             "test_lean_native_audit_checks_complete_generated_registry": 1,
         })
         root = ET.parse("native-lean-v3-junit.xml").getroot()
@@ -1189,6 +1195,8 @@ jobs:
         path: |
           native-lean-v3-result.json
           native-lean-cases/**/native-lean-proof-cache-v3.json
+          native-lean-cases/**/native-cold-cache-proof-policy.json
+          native-lean-cases/**/proof-policy.json
           native-lean-cases/**/commands.jsonl
           native-lean-cases/**/quoted-identifier-expected-goal-outcome.json
           native-lean-v3-junit.xml

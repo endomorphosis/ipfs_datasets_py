@@ -26,6 +26,44 @@ use reflexivity for literal commitments. Both paths test string
 nonemptiness by UTF-8 byte count, which avoids reducing a list of
 characters in the kernel.
 
+## Checked proof strategies
+
+[Checked feedback](../../integration/reasoning/legal_ir_proof_feedback.py)
+assigns a positive proof to the selected sample's partition key. A record
+can carry a valid digest and a consistent TRAIN label for some other key.
+The target checks the selected sample ID against that key and recomputes
+the feedback ID after reading the sample. The primary trainer and auxiliary
+heads both use this check.
+
+[Leanstral](../../modal/leanstral.py) compares two to eight fixed strategy
+IDs. For fresh submissions, `train_leanstral_proof_policy` checks the
+same task and exact set of required theorem IDs under a shared kernel
+deadline and output budget. The proposer supplies the main proof and
+each required supplemental proof. The reward is `1024 / (1024 + B)`,
+where `B` counts their combined UTF-8 bytes after the renderer trims
+each body. A rejected or incomplete comparison retains its attempted
+validations and leaves the policy unchanged. The same applies if two
+submissions render the same module or the sample changes during checking.
+
+For one cached theorem, `train_leanstral_proof_policy_from_cache` takes
+the selected target theory and its independent digest, the theorem ID,
+each proposed body with its checked target and feedback, the independent
+`expected_feedback_ids` map keyed by strategy and a `partition_policy`.
+The caller must select those IDs and the split before processing
+candidates. The learner checks the exact current receipt and regenerates
+the full raw Lean module. It counts bytes after the generator's line-ending
+normalization. Translation sidecars, stale contexts, swapped assignments,
+duplicate submissions, HOLDOUT feedback and fictional compiler identities
+cannot produce a cached update. A comparison covers a single source,
+obligation, version set and toolchain. A failed comparison raises before
+the source is consumed.
+
+The returned policy applies one expected-reward gradient step on that
+fixed comparison. It retains at most 64 unique source hashes and a single
+toolchain identity. Weights order future attempts. Every future proof
+still requires verification. A policy update supplies no statutory
+interpretation, generator training permission or corpus admission.
+
 ## Temporal qualifiers and proof readiness
 
 For LIR-07 and LIR-23, the [deontic parser](../../deontic/utils/deontic_parser.py)

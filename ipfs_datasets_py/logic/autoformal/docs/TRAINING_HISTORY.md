@@ -1,5 +1,31 @@
 # Training and experiment history
 
+## Proof length and held-out generation
+
+The 2026-12-16 offline experiment used one fictional obligation with two
+checked proof bodies of 16 and 47 UTF-8 bytes, a small unpretrained GPT-2
+fixture and two separate authored held-out goals. Each arm continued from
+its own saved optimizer and model state at step 160 to step 640. The cache
+arm added a fixed-candidate expected reward to supervised cross entropy.
+
+| At step 640 | Supervised | Supervised with cache reward |
+| --- | ---: | ---: |
+| Shorter proof probability within the training pair | 0.53606 | 0.61242 |
+| Training token cross entropy | 0.31244 | 0.31374 |
+| Accepted held-out generations | 0 of 2 | 0 of 2 |
+
+Across the two checkpoints and both arms, six completed attempts produced
+unknown tactics and two never finished. Both independent checker witnesses
+succeeded. The eight attempts reuse the same two goals. This result shows a
+shift in preference on the supplied pair. It gives no evidence of improved
+held-out proving or legal reconstruction.
+
+Both cached records and the historical kernel outcomes use verifier v5.
+Verifier v7 can read both records and refuses them for current reuse.
+The historical training, initial telemetry failure and checker preparation
+failure remain attached to their original run. No migrated checkpoint,
+new training or v7 native result is claimed here.
+
 ## Local structured provider-policy recovery qualification — 2026-11-28
 
 The existing supervisor's `codexErrorInfo: "cyberPolicy"` classification passed 103 owning unit/CLI tests and 191 subtests. Seven new adversarial methods plus one CLI method retain refused-operation aliases, historical holds, evidence, counters, unknown-cleanup scope, and goal/resource restrictions; unrelated provider errors keep their existing treatment. All original test methods were retained. The failed baseline (16 assertions and two missing-hold index errors) remains preserved at /tmp/legal-policy-stop-recovery-7n41wzei/red-structured-policy-qualification.json. Final evidence: [local qualification](/tmp/legal-policy-stop-recovery-7n41wzei/green-cli-structured-policy-qualification.json).

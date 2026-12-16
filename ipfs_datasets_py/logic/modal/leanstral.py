@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
 import tempfile
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Dict, Mapping, Optional, Sequence
 
 from ..backends.kernel.lean import LeanKernelBackend
 from ..ir_core.claims import stable_digest
@@ -44,6 +45,14 @@ from .leanstral_theorems import (
     generate_legal_semantics_theorem_registry,
     lean_theorem_proof_rejection_reasons,
 )
+
+if TYPE_CHECKING:
+    from ..integration.reasoning.legal_ir_proof_feedback import (
+        LegalIRProofFeedbackRecord,
+        ProofFeedbackPartitionPolicy,
+        ProofFeedbackTrainingTarget,
+    )
+    from ..parsers.kernel_targets import TargetTheoryModel
 
 
 LEANSTRAL_PROPOSAL_SCHEMA_VERSION = "legal-ir-leanstral-proposal-v1"
@@ -662,6 +671,89 @@ class LeanstralProposal:
 
 
 @dataclass(frozen=True)
+class LeanstralProofReward:
+    """Length-shaped reward for a completely checked proposal.
+
+    Rewards are comparable only within the same obligation and toolchain
+    binding. The byte count covers every supplied proof body rendered into
+    the checked source. Verifier-owned declarations and preambles are free.
+    """
+
+    comparison_sha256: str
+    submitted_source_sha256: str
+    checked_proof_body_count: int
+    proof_utf8_bytes: int
+
+    @property
+    def score(self) -> float:
+        return 1024 / (1024 + self.proof_utf8_bytes)
+
+    def to_dict(self) -> Dict[str, Any]:
+        denominator = 1024 + self.proof_utf8_bytes
+        return {
+            "schema_version": "legal-ir-lean-proof-length-reward/v1",
+            "comparison_sha256": self.comparison_sha256,
+            "submitted_source_sha256": self.submitted_source_sha256,
+            "checked_proof_body_count": self.checked_proof_body_count,
+            "proof_utf8_bytes": self.proof_utf8_bytes,
+            "length_penalty": self.proof_utf8_bytes / denominator,
+            "reward": self.score,
+        }
+
+
+@dataclass(frozen=True)
+class LeanstralProofPolicy:
+    """Local softmax policy over a fixed roster of proof strategies.
+
+    Strategy IDs identify the caller's fixed recipes across tasks. The weights
+    order proposals for checking and carry no verification authority.
+    """
+
+    strategies: tuple[str, ...]
+    logits: tuple[float, ...] = ()
+    source_sha256s: tuple[str, ...] = ()
+    toolchain_hash: str = ""
+
+    def __post_init__(self) -> None:
+        if any(type(value) not in (list, tuple)
+               for value in (self.strategies, self.logits, self.source_sha256s)):
+            raise ValueError("expected ordered proof policy sequences")
+        strategies = tuple(self.strategies)
+        if (
+            not 2 <= len(strategies) <= 8
+            or any(type(name) is not str or not name or name != name.strip() for name in strategies)
+            or len(set(strategies)) != len(strategies)
+        ):
+            raise ValueError("expected two to eight unique proof strategy IDs")
+        sources = tuple(self.source_sha256s)
+        logits = tuple(self.logits) or (0.0,) * len(strategies)
+        if len(logits) != len(strategies) or any(
+            type(value) not in (int, float) or not -len(sources) <= value <= len(sources)
+            for value in logits
+        ):
+            raise ValueError("invalid proof policy logits")
+        if (
+            len(sources) > 64 or any(not _is_sha256(digest) for digest in sources)
+            or len(set(sources)) != len(sources)
+            or (not _is_sha256(self.toolchain_hash) if sources else self.toolchain_hash != "")
+        ):
+            raise ValueError("invalid proof policy source or toolchain binding")
+        object.__setattr__(self, "strategies", strategies)
+        object.__setattr__(self, "logits", logits)
+        object.__setattr__(self, "source_sha256s", sources)
+
+    def probabilities(self) -> dict[str, float]:
+        peak = max(self.logits)
+        weights = tuple(math.exp(logit - peak) for logit in self.logits)
+        total = sum(weights)
+        return {strategy: weight / total for strategy, weight in zip(self.strategies, weights)}
+
+
+def _is_sha256(digest: object) -> bool:
+    return isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) is not None
+
+
+@dataclass(frozen=True)
 class LeanstralProofValidation:
     """Validation outcome for one bounded Leanstral proposal."""
 
@@ -672,6 +764,7 @@ class LeanstralProofValidation:
     python_patch_validation: Optional[PythonPatchValidation] = None
 
     kernel_receipts: Sequence[Mapping[str, str]] = field(default_factory=tuple)
+    proof_reward: Optional[LeanstralProofReward] = field(default=None, kw_only=True)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -684,6 +777,7 @@ class LeanstralProofValidation:
             "reasons": list(self.reasons),
             **({"kernel_receipts": [dict(row) for row in self.kernel_receipts]}
                if self.kernel_receipts else {}),
+            **({"proof_reward": self.proof_reward.to_dict()} if self.proof_reward is not None else {}),
         }
 
 
@@ -999,6 +1093,24 @@ def validate_leanstral_proposal(
 
     # A legacy path string is retained for callers that serialize this setting.
     del lean_executable
+    return _validate_leanstral_proposal(
+        task, proposal, timeout_seconds=timeout_seconds, repo_root=repo_root,
+        proof_sample=proof_sample, lean_kernel_backend=lean_kernel_backend,
+        lean_kernel_bounds=lean_kernel_bounds,
+    )
+
+
+def _validate_leanstral_proposal(
+    task: LegalIRLeanTask,
+    proposal: Optional[LeanstralProposal],
+    *,
+    timeout_seconds: float,
+    repo_root: Optional[str],
+    proof_sample: LegalSample | None,
+    lean_kernel_backend: LeanKernelBackend | None,
+    lean_kernel_bounds: ExecutionBounds | None,
+    kernel_run: _BoundLeanKernelRun | None = None,
+) -> LeanstralProofValidation:
     if proposal is None:
         return LeanstralProofValidation(accepted=False, reasons=("invalid_json_proposal",))
     if not isinstance(proposal.theorem_proofs, Mapping) or type(proposal.proof) is not str:
@@ -1056,9 +1168,17 @@ def validate_leanstral_proposal(
     source = replace(task, theorem_registry=registry_wire).render_lean_source(
         proposal.proof, theorem_proofs=proposal.theorem_proofs,
     )
-    run = _BoundLeanKernelRun(lean_kernel_backend, lean_kernel_bounds)
+    run = kernel_run if kernel_run is not None else _BoundLeanKernelRun(
+        lean_kernel_backend, lean_kernel_bounds,
+    )
     timeout = min(lean_kernel_bounds.timeout_ms / 1000, max(0.001, float(timeout_seconds)))
     receipts = []
+    source_identity = {
+        "modal_ir_hash": task.modal_ir_hash,
+        "registry_hash": registry.registry_hash,
+        "raw_source_sha256": hashlib.sha256(proof_sample.text.encode("utf-8")).hexdigest(),
+        "source_span_sha256": hashlib.sha256(span.encode("utf-8")).hexdigest(),
+    }
 
     def verify_request(prepare):
         _, failure, outcome = run.check(prepare, timeout=timeout)
@@ -1076,9 +1196,7 @@ def validate_leanstral_proposal(
         obligation_id=f"{task.task_id}:well-formed",
         declaration=f"LegalIR.{task.theorem_name}", proposition=proposition,
         source=source, source_hash=registry.source_hash, bounds=bounds,
-        metadata={"modal_ir_hash": task.modal_ir_hash, "registry_hash": registry.registry_hash,
-                  "raw_source_sha256": hashlib.sha256(proof_sample.text.encode("utf-8")).hexdigest(),
-                  "source_span_sha256": hashlib.sha256(span.encode("utf-8")).hexdigest()},
+        metadata=source_identity,
     ))
     if failure:
         return refuse("lean_proposal_" + failure)
@@ -1092,13 +1210,271 @@ def validate_leanstral_proposal(
             return refuse("lean_proposal_" + failure, receipts=receipts)
 
     patch_validation = validate_python_patch_proposal(task, proposal.python_patch, repo_root=repo_root)
+    reward = None
+    if patch_validation.accepted:
+        proof_bodies = (proposal.proof, *proposal.theorem_proofs.values())
+        reward = LeanstralProofReward(
+            comparison_sha256=stable_digest({
+                **source_identity,
+                "main_proposition": proposition,
+                "main_declaration": task.theorem_name,
+                "supplemental_theorem_ids": sorted(proposal.theorem_proofs),
+                "toolchain_hash": run.toolchain_hash,
+            }),
+            submitted_source_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
+            checked_proof_body_count=len(receipts),
+            proof_utf8_bytes=sum(len(body.strip().encode("utf-8")) for body in proof_bodies),
+        )
     return LeanstralProofValidation(
         accepted=patch_validation.accepted,
         reasons=() if patch_validation.accepted else tuple(patch_validation.reasons),
         proof_sha256=proof_sha256,
         python_patch_validation=patch_validation,
         kernel_receipts=tuple(receipts),
+        proof_reward=reward,
     )
+
+
+def train_leanstral_proof_policy(
+    policy: LeanstralProofPolicy,
+    task: LegalIRLeanTask,
+    proposals: Mapping[str, LeanstralProposal],
+    *,
+    proof_sample: LegalSample,
+    required_theorem_ids: Sequence[str],
+    lean_kernel_backend: LeanKernelBackend,
+    lean_kernel_bounds: ExecutionBounds,
+) -> tuple[LeanstralProofPolicy, tuple[LeanstralProofValidation, ...]]:
+    """Take one full-information policy-gradient step on a fresh comparison.
+
+    Every strategy is checked under the same original task, caller-selected
+    obligations, kernel deadline and output budget. An incomplete batch returns the
+    original policy and the attempted validations in strategy order.
+    """
+    _validate_kernel_binding(lean_kernel_backend, lean_kernel_bounds)
+    if lean_kernel_backend is None or lean_kernel_bounds is None:
+        raise ValueError("proof policy training requires a bound Lean kernel")
+    from ..integration.reasoning.legal_ir_proof_feedback import proof_feedback_sample_digest
+
+    if type(policy) is not LeanstralProofPolicy:
+        raise ValueError("a typed proof policy is required")
+    selected_sample = proof_feedback_sample_digest(proof_sample)
+    selected_task = stable_digest(task.to_dict())
+    source_sha256 = hashlib.sha256(proof_sample.text.encode("utf-8")).hexdigest()
+    if source_sha256 in policy.source_sha256s:
+        raise ValueError("proof policy already observed this source")
+    if len(policy.source_sha256s) == 64:
+        raise ValueError("proof policy source limit reached")
+    if set(proposals) != set(policy.strategies):
+        raise ValueError("expected one proposal for each fixed proof strategy")
+
+    if (not isinstance(required_theorem_ids, Sequence)
+            or isinstance(required_theorem_ids, (str, bytes))):
+        raise ValueError("expected a sequence of required theorem IDs")
+    required_ids = tuple(required_theorem_ids)
+    if (any(type(item) is not str or not item for item in required_ids)
+            or len(set(required_ids)) != len(required_ids)):
+        raise ValueError("required theorem IDs must be distinct nonempty strings")
+    required = frozenset(required_ids)
+    candidates = []
+    for strategy in policy.strategies:
+        proposal = proposals[strategy]
+        if (
+            type(proposal) is not LeanstralProposal
+            or proposal.python_patch is not None
+            or not isinstance(proposal.theorem_proofs, Mapping)
+        ):
+            raise ValueError("proof policy training requires proposals without Python patches")
+        supplemental_proofs = dict(proposal.theorem_proofs)
+        if supplemental_proofs.keys() != required:
+            raise ValueError("every candidate must supply exactly the required theorem IDs")
+        candidates.append(replace(proposal, theorem_proofs=supplemental_proofs))
+
+    run = _BoundLeanKernelRun(lean_kernel_backend, lean_kernel_bounds)
+    validations, rewards = [], []
+    submitted_sources: set[str] = set()
+    comparison = None
+    for proposal in candidates:
+        validation = _validate_leanstral_proposal(
+            task, proposal, timeout_seconds=lean_kernel_bounds.timeout_ms / 1000,
+            repo_root=None, proof_sample=proof_sample,
+            lean_kernel_backend=lean_kernel_backend, lean_kernel_bounds=lean_kernel_bounds,
+            kernel_run=run,
+        )
+        validations.append(validation)
+        reward = validation.proof_reward
+        if (
+            not validation.accepted or reward is None
+            or reward.submitted_source_sha256 in submitted_sources
+            or (comparison is not None and reward.comparison_sha256 != comparison)
+            or (policy.toolchain_hash and run.toolchain_hash != policy.toolchain_hash)
+        ):
+            return policy, tuple(validations)
+        submitted_sources.add(reward.submitted_source_sha256)
+        comparison = reward.comparison_sha256
+        rewards.append(reward.score)
+
+    # Kernel callbacks can also reach the caller's sample and task. Keep
+    # completed validations for inspection, but withhold a stale update.
+    if (stable_digest(task.to_dict()) != selected_task
+            or proof_feedback_sample_digest(proof_sample) != selected_sample):
+        return policy, tuple(validations)
+    return _update_proof_policy(policy, source_sha256, run.toolchain_hash, rewards), tuple(validations)
+
+
+def _update_proof_policy(
+    policy: LeanstralProofPolicy, source_sha256: str, toolchain_hash: str,
+    rewards: Sequence[float],
+) -> LeanstralProofPolicy:
+    probabilities = policy.probabilities().values()
+    weighted_reward = math.fsum(p * reward for p, reward in zip(probabilities, rewards, strict=True))
+    # d E[reward] / d logit_i = p_i * (reward_i - E[reward]).
+    logits = tuple(
+        weight + p * (reward - weighted_reward)
+        for weight, p, reward in zip(policy.logits, probabilities, rewards, strict=True)
+    )
+    return replace(
+        policy, logits=logits, source_sha256s=(*policy.source_sha256s, source_sha256),
+        toolchain_hash=toolchain_hash,
+    )
+
+
+def train_leanstral_proof_policy_from_cache(
+    policy: LeanstralProofPolicy,
+    *,
+    theory: TargetTheoryModel,
+    expected_theory_sha256: str,
+    theorem_id: str,
+    candidates: Mapping[str, tuple[str, ProofFeedbackTrainingTarget, LegalIRProofFeedbackRecord]],
+    expected_feedback_ids: Mapping[str, str],
+    partition_policy: ProofFeedbackPartitionPolicy,
+) -> tuple[LeanstralProofPolicy, tuple[LeanstralProofReward, ...]]:
+    """Train on native-checked recipes for one independently selected obligation.
+
+    The caller selects the split and the feedback ID for each strategy
+    independently of the offered candidates. Each body must render one
+    entire checked module for the selected theorem. No prover is invoked.
+    An incomplete comparison cannot consume a source or update the policy.
+    """
+    from ..backends.kernel.lean import LeanKernelReceipt
+    from ..integration.reasoning.legal_ir_proof_feedback import (
+        LegalIRProofFeedbackRecord, ProofFeedbackPartition, ProofFeedbackPartitionPolicy,
+        ProofFeedbackTrainingTarget,
+    )
+    from ..parsers.kernel_targets import KernelTargetGenerator, KernelTargetKind, TargetTheoryModel
+
+    if type(theory) is not TargetTheoryModel or type(theorem_id) is not str or not theorem_id:
+        raise ValueError("a selected typed Lean theorem is required")
+    snapshot = TargetTheoryModel.from_dict(theory.to_dict())
+    if not _is_sha256(expected_theory_sha256) or stable_digest(snapshot.to_dict()) != expected_theory_sha256:
+        raise ValueError("selected kernel target theory differs")
+    if type(policy) is not LeanstralProofPolicy:
+        raise ValueError("a typed proof policy is required")
+    if type(partition_policy) is not ProofFeedbackPartitionPolicy:
+        raise ValueError("an independent feedback partition policy is required")
+    if not isinstance(expected_feedback_ids, Mapping) or not isinstance(candidates, Mapping):
+        raise ValueError("expected strategy mappings")
+    selected = dict(expected_feedback_ids)
+    if (set(selected) != set(policy.strategies)
+            or any(type(value) is not str or not value for value in selected.values())):
+        raise ValueError("one selected feedback ID per strategy is required")
+    candidates = dict(candidates)
+    if set(candidates) != set(policy.strategies):
+        raise ValueError("expected one cached proposal for each fixed proof strategy")
+    theorem = snapshot.theorem_by_id(theorem_id)
+    generator = KernelTargetGenerator()
+    scope = None
+    rewards = []
+    selected_feedback = []
+    source_identities = set()
+    native_observations = True
+    for strategy in policy.strategies:
+        item = candidates[strategy]
+        if type(item) is not tuple or len(item) != 3:
+            raise ValueError("one proof body and its exact selected cache evidence are required")
+        body, target, feedback = item
+        if type(body) is not str or not body.strip():
+            raise ValueError("an explicit proof body is required")
+        if len(body) > 12000:
+            raise ValueError("cached proof body exceeds the proof byte limit")
+        # One checked module must have one length. Mirror the renderer's
+        # splitlines-and-LF normalization before measuring the proof.
+        body = "\n".join(body.strip().splitlines())
+        body_bytes = len(body.encode("utf-8"))
+        if body_bytes > 12000:
+            raise ValueError("cached proof body exceeds the proof byte limit")
+        if (
+            type(target) is not ProofFeedbackTrainingTarget
+            or type(feedback) is not LegalIRProofFeedbackRecord
+            or feedback.record_id != feedback.expected_record_id
+            or feedback.partition is not ProofFeedbackPartition.TRAIN
+            or not feedback.positive or not feedback.eligible_for_training
+            or not target.matches(feedback)
+        ):
+            raise ValueError("cached proof requires exact current checked training evidence")
+        if feedback.partition_policy != partition_policy:
+            raise ValueError("cached proof differs from the selected partition policy")
+        if feedback.record_id != selected[strategy]:
+            raise ValueError("cached feedback differs from the selected strategy")
+        context = target.expected_proof_context
+        record = target.legal_proof_record
+        if (context is None or record is None
+                or context["dependency_versions"].get("kernel_target_theory") != expected_theory_sha256
+                or theorem.attributes.get("formal_artifact_digest") != target.expected_artifact_digest
+                or theorem.attributes.get("proof_obligation_digest") != target.formal_obligation_sha256):
+            raise ValueError("cached proof does not bind the selected theory and legal obligation")
+        identity = (
+            target.sample_id, target.sample_sha256, target.expected_artifact_digest,
+            target.formal_obligation_sha256, target.obligation_id, target.legal_ir_view,
+            feedback.version_fingerprint, stable_digest(context.to_dict()),
+        )
+        if scope is not None and identity != scope:
+            raise ValueError("cached strategies require the same checked source, obligation and reuse context")
+        scope = identity
+        binding, = (entry for entry in record.proof_bindings
+                    if entry["receipt_digest"] == target.expected_proof_receipt_digest)
+        receipt = LeanKernelReceipt.from_dict(binding["result"]["payload"]["kernel_receipt"].to_dict())
+        source = generator.generate(snapshot, kernel_target=KernelTargetKind.LEAN,
+                                    theorem_id=theorem_id, proof_body=body).source
+        if (receipt.theorem_name != theorem.theorem_name or receipt.expected_proposition != theorem.statement
+                or receipt.submitted_source != source):
+            raise ValueError("cached Lean source differs from rendered proof")
+        if receipt.translation is not None:
+            raise ValueError("cached proof policy requires raw Lean source")
+        if receipt.native_identity is None or receipt.native_identity.observation_kind != "bounded_native_version_probe":
+            native_observations = False
+        toolchain_hash = stable_digest(receipt.toolchain.to_dict())
+        if policy.toolchain_hash and policy.toolchain_hash != toolchain_hash:
+            raise ValueError("cached proof toolchain differs from the policy toolchain")
+        source_sha256 = hashlib.sha256(target.current_sample.text.encode("utf-8")).hexdigest()
+        source_identity = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        if source_identity in source_identities:
+            raise ValueError("cached alternatives must bind distinct checked proof sources")
+        source_identities.add(source_identity)
+        comparison = stable_digest({
+            "theory_sha256": expected_theory_sha256, "theorem_id": theorem_id,
+            "source_sha256": source_sha256, "sample_sha256": target.sample_sha256,
+            "artifact_digest": target.expected_artifact_digest,
+            "obligation_sha256": target.formal_obligation_sha256,
+            "reuse_context": identity[-1], "toolchain_hash": toolchain_hash,
+        })
+        rewards.append(LeanstralProofReward(comparison, source_identity, 1, body_bytes))
+        selected_feedback.append((target, feedback))
+    if not native_observations:
+        raise ValueError("cached proof requires a genuine native Lean observation")
+    if len({reward.comparison_sha256 for reward in rewards}) != 1:
+        raise ValueError("cached strategies do not form one exact comparison")
+    if source_sha256 in policy.source_sha256s:
+        raise ValueError("proof policy already observed this source")
+    if len(policy.source_sha256s) == 64:
+        raise ValueError("proof policy source limit reached")
+    if (stable_digest(theory.to_dict()) != expected_theory_sha256
+            or not all(target.selected_sample_is_current() for target, _ in selected_feedback)
+            or not all(feedback.record_id == feedback.expected_record_id for _, feedback in selected_feedback)
+            or not all(target.selected_proof_is_current() for target, _ in selected_feedback)):
+        raise ValueError("cached feedback, sample or proof changed before policy update")
+    updated = _update_proof_policy(policy, source_sha256, toolchain_hash, [reward.score for reward in rewards])
+    return updated, tuple(rewards)
 
 
 def validate_python_patch_proposal(
@@ -3068,6 +3444,8 @@ __all__ = [
     "LeanstralProjectedChangeValidation",
     "LeanstralProjectedChangeValidator",
     "LeanstralProjectedValidationConfig",
+    "LeanstralProofPolicy",
+    "LeanstralProofReward",
     "LeanstralProofValidation",
     "LeanstralProposal",
     "LeanstralShadowResult",
@@ -3082,6 +3460,8 @@ __all__ = [
     "leanstral_draft_guidance",
     "merge_leanstral_guidance_into_compiler_guidance",
     "sanitize_leanstral_failure_branch_candidates",
+    "train_leanstral_proof_policy",
+    "train_leanstral_proof_policy_from_cache",
     "validate_leanstral_projected_change",
     "validate_leanstral_proposal",
     "validate_leanstral_failure_branch_candidate",

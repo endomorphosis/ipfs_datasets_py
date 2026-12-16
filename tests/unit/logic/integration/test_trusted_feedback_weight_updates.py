@@ -2039,3 +2039,97 @@ def test_current_proof_after_repeat_embedding_read(samples, change):
         expected = expected[1:]
     assert report["eligible_count"] == report["applied_count"] == len(expected)
     assert autoencoder.state.applied_proof_feedback_ids == expected
+
+
+@pytest.mark.parametrize("selection", ["canonical", "foreign-train", "foreign-holdout", "same-side"])
+@pytest.mark.parametrize("consumer", ["target", "auxiliary", "primary"])
+def test_checked_feedback_partition_belongs_to_selected_sample(samples, monkeypatch, selection, consumer):
+    """A self-consistent split for a different sample cannot authorize this proof."""
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackPartition, build_legal_ir_proof_feedback_record,
+    )
+
+    train, other = samples
+    versions = _versions()
+    _, target = _current_feedback_fixture(train, versions)
+    obligation, = target.legal_proof_record.formalization_artifact().proof_obligations
+    true_partition = (ProofFeedbackPartition.HOLDOUT if selection == "foreign-train"
+                      else ProofFeedbackPartition.TRAIN)
+    offered_partition = (ProofFeedbackPartition.HOLDOUT if selection == "foreign-holdout"
+                         else ProofFeedbackPartition.TRAIN)
+    for index in range(128):
+        policy = ProofFeedbackPartitionPolicy(holdout_fraction=0.5, salt=f"fixture-{index}")
+        if (policy.assign(train.sample_id) is true_partition
+                and policy.assign(other.sample_id) is offered_partition):
+            break
+    else:
+        pytest.fail("fixture requires distinct partition controls")
+    record = build_legal_ir_proof_feedback_record(
+        obligation, training_target=target, partition_policy=policy, versions=versions,
+    )
+    assert record.partition is true_partition
+    if selection != "canonical":
+        record = replace(record, record_id="", partition=offered_partition,
+                         partition_key_digest=proof_feedback_content_digest(other.sample_id))
+        record = replace(record, record_id=record.expected_record_id)
+    target = replace(target, expected_feedback_record_id=record.record_id)
+    record = LegalIRProofFeedbackRecord.from_dict(json.loads(json.dumps(record.to_dict())))
+    assert record.partition is offered_partition
+    assert record.positive and record.eligible_for_training
+    accepted = selection == "canonical"
+    if consumer == "target":
+        assert target.matches(record) is accepted
+        return
+
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    initial = encoder.state.to_dict()
+    targets = {target.obligation_id: target}
+    if consumer == "auxiliary":
+        result = encoder.train_proof_auxiliary_heads(
+            [record], expected_versions=versions, current_proof_targets=targets, learning_rate=0,
+        )
+        assert result["eligible_count"] == int(accepted)
+    else:
+        trainer = TrustedFeedbackTrainer(
+            encoder, expected_versions=versions,
+            config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+        )
+        updates = []
+
+        def stop_before_update(model, guidance, sample, *, feedback_id, learning_rate):
+            updates.append(feedback_id)
+            return False
+
+        monkeypatch.setitem(trainer.train.__globals__, "_apply_bounded_sample_update", stop_before_update)
+        result = trainer.train(
+            [record], {train.sample_id: train},
+            ablation_evidence=_ablation(train.sample_id, other.sample_id),
+            current_proof_targets=targets,
+        )
+        assert result.applied_count == 0
+        assert updates == ([record.record_id] if accepted else [])
+    assert encoder.state.to_dict() == initial
+
+
+@pytest.mark.parametrize("when", ["before", "sample-read", "unchanged"])
+def test_checked_feedback_content_is_current_after_sample_read(samples, when):
+    from copy import deepcopy
+
+    record, target = _current_feedback_fixture(deepcopy(samples[0]), _versions())
+    assert target.matches(record)
+    observed = []
+
+    def read():
+        observed.append(when)
+        if when == "sample-read":
+            record.semantic_slots["actor"] = "present"
+
+    target = _target_with_sample_read(target, read)
+    if when == "before":
+        record.semantic_slots["actor"] = "present"
+    matched = target.matches(record)
+    if when != "before":
+        assert observed
+    assert (record.record_id == record.expected_record_id) == (when == "unchanged")
+    assert matched is (when == "unchanged")
