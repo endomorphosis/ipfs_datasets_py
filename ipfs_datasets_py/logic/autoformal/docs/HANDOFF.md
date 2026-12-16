@@ -37,6 +37,23 @@ This check covers the 20 preservation obligations in the V3 project.
 The incremental V1 realization selector still refuses the 40-obligation
 source-bound V2 profile. Use a fresh build for that profile.
 
+### Incremental cache identity includes installed version observations
+
+LIR-15. The existing direct Lean build records a digest of the accepted
+Lean and Lake version observations in its execution contract. A change in
+an accepted banner changes module recipes even if the declared release,
+binaries and installed library pins agree. An older closed cache without
+the digest can still be read and needs a fresh compile to enter the current
+contract. See [execution and cache identity](guides/legal_corpus_incremental.md#execution-and-cache-identity).
+
+On the published baseline a changed accepted Lean banner reused all six
+modules. The fixed authored fixture covers six warm reuses for equal
+observations, six fresh compiles for a changed observation, and six fresh
+compiles when reading a legacy contract. On the current Datasets base, the
+complete owning suite passed 174 cases, including the nested definition
+correction, and skipped five installed-Lean cases. The version regression
+uses the existing parser with authored process observations.
+
 ### Reopening a corrected source-bound project
 
 LIR-09, LIR-14, LIR-15 and LIR-21. With all four fictional occurrences

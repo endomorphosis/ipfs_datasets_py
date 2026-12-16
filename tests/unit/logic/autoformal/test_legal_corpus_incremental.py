@@ -573,6 +573,67 @@ def test_changed_compiler_or_native_library_closure_invalidates_every_module(
     assert all(artifacts(first)[module] != raw for module, raw in artifacts(second).items())
 
 
+def test_changed_accepted_version_probe_invalidates_every_module(
+    tmp_path, monkeypatch, independent_definitions,
+):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_incremental as incremental
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
+
+    compiler = AuthoredCompiler(tmp_path)
+    monkeypatch.setattr(incremental, "_toolchain_closure", compiler.closure)
+    commit = "a" * 40
+
+    def run(runner, request, **kwargs):
+        if request.argv[1:] != ("--version",):
+            return compiler.run(runner, request, **kwargs)
+        banner = (
+            "Lake version 5.0.0-src+fixture (Lean version 4.34.1)"
+            if request.argv[0] == str(compiler.lake)
+            else f"Lean (version 4.34.1, aarch64-unknown-linux-gnu, commit {commit}, Release)"
+        )
+        return native.process.ToolRunResult(
+            interface_version="authored-version-probe-test/v1",
+            runtime=native.process.ToolRuntime.NATIVE, command=request.argv,
+            returncode=0, stdout=banner + "\n", stderr="", elapsed_seconds=0.01,
+            pid=123, output_files={}, workspace_cleaned=True, process_tree_terminated=False,
+        )
+
+    monkeypatch.setattr(native.process.BoundedToolRunner, "run", run)
+    runtime = incremental, compiler, tmp_path
+    cases, preparation, _, _ = independent_definitions
+    first = build(runtime, cases, preparation, "version-first")
+    same = build(runtime, cases, preparation, "version-same", previous=first)
+    assert same[0]["build_passed"] is True
+    assert same[0]["compiled_modules"] == []
+
+    commit = "b" * 40
+    changed = build(runtime, cases, preparation, "version-changed", previous=same)
+    assert changed[0]["version_probes"]["lean"] != first[0]["version_probes"]["lean"]
+    assert changed[0]["build_passed"] is True
+    assert changed[0]["compiled_modules"] == first[0]["compiled_modules"]
+    assert changed[0]["reused_modules"] == []
+    assert changed[0]["execution_contract_cid"] != first[0]["execution_contract_cid"]
+    saved = cache(changed)
+    contract = saved["execution_contract"]
+    assert contract.pop("version_probes_sha256") == sha(
+        canonical_dag_json_bytes(changed[0]["version_probes"])
+    )
+
+    # Simulate a closed historical cache while leaving its artifact bytes intact.
+    previous_contract = reseal(contract)
+    saved["execution_contract"] = previous_contract
+    for row in saved["module_facts"]:
+        row["recipe"]["contract_cid"] = previous_contract["record_cid"]
+        row["output"]["recipe_cid"] = cid_for_dag_json(row["recipe"])
+    previous_raw = canonical_dag_json_bytes(reseal(saved))
+    migrated = build(runtime, cases, preparation, "version-migrated",
+        previous_cache_raw=previous_raw, expected_previous_cache_sha256=sha(previous_raw),
+        previous_artifacts=artifacts(changed))
+    assert migrated[0]["build_passed"] is True
+    assert migrated[0]["compiled_modules"] == first[0]["compiled_modules"]
+    assert migrated[0]["reused_modules"] == []
+
+
 def test_failed_changed_definition_blocks_its_norm_and_root_without_resurrecting_cached_outputs(
     runtime,
     independent_definitions,
