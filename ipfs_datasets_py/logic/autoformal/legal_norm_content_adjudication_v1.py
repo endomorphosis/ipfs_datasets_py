@@ -437,8 +437,12 @@ def assess_norm_content_adjudication_v1(typed_assessment, subject, source_regist
         detached["expected_adjudication_registry_sha256"], detached["expected_adjudication_policy_sha256"],
         detached["expected_adjudication_reviews_sha256"], detached["evidence_artifacts"])
     typed = _context(detached)
+    retained_evidence = detached["response_inputs"]["evidence_artifacts"]
+    current_evidence = detached["evidence_artifacts"]
+    # Apply current observations for shared evidence IDs only to the freshness replay.
     current_inputs = dict(detached["response_inputs"], at_time_utc=detached["at_time_utc"],
-        observed_artifact_sha256s=detached["observed_artifact_sha256s"], observed_pins=detached["observed_pins"])
+        observed_artifact_sha256s=detached["observed_artifact_sha256s"], observed_pins=detached["observed_pins"],
+        evidence_artifacts={key: current_evidence.get(key, raw) for key, raw in retained_evidence.items()})
     current = content.assess_norm_content_responses_v1(detached["subject"], detached["source_registry"],
         detached["source_policy"], detached["source_reviews"], detached["manifest"], **current_inputs)
     report = _assess_prepared(typed, current, detached["subject"], detached["source_registry"],

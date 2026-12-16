@@ -4968,6 +4968,16 @@ The repository generator emitted identical Lean bytes after a serialized theory 
 
 The cache now updates its in-memory indexes after the record write succeeds. An injected atomic replacement failure preserved the prior record on disk and in the content, profile, and source lookups. Reopening the cache preserved that view, and retrying committed the replacement while keeping the earlier record accessible by CID. All 10 ordinary cases passed. Separately, Lean 4.34.1 checked the same generated fictional True obligation with one version probe and two compilations. Reopening and checking cache reuse and mismatches invoked zero additional Lean processes. Statutory review remains pending. [Ordinary qualification](/tmp/P1-proof-cache-translation-current-6btZZr/cache-atomic-put/actual-Phase1-current-cache-atomic-put-ordinary10-closed.json) · [Native qualification](/tmp/P1-proof-cache-translation-current-6btZZr/cache-atomic-put/actual-Phase1-cache-atomic-put-native-translated-proof-cache-closed.json) · [Code publication](/tmp/P1-proof-cache-translation-current-6btZZr/cache-atomic-put/actual-Phase1-cache-atomic-put-ordinary10-and-native-three-FF-publication.json)
 
+## Current evidence in historical norm adjudication
+
+The [norm content adjudicator](../legal_norm_content_adjudication_v1.py)
+replays the historical typed assessment from its retained inputs. For its
+current check, supplied evidence takes precedence for IDs shared with the
+historical responses. A corrected supporting body invalidates the current
+typed answers that still reference its earlier bytes. The historical
+assessment and signature authentication remain available for audit.
+The regression uses fictional evidence and applies no meaning decisions.
+
 ## Official V2 source-review handoff
 
 The existing response, adjudication and application owners now replay exact

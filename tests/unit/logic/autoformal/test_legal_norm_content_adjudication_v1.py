@@ -363,6 +363,30 @@ def test_public_current_observations_invalidate_dependencies_without_replacing_o
     assert_unapplied(report)
 
 
+def test_public_corrected_support_cannot_leave_historical_typed_answers_current(owner, fixtures, case):
+    support_id = fixtures["content"].supporting_ref(case)["artifact_id"]
+    retained = case["response_inputs"]["evidence_artifacts"][support_id]
+    current = case["adjudication"]["evidence_artifacts"]
+    assert current[support_id] == retained
+    current[support_id] = b"Corrected fictional context supersedes the original evidence."
+
+    report = assess(owner, case)
+
+    original = report["original_typed_assessment"]
+    assert wire(original) == wire(case["typed_assessment"])
+    assert original["counts"]["authenticated_typed_responses"] == 2
+    assert case["response_inputs"]["evidence_artifacts"][support_id] == retained
+    rechecked = report["current_typed_assessment"]
+    assert rechecked["raw_norm_assessment"]["authenticated_evidence_count"] == 2
+    assert rechecked["counts"]["authenticated_typed_responses"] == 0
+    assert all("supporting evidence missing, changed or self-referential" in row["content_blockers"]
+               for row in rechecked["response_results"])
+    assert report["common_body_authenticated_under_selected_trust"] is True
+    assert report["current_source_prerequisites_satisfied"] is False
+    assert report["adjudication_prerequisites_satisfied_under_selected_trust"] is False
+    assert_unapplied(report)
+
+
 def test_public_absent_declaration_keeps_complete_population_pending_without_inventing_choices(owner, case):
     case["adjudication"]["reviews"] = []
     report = assess(owner, case, declaration_artifact_id=None,
