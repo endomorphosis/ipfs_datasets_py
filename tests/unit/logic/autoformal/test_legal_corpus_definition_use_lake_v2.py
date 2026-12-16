@@ -129,9 +129,15 @@ def base():
     return assessment_data()
 
 
+def copy_signed_case(value, signed):
+    # Keep opaque fixture signers in memory. Copy the list and all mutable
+    # review, dependency and preparation data while preserving shared links.
+    return deepcopy(value, {id(signer): signer for signer in signed["signers"]})
+
+
 @pytest.fixture
 def case(base):
-    return deepcopy(base)
+    return copy_signed_case(base, base["signed"])
 
 
 @pytest.fixture(scope="module")

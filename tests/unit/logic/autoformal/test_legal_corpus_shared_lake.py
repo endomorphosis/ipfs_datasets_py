@@ -3614,3 +3614,71 @@ def test_reviewed_source_bound_realization_v2_retains_conditional_both_uses(tmp_
     with pytest.raises(ValueError, match="record schema or CID scope differs"):
         shared.prepare_reviewed_definition_realization_corpus_v1(
             preservation, graph, admission, *args, **realization_options)
+
+
+def test_mixed_preservation_binds_the_reviewed_nested_definition_choice():
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    case = fixture.mixed_base.__wrapped__(admission_owner, None)
+    dependent, first, alternative = fixture._competing_definition_fixture(case)
+    dependent_id = dependent["unit_id"]
+    compared = []
+    for parent in (first, alternative):
+        parent_id = parent["unit_id"]
+        dependent["parent_unit_ids"] = [parent_id]
+        case["preparation"] = fixture.prepare(admission_owner, case)
+        fixture.refresh_signed_reviews(case, admission_owner)
+        fixture.assert_signatures_valid(case)
+        admission = fixture.assess(admission_owner, case)
+        assert admission["semantic_use_eligible"] is admission["fixture_only"] is True
+        args, kwargs = fixture.fixture.reviewed_assessment_arguments_v2(admission_owner, case)
+        admission_sha = admission_owner.norm_content_adjudication_sha256(admission)
+        graph = graph_owner.build_reviewed_norm_graph_v3(
+            admission, *args, expected_admission_sha256=admission_sha, **kwargs,
+        )
+        graph_sha = graph_owner.norm_definition_graph_sha256(graph)
+        control = dict(admission=admission, admission_sha=admission_sha, graph=graph,
+                       graph_sha=graph_sha, args=args, kwargs=kwargs)
+        prepared = reviewed_source_use_prepare_fixture(control, 3)
+        assert reviewed_source_use_validate_fixture(control, 3, prepared) == prepared
+        manifest = prepared.to_dict()
+        graph_ast, = [row for row in graph["ast_records"] if row["unit_id"] == dependent_id]
+        ir = json.loads(graph_ast["ast_json"])
+        link, = [row for row in ir["definition_uses"] if row["use_unit_id"] == dependent_id]
+        assert link["definition_unit_id"] == parent_id
+        assert link["target_typed_paths"] == ["/root/arguments/0/arguments/1"]
+        assert link["evidence_refs"] == []
+        unit, = [row for row in manifest["units"] if row["unit_id"] == dependent_id]
+        assert unit["parent_unit_ids"] == [parent_id]
+        assert unit["complete_ir_sha256"] == graph_ast["ast_sha256"] == sha(canonical_dag_json_bytes(ir))
+        assert unit["graph_ast_record_cid"] == graph_ast["record_cid"]
+        assert unit["source_use_binding"]["complete_ir_sha256"] == unit["complete_ir_sha256"]
+        child = json.loads(dict(prepared.files)[unit["child_manifest_path"]])
+        assert child["source_use_binding"] == unit["source_use_binding"]
+        assert child["source_use_binding_sha256"] == unit["source_use_binding_sha256"]
+        assert len(manifest["units"]) == 6 and len(manifest["preservation_obligations"]) == 30
+        assert manifest["support_profile"]["cross_unit_definition_application_proved"] is False
+        assert manifest["proof_status"] == manifest["lean_compilation_status"] == "not_executed"
+        assert not any(manifest["authority"].values())
+        compared.append((prepared, control, ir, unit))
+
+    (previous, _, old_ir, old_unit), (current, control, new_ir, new_unit) = compared
+    assert old_ir["typed_expression"] == new_ir["typed_expression"]
+    assert old_unit["source_occurrence_cid"] == new_unit["source_occurrence_cid"]
+    assert old_unit["relational_request_sha256"] == new_unit["relational_request_sha256"]
+    assert old_unit["complete_ir_sha256"] != new_unit["complete_ir_sha256"]
+    assert old_unit["instance_module"] != new_unit["instance_module"]
+    assert shared.reviewed_preservation_corpus_sha256(previous) != shared.reviewed_preservation_corpus_sha256(current)
+    with pytest.raises(ValueError, match="mixed reviewed preservation differs from complete current regeneration"):
+        reviewed_source_use_validate_fixture(control, 3, previous)
+    with pytest.raises(ValueError, match="initial realization requires one complete definition"):
+        shared.prepare_reviewed_definition_realization_corpus_v1(
+            current, control["graph"], control["admission"], *control["args"],
+            expected_preservation_sha256=shared.reviewed_preservation_corpus_sha256(current),
+            expected_graph_sha256=control["graph_sha"],
+            expected_admission_sha256=control["admission_sha"],
+            toolchain=TOOLCHAIN, instance_identity_profile="reviewed-source-use/v1",
+            **control["kwargs"],
+        )

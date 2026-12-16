@@ -75,6 +75,9 @@ def _artifact_directory(root: Path | int, parts=(), *, create=False):
             if create:
                 with suppress(FileExistsError):
                     os.mkdir(part, dir_fd=fd)
+                # An existing entry may have been created by an interrupted or
+                # concurrent writer. Sync its parent before publishing below it.
+                os.fsync(fd)
             try:
                 child = os.open(part, flags, dir_fd=fd)
             except OSError as error:

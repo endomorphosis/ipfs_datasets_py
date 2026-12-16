@@ -262,6 +262,28 @@ graph identity and structured retrieval the same definition selection.
 Declared norm uses retain their independent review evidence. The derived
 link carries no additional evidence and grants no authority.
 
+In the mixed V3 project, the selected parent enters the complete IR digest
+and the child source-use binding. Two reviewed choices can share one
+typed expression and source occurrence but require different generated
+instances. Validation regenerates the project against the current graph.
+The single-definition realization profile refuses multiple definitions.
+
+## Retained type observations and storage
+
+The physical type reader checks the original theorem file and generated
+probe for located errors in both pinned output streams. It recognizes
+severity before or after the file location, including parenthesized
+diagnostic codes. An error in either selected file invalidates the capture
+even when the expected type and axiom reports are present.
+
+The official V2 index compares the live entry to its sealed bytes across
+store calls. It checks acknowledgments again after readback and after
+replaying the packet. Even a miss requires a current review and unchanged
+key. A successful observation remains ineligible for proof reuse.
+The release coordinator syncs each open parent after creating or finding
+a path component, before writing into its child. The existing leaf and
+receipt publication checks still apply.
+
 ## Checked proof feedback and training updates
 
 `ProofFeedbackTrainingTarget` replays the independently selected proof

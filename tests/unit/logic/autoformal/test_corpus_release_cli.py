@@ -1567,7 +1567,7 @@ def test_local_coordinator_directory_sync_failure_removes_only_owned_publication
     original_fsync = os.fsync
 
     def interrupted_directory_sync(descriptor):
-        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+        if os.path.samestat(os.fstat(descriptor), path.parent.stat()):
             assert path.is_file()
             raise OSError("directory sync failed")
         return original_fsync(descriptor)
@@ -1580,6 +1580,59 @@ def test_local_coordinator_directory_sync_failure_removes_only_owned_publication
     assert not list(path.parent.glob(".release-*"))
     publish()
     assert path.is_file()
+
+
+def test_local_coordinator_syncs_nested_artifact_path(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    artifact = tmp_path / "packet" / "spans" / "payload"
+    path_entries = (tmp_path / "packet", artifact.parent, artifact)
+    synced = set()
+    original_fsync = os.fsync
+
+    def record_sync(descriptor):
+        original_fsync(descriptor)
+        identity = os.fstat(descriptor)
+        for entry in path_entries:
+            if entry.exists() and os.path.samestat(identity, entry.parent.stat()):
+                synced.add(entry)
+
+    monkeypatch.setattr(os, "fsync", record_sync)
+    reference = release.publish_referenced_artifact(
+        tmp_path, "packet/spans/payload", b"payload", "candidate"
+    )
+    assert synced == set(path_entries)
+    assert reference["published"] is True
+    assert artifact.read_bytes() == b"payload"
+
+
+def test_local_coordinator_retries_unsynced_artifact_parent(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    artifact = tmp_path / "packet" / "payload"
+    publish = partial(
+        release.publish_referenced_artifact, tmp_path, "packet/payload", b"payload", "candidate"
+    )
+    original_fsync = os.fsync
+    root_syncs = 0
+    root_identity = tmp_path.stat()
+
+    def fail_first_root_sync(descriptor):
+        nonlocal root_syncs
+        if os.path.samestat(os.fstat(descriptor), root_identity):
+            assert artifact.parent.is_dir()
+            root_syncs += 1
+            if root_syncs == 1:
+                raise OSError("artifact parent sync failed")
+        return original_fsync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", fail_first_root_sync)
+    with pytest.raises(OSError, match="artifact parent sync failed"):
+        publish()
+    assert not artifact.exists()
+    assert publish()["published"] is True
+    assert root_syncs == 2
+    assert artifact.read_bytes() == b"payload"
 
 
 @pytest.mark.parametrize("operation", ("artifact", "receipt"))

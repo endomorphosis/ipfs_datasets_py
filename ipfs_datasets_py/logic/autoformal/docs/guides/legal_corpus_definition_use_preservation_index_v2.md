@@ -61,6 +61,17 @@ complete entry, and replays again. A genuine missing entry returns `None`.
 Expired, incompatible or corrupt hits refuse explicitly. Profile or source
 search results cannot replace the complete expected key.
 
+Before store I/O, the index saves the sealed entry bytes. Both operations
+compare the live entry with those bytes after store callbacks. Before
+returning success, they check that the acknowledgment still holds and
+that the full readback matches the original entry. A miss also requires
+a second packet replay and a consistent acknowledgment. It performs no
+write or full readback. A changed key or review causes refusal.
+
+The index owner hash contributes to the full key. Preserve historical
+observations under their original identities. A changed owner produces
+a new key.
+
 Write and lookup accept a bounded explicit `now` or use current wall time.
 Query time must not precede entry creation, and normal store expiration remains
 effective. Use the same explicit creation time to reproduce an entry identity.

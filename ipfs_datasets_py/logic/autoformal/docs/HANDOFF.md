@@ -1,5 +1,41 @@
 # Current handoff
 
+## Reviewed definitions and retained evidence
+
+LIR-09, LIR-14 and LIR-21. The mixed preservation regression follows two
+signed fictional choices of governing definition through the graph, the
+complete IR and the generated child manifest. The source occurrence and
+typed formula stay fixed. The selected parent, complete IR digest and
+instance module change. Replaying the previous project fails. The
+single-definition profile still refuses the multi-definition project.
+
+The retained type reader rejects located errors in either selected input
+on stdout or stderr. The official V2 observation index rechecks the entry,
+store acknowledgment and readback against the selected packet. It repeats
+review validation even on a miss. The release coordinator syncs every
+parent directory on the way to a nested artifact, including on retry.
+
+Local checks passed 892 distinct cases. Of 29 added cases, 22 failed
+before the fixes. Nine retained CLI cases initially failed to import a
+tracked script absent from the sparse checkout. They passed after the
+exact script was restored from Git. Four build cases and a preparation
+control failed in setup when the fixture tried copying a cryptographic
+signing key. The V2 fixtures now copy the mutable records while retaining
+their original signer handles. Two acknowledgment controls were corrected
+to exercise the original response across a nested lookup. They reproduced
+both failures on the earlier index and passed on the corrected owner.
+
+The [index guide](guides/legal_corpus_definition_use_preservation_index_v2.md)
+describes the store contract. The existing preservation CI step selects
+all 29 new cases.
+
+These checks used fictional signatures and retained software fixtures.
+They establish no fresh Lean execution or proof of cross-unit semantic
+equivalence. The two §7214 worksheets still describe alternatives for one
+occurrence. The governing edition, definition choices and independent
+legal reviews remain pending. Keep the original worksheet and producer
+identities when those inputs arrive.
+
 ## Checked proof feedback and strategy selection
 
 LIR-14, LIR-15 and LIR-22 now connect verified Lean proposals and checked

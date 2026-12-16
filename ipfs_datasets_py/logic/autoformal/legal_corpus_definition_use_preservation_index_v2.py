@@ -238,6 +238,22 @@ def prepare_definition_use_preservation_index_v2(
     return RetainedCorpusIndexProjection(_wire(record).decode(), entry)
 
 
+def _index_projection_entry_fence(projection):
+    """Pin the entry independently of the live object passed to the store."""
+    projection_json, entry = projection.projection_json, projection.entry
+    entry_wire = _wire(projection.to_dict()["entry"])
+
+    def check(readback=None):
+        _need(projection.projection_json == projection_json and projection.entry is entry
+              and _wire(entry.to_dict()) == entry_wire,
+              "observational index entry changed across store I/O")
+        if readback is not None:
+            _need(_wire(readback.to_dict()) == entry_wire, "full observational index readback differs")
+
+    check()
+    return check
+
+
 def _full_readback(store, expected, now):
     entry = expected.entry
     value = store.get(entry.key, require_result_authority="candidate", max_evidence_authority="none",
@@ -283,13 +299,25 @@ def write_definition_use_preservation_index_v2(store, packet_files, corpus_prepa
     projection = prepare_definition_use_preservation_index_v2(
         packet_files, corpus_preparation, assessment_raw, **options)
     _need(now >= projection.entry.created_at, "index query time precedes entry creation")
+    check_projection = _index_projection_entry_fence(projection)
     acknowledgment = store.put(projection.entry, now=now)
+    check_projection()
     _acknowledgment(acknowledgment, projection, write=True)
-    _full_readback(store, projection, now)
+    readback = _full_readback(store, projection, now)
+    check_projection()
+    _acknowledgment(acknowledgment, projection, write=True)
     again = prepare_definition_use_preservation_index_v2(
         packet_files, corpus_preparation, assessment_raw, **options)
     _need(again.projection_json == projection.projection_json, "current index projection changed after write")
+    _acknowledgment(acknowledgment, projection, write=True)
+    check_projection(readback)
     return _operation(projection, "write")
+
+
+def _check_index_miss(ack, expected_key_digest):
+    _need(ack.hit is False and ack.usable is False and ack.entry is None
+          and ack.reason.value == "miss" and ack.key_digest == expected_key_digest,
+          "inconsistent observational index miss")
 
 
 def lookup_definition_use_preservation_index_v2(
@@ -310,18 +338,29 @@ def lookup_definition_use_preservation_index_v2(
     _need(projection.entry.key.digest == expected_key_digest
           and projection.entry.entry_digest == expected_entry_digest,
           "independent expected full observational key or entry differs")
+    check_projection = _index_projection_entry_fence(projection)
     acknowledgment = store.lookup(projection.entry.key, require_result_authority="candidate",
         max_evidence_authority="none", max_trust_level="none", now=now)
-    if acknowledgment.hit is False:
-        _need(acknowledgment.usable is False and acknowledgment.entry is None
-              and acknowledgment.reason.value == "miss" and acknowledgment.key_digest == expected_key_digest,
-              "inconsistent observational index miss")
-        return None
-    _acknowledgment(acknowledgment, projection, write=False)
-    _full_readback(store, projection, now)
+    check_projection()
+    missed = acknowledgment.hit is False
+    if missed:
+        _check_index_miss(acknowledgment, expected_key_digest)
+    else:
+        _acknowledgment(acknowledgment, projection, write=False)
+        readback = _full_readback(store, projection, now)
+        check_projection()
+        _acknowledgment(acknowledgment, projection, write=False)
+
+    # A miss only describes the selected packet if its current review still replays.
     again = prepare_definition_use_preservation_index_v2(
         packet_files, corpus_preparation, assessment_raw, **options)
     _need(again.projection_json == projection.projection_json, "current index projection changed after lookup")
+    if missed:
+        _check_index_miss(acknowledgment, expected_key_digest)
+        check_projection()
+        return None
+    _acknowledgment(acknowledgment, projection, write=False)
+    check_projection(readback)
     return _operation(projection, "lookup")
 
 

@@ -637,6 +637,14 @@ jobs:
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_incomplete_or_unqualified_execution_preserves_failed_receipt_and_frozen_project[inline_separator]' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_incomplete_or_unqualified_execution_preserves_failed_receipt_and_frozen_project[uppercase_contradiction]' \
           'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_binary' \
+          'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_mixed_preservation_binds_the_reviewed_nested_definition_choice' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_elaboration_v2.py::test_checked_release_type_capture_refuses_errors_in_selected_inputs' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_index_v2.py::test_official_index_refuses_changes_to_the_proposed_entry_during_store_io' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_index_v2.py::test_official_index_refuses_a_miss_when_the_selected_key_changes' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_index_v2.py::test_official_index_rechecks_store_acknowledgment_after_readback' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_index_v2.py::test_official_index_miss_replays_current_review_inputs' \
+          'tests/unit/logic/autoformal/test_corpus_release_cli.py::test_local_coordinator_syncs_nested_artifact_path' \
+          'tests/unit/logic/autoformal/test_corpus_release_cli.py::test_local_coordinator_retries_unsynced_artifact_parent' \
           'tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_incremental_noncanonical_axioms_never_qualify_for_reuse' \
           'tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_no_change_requires_no_compiler_execution_and_counts_no_fresh_theorems' \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_conditional_reports_preserve_bounded_location_and_claim_rejection \

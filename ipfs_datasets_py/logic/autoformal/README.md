@@ -70,6 +70,12 @@ Separate software scopes passed58 cases,1 default incremental control and6 selec
 
 ## Reviewed source-use identity and concrete preservation
 
+The [nested governing definition check](docs/ARCHITECTURE.md#nested-governing-definitions)
+keeps the chosen definition bound to each generated instance even when the
+source and typed expression match. The [retained evidence checks](docs/ARCHITECTURE.md#retained-type-observations-and-storage)
+reject conflicting diagnostics and stale store observations. The fictional
+project remains uncompiled and provides no statutory admission.
+
 The explicit `reviewed-source-use/v1` mode keeps disjoint, currently reviewed source uses separate even when their IR is identical; default profiles retain their existing refusals. Separate software cohorts passed **102** and **26** cases, and **two installed Lean cases** checked 15 named preservation obligations each. [Exact source-bound evidence](../../../docs/autoformalization/evidence/legal-ir-reviewed-source-use-bindings-20261115.json) preserves failures and qualification limits; these fictional reviewed units establish no statutory meaning, model, training or corpus authority.
 
 A separate three-case current-main compatibility check passed; historical qualification scopes and the later docs-only merge remain explicit in the same evidence record.

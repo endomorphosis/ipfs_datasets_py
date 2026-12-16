@@ -59,7 +59,7 @@ def base():
 
 @pytest.fixture
 def case(base):
-    return deepcopy(base)
+    return _PREP.copy_signed_case(base, base["data"]["signed"])
 
 
 def binary_fixture(tmp_path):
@@ -419,7 +419,7 @@ def test_version_probe_observations_and_intake_are_revalidated_before_build(
 def test_incomplete_or_unqualified_execution_preserves_failed_receipt_and_frozen_project(
     owner, monkeypatch, tmp_path, case, failure
 ):
-    replay_case = deepcopy(case)
+    replay_case = _PREP.copy_signed_case(case, case["data"]["signed"])
     captured = install_runner(owner, monkeypatch, tmp_path, case, failure)
     directory = tmp_path / "build"
     receipt = build(owner, case, captured, directory)
