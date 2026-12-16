@@ -143,6 +143,167 @@ def test_projection_matches_reviewed_typed_deontic_semantics() -> None:
     assert "must not cross the boundary" not in repr(projected)
 
 
+@pytest.mark.parametrize(
+    ("source", "qualifiers", "facet", "atoms"),
+    [
+        pytest.param(
+            "The agency must file notice if public interest and public safety.",
+            ("public_interest", "public_safety"), "conditions",
+            ("public_interest", "public_safety"), id="condition-conjunction",
+        ),
+        pytest.param(
+            "If public safety is threatened and records are current, the agency must file notice.",
+            ("public_safety_threatened", "records_current"), "conditions",
+            ("public_safety_threatened", "records_current"), id="leading-conjunction-with-copula",
+        ),
+        pytest.param(
+            "The agency must file notice unless emergency or legal hold.",
+            ("emergency", "legal_hold"), "exceptions",
+            ("emergency", "legal_hold"), id="exception-disjunction",
+        ),
+        pytest.param(
+            "The agency must file notice if public interest is absent.",
+            ("public_interest", "public_interest_is_absent"), "conditions",
+            ("public_interest_is_absent",), id="retain-exact-negative-condition",
+        ),
+        pytest.param(
+            "The agency must file notice unless no emergency exists.",
+            ("emergency", "no_emergency_exists"), "exceptions",
+            ("no_emergency_exists",), id="retain-exact-negative-exception",
+        ),
+        pytest.param(
+            "The agency must file notice if public safety is threatened.",
+            ("public_safety_threatened",), "conditions",
+            ("public_safety_threatened",), id="complete-atomic-copula",
+        ),
+    ],
+)
+def test_typed_compiler_retains_complete_condition_and_exception_meaning(
+    source, qualifiers, facet, atoms,
+):
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import DecompilerRequest
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    vocabulary = _vocabulary(qualifiers=qualifiers)
+    compiler = TypedDeonticCanonicalCompiler()
+    result = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS, result.unsupported_semantics
+    assert result.canonical_ir is not None and len(result.canonical_ir.rules) == 1
+    assert getattr(result.canonical_ir.rules[0], facet) == atoms
+
+    prose = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(result.canonical_ir, "complete-qualifier-replay")
+    )
+    assert prose.status is OperationStatus.SUCCESS and prose.text
+    replay = compiler.compile(_request(prose.text, vocabulary=vocabulary))
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.canonical_ir == result.canonical_ir
+
+
+@pytest.mark.parametrize(
+    ("clause", "qualifiers", "diagnostic"),
+    [
+        pytest.param("if public interest or public safety",
+                     ("public_interest", "public_safety", "public_interest_or_public_safety"),
+                     "unsupported_condition_scope", id="condition-disjunction"),
+        pytest.param("unless emergency and legal hold", ("emergency", "legal_hold"),
+                     "unsupported_exception_scope", id="exception-conjunction"),
+        pytest.param("if public interest and public safety or emergency",
+                     ("public_interest", "public_safety", "emergency"),
+                     "unsupported_condition_scope", id="mixed-connectives"),
+        pytest.param("if public interest / public safety", ("public_interest", "public_safety"),
+                     "unsupported_condition_scope", id="ambiguous-alternative-punctuation"),
+        pytest.param("if public interest/public safety", ("public_interest", "public_safety"),
+                     "unsupported_condition_scope", id="compact-alternative-punctuation"),
+        pytest.param("if public interest but not public safety", ("public_interest", "public_safety"),
+                     "unsupported_condition_scope", id="contrastive-negation"),
+        pytest.param("if public interest and public safety", ("public_interest",),
+                     "unsupported_condition_scope", id="missing-second-atom"),
+        pytest.param("if public interest, or public safety", ("public_interest", "public_safety"),
+                     "unsupported_condition_scope", id="comma-continuation"),
+        pytest.param("if public interest, or if public safety", ("public_interest", "public_safety"),
+                     "unsupported_condition_scope", id="repeated-clause-after-disjunction"),
+        pytest.param("if public interest, but not public safety", ("public_interest", "public_safety"),
+                     "unsupported_condition_scope", id="contrastive-comma-continuation"),
+        pytest.param("if public interest, public safety, and valid permit",
+                     ("public_interest", "public_safety", "valid_permit"),
+                     "unsupported_condition_scope", id="serial-comma-continuation"),
+        pytest.param("if public interest is absent", ("public_interest",),
+                     "unsupported_condition_scope", id="unmapped-negative-condition"),
+        pytest.param("unless no emergency exists", ("emergency",),
+                     "unsupported_exception_scope", id="unmapped-negative-exception"),
+        pytest.param("if public interest is non-existent", ("public_interest",),
+                     "unsupported_condition_scope", id="hyphenated-negative-condition"),
+        pytest.param("if public interest", ("public_interest_is_absent",),
+                     "unmapped_condition", id="opposite-polarity-vocabulary"),
+        pytest.param("if emergency services are unavailable", ("emergency_services_are_available",),
+                     "unmapped_condition", id="opposite-atomic-condition"),
+        pytest.param("unless register status is expired", ("register_status_is_current",),
+                     "unmapped_exception", id="opposite-atomic-exception"),
+    ],
+)
+def test_typed_compiler_refuses_lossy_condition_or_exception_projection(clause, qualifiers, diagnostic):
+    vocabulary = _vocabulary(qualifiers=qualifiers)
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(f"The agency must file notice {clause}.", vocabulary=vocabulary)
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert {row.code for row in result.unsupported_semantics} == {f"typed_deontic.{diagnostic}"}
+
+
+def test_typed_compiler_partial_keeps_independent_rule_without_narrowing_qualifier():
+    vocabulary = _vocabulary(qualifiers=("public_interest", "public_safety"))
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        "The agency must file notice if public interest or public safety. The agency may file notice.",
+        vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS and result.canonical_ir is not None
+    assert [rule.modality for rule in result.canonical_ir.rules] == ["P"]
+    assert {row.code for row in result.unsupported_semantics} == {"typed_deontic.unsupported_condition_scope"}
+
+
+@pytest.mark.parametrize(
+    ("clause", "candidate", "facet"),
+    [
+        pytest.param("if public interest", "public_interest_is_absent", "condition", id="condition"),
+        pytest.param("unless emergency", "legal_hold", "exception", id="exception"),
+    ],
+)
+def test_typed_compiler_partial_does_not_erase_an_unmapped_clausal_qualifier(clause, candidate, facet):
+    vocabulary = _vocabulary(qualifiers=(candidate,))
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        f"The agency must file notice {clause}. The agency may file notice.",
+        vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS and result.canonical_ir is not None
+    assert [rule.modality for rule in result.canonical_ir.rules] == ["P"]
+    assert {row.code for row in result.unsupported_semantics} == {f"typed_deontic.unmapped_{facet}"}
+
+
+def test_typed_projection_checks_continuation_after_a_recovered_whole_clause():
+    source = "The agency must file notice if public interest, or public safety"
+    body = "public interest"
+    begin = source.index(body)
+    end = begin + len(body)
+    conditional = _Norm({
+        "norm_type": "obligation",
+        "actor": "agency",
+        "action": "file",
+        "action_object": "notice",
+        "source_text": source,
+        "conditions": [{
+            "raw_text": "if " + body,
+            "value": body,
+            "span": [begin, end],
+            "clause_span": [source.index("if "), end],
+        }],
+    })
+
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms((conditional,), _vocabulary(qualifiers=(body.replace(" ", "_"),)))
+
+
 def test_projection_rejects_unrepresented_semantic_facets() -> None:
     norm = _Norm(
         {
@@ -530,6 +691,72 @@ def test_projection_keeps_measured_ascii_lexical_tie_breaking() -> None:
     assert projected.rules[0].actor == "agency_a"
 
 
+@pytest.mark.parametrize("include_exact", (True, False), ids=("exact-offered", "reordered-only"))
+@pytest.mark.parametrize(
+    ("facet", "vocabulary_facet", "source", "exact", "reordered", "missing_code"),
+    [
+        pytest.param(
+            "actor", "actors", "Transit Safety Board shall file notice.",
+            "transit_safety_board", "safety_transit_board",
+            "typed_deontic.unmapped_required_atom", id="actor",
+        ),
+        pytest.param(
+            "actor", "actors", "Walla Walla Licensing Board may file notice.",
+            "walla_walla_licensing_board", "walla_licensing_board",
+            "typed_deontic.unmapped_required_atom", id="repeated-actor-token",
+        ),
+        pytest.param(
+            "object", "objects", "Agency must not file resident landlord register.",
+            "resident_landlord_register", "landlord_resident_register",
+            "typed_deontic.unmapped_object", id="object",
+        ),
+        pytest.param(
+            "conditions", "qualifiers", "Agency may file notice if manager outranks director.",
+            "manager_outranks_director", "director_outranks_manager",
+            "typed_deontic.unmapped_condition", id="condition",
+        ),
+        pytest.param(
+            "exceptions", "qualifiers", "Agency shall file notice unless manager outranks director.",
+            "manager_outranks_director", "director_outranks_manager",
+            "typed_deontic.unmapped_exception", id="exception",
+        ),
+    ],
+)
+def test_real_compiler_distinguishes_reordered_atom_tokens(
+    include_exact, facet, vocabulary_facet, source, exact, reordered, missing_code,
+) -> None:
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import DecompilerRequest
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    offered = (reordered, exact) if include_exact else (reordered,)
+    vocabulary = _vocabulary(**{
+        "actors": ("agency",), "actions": ("file",), "objects": ("notice",),
+        vocabulary_facet: offered,
+    })
+    compiler = TypedDeonticCanonicalCompiler()
+    result = compiler.compile(_request(source, vocabulary=vocabulary))
+
+    if not include_exact:
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert {item.code for item in result.unsupported_semantics} == {missing_code}
+        return
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None and len(result.canonical_ir.rules) == 1
+    rule = result.canonical_ir.rules[0]
+    expected = (exact,) if facet in {"conditions", "exceptions"} else exact
+    assert getattr(rule, facet) == expected
+
+    decompiled = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(result.canonical_ir, "reordered-atom-replay")
+    )
+    assert decompiled.status is OperationStatus.SUCCESS and decompiled.text
+    replay = compiler.compile(_request(decompiled.text, vocabulary=vocabulary))
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.canonical_ir == result.canonical_ir
+
+
 @pytest.mark.parametrize(
     "actor,candidates",
     [
@@ -913,3 +1140,95 @@ def test_malformed_named_calendar_date_requires_temporal_abstention(phrase, trun
     assert any(item.code == "typed_deontic.unmapped_temporal"
                and item.disposition is UnsupportedDisposition.ABSTAIN
                for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(("phrase", "atoms"), [
+    ("within 48 hours and within 10 days", ("within_48_hours", "within_10_days")),
+    ("within 10 days and within 48 hours", ("within_10_days", "within_48_hours")),
+    ("within two days and within 48 hours", ("within_two_days", "within_48_hours")),
+    ("within 48 hours and on or before January 1, 2030",
+     ("within_48_hours", "on_or_before_january_1_2030")),
+    ("on or after January 1, 2030 and within 48 hours",
+     ("on_or_after_january_1_2030", "within_48_hours")),
+])
+def test_typed_deontic_preserves_same_duty_deadline_conjunction(phrase, atoms):
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(f"The agency must file notice {phrase}.", vocabulary=_vocabulary(qualifiers=atoms))
+    )
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    [rule] = result.canonical_ir.rules
+    assert (rule.actor, rule.action, rule.object) == ("agency", "file", "notice")
+    assert rule.temporal == tuple(sorted(atoms))
+
+
+def test_typed_deontic_preserves_anchor_for_a_supported_temporal_conjunction():
+    source = "Company A shall submit backup report within 10 days after sunrise and within 48 hours."
+    atoms = ("within_10_days_after_sunrise", "within_48_hours")
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=_vocabulary(qualifiers=atoms))
+    )
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    assert result.canonical_ir.rules[0].temporal == atoms
+
+
+@pytest.mark.parametrize("phrase", [
+    "within 48 hours or within 10 days",
+    "within 10 days or within 48 hours",
+    "on or after January 1, 2030 or within 48 hours",
+    "within 48 hours and/or within 10 days",
+    "within 48 hours and within 10 days or within 20 days",
+    "within 10 days and within an unspecified period",
+    "within an unspecified period or within 10 days",
+    "within 48 hours, within 10 days",
+    "within 48 hours or 3 business days",
+    "within 48 hours or 3 business days whichever is earlier",
+    "within 48 hours but no later than 10 days",
+    "within 10 days after January 1, 2030 and within 48 hours",
+])
+def test_typed_deontic_refuses_unrepresentable_deadline_coordination(phrase):
+    atoms = (
+        "within_48_hours", "within_10_days", "within_20_days", "on_or_after_january_1_2030",
+        "within_10_days_after_january_1", "after_january_1_2030",
+    )
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(f"The agency must file notice {phrase}.", vocabulary=_vocabulary(qualifiers=atoms))
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert any(item.code == "typed_deontic.unsupported_temporal_coordination"
+               for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(("phrase", "code"), [
+    ("within 48 hours or within 10 days", "typed_deontic.unsupported_temporal_coordination"),
+    ("within 48 hours and within 10 days", "typed_deontic.unmapped_temporal"),
+])
+def test_typed_deontic_partial_omits_entire_affected_temporal_rule(phrase, code):
+    source = f"The agency must file notice {phrase}. Company A shall submit backup report within 3 days."
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(qualifiers=("within_10_days", "within_3_days")),
+        allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    [rule] = result.canonical_ir.rules
+    assert rule.actor == "company_a"
+    assert rule.temporal == ("within_3_days",)
+    assert any(item.code == code and item.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+               for item in result.unsupported_semantics)
+
+
+def test_typed_deontic_keeps_conjunction_local_to_one_duty():
+    source = ("The agency must file notice within 48 hours and within 10 days. "
+              "Company A shall submit backup report within 3 days.")
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(qualifiers=("within_48_hours", "within_10_days", "within_3_days")),
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    assert {rule.actor: rule.temporal for rule in result.canonical_ir.rules} == {
+        "agency": ("within_10_days", "within_48_hours"),
+        "company_a": ("within_3_days",),
+    }

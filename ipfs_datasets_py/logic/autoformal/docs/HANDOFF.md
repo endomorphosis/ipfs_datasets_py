@@ -5984,6 +5984,41 @@ explicit-qualifier cases passed with the original parity fixtures restored
 to the local projection. The two reproduction runs and two earlier fixture
 projection failures remain in the qualification record.
 
+### Preserve word order in canonical compiler vocabulary matches
+
+The typed compiler previously treated reordered words as a complete
+match. It could assign a duty to “Safety Transit Board” from a sentence
+about “Transit Safety Board”, or reverse who outranks whom in a qualifier.
+Projection v8 requires the same ordered tokens, including repetitions,
+when the normalized word sets are identical. A reordered-only vocabulary
+entry follows the existing unmapped-facet abstention. Partial-overlap
+ranking, Unicode identity and the calendar rules retain their prior
+behavior.
+
+All ten new source cases exposed the defect before the fix. With the
+fix, all ten and the 634 preceding compiler and reconstruction tests
+passed. The frozen five-case parity evidence and selected adapter
+identity remain intact.
+
+### Preserve complete qualifiers in typed canonical compilation
+
+Projection v9 matches the full declared condition or exception surface,
+including the controlled article and copula forms. Flat condition
+conjunctions and exception disjunctions retain every operand. Opposite
+connectives, ambiguous punctuation, and unrecognized qualifiers cannot
+produce a narrower duty. An exact negative qualifier retains its
+polarity. Explicit partial mode can still return an independent duty.
+
+The deontic parser also preserves the original spans of adjacent,
+conjunctive deadlines, and the compiler requires every corresponding
+temporal atom. Unsupported deadline joins abstain. “On or before” and
+“on or after” retain their internal relation, and the qualified
+“whichever” form keeps its existing behavior.
+
+All 53 targeted condition, exception and deadline cases and all
+retained controls passed in a combined 838-case local run, including
+the frozen L1 parity checks.
+
 ### Exercise historical proof feedback in legal CI
 
 The existing proof-feedback step now selects the historical replay suite.
