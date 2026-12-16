@@ -290,7 +290,27 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
         )
     if not sentence.strip():
         raise CanonicalContractError("rule cannot produce a nonblank sentence")
-    return sentence[0].upper() + sentence[1:] + "."
+    rendered = sentence[0].upper() + sentence[1:] + "."
+    # An action ending in punctuation can split from the following object.
+    _require_sentence_count(rendered, 1)
+    return rendered
+
+
+def _require_sentence_count(text: str, rule_count: int) -> None:
+    """Use the legal parser's treatment of punctuation and abbreviations."""
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _split_legal_sentences
+
+    sentence_count = len(_split_legal_sentences(text))
+    if sentence_count > rule_count:
+        raise _UnsupportedQualifierSurface(
+            "rule", "multiple_sentences",
+            message="one canonical rule cannot render as multiple legal sentences",
+        )
+    if sentence_count < rule_count:
+        raise _UnsupportedQualifierSurface(
+            "rule", "merged_sentences",
+            message="canonical rules must retain distinct legal sentences",
+        )
 
 
 def _failure(
@@ -456,6 +476,9 @@ class SourceWithheldCanonicalDecompiler:
                 )
             else:
                 text = " ".join(decompile_rule(rule) for rule in request.canonical_ir.rules)
+            # The stop between rules can be absorbed by an abbreviation.
+            if len(request.canonical_ir.rules) > 1:
+                _require_sentence_count(text, len(request.canonical_ir.rules))
         except _UnsupportedQualifierSurface as exc:
             return _failure(
                 request_cid,

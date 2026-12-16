@@ -794,3 +794,119 @@ def test_split_qualifier_clauses_preserve_non_token_boolean_words(facet, atoms, 
     )
     assert parsed.status is OperationStatus.SUCCESS
     assert parsed.canonical_ir.rules == (rule,)
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+@pytest.mark.parametrize("boundary_location", ["within-object", "action-object-boundary", "after-action-with-object"])
+def test_opaque_sentence_cannot_impersonate_two_explicit_rules(calendar_profile, boundary_location):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import segment_legal_text
+
+    first_object = "" if boundary_location == "action-object-boundary" else "report"
+    opaque_rule = (
+        CanonicalRule("O", "agency", "file", "report._Court_may_reject_notice")
+        if boundary_location == "within-object"
+        else CanonicalRule("O", "agency", "file_report." if boundary_location == "after-action-with-object" else "file.", "Court_may_reject_notice")
+    )
+    opaque = CanonicalRoundTripIR((opaque_rule,))
+    explicit = CanonicalRoundTripIR((
+        CanonicalRule("O", "agency", "file", first_object),
+        CanonicalRule("P", "court", "reject", "notice"),
+    ))
+    assert opaque.ir_cid != explicit.ir_cid
+    request = _calendar_request(opaque) if calendar_profile else _request(*opaque.rules)
+    control = _calendar_request(explicit) if calendar_profile else _request(*explicit.rules)
+    owner = SourceWithheldCanonicalDecompiler(profile=request.profile)
+    positive, receipt = owner.decompile_with_receipt(control)
+    expected = "Agency must file" + (" report" if first_object else "") + ". Court may reject notice."
+    assert positive.status is OperationStatus.SUCCESS and positive.text == expected
+    assert len(segment_legal_text(positive.text)) == 2
+    assert positive.text_cid == cid_for_bytes(expected.encode("utf-8"))
+    assert receipt is not None
+    assert receipt["input_attribution"]["canonical_ir_cid"] == explicit.ir_cid
+    refused, refused_receipt = owner.decompile_with_receipt(request)
+    if refused.status is OperationStatus.SUCCESS:
+        assert refused.text == positive.text
+    assert refused.status is OperationStatus.ABSTAINED
+    assert refused.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert refused.error.details == {"facet": "rule", "delimiter": "multiple_sentences"}
+    assert refused.text is None and refused.text_cid is None
+    assert refused.component_trace == () and refused_receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+@pytest.mark.parametrize("facet", ["actor", "action", "object", "conditions", "exceptions", "temporal"])
+@pytest.mark.parametrize("boundary", [".", "!", "?"])
+def test_opaque_facets_cannot_split_one_rule_into_multiple_sentences(facet, boundary, calendar_profile):
+    fields = {"modality": "O", "actor": "agency", "action": "file", "object": "report"}
+    atom = {"actor": "agency", "action": "file", "object": "report",
+            "conditions": "approval", "exceptions": "emergency", "temporal": "within_10_days"}[facet]
+    value = atom + boundary + "_Additional_statement"
+    fields[facet] = value if facet in {"actor", "action", "object"} else (value,)
+    ir = CanonicalRoundTripIR((CanonicalRule(**fields),))
+    request = _calendar_request(ir) if calendar_profile else _request(*ir.rules)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.request_cid == request.request_cid
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "rule", "delimiter": "multiple_sentences"}
+    assert result.text is None and result.text_cid is None
+    assert result.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+@pytest.mark.parametrize(("action", "object_atom", "expected"), [
+    ("apply", "18_U.S.C._7213", "Agency must apply 18 U.S.C. 7213."),
+    ("apply", "Pub._L._117", "Agency must apply Pub. L. 117."),
+    ("cite_Sec.", "12", "Agency must cite Sec. 12."),
+    ("cite_Pub.", "L._117", "Agency must cite Pub. L. 117."),
+    ("pay", "2.5_dollars", "Agency must pay 2.5 dollars."),
+    ("apply", "v1.2_record", "Agency must apply v1.2 record."),
+])
+def test_legal_abbreviations_and_decimal_atoms_keep_one_sentence(action, object_atom, expected, calendar_profile):
+    ir = CanonicalRoundTripIR((CanonicalRule("O", "agency", action, object_atom),))
+    request = _calendar_request(ir) if calendar_profile else _request(*ir.rules)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.SUCCESS and result.text == expected
+    assert result.text_cid == cid_for_bytes(expected.encode("utf-8"))
+    assert len(result.component_trace) == 1 and receipt is not None
+    assert receipt["input_attribution"]["canonical_ir_cid"] == ir.ir_cid
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+@pytest.mark.parametrize("first_object", ["report_in_U.S", "notice_under_Sec", "report_under_10_U.S.C"])
+def test_joined_rules_must_keep_each_sentence_boundary(first_object, calendar_profile):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import segment_legal_text
+
+    first = CanonicalRule("O", "agency", "file", first_object)
+    second = CanonicalRule("P", "court", "reject", "notice")
+    # Each rule alone renders, but the first stop is absorbed by an abbreviation.
+    joined = f"{decompile_rule(first)} {decompile_rule(second)}"
+    assert len(segment_legal_text(joined)) == 1
+    ir = CanonicalRoundTripIR((first, second))
+    request = _calendar_request(ir) if calendar_profile else _request(first, second)
+    owner = SourceWithheldCanonicalDecompiler(profile=request.profile)
+    result, receipt = owner.decompile_with_receipt(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "rule", "delimiter": "merged_sentences"}
+    assert result.request_cid == request.request_cid
+    assert result.text is None and result.text_cid is None
+    assert result.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+def test_three_joined_rules_preserve_internal_citations_and_decimal(calendar_profile):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import segment_legal_text
+
+    ir = CanonicalRoundTripIR((
+        CanonicalRule("O", "agency", "file", "report_under_10_U.S.C._7214"),
+        CanonicalRule("P", "court", "reduce", "fee_by_2.5_percent"),
+        CanonicalRule("F", "clerk", "alter", "notice"),
+    ))
+    request = _calendar_request(ir) if calendar_profile else _request(*ir.rules)
+    owner = SourceWithheldCanonicalDecompiler(profile=request.profile)
+    result, receipt = owner.decompile_with_receipt(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == " ".join(decompile_rule(rule) for rule in ir.rules)
+    assert len(segment_legal_text(result.text)) == 3
+    assert receipt["input_attribution"]["canonical_ir_cid"] == ir.ir_cid

@@ -6054,3 +6054,24 @@ including namespaced declaration selection. These supersede the earlier
 meaning approval.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/proof-reuse-after-context-read.json.DATA)
+
+## Preserve sentence boundaries during canonical rendering
+
+A single rule could render as “Agency must file report. Court may reject
+notice.” when its object contained a sentence break or when a stop in the
+action preceded the object. Two explicit rules could produce identical
+prose. In the other direction, a stop after “U.S” could be absorbed as
+part of an abbreviation and merge two rules in the parser.
+
+Both source-withheld profiles now use the existing legal sentence splitter
+on each assembled rule and on the final join. A sentence-count mismatch
+returns an unsupported-semantics abstention without text or an attribution
+receipt. Tests retain citations, decimals and genuine multi-rule statements.
+
+Before the fix, 48 of the 62 new cases returned success where abstention
+was required. All 62 passed after the change. The existing local CI step
+passed 1,071 cases including those 62, plus 26 subtests. This checks
+sentence boundaries. Other semantic differences and statutory meaning
+still require separate evidence.
+
+[Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/canonical-rule-sentence-boundaries.json.DATA)
