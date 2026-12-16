@@ -47,6 +47,11 @@ Supply the complete original mixed report and original request bytes, independen
 retained `expected_preparation_sha256`. Preparation and validation run no model
 or compiler. The same existing native executor owns the later bounded build.
 
+Mixed equality requires two bound variables of the same sort. Preparation and
+validation check the complete typed shape of each operand before using its sort.
+A missing sort or a non-node operand raises `ValueError` before the renderer
+replay begins.
+
 | Mixed theorem suffix | Exact concrete obligation |
 | --- | --- |
 | `mixed_typed_value_exact` | `typedMixedSourceValue = actualMixedSourceValue`: reconstruct the complete serialized typed expression and ordered role ledger. |

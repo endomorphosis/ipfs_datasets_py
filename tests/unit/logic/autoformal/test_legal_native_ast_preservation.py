@@ -1904,6 +1904,32 @@ def test_positive_quantity_preservation_independent_pins_precede_operation_owner
     with pytest.raises(ValueError):owner.prepare_counted_quantity_ast_preservation(report,raw,**options)
 
 
+@pytest.mark.parametrize("damage", ["not-a-node", "missing-sort"])
+@pytest.mark.parametrize("entry_point", ["prepare", "validate"])
+def test_mixed_counted_equality_rejects_malformed_bound_left_term(
+        mixed_preservation_fixtures, damage, entry_point):
+    quantity, _ = _positive_quantity_preservation_capture("exactly", 2)
+    captured = {
+        "report": quantity["mixed_report"],
+        "request_raw": quantity["mixed_request_raw_utf8"].encode("utf-8"),
+    }
+    prepared = _prepare_mixed_preservation(captured)
+    nodes = mixed_preservation_fixtures._mixed_typed_nodes(
+        captured["report"]["typed_expression"]["root"]
+    )
+    equality = next(node for _, node in nodes if node["kind"] == "equality")
+    if damage == "not-a-node":
+        equality["arguments"][0] = None
+    else:
+        equality["arguments"][0].pop("sort")
+    with patch.object(owner, "_owners", side_effect=AssertionError("lazy operation reached")):
+        with pytest.raises(ValueError, match="mixed typed node"):
+            if entry_point == "prepare":
+                _prepare_mixed_preservation(captured)
+            else:
+                _validate_mixed_preservation(captured, prepared)
+
+
 @pytest.mark.parametrize('damage', ['quantity','threshold','coverage','member_sort','member_roles'])
 def test_positive_quantity_rehashed_report_requires_original_declared_subject(damage):
     report, raw = _positive_quantity_preservation_capture('exactly',2)

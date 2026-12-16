@@ -5295,6 +5295,15 @@ The opt-in `source-withheld-authored-positive-counted-legal-prose/v1` profile ro
 The V5 history reader checks that every current and historical frozen manifest names the citation grouping policy selected by its exact configuration. The frozen and recomputed guard views retain the same policy. Two inconsistent signed fixtures previously reached staging. Both now refuse before writing a stage. The disjoint case reaches decoder preparation, and the same-section alias remains blocked. Thirty distinct tests passed across the main run and the exact tracked-fixture recovery, including four signed V5 controls and four V12 isolation cases. [Signed split and V12 isolation evidence](/tmp/P1-P3-Guide609-current-verified-restorations-TcePVYCc/actual-current-signed-split-policy-qualification.json)
 
 
+## Refuse malformed operands in counted mixed equality
+
+The mixed preservation preparation and replay now check both equality operands
+as bound, same-sort variables. In the authored exact-two fixture, a null left
+operand or a missing left sort raised an incidental Python exception on each
+public entry point. All four cases now raise `ValueError` before loading
+operation owners. The owning local software suite passed 340 cases. This
+qualification covers preparation and replay, without an installed Lean run.
+
 ## Evidence613 — Current finite counted codec factory
 
 The current finite counted codec authenticates the current typed factory. The historical source declaration is refused as current. Its three counted forms preserve all 117, 195 and 293 token IDs, typed expressions and context. [Exact qualification evidence](/tmp/Guide612-current-verified-continuation-jzQ7hESc/actual-composed-qualification-Evidence613.json)

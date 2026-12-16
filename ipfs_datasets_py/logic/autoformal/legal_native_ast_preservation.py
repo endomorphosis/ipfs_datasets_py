@@ -2118,7 +2118,8 @@ def _mixed_source_witness(expression, role_rows):
         _need(len(name) <= 64 and environment.get(name) == found
               and (expected_sort is None or expected_sort == found),
               "free, wrongly sorted or reordered mixed variable refused")
-        return "⟨" + node_id + ", " + _counted_string(name) + ", ." + found + "⟩"
+        rendered = "⟨" + node_id + ", " + _counted_string(name) + ", ." + found + "⟩"
+        return rendered, found
 
     def formula(value, environment, depth):
         nonlocal extension_count
@@ -2130,14 +2131,15 @@ def _mixed_source_witness(expression, role_rows):
             _need(name in domains and binders == [] and len(arguments) == len(domains[name]),
                   "exact declared mixed predicate and domain required")
             used.add(name)
-            variables = [variable(child, environment, depth + 1, sort)
+            variables = [variable(child, environment, depth + 1, sort)[0]
                          for child, sort in zip(arguments, domains[name], strict=True)]
             return "(.predicate " + node_id + " " + _counted_string(name) + " [" + ", ".join(variables) + "])"
         _need(value["symbol"] == "", "mixed connective/quantifier/equality symbol must remain empty")
         if kind == "equality":
             _need(binders == [] and len(arguments) == 2, "binary original same-sort equality required")
-            sort = _mixed_sort(arguments[0]["sort"])
-            return "(.equality " + node_id + " " + variable(arguments[0], environment, depth + 1, sort) + " " + variable(arguments[1], environment, depth + 1, sort) + ")"
+            left, sort = variable(arguments[0], environment, depth + 1)
+            right, _ = variable(arguments[1], environment, depth + 1, sort)
+            return "(.equality " + node_id + " " + left + " " + right + ")"
         if kind in {"and", "or", "implies", "iff"}:
             _need(binders == [] and len(arguments) == 2, "exact binary mixed connective required")
             name = {"and": "conjunction", "or": "disjunction", "implies": "implication", "iff": "equivalence"}[kind]
