@@ -88,6 +88,12 @@ cannot clear a conflict. When rule bodies are available on both sides,
 semantic comparison checks which body carries each reported obligation ID,
 including repeated bodies, independent of their order or rule IDs.
 
+If either raw IR supplies a `counterexamples` collection, semantic comparison
+requires both sides to supply one. Two reported empty collections agree.
+Omission on one side leaves the facet unmeasured, even when a separate metric
+claims full credit. Pairs where both sides omit the field keep their legacy
+scoring behavior, and the result records both omissions.
+
 External benchmark scores measure the supplied reports. Lean kernel checking
 establishes proof validity, and independent review establishes whether the
 formalization preserves the intended legal reading. The benchmark remains

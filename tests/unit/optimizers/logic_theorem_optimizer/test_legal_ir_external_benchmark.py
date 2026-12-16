@@ -1273,6 +1273,34 @@ def test_external_benchmark_withholds_credit_for_unresolved_graph_even_on_exact_
     assert result.scores["semantic_equivalence"] == 0.0
     assert report.to_dict()["external_validity"]["accepted_packet_count"] == 1
 
+@pytest.mark.parametrize("report_scenarios", [False, True], ids=["omitted", "reported-empty"])
+def test_external_benchmark_distinguishes_omitted_and_reported_empty_scenarios(report_scenarios):
+    from dataclasses import replace
+
+    selected, control = _packets()
+    reference = selected.to_dict()["reference_ir"]
+    reference["counterexamples"] = []
+    selected = replace(selected, reference_ir=reference)
+    candidate = selected.to_dict()["reference_ir"]
+    if not report_scenarios:
+        candidate.pop("counterexamples")
+    prediction = {**_prediction(selected), "candidate_ir": candidate}
+
+    report = evaluate_external_legal_expert_benchmark(
+        [selected, control], [prediction, _prediction(control)],
+    )
+    result, retained = report.packet_results
+    semantic = result.detail["semantic_equivalence"]
+    assert retained.accepted
+    assert result.accepted is report_scenarios
+    assert semantic["detail"]["counterexample_collections_reported"] == {
+        "candidate": report_scenarios,
+        "reference": True,
+    }
+    assert ("counterexample_equivalence" in semantic["missing_metrics"]) == (not report_scenarios)
+    assert result.scores["semantic_equivalence"] == float(report_scenarios)
+
+
 @pytest.mark.parametrize("conflict", [False, True], ids=["agree", "disagree"])
 def test_declarations_agree_across_simultaneous_proof_aliases(conflict):
     packet = _packets()[0]

@@ -7369,3 +7369,18 @@ different pairs. This includes every three-vertex directed graph with
 optional loops as a reference, with two comparisons per reference.
 NetworkX was used only for the independent check. These results do
 not establish legal source correspondence, admission or Lean proof.
+
+## Compare reported counterexample collections
+
+The external evaluator previously accepted an omitted counterexample
+collection when the reference reported an empty one. The
+[semantic scorer](../../../optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py)
+now requires both collections when either is reported. The result marks
+the facet as missing after an omission and withholds benchmark credit.
+Pairs where both sides omit the field keep their legacy score, with both
+omissions recorded separately from the score.
+
+Five regression cases reproduced the defect and the reported-empty
+control passed. After the fix, the two owning modules passed 487 local
+tests. The comparisons use reported scenarios and supply no independent
+execution or legal review of those scenarios.

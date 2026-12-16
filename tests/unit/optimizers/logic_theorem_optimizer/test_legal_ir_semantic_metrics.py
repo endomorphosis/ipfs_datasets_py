@@ -1075,6 +1075,23 @@ def test_malformed_raw_counterexample_cannot_supply_explicit_credit(scenario):
     assert explicit_only.scores[COUNTEREXAMPLE_EQUIVALENCE] == 1.0
 
 
+@pytest.mark.parametrize("omitted_side", ["reference", "candidate"])
+@pytest.mark.parametrize("scenarios", [[], [{"assignment": {"notice": False}, "violates": "po-notice"}]])
+def test_omitted_counterexamples_cannot_supply_explicit_credit(omitted_side, scenarios):
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    reference["counterexamples"] = deepcopy(scenarios)
+    candidate["counterexamples"] = deepcopy(scenarios)
+    del {"reference": reference, "candidate": candidate}[omitted_side]["counterexamples"]
+
+    result = semantic_equivalence_from_metrics({
+        **_all_semantic_scores(), "reference_ir": reference, "candidate_ir": candidate,
+    }, family="deontic")
+
+    assert COUNTEREXAMPLE_EQUIVALENCE in result.missing_metrics
+    assert COUNTEREXAMPLE_EQUIVALENCE not in result.scores
+    assert not result.complete
+
+
 @pytest.mark.parametrize(("reference_window", "candidate_window", "measured"), [
     pytest.param(None, None, True, id="no-temporal-constraint"),
     pytest.param({"deadline": "2026-02-01"}, {"deadline": "2026-02-01"}, True, id="reported-date"),

@@ -387,8 +387,15 @@ def evaluate_legal_ir_semantic_equivalence(
     decompiler_right, round_trip_right = _legacy_round_trip_observation(candidate_ir)
     unsupported_left = _legacy_raw_ir_unsupported_paths(reference_ir)
     unsupported_right = _legacy_raw_ir_unsupported_paths(candidate_ir)
-    counterexamples_left = _counterexample_signature(reference, unsupported_left)
-    counterexamples_right = _counterexample_signature(candidate, unsupported_right)
+    reference_reports_scenarios = isinstance(reference, Mapping) and "counterexamples" in reference
+    candidate_reports_scenarios = isinstance(candidate, Mapping) and "counterexamples" in candidate
+    compare_scenarios = reference_reports_scenarios or candidate_reports_scenarios
+    counterexamples_left = _counterexample_signature(
+        reference, unsupported_left, require_collection=compare_scenarios,
+    )
+    counterexamples_right = _counterexample_signature(
+        candidate, unsupported_right, require_collection=compare_scenarios,
+    )
     proof_left = _proof_obligation_signature(reference)
     proof_right = _proof_obligation_signature(candidate)
     proof_delta = float(len(proof_left ^ proof_right))
@@ -486,6 +493,10 @@ def evaluate_legal_ir_semantic_equivalence(
             "counterexample_signature_sizes": {
                 "candidate": None if counterexamples_right is None else len(counterexamples_right),
                 "reference": None if counterexamples_left is None else len(counterexamples_left),
+            },
+            "counterexample_collections_reported": {
+                "candidate": candidate_reports_scenarios,
+                "reference": reference_reports_scenarios,
             },
             "graph_signature_sizes": {
                 "candidate": None if graph_right is None else len(graph_right),
@@ -1149,10 +1160,13 @@ def _obligation_signature(value: Any) -> frozenset[str]:
 
 def _counterexample_signature(
     value: Any, unsupported_paths: Sequence[str],
+    *, require_collection: bool,
 ) -> frozenset[str] | None:
     if any(path.startswith(("/counterexamples:", "/counterexamples/")) for path in unsupported_paths):
         return None
     if not isinstance(value, Mapping) or "counterexamples" not in value:
+        if require_collection:
+            return None
         return frozenset(_contextual_values(value, ("counterexample", "cex", "witness_model")))
     # Keep each reported obligation joined to its typed assignment. Scenario
     # order and the insertion order of variables have no scoring significance.
