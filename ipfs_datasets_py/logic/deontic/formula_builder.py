@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
 from .ir import (
     ACTION_UPPER_BOUND_UNREPRESENTED,
+    APPROVAL_NECESSITY_UNRESOLVED,
     LegalNormIR,
     canonical_modality_operator,
     temporal_boundary_splits_action,
@@ -2536,9 +2537,12 @@ def build_deontic_formula_record_from_ir(norm: LegalNormIR) -> Dict[str, Any]:
     upper_bound_blockers = (
         [ACTION_UPPER_BOUND_UNREPRESENTED] if norm.has_unrepresented_action_upper_bound else []
     )
+    approval_blockers = (
+        [APPROVAL_NECESSITY_UNRESOLVED] if norm.has_unresolved_approval_necessity else []
+    )
     hard_blockers = (
         cap_blockers + temporal_blockers + reference_blockers + inline_blockers
-        + duty_scope_blockers + coordination_blockers + upper_bound_blockers
+        + duty_scope_blockers + coordination_blockers + upper_bound_blockers + approval_blockers
     )
     if hard_blockers:
         # Neither parser promotion nor saved readiness can attest omitted

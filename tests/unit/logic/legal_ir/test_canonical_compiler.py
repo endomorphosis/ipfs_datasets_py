@@ -1097,3 +1097,41 @@ def test_typed_projection_keeps_unrepresented_count_warning() -> None:
     })
     with pytest.raises(CanonicalContractError, match="unsupported semantics"):
         project_legal_norms((norm,), _vocabulary())
+
+
+@pytest.mark.parametrize("approval", ["the approval of the director", "prior written consent from the registrar"])
+def test_approval_necessity_withholds_opaque_action_in_strict_and_partial_modes(approval):
+    compiler = TypedDeonticCanonicalCompiler()
+    text = f"The agency may submit backup report only with {approval}."
+    for partial in (False, True):
+        result = compiler.compile(_request(text, allow_explicit_partial=partial))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert [item.code for item in result.unsupported_semantics] == [
+            "typed_deontic.approval_necessity_unresolved",
+        ]
+
+
+def test_approval_necessity_partial_keeps_only_unrelated_rule():
+    compiler = TypedDeonticCanonicalCompiler()
+    control = compiler.compile(_request("Company A shall submit backup report within 10 days."))
+    assert control.status is OperationStatus.SUCCESS
+    result = compiler.compile(_request(
+        "The agency may file notice only with the approval of the director. "
+        "Company A shall submit backup report within 10 days.",
+        allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == control.canonical_ir
+    [issue] = result.unsupported_semantics
+    assert issue.code == "typed_deontic.approval_necessity_unresolved"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+
+
+def test_projection_preserves_approval_warning_when_scope_is_unavailable() -> None:
+    norm = _Norm({
+        "norm_type": "permission", "actor": "agency", "action": "file",
+        "quality": {"parser_warnings": ["approval_necessity_unresolved"]},
+    })
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms((norm,), _vocabulary())

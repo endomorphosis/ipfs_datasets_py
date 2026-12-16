@@ -113,6 +113,26 @@ once when both records have the same verified source span and anchor.
 Both records keep their provenance. A different occurrence, an extra
 relation or conflicting source evidence stays visible.
 
+## Approval and permission
+
+Projection v11 keeps the count and deadline checks from v10. The parser
+also retains a literal, unquoted “only with” approval requirement in
+`field_spans["approval_requirement"]`. For a cue inside an action the
+span extends through the end of the action. A fronted cue such as
+“Only with prior consent may …” retains the marker alone so an actor
+or approver boundary need not be inferred.
+
+The flat profile leaves the direction of the implication open. It
+does not add an ordinary `if` condition. A retained warning or a
+matching source cue blocks proof promotion and flat projection. When
+offsets are missing or stale, a unique literal action can still expose
+the cue. Explicit partial mode can keep an unrelated supported duty.
+Preflight checks the source before requesting any decoder output.
+
+This English pattern covers approval, consent, authorization and permission
+with a limited set of modifiers. Quoted cues, “not only with” and a
+bare “with” do not trigger it. An unflagged source still needs review.
+
 ## From proof eligibility to dispatch
 
 For LIR-07, LIR-14 and LIR-23, the export manifest counts emitted proof

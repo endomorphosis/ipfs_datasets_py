@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-typed-calendar-boundaries/v10"
-"""Version typed temporal surfaces and abstention on unrepresented action bounds."""
+ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-typed-calendar-boundaries/v11"
+"""Version typed action bounds and abstention on unresolved approval scope."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -529,7 +529,9 @@ def _project_legal_norms(
 ) -> tuple[tuple[_ProjectedRule, ...], tuple[_UnsupportedProjection, ...]]:
     from ipfs_datasets_py.logic.deontic.ir import (
         ACTION_UPPER_BOUND_UNREPRESENTED,
+        APPROVAL_NECESSITY_UNRESOLVED,
         action_upper_bound_is_unrepresented,
+        approval_requirement_span,
         temporal_boundary_splits_action,
     )
 
@@ -545,20 +547,31 @@ def _project_legal_norms(
         norm_type = _clean_text(data.get("norm_type")).lower()
         quality = data.get("quality")
         warnings = quality.get("parser_warnings") if isinstance(quality, Mapping) else None
-        if norm_type in _SUPPORTED_NORM_TYPES and (
-            (isinstance(warnings, (list, tuple)) and ACTION_UPPER_BOUND_UNREPRESENTED in warnings)
-            or action_upper_bound_is_unrepresented(
-                data.get("source_text"), data.get("field_spans"),
-                data.get("temporal_constraints"), data.get("action"),
-            )
-        ):
-            unsupported.append(_UnsupportedProjection(
-                code="typed_deontic.unrepresented_action_upper_bound",
-                message="The action ends before an upper bound that lacks a represented time qualifier.",
-                norm=norm,
-                norm_index=norm_index,
-            ))
-            continue
+        if norm_type in _SUPPORTED_NORM_TYPES:
+            source_text, field_spans = data.get("source_text"), data.get("field_spans")
+            previous_issue_count = len(unsupported)
+            retained = warnings if isinstance(warnings, (list, tuple)) else ()
+            if ACTION_UPPER_BOUND_UNREPRESENTED in retained or action_upper_bound_is_unrepresented(
+                source_text, field_spans, data.get("temporal_constraints"), data.get("action"),
+            ):
+                unsupported.append(_UnsupportedProjection(
+                    code="typed_deontic.unrepresented_action_upper_bound",
+                    message="The action ends before an upper bound that lacks a represented time qualifier.",
+                    norm=norm,
+                    norm_index=norm_index,
+                ))
+            if (
+                APPROVAL_NECESSITY_UNRESOLVED in retained
+                or approval_requirement_span(source_text, field_spans, data.get("action")) is not None
+            ):
+                unsupported.append(_UnsupportedProjection(
+                    code=f"typed_deontic.{APPROVAL_NECESSITY_UNRESOLVED}",
+                    message="The flat profile cannot determine the scope of this approval requirement.",
+                    norm=norm,
+                    norm_index=norm_index,
+                ))
+            if len(unsupported) != previous_issue_count:
+                continue
 
         for field_name in _UNREPRESENTED_SEMANTIC_FIELDS:
             if not _has_semantic_value(data.get(field_name)):

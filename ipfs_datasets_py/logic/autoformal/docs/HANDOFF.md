@@ -1,5 +1,29 @@
 # Current handoff
 
+## Keep §7213 approval scope open
+
+LIR-07 and LIR-10. The retained §7213 occurrence and a synthetic change
+of approver previously compiled in both modes with the approval text
+buried in the action. Formula export marked the record proof-ready.
+Projection v11 now preserves the approval phrase at local character
+offsets [141, 192) separately. Strict and explicit partial compilation
+both abstain on this single unsupported rule. Decoder preflight stops
+before inference. The §7214 count and recipient checks still pass.
+
+The 22 focused cases had 16 failures on the previous implementation.
+A subsequent control exposed stale offsets inside an old action.
+These cases passed in the expanded local source-withheld suite of
+2,210 tests, including the decoder preflight and span decoder tests.
+The converter suite kept its earlier 12 failures. One skipped async
+case passed with its plugin enabled. No new Lean or model run was used.
+
+Next, compare the two unsigned §7213 hypotheses against the retained
+source with independent reviewers. Resolve where permission applies
+relative to approval and which §101 definition and edition govern it.
+Both §7214 alternatives describe one occurrence. Keep them pending
+until the count, recipient and governing terms are resolved. Source
+coverage and a conservative refusal supply no statutory admission.
+
 ## Counted actions in the flat compiler
 
 LIR-07 and LIR-10. On the retained §7214 occurrence beginning at
@@ -18,9 +42,7 @@ before and after the change. The skipped async case passed when selected
 with the installed plugin. The remaining failures include older expected
 field shapes, a cross-reference warning and inspection events.
 
-For §7213, check the approval condition and its attachment separately
-before treating a surface match as a complete interpretation. Keep
-governing-definition, edition and authority decisions pending.
+Governing-definition, edition and authority decisions remain pending.
 
 ## Reviewed definitions and retained evidence
 

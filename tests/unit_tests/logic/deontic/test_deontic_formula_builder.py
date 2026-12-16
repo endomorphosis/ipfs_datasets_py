@@ -11014,3 +11014,90 @@ def test_action_upper_bound_refuses_partial_deadline_and_missing_action_span():
         stale = replace(parsed, source_text=counted, field_spans=spans, temporal_constraints=[])
         assert not stale.proof_ready
         assert not build_deontic_formula_record_from_ir(stale)["proof_ready"]
+
+
+def test_approval_requirement_retains_source_tail_and_blocks_formula_promotion():
+    source = "The registrar may transfer a file only with the written approval of the director."
+    element, = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(element)
+    span = norm.field_spans["approval_requirement"]
+    assert norm.source_text[span[0]:span[1]] == "only with the written approval of the director"
+    assert norm.conditions == []
+    assert "approval_necessity_unresolved" in norm.quality.parser_warnings
+    assert not norm.proof_ready and norm.decoder_requires_validation
+    record = build_deontic_formula_record_from_ir(norm)
+    assert "approval_necessity_unresolved" in record["blockers"]
+    assert not record["proof_ready"] and record["deterministic_resolution"] == {}
+
+
+def test_approval_requirement_rederives_hold_for_old_action_span():
+    from dataclasses import replace
+
+    plain, = extract_normative_elements("The registrar may transfer a file.")
+    norm = LegalNormIR.from_parser_element(plain)
+    assert norm.proof_ready and not norm.conditions
+    legacy = replace(norm, source_text=norm.source_text + " only with written approval from the director.")
+    assert not legacy.proof_ready and legacy.decoder_requires_validation
+    record = build_deontic_formula_record_from_ir(legacy)
+    assert "approval_necessity_unresolved" in record["blockers"]
+    assert not record["proof_ready"]
+
+
+def test_approval_requirement_does_not_capture_a_quote_or_a_neighboring_duty():
+    first, second = extract_normative_elements(
+        "The clerk must file a report; the registrar may transfer the file only with prior consent."
+    )
+    quoted, = extract_normative_elements(
+        'The clerk may list "only with the approval of the director" in a notice.'
+    )
+    direct, = extract_normative_elements(
+        "The registrar may transfer a file with the approval of the director."
+    )
+    for element in (first, quoted, direct):
+        norm = LegalNormIR.from_parser_element(element)
+        assert "approval_necessity_unresolved" not in norm.quality.parser_warnings
+        assert "approval_requirement" not in norm.field_spans
+    assert "approval_necessity_unresolved" in second["parser_warnings"]
+
+
+def test_fronted_approval_cannot_be_promoted_as_an_actor_or_a_plain_permission():
+    for source in (
+        "Only with prior consent may the clerk transfer the file.",
+        "Only with the approval of the director, the clerk may transfer the file.",
+    ):
+        element, = extract_normative_elements(source)
+        norm = LegalNormIR.from_parser_element(element)
+        assert not norm.proof_ready
+        assert not build_deontic_formula_record_from_ir(norm)["proof_ready"]
+        begin, end = norm.field_spans["approval_requirement"]
+        assert begin == 0
+        assert source[begin:end] in {"Only with prior consent", "Only with the approval"}
+
+
+def test_unresolved_approval_survives_incomplete_historical_action_offsets():
+    from dataclasses import replace
+
+    element, = extract_normative_elements("The clerk may transfer the file.")
+    norm = LegalNormIR.from_parser_element(element)
+    assert norm.proof_ready
+    old = replace(norm, source_text=norm.source_text + ", only with prior consent.")
+    for spans in (old.field_spans, {}, {"action": [0, 2]}):
+        retained = replace(old, field_spans=spans)
+        assert not retained.proof_ready
+        assert not build_deontic_formula_record_from_ir(retained)["proof_ready"]
+    adjacent = replace(norm, source_text=norm.source_text + "; only with consent may the registrar amend it.")
+    assert adjacent.proof_ready
+
+
+def test_approval_inside_historical_action_survives_misaligned_offsets():
+    from dataclasses import replace
+
+    element, = extract_normative_elements("The clerk may transfer the file.")
+    norm = LegalNormIR.from_parser_element(element)
+    suffix = " only with prior consent"
+    old = replace(
+        norm, source_text=norm.source_text + suffix,
+        action=norm.action + suffix, field_spans={"action": [0, 2]},
+    )
+    assert not old.proof_ready
+    assert not build_deontic_formula_record_from_ir(old)["proof_ready"]

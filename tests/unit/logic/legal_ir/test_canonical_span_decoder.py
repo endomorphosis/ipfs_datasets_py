@@ -490,3 +490,21 @@ assert 'torch' not in sys.modules
     completed = subprocess.run([sys.executable, "-c", code], check=False,
                                capture_output=True, text=True, timeout=30)
     assert completed.returncode == 0, completed.stderr
+
+
+@pytest.mark.parametrize(("source", "marker"), [
+    ("The registrar may transfer the file only with the approval of the director.", "only with the approval"),
+    ("Only with prior consent may the clerk transfer the file.", "Only with prior consent"),
+])
+def test_unresolved_approval_necessity_stops_before_decoder_invocation(source, marker):
+    decoder = DecoderStub(decoded=True)
+    requests, latents = [request(source=source)], vectors(1)
+    result = subject.decode_with_preflight(decoder, requests, latents)
+
+    assert decoder.calls == []
+    assert result["eligible_count"] == result["decoder_call_count"] == 0
+    assert result["backend_result"] is None
+    [diagnostic] = result["rows"][0]["preflight"]["diagnostics"]
+    assert diagnostic["code"] == "source.approval_necessity_unresolved"
+    assert diagnostic["source_text"] == marker
+    assert subject.validate_preflight_decoding(result, requests, latents) == result

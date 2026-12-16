@@ -15,7 +15,9 @@ from typing import Any, Dict, List, Optional
 from ipfs_datasets_py.logic.deontic.ir import (
     ACTION_UPPER_BOUND_TIME_PATTERN,
     ACTION_UPPER_BOUND_UNREPRESENTED,
+    APPROVAL_NECESSITY_UNRESOLVED,
     action_upper_bound_is_unrepresented,
+    approval_requirement_span,
 )
 
 
@@ -3602,6 +3604,10 @@ def _finalize_element(element: Dict[str, Any]) -> Dict[str, Any]:
     element.setdefault("logic_frame", {})
     _enrich_legal_frame(element)
     element["formal_terms"] = build_formal_terms(element)
+    if element.get("norm_type") in {"obligation", "permission", "prohibition"}:
+        span = approval_requirement_span(element.get("text"), element.get("field_spans"), element.get("action"))
+        if span is not None:
+            element["field_spans"]["approval_requirement"] = list(span)
     quality = score_scaffold_quality(element)
     element["slot_coverage"] = quality["slot_coverage"]
     element["scaffold_quality"] = quality["score"]
@@ -6463,6 +6469,8 @@ def score_scaffold_quality(element: Dict[str, Any]) -> Dict[str, Any]:
         element.get("action"),
     ):
         warnings.append(ACTION_UPPER_BOUND_UNREPRESENTED)
+    if (element.get("field_spans") or {}).get("approval_requirement"):
+        warnings.append(APPROVAL_NECESSITY_UNRESOLVED)
 
     if norm_type != "purpose" and len(re.findall(r"[A-Za-z][A-Za-z0-9'’\-]*", action_text)) > 18:
         warnings.append("overlong_action_span")

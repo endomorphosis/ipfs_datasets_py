@@ -6,6 +6,11 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+    APPROVAL_NECESSITY_UNRESOLVED,
+    approval_requirement_markers,
+)
+
 
 ACTION_UPPER_BOUND_UNREPRESENTED = "action_upper_bound_unrepresented"
 _ACTION_UPPER_BOUND = re.compile(r"\b(no|not)\s+more\s+than\b", re.IGNORECASE)
@@ -19,20 +24,59 @@ ACTION_UPPER_BOUND_TIME_PATTERN = (
 _UPPER_BOUND_TIME = re.compile(ACTION_UPPER_BOUND_TIME_PATTERN, re.IGNORECASE)
 
 
+def _source_action_span(source_text: str, field_spans: object) -> tuple[int, int] | None:
+    action = field_spans.get("action") if isinstance(field_spans, Mapping) else None
+    if (
+        not isinstance(action, (list, tuple)) or len(action) != 2
+        or any(type(offset) is not int for offset in action)
+        or not 0 <= action[0] < action[1] <= len(source_text)
+    ):
+        return None
+    return action[0], action[1]
+
+
+def approval_requirement_span(
+    source_text: object, field_spans: object, action_text: object,
+) -> tuple[int, int] | None:
+    """Keep the literal cue without deciding how approval scopes over permission."""
+    if not isinstance(source_text, str):
+        return None
+    markers = approval_requirement_markers(source_text)
+    if not markers:
+        return None
+    action = _source_action_span(source_text, field_spans)
+    # Old records can omit offsets or point to a different substring.
+    # Use a unique literal match as a second reason to withhold the rule.
+    spans = [action] if action is not None else []
+    label = action_text.strip() if isinstance(action_text, str) else ""
+    if label and (action is None or source_text[action[0]:action[1]] != label):
+        offset = source_text.find(label)
+        if offset >= 0 and source_text.rfind(label) == offset:
+            spans.append((offset, offset + len(label)))
+    for start, end in markers:
+        for first, last in spans:
+            if first <= start < last or (
+                last <= start and source_text[last:start].strip() in {"", ","}
+            ):
+                return start, max(last, end)
+        # A fronted clause can otherwise be consumed as part of the actor.
+        # Retain just the cue here, without guessing where the approver ends.
+        if not source_text[:start].strip() and (
+            not spans or not re.search(r"[.!?;]", source_text[end:spans[-1][0]])
+        ):
+            return start, end
+    return None
+
+
 def action_upper_bound_is_unrepresented(
     source_text: object, field_spans: object, temporal_constraints: object, action_text: object,
 ) -> bool:
     """Hold a truncated action unless the same source limit is a typed deadline."""
     if not isinstance(source_text, str):
         return False
-    action = field_spans.get("action") if isinstance(field_spans, Mapping) else None
-    has_span = (
-        isinstance(action, (list, tuple)) and len(action) == 2
-        and all(type(offset) is int for offset in action)
-        and 0 <= action[0] < action[1] <= len(source_text)
-    )
+    action = _source_action_span(source_text, field_spans)
     bound = None
-    if has_span:
+    if action is not None:
         end = action[1]
         while end < len(source_text) and source_text[end].isspace():
             end += 1
@@ -3328,10 +3372,24 @@ class LegalNormIR:
         )
 
     @property
+    def has_unresolved_approval_necessity(self) -> bool:
+        return (
+            APPROVAL_NECESSITY_UNRESOLVED in self.quality.parser_warnings
+            or (
+                self.canonical_modality in {"O", "P", "F"}
+                and approval_requirement_span(self.source_text, self.field_spans, self.action) is not None
+            )
+        )
+
+    @property
     def proof_ready(self) -> bool:
         """Return whether this norm can be theorem-promoted without repair."""
 
-        return bool(self.quality.promotable_to_theorem) and not self.has_unrepresented_action_upper_bound
+        return (
+            bool(self.quality.promotable_to_theorem)
+            and not self.has_unrepresented_action_upper_bound
+            and not self.has_unresolved_approval_necessity
+        )
 
     @property
     def blockers(self) -> List[str]:
@@ -3349,6 +3407,7 @@ class LegalNormIR:
 
         return (
             self.has_unrepresented_action_upper_bound
+            or self.has_unresolved_approval_necessity
             or parser_warnings_require_decoder_validation(self.quality.parser_warnings)
         )
 

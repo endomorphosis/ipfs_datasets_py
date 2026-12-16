@@ -76,6 +76,10 @@ now reports unsupported semantics for this flat projection. It can
 still preserve a separate supported duty in explicit partial mode.
 A complete meaning for the retained §7214 occurrence remains pending.
 
+For §7213 the [approval check](docs/ARCHITECTURE.md#approval-and-permission)
+keeps “only with the approval of the Secretary of the Army” visible.
+The flat compiler abstains and the decoder stops before inference.
+The two unsigned readings still need independent review.
 
 The [nested governing definition check](docs/ARCHITECTURE.md#nested-governing-definitions)
 keeps the chosen definition bound to each generated instance even when the
