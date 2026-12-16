@@ -4459,7 +4459,7 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
     text = worker._json_bytes(body).decode()
     # This emitted-body control must pin assets that can actually decode it.
     # The original analytic child above still exercises fixture abstention.
-    replay_assets, native, special = _v12_saved_text_assets(fixture.put)
+    replay_assets, native, special = _reviewed_saved_text_assets(fixture.put)
     call["input_receipt"]["tokenizer_contract"].update(special)
     for item in call["raw_generation_outputs"]:
         assert item["outcome"] == "abstained"
