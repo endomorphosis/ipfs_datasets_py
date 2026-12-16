@@ -5,6 +5,10 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 
+from tests.unit.logic.modal.test_leanstral_audit_verifier import (
+    _BOUND_LIMITS,
+    _bound_registry_backend,
+)
 from ipfs_datasets_py.logic.modal import (
     DeterministicModalLogicCodec,
     LegalIRLeanTask,
@@ -154,7 +158,8 @@ def test_registry_is_deterministic_and_changes_with_canonical_ir() -> None:
 
 
 def test_leanstral_task_carries_registry_and_accepts_only_theorem_proof_bodies() -> None:
-    task = LegalIRLeanTask.from_sample(_sample(), autoencoder_guidance=_guidance())
+    sample = _sample()
+    task = LegalIRLeanTask.from_sample(sample, autoencoder_guidance=_guidance())
     assert task.theorem_registry is not None
     theorem = task.theorem_registry["theorems"][0]
 
@@ -168,6 +173,9 @@ def test_leanstral_task_carries_registry_and_accepts_only_theorem_proof_bodies()
             proof="by unfold wellFormed modalityMatches sourceProvenancePresent; decide",
             theorem_proofs={theorem["theorem_id"]: "by decide"},
         ),
+        proof_sample=sample,
+        lean_kernel_backend=_bound_registry_backend()[0],
+        lean_kernel_bounds=_BOUND_LIMITS,
     )
 
     assert accepted.accepted is True

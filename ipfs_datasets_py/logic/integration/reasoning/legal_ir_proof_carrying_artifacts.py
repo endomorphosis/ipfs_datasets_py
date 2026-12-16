@@ -1098,7 +1098,8 @@ def _validate_cross_references(
     diagnostics: list[LegalIRProofArtifactDiagnostic] = []
     obligations = {item.obligation_id: item for item in value.proof_obligations}
     obligation_ids = set(obligations)
-    translation_ids = {record.translation_id for record in value.translation_records}
+    translations: dict[str, HammerTranslationRecord] = {}
+    ambiguous_translation_ids: set[str] = set()
     guidance_ids = {artifact.guidance_id for artifact in value.hammer_guidance_artifacts}
     receipt_ids = {receipt.receipt_id for receipt in value.reconstruction_receipts}
     binding_obligation_ids = {binding.obligation_id for binding in value.evidence_bindings}
@@ -1112,12 +1113,31 @@ def _validate_cross_references(
             )
         )
     for index, record in enumerate(value.translation_records):
-        if record.obligation_id and record.obligation_id not in obligation_ids:
+        first_record = translations.setdefault(record.translation_id, record)
+        if first_record is not record and _stable_json(first_record) != _stable_json(record):
+            ambiguous_translation_ids.add(record.translation_id)
+        obligation = obligations.get(record.obligation_id)
+        if record.obligation_id and obligation is None:
             diagnostics.append(
                 _diagnostic(
                     "orphaned_translation_record",
                     "Hammer translation record references an unknown proof obligation.",
                     f"translation_records.{index}.obligation_id",
+                    obligation_id=record.obligation_id,
+                    evidence_id=record.translation_id,
+                )
+            )
+        if (
+            obligation is not None
+            and obligation.formula_id
+            and record.input_formula_id
+            and record.input_formula_id != obligation.formula_id
+        ):
+            diagnostics.append(
+                _diagnostic(
+                    "translation_formula_mismatch",
+                    "Hammer translation record names a different input formula.",
+                    f"translation_records.{index}.input_formula_id",
                     obligation_id=record.obligation_id,
                     evidence_id=record.translation_id,
                 )
@@ -1149,18 +1169,39 @@ def _validate_cross_references(
                     evidence_id=receipt.receipt_id,
                 )
             )
+        formula_id = (obligation.formula_id if obligation is not None else "") or (
+            receipt.input_formula_id
+        )
         for translation_id in receipt.translation_record_ids:
-            if translation_id not in translation_ids:
-                diagnostics.append(
-                    _diagnostic(
-                        "stale_hammer_receipt",
-                        "Hammer reconstruction receipt references a missing translation record.",
-                        f"reconstruction_receipts.{index}.translation_record_ids",
-                        obligation_id=receipt.obligation_id,
-                        evidence_id=receipt.receipt_id,
-                        metadata={"translation_id": translation_id},
-                    )
+            record = translations.get(translation_id)
+            if record is None:
+                code = "stale_hammer_receipt"
+                message = "Hammer reconstruction receipt references a missing translation record."
+            elif translation_id in ambiguous_translation_ids:
+                code = "ambiguous_receipt_translation"
+                message = "Hammer reconstruction receipt references conflicting translation records."
+            elif (
+                receipt.obligation_id
+                and record.obligation_id
+                and record.obligation_id != receipt.obligation_id
+            ):
+                code = "receipt_translation_obligation_mismatch"
+                message = "Receipt references a Hammer translation for a different proof obligation."
+            elif formula_id and record.input_formula_id and record.input_formula_id != formula_id:
+                code = "receipt_translation_formula_mismatch"
+                message = "Receipt references a Hammer translation for a different input formula."
+            else:
+                continue
+            diagnostics.append(
+                _diagnostic(
+                    code,
+                    message,
+                    f"reconstruction_receipts.{index}.translation_record_ids",
+                    obligation_id=receipt.obligation_id,
+                    evidence_id=receipt.receipt_id,
+                    metadata={"translation_id": translation_id},
                 )
+            )
     for index, artifact in enumerate(value.hammer_guidance_artifacts):
         referenced = set(artifact.proof_obligation_ids or [artifact.obligation_id])
         if artifact.obligation_id:
@@ -1233,7 +1274,7 @@ def _validate_cross_references(
                     )
                 )
         for translation_id in binding.translation_record_ids:
-            if translation_id not in translation_ids:
+            if translation_id not in translations:
                 diagnostics.append(
                     _diagnostic(
                         "stale_evidence_binding",
@@ -1251,6 +1292,17 @@ def _validate_obligation_evidence(
     policy: LegalIRProofVerificationPolicy,
 ) -> tuple[LegalIRProofArtifactDiagnostic, ...]:
     diagnostics: list[LegalIRProofArtifactDiagnostic] = []
+    # Check identity before reducing the evidence to one binding per ID.
+    originals: dict[str, str] = {}
+    for obligation in value.proof_obligations:
+        body = _stable_json(obligation.to_dict())
+        if originals.setdefault(obligation.obligation_id, body) != body:
+            diagnostics.append(_obligation_diagnostic(
+                "conflicting_obligation_id",
+                "One obligation ID identifies different proof obligations.",
+                obligation.obligation_id,
+                "proof_obligations",
+            ))
     require_trusted_native = policy.require_trusted_proofs and policy.require_native_reconstruction_verified
     trusted_native_receipts = set()
     if require_trusted_native:

@@ -301,6 +301,9 @@ _F18_TRAINED_CAPTURE = "conditions-fullspan-four-tensor-target-free-head-capture
 _F18_JOINT_PANEL = "modality-conditions-retention-joint-panel/v1"
 F18_MATCHED_V2_SCHEMA = "f18-frozen-matched-arm-fidelity/v2"
 F18_EXPECTED_TRAINING_SCHEMA = "f18-frozen-matched-training-expectations/v2"
+_F18_PAIR_OUTPUT_FREEZE = "f18-paired-training-output-freeze/v2"
+_F18_PAIR_OUTPUT_FREEZE_LIMIT = 4 * 1024 * 1024
+_F18_CAPTURE_LIMIT = 32 * 1024 * 1024
 _F18_V2_PANEL = "f18-paired-target-free-panel/v2"
 _F18_V2_CAPTURE = "conditions-fullspan-four-tensor-target-free-head-capture/v2"
 _F18_INFERENCE = "conditions-fullspan-four-tensor-inference/v1"
@@ -420,6 +423,11 @@ def f18_metric_capture_view(raw):
     if schema in wrappers:
         projected["chunks"] = projected_chunks
 
+    return _f18_detach_metadata(projected)
+
+
+def _f18_detach_metadata(projected):
+    """Copy literal data only, without running caller-provided copy hooks."""
     def detach(value, active):
         kind = type(value)
         if kind in (str, int, float, bool, type(None)):
@@ -580,8 +588,91 @@ def _f18_transition(before, after):
     return "retained" if before and after else "lost" if before else "gained" if after else "still_incorrect"
 
 
+def _f18_saved_json(raw, label):
+    def unique(pairs):
+        value = dict(pairs)
+        _require(len(value) == len(pairs), "duplicate fields in " + label)
+        return value
+
+    def nonfinite(_):
+        raise ValueError("nonfinite number in " + label)
+
+    try:
+        return json.loads(raw, object_pairs_hook=unique, parse_constant=nonfinite)
+    except (UnicodeError, RecursionError) as error:
+        raise ValueError("invalid saved JSON for " + label) from error
+
+
+def _f18_panel_reference(value):
+    _require(type(value) is dict and set(value) == {"path", "sha256", "bytes"}
+             and type(value["path"]) is str and len(value["path"]) <= 4096
+             and value["path"].startswith("/") and "\0" not in value["path"]
+             and _f18_sha256(value["sha256"])
+             and type(value["bytes"]) is int and 0 < value["bytes"] <= _F18_CAPTURE_LIMIT,
+             "bounded original frozen arm panel reference required")
+    return value
+
+
+def _f18_frozen_capture_views(arms, expected_ids, training, freeze_raw, freeze_sha256, read_artifact):
+    _require(training is not None and callable(read_artifact)
+             and type(freeze_raw) is bytes and 0 < len(freeze_raw) <= _F18_PAIR_OUTPUT_FREEZE_LIMIT
+             and _f18_sha256(freeze_sha256) and hashlib.sha256(freeze_raw).hexdigest() == freeze_sha256,
+             "v2 training expectations, pinned pair-output freeze bytes and a capture reader are required")
+    freeze = _f18_saved_json(freeze_raw, "F18 pair-output freeze")
+    metadata = {"schema": _F18_PAIR_OUTPUT_FREEZE, "profile_sha256": training["profile_source_sha256"],
+        "input_bindings": training["input_bindings"], "training_learning_rate": training["learning_rate"],
+        "donor_config_learning_rate": training["donor_config_learning_rate"],
+        "optimizer_recipe_source_sha256": training["optimizer_recipe_source_sha256"],
+        "optimizer_updates": 64, "source_capture_forwards": 1264, "raw_joint_files": 40,
+        "evaluation_gold_reference_or_comparator_bodies_opened": 0, "future_scoring_performed": False}
+    _require(type(freeze) is dict and _json({key: freeze.get(key) for key in metadata}) == _json(metadata)
+             and type(freeze.get("arms")) is list and len(freeze["arms"]) == 2,
+             "original complete v2 pair-output freeze differs from the declared training expectations")
+    references, paths = {}, set()
+    for arm, label, saved in zip(_F18_ARMS[1:], ("arm-0", "arm-025"), freeze["arms"], strict=True):
+        expected = training["arms"][arm]
+        _require(type(saved) is dict and saved.get("arm") == label
+                 and type(saved.get("margin_weight")) is float and saved["margin_weight"] == expected["margin_weight"]
+                 and type(saved.get("checkpoint")) is dict and saved["checkpoint"].get("sha256") == expected["checkpoint_sha256"]
+                 and type(saved.get("optimizer_recipe")) is dict and saved["optimizer_recipe"].get("sha256") == expected["recipe_sha256"]
+                 and saved.get("model_state_sha256") == expected["model_state_sha256"],
+                 "frozen arm checkpoint, recipe or model commitment differs")
+        captures, offered = saved.get("captures"), arms[arm]
+        _require(type(captures) is list and len(captures) == len(expected_ids)
+                 and type(offered) is list and len(offered) == len(expected_ids),
+                 "complete ordered frozen arm panel references required")
+        references[arm] = []
+        for name, captured, item in zip(expected_ids, captures, offered, strict=True):
+            _require(type(captured) is dict and set(captured) == {"panel", "rows", "raw", "joint"}
+                     and captured["panel"] == name and type(captured["rows"]) is int
+                     and captured["rows"] == len(expected_ids[name])
+                     and type(item) is dict and set(item) == {"panel", "raw", "joint"} and item["panel"] == name,
+                     "frozen arm panel identity, order or source count differs")
+            for kind in ("raw", "joint"):
+                reference = _f18_panel_reference(captured[kind])
+                _require(_f18_panel_reference(item[kind]) == reference and reference["path"] not in paths,
+                         "frozen arm raw or joint panel reference differs or is reused")
+                paths.add(reference["path"])
+            references[arm].append(captured)
+
+    def load(reference):
+        raw = read_artifact(dict(reference))
+        _require(type(raw) is bytes and len(raw) == reference["bytes"]
+                 and hashlib.sha256(raw).hexdigest() == reference["sha256"],
+                 "frozen arm raw or joint panel bytes differ")
+        return _f18_saved_json(raw, "F18 frozen arm panel")
+
+    views = {"parent": arms["parent"]}
+    for arm, captures in references.items():
+        views[arm] = [{"panel": panel["panel"], "raw": f18_metric_capture_view(load(panel["raw"])),
+                       "joint": load(panel["joint"])} for panel in captures]
+    return views
+
+
 def compare_f18_frozen_matched_arms(arms, targets, *, expected_ids, expected_source_sha256,
-                                  retention_ids, permission_ids, unscored_ids, expected_training=None):
+                                  retention_ids, permission_ids, unscored_ids, expected_training=None,
+                                  pair_output_freeze_raw=None, expected_pair_output_freeze_sha256=None,
+                                  read_frozen_artifact=None):
     """Pure comparison of three already frozen F18 arms and explicit weak labels.
 
     This fixed experiment has ten ordered panels, 632 distinct source IDs, 624
@@ -597,6 +688,12 @@ def compare_f18_frozen_matched_arms(arms, targets, *, expected_ids, expected_sou
     detached caller context checked against every chunk, not authenticated
     recipe/checkpoint/freeze evidence. The original outer saved consumer must
     establish those bindings separately before references are opened.
+
+    Supply all three freeze arguments to check the two trained arms against the
+    caller-pinned producer's existing v2 pair-output freeze. Their panel entries
+    then carry the original raw and joint references. The reader returns exact
+    bytes for each selected reference. Raw captures are verified before the
+    scores are discarded. The parent arm stays outside the candidate freeze.
     """
     training = None if expected_training is None else _f18_training_expectations(expected_training)
     _require(type(expected_ids) is dict and len(expected_ids) == 10
@@ -635,6 +732,28 @@ def compare_f18_frozen_matched_arms(arms, targets, *, expected_ids, expected_sou
     _require(all([rule["modality"] for rule in target_map[key]["canonical_ir"]["rules"]] == ["P"]
                  for key in permission_ids), "all 32 explicit permission IDs require single-rule P weak labels")
     _require(type(arms) is dict and set(arms) == set(_F18_ARMS), "exact parent/coefficient_0/coefficient_025 arms required")
+    freeze_bound = any(value is not None for value in (
+        pair_output_freeze_raw, expected_pair_output_freeze_sha256, read_frozen_artifact))
+    if freeze_bound:
+        # Capture readers are caller callbacks. Keep the validated target,
+        # parent and decision populations fixed throughout all forty reads.
+        expected_ids = {name: list(ids) for name, ids in expected_ids.items()}
+        expected_source_sha256 = dict(expected_source_sha256)
+        retention_ids, permission_ids = list(retention_ids), list(permission_ids)
+        unscored_ids = list(unscored_ids)
+        targets = _f18_detach_metadata(targets)
+        target_rows = [row for rows in targets.values() for row in rows]
+        parent = arms["parent"]
+        _require(type(parent) is list and len(parent) == len(panels), "ten ordered F18 parent panels required")
+        detached_parent = []
+        for name, item in zip(panels, parent, strict=True):
+            _require(type(item) is dict and set(item) == {"panel", "raw", "joint"} and item["panel"] == name,
+                     "F18 parent panel envelope/name/order differs")
+            detached_parent.append({"panel": name, "raw": f18_metric_capture_view(item["raw"]),
+                                    "joint": _f18_detach_metadata(item["joint"])})
+        arms = {**arms, "parent": detached_parent}
+        arms = _f18_frozen_capture_views(arms, expected_ids, training, pair_output_freeze_raw,
+                                        expected_pair_output_freeze_sha256, read_frozen_artifact)
     reports, views, panel_reports, integrity = {}, {}, [], {}
     for arm in _F18_ARMS:
         collection = arms[arm]
@@ -715,6 +834,12 @@ def compare_f18_frozen_matched_arms(arms, targets, *, expected_ids, expected_sou
             **({"training_expectations": training, "training_expectations_sha256": _sha(_json(training)),
                 "training_expectations_consistency_verified": True, "training_expectations_origin_verified": False,
                 "checkpoint_recipe_source_bindings_independently_verified": False} if training is not None else {}),
+            **({"pair_output_freeze_binding": {
+                "sha256": expected_pair_output_freeze_sha256, "bytes": len(pair_output_freeze_raw),
+                "candidate_arms": list(_F18_ARMS[1:]), "verified_capture_references": 40,
+                "parent_capture_bound_by_this_freeze": False,
+                "freeze_origin_authenticated_by_this_api": False,
+            }} if freeze_bound else {}),
             "valid_evaluation": valid,
             "expected_source_count": 632, "weak_label_target_count": 624, "unscored_ids": list(unscored_ids),
             "retention_ids": list(retention_ids), "permission_ids": list(permission_ids),

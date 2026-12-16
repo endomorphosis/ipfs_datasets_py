@@ -5,6 +5,11 @@ from __future__ import annotations
 import threading
 from types import SimpleNamespace
 
+import pytest
+
+from ipfs_datasets_py.logic.CEC.native.dcec_integration import parse_dcec_string
+from ipfs_datasets_py.logic.external_provers import lazy_installer
+from ipfs_datasets_py.logic.integration.reasoning import hammer
 from ipfs_datasets_py.logic.integration.reasoning.hammer import (
     CallableHammerBackendRunner,
     HammerBackendResult,
@@ -12,11 +17,17 @@ from ipfs_datasets_py.logic.integration.reasoning.hammer import (
     HammerGoal,
     HammerPipeline,
     HammerPremise,
+    HammerStatus,
     HammerVerification,
+)
+from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer import (
+    LegalIRHammerConfig,
+    run_legal_ir_hammer,
 )
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import (
     LegalIRProofObligation,
 )
+from ipfs_datasets_py.logic.integration.reasoning.legal_ir_premises import premises_from_document
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import (
     LEGAL_IR_PROOF_ROUTER_SCHEMA_VERSION,
     LegalIRProofRouter,
@@ -146,6 +157,68 @@ def test_kernel_policy_runs_portfolio_then_native_lean_in_cost_order() -> None:
     assert 0 < backend_calls[0][1] <= 1.5
 
 
+def test_staged_lean_reconstruction_without_bound_verifier_is_advisory(monkeypatch) -> None:
+    def forbid_process():
+        pytest.fail("advisory Lean reconstruction reached the process supervisor")
+
+    monkeypatch.setattr(hammer, "get_process_supervisor", forbid_process)
+    monkeypatch.setattr(lazy_installer, "ensure_prover_executable", lambda *a, **kw: "/fake/lean")
+    obligation = _obligation(itp_statement="True", lean_hammer_tactic="sorry")
+
+    report = run_legal_ir_hammer(
+        {},
+        config=LegalIRHammerConfig(
+            required_trust_level="kernel",
+            enabled_proof_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
+        ),
+        obligations=[obligation],
+        premises=_premises(),
+        backends=[_proved_backend()],
+    )
+
+    route = report.route_results[0]
+    attempt = next(item for item in route.attempts if item.route == "native_lean_reconstruction")
+    assert attempt.status is ProofRouteStatus.UNKNOWN
+    assert attempt.reason == "native_lean_kernel_unavailable_without_bound_verifier"
+    assert route.trust_level is ProofTrustLevel.BACKEND
+    assert not route.trust_satisfied
+    assert report.trusted_count == 0
+    assert not report.reconstruction_receipts[0].native_reconstruction_verified
+    reconstruction = route.hammer_result.reconstruction
+    assert reconstruction.proof_script.endswith("  sorry\n")
+    assert not reconstruction.verified
+
+
+def test_direct_lean_reconstruction_without_bound_verifier_never_installs(monkeypatch) -> None:
+    def forbid_installer(*args, **kwargs):
+        pytest.fail("advisory Lean reconstruction reached the installer")
+
+    monkeypatch.setattr(lazy_installer, "ensure_prover_executable", forbid_installer)
+    obligation = _obligation()
+    pipeline = HammerPipeline(backends=[_proved_backend()], verify_reconstruction=True)
+
+    result = pipeline.prove(_goal(obligation), _premises())
+
+    assert result.status is HammerStatus.UNPROVED
+    assert result.reconstruction.status == "kernel_unavailable"
+    assert result.reconstruction.error == "native_lean_kernel_unavailable_without_bound_verifier"
+    assert not result.reconstruction.verified
+
+
+def test_default_coq_verification_still_delegates_to_its_checker(monkeypatch) -> None:
+    calls = []
+
+    def coq_checker(self, executable, suffix, script, start):
+        calls.append((executable, suffix, script))
+        return HammerVerification(verified=True, checker=executable)
+
+    monkeypatch.setattr(hammer.NativeKernelVerifier, "_run_checker", coq_checker)
+    result = hammer.NativeKernelVerifier().verify("coq", "Check True.", HammerGoal("goal"), [])
+
+    assert result.verified
+    assert calls == [("coqc", ".v", "Check True.")]
+
+
 def test_native_tdfol_result_avoids_external_portfolio() -> None:
     backend_calls = []
     obligation = _obligation(native_tdfol_result={"status": "proved"})
@@ -199,38 +272,69 @@ def test_drafted_tdfol_candidate_is_proved_from_compiler_owned_fact() -> None:
     assert native.metadata["compiler_fact_count"] == 1
 
 
-def test_drafted_dcec_candidate_is_proved_from_compiler_owned_fact() -> None:
+@pytest.mark.parametrize(
+    ("statement", "expected"),
+    [
+        ("happens(event:filing, time:shall)", ProofRouteStatus.PROVED),
+        ("happens(event:filing, time:may)", ProofRouteStatus.UNKNOWN),
+        ("happens(event:amendment, time:shall)", ProofRouteStatus.UNKNOWN),
+        ("happens(time:filing, event:shall)", ProofRouteStatus.UNSUPPORTED_TRANSLATION),
+        ("happens(event:filing, shall)", ProofRouteStatus.UNSUPPORTED_TRANSLATION),
+        (
+            "happens(event:filing, time:shall) and follows(filing)",
+            ProofRouteStatus.UNSUPPORTED_TRANSLATION,
+        ),
+    ],
+)
+def test_drafted_dcec_candidate_is_proved_from_compiler_owned_fact(statement, expected) -> None:
     obligation = LegalIRProofObligation(
         obligation_id="dcec-candidate-1",
-        statement="happens(event:filing, time:shall)",
+        statement=statement,
         kind="drafted_logic_candidate",
         legal_ir_view="CEC.native",
         logic_family="event_calculus",
         metadata={"drafted_candidate_goal": True},
     )
-    premises = [
-        HammerPremise(
-            "compiler-dcec-happens",
-            obligation.statement,
-            metadata={
-                "legal_ir_view": "CEC.native",
-                "logic_family": "event_calculus",
-                "premise_kind": "compiler_candidate_fact",
-            },
-        )
+    premises = premises_from_document(
+        {
+            "formulas": [
+                {
+                    "formula_id": "filing-rule",
+                    "operator": {"family": "deontic", "symbol": "shall"},
+                    "predicate": {"name": "filing", "arguments": ["agency"]},
+                }
+            ]
+        }
+    )
+    event_facts = [
+        premise.statement for premise in premises
+        if premise.metadata.get("candidate_predicate_head") == "happens"
     ]
+    assert event_facts == ["happens(event:filing, time:shall)"]
     result = LegalIRProofRouter(
         HammerPipeline(backends=[]),
         policy=ProofRoutingPolicy(
             required_trust="native",
+            enabled_routes=("native_cec",),
         ),
     ).route(obligation, _goal(obligation), premises)
 
     native = next(item for item in result.attempts if item.route == "native_cec")
-    assert result.trust_satisfied
-    assert native.status == ProofRouteStatus.PROVED
-    assert native.metadata["lowering"] == "typed_candidate_to_dcec"
-    assert native.metadata["compiler_fact_count"] == 1
+    assert native.status == expected
+    assert result.trust_satisfied is (expected == ProofRouteStatus.PROVED)
+    if expected != ProofRouteStatus.UNSUPPORTED_TRANSLATION:
+        assert native.metadata["lowering"] == "typed_candidate_to_dcec"
+        assert native.metadata["compiler_fact_count"] == 1
+
+
+def test_dcec_compiler_event_arguments_are_sorted_ground_terms() -> None:
+    formula = parse_dcec_string("happens(event:filing, time:7)")
+
+    assert formula.predicate.name == "happens"
+    assert [sort.name for sort in formula.predicate.argument_sorts] == ["Event", "Moment"]
+    assert [argument.function.name for argument in formula.arguments] == ["filing", "7"]
+    assert [argument.get_sort().name for argument in formula.arguments] == ["Event", "Moment"]
+    assert formula.get_free_variables() == set()
 
 
 def test_drafted_flogic_candidate_delegates_to_ergoai(
@@ -467,3 +571,90 @@ def test_pre_cancelled_request_records_cancellation_for_all_routes() -> None:
     assert all(item.status == ProofRouteStatus.CANCELLED for item in result.attempts)
     assert set(result.cancellation_reasons) == {"caller_cancelled"}
     assert result.to_dict()["schema_version"] == LEGAL_IR_PROOF_ROUTER_SCHEMA_VERSION
+
+
+@pytest.mark.parametrize("side", ["goal", "premise"])
+@pytest.mark.parametrize("comment", ["# note\n", "; note\r\n"], ids=["hash-lf", "semicolon-crlf"])
+def test_drafted_dcec_event_cannot_discard_a_second_line(side, comment) -> None:
+    atom = "happens(event:filing, time:shall)"
+    compound = f"{atom} {comment}and follows(filing)"
+    obligation = LegalIRProofObligation(
+        obligation_id="dcec-event-lines",
+        statement=compound if side == "goal" else atom,
+        kind="drafted_logic_candidate",
+        legal_ir_view="CEC.native",
+        logic_family="event_calculus",
+        metadata={"drafted_candidate_goal": True},
+    )
+    fact = HammerPremise(
+        "compiler-dcec-happens",
+        compound if side == "premise" else atom,
+        metadata={
+            "legal_ir_view": "CEC.native",
+            "logic_family": "event_calculus",
+            "premise_kind": "compiler_candidate_fact",
+        },
+    )
+    result = LegalIRProofRouter(
+        HammerPipeline(backends=[]),
+        policy=ProofRoutingPolicy(required_trust="native", enabled_routes=("native_cec",)),
+    ).route(obligation, _goal(obligation), [fact])
+    native = next(item for item in result.attempts if item.route == "native_cec")
+    assert native.status is ProofRouteStatus.UNSUPPORTED_TRANSLATION
+    assert not result.trust_satisfied
+
+
+@pytest.mark.parametrize("marker", ["#", ";"])
+def test_dcec_single_line_legacy_comments_still_parse(marker) -> None:
+    formula = parse_dcec_string("follows(filing)")
+    assert formula is not None
+    assert parse_dcec_string(f"follows(filing) {marker} note") == formula
+
+
+@pytest.mark.parametrize("offer_receipt", [False, True], ids=["derived", "offered"])
+def test_unavailable_lean_checker_does_not_supply_negative_training_data(monkeypatch, offer_receipt):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackLabel,
+        build_legal_ir_proof_feedback_record,
+    )
+
+    def forbid_native(*args, **kwargs):
+        pytest.fail("unbound reconstruction reached a native checker")
+
+    monkeypatch.setattr(hammer, "get_process_supervisor", forbid_native)
+    monkeypatch.setattr(lazy_installer, "ensure_prover_executable", forbid_native)
+    obligation = _obligation(itp_statement="True", lean_hammer_tactic="trivial")
+    report = run_legal_ir_hammer(
+        {},
+        config=LegalIRHammerConfig(
+            required_trust_level="kernel",
+            enabled_proof_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
+        ),
+        obligations=[obligation],
+        premises=_premises(),
+        backends=[_proved_backend()],
+    )
+    route = report.route_results[0]
+    attempt = next(item for item in route.attempts if item.route == "native_lean_reconstruction")
+    assert attempt.status is ProofRouteStatus.UNKNOWN
+    assert not route.trust_satisfied
+    record = build_legal_ir_proof_feedback_record(
+        obligation,
+        route_result=route,
+        reconstruction_receipt=report.reconstruction_receipts[0] if offer_receipt else None,
+    )
+    assert record.training_label is ProofFeedbackLabel.NO_TRUSTED_SIGNAL
+    assert not record.eligible_for_training
+
+
+def test_unchecked_metadata_cannot_prove_a_drafted_event():
+    obligation = LegalIRProofObligation(
+        obligation_id="event-swapped", statement="happens(time:shall, event:filing)",
+        kind="drafted_logic_candidate", legal_ir_view="CEC.native", logic_family="event_calculus",
+        metadata={"drafted_candidate_goal": True, "native_cec_result": {"status": "proved"}},
+    )
+    route = LegalIRProofRouter(
+        HammerPipeline(backends=[]),
+        policy=ProofRoutingPolicy(required_trust="native", enabled_routes=("native_cec",)),
+    ).route(obligation, _goal(obligation), [])
+    assert not route.trust_satisfied

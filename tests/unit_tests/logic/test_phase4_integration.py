@@ -10,6 +10,8 @@ Tests the integration of all Phase 4 components:
 Following GIVEN-WHEN-THEN format.
 """
 
+from copy import deepcopy
+
 import pytest
 import time
 
@@ -30,7 +32,72 @@ from ipfs_datasets_py.logic.CEC.native import (
     parse_problem_string,
 )
 
+from ipfs_datasets_py.logic.CEC.native.dcec_core import (
+    AtomicFormula,
+    ConnectiveFormula,
+    Function,
+    FunctionTerm,
+    LogicalConnective,
+    Predicate,
+    Sort,
+)
+from ipfs_datasets_py.logic.CEC.native.prover_core import BasicProver, ModusPonens, ProofResult
 from ipfs_datasets_py.logic.CEC.shadow_prover_wrapper import ShadowProverWrapper
+
+
+@pytest.fixture
+def same_display_object_atoms():
+    object_sort = Sort("object")
+    predicate = Predicate("available", [object_sort])
+    atoms = tuple(
+        AtomicFormula(predicate, [FunctionTerm(Function("item", [], Sort(name, object_sort)), [])])
+        for name in ("document", "record")
+    )
+    assert atoms[0].to_string() == atoms[1].to_string()
+    assert atoms[0] != atoms[1]
+    return atoms
+
+
+class TestNativeProofStructuralIdentity:
+    @pytest.mark.parametrize("same_sort", [False, True], ids=["different-sort", "exact"])
+    def test_axiom_requires_structurally_equal_goal(self, same_display_object_atoms, same_sort):
+        goal, other_sort = same_display_object_atoms
+        premise = deepcopy(goal) if same_sort else other_sort
+        proof = BasicProver(max_steps=1).prove(goal, [premise])
+        assert proof.result is (ProofResult.PROVED if same_sort else ProofResult.UNKNOWN)
+        assert [step.rule for step in proof.steps] == ["Axiom"]
+
+    @pytest.mark.parametrize("same_sort", [False, True], ids=["different-sort", "exact"])
+    def test_modus_ponens_requires_structurally_equal_antecedent(self, same_display_object_atoms, same_sort):
+        antecedent, other_sort = same_display_object_atoms
+        premise = deepcopy(antecedent) if same_sort else other_sort
+        goal = AtomicFormula(Predicate("ready", []), [])
+        implication = ConnectiveFormula(LogicalConnective.IMPLIES, [antecedent, goal])
+        axioms = [premise, implication]
+        proof = BasicProver(max_steps=1).prove(goal, axioms)
+        assert proof.result is (ProofResult.PROVED if same_sort else ProofResult.UNKNOWN)
+        rule = ModusPonens()
+        assert rule.can_apply(axioms) is same_sort
+        assert rule.apply(axioms) == ([goal] if same_sort else [])
+
+    @pytest.mark.parametrize("legacy", [False, True], ids=["proof-search", "legacy-inference"])
+    def test_dedup_keeps_distinct_sorts(self, same_display_object_atoms, legacy):
+        first, second = same_display_object_atoms
+        conjunction = ConnectiveFormula(LogicalConnective.AND, [second, deepcopy(first)])
+        axioms = [first, conjunction]
+        if legacy:
+            engine = InferenceEngine(max_steps=1)
+            for axiom in axioms:
+                engine.add_assumption(axiom)
+            derived = engine.apply_all_rules()
+        else:
+            unrelated = AtomicFormula(Predicate("unrelated", []), [])
+            proof = BasicProver(max_steps=1).prove(unrelated, axioms)
+            assert proof.result is ProofResult.UNKNOWN
+            derived = [step.formula for step in proof.steps]
+
+        assert derived.count(first) == 1
+        assert derived.count(second) == 1
 
 
 class TestEndToEndWorkflows:

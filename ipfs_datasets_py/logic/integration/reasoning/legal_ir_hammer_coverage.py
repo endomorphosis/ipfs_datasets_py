@@ -354,7 +354,7 @@ class LegalIRUnsupportedTranslation:
 
 @dataclass(frozen=True)
 class LegalIRCounterexampleMinimization:
-    """Source-free summary of a verified counterexample shrink pass."""
+    """Source-free summary of counterexample evidence and replay."""
 
     minimization_id: str
     original_digest: str
@@ -368,7 +368,7 @@ class LegalIRCounterexampleMinimization:
 
     @property
     def result_preserved(self) -> bool:
-        return self.original_result == self.minimized_result
+        return self.verified and self.original_result == self.minimized_result
 
     @property
     def changed(self) -> bool:
@@ -558,6 +558,7 @@ def minimize_verified_counterexample(
 ) -> LegalIRCounterexampleMinimization:
     """Minimize a verified counterexample while preserving verifier result.
 
+    Without a replay callback, retain an unverified summary of the original.
     The minimized witness is never returned or persisted by this API.  Only
     digests, byte counts, and removed paths are recorded.
     """
@@ -566,21 +567,25 @@ def minimize_verified_counterexample(
     if not isinstance(original, Mapping):
         raise TypeError("counterexample must be a mapping")
     original_map = dict(original)
-    if not bool(original_map.get("verified") or original_map.get("verifier_attested")):
+    attestations = [original_map[k] for k in ("verified", "verifier_attested") if k in original_map]
+    if not attestations or any(value is not True for value in attestations):
         raise ValueError("counterexample must be verifier-attested before minimization")
     expected = _counterexample_result(original_map, verifier)
-    minimized, removed = _minimize_value(
-        original_map,
-        (),
-        expected,
-        verifier,
-        lambda candidate: candidate if isinstance(candidate, Mapping) else {},
-    )
-    minimized_result = _counterexample_result(minimized, verifier)
-    if minimized_result != expected:
-        minimized = original_map
-        removed = ()
-        minimized_result = expected
+    minimized = original_map
+    removed: tuple[str, ...] = ()
+    verified = False
+    if verifier is not None:
+        candidate, candidate_removals = _minimize_value(
+            original_map,
+            (),
+            expected,
+            verifier,
+            lambda value: value if isinstance(value, Mapping) else {},
+        )
+        if _counterexample_result(candidate, verifier) == expected:
+            minimized = candidate
+            removed = candidate_removals
+            verified = True
     original_json = _stable_json(original_map)
     minimized_json = _stable_json(minimized)
     payload = {
@@ -589,16 +594,18 @@ def minimize_verified_counterexample(
         "removed_paths": list(removed),
         "result": expected,
     }
+    if not verified:
+        payload["verified"] = False
     return LegalIRCounterexampleMinimization(
         minimization_id=f"lir-counterexample-min-{_stable_hash(payload)[:20]}",
         original_digest=_stable_hash(original_map),
         minimized_digest=_stable_hash(minimized),
         original_result=expected,
-        minimized_result=minimized_result,
+        minimized_result=expected,
         original_size_bytes=len(original_json.encode("utf-8")),
         minimized_size_bytes=len(minimized_json.encode("utf-8")),
         removed_paths=tuple(removed),
-        verified=minimized_result == expected,
+        verified=verified,
     )
 
 
@@ -1209,25 +1216,18 @@ def _counterexample_result(
     verifier: Optional[CounterexampleVerifier],
 ) -> str:
     if verifier is not None:
-        return _stable_json(verifier(value))
-    for key in ("result", "status", "outcome"):
-        if key in value:
-            return _stable_json(value[key])
-    return _stable_json(
-        {
-            "counterexample_type": value.get("counterexample_type")
-            or value.get("kind")
-            or "counterexample",
-            "verified": bool(value.get("verified") or value.get("verifier_attested")),
-        }
-    )
+        # Working annotations belong to the verifier, outside of the witness.
+        return _stable_json(verifier(copy.deepcopy(value)))
+    # No replay means there is no independently measured result. Arbitrary
+    # caller values (including nested witness data) stay behind the digest.
+    return "unverified"
 
 
 def _minimize_value(
     value: Any,
     path: tuple[str, ...],
     expected_result: str,
-    verifier: Optional[CounterexampleVerifier],
+    verifier: CounterexampleVerifier,
     root_builder: Callable[[Any], Mapping[str, Any]],
 ) -> tuple[Any, tuple[str, ...]]:
     current = copy.deepcopy(value)
@@ -1293,19 +1293,10 @@ def _minimize_value(
 
 
 def _candidate_preserves_result(
-    candidate: Any,
+    candidate: Mapping[str, Any],
     expected_result: str,
-    verifier: Optional[CounterexampleVerifier],
+    verifier: CounterexampleVerifier,
 ) -> bool:
-    if not isinstance(candidate, Mapping):
-        if verifier is None:
-            return False
-        try:
-            return _stable_json(verifier(candidate)) == expected_result  # type: ignore[arg-type]
-        except Exception:
-            return False
-    if not bool(candidate.get("verified") or candidate.get("verifier_attested")):
-        return False
     try:
         return _counterexample_result(candidate, verifier) == expected_result
     except Exception:

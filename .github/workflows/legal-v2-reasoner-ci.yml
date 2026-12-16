@@ -13,6 +13,10 @@ on:
       - "ipfs_datasets_py/utils/cid_utils.py"
       - "tests/unit/utils/test_cid_utils.py"
       - "tests/unit/logic/**"
+      - "tests/unit_tests/logic/modal/test_leanstral*.py"
+      - "tests/unit_tests/logic/test_phase4_integration.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_proof_feedback_ablation.py"
+      - "tests/integration/logic/test_canonical_semantic_roundtrip.py"
       - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
@@ -77,6 +81,10 @@ on:
       - "ipfs_datasets_py/utils/cid_utils.py"
       - "tests/unit/utils/test_cid_utils.py"
       - "tests/unit/logic/**"
+      - "tests/unit_tests/logic/modal/test_leanstral*.py"
+      - "tests/unit_tests/logic/test_phase4_integration.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_proof_feedback_ablation.py"
+      - "tests/integration/logic/test_canonical_semantic_roundtrip.py"
       - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
@@ -514,6 +522,9 @@ jobs:
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v2_expected_type_and_dependency_policy \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v3_proof_cache_round_trip_and_exact_reuse_context \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_quoted_identifier_preserves_expected_goal \
+          --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_registry_target_matches_only_its_generated_proposition \
+          --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_proposal_requires_both_submitted_proofs \
+          --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_audit_checks_complete_generated_registry \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v3_expected_declaration_distinguishes_namespaced_decoy \
           -q --tb=short --junitxml=legal-autoformal-contracts-junit.xml
       if: ${{ matrix.group == 'contracts' }}
@@ -526,6 +537,9 @@ jobs:
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v2_expected_type_and_dependency_policy \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v3_proof_cache_round_trip_and_exact_reuse_context \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_quoted_identifier_preserves_expected_goal \
+          tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_registry_target_matches_only_its_generated_proposition \
+          tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_proposal_requires_both_submitted_proofs \
+          tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_audit_checks_complete_generated_registry \
           --basetemp=native-lean-cases \
           -v --tb=short --junitxml=native-lean-v3-junit.xml
         python - <<'NATIVE_LEAN_V3_JUNIT'
@@ -536,17 +550,20 @@ jobs:
             "test_lean_native_v2_expected_type_and_dependency_policy": 1,
             "test_lean_native_v3_proof_cache_round_trip_and_exact_reuse_context": 1,
             "test_lean_native_quoted_identifier_preserves_expected_goal": 1,
+            "test_lean_native_registry_target_matches_only_its_generated_proposition": 1,
+            "test_lean_native_proposal_requires_both_submitted_proofs": 1,
+            "test_lean_native_audit_checks_complete_generated_registry": 1,
         })
         root = ET.parse("native-lean-v3-junit.xml").getroot()
         cases = list(root.iter("testcase"))
-        if (len(cases) != 3
+        if (len(cases) != sum(expected.values())
                 or Counter(case.get("name") for case in cases) != expected
                 or any(case.get("classname") != "tests.integration.logic.backends.test_kernel_backends" for case in cases)
                 or any(element.tag in ("failure", "error", "skipped") for element in root.iter())
                 or any(element.get(field, "0") != "0"
                        for element in root.iter() if element.tag in ("testsuite", "testsuites")
                        for field in ("failures", "errors", "skipped"))):
-            raise SystemExit("expected the three native Lean declaration, type and dependency cases to pass exactly once without skips")
+            raise SystemExit("expected the native Lean declaration, dependency, registry and proposal cases to pass exactly once without skips")
         NATIVE_LEAN_V3_JUNIT
       if: ${{ matrix.group == 'native' }}
     - name: Run the native namespaced Lean declaration regression
@@ -644,6 +661,17 @@ jobs:
           tests/unit/logic/integration/test_hammer.py \
           tests/unit/logic/integration/test_legal_ir_hammer_translation.py \
           tests/unit/logic/integration/test_legal_ir_proof_feedback.py \
+          tests/unit/logic/integration/test_legal_ir_hammer_coverage.py \
+          tests/unit/logic/integration/test_legal_ir_proof_carrying_artifacts.py \
+          tests/unit/logic/integration/test_legal_ir_proof_router.py \
+          tests/unit/logic/modal/test_leanstral_audit_verifier.py \
+          tests/unit/logic/modal/test_leanstral_hammer_candidate_schema.py \
+          tests/unit/logic/modal/test_leanstral_hammer_verifier.py \
+          tests/unit/logic/modal/test_leanstral_failure_branch_candidates.py \
+          tests/unit/logic/modal/test_leanstral_hammer_rule_gap_report.py \
+          tests/unit/logic/test_formula_generation_metrics.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_proof_feedback_ablation.py \
+          tests/unit_tests/logic/test_phase4_integration.py::TestNativeProofStructuralIdentity \
           tests/unit/logic/integration/test_trusted_feedback_weight_updates.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_proof_feedback_replay.py \
           -q --tb=short --junitxml=legal-proof-feedback-trust-junit.xml
@@ -656,6 +684,8 @@ jobs:
         python -m pytest -c /dev/null --noconftest \
           tests/unit/logic/legal_ir/test_extended_decompiler.py \
           tests/unit/logic/legal_ir/test_canonical_compiler.py \
+          tests/unit/logic/legal_ir/test_semantic_recompilation_gate.py \
+          tests/integration/logic/test_canonical_semantic_roundtrip.py \
           tests/unit/logic/legal_ir/test_canonical_decompiler.py \
           tests/unit/logic/legal_ir/test_canonical_decompiler_reconstruction.py \
           tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py \
@@ -1002,6 +1032,9 @@ jobs:
               tests/unit/logic/autoformal/test_legal_norm_interpretation_review_v1.py::test_documentary_parent_review_retains_full_physical_closure
               tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_parent_content_blank_worksheet_retains_all_fourteen_original_slots
               tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_parent_worksheet_checks_producer_after_final_encoding
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_closure_requires_exact_reviewed_source_version_bytes
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_refuses_hf_graph_different_from_independently_reviewed_graph
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_reviewed_hf_graph_allows_optional_legal_id
             )
             ;;
           *)
@@ -1118,6 +1151,7 @@ jobs:
         path: |
           native-lean-v3-result.json
           native-lean-cases/**/native-lean-proof-cache-v3.json
+          native-lean-cases/**/commands.jsonl
           native-lean-cases/**/quoted-identifier-expected-goal-outcome.json
           native-lean-v3-junit.xml
           native-lean-namespaced-result.json

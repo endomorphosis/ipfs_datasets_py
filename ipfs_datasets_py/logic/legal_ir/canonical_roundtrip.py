@@ -45,6 +45,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     CanonicalContractError,
     CanonicalError,
     CanonicalErrorCode,
+    CanonicalRoundTripIR,
     CanonicalStructuredTextCompiler,
     CanonicalStructuredTextDecompiler,
     CompilerRequest,
@@ -159,6 +160,16 @@ def _error_from_stage(
     return stage_result.error
 
 
+def _t1_request(ir: CanonicalRoundTripIR, policy_cid: str) -> DecompilerRequest:
+    """Use the same source-free request at dispatch and saved-result replay."""
+    return DecompilerRequest(
+        canonical_ir=ir,
+        request_id="t1_decompile",
+        policy_cid=policy_cid,
+        config=dict(SOURCE_WITHHELD_DECOMPILER_CONFIG),
+    )
+
+
 def _bound_t1_trace(result: DecompilerResult, ir_cid: str) -> bool:
     return (
         (result.status is not OperationStatus.SUCCESS or bool(result.component_trace))
@@ -271,6 +282,8 @@ class CanonicalSemanticRoundTripResult:
                 raise CanonicalContractError("T1 result requires a successful nonempty L1")
             t1 = self.t1_result
             ir_cid = self.l1_result.canonical_ir.ir_cid
+            if t1.request_cid != _t1_request(self.l1_result.canonical_ir, self.policy_cid).request_cid:
+                raise CanonicalContractError("T1 result is not bound to the source-withheld request")
             if not _bound_t1_trace(t1, ir_cid):
                 raise CanonicalContractError("T1 trace is not bound only to the L1 canonical IR")
             if t1.status is not OperationStatus.SUCCESS and (
@@ -624,12 +637,7 @@ class CanonicalSemanticRoundTrip:
 
         # This fresh object is the source-withholding boundary.  Only the
         # canonical semantic object and frozen public identities cross it.
-        decompiler_request = DecompilerRequest(
-            canonical_ir=l1_result.canonical_ir,
-            request_id=f"{request.request_id}:t1",
-            policy_cid=policy.policy_cid,
-            config=dict(SOURCE_WITHHELD_DECOMPILER_CONFIG),
-        )
+        decompiler_request = _t1_request(l1_result.canonical_ir, policy.policy_cid)
         t1_result = self._decompiler.decompile(decompiler_request)
         if (
             t1_result.request_cid != decompiler_request.request_cid

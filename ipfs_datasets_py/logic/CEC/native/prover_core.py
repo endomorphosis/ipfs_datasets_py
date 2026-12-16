@@ -94,8 +94,8 @@ class ModusPonens(InferenceRule):
         return results
 
     def _formulas_equal(self, f1: Formula, f2: Formula) -> bool:
-        """Simple formula equality check (can be improved)."""
-        return f1.to_string() == f2.to_string()
+        """Compare formula structure."""
+        return f1 == f2
 
 
 class Simplification(InferenceRule):
@@ -203,8 +203,7 @@ class ProofState:
 
     def has_goal(self) -> bool:
         """Check if we've derived the goal."""
-        goal_str = self.goal.to_string()
-        return any(f.to_string() == goal_str for f in self.derived)
+        return self.goal in self.derived
 
     def get_proof_tree(self, result: ProofResult) -> ProofTree:
         """Create a proof tree from current state."""
@@ -269,8 +268,7 @@ class BasicProver:
                         results = rule.apply(state.derived)
                         for result in results:
                             # Check if it's new
-                            result_str = result.to_string()
-                            if not any(f.to_string() == result_str for f in state.derived):
+                            if result not in state.derived:
                                 new_formulas.append((result, rule.name()))
                     except Exception as e:
                         logger.warning(f"Error applying {rule.name()}: {e}")
@@ -427,8 +425,7 @@ class InferenceEngine:
             for rule in self._prover.rules:
                 if rule.can_apply(derived):
                     for candidate in rule.apply(derived):
-                        candidate_str = candidate.to_string()
-                        if not any(f.to_string() == candidate_str for f in derived):
+                        if candidate not in derived:
                             new_formulas.append(candidate)
 
             if not new_formulas:

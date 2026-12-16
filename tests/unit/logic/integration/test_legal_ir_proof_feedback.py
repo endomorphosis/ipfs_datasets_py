@@ -569,15 +569,17 @@ def test_matching_proof_attestation_aliases_keep_canonical_feedback(artifact, ac
 @pytest.mark.parametrize(
     "damage, error",
     [
-        ("none", None),
+        ("none", "routed statement binding"),
+        ("unverified", None),
         ("other-obligation", "receipt obligation"),
         ("missing-obligation", "receipt obligation"),
         ("other-formula", "receipt formula"),
         ("missing-formula", "receipt formula"),
     ],
-    ids=["matching", "other-obligation", "missing-obligation", "other-formula", "missing-formula"],
+    ids=["matching-positive", "matching-unverified", "other-obligation", "missing-obligation",
+         "other-formula", "missing-formula"],
 )
-def test_positive_reconstruction_receipt_binds_the_selected_obligation(typed, damage, error):
+def test_standalone_reconstruction_receipt_cannot_authorize_positive_feedback(typed, damage, error):
     from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer_translation import (
         HammerReconstructionReceipt,
     )
@@ -608,7 +610,15 @@ def test_positive_reconstruction_receipt_binds_the_selected_obligation(typed, da
         "trust_status": "trusted",
         "trust_reason": "authored-native-check",
     }
-    if damage.endswith("-obligation"):
+    if damage == "unverified":
+        receipt.update(
+            native_reconstruction_verified=False,
+            outcome="native_reconstruction_failed",
+            reconstruction_status="failed",
+            trusted=False,
+            trust_status="untrusted",
+        )
+    elif damage.endswith("-obligation"):
         receipt["obligation_id"] = "" if damage == "missing-obligation" else "other-obligation"
     if damage.endswith("-formula"):
         receipt["input_formula_id"] = "" if damage == "missing-formula" else "other-formula"
@@ -619,8 +629,8 @@ def test_positive_reconstruction_receipt_binds_the_selected_obligation(typed, da
             build_legal_ir_proof_feedback_record(obligation, reconstruction_receipt=supplied_receipt)
         return
     record = build_legal_ir_proof_feedback_record(obligation, reconstruction_receipt=supplied_receipt)
-    assert record.kernel_reconstruction.verified
-    assert record.eligible_for_training
+    assert not record.kernel_reconstruction.verified
+    assert record.training_label is ProofFeedbackLabel.RECONSTRUCTION_FAILURE
     assert record.receipt_ids == ("authored-positive-receipt",)
 
 
@@ -709,6 +719,14 @@ def test_positive_reconstruction_cannot_relabel_an_unrelated_routed_result(
             trusted_requires_reconstruction=True,
         )
 
+    if damage == "none" and receipt is not None:
+        for field, bad in (("native_reconstruction", False), ("trust_status", "untrusted"),
+                           ("backend_proved", False)):
+            changed = {**receipt.to_dict(), field: bad}
+            with pytest.raises(ProofFeedbackTrustError):
+                build_legal_ir_proof_feedback_record(
+                    obligation, route_result=route, reconstruction_receipt=changed,
+                )
     if error is not None:
         with pytest.raises(ProofFeedbackTrustError, match=error):
             build_legal_ir_proof_feedback_record(
@@ -721,6 +739,82 @@ def test_positive_reconstruction_cannot_relabel_an_unrelated_routed_result(
     assert record.kernel_reconstruction.verified
     assert record.eligible_for_training
     assert record.receipt_ids == (record.kernel_reconstruction.receipt_id,)
+
+
+@pytest.mark.parametrize(
+    ("case", "error"),
+    [
+        ("receipt-only", "routed statement binding"),
+        ("unproved-route", "verified routed proof"),
+        ("backend-only-route", "verified routed proof"),
+        ("route-below-required-trust", "verified routed proof"),
+        ("different-receipt", "receipt differs from the verified routed proof"),
+    ],
+)
+def test_positive_reconstruction_requires_matching_verified_routed_proof(case, error):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerReconstruction
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer_translation import (
+        reconstruction_receipt_from_hammer_result,
+    )
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackTrustError,
+    )
+
+    obligation = {
+        "obligation_id": "authored-obligation",
+        "formula_id": "authored-formula",
+        "statement": "authored predicate",
+        "kind": "fixture",
+        "legal_ir_view": "deontic.ir",
+        "logic_family": "fixture",
+    }
+    goal_ids = {
+        "obligation_id": obligation["obligation_id"],
+        "input_formula_id": obligation["formula_id"],
+    }
+    backend_proof = HammerBackendResult(
+        backend="z3", status=HammerBackendStatus.PROVED, proved=True,
+        elapsed_seconds=0.0, translation_format="smt-lib",
+    )
+    offered = HammerResult(
+        status=HammerStatus.PROVED,
+        goal=HammerGoal("different predicate", name="authored-goal", metadata=goal_ids),
+        premise_selection=PremiseSelection([], {}, 0, 1),
+        translations={},
+        backend_results=[backend_proof],
+        reconstruction=HammerReconstruction("lean", "by trivial", "authored", True, "verified"),
+    )
+    receipt = reconstruction_receipt_from_hammer_result(offered, trusted_requires_reconstruction=True)
+    assert receipt.trusted and receipt.native_reconstruction_verified
+    assert receipt.obligation_id == obligation["obligation_id"]
+    assert receipt.input_formula_id == obligation["formula_id"]
+    assert offered.goal.statement != obligation["statement"]
+
+    route = None
+    if case != "receipt-only":
+        routed = replace(offered, goal=replace(offered.goal, statement=obligation["statement"]))
+        status, trust, required = (
+            ProofRouteStatus.PROVED, ProofTrustLevel.KERNEL, ProofTrustLevel.KERNEL
+        )
+        if case == "unproved-route":
+            routed = replace(routed, status=HammerStatus.UNPROVED, backend_results=[], reconstruction=None)
+            status, trust = ProofRouteStatus.THEOREM_FAILED, ProofTrustLevel.NONE
+        elif case == "backend-only-route":
+            routed = replace(routed, reconstruction=None)
+            trust = required = ProofTrustLevel.BACKEND
+        elif case == "route-below-required-trust":
+            trust = ProofTrustLevel.BACKEND
+        elif case == "different-receipt":
+            routed = replace(routed, backend_results=[replace(backend_proof, backend="cvc5")])
+        route = LegalIRProofRouteResult(
+            obligation["obligation_id"], status, trust, required, (), routed, 0.0, "fixture",
+        )
+    with pytest.raises(ProofFeedbackTrustError, match=error):
+        build_legal_ir_proof_feedback_record(
+            obligation, route_result=route, reconstruction_receipt=receipt,
+        )
 
 
 @pytest.mark.parametrize("read", ["get", "replay"])

@@ -286,7 +286,7 @@ MAX_CLOSURE_NATIVE_PACKET_BYTES_V3 = 48 * 1024**2
 MAX_CLOSURE_ARTIFACT_TOTAL_BYTES_V3 = 48 * 1024**2
 
 
-def _require_hf_reviewed_graph_v4(release, descriptors, reviewed_graph):
+def _require_hf_reviewed_graph_v4(release, descriptors, reviewed_graph, *, reviewed_instrument_id):
     """Join exact packaged graph rows to the independently replayed graph."""
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -324,6 +324,8 @@ def _require_hf_reviewed_graph_v4(release, descriptors, reviewed_graph):
                           and (legal_id or "") == row["legal_id"]
                           and body["entry_cid"] == entry_cid and body["family"] == family
                           and _canonical(body[companion]) == _canonical(expected), error)
+                    if family == "graph_nodes" and expected["node_type"] == "scope" and legal_id:
+                        _need(legal_id == reviewed_instrument_id, error + ": scope instrument label differs")
     _need(not any(remaining.values()), error)
 
 
@@ -860,8 +862,8 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
         _need(source_id != ir_id and source_id not in required and ir_id not in required,
               "source/IR artifact identities overlap")
         required.update((source_id, ir_id))
-        version = ordinary(source_id, "source_version")
-        _need(version == unit["source_version"], "source version/edition/occurrence component link differs")
+        _need(payload(source_id, "source_version") == _canonical(unit["source_version"]),
+              "source version/edition/occurrence component link differs")
         _need(payload(ir_id, "ir") == kwargs["preparation_inputs"]["relational_inputs"][unit["unit_id"]]["request_raw"],
               "complete typed IR artifact link differs")
     dependency = ordinary(component["dependency"], "dependency")
@@ -943,7 +945,8 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
               for row in intake["files"]), "HF package/selected source metadata bytes differ")
     if reviewed_version == 4:
         _require_hf_reviewed_graph_v4(
-            release, intake["primary_manifest_selection"]["descriptors"], graph["graph"])
+            release, intake["primary_manifest_selection"]["descriptors"], graph["graph"],
+            reviewed_instrument_id=declaration["governing_context"]["instrument_id"])
     native_report = None
     transport_report = None
     parent_authentication = None

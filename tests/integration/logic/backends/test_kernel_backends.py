@@ -789,6 +789,140 @@ def test_lean_native_v2_expected_type_and_dependency_policy(tmp_path):
     destination.write_text(json.dumps(report,sort_keys=True,indent=2)+"\n",encoding="utf-8")
 
 
+def _native_registry_kernel(tmp_path):
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    class ObservedNativeRunner(ResourceAdmittedToolRunner):
+        def run(self, request, **kwargs):
+            result = super().run(request, **kwargs)
+            with (tmp_path / "commands.jsonl").open("a", encoding="utf-8") as log:
+                print(json.dumps(result.to_dict(), sort_keys=True), file=log)
+            return result
+
+    executable = os.environ.get("IPFS_DATASETS_LEAN_EXECUTABLE", "")
+    assert executable and Path(executable).is_absolute() and Path(executable).is_file()
+    backend = LeanKernelBackend(
+        executable=executable,
+        backend_version=os.environ.get("IPFS_DATASETS_LEAN_VERSION", "4.34.1"),
+        runner=ObservedNativeRunner(cpu_slots=1, child_process_slots=1, workspace_root=tmp_path / "work"),
+    )
+    bounds = ExecutionBounds(timeout_ms=30000, max_steps=100,
+                             max_memory_bytes=512 * 1024**2, max_output_bytes=65536)
+    return backend, bounds
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="explicit native Lean resource authorization required",
+)
+def test_lean_native_audit_checks_complete_generated_registry(tmp_path):
+    from ipfs_datasets_py.logic.modal.leanstral_theorems import generate_legal_semantics_theorem_registry
+    from tests.unit.logic.modal.test_leanstral_audit_verifier import _audit, _verify, _lean_check
+
+    backend, bounds = _native_registry_kernel(tmp_path)
+    sample, request, response = _audit("The agency shall disclose records.")
+    registry = generate_legal_semantics_theorem_registry(sample)
+    report = _verify(sample, request, response, kernel_options={
+        "lean_kernel_backend": backend, "lean_kernel_bounds": bounds,
+    })
+    check = _lean_check(report)
+    assert report.accepted and report.verified_by == ("lean",), report.reasons
+    assert check.details["verified_formula_count"] == len(sample.modal_ir.formulas) == 1
+    receipts = check.details["slices"][0]["details"]["kernel_receipts"]
+    assert set(receipts) == set(registry.theorem_ids())
+    assert len({r["receipt_id"] for r in receipts.values()}) == registry.theorem_count == 9
+    assert {r["toolchain_hash"] for r in receipts.values()} == {check.details["lean_toolchain_hash"]}
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="explicit native Lean resource authorization required",
+)
+def test_lean_native_registry_target_matches_only_its_generated_proposition(tmp_path):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.modal.leanstral_theorems import generate_legal_semantics_theorem_registry
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
+
+    backend, bounds = _native_registry_kernel(tmp_path)
+
+    def selected_request(text):
+        sample = build_us_code_sample(title="5", section="552", text=text)
+        registry = generate_legal_semantics_theorem_registry(sample)
+        theorem = next(row for row in registry.theorems if row.template_id == "modal_operator_preserved")
+        return registry.kernel_request(theorem.theorem_id, bounds=bounds)
+
+    request = selected_request("The agency shall disclose records.")
+    sibling = selected_request("The agency shall retain records.")
+    assert request.payload["expected_proposition"] != sibling.payload["expected_proposition"]
+    proved = backend.run(request)
+    assert proved.receipt.accepted, proved.receipt.diagnostics
+    assert proved.receipt.expected_proposition_checked
+    assert proved.receipt.native_identity_checked_after_compile
+    assert proved.receipt.axiom_report is not None and proved.receipt.axiom_report.axioms == ()
+
+    wrong = replace(
+        request, payload={**request.payload.to_dict(),
+                          "expected_proposition": sibling.payload["expected_proposition"]}
+    )
+    refused = backend.run(wrong)
+    assert not refused.receipt.accepted
+    assert refused.result.status is ResultStatus.ERROR
+    assert any("type mismatch" in message.lower() for message in refused.receipt.diagnostics)
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="explicit native Lean resource authorization required",
+)
+def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
+    from ipfs_datasets_py.logic.modal.leanstral import (
+        LEANSTRAL_PROPOSAL_SCHEMA_VERSION, LegalIRLeanTask, LeanstralProposal,
+        validate_leanstral_proposal,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
+
+    backend, bounds = _native_registry_kernel(tmp_path)
+    sample = build_us_code_sample(title="5", section="552", text="The agency shall disclose records.")
+    task = LegalIRLeanTask.from_sample(sample, autoencoder_guidance={})
+    theorem = next(row for row in task.theorem_registry["theorems"]
+                   if row["template_id"] == "modal_operator_preserved")
+
+    def validate(supplement):
+        proposal = LeanstralProposal.from_mapping({
+            "schema_version": LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
+            "task_id": task.task_id,
+            "target_modal_ir_hash": task.modal_ir_hash,
+            "compiler_change_spec_id": task.compiler_change_spec["spec_id"],
+            "proof": "by decide",
+            "theorem_proofs": {theorem["theorem_id"]: supplement} if supplement is not None else {},
+        })
+        return validate_leanstral_proposal(
+            task, proposal, proof_sample=sample,
+            lean_kernel_backend=backend, lean_kernel_bounds=bounds,
+        )
+
+    main_only = validate(None)
+    assert main_only.accepted, main_only.reasons
+    assert len(main_only.kernel_receipts) == 1
+    checked = validate("by decide")
+    assert checked.accepted, checked.reasons
+    main, extra = checked.kernel_receipts
+    assert main["theorem_name"] == f"LegalIR.{task.theorem_name}"
+    assert extra["theorem_name"] == f"LegalIR.{theorem['theorem_name']}"
+    assert main["toolchain_hash"] == extra["toolchain_hash"]
+    assert main["receipt_id"] != extra["receipt_id"]
+    assert main["request_digest"] != extra["request_digest"]
+
+    rejected = validate("by exact Nat.zero")
+    assert not rejected.accepted
+    assert rejected.reasons == ("lean_proposal_kernel_error",)
+    assert not rejected.kernel_receipts
+    last = json.loads((tmp_path / "commands.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert last["returncode"] == 1 and not last["resource_exhausted"] and not last["timed_out"]
+    assert "type mismatch" in last["stdout"].lower() and "Nat.zero" in last["stdout"]
+
+
 @pytest.mark.parametrize("customization", [
     'local notation "False" => True',
     'notation "False" => True',

@@ -432,9 +432,9 @@ class KernelReconstructionFeedback:
             raise ProofFeedbackTrustError(
                 "positive reconstruction feedback requires unrevoked receipt trust "
                 "and no translation failure")
-        attempted = _trust_boolean(value.get("native_reconstruction", False), "receipt.native_reconstruction") or bool(
-            value.get("reconstruction_status")
-        )
+        attempted = _trust_boolean(value.get("native_reconstruction", False), "receipt.native_reconstruction")
+        if value.get("reconstruction_status") in ("script_generated", "kernel_unavailable", "not_attempted"):
+            attempted = False
         return cls(
             status=_safe_identifier(
                 value.get("reconstruction_status") or value.get("outcome") or "not_attempted"
@@ -1329,6 +1329,7 @@ def build_legal_ir_proof_feedback_record(
     complete audit envelope without pre-filtering it.  Its value is
     intentionally ignored and cannot affect either content or record identity.
     A checked positive training target requires the exact protocol obligation.
+    Legacy positive reconstruction also requires the matching routed proof.
     """
 
     del unverified_leanstral_assertions
@@ -1423,19 +1424,33 @@ def build_legal_ir_proof_feedback_record(
             raise ProofFeedbackTrustError("receipt obligation does not match selected obligation")
         if formula_id and receipt_map.get("input_formula_id") != formula_id:
             raise ProofFeedbackTrustError("receipt formula does not match selected formula")
-        if hammer_result is not None:
-            # Bind the routed evidence too. A matching receipt does not
-            # validate a separate Hammer result.
-            goal = hammer_result.goal
-            if goal.statement != statement:
-                raise ProofFeedbackTrustError("routed proof statement does not match selected statement")
-            if goal.metadata.get("obligation_id") not in (None, "", obligation_id):
-                raise ProofFeedbackTrustError("routed proof obligation does not match selected obligation")
-            if formula_id and any(
-                goal.metadata.get(field) not in (None, "", formula_id)
-                for field in ("input_formula_id", "formula_id")
-            ):
-                raise ProofFeedbackTrustError("routed proof formula does not match selected formula")
+        if hammer_result is None:
+            raise ProofFeedbackTrustError("positive reconstruction feedback requires routed statement binding")
+        goal = hammer_result.goal
+        if goal.statement != statement:
+            raise ProofFeedbackTrustError("routed proof statement does not match selected statement")
+        if goal.metadata.get("obligation_id") not in (None, "", obligation_id):
+            raise ProofFeedbackTrustError("routed proof obligation does not match selected obligation")
+        if formula_id and any(
+            goal.metadata.get(field) not in (None, "", formula_id)
+            for field in ("input_formula_id", "formula_id")
+        ):
+            raise ProofFeedbackTrustError("routed proof formula does not match selected formula")
+        if not route_result.trust_satisfied:
+            raise ProofFeedbackTrustError("positive reconstruction feedback requires verified routed proof")
+        if reconstruction_receipt is not None:
+            # An offered receipt cannot substitute for verification on the selected route.
+            routed_receipt = reconstruction_receipt_from_hammer_result(
+                hammer_result,
+                obligation_id=obligation_id,
+                input_formula_id=formula_id,
+                trusted_requires_reconstruction=True,
+            )
+            routed_kernel = KernelReconstructionFeedback.from_receipt(routed_receipt)
+            if not routed_kernel.verified:
+                raise ProofFeedbackTrustError("positive reconstruction feedback requires verified routed proof")
+            if routed_kernel != kernel or _json_ready(receipt_map) != _json_ready(routed_receipt.to_dict()):
+                raise ProofFeedbackTrustError("reconstruction receipt differs from the verified routed proof")
     resolved_receipts = list(receipt_ids)
     if receipt_map.get("receipt_id"):
         resolved_receipts.append(receipt_map["receipt_id"])

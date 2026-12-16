@@ -1,5 +1,38 @@
 # Current handoff
 
+## What the Lean receipts establish
+
+For LIR-14 and LIR-22, a successful shell command used to give an audit
+Lean credit even when it returned no theorem or reported an error.
+The [audit and proposal checks](ARCHITECTURE.md#leanstral-audits-and-submitted-proofs)
+now require a caller-supplied kernel backend, execution bounds and the
+original evidence. A legacy cache hit or executable path alone leaves
+the Lean result unavailable. Retain old receipts with their original
+sources. Do not use them to certify the new checks.
+
+On December 16, 2026, Lean 4.34.1 checked all nine generated obligations
+for one fictional rule, including graph endpoint integrity. The proposal
+test separately checked the main goal alone and then the main goal with
+one supplied theorem. Lean reported no axiom dependencies for those
+successful checks. Replacing the expected proposition with another rule's
+target or submitting a natural number as a proof produced type errors.
+All seven installed tests passed under the existing scheduler. Earlier
+attempts hit the 512 MiB limit and exposed unwanted axiom dependencies.
+The final generator retained the limit and the empty axiom allowlist.
+
+The combined local selection passed 3,651 distinct tests after removing
+582 repeated cases. It includes the installed tests, source-version and
+scope-label checks for LIR-21, proof feedback, and source-withheld
+roundtrips. The [qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/bound-lean-receipts.json.DATA)
+separates earlier failures from the final runs.
+
+These checks establish properties of generated formulas and software
+fixtures. They supply no statutory interpretation, training permission
+or model-quality measurement. For the next proof check, exercise the
+installed verifier on a multi-formula fixture split across slices and
+compare its theorem IDs with the unsliced registry. The independent
+Title 10 review below remains open.
+
 ## Title 10 §7214 source replay and unsigned review
 
 LIR-05 and LIR-06 now have two blank worksheets for **one** retained §7214

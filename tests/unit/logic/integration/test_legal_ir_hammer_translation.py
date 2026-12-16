@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from ipfs_datasets_py.logic.integration.reasoning.hammer import (
     CallableHammerBackendRunner,
     HammerBackendResult,
@@ -14,6 +16,7 @@ from ipfs_datasets_py.logic.integration.reasoning.hammer import (
     HammerPremise,
     HammerStatus,
     HammerVerification,
+    NativeKernelVerifier,
 )
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer import (
     LegalIRHammerConfig,
@@ -220,7 +223,17 @@ def test_translation_failure_is_persisted_without_running_backend() -> None:
     assert receipt.errors == ("Unsupported hammer translation target: unsupported-format",)
 
 
-def test_legal_ir_report_persists_records_and_receipts_without_source_payloads() -> None:
+def test_legal_ir_report_persists_records_and_receipts_without_source_payloads(monkeypatch) -> None:
+    def unexpected_native_check(*args, **kwargs):
+        pytest.fail("receipt serialization reached the installed Lean checker")
+
+    monkeypatch.setattr(NativeKernelVerifier, "verify", unexpected_native_check)
+    fixture_checks = []
+
+    def fixture_verifier(itp_system, _script, _goal, _premises):
+        fixture_checks.append(itp_system)
+        return HammerVerification(verified=False, checker="fixture", error="reconstruction rejected")
+
     obligation = {
         "formula_id": "f1",
         "kind": "external_prover_route_preservation",
@@ -240,6 +253,7 @@ def test_legal_ir_report_persists_records_and_receipts_without_source_payloads()
             trusted_requires_reconstruction=True,
         ),
         backends=[_backend("z3", "smt-lib")],
+        kernel_verifier=fixture_verifier,
     )
     payload = report.to_dict()
     encoded = json.dumps(payload, sort_keys=True)
@@ -254,8 +268,8 @@ def test_legal_ir_report_persists_records_and_receipts_without_source_payloads()
     assert payload["reconstruction_receipts"][0]["trusted"] is False
     assert report.artifacts[0].trusted is False
     assert "external_route_preserves_types(f1)" not in encoded
+    assert fixture_checks == ["lean"]
 
-import pytest
 from types import SimpleNamespace
 from ipfs_datasets_py.logic.integration.reasoning.hammer import (
     HammerReconstruction, HammerResult, PremiseSelection, HammerProofReconstructor)

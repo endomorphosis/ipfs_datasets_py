@@ -1,5 +1,21 @@
 # F18 conditions full-span delta checkpoints and continuation
 
+## Checking a saved candidate pair
+
+Use [compare_f18_frozen_matched_arms](../../../../optimizers/logic_theorem_optimizer/formula_generation_metrics.py)
+with the independent training expectations, original `pair_output_freeze_raw`,
+`expected_pair_output_freeze_sha256` and `read_frozen_artifact`. The reader
+returns the original file bytes for a reference. The comparator checks
+the two trained arms, ordered panels and 40 raw and joint capture files.
+It verifies each size and digest before using the panel. Matching source
+IDs alone cannot establish which arm produced an output.
+
+The caller must authenticate the parent separately. The comparator fixes
+the parent, scoring targets and decision lists before invoking the reader.
+It discards parent occurrence scores without copying them. A comparison
+without the freeze remains diagnostic. The controls use authored capture
+fixtures and leave the historical measurements below unchanged.
+
 **V2 numerical trainer probe, 2026-10-30:** the [actual original-owned qualification](../../../../../docs/autoformalization/evidence/legal-ir-f18-v2-native-numerical-probe-20261030.json) closes synthetic post-RUN numerical dispatch. It supplies no retained-data producer, experiment-rate, accuracy or legal/Lean qualification. Reuse existing fits/parity; both diagnostic captures abstained.
 
 The canonical trainer accepts numerical_probe only under owned-f18-conditions-training-request/v2. Its compute object contains exactly runtime_contract and synthetic_fixture descriptors (path, bytes, SHA256), bounded by 128 KiB and 2 MiB. The two paths must be distinct, outside the output attempt, separate from the request and absent from source pins. Lexical parsing opens no input body; actual numerical imports and input access follow the original READY/RUN barrier. The native_probe mode remains zero-compute; paired_fit retains its existing 32-update arm recipe.

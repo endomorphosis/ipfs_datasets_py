@@ -25,6 +25,7 @@ from ...logic.integration.reasoning.legal_ir_proof_feedback import (
     ProofFeedbackVersions,
     carries_typed_proof_feedback,
 )
+from .legal_ir_eval_splits import _content_hash as _split_source_hash, _get as _split_field
 from .modal_autoencoder import (
     AdaptiveModalAutoencoder,
     AutoencoderEvaluation,
@@ -296,6 +297,8 @@ def run_proof_feedback_ablation(
     The caller's ``autoencoder`` is never mutated.  All arms start from the same
     generalizable state, train only on ``train_samples``, and are evaluated with
     sample memory disabled by the default evaluator.
+    Isolation checks sample IDs and the split policy's normalized hashes for
+    every declared source text field. The report binds those fields across arms.
     """
 
     cohorts = tuple(_feedback_items(value) for value in (
@@ -306,11 +309,23 @@ def run_proof_feedback_ablation(
     cfg = config or ProofFeedbackAblationConfig()
     train = tuple(train_samples)
     holdout = tuple(holdout_samples)
-    train_ids = tuple(sorted({_sample_id(sample) for sample in train if _sample_id(sample)}))
-    holdout_ids = tuple(sorted({_sample_id(sample) for sample in holdout if _sample_id(sample)}))
-    holdout_id = str(cfg.holdout_id or _stable_hash({"holdout_sample_ids": holdout_ids})[:24])
-    fixed_sample_set = bool(holdout_id) and bool(holdout_ids)
-    holdout_isolated = bool(holdout_ids) and not set(train_ids).intersection(holdout_ids)
+    train_sources = _cohort_source_identity(train)
+    holdout_sources = _cohort_source_identity(holdout)
+    train_ids = tuple(sorted({sample_id for sample_id, _ in train_sources if sample_id}))
+    holdout_ids = tuple(sorted({sample_id for sample_id, _ in holdout_sources if sample_id}))
+    holdout_id = str(cfg.holdout_id or _stable_hash({"holdout_sources": holdout_sources})[:24])
+    fixed_sample_set = bool(holdout_id and holdout_ids) and all(
+        sample_id and fields for sample_id, fields in (*train_sources, *holdout_sources)
+    )
+    train_hashes = {digest for _, fields in train_sources for _, digest in fields}
+    holdout_hashes = {digest for _, fields in holdout_sources for _, digest in fields}
+    holdout_overlap = bool(set(train_ids).intersection(holdout_ids) or train_hashes & holdout_hashes)
+    holdout_isolated = fixed_sample_set and not holdout_overlap
+
+    def require_fixed_sources():
+        if _cohort_source_identity(train) != train_sources or _cohort_source_identity(holdout) != holdout_sources:
+            raise ValueError("ablation source population changed during evaluation")
+
     expected = expected_versions or _infer_expected_versions(
         hammer_feedback,
         leanstral_feedback,
@@ -362,6 +377,7 @@ def run_proof_feedback_ablation(
                     production_weight_writes_enabled=True,
                     learning_rate=cfg.learning_rate,
                 ).to_dict()
+            require_fixed_sources()
             metrics, family_metrics = _evaluate_holdout(
                 clone,
                 holdout,
@@ -370,6 +386,7 @@ def run_proof_feedback_ablation(
                 config=cfg,
                 evaluator=metric_evaluator,
             )
+            require_fixed_sources()
             all_results.append(
                 ProofFeedbackAblationArmResult(
                     arm=arm,
@@ -451,7 +468,7 @@ def run_proof_feedback_ablation(
 
     reasons = _block_reasons(
         fixed_sample_set=fixed_sample_set,
-        holdout_isolated=holdout_isolated,
+        holdout_overlap=holdout_overlap,
         holdout_ids=holdout_ids,
         primary_metric=primary_metric,
         conservative_improvement=conservative_improvement,
@@ -468,6 +485,8 @@ def run_proof_feedback_ablation(
         "repeat_count": cfg.repeat_count,
         "training_sample_ids": train_ids,
         "heldout_sample_ids": holdout_ids,
+        "training_sources": train_sources,
+        "holdout_sources": holdout_sources,
     }
     lower = primary_metric in _LOWER_IS_BETTER
     evidence_candidate = (
@@ -728,7 +747,7 @@ def _repeat_metric_deltas(
 def _block_reasons(
     *,
     fixed_sample_set: bool,
-    holdout_isolated: bool,
+    holdout_overlap: bool,
     holdout_ids: Sequence[str],
     primary_metric: str,
     conservative_improvement: float,
@@ -742,7 +761,7 @@ def _block_reasons(
         reasons.append("fixed_holdout_identity_missing_or_mismatched")
     if not holdout_ids:
         reasons.append("heldout_samples_missing")
-    if not holdout_isolated:
+    if holdout_overlap:
         reasons.append("train_holdout_overlap")
     if not primary_metric:
         reasons.append("primary_metric_missing")
@@ -1011,6 +1030,21 @@ def _sample_id(sample: Any) -> str:
     if isinstance(sample, Mapping):
         return str(sample.get("sample_id") or sample.get("id") or "").strip()
     return str(getattr(sample, "sample_id", "") or getattr(sample, "id", "") or "").strip()
+
+
+def _cohort_source_identity(
+    samples: Sequence[Any],
+) -> tuple[tuple[str, tuple[tuple[str, str], ...]], ...]:
+    rows = []
+    for sample in samples:
+        # The feature trainer and evaluation bridge can use different aliases.
+        hashes = []
+        for field in ("normalized_text", "text", "source_text"):
+            text = _split_field(sample, field)
+            if type(text) is str and text.strip():
+                hashes.append((field, _split_source_hash(text)))
+        rows.append((_sample_id(sample), tuple(hashes)))
+    return tuple(rows)
 
 
 def _family_metric_mean(

@@ -7,6 +7,12 @@ import json
 import stat
 from dataclasses import dataclass, replace
 
+import pytest
+
+from tests.unit.logic.modal.test_leanstral_audit_verifier import (
+    _BOUND_LIMITS,
+    _bound_registry_backend,
+)
 from ipfs_datasets_py.logic.modal import (
     DeterministicModalLogicCodec,
     LEANSTRAL_AUDIT_RESPONSE_SCHEMA_VERSION,
@@ -106,13 +112,13 @@ def _sample():
     )
 
 
-def _request(sample):
+def _request(sample, *, mismatched_span=False):
     return LeanstralAuditRequest.build(
         evidence={
             "evidence_id": "projection-abc",
             "modal_ir_hash": sample.modal_ir.canonical_hash(),
             "source_span_hashes": {
-                formula.formula_id: _span_hash(sample, formula)
+                formula.formula_id: "0" * 64 if mismatched_span else _span_hash(sample, formula)
                 for formula in sample.modal_ir.formulas
             },
         },
@@ -180,6 +186,8 @@ def test_verifier_accepts_only_after_deterministic_checks_and_local_checker(tmp_
             lean_timeout_seconds=0.5,
             prover_timeout_seconds=0.5,
         ),
+        lean_kernel_backend=_bound_registry_backend()[0],
+        lean_kernel_bounds=_BOUND_LIMITS,
         prover_adapter=_FakeProverAdapter(ProverStatus.VALID, is_valid=True),
     )
 
@@ -267,13 +275,14 @@ def test_modal_bridge_can_require_legal_assertion_tautology() -> None:
     assert "Modal formula compiled, but the theorem was not proved" in result.reasons
 
 
-def test_verifier_reproduces_introspection_packet_span_attestations() -> None:
+@pytest.mark.parametrize("damage", [None, "raw", "attestation"])
+def test_verifier_reproduces_introspection_packet_span_attestations(damage) -> None:
     sample = build_us_code_sample(
         title="5",
         section="552",
         text="The agency must provide notice within 30 days after application.",
     )
-    request = _request(sample)
+    request = _request(sample, mismatched_span=damage == "raw")
     response = _response(request)
     expected_spans = {}
     for formula in sample.modal_ir.formulas:
@@ -295,6 +304,8 @@ def test_verifier_reproduces_introspection_packet_span_attestations() -> None:
             ).encode("utf-8")
         ).hexdigest()
 
+    if damage == "attestation":
+        expected_spans[next(iter(expected_spans))] = "0" * 64
     result = verify_leanstral_audit(
         request,
         response,
@@ -317,8 +328,13 @@ def test_verifier_reproduces_introspection_packet_span_attestations() -> None:
         ),
     )
 
-    assert result.outcome == LeanstralVerificationOutcome.ACCEPTED
-    assert all(check.accepted for check in result.source_span_checks)
+    if damage:
+        assert result.outcome == LeanstralVerificationOutcome.REJECTED
+        assert "source_span_hash_mismatch" in result.reasons
+        assert not result.local_checks
+    else:
+        assert result.outcome == LeanstralVerificationOutcome.ACCEPTED
+        assert all(check.accepted for check in result.source_span_checks)
 
 
 def test_verifier_allows_explicitly_capped_packet_span_evidence() -> None:
@@ -417,35 +433,41 @@ def test_verifier_reports_unsupported_when_routes_are_unavailable(tmp_path) -> N
 
     assert result.outcome == LeanstralVerificationOutcome.UNSUPPORTED
     assert any(check.route_available is False for check in result.local_checks)
-    assert "lean_execution_error:FileNotFoundError" in result.reasons
+    assert "lean_registry_kernel_binding_unavailable" in result.reasons
     assert "unavailable" in result.reasons
 
 
-def test_verifier_reports_timed_out_without_accepting_llm_assertion(tmp_path) -> None:
+def test_verifier_reports_timed_out_without_accepting_llm_assertion() -> None:
     sample = _sample()
     request = _request(sample)
     response = _response(request, rationale="Leanstral says this is valid.")
-    slow_lean = _lean_script(tmp_path, "#!/bin/sh\nsleep 1\n")
+    from ipfs_datasets_py.logic.modal import generate_legal_semantics_theorem_registry
+
+    theorem = generate_legal_semantics_theorem_registry(sample).theorems[0]
+    backend, _, _ = _bound_registry_backend(
+        altered_target=f"LegalIR.{theorem.theorem_name}", report_mode="timeout",
+    )
 
     result = verify_leanstral_audit(
         request,
         response,
         examples=[sample],
         config=LeanstralVerifierConfig(
-            lean_executable=slow_lean,
-            lean_timeout_seconds=0.01,
+            lean_timeout_seconds=0.5,
             run_lean=True,
             run_modal_bridge=False,
         ),
+        lean_kernel_backend=backend,
+        lean_kernel_bounds=_BOUND_LIMITS,
     )
 
     assert result.outcome == LeanstralVerificationOutcome.TIMED_OUT
     assert result.accepted is False
-    assert result.reasons == ("lean_timeout",)
-    assert result.local_checks[0].route_available is True
+    assert result.reasons == ("lean_registry_budget_timeout",)
+    assert result.local_checks[-1].route_available is True
 
 
-def test_verifier_parallel_slices_reuse_successful_proofs_after_restart(tmp_path) -> None:
+def test_verifier_rechecks_all_slices_after_restart_despite_legacy_cache(tmp_path) -> None:
     sample = _sample()
     request = _request(sample)
     response = _response(request)
@@ -466,29 +488,23 @@ def test_verifier_parallel_slices_reuse_successful_proofs_after_restart(tmp_path
         run_modal_bridge=False,
     )
 
-    cold = verify_leanstral_audit(
-        request,
-        response,
-        examples=[sample],
-        config=config,
-    )
-    warm = verify_leanstral_audit(
-        request,
-        response,
-        examples=[sample],
-        config=config,
-    )
+    def fresh_check():
+        backend, _, targets = _bound_registry_backend()
+        result = verify_leanstral_audit(
+            request, response, examples=[sample], config=config,
+            lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+        )
+        assert result.accepted, result.reasons
+        details = result.local_checks[-1].details
+        assert details["slice_count"] == len(sample.modal_ir.formulas)
+        assert details["parallel_workers"] == 1
+        assert details["cache_hit_count"] == details["cache_miss_count"] == 0
+        assert details["verified_theorem_count"] == details["theorem_count"] == len(targets) > 0
+        return targets
 
-    assert cold.accepted is True
-    assert warm.accepted is True
-    cold_lean = cold.local_checks[-1]
-    warm_lean = warm.local_checks[-1]
-    assert cold_lean.details["slice_count"] == 2
-    assert cold_lean.details["parallel_workers"] == 2
-    assert cold_lean.details["cache_miss_count"] == 2
-    assert warm_lean.details["cache_hit_count"] == 2
-    assert warm_lean.details["cache_miss_count"] == 0
-    assert counter_path.read_text(encoding="utf-8") == "xx"
+    cold_targets = fresh_check()
+    assert fresh_check() == cold_targets
+    assert not counter_path.exists()
 
 
 def test_verifier_requires_referenced_examples_even_for_well_formed_audit() -> None:
@@ -677,6 +693,8 @@ def test_verifier_report_is_json_ready(tmp_path) -> None:
             lean_executable=_lean_script(tmp_path, "#!/bin/sh\nexit 0\n"),
             run_modal_bridge=False,
         ),
+        lean_kernel_backend=_bound_registry_backend()[0],
+        lean_kernel_bounds=_BOUND_LIMITS,
     )
 
     encoded = json.dumps(result.to_dict(), sort_keys=True)

@@ -1033,8 +1033,17 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         edge = first["semantic_graph_edge"]
         assert edge["src_cid"] != edge["dst_cid"]
         first["source_entry_cid"] = edge["dst_cid"]
+    elif packaged_graph_variant == "scope-instrument-label":
+        scope = next(row for row in family_rows["graph_nodes"]
+                     if row["semantic_graph_node"]["node_type"] == "scope")
+        assert scope["legal_id"] == case["declaration"]["governing_context"]["instrument_id"]
+        scope["legal_id"] = "fixture:different-instrument"
     elif packaged_graph_variant == "blank-legal-id":
-        family_rows["graph_nodes"][0].pop("legal_id")
+        scope = next(row for row in family_rows["graph_nodes"]
+                     if row["semantic_graph_node"]["node_type"] == "scope")
+        scope["legal_id"] = ""
+        other = next(row for row in family_rows["graph_nodes"] if row is not scope)
+        other.pop("legal_id")
         family_rows["graph_edges"][0]["legal_id"] = None
     elif packaged_graph_variant is not None:
         raise AssertionError("unknown authored package graph variant")
@@ -3268,6 +3277,43 @@ def physical_source_use_whole_norm_control_v2(physical_closure_material_v3):
     return reviewed_physical_whole_norm_control_v2(physical_closure_material_v3)
 
 
+@pytest.mark.parametrize("profile", ("source-only", "physical-v3", "physical-v4"))
+def test_closure_requires_exact_reviewed_source_version_bytes(request, profile):
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as transport
+
+    if profile == "source-only":
+        closure = request.getfixturevalue("closure_component")
+        validate = replay_closure
+    elif profile == "physical-v3":
+        closure = request.getfixturevalue("physical_closure_component_v3")
+        validate = replay_direct_physical_closure_v3
+    else:
+        closure = request.getfixturevalue("physical_source_use_whole_norm_control_v2")["physical_request"]
+
+        def validate(value):
+            raw = transport.encode_parent_replay_value_v1(value,
+                max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+            return release.validate_uscode_release_closure_v4(raw,
+                expected_request_sha256=hashlib.sha256(raw).hexdigest())
+
+    closure = deepcopy(closure)
+    row = next(row for row in closure["artifacts"] if row["family"] == "source_version")
+    version = json.loads(row["payload"])
+    view = version["extracted_view"]
+    assert type(view["character_length"]) is int
+    view["character_length"] = float(view["character_length"])
+    changed = _physical_wire(version)
+    assert version == json.loads(row["payload"])
+    assert changed != row["payload"]
+    row.update(payload=changed, bytes=len(changed), sha256=hashlib.sha256(changed).hexdigest())
+
+    with pytest.raises(release.ReleaseCoordinatorError,
+            match="source version/edition/occurrence component link differs"):
+        validate(closure)
+
+
 def test_physical_v4_complete_source_use_whole_norm_project_is_independently_replayed(
         physical_source_use_whole_norm_control_v2):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
@@ -3852,7 +3898,9 @@ def test_physical_v4_current_replay_refuses_genuinely_revoked_reviewer(
     assert original["registry"]["revocation_generation"] + 1 == case["registry"]["revocation_generation"]
 
 
-@pytest.mark.parametrize("damage", ["node-companion", "edge-identity", "flat-edge-endpoint"])
+@pytest.mark.parametrize("damage", [
+    "node-companion", "edge-identity", "flat-edge-endpoint", "scope-instrument-label",
+])
 def test_physical_v4_refuses_hf_graph_different_from_independently_reviewed_graph(
         physical_closure_material_v3, damage):
     from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import ReleaseCoordinatorError

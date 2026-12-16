@@ -66,6 +66,9 @@ _STOPWORDS = {
 }
 
 
+_LEAN_KERNEL_UNAVAILABLE = "native_lean_kernel_unavailable_without_bound_verifier"
+
+
 class HammerStatus(Enum):
     """Top-level hammer outcome."""
 
@@ -763,8 +766,13 @@ class HammerProofReconstructor:
                 verifier = NativeKernelVerifier().verify
             verification = verifier(goal.itp_system, script, goal, selected_premises)
             verified = _strict_proof_bool(verification.verified, "verification.verified")
-            status = "verified" if verified else "kernel_rejected"
             error = verification.error
+            if verified:
+                status = "verified"
+            elif error == _LEAN_KERNEL_UNAVAILABLE:
+                status = "kernel_unavailable"
+            else:
+                status = "kernel_rejected"
         return HammerReconstruction(
             itp_system=goal.itp_system,
             proof_script=script,
@@ -891,7 +899,13 @@ class NativeKernelVerifier:
         start = time.time()
         system = str(itp_system or "").strip().lower()
         if system == "lean":
-            return self._run_checker("lean", ".lean", proof_script, start)
+            # A generated script cannot supply its own expected obligation.
+            return HammerVerification(
+                verified=False,
+                checker="lean",
+                elapsed_seconds=time.time() - start,
+                error=_LEAN_KERNEL_UNAVAILABLE,
+            )
         if system == "coq":
             return self._run_checker("coqc", ".v", proof_script, start)
         if system == "isabelle":
@@ -1060,14 +1074,17 @@ class HammerPipeline:
             verifier=self.kernel_verifier,
         )
         if self.verify_reconstruction and not reconstruction.verified:
+            unavailable = reconstruction.status == "kernel_unavailable"
             return HammerResult(
-                status=HammerStatus.RECONSTRUCTION_FAILED,
+                status=HammerStatus.UNPROVED if unavailable else HammerStatus.RECONSTRUCTION_FAILED,
                 goal=resolved_goal,
                 premise_selection=selection,
                 translations=translations,
                 backend_results=backend_results,
                 reconstruction=reconstruction,
-                fallback_plan=self._fallback_plan(resolved_goal, "reconstruction_failed"),
+                fallback_plan=self._fallback_plan(
+                    resolved_goal, reconstruction.error if unavailable else "reconstruction_failed"
+                ),
                 elapsed_seconds=time.time() - start,
             )
         return HammerResult(

@@ -13,17 +13,15 @@ import inspect
 import json
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from enum import Enum
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
-from ipfs_datasets_py.logic.hammers.proof_cache import (
-    PersistentProofCache,
-    ProofCacheKey,
-    ProofCacheOutcome,
-)
+from ..backends.kernel.lean import LeanKernelBackend
+from ..backends.results import ResultStatus
+from ..ir_core.protocols import ExecutionBounds
 from ipfs_datasets_py.logic.integration.reasoning.hammer import (
     HammerBackendRunner,
     KernelVerifier,
@@ -83,11 +81,12 @@ from .leanstral import (
     sanitize_leanstral_failure_branch_candidates,
     validate_leanstral_failure_branch_candidate,
 )
-from .leanstral_theorems import generate_legal_semantics_theorem_registry
-from .lean_runtime import (
-    resolve_lean_executable,
-    run_lean_process,
-    supervised_temporary_directory,
+from .leanstral_theorems import (
+    LeanstralTheorem,
+    LeanstralTheoremRegistry,
+    _BoundLeanKernelRun,
+    _validate_kernel_binding,
+    generate_legal_semantics_theorem_registry,
 )
 from .kg_bridge import modal_ir_to_neo4j_graph_data
 
@@ -108,7 +107,13 @@ class LeanstralVerificationOutcome(str, Enum):
 
 @dataclass(frozen=True)
 class LeanstralVerifierConfig:
-    """Bounded local-check configuration."""
+    """Bounded local-check configuration.
+
+    Registry inventory honors formula and slice selections. The audit caller
+    supplies the admitted kernel backend and aggregate bounds for proof
+    execution. Legacy executable, parallel worker and cache settings are
+    retained for older configurations.
+    """
 
     codec_config: ModalLogicCodecConfig = field(default_factory=ModalLogicCodecConfig)
     allow_partial_source_span_evidence: bool = False
@@ -246,27 +251,6 @@ def _callable_source_hash(value: Any) -> str:
     if source_path:
         return _file_sha256(Path(source_path))
     return hashlib.sha256(repr(value).encode("utf-8")).hexdigest()
-
-
-def _local_check_from_mapping(value: Mapping[str, Any]) -> LeanstralLocalCheck:
-    """Rehydrate a JSON-safe local check from the persistent proof cache."""
-
-    status_value = value.get("status", LeanstralVerificationOutcome.UNSUPPORTED.value)
-    if isinstance(status_value, LeanstralVerificationOutcome):
-        status = status_value
-    else:
-        status = LeanstralVerificationOutcome(str(status_value))
-    details = value.get("details")
-    return LeanstralLocalCheck(
-        checker_name=str(value.get("checker_name") or "lean"),
-        status=status,
-        route_available=bool(value.get("route_available")),
-        theorem_valid=bool(value.get("theorem_valid")),
-        timeout_seconds=float(value.get("timeout_seconds") or 0.0),
-        elapsed_seconds=float(value.get("elapsed_seconds") or 0.0),
-        details=dict(details) if isinstance(details, Mapping) else {},
-        error_message=str(value.get("error_message") or ""),
-    )
 
 
 @dataclass(frozen=True)
@@ -570,22 +554,16 @@ class LeanstralAuditVerifier:
         config: Optional[LeanstralVerifierConfig] = None,
         *,
         prover_adapter: Optional[ProverIntegrationAdapter] = None,
+        lean_kernel_backend: LeanKernelBackend | None = None,
+        lean_kernel_bounds: ExecutionBounds | None = None,
     ) -> None:
+        _validate_kernel_binding(lean_kernel_backend, lean_kernel_bounds)
         self.config = config or LeanstralVerifierConfig()
-        self.codec = DeterministicModalLogicCodec(self.config.codec_config)
         self.prover_adapter = prover_adapter
-        self._lean_check_cache: Dict[str, LeanstralLocalCheck] = {}
+        self._lean_kernel_backend = lean_kernel_backend
+        self._lean_kernel_bounds = lean_kernel_bounds
         self._lean_theorem_generator_hash = _callable_source_hash(
             generate_legal_semantics_theorem_registry
-        )
-        self._lean_proof_cache = (
-            PersistentProofCache(
-                max_entries=max(1, int(self.config.lean_proof_cache_max_entries or 1)),
-                ttl_seconds=max(1, int(self.config.lean_proof_cache_ttl_seconds or 1)),
-                path=self.config.lean_proof_cache_path,
-            )
-            if self.config.lean_proof_cache_path
-            else None
         )
         self._recompiled_sample_cache: Dict[str, LegalSample] = {}
 
@@ -682,13 +660,31 @@ class LeanstralAuditVerifier:
                 request_id=request.request_id,
             )
 
+        bounds = self._lean_kernel_bounds
+        lean_budget = (
+            _BoundLeanKernelRun(self._lean_kernel_backend, bounds)
+            if self.config.run_lean and self._lean_kernel_backend is not None and bounds is not None
+            else None
+        )
         for sample in compiled_samples:
             if self.config.run_lean:
-                local_checks.append(self._check_lean_registry(sample))
+                local_checks.append(self._check_lean_registry(
+                    sample, lean_budget,
+                    stopped=any(check.checker_name == 'lean'
+                                and check.status != LeanstralVerificationOutcome.ACCEPTED
+                                for check in local_checks),
+                ))
             if self.config.run_modal_bridge:
                 local_checks.extend(self._check_modal_bridge(sample))
 
         outcome, reasons = _outcome_from_local_checks(local_checks)
+        if lean_budget is not None and outcome == LeanstralVerificationOutcome.ACCEPTED:
+            incomplete = [
+                check for check in local_checks
+                if check.checker_name == "lean" and check.status != LeanstralVerificationOutcome.ACCEPTED
+            ]
+            if incomplete:
+                outcome, reasons = _outcome_from_local_checks(incomplete)
         return self._result(
             outcome,
             reasons,
@@ -713,14 +709,32 @@ class LeanstralAuditVerifier:
         expected_hash = reference["expected_modal_ir_hash"]
         expected_spans = dict(reference["source_span_hashes"])
         source_span_hash_format = str(reference["source_span_hash_format"] or "raw_span_v1")
-        if not expected_hash and single_example:
-            expected_hash = str(request.evidence.get("modal_ir_hash", "")).strip()
-        if not expected_spans and single_example:
+        compiler_reasons: List[str] = []
+        request_spans = {}
+        request_format = "raw_span_v1"
+        if single_example:
+            # A supplied witness cannot replace the audit request's commitments.
+            pinned_hash = str(request.evidence.get("modal_ir_hash", "")).strip()
+            if pinned_hash:
+                if expected_hash and pinned_hash != expected_hash:
+                    compiler_reasons.append("conflicting_expected_modal_ir_hash")
+                expected_hash = pinned_hash
             raw_spans = request.evidence.get("source_span_hashes")
-            if isinstance(raw_spans, Mapping):
-                expected_spans = {
-                    str(key): str(value) for key, value in raw_spans.items() if str(key).strip()
-                }
+            if raw_spans is not None and not isinstance(raw_spans, Mapping):
+                compiler_reasons.append("invalid_source_span_hashes")
+            elif raw_spans:
+                request_format = str(request.evidence.get("source_span_hash_format") or "raw_span_v1")
+                if not expected_spans:
+                    expected_spans = dict(raw_spans)
+                    source_span_hash_format = request_format
+                elif request_format != source_span_hash_format:
+                    # Packet attestations include offsets and formula identity.
+                    # Replay both encodings against the very same source.
+                    request_spans = dict(raw_spans)
+                    if set(request_spans) != set(expected_spans):
+                        compiler_reasons.append("conflicting_source_span_hashes")
+                elif dict(raw_spans) != expected_spans:
+                    compiler_reasons.append("conflicting_source_span_hashes")
 
         sample = reference["sample"]
         if sample is None:
@@ -749,10 +763,9 @@ class LeanstralAuditVerifier:
             sample = self._recompile_sample(sample)
 
         actual_hash = sample.modal_ir.canonical_hash()
-        compiler_reasons: List[str] = []
         if not expected_hash:
             compiler_reasons.append("missing_expected_modal_ir_hash")
-        elif expected_hash != actual_hash:
+        elif expected_hash != actual_hash or reference["expected_modal_ir_hash"] not in ("", actual_hash):
             compiler_reasons.append("modal_ir_hash_mismatch")
 
         span_checks = _check_source_spans(
@@ -761,6 +774,10 @@ class LeanstralAuditVerifier:
             expected_spans=expected_spans,
             hash_format=source_span_hash_format,
         )
+        if request_spans:
+            span_checks = (*span_checks, *_check_source_spans(
+                sample, example_id=example_id, expected_spans=request_spans, hash_format=request_format,
+            ))
         if (
             not expected_spans
             and sample.modal_ir.formulas
@@ -780,6 +797,11 @@ class LeanstralAuditVerifier:
             "span_checks": span_checks,
             "sample": sample,
         }
+
+    @cached_property
+    def codec(self) -> DeterministicModalLogicCodec:
+        """Only the codec recompile path needs the spaCy encoder."""
+        return DeterministicModalLogicCodec(self.config.codec_config)
 
     def _recompile_sample(self, sample: LegalSample) -> LegalSample:
         backend = str(self.config.canonical_recompile_backend or "codec").strip().lower()
@@ -962,335 +984,159 @@ class LeanstralAuditVerifier:
             },
         )
 
-    def _check_lean_registry(self, sample: LegalSample) -> LeanstralLocalCheck:
-        executable = resolve_lean_executable(self.config.lean_executable)
-        toolchain = self._lean_toolchain_identity(executable)
-        if self._lean_proof_cache is not None:
-            self._lean_proof_cache.invalidate_stale_toolchains(
-                solver_identities={"route": "leanstral_lean_registry"},
-                lean_toolchain_identity=toolchain,
-            )
-        cache_key = hashlib.sha256(
-            (
-                f"{sample.modal_ir.canonical_hash()}\0{toolchain['identity_hash']}\0"
-                f"{self._lean_theorem_generator_hash}\0{self.config.lean_timeout_seconds}\0"
-                f"{self.config.lean_max_formulas}\0{self.config.lean_slice_size}"
-            ).encode("utf-8")
-        ).hexdigest()
-        cached = self._lean_check_cache.get(cache_key)
-        if cached is not None:
-            details = dict(cached.details)
-            details.update(
-                {
-                    "cache_hit_count": int(details.get("slice_count") or 1),
-                    "cache_miss_count": 0,
-                    "process_cache_hit": True,
-                }
-            )
-            return replace(cached, elapsed_seconds=0.0, details=details)
-        result = self._run_lean_registry_check(
-            sample,
-            executable=executable,
-            toolchain=toolchain,
-        )
-        self._lean_check_cache[cache_key] = result
-        return result
-
-    def _lean_toolchain_identity(self, executable: str) -> Dict[str, str]:
-        # Resolve this on every top-level check. A long-lived verifier may see
-        # an executable upgraded in place; memoizing by path would then reuse
-        # a stale trusted proof under the old kernel identity.
-        resolved = str(Path(executable).resolve()) if executable else ""
-        executable_hash = _file_sha256(Path(resolved)) if resolved else ""
-        version = ""
-        if executable:
-            process = run_lean_process(
-                [executable, "--version"],
-                timeout=min(2.0, max(0.1, float(self.config.lean_timeout_seconds))),
-            )
-            version = (
-                ((process.stdout or "") + (process.stderr or "")).strip()
-                if not process.error and not process.timed_out
-                else "unavailable"
-            )
-        payload = {
-            "executable_hash": executable_hash,
-            "executable_path": resolved,
-            "version": version,
-        }
-        payload["identity_hash"] = hashlib.sha256(
-            json.dumps(payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
-        ).hexdigest()
-        return payload
-
-    def _run_lean_registry_check(
-        self,
-        sample: LegalSample,
-        *,
-        executable: str,
-        toolchain: Mapping[str, str],
+    def _check_lean_registry(
+        self, sample: LegalSample, budget: _BoundLeanKernelRun | None, *, stopped: bool
     ) -> LeanstralLocalCheck:
-        start = time.time()
+        """Verify all generated registry targets within the selected kernel budget."""
+        start = time.monotonic()
         timeout = max(0.001, float(self.config.lean_timeout_seconds))
-        if not executable:
-            return LeanstralLocalCheck(
-                checker_name="lean",
-                status=LeanstralVerificationOutcome.UNSUPPORTED,
-                route_available=False,
-                theorem_valid=False,
-                timeout_seconds=timeout,
-                elapsed_seconds=time.time() - start,
-                error_message="lean_executable_unavailable",
-            )
-        full_formula_count = len(sample.modal_ir.formulas)
+        selected_formulas = sorted(sample.modal_ir.formulas, key=lambda formula: formula.formula_id)
         max_formulas = max(0, int(self.config.lean_max_formulas or 0))
-        selected_formulas = sorted(
-            sample.modal_ir.formulas,
-            key=lambda formula: formula.formula_id,
-        )
-        if max_formulas and full_formula_count > max_formulas:
+        if max_formulas:
             selected_formulas = selected_formulas[:max_formulas]
-        slice_size = max(0, int(self.config.lean_slice_size or 0))
-        if not slice_size:
-            slice_size = max(1, len(selected_formulas))
+        slice_size = max(0, int(self.config.lean_slice_size or 0)) or max(1, len(selected_formulas))
         formula_slices = [
             selected_formulas[index : index + slice_size]
             for index in range(0, len(selected_formulas), slice_size)
         ] or [[]]
-        workers = min(
-            len(formula_slices),
-            max(1, int(self.config.lean_parallel_workers or 1)),
-        )
-        results: Dict[int, LeanstralLocalCheck] = {}
-        if workers == 1:
-            for index, formulas in enumerate(formula_slices):
-                results[index] = self._run_lean_registry_slice(
-                    sample,
-                    formulas=formulas,
-                    executable=executable,
-                    toolchain=toolchain,
-                    timeout=timeout,
+
+        # A bound slice selects execution work, never a reduced graph on
+        # which to prove the original document's obligations.
+        full_registry = generate_legal_semantics_theorem_registry(sample) if budget is not None else None
+        slices: list[LeanstralLocalCheck] = []
+        for index, formulas in enumerate(formula_slices):
+            formula_ids = [formula.formula_id for formula in formulas]
+            if full_registry is None:
+                theorem_sample = replace(sample, modal_ir=replace(sample.modal_ir, formulas=list(formulas)))
+                registry = generate_legal_semantics_theorem_registry(theorem_sample)
+                selected_theorems = registry.theorems
+            else:
+                registry = full_registry
+                selected_ids = set(formula_ids)
+                is_last_slice = index == len(formula_slices) - 1
+                selected_theorems = tuple(
+                    theorem for theorem in registry.theorems
+                    if theorem.formula_id in selected_ids or (is_last_slice and not theorem.formula_id)
                 )
-        else:
-            with ThreadPoolExecutor(
-                max_workers=workers,
-                thread_name_prefix="lean-registry",
-            ) as executor:
-                futures = {
-                    executor.submit(
-                        self._run_lean_registry_slice,
-                        sample,
-                        formulas=formulas,
-                        executable=executable,
-                        toolchain=toolchain,
-                        timeout=timeout,
-                    ): index
-                    for index, formulas in enumerate(formula_slices)
-                }
-                for future in as_completed(futures):
-                    results[futures[future]] = future.result()
-        ordered_results = [results[index] for index in range(len(formula_slices))]
-        statuses = {result.status for result in ordered_results}
-        if LeanstralVerificationOutcome.REJECTED in statuses:
-            status = LeanstralVerificationOutcome.REJECTED
-        elif LeanstralVerificationOutcome.TIMED_OUT in statuses:
-            status = LeanstralVerificationOutcome.TIMED_OUT
-        elif LeanstralVerificationOutcome.UNSUPPORTED in statuses:
-            status = LeanstralVerificationOutcome.UNSUPPORTED
-        else:
-            status = LeanstralVerificationOutcome.ACCEPTED
-        error_messages = tuple(
-            dict.fromkeys(
-                result.error_message for result in ordered_results if result.error_message
+            slices.append(
+                self._check_lean_registry_slice(
+                    registry, selected_theorems, formula_ids, budget, timeout,
+                    stopped=stopped or any(check.status != LeanstralVerificationOutcome.ACCEPTED for check in slices),
+                )
             )
-        )
+        incomplete = [
+            check for check in slices if check.status != LeanstralVerificationOutcome.ACCEPTED
+        ]
+        if incomplete:
+            status, reasons = _outcome_from_local_checks(incomplete)
+        elif len(selected_formulas) != len(sample.modal_ir.formulas):
+            status = LeanstralVerificationOutcome.UNSUPPORTED
+            reasons = ("lean_registry_formula_selection_incomplete",)
+        else:
+            status, reasons = LeanstralVerificationOutcome.ACCEPTED, ()
+        formula_count = sum(check.details["verified_formula_count"] for check in slices)
+        if full_registry is not None:
+            bound_receipt_ids = {
+                theorem_id for check in slices for theorem_id in check.details["kernel_receipts"]
+            }
+            if any(
+                not theorem.formula_id and theorem.theorem_id not in bound_receipt_ids
+                for theorem in full_registry.theorems
+            ):
+                formula_count = 0
         return LeanstralLocalCheck(
             checker_name="lean",
             status=status,
-            route_available=all(result.route_available for result in ordered_results),
-            theorem_valid=all(result.theorem_valid for result in ordered_results),
+            route_available=any(check.route_available for check in slices),
+            theorem_valid=status == LeanstralVerificationOutcome.ACCEPTED,
             timeout_seconds=timeout,
-            elapsed_seconds=time.time() - start,
+            elapsed_seconds=time.monotonic() - start,
             details={
-                "cache_hit_count": sum(
-                    1 for result in ordered_results if result.details.get("proof_cache_hit")
-                ),
-                "cache_miss_count": sum(
-                    1 for result in ordered_results if not result.details.get("proof_cache_hit")
-                ),
-                "full_formula_count": full_formula_count,
-                "lean_toolchain_hash": toolchain.get("identity_hash", ""),
-                "parallel_workers": workers,
+                "cache_hit_count": 0,
+                "cache_miss_count": 0,
+                "full_formula_count": len(sample.modal_ir.formulas),
+                "lean_toolchain_hash": budget.toolchain_hash if budget is not None else "",
+                "parallel_workers": int(budget is not None),
                 "process_cache_hit": False,
                 "selected_formula_count": len(selected_formulas),
-                "slice_count": len(formula_slices),
+                "slice_count": len(slices),
                 "slice_size": slice_size,
-                "slices": [result.to_dict() for result in ordered_results],
+                "slices": [check.to_dict() for check in slices],
                 "theorem_generator_hash": self._lean_theorem_generator_hash,
-                "theorem_count": sum(
-                    int(result.details.get("theorem_count") or 0) for result in ordered_results
-                ),
-                "verified_formula_count": sum(
-                    int(result.details.get("verified_formula_count") or 0)
-                    for result in ordered_results
-                    if result.status == LeanstralVerificationOutcome.ACCEPTED
-                ),
+                "theorem_count": sum(check.details["theorem_count"] for check in slices),
+                "verified_formula_count": formula_count,
+                "verified_theorem_count": sum(check.details["verified_theorem_count"] for check in slices),
             },
-            error_message=error_messages[0] if error_messages else "",
+            error_message=reasons[0] if reasons else "",
         )
 
-    def _run_lean_registry_slice(
+    def _check_lean_registry_slice(
         self,
-        sample: LegalSample,
-        *,
-        formulas: Sequence[Any],
-        executable: str,
-        toolchain: Mapping[str, str],
+        registry: LeanstralTheoremRegistry,
+        theorems: Sequence[LeanstralTheorem],
+        formula_ids: list[str],
+        budget: _BoundLeanKernelRun | None,
         timeout: float,
-    ) -> LeanstralLocalCheck:
-        start = time.time()
-        theorem_sample = replace(
-            sample,
-            modal_ir=replace(sample.modal_ir, formulas=list(formulas)),
-        )
-        registry = generate_legal_semantics_theorem_registry(theorem_sample)
-        cache_key = ProofCacheKey.build(
-            {
-                "formula_ids": [formula.formula_id for formula in formulas],
-                "full_modal_ir_hash": sample.modal_ir.canonical_hash(),
-                "slice_modal_ir_hash": theorem_sample.modal_ir.canonical_hash(),
-            },
-            selected_premise_digests=(),
-            translation_version={
-                "cache_schema": LEANSTRAL_LEAN_CACHE_SCHEMA_VERSION,
-                "theorem_generator_hash": self._lean_theorem_generator_hash,
-            },
-            solver_identities={"route": "leanstral_lean_registry"},
-            lean_toolchain_identity=toolchain,
-            theorem_registry={
-                "registry_hash": registry.registry_hash,
-                "theorem_generator_hash": self._lean_theorem_generator_hash,
-            },
-            policy={
-                "accept_sorry": False,
-                "authority": "lean_kernel",
-            },
-            resource_budget={
-                "timeout_seconds": timeout,
-                "formula_count": len(formulas),
-            },
-        )
-
-        def produce() -> ProofCacheOutcome:
-            check = self._execute_lean_registry_slice(
-                registry,
-                formulas=formulas,
-                executable=executable,
-                timeout=timeout,
-                start=start,
-            )
-            if check.theorem_valid and check.status == LeanstralVerificationOutcome.ACCEPTED:
-                return ProofCacheOutcome.trusted_kernel(
-                    check.status.value,
-                    {"local_check": check.to_dict()},
-                    authority="lean_kernel",
-                )
-            return ProofCacheOutcome.non_trusted(
-                check.status.value,
-                {"local_check": check.to_dict()},
-                authority="lean_kernel",
-            )
-
-        if self._lean_proof_cache is None:
-            return self._execute_lean_registry_slice(
-                registry,
-                formulas=formulas,
-                executable=executable,
-                timeout=timeout,
-                start=start,
-            )
-
-        execution = self._lean_proof_cache.get_or_compute(cache_key, produce)
-        if execution.outcome is None:
-            raise RuntimeError("proof cache execution completed without an outcome")
-        check = _local_check_from_mapping(execution.outcome.payload["local_check"])
-        details = dict(check.details)
-        details.update(
-            {
-                "cached_proof_elapsed_seconds": check.elapsed_seconds
-                if execution.provenance.hit
-                else 0.0,
-                "proof_cache": execution.provenance.to_dict(),
-                "proof_cache_hit": execution.provenance.hit,
-                "proof_cache_single_flight_shared": (execution.provenance.single_flight_shared),
-                "proof_cache_trust": execution.outcome.trust.value,
-            }
-        )
-        return replace(check, elapsed_seconds=time.time() - start, details=details)
-
-    def _execute_lean_registry_slice(
-        self,
-        registry: Any,
         *,
-        formulas: Sequence[Any],
-        executable: str,
-        timeout: float,
-        start: float,
+        stopped: bool,
     ) -> LeanstralLocalCheck:
-        """Run one Lean slice. Callers own caching and trust classification."""
+        started = time.monotonic()
+        status = LeanstralVerificationOutcome.UNSUPPORTED
+        reason = "lean_registry_kernel_binding_unavailable"
+        receipts = {}
+        if budget is not None:
+            if stopped:
+                reason = "lean_registry_stopped_after_incomplete_proof"
+            else:
+                for theorem in theorems:
+                    result_status, failure, outcome = budget.check(
+                        lambda bounds: registry.kernel_request(theorem.theorem_id, bounds=bounds),
+                        timeout=timeout,
+                    )
+                    if outcome is None:
+                        reason = "lean_registry_" + failure
+                        if result_status is ResultStatus.TIMEOUT:
+                            status = LeanstralVerificationOutcome.TIMED_OUT
+                        elif result_status not in {ResultStatus.UNAVAILABLE, ResultStatus.UNSUPPORTED}:
+                            status = LeanstralVerificationOutcome.REJECTED
+                        break
+                    receipts[theorem.theorem_id] = {
+                        "request_digest": outcome.request_digest,
+                        "receipt_id": outcome.receipt.receipt_id,
+                        "toolchain_hash": budget.toolchain_hash,
+                    }
+                else:
+                    status, reason = LeanstralVerificationOutcome.ACCEPTED, ""
 
-        proofs = {theorem.theorem_id: "by decide" for theorem in registry.theorems}
-        with supervised_temporary_directory(prefix="legal-ir-audit-lean-") as directory:
-            source_path = Path(directory) / "Audit.lean"
-            source_path.write_text(registry.render_lean_source(proofs), encoding="utf-8")
-            process = run_lean_process(
-                [executable, str(source_path)], timeout=timeout, cwd=directory
-            )
-        if process.timed_out:
-            return LeanstralLocalCheck(
-                checker_name="lean",
-                status=LeanstralVerificationOutcome.TIMED_OUT,
-                route_available=True,
-                theorem_valid=False,
-                timeout_seconds=timeout,
-                elapsed_seconds=time.time() - start,
-                details={"registry_hash": registry.registry_hash},
-                error_message="lean_timeout",
-            )
-        if process.error:
-            error_type = process.error.split(":", 1)[0] or "OSError"
-            return LeanstralLocalCheck(
-                checker_name="lean",
-                status=LeanstralVerificationOutcome.UNSUPPORTED,
-                route_available=False,
-                theorem_valid=False,
-                timeout_seconds=timeout,
-                elapsed_seconds=time.time() - start,
-                details={"registry_hash": registry.registry_hash},
-                error_message=f"lean_execution_error:{error_type}",
-            )
-        output = ((process.stdout or "") + (process.stderr or "")).strip()
-        accepted = process.returncode == 0 and "sorry" not in output.lower()
-        result = LeanstralLocalCheck(
+        verified_formulas = {
+            theorem.formula_id for theorem in theorems
+            if theorem.formula_id and theorem.theorem_id in receipts
+        }
+        incomplete_formulas = {
+            theorem.formula_id for theorem in theorems
+            if theorem.theorem_id not in receipts
+        }
+        return LeanstralLocalCheck(
             checker_name="lean",
-            status=LeanstralVerificationOutcome.ACCEPTED
-            if accepted
-            else LeanstralVerificationOutcome.REJECTED,
-            route_available=True,
-            theorem_valid=accepted,
+            status=status,
+            route_available=budget.available if budget is not None else False,
+            theorem_valid=status == LeanstralVerificationOutcome.ACCEPTED,
             timeout_seconds=timeout,
-            elapsed_seconds=time.time() - start,
+            elapsed_seconds=time.monotonic() - started,
             details={
-                "lean_output": output,
-                "formula_ids": [formula.formula_id for formula in formulas],
+                "formula_ids": formula_ids,
                 "proof_cache_hit": False,
                 "registry_hash": registry.registry_hash,
-                "theorem_count": registry.theorem_count,
-                "verified_formula_count": len(formulas),
+                "theorem_count": len(theorems),
+                "theorem_ids": [theorem.theorem_id for theorem in theorems],
+                "verified_formula_count": (
+                    0 if "" in incomplete_formulas else len(verified_formulas - incomplete_formulas)
+                ),
+                "verified_theorem_count": len(receipts),
+                "kernel_receipts": receipts,
             },
-            error_message="" if accepted else "lean_rejected_theorem_registry",
+            error_message=reason,
         )
-        return result
 
     def _check_modal_bridge(self, sample: LegalSample) -> Sequence[LeanstralLocalCheck]:
         adapter = self.prover_adapter
@@ -1331,11 +1177,17 @@ class LeanstralAuditVerifier:
         response: Optional[LeanstralAuditResponse] = None,
         request_id: str = "",
     ) -> LeanstralAuditVerificationResult:
+        registry_checks = [item for item in local_checks if item.checker_name == "lean"]
+        registry_complete = bool(registry_checks) and all(
+            item.status == LeanstralVerificationOutcome.ACCEPTED and item.theorem_valid
+            for item in registry_checks
+        )
         verified_by = [
             check.checker_name
             for check in local_checks
             if check.status == LeanstralVerificationOutcome.ACCEPTED
             and check.theorem_valid
+            and (check.checker_name != "lean" or registry_complete)
             and not _is_cheap_check(check)
         ]
         return LeanstralAuditVerificationResult(
@@ -1360,12 +1212,16 @@ def verify_leanstral_audit(
     examples: Sequence[LegalSample | Mapping[str, Any]] = (),
     config: Optional[LeanstralVerifierConfig] = None,
     prover_adapter: Optional[ProverIntegrationAdapter] = None,
+    lean_kernel_backend: LeanKernelBackend | None = None,
+    lean_kernel_bounds: ExecutionBounds | None = None,
 ) -> LeanstralAuditVerificationResult:
     """Convenience wrapper for ``LeanstralAuditVerifier.verify``."""
 
     return LeanstralAuditVerifier(
         config,
         prover_adapter=prover_adapter,
+        lean_kernel_backend=lean_kernel_backend,
+        lean_kernel_bounds=lean_kernel_bounds,
     ).verify(request, response, examples=examples)
 
 
@@ -2076,7 +1932,10 @@ def _local_checks_from_prover_result(
                 details["modal_bridge_validation_mode"] = "compilation"
         checks.append(
             LeanstralLocalCheck(
-                checker_name=prover_result.prover_name,
+                # Only the bound registry checker can claim Lean verification.
+                checker_name=("modal_bridge:lean"
+                              if prover_result.prover_name.strip().casefold() == "lean"
+                              else prover_result.prover_name),
                 status=status,
                 route_available=route_available,
                 # A successful modal compilation is not itself a proof of the

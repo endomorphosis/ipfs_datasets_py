@@ -1,5 +1,56 @@
 # Architecture and owner map
 
+## Leanstral audits and submitted proofs
+
+The [registry](../../modal/leanstral_theorems.py) builds the expected
+proposition with a positional constructor. The submitted statement uses
+named fields. The [kernel backend](../../backends/kernel/lean.py) checks
+the selected declaration against that expected type and examines the
+dependencies of the check. Each request binds the complete submitted
+source. Registry statements and IDs stay stable. Generated Lean bytes
+can change, so receipts remain specific to the generator and toolchain.
+
+The [audit verifier](../../modal/leanstral_verifier.py) keeps the whole
+document graph when checking slices. Missing formulas, a failed theorem,
+or a toolchain change prevent complete Lean credit. A single audit
+uses one deadline and output allowance across its checks. An independent
+modal prover cannot claim Lean attribution. When the request and witness
+use different span encodings, the verifier checks both the raw text hash
+and the offset-bearing attestation against the recompiled sample.
+
+The [proposal verifier](../../modal/leanstral.py) reconstructs the task
+from the original sample. It checks the actual submitted bodies for the
+main theorem and every supplied registry theorem, using the same source
+for each check. It rejects ambiguous proof maps. Generated audit proofs
+use reflexivity for literal commitments. Both paths test string
+nonemptiness by UTF-8 byte count, which avoids reducing a list of
+characters in the kernel.
+
+## Proof feedback and evaluation
+
+The [proof router](../../integration/reasoning/legal_ir_proof_router.py)
+keeps unsupported inputs explicit. The DCEC prover distinguishes terms
+with different sorts even when they print alike. Its ground event checks
+are relative to the compiler's supplied facts. A generated Lean script
+alone earns no proof credit. The [feedback builder](../../integration/reasoning/legal_ir_proof_feedback.py)
+requires the verified route and reconstruction for the same statement.
+Missing verification supplies no failure-training label. Counterexample
+reduction requires independent replay. Conflicting obligation and
+translation identities invalidate carried evidence.
+
+The [release coordinator](../legal_release_coordinator_v1.py) compares
+canonical reviewed source-version bytes. A nonblank packaged scope
+label must identify the reviewed instrument. This prevents value
+coercion and unrelated scope labels from passing a resealed release.
+
+The [roundtrip owner](../../legal_ir/canonical_roundtrip.py) sends the
+fixed stage name `t1_decompile` to the source-withheld decompiler.
+Caller labels can contain the original text. They stay on the outer
+request and L1 receipt. Saved cycles must bind their T1 request to
+the canonical IR and policy. Older cycles with caller-derived stage
+labels retain their historical evidence only. The [F18 guide](guides/legal_span_conditions_fullspan_training_v1.md#checking-a-saved-candidate-pair)
+explains which saved model outputs the comparison authenticates.
+
 ## Documentary source and mixed parent review
 
 The [source scope owner](guides/legal_source_norm_scope_v1.md#documentary-parent-subspans)

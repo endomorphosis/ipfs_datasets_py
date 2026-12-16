@@ -6,6 +6,10 @@ import json
 import subprocess
 from dataclasses import replace
 
+from tests.unit.logic.modal.test_leanstral_audit_verifier import (
+    _BOUND_LIMITS,
+    _bound_registry_backend,
+)
 from ipfs_datasets_py.logic.modal import (
     DeterministicModalLogicCodec,
     LegalIRLeanTask,
@@ -63,22 +67,26 @@ def test_shadow_runner_validates_a_fixed_lean_goal_and_persists_artifact(tmp_pat
         calls.append({"prompt": prompt, **kwargs})
         task = json.loads(prompt)["task"]
         change_spec = task["compiler_change_spec"]
-        proof_obligation_id = task["theorem_registry"]["theorems"][0]["theorem_id"]
+        obligation = task["proof_obligations"][0]
         return json.dumps(
             {
                 "schema_version": "legal-ir-leanstral-proposal-v1",
                 "task_id": task["task_id"],
                 "target_modal_ir_hash": task["modal_ir_hash"],
                 "compiler_change_spec_id": change_spec["spec_id"],
-                "proof": "by simp [wellFormed, modalityMatches, sourceProvenancePresent, String.length]",
+                "proof": "by decide",
                 "drafted_logic_candidates": [
                     {
-                        "candidate": "obligation(agency, provide_notice) before deadline(days_30)",
+                        "candidate": "obligation(agency, provide_notice) and deadline(days_30)",
                         "compiler_surface": change_spec["target_component"],
                         "confidence": 0.8,
                         "intended_use": "guidance_only",
                         "logic_family": "deontic",
-                        "proof_obligation_id": proof_obligation_id,
+                        "proof_obligation_id": obligation["obligation_id"],
+                        "contract_id": obligation["metadata"]["contract_id"],
+                        "target_view": obligation["legal_ir_view"],
+                        "premise_hints": obligation["premise_hints"],
+                        "expected_failure_mode": "hammer_unproved",
                     }
                 ],
                 "deterministic_rule_hints": [
@@ -94,6 +102,8 @@ def test_shadow_runner_validates_a_fixed_lean_goal_and_persists_artifact(tmp_pat
 
     runner = LeanstralShadowRunner(
         LeanstralConfig(enabled=True, artifact_dir=str(tmp_path)),
+        lean_kernel_backend=_bound_registry_backend()[0],
+        lean_kernel_bounds=_BOUND_LIMITS,
         llm_generate=fake_generate,
     )
     result = runner.run(sample, autoencoder=_GuidanceAutoencoder())
@@ -172,7 +182,7 @@ def test_shadow_runner_rejects_drafted_logic_that_copies_source_span() -> None:
                 "task_id": task["task_id"],
                 "target_modal_ir_hash": task["modal_ir_hash"],
                 "compiler_change_spec_id": task["compiler_change_spec"]["spec_id"],
-                "proof": "by simp [wellFormed, modalityMatches, sourceProvenancePresent, String.length]",
+                "proof": "by decide",
                 "drafted_logic_candidates": [
                     {
                         "candidate": task["source_span"],

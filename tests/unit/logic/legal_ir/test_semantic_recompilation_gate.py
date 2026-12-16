@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
+
 import pytest
 
 from ipfs_datasets_py.logic.bridge.translation import (
@@ -217,6 +220,41 @@ def test_compiler_and_decompiler_remain_the_measured_authorities() -> None:
     assert cycle.l1_result.canonical_ir.ir_cid == compiled.canonical_ir.ir_cid
 
 
+def test_source_withheld_decompiler_does_not_receive_caller_request_id() -> None:
+    selected_requests: list[DecompilerRequest] = []
+
+    class RecordingDecompiler(SourceWithheldCanonicalDecompiler):
+        def decompile(self, selected: DecompilerRequest):
+            selected_requests.append(selected)
+            return super().decompile(selected)
+
+    source = "Agency shall publish notice."
+    original = measured_parity_compiler_request(
+        source,
+        request_id=source,
+        atom_vocabulary=_vocabulary(),
+    )
+    renamed = replace(original, request_id="other-caller-request")
+    runner = CanonicalSemanticRoundTrip(decompiler=RecordingDecompiler())
+    results = runner.run(original), runner.run(renamed)
+
+    for request, result in zip((original, renamed), results, strict=True):
+        assert result.status is OperationStatus.SUCCESS
+        assert result.request_cid == request.request_cid
+        assert result.l1_result is not None
+        assert result.l1_result.request_cid == request.request_cid
+    assert results[0].request_cid != results[1].request_cid
+
+    first, second = selected_requests
+    assert first.canonical_ir.ir_cid == second.canonical_ir.ir_cid
+    assert source not in json.dumps(first.to_dict())
+    assert renamed.request_id not in json.dumps(second.to_dict())
+    assert first.to_dict() == second.to_dict()
+    for selected, result in zip(selected_requests, results, strict=True):
+        assert result.t1_result is not None
+        assert result.t1_result.request_cid == selected.request_cid
+
+
 def _same_predicate_modal_rules() -> tuple[CanonicalRule, CanonicalRule]:
     return (
         CanonicalRule("O", "agency", "file", "notice", conditions=("public_interest",)),
@@ -429,3 +467,38 @@ def test_heuristic_surface_differences_preserve_existing_equal_ir_admission(monk
     differences = gate.receipt.to_dict()["details"]["surface_differences"]
     assert differences[0]["reason"] == "frozen_surface_units_do_not_match"
     _assert_comparison_cid_matches_public_payload(gate)
+
+
+@pytest.mark.parametrize("path", ["original", "replace", "resealed-wire"])
+def test_t1_receipt_binds_the_selected_decompiler_request(path) -> None:
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError, DecompilerResult
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
+
+    request = measured_parity_compiler_request(
+        "Agency shall publish notice.", request_id="selected", atom_vocabulary=_vocabulary(),
+    )
+    cycle = CanonicalSemanticRoundTrip().run(request)
+    assert cycle.status is OperationStatus.SUCCESS
+    assert cycle.l1_result is not None and cycle.l1_result.canonical_ir is not None
+    assert cycle.t1_result is not None
+    # A caller-chosen ID remains valid for a standalone decompiler request.
+    other = DecompilerRequest(canonical_ir=cycle.l1_result.canonical_ir, request_id="another:t1")
+    sibling = SourceWithheldCanonicalDecompiler().decompile(other)
+    assert sibling.request_cid == other.request_cid != cycle.t1_result.request_cid
+    assert sibling.text_cid == cycle.t1_result.text_cid
+    assert DecompilerResult.from_dict(sibling.to_dict()) == sibling
+
+    if path == "original":
+        wire = cycle.to_dict()
+        restored = CanonicalSemanticRoundTripResult.from_dict(wire)
+        assert restored.to_dict() == wire
+        assert evaluate_semantic_recompilation_gate(restored).admitted
+    elif path == "replace":
+        with pytest.raises(CanonicalContractError):
+            replace(cycle, t1_result=sibling)
+    else:
+        body = cycle.identity_payload()
+        body["stage_results"]["t1"] = sibling.to_dict()
+        wire = {**cycle.to_dict(), **body, "result_cid": cid_for_dag_json(body)}
+        with pytest.raises(CanonicalContractError):
+            CanonicalSemanticRoundTripResult.from_dict(wire)

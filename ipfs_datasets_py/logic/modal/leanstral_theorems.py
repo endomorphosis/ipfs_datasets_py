@@ -12,9 +12,15 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+import time
+from dataclasses import asdict, dataclass, field, replace
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from ..backends.kernel.lean import LeanKernelBackend, LeanKernelOutcome
+from ..backends.process import OwnedToolCleanupError, ToolProcessError
+from ..backends.results import ResultStatus
+from ipfs_datasets_py.logic.ir_core.claims import IRClaim, ProofObligation, stable_digest
+from ipfs_datasets_py.logic.ir_core.protocols import BackendRequest, ExecutionBounds
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import (
     LegalSample,
 )
@@ -44,6 +50,8 @@ _TEMPORAL_PREFIXES = frozenset(
     }
 )
 
+# Nonempty UTF-8 and nonempty text coincide. Lean 4.34.1 can check the
+# byte count directly without the axiom dependencies of String.toList.
 LEGAL_IR_THEOREM_LEAN_KERNEL = """
 namespace LegalIR
 
@@ -73,7 +81,6 @@ structure LegalTheoremFacts where
   decompilerHash : String
   compilerRoundTripHash : String
   compilerRoundTripOk : Bool
-  deriving Repr, DecidableEq
 
 abbrev theoremEvidenceBound
     (facts : LegalTheoremFacts)
@@ -81,7 +88,7 @@ abbrev theoremEvidenceBound
   facts.templateId = templateId /\\
   facts.evidenceHash = evidenceHash /\\
   facts.modalIRHash = modalIRHash /\\
-  facts.formulaId.length > 0
+  facts.formulaId.utf8ByteSize > 0
 
 abbrev modalityPreserved
     (facts : LegalTheoremFacts)
@@ -122,8 +129,8 @@ abbrev sourceProvenancePreserved
   facts.sourceId = sourceId /\\
   facts.citation = citation /\\
   facts.sourceSpanHash = sourceSpanHash /\\
-  facts.sourceId.length > 0 /\\
-  facts.sourceSpanHash.length > 0
+  facts.sourceId.utf8ByteSize > 0 /\\
+  facts.sourceSpanHash.utf8ByteSize > 0
 
 abbrev graphEndpointIntegrityPreserved
     (facts : LegalTheoremFacts)
@@ -154,6 +161,7 @@ class LeanstralTheorem:
     evidence_id: str
     evidence: Mapping[str, Any] = field(default_factory=dict)
     formula_id: str = ""
+    kernel_statement: str = field(default="", kw_only=True, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -222,6 +230,136 @@ class LeanstralTheoremRegistry:
             + ("\n\n" if theorem_blocks else "")
             + "end LegalIR\n"
         )
+
+    def kernel_request(self, theorem_id: str, *, bounds: ExecutionBounds) -> BackendRequest:
+        """Prepare one generated theorem for the caller's canonical kernel owner."""
+
+        # The first three bindings are literal equalities. Reflexivity avoids
+        # evaluating long string digests in the decision procedure. This proof
+        # is only for the generated audit, never for a submitted proposal.
+        proof = "by exact ⟨⟨rfl, rfl, rfl, by decide⟩, by decide⟩"
+        return self._kernel_request_for_source(
+            theorem_id, source=self.render_lean_source({theorem_id: proof}), bounds=bounds
+        )
+
+    def _kernel_request_for_source(
+        self, theorem_id: str, *, source: str, bounds: ExecutionBounds
+    ) -> BackendRequest:
+        if type(bounds) is not ExecutionBounds:
+            raise TypeError("bounds must be ExecutionBounds")
+        selected = [row for row in self.theorems if row.theorem_id == theorem_id]
+        if len(selected) != 1 or not selected[0].kernel_statement:
+            raise ValueError("kernel request requires one independently generated registry theorem")
+        theorem = selected[0]
+        declaration = f"LegalIR.{theorem.theorem_name}"
+        binding = {
+            "registry_hash": self.registry_hash,
+            "sample_id": self.sample_id,
+            "modal_ir_hash": self.modal_ir_hash,
+            "graph_hash": self.graph_hash,
+            "decompiler_hash": self.decompiler_hash,
+            "theorem_evidence_hash": theorem.evidence_hash,
+        }
+        return _kernel_request(
+            claim_id=f"leanstral-registry:{self.registry_hash}:{theorem_id}",
+            obligation_id=theorem_id,
+            declaration=declaration,
+            proposition=theorem.kernel_statement,
+            source=source,
+            source_hash=self.source_hash,
+            metadata=binding,
+            bounds=bounds,
+        )
+
+
+def _kernel_request(
+    *, claim_id: str, obligation_id: str, declaration: str, proposition: str,
+    source: str, source_hash: str, metadata: Mapping[str, Any], bounds: ExecutionBounds,
+) -> BackendRequest:
+    binding = {**metadata, "lean_source_sha256": _hash_text(source)}
+    obligation = ProofObligation(
+        obligation_id=obligation_id, statement=proposition, logic_family="lean4",
+        source_refs=(source_hash,), metadata=binding,
+    )
+    claim = IRClaim(
+        claim_id=claim_id, statement=proposition, assumptions=(),
+        obligations=(obligation,), declaration_id=declaration, domain="legal_ir",
+        source_refs=obligation.source_refs, metadata=binding,
+    )
+    return BackendRequest.for_claim(
+        claim, obligation_id,
+        request_id=f"{claim_id.split(':', 1)[0]}:{claim.digest}:{bounds.digest}",
+        bounds=bounds, requested_backend_id="lean",
+        payload={"encoding": "lean4", "source": source, "expected_declaration": declaration,
+                 "expected_proposition": proposition},
+    )
+
+
+def _validate_kernel_binding(
+    backend: LeanKernelBackend | None, bounds: ExecutionBounds | None,
+) -> None:
+    if (backend is None) != (bounds is None):
+        raise ValueError("verification requires both a Lean kernel backend and bounds")
+    if backend is not None and type(backend) is not LeanKernelBackend:
+        raise TypeError("lean_kernel_backend must be a LeanKernelBackend")
+    if bounds is not None and type(bounds) is not ExecutionBounds:
+        raise TypeError("lean_kernel_bounds must be ExecutionBounds")
+
+
+@dataclass
+class _BoundLeanKernelRun:
+    """Check independently prepared requests inside one caller-owned budget."""
+
+    backend: LeanKernelBackend
+    bounds: ExecutionBounds
+    deadline: float = field(init=False)
+    output_bytes: int = field(default=0, init=False)
+    toolchain_hash: str = field(default="", init=False)
+    available: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        self.deadline = time.monotonic() + self.bounds.timeout_ms / 1000
+
+    def check(
+        self, prepare: Callable[[ExecutionBounds], BackendRequest], *, timeout: float
+    ) -> tuple[ResultStatus, str, LeanKernelOutcome | None]:
+        remaining_output = self.bounds.max_output_bytes - self.output_bytes
+        if remaining_output < 1:
+            return ResultStatus.UNAVAILABLE, "output_budget_exhausted", None
+        remaining_ms = int((self.deadline - time.monotonic()) * 1000)
+        if remaining_ms < 1:
+            return ResultStatus.TIMEOUT, "budget_timeout", None
+        bounds = replace(
+            self.bounds, timeout_ms=min(remaining_ms, max(1, int(timeout * 1000))),
+            max_output_bytes=remaining_output,
+        )
+        try:
+            request = prepare(bounds)
+            if time.monotonic() >= self.deadline:
+                return ResultStatus.TIMEOUT, "budget_timeout", None
+            outcome = self.backend.run(request)
+        except OwnedToolCleanupError:
+            raise
+        except ToolProcessError:
+            return ResultStatus.UNAVAILABLE, "tool_request_unavailable", None
+        except ValueError:
+            return ResultStatus.ERROR, "kernel_error", None
+        if type(outcome) is not LeanKernelOutcome or outcome.request != request:
+            return ResultStatus.ERROR, "request_mismatch", None
+        self.available = self.available or outcome.capability.native_available
+        self.output_bytes += outcome.result.usage.output_bytes
+        status = outcome.result.status
+        if time.monotonic() >= self.deadline or status is ResultStatus.TIMEOUT:
+            return ResultStatus.TIMEOUT, "budget_timeout", None
+        if self.output_bytes > self.bounds.max_output_bytes:
+            return ResultStatus.UNAVAILABLE, "output_budget_exhausted", None
+        if status is not ResultStatus.PROVED or not outcome.receipt.accepted:
+            return status, "kernel_" + status.value, None
+        toolchain_hash = stable_digest(outcome.receipt.toolchain.to_dict())
+        if self.toolchain_hash and toolchain_hash != self.toolchain_hash:
+            return ResultStatus.ERROR, "toolchain_changed", None
+        self.toolchain_hash = toolchain_hash
+        return status, "", outcome
 
 
 def generate_legal_semantics_theorem_registry(
@@ -299,9 +437,8 @@ def lean_theorem_proof_rejection_reasons(
     theorem_ids = _registry_theorem_ids(registry)
     reasons: List[str] = []
     for theorem_id, proof in theorem_proofs.items():
-        normalized_id = str(theorem_id).strip()
         normalized_proof = str(proof or "").strip()
-        if normalized_id not in theorem_ids:
+        if theorem_id not in theorem_ids:
             reasons.append("unknown_theorem_proof_id")
             continue
         if not normalized_proof.startswith("by"):
@@ -474,37 +611,46 @@ class _RegistryBuilder:
         bound_facts = dict(facts)
         bound_facts["templateId"] = template_id
         bound_facts["evidenceHash"] = evidence_hash
-        fact_literal = _lean_facts_literal(bound_facts)
-        statement = (
-            "LegalIR.theoremEvidenceBound "
-            + f"{fact_literal} {_lean_string(template_id)} "
-            + f"{_lean_string(evidence_hash)} {_lean_string(self.modal_ir_hash)}"
-            + " /\\ "
-            + statement_template.format(
-                facts=fact_literal,
-                family=_lean_string(bound_facts.get("family")),
-                system=_lean_string(bound_facts.get("system")),
-                symbol=_lean_string(bound_facts.get("symbol")),
-                predicate=_lean_string(bound_facts.get("predicate")),
-                prohibition_expected=_lean_bool(
-                    bool(bound_facts.get("prohibitionExpected", False))
-                ),
-                permission_expected=_lean_bool(bool(bound_facts.get("permissionExpected", False))),
-                exception_hash=_lean_string(bound_facts.get("exceptionHash")),
-                exception_count=_lean_nat(bound_facts.get("exceptionCount", 0)),
-                temporal_hash=_lean_string(bound_facts.get("temporalHash")),
-                temporal_count=_lean_nat(bound_facts.get("temporalCount", 0)),
-                actor=_lean_string(bound_facts.get("actor")),
-                action=_lean_string(bound_facts.get("action")),
-                object=_lean_string(bound_facts.get("object")),
-                source_id=_lean_string(bound_facts.get("sourceId")),
-                citation=_lean_string(bound_facts.get("citation")),
-                source_span_hash=_lean_string(bound_facts.get("sourceSpanHash")),
-                endpoint_hash=_lean_string(bound_facts.get("graphEndpointHash")),
-                decompiler_hash=_lean_string(bound_facts.get("decompilerHash")),
-                round_trip_hash=_lean_string(bound_facts.get("compilerRoundTripHash")),
-            )
+        fields = _lean_fact_fields(bound_facts)
+        named_facts = "{ " + ", ".join(f"{name} := {value}" for name, value in fields) + " }"
+        positional_facts = (
+            "(_root_.LegalIR.LegalTheoremFacts.mk "
+            + " ".join(value for _, value in fields)
+            + ")"
         )
+
+        def statement_with_facts(fact_literal: str) -> str:
+            return (
+                "LegalIR.theoremEvidenceBound "
+                + f"{fact_literal} {_lean_string(template_id)} "
+                + f"{_lean_string(evidence_hash)} {_lean_string(self.modal_ir_hash)}"
+                + " /\\ "
+                + statement_template.format(
+                    facts=fact_literal,
+                    family=_lean_string(bound_facts.get("family")),
+                    system=_lean_string(bound_facts.get("system")),
+                    symbol=_lean_string(bound_facts.get("symbol")),
+                    predicate=_lean_string(bound_facts.get("predicate")),
+                    prohibition_expected=_lean_bool(
+                        bool(bound_facts.get("prohibitionExpected", False))
+                    ),
+                    permission_expected=_lean_bool(bool(bound_facts.get("permissionExpected", False))),
+                    exception_hash=_lean_string(bound_facts.get("exceptionHash")),
+                    exception_count=_lean_nat(bound_facts.get("exceptionCount", 0)),
+                    temporal_hash=_lean_string(bound_facts.get("temporalHash")),
+                    temporal_count=_lean_nat(bound_facts.get("temporalCount", 0)),
+                    actor=_lean_string(bound_facts.get("actor")),
+                    action=_lean_string(bound_facts.get("action")),
+                    object=_lean_string(bound_facts.get("object")),
+                    source_id=_lean_string(bound_facts.get("sourceId")),
+                    citation=_lean_string(bound_facts.get("citation")),
+                    source_span_hash=_lean_string(bound_facts.get("sourceSpanHash")),
+                    endpoint_hash=_lean_string(bound_facts.get("graphEndpointHash")),
+                    decompiler_hash=_lean_string(bound_facts.get("decompilerHash")),
+                    round_trip_hash=_lean_string(bound_facts.get("compilerRoundTripHash")),
+                )
+            )
+
         theorem_id_payload = {
             "evidence_hash": evidence_hash,
             "template_id": template_id,
@@ -517,11 +663,12 @@ class _RegistryBuilder:
             theorem_name=theorem_name,
             template_id=template_id,
             category=category,
-            statement=statement,
+            statement=statement_with_facts(named_facts),
             evidence_hash=evidence_hash,
             evidence_id="legal-ir-evidence-" + evidence_hash[:16],
             evidence=evidence_payload,
             formula_id=formula_id,
+            kernel_statement=statement_with_facts(positional_facts),
         )
 
     def _facts(self, formula: ModalIRFormula) -> Dict[str, Any]:
@@ -776,35 +923,34 @@ def _safe_theorem_name(template_id: str, formula_id: str, theorem_id: str) -> st
     return f"legal_ir_{suffix}"
 
 
-def _lean_facts_literal(facts: Mapping[str, Any]) -> str:
+def _lean_fact_fields(facts: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
+    # Keep this order aligned with LegalTheoremFacts for the positional constructor.
     return (
-        "{ "
-        + f"templateId := {_lean_string(facts.get('templateId'))}, "
-        + f"evidenceHash := {_lean_string(facts.get('evidenceHash'))}, "
-        + f"modalIRHash := {_lean_string(facts.get('modalIRHash'))}, "
-        + f"formulaId := {_lean_string(facts.get('formulaId'))}, "
-        + f"family := {_lean_string(facts.get('family'))}, "
-        + f"system := {_lean_string(facts.get('system'))}, "
-        + f"symbol := {_lean_string(facts.get('symbol'))}, "
-        + f"predicate := {_lean_string(facts.get('predicate'))}, "
-        + f"permissionExpected := {_lean_bool(bool(facts.get('permissionExpected')))}, "
-        + f"prohibitionExpected := {_lean_bool(bool(facts.get('prohibitionExpected')))}, "
-        + f"exceptionHash := {_lean_string(facts.get('exceptionHash'))}, "
-        + f"exceptionCount := {_lean_nat(facts.get('exceptionCount', 0))}, "
-        + f"temporalHash := {_lean_string(facts.get('temporalHash'))}, "
-        + f"temporalCount := {_lean_nat(facts.get('temporalCount', 0))}, "
-        + f"actor := {_lean_string(facts.get('actor'))}, "
-        + f"action := {_lean_string(facts.get('action'))}, "
-        + f"object := {_lean_string(facts.get('object'))}, "
-        + f"sourceId := {_lean_string(facts.get('sourceId'))}, "
-        + f"citation := {_lean_string(facts.get('citation'))}, "
-        + f"sourceSpanHash := {_lean_string(facts.get('sourceSpanHash'))}, "
-        + f"graphEndpointHash := {_lean_string(facts.get('graphEndpointHash'))}, "
-        + f"graphEndpointIntegrity := {_lean_bool(bool(facts.get('graphEndpointIntegrity')))}, "
-        + f"decompilerHash := {_lean_string(facts.get('decompilerHash'))}, "
-        + f"compilerRoundTripHash := {_lean_string(facts.get('compilerRoundTripHash'))}, "
-        + f"compilerRoundTripOk := {_lean_bool(bool(facts.get('compilerRoundTripOk')))} "
-        + "}"
+        ("templateId", _lean_string(facts.get("templateId"))),
+        ("evidenceHash", _lean_string(facts.get("evidenceHash"))),
+        ("modalIRHash", _lean_string(facts.get("modalIRHash"))),
+        ("formulaId", _lean_string(facts.get("formulaId"))),
+        ("family", _lean_string(facts.get("family"))),
+        ("system", _lean_string(facts.get("system"))),
+        ("symbol", _lean_string(facts.get("symbol"))),
+        ("predicate", _lean_string(facts.get("predicate"))),
+        ("permissionExpected", _lean_bool(bool(facts.get("permissionExpected")))),
+        ("prohibitionExpected", _lean_bool(bool(facts.get("prohibitionExpected")))),
+        ("exceptionHash", _lean_string(facts.get("exceptionHash"))),
+        ("exceptionCount", _lean_nat(facts.get("exceptionCount", 0))),
+        ("temporalHash", _lean_string(facts.get("temporalHash"))),
+        ("temporalCount", _lean_nat(facts.get("temporalCount", 0))),
+        ("actor", _lean_string(facts.get("actor"))),
+        ("action", _lean_string(facts.get("action"))),
+        ("object", _lean_string(facts.get("object"))),
+        ("sourceId", _lean_string(facts.get("sourceId"))),
+        ("citation", _lean_string(facts.get("citation"))),
+        ("sourceSpanHash", _lean_string(facts.get("sourceSpanHash"))),
+        ("graphEndpointHash", _lean_string(facts.get("graphEndpointHash"))),
+        ("graphEndpointIntegrity", _lean_bool(bool(facts.get("graphEndpointIntegrity")))),
+        ("decompilerHash", _lean_string(facts.get("decompilerHash"))),
+        ("compilerRoundTripHash", _lean_string(facts.get("compilerRoundTripHash"))),
+        ("compilerRoundTripOk", _lean_bool(bool(facts.get("compilerRoundTripOk")))),
     )
 
 

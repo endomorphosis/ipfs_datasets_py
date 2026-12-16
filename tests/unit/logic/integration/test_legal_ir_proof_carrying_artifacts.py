@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -362,13 +363,13 @@ def test_consumer_rejects_invalid_unsupported_diagnostics() -> None:
     }
 
 
-def _artifact_with_receipts(*receipts):
+def _artifact_with_receipts(*receipts, translations=None):
     existing = _artifact()
     return build_legal_ir_proof_carrying_artifact(
         legal_ir_outputs=existing.legal_ir_outputs,
         proof_obligations=existing.proof_obligations,
         hammer_guidance_artifacts=existing.hammer_guidance_artifacts,
-        translation_records=existing.translation_records,
+        translation_records=existing.translation_records if translations is None else translations,
         reconstruction_receipts=receipts,
         route_results=existing.route_results,
         unsupported_diagnostics=existing.unsupported_diagnostics,
@@ -386,6 +387,109 @@ def test_receipt_for_different_formula_cannot_validate_same_obligation() -> None
 
     assert not result.valid
     assert "receipt_formula_mismatch" in {item.code for item in result.diagnostics}
+
+
+def test_translation_formula_must_match_its_obligation() -> None:
+    wrong_formula = dict(_translation(), input_formula_id="another-formula")
+    artifact = _artifact_with_receipts(_receipt(), translations=(wrong_formula,))
+
+    result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict())
+
+    assert not result.valid
+    assert "translation_formula_mismatch" in {item.code for item in result.diagnostics}
+
+
+@pytest.mark.parametrize("formula", ["", "formula-disclose", "another-formula"])
+def test_receipt_checks_formula_of_translation_without_declared_obligation(formula: str) -> None:
+    legacy_translation = dict(
+        _translation(),
+        translation_id="translation-legacy",
+        obligation_id="",
+        input_formula_id=formula,
+    )
+    receipt = dict(_receipt(), translation_record_ids=["translation-legacy"])
+    artifact = _artifact_with_receipts(
+        receipt, translations=(_translation(), legacy_translation)
+    )
+
+    result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict())
+
+    if formula == "another-formula":
+        assert not result.valid
+        assert "receipt_translation_formula_mismatch" in {
+            item.code for item in result.diagnostics
+        }
+    else:
+        assert result.valid, result.diagnostics
+
+
+def test_receipt_translation_cannot_belong_to_another_obligation() -> None:
+    existing = _artifact()
+    second_id = "po-disclose-separately"
+    second_obligation = replace(
+        _obligation(), obligation_id=second_id, statement="separate_disclosure_requirement"
+    )
+    second_guidance = replace(
+        _guidance(),
+        guidance_id="guidance-separate",
+        obligation_id=second_id,
+        goal_name=second_id,
+        proof_obligation_ids=[second_id],
+    )
+    second_translation = dict(
+        _translation(), obligation_id=second_id, translation_id="translation-separate"
+    )
+    second_receipt = dict(
+        _receipt(),
+        obligation_id=second_id,
+        receipt_id="receipt-separate",
+        translation_record_ids=["translation-separate"],
+    )
+    second_route = dict(existing.route_results[0], obligation_id=second_id)
+
+    def package(first_receipt):
+        return build_legal_ir_proof_carrying_artifact(
+            legal_ir_outputs=existing.legal_ir_outputs,
+            proof_obligations=(_obligation(), second_obligation),
+            hammer_guidance_artifacts=(_guidance(), second_guidance),
+            translation_records=(_translation(), second_translation),
+            reconstruction_receipts=(first_receipt, second_receipt),
+            route_results=(*existing.route_results, second_route),
+            source_map=existing.source_map,
+            build_manifest=existing.build_manifest,
+            verification_policy=existing.verification_policy,
+        ).to_dict()
+
+    control = validate_legal_ir_proof_carrying_artifact(package(_receipt()))
+    assert control.valid, control.diagnostics
+    borrowed = dict(_receipt(), translation_record_ids=["translation-separate"])
+    result = validate_legal_ir_proof_carrying_artifact(package(borrowed))
+
+    assert not result.valid
+    assert "receipt_translation_obligation_mismatch" in {
+        item.code for item in result.diagnostics
+    }
+
+
+@pytest.mark.parametrize("duplicate", ["identical", "conflict-first", "conflict-last"])
+def test_receipt_translation_id_identifies_one_record(duplicate: str) -> None:
+    original = _translation()
+    conflict = dict(original, artifact_sha256="f" * 64)
+    if duplicate == "conflict-first":
+        translations = (conflict, original)
+    elif duplicate == "conflict-last":
+        translations = (original, conflict)
+    else:
+        translations = (original, dict(original))
+    artifact = _artifact_with_receipts(_receipt(), translations=translations)
+
+    result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict())
+
+    if duplicate == "identical":
+        assert result.valid, result.diagnostics
+    else:
+        assert not result.valid
+        assert "ambiguous_receipt_translation" in {item.code for item in result.diagnostics}
 
 
 @pytest.mark.parametrize("order", ["backend-first", "native-first"])
@@ -436,3 +540,32 @@ def test_strict_native_policy_checks_the_matching_receipt_formula() -> None:
     result = validate_legal_ir_proof_carrying_artifact(payload)
     assert not result.valid
     assert "trusted_native_receipt_missing" in {item.code for item in result.diagnostics}
+
+
+@pytest.mark.parametrize("order", ["identical", "conflict-first", "conflict-last"])
+def test_one_obligation_id_cannot_certify_two_distinct_statements(order):
+    existing = _artifact()
+    first = _obligation()
+    other = replace(first, statement="separate_disclosure_requirement(formula_disclose)")
+    obligations = {
+        "identical": (first, replace(first)),
+        "conflict-first": (other, first),
+        "conflict-last": (first, other),
+    }[order]
+    artifact = build_legal_ir_proof_carrying_artifact(
+        legal_ir_outputs=existing.legal_ir_outputs,
+        proof_obligations=obligations,
+        hammer_guidance_artifacts=existing.hammer_guidance_artifacts,
+        translation_records=existing.translation_records,
+        reconstruction_receipts=existing.reconstruction_receipts,
+        route_results=existing.route_results,
+        source_map=existing.source_map,
+        build_manifest=existing.build_manifest,
+        verification_policy=existing.verification_policy,
+    )
+    result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict())
+    if order == "identical":
+        assert result.valid, result.diagnostics
+    else:
+        assert not result.valid
+        assert any(item.obligation_id == first.obligation_id for item in result.diagnostics)

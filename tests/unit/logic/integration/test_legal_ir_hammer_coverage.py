@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ipfs_datasets_py.logic.integration.reasoning.hammer import (
     CallableHammerBackendRunner,
     HammerBackendResult,
@@ -285,3 +287,90 @@ def test_counterexample_minimizer_preserves_verified_result_without_persisting_w
     assert "debug_trace" in minimized.removed_paths
     assert payload["verified"] is True
     assert "can_be_removed" not in str(payload)
+
+
+def test_coverage_keeps_counterexample_without_replay_as_unverified_summary() -> None:
+    counterexample = {
+        "verified": True,
+        "result": "contradiction",
+        "witness": {"facts": ["conflicting requirements"]},
+    }
+    report = build_legal_ir_hammer_coverage_report(
+        _document(), counterexamples=[counterexample]
+    )
+
+    summary = report.to_dict()["counterexample_minimizations"][0]
+    assert summary["verified"] is False
+    assert summary["result_preserved"] is False
+    assert summary["changed"] is False
+    assert summary["removed_paths"] == []
+    assert summary["minimized_size_bytes"] == summary["original_size_bytes"]
+    assert "conflicting requirements" not in str(summary)
+
+
+@pytest.mark.parametrize("attestation", [{"verified": "false"}, {"verifier_attested": 1}])
+def test_counterexample_minimizer_requires_boolean_attestation(attestation) -> None:
+    with pytest.raises(ValueError, match="verifier-attested"):
+        minimize_verified_counterexample(
+            {**attestation, "result": "contradiction"},
+            verifier=lambda candidate: pytest.fail("unauthenticated witness reached verifier"),
+        )
+
+
+def test_final_replay_disagreement_cannot_report_verified_shrinkage() -> None:
+    reduced_results = iter(["contradiction", "satisfied"])
+
+    def verifier(candidate):
+        return "contradiction" if "witness" in candidate else next(reduced_results)
+
+    summary = minimize_verified_counterexample(
+        {"verifier_attested": True, "witness": ["failed condition"]},
+        verifier=verifier,
+    ).to_dict()
+
+    assert summary["verified"] is False
+    assert summary["result_preserved"] is False
+    assert summary["changed"] is False
+    assert summary["removed_paths"] == []
+
+
+def test_verifier_scratch_annotations_do_not_change_witness_digests() -> None:
+    counterexample = {"verified": True, "witness": {"refuted": True}}
+    original = minimize_verified_counterexample(counterexample)
+    calls = 0
+
+    def verifier(candidate):
+        nonlocal calls
+        calls += 1
+        if calls > 12:
+            pytest.fail("verifier scratch data keeps reappearing in the witness")
+        witness = candidate.get("witness", {})
+        if witness.get("refuted") is not True:
+            return "satisfied"
+        witness["scratch"] = "derived verification data"
+        return "contradiction"
+
+    verified = minimize_verified_counterexample(counterexample, verifier=verifier)
+
+    assert verified.verified is True
+    assert verified.original_digest == original.original_digest
+    assert verified.minimized_digest == verified.original_digest
+    assert verified.removed_paths == ()
+
+
+@pytest.mark.parametrize("primary,alias", [(False, True), (True, False), ("false", True), (True, 1)])
+def test_conflicting_attestations_refuse_before_replay(primary, alias):
+    with pytest.raises(ValueError, match="verifier-attested"):
+        minimize_verified_counterexample(
+            {"verified": primary, "verifier_attested": alias},
+            verifier=lambda _: pytest.fail("contradictory attestations reached replay"),
+        )
+
+
+@pytest.mark.parametrize("key", ["result", "status", "outcome"])
+def test_unverified_counterexample_result_cannot_export_payload(key):
+    summary = minimize_verified_counterexample(
+        {"verified": True, key: {"witness": "private witness text"}}
+    ).to_dict()
+    assert summary["verified"] is False
+    assert "private witness text" not in str(summary)

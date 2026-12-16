@@ -834,6 +834,124 @@ def test_f18_v2_capture_cannot_borrow_other_arm_commitment(field):
         compare(arms, targets, **options)
 
 
+def _f18_capture_bytes(value):
+    # Original worker canonical JSON bytes, with no newline.
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode()
+
+
+def _f18_v2_pair_freeze_fixture():
+    compare, arms, targets, options = _f18_v2_matched_fixture()
+    target = targets["train"][0]
+    different_ir = deepcopy(target["canonical_ir"])
+    different_ir["rules"][0]["actor"] = "auditor"
+    result = _prediction(target, ir=different_ir, status="selected")
+    result.pop("id")
+    arms["coefficient_0"][0]["joint"]["rows"][0]["result"] = result
+    training = options["expected_training"]
+    freeze = {"schema": "f18-paired-training-output-freeze/v2", "arms": [],
+        "profile_sha256": training["profile_source_sha256"], "input_bindings": training["input_bindings"],
+        "training_learning_rate": training["learning_rate"],
+        "donor_config_learning_rate": training["donor_config_learning_rate"],
+        "optimizer_recipe_source_sha256": training["optimizer_recipe_source_sha256"],
+        "optimizer_updates": 64, "source_capture_forwards": 1264, "raw_joint_files": 40,
+        "evaluation_gold_reference_or_comparator_bodies_opened": 0, "future_scoring_performed": False}
+    offered, bodies, reads = {"parent": arms["parent"]}, {}, []
+    for arm, label in (("coefficient_0", "arm-0"), ("coefficient_025", "arm-025")):
+        expected = training["arms"][arm]
+        directory = "/fixture/f18-paired/" + label
+        captures = []
+        offered[arm] = []
+        for panel in arms[arm]:
+            name = panel["panel"]
+            pair = {"panel": name}
+            for kind in ("raw", "joint"):
+                path = f"{directory}/{name}-{kind}.json"
+                bodies[path] = raw = _f18_capture_bytes(panel[kind])
+                pair[kind] = {"path": path, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+            captures.append({**pair, "rows": len(options["expected_ids"][name])})
+            offered[arm].append(deepcopy(pair))
+        freeze["arms"].append({"arm": label, "margin_weight": expected["margin_weight"],
+            "model_state_sha256": expected["model_state_sha256"],
+            "checkpoint": {"path": directory + "/checkpoint.json", "bytes": 1,
+                           "sha256": expected["checkpoint_sha256"],
+                           "schema": "conditions-fullspan-four-tensor-checkpoint/v2"},
+            "optimizer_recipe": {"path": directory + "/optimizer-recipe.json",
+                                 "bytes": 1, "sha256": expected["recipe_sha256"]},
+            "captures": captures})
+
+    def read(reference):
+        reads.append(reference["path"])
+        return bodies[reference["path"]]
+
+    freeze_raw = _f18_capture_bytes(freeze)
+    bound_options = {**options, "pair_output_freeze_raw": freeze_raw,
+                     "expected_pair_output_freeze_sha256": hashlib.sha256(freeze_raw).hexdigest(),
+                     "read_frozen_artifact": read}
+    return compare, arms, offered, targets, options, bound_options, reads, bodies
+
+
+def test_f18_v2_freeze_binds_candidate_capture_bytes_without_claiming_parent_or_legal_authority():
+    compare, arms, offered, targets, options, bound_options, reads, _ = _f18_v2_pair_freeze_fixture()
+    diagnostic = compare(arms, targets, **options)
+    report = compare(offered, targets, **bound_options)
+    assert reads == [pair[kind]["path"] for arm in ("coefficient_0", "coefficient_025")
+                     for pair in offered[arm] for kind in ("raw", "joint")]
+    binding = report.pop("pair_output_freeze_binding")
+    assert binding == {"sha256": bound_options["expected_pair_output_freeze_sha256"],
+        "bytes": len(bound_options["pair_output_freeze_raw"]),
+        "candidate_arms": ["coefficient_0", "coefficient_025"], "verified_capture_references": 40,
+        "parent_capture_bound_by_this_freeze": False, "freeze_origin_authenticated_by_this_api": False}
+    assert report == diagnostic and report["valid_evaluation"] is True
+    assert report["arms"]["coefficient_0"]["joint"]["exact_reconstruction"]["matched"] == 623
+    assert report["arms"]["coefficient_025"]["joint"]["exact_reconstruction"]["matched"] == 624
+
+
+def test_f18_v2_joint_panel_cannot_borrow_the_other_arm():
+    compare, arms, offered, targets, options, bound_options, reads, _ = _f18_v2_pair_freeze_fixture()
+    left, right = "coefficient_0", "coefficient_025"
+    arms[left][0]["joint"], arms[right][0]["joint"] = arms[right][0]["joint"], arms[left][0]["joint"]
+    diagnostic = compare(arms, targets, **options)
+    assert diagnostic["valid_evaluation"] is True and "pair_output_freeze_binding" not in diagnostic
+    assert diagnostic["arms"][left]["joint"]["exact_reconstruction"]["matched"] == 624
+    assert diagnostic["arms"][right]["joint"]["exact_reconstruction"]["matched"] == 623
+    first, second = offered[left][0], offered[right][0]
+    first["joint"], second["joint"] = second["joint"], first["joint"]
+    with pytest.raises(ValueError, match="frozen arm raw or joint panel reference differs"):
+        compare(offered, targets, **bound_options)
+    assert reads == []
+
+
+@pytest.mark.parametrize("kind", ["raw", "joint"])
+def test_f18_v2_freeze_rejects_other_arm_bytes_under_the_original_descriptor(kind):
+    compare, _, offered, targets, _, bound_options, reads, bodies = _f18_v2_pair_freeze_fixture()
+    left = offered["coefficient_0"][0][kind]["path"]
+    right = offered["coefficient_025"][0][kind]["path"]
+    assert len(bodies[left]) == len(bodies[right])
+    assert hashlib.sha256(bodies[left]).digest() != hashlib.sha256(bodies[right]).digest()
+    bodies[left] = bodies[right]
+    with pytest.raises(ValueError, match="frozen arm raw or joint panel bytes differ"):
+        compare(offered, targets, **bound_options)
+    assert reads == ([left] if kind == "raw" else [offered["coefficient_0"][0]["raw"]["path"], left])
+
+
+@pytest.mark.parametrize("damage", ["freeze_pin", "training_checkpoint", "reordered_panels"])
+def test_f18_v2_freeze_preflight_refuses_a_wrong_pin_checkpoint_or_order(damage):
+    compare, _, offered, targets, _, bound_options, reads, _ = _f18_v2_pair_freeze_fixture()
+    if damage == "freeze_pin":
+        bound_options["expected_pair_output_freeze_sha256"] = "0" * 64
+    else:
+        freeze = json.loads(bound_options["pair_output_freeze_raw"])
+        if damage == "training_checkpoint":
+            freeze["arms"][0]["checkpoint"]["sha256"] = freeze["arms"][1]["checkpoint"]["sha256"]
+        else:
+            freeze["arms"][0]["captures"].reverse()
+        raw = _f18_capture_bytes(freeze)
+        bound_options.update(pair_output_freeze_raw=raw, expected_pair_output_freeze_sha256=hashlib.sha256(raw).hexdigest())
+    with pytest.raises(ValueError, match="pinned pair-output freeze|frozen arm"):
+        compare(offered, targets, **bound_options)
+    assert reads == []
+
+
 @pytest.mark.parametrize("rate", [True, False, None, "0.003", 0, -0.003,
                                   float("nan"), float("inf"), -float("inf"), 10 ** 400])
 def test_f18_v2_training_expectations_refuse_nonfinite_boolean_or_unbounded_rates(rate):
@@ -1111,3 +1229,51 @@ def test_f18_metric_capture_view_preserves_invalid_v2_identity_for_canonical_ref
     assert raw == before and type(detached[field]) is type(inference[field]) and detached[field] == inference[field]
     with pytest.raises(ValueError):
         compare(arms, targets, **options)
+
+
+@pytest.mark.parametrize("change", ["retention", "permission", "target", "parent", "source"])
+def test_f18_frozen_reader_cannot_replace_preflighted_comparison_inputs(change):
+    compare, arms, offered, targets, options, bound_options, reads, _ = _f18_v2_pair_freeze_fixture()
+    baseline = compare(arms, targets, **options)
+    read = bound_options["read_frozen_artifact"]
+
+    def read_and_change_caller_state(reference):
+        if not reads:
+            if change == "retention":
+                bound_options["retention_ids"].clear()
+            elif change == "permission":
+                bound_options["permission_ids"].clear()
+            elif change == "target":
+                # Reward the control arm's one wrong answer by rewriting its label.
+                targets["train"][0]["canonical_ir"]["rules"][0]["actor"] = "auditor"
+            elif change == "parent":
+                _replace(_f18_fixture_prediction(offered, "parent", "joint"), "actor", "auditor")
+            else:
+                bound_options["expected_source_sha256"][targets["train"][0]["id"]] = "0" * 64
+        return read(reference)
+
+    bound_options["read_frozen_artifact"] = read_and_change_caller_state
+    report = compare(offered, targets, **bound_options)
+    assert len(reads) == 40
+    assert report.pop("pair_output_freeze_binding")["verified_capture_references"] == 40
+    assert len(report["retention"]["joint"]) == 72
+    assert len(report["permission_decisions"]["joint"]) == 32
+    assert report["arms"]["coefficient_0"]["joint"]["exact_reconstruction"]["matched"] == 623
+    assert report["arms"]["parent"]["joint"]["exact_reconstruction"]["matched"] == 624
+    assert report == baseline
+
+
+def test_f18_frozen_reader_omits_parent_score_payloads_before_snapshot():
+    class UnreadableScores:
+        def __deepcopy__(self, memo):
+            raise AssertionError("score payload copied")
+
+    compare, arms, offered, targets, options, bound_options, reads, _ = _f18_v2_pair_freeze_fixture()
+    baseline = compare(arms, targets, **options)
+    occurrence = offered["parent"][0]["raw"]["occurrences"][0]
+    occurrence["scores"] = payload = UnreadableScores()
+    report = compare(offered, targets, **bound_options)
+    assert occurrence["scores"] is payload
+    assert len(reads) == 40
+    assert report.pop("pair_output_freeze_binding")["verified_capture_references"] == 40
+    assert report == baseline

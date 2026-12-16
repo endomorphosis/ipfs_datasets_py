@@ -14,10 +14,13 @@ import os
 import re
 import subprocess
 import tempfile
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence
 
+from ..backends.kernel.lean import LeanKernelBackend
+from ..ir_core.claims import stable_digest
+from ..ir_core.protocols import ExecutionBounds
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import (
     generate_legal_ir_proof_obligations,
 )
@@ -32,14 +35,12 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder impor
     AdaptiveModalAutoencoder,
     ProverCompilationSignal,
 )
-from .lean_runtime import (
-    resolve_lean_executable,
-    run_lean_process,
-    supervised_temporary_directory,
-)
 from .leanstral_theorems import (
     LEGAL_IR_THEOREM_LEAN_KERNEL,
     LeanstralTheoremRegistry,
+    _BoundLeanKernelRun,
+    _kernel_request,
+    _validate_kernel_binding,
     generate_legal_semantics_theorem_registry,
     lean_theorem_proof_rejection_reasons,
 )
@@ -54,7 +55,8 @@ _LEANSTRAL_DRAFTED_LOGIC_SCHEMA_VERSION = "legal-ir-leanstral-drafted-logic-v1"
 _LEANSTRAL_DRAFTED_LOGIC_MAX_CANDIDATES = 6
 _LEANSTRAL_DRAFTED_LOGIC_MAX_TEXT_CHARS = 240
 _LEANSTRAL_PROOF_FORBIDDEN = re.compile(
-    r"\b(?:admit|axiom|import|namespace|noncomputable|run_tac|set_option|sorry|theorem|unsafe)\b",
+    r"\b(?:admit|axiom|import|namespace|noncomputable|run_tac|set_option|sorry|theorem|unsafe)\b"
+    r"|(?m:^[ \t]*(?:#|(?:example|def|lemma|opaque|instance|section|end|open|notation|syntax|macro)\b))",
     re.IGNORECASE,
 )
 _LEANSTRAL_FREEFORM_PROOF = re.compile(
@@ -224,6 +226,8 @@ _COMPILER_CHANGE_CONTRACTS: Dict[str, Dict[str, Sequence[str] | str]] = {
 }
 
 
+# Nonempty UTF-8 and nonempty text coincide. Lean 4.34.1 can check the
+# byte count directly without the axiom dependencies of String.toList.
 _LEGAL_IR_LEAN_KERNEL = """namespace LegalIR
 
 structure ModalFormula where
@@ -233,21 +237,20 @@ structure ModalFormula where
   symbol : String
   predicate : String
   sourceSpan : String
-  deriving Repr, DecidableEq
 
-def wellFormed (formula : ModalFormula) : Prop :=
-  formula.formulaId.length > 0 /\\
-  formula.family.length > 0 /\\
-  formula.system.length > 0 /\\
-  formula.symbol.length > 0 /\\
-  formula.predicate.length > 0 /\\
-  formula.sourceSpan.length > 0
+abbrev wellFormed (formula : ModalFormula) : Prop :=
+  formula.formulaId.utf8ByteSize > 0 /\\
+  formula.family.utf8ByteSize > 0 /\\
+  formula.system.utf8ByteSize > 0 /\\
+  formula.symbol.utf8ByteSize > 0 /\\
+  formula.predicate.utf8ByteSize > 0 /\\
+  formula.sourceSpan.utf8ByteSize > 0
 
-def modalityMatches (formula : ModalFormula) (family : String) (symbol : String) : Prop :=
+abbrev modalityMatches (formula : ModalFormula) (family : String) (symbol : String) : Prop :=
   formula.family = family /\\ formula.symbol = symbol
 
-def sourceProvenancePresent (formula : ModalFormula) : Prop :=
-  formula.sourceSpan.length > 0
+abbrev sourceProvenancePresent (formula : ModalFormula) : Prop :=
+  formula.sourceSpan.utf8ByteSize > 0
 
 end LegalIR
 """
@@ -484,15 +487,7 @@ class LegalIRLeanTask:
             raise ValueError("Leanstral shadow task requires at least one modal IR formula")
 
         formula = sample.modal_ir.formulas[0]
-        span = sample.normalized_text[
-            max(0, int(formula.provenance.start_char)) : max(0, int(formula.provenance.end_char))
-        ].strip()
-        if not span:
-            span = sample.text[
-                max(0, int(formula.provenance.start_char)) : max(
-                    0, int(formula.provenance.end_char)
-                )
-            ].strip()
+        span = _task_source_span(sample, formula)
         if not span:
             raise ValueError("Leanstral shadow task requires a non-empty source span")
 
@@ -606,14 +601,17 @@ class LeanstralProposal:
                         "target_component": str(hint.get("target_component", "")).strip(),
                     }
                 )
+        if "theorem_proofs" in data and "proofs" in data:
+            raise ValueError("supply one theorem proof map")
         theorem_proofs = data.get("theorem_proofs", data.get("proofs", {}))
+        if not isinstance(theorem_proofs, Mapping) or type(data.get("proof", "")) is not str:
+            raise ValueError("expected a proof string and a theorem proof map")
         normalized_theorem_proofs: Dict[str, str] = {}
-        if isinstance(theorem_proofs, Mapping):
-            normalized_theorem_proofs = {
-                str(theorem_id).strip(): str(proof).strip()
-                for theorem_id, proof in theorem_proofs.items()
-                if str(theorem_id).strip()
-            }
+        for theorem_id, proof in theorem_proofs.items():
+            if (type(theorem_id) is not str or not theorem_id or theorem_id != theorem_id.strip()
+                    or theorem_id in normalized_theorem_proofs or type(proof) is not str):
+                raise ValueError("exact unique theorem IDs and proof strings required")
+            normalized_theorem_proofs[theorem_id] = proof.strip()
         forbidden_statement_keys = tuple(
             key
             for key in (
@@ -673,6 +671,8 @@ class LeanstralProofValidation:
     proof_sha256: str = ""
     python_patch_validation: Optional[PythonPatchValidation] = None
 
+    kernel_receipts: Sequence[Mapping[str, str]] = field(default_factory=tuple)
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "accepted": self.accepted,
@@ -682,6 +682,8 @@ class LeanstralProofValidation:
             if self.python_patch_validation
             else None,
             "reasons": list(self.reasons),
+            **({"kernel_receipts": [dict(row) for row in self.kernel_receipts]}
+               if self.kernel_receipts else {}),
         }
 
 
@@ -857,7 +859,12 @@ class LeanstralShadowRunner:
         *,
         llm_generate: Optional[LLMGenerateFn] = None,
         lean_executable: Optional[str] = None,
+        lean_kernel_backend: LeanKernelBackend | None = None,
+        lean_kernel_bounds: ExecutionBounds | None = None,
     ) -> None:
+        _validate_kernel_binding(lean_kernel_backend, lean_kernel_bounds)
+        self._lean_kernel_backend = lean_kernel_backend
+        self._lean_kernel_bounds = lean_kernel_bounds
         self.config = config or LeanstralConfig()
         self.llm_generate = llm_generate
         self.lean_executable = lean_executable
@@ -915,6 +922,9 @@ class LeanstralShadowRunner:
             lean_executable=self.lean_executable,
             timeout_seconds=self.config.timeout_seconds,
             repo_root=self.config.repo_root,
+            proof_sample=sample,
+            lean_kernel_backend=self._lean_kernel_backend,
+            lean_kernel_bounds=self._lean_kernel_bounds,
         )
         guidance = leanstral_draft_guidance(
             task,
@@ -981,86 +991,113 @@ def validate_leanstral_proposal(
     lean_executable: Optional[str] = None,
     timeout_seconds: float = 300.0,
     repo_root: Optional[str] = None,
+    proof_sample: LegalSample | None = None,
+    lean_kernel_backend: LeanKernelBackend | None = None,
+    lean_kernel_bounds: ExecutionBounds | None = None,
 ) -> LeanstralProofValidation:
-    """Check identity, patch safety, and Lean proof acceptance for one proposal."""
+    """Check proposed proof bodies against the caller's original verified input."""
 
+    # A legacy path string is retained for callers that serialize this setting.
+    del lean_executable
     if proposal is None:
         return LeanstralProofValidation(accepted=False, reasons=("invalid_json_proposal",))
+    if not isinstance(proposal.theorem_proofs, Mapping) or type(proposal.proof) is not str:
+        return LeanstralProofValidation(accepted=False, reasons=("invalid_proposal_proofs",))
+    proofs: Dict[str, str] = {}
+    for key, body in proposal.theorem_proofs.items():
+        if type(key) is not str or key in proofs or type(body) is not str:
+            return LeanstralProofValidation(accepted=False, reasons=("invalid_proposal_proofs",))
+        proofs[key] = body
+    try:
+        for body in (proposal.proof, *proofs.values()):
+            body.encode("utf-8")
+    except UnicodeEncodeError:
+        return LeanstralProofValidation(accepted=False, reasons=("invalid_proposal_proofs",))
+    proposal = replace(proposal, theorem_proofs=proofs)
     reasons = _proposal_rejection_reasons(task, proposal)
     proof_sha256 = hashlib.sha256(proposal.proof.encode("utf-8")).hexdigest()
     if reasons:
         return LeanstralProofValidation(
-            accepted=False,
-            reasons=tuple(reasons),
-            proof_sha256=proof_sha256,
+            accepted=False, reasons=tuple(reasons), proof_sha256=proof_sha256,
         )
-    executable = resolve_lean_executable(lean_executable)
-    if not executable:
+    _validate_kernel_binding(lean_kernel_backend, lean_kernel_bounds)
+
+    def refuse(reason, *, receipts=()):
         return LeanstralProofValidation(
-            accepted=False,
-            reasons=("lean_executable_unavailable",),
-            proof_sha256=proof_sha256,
+            accepted=False, reasons=(reason,), proof_sha256=proof_sha256,
+            kernel_receipts=tuple(receipts),
         )
-    with supervised_temporary_directory(prefix="legal-ir-leanstral-") as directory:
-        source_path = Path(directory) / "Task.lean"
-        source_path.write_text(
-            task.render_lean_source(
-                proposal.proof,
-                theorem_proofs=proposal.theorem_proofs,
-            ),
-            encoding="utf-8",
-        )
-        process = run_lean_process(
-            [executable, str(source_path)],
-            timeout=max(1.0, float(timeout_seconds)),
-            cwd=directory,
-        )
-    if process.timed_out:
-        return LeanstralProofValidation(
-            accepted=False,
-            reasons=("lean_timeout",),
-            proof_sha256=proof_sha256,
-        )
-    if process.error:
-        error_type = process.error.split(":", 1)[0] or "OSError"
-        return LeanstralProofValidation(
-            accepted=False,
-            reasons=(f"lean_execution_error:{error_type}",),
-            proof_sha256=proof_sha256,
-        )
-    output = ((process.stdout or "") + (process.stderr or "")).strip()
-    if process.returncode != 0:
-        return LeanstralProofValidation(
-            accepted=False,
-            reasons=("lean_rejected_proof",),
-            lean_output=output,
-            proof_sha256=proof_sha256,
-        )
-    if "sorry" in output.lower():
-        return LeanstralProofValidation(
-            accepted=False,
-            reasons=("lean_reported_sorry",),
-            lean_output=output,
-            proof_sha256=proof_sha256,
-        )
-    patch_validation = validate_python_patch_proposal(
-        task,
-        proposal.python_patch,
-        repo_root=repo_root,
+
+    if lean_kernel_backend is None or lean_kernel_bounds is None:
+        return refuse("lean_proposal_kernel_binding_unavailable")
+    if not isinstance(proof_sample, LegalSample):
+        return refuse("lean_proposal_source_binding_unavailable")
+    if (
+        proof_sample.sample_id != task.sample_id
+        or proof_sample.modal_ir.canonical_hash() != task.modal_ir_hash
+        or not proof_sample.modal_ir.formulas
+    ):
+        return refuse("lean_proposal_sample_mismatch")
+    formula = proof_sample.modal_ir.formulas[0]
+    span = _task_source_span(proof_sample, formula)
+    modal_formula = formula.to_dict()
+    if (
+        not span or span != task.source_span or formula.formula_id != task.formula_id
+        or stable_digest(modal_formula) != stable_digest(task.modal_formula)
+        or _well_formed_target_statement(modal_formula, source_span=span) != task.target_statement
+    ):
+        return refuse("lean_proposal_target_mismatch")
+    registry = generate_legal_semantics_theorem_registry(proof_sample)
+    registry_wire = registry.to_dict()
+    if stable_digest(task.theorem_registry) != stable_digest(registry_wire):
+        return refuse("lean_proposal_registry_mismatch")
+
+    proposition = _well_formed_target_statement(modal_formula, source_span=span, positional=True)
+    source = replace(task, theorem_registry=registry_wire).render_lean_source(
+        proposal.proof, theorem_proofs=proposal.theorem_proofs,
     )
-    if not patch_validation.accepted:
-        return LeanstralProofValidation(
-            accepted=False,
-            reasons=tuple(patch_validation.reasons),
-            lean_output=output,
-            proof_sha256=proof_sha256,
-            python_patch_validation=patch_validation,
+    run = _BoundLeanKernelRun(lean_kernel_backend, lean_kernel_bounds)
+    timeout = min(lean_kernel_bounds.timeout_ms / 1000, max(0.001, float(timeout_seconds)))
+    receipts = []
+
+    def verify_request(prepare):
+        _, failure, outcome = run.check(prepare, timeout=timeout)
+        if outcome is not None:
+            receipts.append({
+                "request_digest": outcome.request_digest,
+                "receipt_id": outcome.receipt.receipt_id,
+                "theorem_name": outcome.receipt.theorem_name,
+                "toolchain_hash": run.toolchain_hash,
+            })
+        return failure
+
+    failure = verify_request(lambda bounds: _kernel_request(
+        claim_id=f"leanstral-proposal:{task.task_id}",
+        obligation_id=f"{task.task_id}:well-formed",
+        declaration=f"LegalIR.{task.theorem_name}", proposition=proposition,
+        source=source, source_hash=registry.source_hash, bounds=bounds,
+        metadata={"modal_ir_hash": task.modal_ir_hash, "registry_hash": registry.registry_hash,
+                  "raw_source_sha256": hashlib.sha256(proof_sample.text.encode("utf-8")).hexdigest(),
+                  "source_span_sha256": hashlib.sha256(span.encode("utf-8")).hexdigest()},
+    ))
+    if failure:
+        return refuse("lean_proposal_" + failure)
+    for theorem in registry.theorems:
+        if theorem.theorem_id not in proposal.theorem_proofs:
+            continue
+        failure = verify_request(
+            lambda bounds: registry._kernel_request_for_source(theorem.theorem_id, source=source, bounds=bounds)
         )
+        if failure:
+            return refuse("lean_proposal_" + failure, receipts=receipts)
+
+    patch_validation = validate_python_patch_proposal(task, proposal.python_patch, repo_root=repo_root)
     return LeanstralProofValidation(
-        accepted=True,
-        lean_output=output,
+        accepted=patch_validation.accepted,
+        reasons=() if patch_validation.accepted else tuple(patch_validation.reasons),
         proof_sha256=proof_sha256,
         python_patch_validation=patch_validation,
+        kernel_receipts=tuple(receipts),
     )
 
 
@@ -1238,6 +1275,7 @@ def leanstral_draft_guidance(
         "target_component": target_component,
         "task_id": task.task_id,
         "validation_reasons": list(validation.reasons),
+        **({"kernel_receipts": list(validation.kernel_receipts)} if validation.kernel_receipts else {}),
     }
     guidance_id = (
         "leanstral-guidance-"
@@ -1444,12 +1482,11 @@ def _proposal_from_response(response: str) -> Optional[LeanstralProposal]:
     if raw.startswith("```json") and raw.endswith("```"):
         raw = raw[len("```json") : -len("```")].strip()
     try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError:
+        parsed = json.loads(raw, object_pairs_hook=_strict_json_pairs,
+                            parse_constant=_reject_nonfinite_json_constant)
+        return LeanstralProposal.from_mapping(parsed) if isinstance(parsed, Mapping) else None
+    except (ValueError, RecursionError):
         return None
-    if not isinstance(parsed, Mapping):
-        return None
-    return LeanstralProposal.from_mapping(parsed)
 
 
 def _leanstral_evidence(guidance: Mapping[str, Any]) -> Dict[str, Any]:
@@ -1792,9 +1829,10 @@ def _logic_family_candidate_rejection_reason(
 
     text = str(candidate_text or "").strip().lower()
     family = f"{logic_family or ''} {target_view or ''}".lower().replace("-", "_").replace(".", "_")
-    heads = " ".join(
-        match.group(1).lower() for match in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_.:-]*)\s*\(", text)
+    predicate_heads = tuple(
+        match.group(1) for match in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_.:-]*)\s*\(", text)
     )
+    heads = " ".join(predicate_heads)
     if any(token in family for token in ("tdfol", "temporal_first")):
         required = (
             "temporal",
@@ -1809,6 +1847,8 @@ def _logic_family_candidate_rejection_reason(
         )
         return "" if any(token in heads for token in required) else "tdfol_candidate_shape_mismatch"
     if any(token in family for token in ("dcec", "event_calculus", "cec_native")):
+        if "happens" in predicate_heads:
+            return ""
         required = (
             "cec",
             "event",
@@ -2842,33 +2882,44 @@ def _unified_diff_paths(diff: str) -> Sequence[str]:
     return tuple(paths)
 
 
+def _task_source_span(sample: LegalSample, formula: Any) -> str:
+    start = max(0, int(formula.provenance.start_char))
+    end = max(0, int(formula.provenance.end_char))
+    return sample.normalized_text[start:end].strip() or sample.text[start:end].strip()
+
+
 def _well_formed_target_statement(
     modal_formula: Mapping[str, Any],
     *,
     source_span: str,
+    positional: bool = False,
 ) -> str:
     operator = modal_formula.get("operator", {})
     predicate = modal_formula.get("predicate", {})
     operator = operator if isinstance(operator, Mapping) else {}
     predicate = predicate if isinstance(predicate, Mapping) else {}
-    formula_literal = (
-        "{ "
-        + f"formulaId := {_lean_string(modal_formula.get('formula_id'))}, "
-        + f"family := {_lean_string(operator.get('family'))}, "
-        + f"system := {_lean_string(operator.get('system'))}, "
-        + f"symbol := {_lean_string(operator.get('symbol'))}, "
-        + f"predicate := {_lean_string(predicate.get('name'))}, "
-        + f"sourceSpan := {_lean_string(source_span)} "
-        + "}"
+    fields = (
+        ("formulaId", modal_formula.get("formula_id")),
+        ("family", operator.get("family")),
+        ("system", operator.get("system")),
+        ("symbol", operator.get("symbol")),
+        ("predicate", predicate.get("name")),
+        ("sourceSpan", source_span),
+    )
+    literal = (
+        "(_root_.LegalIR.ModalFormula.mk "
+        + " ".join(_lean_string(value) for _, value in fields)
+        + ")"
+        if positional
+        else "{ " + ", ".join(f"{name} := {_lean_string(value)}" for name, value in fields) + " }"
     )
     return (
-        "LegalIR.wellFormed { "
-        + formula_literal[2:]
+        f"LegalIR.wellFormed {literal}"
         + " /\\ LegalIR.modalityMatches "
-        + formula_literal
+        + literal
         + f" {_lean_string(operator.get('family'))} {_lean_string(operator.get('symbol'))}"
         + " /\\ LegalIR.sourceProvenancePresent "
-        + formula_literal
+        + literal
     )
 
 
@@ -2916,7 +2967,7 @@ def _leanstral_prompt(task: LegalIRLeanTask) -> str:
         "instructions": [
             "Return strict JSON only.",
             "Return a Lean proof body beginning with by for the fixed theorem.",
-            "For concrete String.length goals, prefer simp with String.length over decide, which can elaborate very slowly.",
+            "For these concrete UTF-8 nonemptiness and equality goals, use by decide.",
             "Optional theorem_proofs may map verifier theorem IDs to Lean proof bodies only.",
             "Do not return theorem statements, Lean source files, imports, namespaces, or theorem declarations.",
             "Do not change the theorem, introduce axioms, imports, sorry, admit, or executable tactics.",
@@ -2929,7 +2980,7 @@ def _leanstral_prompt(task: LegalIRLeanTask) -> str:
             "Set compiler_change_spec_id to task.compiler_change_spec.spec_id exactly.",
         ],
         "drafted_logic_candidate_shape": {
-            "candidate": "obligation(actor, action) unless exception_condition",
+            "candidate": "obligation(actor, action) unless exception(condition)",
             "compiler_surface": "task.compiler_change_spec.target_component",
             "confidence": 0.0,
             "contract_id": _first_proof_obligation_contract_id(task),

@@ -25,6 +25,7 @@ from ipfs_datasets_py.logic.modal import (
     verify_leanstral_audit_hammer_candidates,
     verify_leanstral_hammer_candidates,
 )
+from ipfs_datasets_py.logic.modal.leanstral_verifier import _check_hammer_candidate_syntax
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import (
     LegalSample,
     build_us_code_sample,
@@ -231,6 +232,24 @@ def test_leanstral_candidate_reaches_native_tdfol_and_verified_guidance() -> Non
         result.verified_guidance[0]["drafted_logic_candidates"][0]["logic_family"]
         == "temporal_first_order"
     )
+
+
+def test_leanstral_syntax_accepts_the_compiler_event_candidate_head() -> None:
+    task = _task()
+    obligation_index = next(
+        index
+        for index, obligation in enumerate(task.proof_obligations)
+        if obligation.get("kind") == "cec_lifecycle_transition"
+    )
+    proposal = _proposal(
+        task,
+        "happens(event:provide_notice, time:shall)",
+        obligation_index=obligation_index,
+    )
+    check = _check_hammer_candidate_syntax(proposal.drafted_logic_candidates[0])
+
+    assert check.status.value == "accepted", check.error_message
+    assert check.details["check_phase"] == "cheap"
 
 
 def test_leanstral_hammer_verifier_rejects_source_copy_before_hammer_execution() -> None:

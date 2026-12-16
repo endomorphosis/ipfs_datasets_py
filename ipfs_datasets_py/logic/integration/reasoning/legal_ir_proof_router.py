@@ -664,6 +664,11 @@ class LegalIRProofRouter:
 
     def _native_logic(self, request: ProofRouteRequest) -> ProofRouteOutcome:
         key = "native_tdfol_result" if request.route == "native_tdfol" else "native_cec_result"
+        # Drafts must be lowered from the selected statement and compiler facts.
+        if request.obligation.metadata.get("drafted_candidate_goal"):
+            if request.route == "native_cec":
+                return self._run_drafted_cec_candidate(request)
+            return self._run_drafted_tdfol_candidate(request)
         raw = request.obligation.metadata.get(key)
         if callable(raw):
             raw = raw(request)
@@ -876,24 +881,40 @@ class LegalIRProofRouter:
         request: ProofRouteRequest,
     ) -> ProofRouteOutcome:
         from ipfs_datasets_py.logic.CEC.native.dcec_integration import (
+            DCECParsingError,
             parse_dcec_string,
         )
         from ipfs_datasets_py.logic.CEC.native.prover_core import TheoremProver
 
-        goal = parse_dcec_string(request.obligation.statement)
+        def parse_candidate(statement: str):
+            # The general DCEC reader accepts comments. A draft must supply
+            # one complete atom, with no hidden second line.
+            if len(statement.splitlines()) != 1:
+                return None
+            return parse_dcec_string(statement)
+
+        try:
+            goal = parse_candidate(request.obligation.statement)
+        except DCECParsingError:
+            goal = None
         if goal is None:
             return ProofRouteOutcome(
                 ProofRouteStatus.UNSUPPORTED_TRANSLATION,
                 reason="native_cec_candidate_parse_failed",
             )
-        axioms = [
-            formula
-            for statement in self._compiler_candidate_fact_statements(
-                request,
-                "native_cec",
+        statements = self._compiler_candidate_fact_statements(request, "native_cec")
+        try:
+            axioms = [
+                formula for statement in statements
+                if (formula := parse_candidate(statement)) is not None
+            ]
+        except DCECParsingError:
+            axioms = []
+        if len(axioms) != len(statements):
+            return ProofRouteOutcome(
+                ProofRouteStatus.UNSUPPORTED_TRANSLATION,
+                reason="native_cec_compiler_fact_parse_failed",
             )
-            if (formula := parse_dcec_string(statement)) is not None
-        ]
         if not axioms:
             return ProofRouteOutcome(
                 ProofRouteStatus.UNSUPPORTED_TRANSLATION,
@@ -1077,6 +1098,12 @@ class LegalIRProofRouter:
             verify=True,
             verifier=request.pipeline.kernel_verifier,
         )
+        if reconstruction.status == "kernel_unavailable":
+            return ProofRouteOutcome(
+                ProofRouteStatus.UNKNOWN,
+                reason=reconstruction.error,
+                hammer_result=replace(result, reconstruction=reconstruction),
+            )
         status = (
             HammerStatus.PROVED if reconstruction.verified else HammerStatus.RECONSTRUCTION_FAILED
         )

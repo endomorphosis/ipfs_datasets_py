@@ -20,7 +20,11 @@ import time
 from collections.abc import Sequence as SequenceABC
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Mapping, Optional, Sequence
+
+if TYPE_CHECKING:
+    from ..backends.kernel.lean import LeanKernelBackend
+    from ..ir_core.protocols import ExecutionBounds
 
 from ipfs_datasets_py.optimizers.common.llm_defaults import (
     DEFAULT_CODEX_MODEL,
@@ -244,6 +248,8 @@ class LegalModalAutoencoderLoop:
         cache: Optional[CodexCallCache] = None,
         llm_generate: Optional[LLMGenerateFn] = None,
         leanstral_generate: Optional[LLMGenerateFn] = None,
+        leanstral_kernel_backend: LeanKernelBackend | None = None,
+        leanstral_kernel_bounds: ExecutionBounds | None = None,
     ) -> None:
         self.config = config or ModalAutoencoderLoopConfig()
         self.cache_path = (
@@ -258,6 +264,8 @@ class LegalModalAutoencoderLoop:
         self.leanstral_runner = LeanstralShadowRunner(
             self.config.leanstral_config,
             llm_generate=leanstral_generate,
+            lean_kernel_backend=leanstral_kernel_backend,
+            lean_kernel_bounds=leanstral_kernel_bounds,
         )
 
     def run(

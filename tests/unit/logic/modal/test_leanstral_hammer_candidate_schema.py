@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
+from dataclasses import replace
+from types import SimpleNamespace
 
+import pytest
+
+from ipfs_datasets_py.logic.hammers.process_lifecycle import ProcessExecutionResult
+from ipfs_datasets_py.logic.modal import leanstral as owner
 from ipfs_datasets_py.logic.modal.leanstral import (
     LEANSTRAL_HAMMER_CANDIDATE_SCHEMA_VERSION,
     LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
@@ -14,6 +21,7 @@ from ipfs_datasets_py.logic.modal.leanstral import (
     validate_leanstral_proposal,
 )
 from ipfs_datasets_py.logic.modal.leanstral import _leanstral_prompt
+from tests.unit.logic.modal.test_leanstral_audit_verifier import _BOUND_LIMITS, _bound_registry_backend
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import (
     LegalSample,
     stable_mock_embedding,
@@ -81,6 +89,159 @@ def _task() -> LegalIRLeanTask:
             "synthesis_focus": ["legal_ir_multiview"],
         },
     )
+
+
+def _proposal(task, *, theorem_proofs=None):
+    return LeanstralProposal.from_mapping(
+        {
+            "schema_version": LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
+            "task_id": task.task_id,
+            "target_modal_ir_hash": task.modal_ir_hash,
+            "compiler_change_spec_id": task.compiler_change_spec["spec_id"],
+            "proof": "by decide",
+            "theorem_proofs": theorem_proofs or {},
+        }
+    )
+
+
+def test_proposal_bare_exit_zero_without_bound_kernel_is_not_verification(monkeypatch, tmp_path):
+    task = _task()
+    proposal = _proposal(task)
+    calls = []
+
+    def resolve(executable):
+        calls.append(("resolve", executable))
+        return "/fictional/lean"
+
+    def raw_run(command, **kwargs):
+        calls.append(("raw", tuple(command)))
+        return ProcessExecutionResult(command=list(command), kind="lean", returncode=0)
+
+    monkeypatch.setattr(owner, "resolve_lean_executable", resolve, raising=False)
+    monkeypatch.setattr(owner, "run_lean_process", raw_run, raising=False)
+    monkeypatch.setattr(owner, "supervised_temporary_directory",
+                        lambda **kwargs: nullcontext(tmp_path), raising=False)
+
+    validation = validate_leanstral_proposal(task, proposal, lean_executable="/fictional/lean")
+
+    assert not validation.accepted
+    assert not calls
+
+
+@pytest.mark.parametrize("missing_supplement", [False, True])
+def test_proposal_binds_main_and_supplied_registry_proofs(missing_supplement):
+    task = LegalIRLeanTask(**json.loads(json.dumps(_task().to_dict())))
+    theorem = task.theorem_registry["theorems"][0]
+    proposed_body = "by\n  decide"
+    proposal = _proposal(task, theorem_proofs={theorem["theorem_id"]: proposed_body})
+    selected = f"LegalIR.{theorem['theorem_name']}"
+    backend, inputs, targets = _bound_registry_backend(
+        altered_target=selected if missing_supplement else "", report_mode="missing",
+    )
+    validation = validate_leanstral_proposal(
+        task, proposal, proof_sample=_sample(), lean_kernel_backend=backend,
+        lean_kernel_bounds=_BOUND_LIMITS,
+    )
+
+    assert targets == [f"LegalIR.{task.theorem_name}", selected]
+    assert "_root_.LegalIR.ModalFormula.mk" in inputs[0]
+    assert "_root_.LegalIR.LegalTheoremFacts.mk" in inputs[1]
+    submitted = task.render_lean_source(proposal.proof, theorem_proofs=proposal.theorem_proofs)
+    assert all(compiled.startswith(submitted.rstrip() + "\n") for compiled in inputs)
+    assert " := " + proposed_body in submitted
+    assert validation.accepted is (not missing_supplement)
+    assert len(validation.kernel_receipts) == (1 if missing_supplement else 2)
+    assert leanstral_draft_guidance(task, proposal, validation).trusted is validation.accepted
+
+
+def test_direct_proposal_rejects_noncanonical_supplemental_proof_key():
+    task = _task()
+    theorem_id = task.theorem_registry["theorems"][0]["theorem_id"]
+    proposal = replace(_proposal(task), theorem_proofs={f" {theorem_id} ": "by decide"})
+    backend, inputs, _ = _bound_registry_backend()
+
+    validation = validate_leanstral_proposal(
+        task, proposal, proof_sample=_sample(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+
+    assert not validation.accepted
+    assert validation.reasons == ("unknown_theorem_proof_id",)
+    assert not inputs
+
+
+def test_proposal_keeps_receipt_coverage_when_caller_mutates_proof_map(monkeypatch):
+    task = _task()
+    theorem = task.theorem_registry["theorems"][0]
+    proposal = _proposal(task, theorem_proofs={theorem["theorem_id"]: "by decide"})
+    backend, inputs, targets = _bound_registry_backend()
+    run = backend.run
+
+    def clear_after_request(request):
+        outcome = run(request)
+        proposal.theorem_proofs.clear()
+        return outcome
+
+    monkeypatch.setattr(backend, "run", clear_after_request)
+    validation = validate_leanstral_proposal(
+        task, proposal, proof_sample=_sample(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+
+    assert validation.accepted
+    assert len(inputs) == len(validation.kernel_receipts) == 2
+    assert targets[-1] == f"LegalIR.{theorem['theorem_name']}"
+
+
+@pytest.mark.parametrize("change", ["missing_sample", "sample", "target", "registry"])
+def test_proposal_refuses_unbound_or_changed_task_before_running_lean(change):
+    task, sample = _task(), _sample()
+    if change == "missing_sample":
+        sample = None
+        reason = "source_binding_unavailable"
+    elif change == "sample":
+        sample = replace(sample, sample_id="different-sample")
+        reason = "sample_mismatch"
+    elif change == "target":
+        task = replace(task, target_statement="True")
+        reason = "target_mismatch"
+    else:
+        task = replace(task, theorem_registry={**task.theorem_registry, "registry_hash": "0" * 64})
+        reason = "registry_mismatch"
+    backend, inputs, _ = _bound_registry_backend()
+
+    validation = validate_leanstral_proposal(
+        task, _proposal(task), proof_sample=sample,
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+
+    assert not validation.accepted
+    assert validation.reasons == ("lean_proposal_" + reason,)
+    assert not inputs
+
+
+def test_shadow_runner_passes_its_original_sample_to_the_bound_kernel():
+    from ipfs_datasets_py.logic.modal.autoencoder_loop import (
+        LegalModalAutoencoderLoop,
+        ModalAutoencoderLoopConfig,
+    )
+
+    backend, inputs, targets = _bound_registry_backend()
+
+    def generate(prompt, **kwargs):
+        task = LegalIRLeanTask(**json.loads(prompt)["task"])
+        return json.dumps(_proposal(task).to_dict())
+
+    autoencoder = SimpleNamespace(compiler_guidance_for_sample=lambda sample: {})
+    loop = LegalModalAutoencoderLoop(
+        ModalAutoencoderLoopConfig(leanstral_config=owner.LeanstralConfig(enabled=True)),
+        autoencoder=autoencoder, leanstral_generate=generate,
+        leanstral_kernel_backend=backend, leanstral_kernel_bounds=_BOUND_LIMITS,
+    )
+    result = loop.leanstral_runner.run(_sample(), autoencoder=autoencoder)
+
+    assert result.llm_called and result.validation.accepted and result.guidance.trusted
+    assert inputs and targets == [f"LegalIR.{result.task.theorem_name}"]
 
 
 def test_leanstral_prompt_exposes_legal_ir_proof_obligations_and_hammer_candidate_shape() -> None:
@@ -180,3 +341,89 @@ def test_leanstral_candidate_with_unknown_hammer_obligation_is_rejected_before_l
     assert validation.accepted is False
     assert "unknown_drafted_logic_proof_obligation_id" in validation.reasons
     assert "lean_executable_unavailable" not in validation.reasons
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "duplicate-main",
+        "duplicate-map",
+        "duplicate-id",
+        "padded-id",
+        "padded-id-collision",
+        "blank-id",
+        "null-map",
+        "list-map",
+        "competing-alias",
+    ],
+)
+def test_model_json_cannot_discard_a_submitted_proof_before_validation(case):
+    task = _task()
+    theorem_id = task.theorem_registry["theorems"][0]["theorem_id"]
+    fields = _proposal(task).to_dict()
+    del fields["theorem_proofs"]
+    key = json.dumps(theorem_id)
+    padded = json.dumps(" " + theorem_id + " ")
+    # Supply raw members because a Python dict would erase the duplicate keys.
+    bad = "{" + key + ': "by sorry"}'
+    good = "{" + key + ': "by decide"}'
+    members = {
+        "duplicate-main": '"proof": "by sorry"',
+        "duplicate-map": '"theorem_proofs": ' + bad + ', "theorem_proofs": ' + good,
+        "duplicate-id": '"theorem_proofs": {' + key + ': "by sorry", ' + key + ': "by decide"}',
+        "padded-id": '"theorem_proofs": {' + padded + ': "by decide"}',
+        "padded-id-collision": '"theorem_proofs": {' + key + ': "by sorry", ' + padded + ': "by decide"}',
+        "blank-id": '"theorem_proofs": {"": "by sorry"}',
+        "null-map": '"theorem_proofs": null',
+        "list-map": '"theorem_proofs": ["by sorry"]',
+        "competing-alias": '"proofs": ' + bad + ', "theorem_proofs": ' + good,
+    }
+    raw = "{" + members[case] + ", " + json.dumps(fields)[1:]
+    backend, inputs, _ = _bound_registry_backend()
+    validation = validate_leanstral_proposal(
+        task, owner._proposal_from_response(raw), proof_sample=_sample(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+
+    assert not validation.accepted
+    assert not validation.kernel_receipts
+    assert not inputs
+
+
+@pytest.mark.parametrize("field", ["theorem_proofs", "proofs"])
+def test_model_json_preserves_one_unambiguous_proof_map(field):
+    task = _task()
+    theorem = task.theorem_registry["theorems"][0]
+    fields = _proposal(task).to_dict()
+    del fields["theorem_proofs"]
+    fields[field] = {theorem["theorem_id"]: "by\n  decide"}
+    backend, inputs, targets = _bound_registry_backend()
+    proposal = owner._proposal_from_response(json.dumps(fields))
+    assert proposal is not None and proposal.theorem_proofs == fields[field]
+    validation = validate_leanstral_proposal(
+        task, proposal, proof_sample=_sample(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+
+    assert validation.accepted
+    assert len(validation.kernel_receipts) == len(inputs) == 2
+    assert targets == [f"LegalIR.{task.theorem_name}", f"LegalIR.{theorem['theorem_name']}"]
+
+
+@pytest.mark.parametrize("which", ["main", "extra"])
+@pytest.mark.parametrize("body", ["by decide\nexample : True := by trivial", "by decide\n#check True"])
+def test_model_sends_proof_bodies_only(which, body):
+    task = _task()
+    theorem_id = task.theorem_registry["theorems"][0]["theorem_id"]
+    proposal = _proposal(task)
+    if which == "main":
+        proposal = replace(proposal, proof=body)
+    else:
+        proposal = replace(proposal, theorem_proofs={theorem_id: body})
+    backend, inputs, _ = _bound_registry_backend()
+    result = validate_leanstral_proposal(
+        task, proposal, proof_sample=_sample(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+    assert not result.accepted
+    assert not inputs

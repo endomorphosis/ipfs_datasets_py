@@ -13,6 +13,7 @@ Functions:
 
 from typing import Optional, Dict, List, Union, Tuple
 import logging
+import re
 from .dcec_core import (
     Formula,
     AtomicFormula,
@@ -52,6 +53,9 @@ from .dcec_prototypes import DCECPrototypeNamespace
 
 logger = logging.getLogger(__name__)
 
+_EVENT_SLOT = re.compile(r"\b(?:event|time)\s*:")
+_EVENT_TERM = re.compile(r"(event|time)\s*:\s*([A-Za-z0-9_]+)")
+
 
 def _make_agent_term(agent_str: str, variables: Dict[str, Variable]) -> Term:
     """Create a Variable or Function term for an agent string."""
@@ -72,8 +76,6 @@ class DCECParsingError(Exception):
 
 def _prefix_call_token(expression: str) -> Optional[ParseToken]:
     """Preserve pure functional syntax before the legacy infix comma splitting."""
-    import re
-
     expression = expression.strip()
     match = re.match(r"([A-Za-z_]\w*)\s*\(", expression)
     if match is None:
@@ -102,6 +104,7 @@ def _prefix_call_token(expression: str) -> Optional[ParseToken]:
         raise DCECParsingError("Unbalanced functional expression")
     if not parts or any(not part for part in parts):
         raise DCECParsingError("Empty argument in functional expression")
+    name = match.group(1)
     args = []
     for part in parts:
         child = _prefix_call_token(part)
@@ -109,11 +112,12 @@ def _prefix_call_token(expression: str) -> Optional[ParseToken]:
             args.append(child)
         elif re.fullmatch(r"[A-Za-z_]\w*", part):
             args.append(part)
+        elif name == "happens" and _EVENT_TERM.fullmatch(part):
+            args.append(part)
         elif re.search(r"\b(?:and|or|not|implies|iff)\b|->|=>|[&|]", part):
             return None  # Unsupported mixed syntax remains with the infix parser.
         else:
             raise DCECParsingError("Unsupported argument in functional expression")
-    name = match.group(1)
     if name.lower() in {"next", "x"} and len(args) != 1:
         raise DCECParsingError("Temporal next requires exactly one formula argument")
     formula_operators = {"o", "p", "f", "and", "or", "not", "implies", "iff",
@@ -160,6 +164,14 @@ def parse_expression_to_token(
     # Step 1: Remove comments
     expr = remove_comments(expression)
     expr = strip_comments(expr)
+
+    if _EVENT_SLOT.search(expr):
+        # The compiler emits a complete ground event fact. Legacy infix
+        # normalization cannot preserve its tagged terms.
+        typed_event = _prefix_call_token(expr)
+        if typed_event is None or typed_event.func_name != "happens":
+            raise DCECParsingError("Tagged event terms require one complete happens atom")
+        return typed_event
 
     # Special-case: top-level "not X" prefix notation.
     # Recursively parse the operand then wrap in a ParseToken("not", [operand]).
@@ -374,6 +386,20 @@ def token_to_formula(
         formula = _arg_to_formula(token.args[0], namespace, variables)
         if formula:
             return TemporalFormula(TemporalOperator.NEXT, formula)
+
+    elif func_name == "happens" and any(isinstance(arg, str) and ":" in arg for arg in token.args):
+        matches = [_EVENT_TERM.fullmatch(arg) for arg in token.args if isinstance(arg, str)]
+        if len(token.args) != 2 or len(matches) != 2:
+            raise DCECParsingError("happens requires event and time arguments")
+        event, moment = matches
+        if event is None or moment is None or (event[1], moment[1]) != ("event", "time"):
+            raise DCECParsingError("happens requires a ground event followed by a ground time")
+        sorts = [Sort("Event"), Sort("Moment")]
+        arguments = [
+            FunctionTerm(Function(value, [], sort), [])
+            for value, sort in zip((event[2], moment[2]), sorts)
+        ]
+        return AtomicFormula(Predicate(token.func_name, sorts), arguments)
 
     # Atomic formula (predicate)
     else:

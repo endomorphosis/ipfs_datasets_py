@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Mapping, Sequence
+
+import pytest
 
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
     ProofFeedbackVersions,
@@ -240,8 +243,117 @@ def test_ablation_blocks_when_correct_labels_do_not_beat_shuffled_control() -> N
     assert "verified_feedback_not_better_than_shuffled_control" in report.block_reasons
 
 
+@pytest.mark.parametrize("variant", ["exact", "split_normalized"])
+def test_ablation_blocks_training_source_relabelled_as_holdout(variant):
+    train, _ = _samples()
+    wording = train.text if variant == "exact" else "  " + train.text.upper().replace(" ", "  ") + "  "
+    holdout = build_us_code_sample(title=train.title, section="relabelled-holdout", text=wording)
+    assert train.sample_id != holdout.sample_id
+
+    report = run_proof_feedback_ablation(
+        AdaptiveModalAutoencoder(), [train], [holdout], metric_evaluator=_evaluator,
+    )
+
+    assert report.holdout_isolated is False
+    assert report.production_weight_writes_allowed is False
+    assert "train_holdout_overlap" in report.block_reasons
+    assert all(result.heldout_sample_ids == (holdout.sample_id,) for result in report.arm_results)
+
+
+def test_ablation_blocks_equal_raw_source_under_distinct_normalized_text():
+    train, holdout = _samples()
+    holdout = replace(holdout, text=train.text)
+    holdout.validate()
+    assert train.sample_id != holdout.sample_id
+    assert train.normalized_text != holdout.normalized_text
+
+    report = run_proof_feedback_ablation(
+        AdaptiveModalAutoencoder(), [train], [holdout], metric_evaluator=_evaluator,
+    )
+
+    assert not report.holdout_isolated
+    assert not report.production_weight_writes_allowed
+    assert "train_holdout_overlap" in report.block_reasons
+
+
+@pytest.mark.parametrize("holdout_id", ["", "explicit-holdout-id"], ids=["derived", "declared"])
+def test_ablation_identity_binds_heldout_source_content(holdout_id):
+    train, holdout = _samples()
+    altered = build_us_code_sample(
+        title=holdout.title, section=holdout.section, text="An officer may retain a record.",
+    )
+    altered = replace(altered, sample_id=holdout.sample_id)
+    config = ProofFeedbackAblationConfig(holdout_id=holdout_id)
+
+    def score(sample):
+        return run_proof_feedback_ablation(
+            AdaptiveModalAutoencoder(), [train], [sample], config=config, metric_evaluator=_evaluator,
+        )
+
+    initial, changed = score(holdout), score(altered)
+    assert initial.heldout_sample_ids == changed.heldout_sample_ids == (holdout.sample_id,)
+    assert initial.holdout_isolated and changed.holdout_isolated
+    assert initial.ablation_id != changed.ablation_id
+    if holdout_id:
+        assert initial.holdout_id == changed.holdout_id == holdout_id
+    else:
+        assert initial.holdout_id != changed.holdout_id
+
+
+def test_ablation_refuses_source_mutation_between_measured_arms():
+    train, holdout = _samples()
+    mutable = holdout.to_dict()
+    observed_arms = []
+
+    def change_source(autoencoder, samples, arm, repeat_index):
+        observed_arms.append(arm)
+        scores = _evaluator(autoencoder, samples, arm, repeat_index)
+        samples[0]["normalized_text"] = "A different text under the same holdout identifier."
+        return scores
+
+    with pytest.raises(ValueError, match="ablation source population changed"):
+        run_proof_feedback_ablation(
+            AdaptiveModalAutoencoder(), [train], [mutable], metric_evaluator=change_source,
+        )
+    assert observed_arms == [NO_FEEDBACK_ARM]
+
+
+def test_ablation_detects_raw_text_mutation_under_fixed_normalized_text():
+    train, holdout = _samples()
+    mutable = holdout.to_dict()
+    observed_arms = []
+
+    def change_raw_text(autoencoder, samples, arm, repeat_index):
+        observed_arms.append(arm)
+        scores = _evaluator(autoencoder, samples, arm, repeat_index)
+        assert samples[0]["normalized_text"] == holdout.normalized_text
+        samples[0]["text"] = "Changed raw text under the same normalized text and ID."
+        return scores
+
+    with pytest.raises(ValueError, match="ablation source population changed"):
+        run_proof_feedback_ablation(
+            AdaptiveModalAutoencoder(), [train], [mutable], metric_evaluator=change_raw_text,
+        )
+    assert observed_arms == [NO_FEEDBACK_ARM]
+
+
+def test_ablation_with_id_only_holdout_keeps_diagnostics_without_isolation_credit():
+    train, holdout = _samples()
+    report = run_proof_feedback_ablation(
+        AdaptiveModalAutoencoder(), [train], [{"sample_id": holdout.sample_id}],
+        metric_evaluator=_evaluator,
+    )
+
+    assert report.heldout_sample_ids == (holdout.sample_id,)
+    assert not report.fixed_sample_set
+    assert not report.holdout_isolated
+    assert not report.production_weight_writes_allowed
+    assert "fixed_holdout_identity_missing_or_mismatched" in report.block_reasons
+    assert "train_holdout_overlap" not in report.block_reasons
+    assert len(report.arm_results) == 2 * len(PROOF_FEEDBACK_ABLATION_ARMS)
+
+
 def test_ablation_refuses_unmatched_typed_feedback_before_cloning(monkeypatch):
-    import pytest
     from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
         LegalIRProofFeedbackRecord,
     )
