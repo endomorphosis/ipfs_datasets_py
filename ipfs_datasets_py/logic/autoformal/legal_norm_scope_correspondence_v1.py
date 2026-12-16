@@ -574,14 +574,26 @@ def _prepare_parent_correspondence(
     pin_reader = _mixed_parent_correspondence_pins if mixed else _parent_correspondence_pins
     parse_relational(relational_request_raw, expected_relational_request_sha256)
     request_wire = _wire(request, MAX_REQUEST_BYTES)
-    pins = pin_reader(owners)
+    replay = snapshot["scope_replay_inputs"]
+    documentary = replay["parent_bundle"]["manifest"].get("schema") == scope._DOCUMENTARY_PARENT_SCHEMA
+
+    def current_pins():
+        pins = pin_reader(owners)
+        if documentary:
+            from . import legal_semantic_graph as graph
+
+            for path, value in graph._documentary_owner_pins().items():
+                _need(path not in pins or pins[path] == value, "inconsistent documentary correspondence producers")
+                pins[path] = value
+        return pins
+
+    pins = current_pins()
     callbacks = _mixed_correspondence_callbacks(scope, relational) if mixed else None
     policy = (MIXED_PARENT_REQUEST_SCHEMA, MIXED_PARENT_SCHEMA, MIXED_PARENT_PROFILE,
               MAX_REQUEST_BYTES, MAX_REPORT_BYTES, MAX_TOTAL_BYTES, _wire(AUTHORITY, 65536))
     if mixed:
         _need(AUTHORITY and all(value is False for value in AUTHORITY.values()),
               "mixed correspondence cannot confer authority")
-    replay = snapshot["scope_replay_inputs"]
     opening_validation = opening_relational = None
     opening_validation_wire = opening_relational_wire = None
     checked = scope_validation = None
@@ -597,7 +609,7 @@ def _prepare_parent_correspondence(
               "detached parent correspondence inputs changed during preparation")
         _need(_wire(request, MAX_REQUEST_BYTES) == request_wire,
               "parsed parent correspondence request changed during preparation")
-        _need(pin_reader(owners) == pins,
+        _need(current_pins() == pins,
               "parent correspondence sources changed during preparation")
         if mixed:
             _need(_mixed_correspondence_callbacks(scope, relational) == callbacks,
