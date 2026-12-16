@@ -12085,3 +12085,67 @@ def test_operator_binding_saved_selection_rechecks_live_fixture(
             assert not case['request_path'].exists()
         assert _ordinary_job_binding_state(private_control) == before
         assert not tuple(case['attempt'].iterdir())
+
+
+# First-binding setup: normal owner controls, with only private fixture resources.
+def _normal_first_binding_setup(case, output, **overrides):
+    binding = case['binding']
+    options = dict(resource_ledger=binding['resource_ledger'],
+        expected_roots=deepcopy(binding['expected_roots']),
+        expected_ledger_limit_bytes=binding['expected_ledger_limit_bytes'],
+        scheduler_state_path=binding['scheduler_state_path'],
+        expected_scheduler_policy_sha256=binding['expected_scheduler_policy_sha256'])
+    options.update(overrides)
+    return case['module'].create_ordinary_validation_binding(output, **options)
+
+
+def test_first_binding_setup_uses_real_existing_inspector_without_admission(private_control, monkeypatch):
+    c = private_control; case = _ordinary_job_binding_case(c)
+    before = _ordinary_job_binding_state(c)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('binding setup must not admit, launch or write resource state')
+    monkeypatch.setattr(validation.ValidationResourceReservation, 'open', forbidden)
+    monkeypatch.setattr(native.GlobalResourceScheduler, 'acquire', forbidden)
+    monkeypatch.setattr(native_disk.DaemonResourceReservation, '_write', forbidden)
+    import pwd, tempfile
+    with tempfile.TemporaryDirectory(dir=pwd.getpwuid(os.geteuid()).pw_dir) as protected:
+        output = Path(protected)/'authored-binding.json'
+        result = _normal_first_binding_setup(case, output)
+        assert _json(output) == case['binding']
+        assert result['binding_sha256'] == _sha(output)
+        assert result['status'] == 'binding_created'
+        assert result['admitted'] is result['admission_attempted'] is result['authority_granted'] is False
+        assert result['operator_configuration_installed'] is False
+    assert _ordinary_job_binding_state(c) == before
+    assert not tuple(case['attempt'].iterdir())
+
+
+@pytest.mark.parametrize('drift', ['root', 'limit', 'policy'])
+def test_first_binding_setup_real_resource_mismatch_refuses_output(private_control, drift):
+    c = private_control; case = _ordinary_job_binding_case(c)
+    output = c['source'].parent/'not-created-setup'/'binding.json'
+    overrides = {}
+    if drift == 'root':
+        roots = deepcopy(case['binding']['expected_roots']); roots[0]['inode'] += 1
+        overrides['expected_roots'] = roots
+    elif drift == 'limit':
+        overrides['expected_ledger_limit_bytes'] = case['binding']['expected_ledger_limit_bytes']+1
+    else:
+        overrides['expected_scheduler_policy_sha256'] = '0'*64
+    before = _ordinary_job_binding_state(c)
+    with pytest.raises(_ordinary_job_binding_errors()):
+        _normal_first_binding_setup(case, output, **overrides)
+    assert not output.parent.exists()
+    assert _ordinary_job_binding_state(c) == before
+
+
+def test_first_binding_setup_never_recreates_missing_scheduler(private_control):
+    c = private_control; case = _ordinary_job_binding_case(c)
+    missing = c['source'].parent/'missing-existing-scheduler.json'
+    output = c['source'].parent/'not-created-missing-setup'/'binding.json'
+    before = _ordinary_job_binding_state(c)
+    with pytest.raises(_ordinary_job_binding_errors()):
+        _normal_first_binding_setup(case, output, scheduler_state_path=missing)
+    assert not missing.exists() and not missing.with_name(missing.name+'.lock').exists()
+    assert not output.parent.exists()
+    assert _ordinary_job_binding_state(c) == before

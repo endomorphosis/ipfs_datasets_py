@@ -33,6 +33,7 @@ on:
       - "scripts/ops/legal_ir/run_owned_validation.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_validation_run_resources.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_validation_operator_config.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_validation_binding_setup.py"
       - "tests/unit/logic/test_autoformal_campaign_training_inputs.py"
       - "tests/unit/logic/test_autoformal_reviewed_context_sharing.py"
       - "tests/unit/logic/formalization/autoencoder/test_alignment_relation_*.py"
@@ -96,6 +97,7 @@ on:
       - "scripts/ops/legal_ir/run_owned_validation.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_validation_run_resources.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_validation_operator_config.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_validation_binding_setup.py"
       - "tests/unit/logic/test_autoformal_campaign_training_inputs.py"
       - "tests/unit/logic/test_autoformal_reviewed_context_sharing.py"
       - "tests/unit/logic/formalization/autoencoder/test_alignment_relation_*.py"
@@ -489,7 +491,11 @@ jobs:
           tests/unit/utils/test_cid_utils.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_storage_capacity.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_validation_operator_config.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_validation_binding_setup.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_validation_run_resources.py::test_operator_binding_saved_selection_rechecks_live_fixture \
+          tests/unit/optimizers/logic_theorem_optimizer/test_validation_run_resources.py::test_first_binding_setup_uses_real_existing_inspector_without_admission \
+          tests/unit/optimizers/logic_theorem_optimizer/test_validation_run_resources.py::test_first_binding_setup_real_resource_mismatch_refuses_output \
+          tests/unit/optimizers/logic_theorem_optimizer/test_validation_run_resources.py::test_first_binding_setup_never_recreates_missing_scheduler \
           tests/unit/optimizers/logic_theorem_optimizer/test_cycle_throughput_benchmark.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_compiler_system_promotion_gate.py \

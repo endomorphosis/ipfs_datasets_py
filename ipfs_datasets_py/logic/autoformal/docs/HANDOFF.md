@@ -5668,6 +5668,42 @@ runtime and dependency installation remain unverified.
 
 ## Reuse an approved validation binding after a restart
 
+### Prepare a binding from existing resource expectations
+
+If the host operator already has an approved binding, skip this step.
+Otherwise use the operator's existing resource records to supply the ledger
+path, limit in bytes, scheduler state path and independent policy SHA-256.
+Pass one `--expected-root` per selected storage root in ledger order.
+Each argument is a JSON object with an absolute `path` and integer
+`device` and `inode`. Choose a persistent output path in a protected
+directory outside those resources.
+
+```sh
+python -B scripts/ops/legal_ir/run_owned_validation.py \
+  --write-binding "$BINDING_OUTPUT" \
+  --resource-ledger "$LEDGER_PATH" \
+  --expected-root "$EXPECTED_ROOT_JSON" \
+  --expected-ledger-limit-bytes "$LEDGER_LIMIT_BYTES" \
+  --scheduler-state "$SCHEDULER_STATE_PATH" \
+  --expected-scheduler-policy-sha256 "$EXPECTED_POLICY_SHA256"
+```
+
+This operation checks the existing host resources in read-only mode.
+It writes the six-field V1 document and reports `binding_created`,
+`binding_path` and `binding_sha256`. If a worker loses the reply, repeat
+the same invocation. The CLI rechecks the resources and returns
+`binding_recovered` only for a private file with exactly the expected bytes.
+It never replaces a different file. A failed inspection or publication
+returns exit 78. Incompatible command modes return exit 2.
+
+Keep the operator's approval separate from the computed digest. A generated
+file grants no capacity and enables no worker until the approved selection
+is configured. A missing scheduler or a mismatched ledger requires the
+host operator to reconcile the resource records. Keep existing reservations
+and policies intact.
+
+### Save the approved selection
+
 `scripts/ops/legal_ir/run_owned_validation.py` lets the host operator save an
 approved selection once for workers that share a Unix account. Keep the
 binding document on persistent storage. Use its absolute path and the
@@ -5703,6 +5739,14 @@ higher-priority sources are absent. An incomplete or invalid pair stops
 resolution. An approved file and its independent digest are still
 required for first setup. Never infer them from a running scheduler or
 the contents of an old ledger.
+
+### Local setup verification
+
+Under LIR-01 and LIR-23, 67 setup cases passed in both normal pytest and
+the local workflow step. Five use the existing resource owners on private
+fixtures. The other 62 isolate the CLI with inspection spies. The full
+selections passed 303 and 1,611 cases respectively, with overlap. No live
+configuration was installed, scheduler initialized or job admitted.
 
 ### Configure local validation once per worker environment
 

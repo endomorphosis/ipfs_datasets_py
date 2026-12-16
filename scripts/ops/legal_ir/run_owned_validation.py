@@ -2585,6 +2585,10 @@ def _ordinary_operator_config_identity(path):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
+def _ordinary_operator_config_bytes(selection):
+    return json.dumps(selection, sort_keys=True, indent=2, allow_nan=False).encode()+b'\n'
+
+
 def _publish_ordinary_operator_config(config, selection):
     """Sync the complete selection before exposing its name to other workers.
 
@@ -2595,7 +2599,7 @@ def _publish_ordinary_operator_config(config, selection):
     _ordinary_preparation_need(hasattr(os, 'O_TMPFILE') and os.link in os.supports_dir_fd
         and os.link in os.supports_follow_symlinks,
         'saving operator configuration requires Linux anonymous file publication')
-    raw = json.dumps(selection, sort_keys=True, indent=2, allow_nan=False).encode()+b'\n'
+    raw = _ordinary_operator_config_bytes(selection)
     directory = os.open(config.parent, os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
         fd = os.open('.', os.O_TMPFILE|os.O_WRONLY, 0o600, dir_fd=directory)
@@ -2634,6 +2638,88 @@ def configure_ordinary_validation_binding(binding_path, expected_binding_sha256,
     _publish_ordinary_operator_config(config, dict(schema=ORDINARY_VALIDATION_OPERATOR_CONFIG_SCHEMA,
         binding_path=str(path), binding_sha256=expected_binding_sha256))
     return resolve_ordinary_validation_binding(environment={}, operator_config=config)
+
+
+def create_ordinary_validation_binding(binding_path, *, resource_ledger,
+        expected_roots, expected_ledger_limit_bytes, scheduler_state_path,
+        expected_scheduler_policy_sha256, inspection_timeout_seconds=5):
+    """Write a binding using only explicit operator expectations.
+
+    Inspect the existing owners without granting work or creating host state.
+    The returned digest identifies the declaration. Host approval remains separate.
+    Normal preparation and admission must recheck it before every actual run.
+    """
+    binding = dict(schema=ORDINARY_VALIDATION_EXISTING_BINDING_SCHEMA,
+        resource_ledger=str(resource_ledger) if isinstance(resource_ledger, Path) else resource_ledger,
+        expected_roots=expected_roots, expected_ledger_limit_bytes=expected_ledger_limit_bytes,
+        scheduler_state_path=str(scheduler_state_path) if isinstance(scheduler_state_path, Path) else scheduler_state_path,
+        expected_scheduler_policy_sha256=expected_scheduler_policy_sha256)
+    # Retain the caller's selected values even if it later edits its own list.
+    from copy import deepcopy
+    binding = deepcopy(binding)
+    roots, ledger, state, limit = _ordinary_preparation_binding_fields(binding)
+    for identity, path in zip(binding['expected_roots'], roots):
+        identity['path'] = str(path)
+    output = _ordinary_preparation_path(binding_path, 'new binding')
+    controls = (ledger, state, ledger.with_name(ledger.name+'.lock'),
+        state.with_name(state.name+'.lock'), _ordinary_default_operator_config_path(), *roots)
+    for resource in controls:
+        _ordinary_preparation_need(output != resource and output not in resource.parents
+            and resource not in output.parents, 'new binding overlaps selected resource')
+    _ordinary_preparation_need(type(inspection_timeout_seconds) in (int, float)
+        and math.isfinite(inspection_timeout_seconds) and 0 < inspection_timeout_seconds <= 60,
+        'finite binding inspection timeout required')
+    # Check all selected physical resources before creating any output directory.
+    host, existing, native = _ordinary_preparation_resources()
+    for path, identity in zip(roots, binding['expected_roots']):
+        _ordinary_preparation_need(host._root_identity(host._safe_path(path, directory=True)) == identity,
+            'selected existing root identity differs')
+    ledger_raw = snapshot(ledger, host.MAX_LEDGER_BYTES)
+    stored = _ordinary_preparation_decode(ledger_raw, 'existing ledger')
+    _ordinary_preparation_need(type(stored) is dict
+        and set(stored) == {'schema', 'roots', 'limit_bytes', 'reservations'}
+        and stored['schema'] == host.SCHEMA and stored['roots'] == binding['expected_roots']
+         and all(type(root['device']) is int and type(root['inode']) is int
+             for root in stored['roots'])
+        and type(stored['limit_bytes']) is int and stored['limit_bytes'] == limit
+        and type(stored['reservations']) is dict,
+        'selected existing ledger root or limit scope differs')
+    deadline = time.monotonic()+float(inspection_timeout_seconds)
+    with native.resource_admission_deadline(
+            work_deadline_monotonic=deadline, native_deadline_monotonic=deadline):
+        existing.open_existing_scheduler(state, expected_scheduler_policy_sha256, inspection_only=True)
+    _ordinary_operator_config_ancestors(output, create=True)
+    _ordinary_preparation_need(snapshot(ledger, host.MAX_LEDGER_BYTES) == ledger_raw,
+        'selected ledger changed during binding setup')
+    for path, identity in zip(roots, binding['expected_roots']):
+        _ordinary_preparation_need(host._root_identity(path) == identity,
+            'selected existing root changed during binding setup')
+    # A lost reply must not require deleting an installed declaration.
+    # Publish exclusively. A retry may recover only the identical private
+    # file, after the same fresh ledger, root and policy checks above.
+    status = 'binding_created'
+    try:
+        _publish_ordinary_operator_config(output, binding)
+    except FileExistsError:
+        status = 'binding_recovered'
+    identity = _ordinary_operator_config_identity(output)
+    frozen = snapshot(output)
+    _ordinary_preparation_need(frozen == _ordinary_operator_config_bytes(binding),
+        'published binding differs')
+    if status == 'binding_recovered':
+        # The previous publisher may have exited just after the link.
+        directory = os.open(output.parent, os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    _ordinary_preparation_need(identity == _ordinary_operator_config_identity(output),
+        'published binding changed during readback')
+    return dict(schema='owned-validation-binding-authorship/v1', status=status,
+        binding_path=str(output), binding_sha256=hashlib.sha256(frozen).hexdigest(),
+        inspection_scope='read_only_existing_resources_at_setup',
+        admitted=False, authority_granted=False, admission_attempted=False,
+        operator_configuration_installed=False)
 
 
 def resolve_ordinary_validation_binding(binding_path=None, expected_binding_sha256=None,
@@ -2832,7 +2918,44 @@ def main(argv=None):
         help='Protected persistent operator configuration (default: account home .config/ipfs-datasets/validation-binding.json)')
     parser.add_argument('--configure-binding',action='store_true',
         help='Exclusively save an explicitly selected binding/path and independent hash; never admit or run')
+    parser.add_argument('--write-binding',type=Path,
+        help='Create or recover an exact declaration after read-only inspection of selected resources')
+    parser.add_argument('--expected-root',action='append',
+        help='Exact JSON object with path, device and inode; repeat for each selected root')
+    parser.add_argument('--expected-ledger-limit-bytes',type=int)
+    parser.add_argument('--scheduler-state',type=Path)
+    parser.add_argument('--expected-scheduler-policy-sha256')
     args = parser.parse_args(argv)
+    author_fields = (args.expected_root, args.expected_ledger_limit_bytes,
+        args.scheduler_state, args.expected_scheduler_policy_sha256)
+    if args.write_binding is None and any(value is not None for value in author_fields):
+        parser.error('binding authoring fields require --write-binding')
+    if args.write_binding is not None:
+        if any((args.configure_binding, args.binding_status, args.operator_config is not None,
+                args.binding is not None, args.expected_binding_sha256 is not None,
+                args.request is not None, args.expected_request_sha256 is not None,
+                args._child, args.job is not None, args.expected_job_sha256 is not None,
+                args.prepared_request is not None, args.prepare_only)):
+            parser.error('write-binding cannot be mixed with configuration, job or execution modes')
+        if args.resource_ledger is None or any(value is None for value in author_fields):
+            parser.error('write-binding requires a ledger, exact roots, limit, scheduler state and policy hash')
+        try:
+            _ordinary_preparation_need(len(args.expected_root) <= 64
+                and all(len(value.encode('utf-8')) <= 32768 for value in args.expected_root),
+                'bounded expected root declarations required')
+            roots = [_ordinary_preparation_decode(value, 'expected root') for value in args.expected_root]
+            result = create_ordinary_validation_binding(args.write_binding,
+                resource_ledger=args.resource_ledger, expected_roots=roots,
+                expected_ledger_limit_bytes=args.expected_ledger_limit_bytes,
+                scheduler_state_path=args.scheduler_state,
+                expected_scheduler_policy_sha256=args.expected_scheduler_policy_sha256)
+        except (ValueError, OSError, ImportError, RuntimeError, KeyError) as error:
+            result = dict(schema='owned-validation-binding-authorship/v1',
+                status='binding_creation_failed', error_type=type(error).__name__, error=str(error)[:512],
+                admitted=False, authority_granted=False, admission_attempted=False,
+                operator_configuration_installed=False)
+        print(json.dumps(result, sort_keys=True, allow_nan=False))
+        return 0 if result['status'] in ('binding_created', 'binding_recovered') else 78
     if args.configure_binding:
         if any((args.binding_status, args.request is not None,
                 args.expected_request_sha256 is not None, args.resource_ledger is not None,

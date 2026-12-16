@@ -2,6 +2,15 @@
 
 ## Validation binding across worker restarts
 
+The same CLI can write the initial six-field document with
+`--write-binding`. It checks explicit root identities, ledger size limit
+and policy digest against the existing resource owners. It never
+infers trust from defaults or creates a scheduler. The writer publishes
+the complete file exclusively. After a lost reply, a retry checks the
+resources again, requires identical bytes at the protected path and
+syncs the parent directory. Document creation, configuration and
+admission remain separate operations.
+
 The ordinary validation CLI resolves its existing V5 resource binding
 from a complete explicit pair, the two worker environment values, or an
 account-owned selection, in that order. Missing or invalid members of a
