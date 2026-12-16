@@ -1124,3 +1124,186 @@ def test_retrieved_payload_metrics_require_an_independent_index_handoff_pair(mis
         "expected_current_index_handoff_sha256": "a" * 64}
     with pytest.raises(ValueError, match="index handoff and independent digest must be supplied together"):
         owner.evaluate_complete_norm_retrieval_rankings(rankings, references, bank, **options(), **offered)
+
+
+def _paired_rule_window_fixture(window_kind="deadline", different_scope="subject"):
+    from copy import deepcopy
+
+    windows = {
+        "deadline": ({"deadline": "2026-02-01"}, {"deadline": "2026-03-01"}),
+        "start_end": ({"start": "2026-01-01", "end": "2026-02-01"},
+                      {"start": "2027-01-01", "end": "2027-02-01"}),
+        "duration": ({"duration": "30 days"}, {"duration": "60 days"}),
+        "within": ({"within": "1 month"}, {"within": "2 months"}),
+    }
+    left_window, right_window = windows[window_kind]
+    left = {"id": "left", "modality": "obligation", "subject": "Agency",
+            "action": "provide notice", "condition": "when registered",
+            "temporal_window": deepcopy(left_window)}
+    right = deepcopy(left)
+    right["id"] = "right"
+    right["temporal_window"] = deepcopy(right_window)
+    right[different_scope] = {
+        "subject": "Court", "action": "review petition", "modality": "permission",
+        "condition": "when petitioned", "exception": "unless exempt",
+    }[different_scope]
+    return {"rules": [left, right], "round_trip": {
+        "decompiled": "reported fictional two-rule observations",
+        "recompiled_ir": "reported fictional two-rule observations"}}
+
+
+@pytest.mark.parametrize("window_kind,different_scope", [
+    ("deadline", "subject"), ("start_end", "subject"),
+    ("duration", "subject"), ("within", "subject"),
+    ("deadline", "action"), ("deadline", "modality"),
+    ("deadline", "condition"), ("deadline", "exception"),
+])
+def test_temporal_agreement_keeps_supported_windows_bound_to_owning_rule(window_kind, different_scope):
+    from copy import deepcopy
+
+    reference = _paired_rule_window_fixture(window_kind, different_scope)
+    changed = deepcopy(reference)
+    changed["rules"][0]["temporal_window"], changed["rules"][1]["temporal_window"] = (
+        changed["rules"][1]["temporal_window"], changed["rules"][0]["temporal_window"])
+    result = evaluate_legal_ir_semantic_equivalence(reference, changed, family="deontic")
+
+    assert result.complete is True
+    assert result.detail["raw_input_coverage"]["reference_unsupported_paths"] == []
+    assert result.detail["raw_input_coverage"]["candidate_unsupported_paths"] == []
+    assert result.scores[TEMPORAL_WINDOW_AGREEMENT] < 1.0
+    assert all(score == 1.0 for name, score in result.scores.items()
+               if name != TEMPORAL_WINDOW_AGREEMENT)
+    baseline = {"view_family_metrics": {"deontic": {
+        "reference_ir": reference, "candidate_ir": deepcopy(reference)}}}
+    candidate = {"view_family_metrics": {"deontic": {
+        "reference_ir": reference, "candidate_ir": changed}}}
+    report = compare_legal_ir_semantic_equivalence(baseline, candidate,
+        config=SemanticEquivalenceConfig(families=("deontic",)))
+    assert report.accepted is False
+    assert TEMPORAL_WINDOW_AGREEMENT in report.family_results["deontic"].threshold_failures
+
+
+@pytest.mark.parametrize("reorder,rename", [(False, False), (True, False),
+                                          (False, True), (True, True)])
+def test_temporal_rule_association_preserves_rule_order_and_id_independence(reorder, rename):
+    from copy import deepcopy
+
+    reference = _paired_rule_window_fixture()
+    candidate = deepcopy(reference)
+    if reorder:
+        candidate["rules"].reverse()
+    if rename:
+        for index, rule in enumerate(candidate["rules"]):
+            rule["id"] = "renumbered-" + str(index)
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert result.complete is True
+    assert all(score == 1.0 for score in result.scores.values())
+    baseline = {"view_family_metrics": {"deontic": {
+        "reference_ir": reference, "candidate_ir": deepcopy(reference)}}}
+    offered = {"view_family_metrics": {"deontic": {
+        "reference_ir": reference, "candidate_ir": candidate}}}
+    report = compare_legal_ir_semantic_equivalence(baseline, offered,
+        config=SemanticEquivalenceConfig(families=("deontic",)))
+    assert report.accepted is True
+
+
+@pytest.mark.parametrize("location", ["root", "rule"])
+def test_temporal_rule_associations_do_not_bind_ignored_metadata(location):
+    from copy import deepcopy
+
+    reference = _paired_rule_window_fixture()
+    records = [{"label": "log-one", "temporal_window": {"deadline": "2030-01-01"}},
+               {"label": "log-two", "temporal_window": {"deadline": "2030-02-01"}}]
+    container = reference if location == "root" else reference["rules"][0]
+    container["metadata"] = {"records": records}
+    candidate = deepcopy(reference)
+    offered = candidate if location == "root" else candidate["rules"][0]
+    rows = offered["metadata"]["records"]
+    rows[0]["temporal_window"], rows[1]["temporal_window"] = (
+        rows[1]["temporal_window"], rows[0]["temporal_window"])
+
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert result.complete is True
+    assert result.detail["raw_input_coverage"]["reference_unsupported_paths"] == []
+    assert result.detail["raw_input_coverage"]["candidate_unsupported_paths"] == []
+    assert all(score == 1.0 for score in result.scores.values())
+
+
+def test_temporal_observation_walk_grows_linearly_with_nested_metadata():
+    def counted_walk(depth):
+        visits = [0]
+
+        class ObservedDict(dict):
+            def items(self):
+                visits[0] += 1
+                return super().items()
+
+        nested = ObservedDict({"duration": "30 days"})
+        for _ in range(depth):
+            nested = ObservedDict({"temporal_window": nested})
+        reference = _paired_rule_window_fixture()
+        reference["metadata"] = {"nested": nested}
+        result = evaluate_legal_ir_semantic_equivalence(reference, reference, family="deontic")
+        assert result.complete is True
+        assert all(score == 1.0 for score in result.scores.values())
+        return visits[0]
+
+    shallow = counted_walk(4)
+    deeper = counted_walk(8)
+    # Roughly doubling input nodes must not multiply traversal work exponentially.
+    assert deeper <= 3 * shallow, (shallow, deeper)
+
+
+def _assert_temporal_exchange_rejected(reference, candidate):
+    # Even an explicitly reported perfect score must yield to the actual pair.
+    pair = {**_all_semantic_scores(), "reference_ir": reference, "candidate_ir": candidate}
+    result = semantic_equivalence_from_metrics(pair, family="deontic")
+    assert result.complete
+    assert result.scores[TEMPORAL_WINDOW_AGREEMENT] < 1.0
+    assert result.scores[STRUCTURAL_EQUIVALENCE] == 1.0
+    baseline = {"view_family_metrics": {"deontic": {**pair, "candidate_ir": deepcopy(reference)}}}
+    offered = {"view_family_metrics": {"deontic": pair}}
+    report = compare_legal_ir_semantic_equivalence(
+        baseline, offered, config=SemanticEquivalenceConfig(families=("deontic",))
+    )
+    assert not report.accepted
+    assert TEMPORAL_WINDOW_AGREEMENT in report.family_results["deontic"].threshold_failures
+
+
+@pytest.mark.parametrize("windows", [
+    ({"before": "2026-04-01"}, {"deadline": "2026-04-01"}),
+    ({"duration": "30 days"}, {"within": "30 days"}),
+    ({"end": "2026-05-01", "deadline": "2026-03-01"},
+     {"end": "2026-05-01", "deadline": "2026-04-01"}),
+    ({"duration": "30 days after filing"}, {"duration": "30 days after service"}),
+], ids=["date-role", "duration-role", "additional-date", "trigger"])
+def test_rule_temporal_agreement_preserves_each_reported_field(windows):
+    reference = _paired_rule_window_fixture()
+    for rule, window in zip(reference["rules"], windows, strict=True):
+        rule["temporal_window"] = window
+    candidate = deepcopy(reference)
+    first, second = candidate["rules"]
+    first["temporal_window"], second["temporal_window"] = windows[::-1]
+
+    _assert_temporal_exchange_rejected(reference, candidate)
+
+
+def test_temporal_agreement_preserves_repeated_clause_windows():
+    reference = _paired_rule_window_fixture()
+    left, right = reference["rules"]
+    right["temporal_window"] = deepcopy(left["temporal_window"])
+    for rule in (left, right):
+        other = deepcopy(rule)
+        other["id"] += "-alternate"
+        other["temporal_window"] = {"duration": "20 days"}
+        reference["rules"].append(other)
+    # Both clauses already have both reported windows. Only the counts change.
+    for rule in (left, reference["rules"][3]):
+        repeat = deepcopy(rule)
+        repeat["id"] += "-repeat"
+        reference["rules"].append(repeat)
+    candidate = deepcopy(reference)
+    a, b = candidate["rules"][-2:]
+    a["temporal_window"], b["temporal_window"] = b["temporal_window"], a["temporal_window"]
+
+    _assert_temporal_exchange_rejected(reference, candidate)

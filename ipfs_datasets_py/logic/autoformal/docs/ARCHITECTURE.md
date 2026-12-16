@@ -841,3 +841,20 @@ The [parent-bound norm project consumer](guides/legal_corpus_definition_use_lake
 ## Complete native384 parent composition — 2026-11-11
 
 The explicit byte-weighted mean/L2/float32 composition now produces six parent vectors from all92 actual GTE chunks covering six complete fictional formal IRs. All364 cases across five whole owning files pass with zero skips; original Source/native/process custody closes and the32MiB promise is durably released. Independent orthogonal geometry checks480:360 weights against float32(0.8,0.6); missing chunks and cancelled means remain unavailable, and existing native receipt normalization refusal stays upstream. Raw chunk vectors and raw512-token policy are unchanged. The DATA lane has its own complete_chunk_composition stage, pinned model/profile and upstream mean identity, and grants no execution or semantic authority. It performs no numerical replay itself. The existing raw-only reviewed route still refuses composed data until an explicit reviewed opt-in is implemented. Mean pooling is a fixed baseline, loses order information and has no established legal retrieval quality. The missing-API baseline and363-pass/one test-boundary failure remain preserved with their original promises. The existing CI contracts command and both triggers include the fifth owner test file; hosted CI is unqualified. Next: explicit reviewed TRAIN composition route, actual source/formal masked fit and frozen lexical/raw/aligned comparisons. Real statutory review, pretrained decoder quality, corpus/Lean admission and protected-root permission tests remain open. [Exact original evidence](../../../../workspace/test-logs/federal-corpus-audits/legal-ir-peer-revision-reconciliation-20261109-v01/legal-native384-composition-source-v01/qualification-summary.json).
+
+## Temporal agreement for reported rules
+
+The semantic evaluator measures a time limit in the context of its rule.
+For example, if a report says Agency must act by February 1 and Court by
+March 1, exchanging those dates changes the score even though both dates
+still appear in the report.
+
+The evaluator keeps the global date and duration observations. For each
+direct `rules[*].temporal_window` with reported fields, it also records a
+normalized structural signature of the rule, including every reported
+window field. Occurrence numbers distinguish repeated identical records.
+The existing normalization excludes rule IDs and metadata, so reordering
+the rules or renumbering their IDs preserves the result. This comparison
+retains reported text such as the event that starts a period. It does not
+compute the legal deadline or resolve an ambiguous trigger. Unmeasured
+temporal fields still withhold complete temporal credit.

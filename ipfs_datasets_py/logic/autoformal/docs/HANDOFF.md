@@ -6228,3 +6228,26 @@ alongside its 1,219 existing cases, with four native tests deselected.
 The focused run and workflow results overlap. Both used pytest with
 `-c /dev/null --noconftest`. These are software tests on authored examples.
 No new legal review, proof, model quality or corpus eligibility follows.
+
+## Bind reported temporal windows to their rules
+
+LIR-23 now checks which reported rule carries each time limit. A candidate
+that exchanged Agency and Court deadlines previously received full credit
+because both dates were present. The [semantic evaluator](../../../optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py)
+also distinguishes a duration after filing from the same duration after
+service, preserves additional reported bounds and counts repeated
+rule-window pairs. Renaming rule IDs or changing the order of the rules
+keeps the score unchanged.
+
+On December 16, 2026 the original scorer failed eight of 157 cases.
+A first correction based on parsed dates and durations still failed five
+of 27 focused controls. The final local run passed 367 cases, including
+162 semantic metric tests, 104 external benchmark tests and 101 promotion
+tests. All five additional controls check both a supplied perfect score
+and the resulting promotion decision. The previous 367-case run overlaps
+this one. The invocation used pytest with `-c /dev/null --noconftest`.
+The existing reviewed retrieval workflow selects the complete metric
+module. The other retrieval steps and model fixtures were outside this run.
+
+This measures reported legacy fields. Statutory meaning, interpretation of
+relative time, canonical typed-IR validity and proof remain separate.

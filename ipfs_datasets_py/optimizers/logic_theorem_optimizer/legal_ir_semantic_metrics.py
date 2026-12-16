@@ -1151,6 +1151,23 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
                 windows.add(_duration_like(match.group(0)) or _normalize_text(match.group(0)))
 
     visit(value)
+
+    # Bind each direct rule to its full reported window. Parsed dates alone
+    # lose field names, additional bounds and phrases such as "after filing".
+    # Use the existing normalization so renumbering or reordering rules is
+    # harmless. Distinguish repeated occurrences before taking the set.
+    rules = value.get("rules") if isinstance(value, Mapping) else None
+    if isinstance(rules, Sequence) and not isinstance(rules, (str, bytes, bytearray)):
+        counts: dict[str, int] = {}
+        for rule in rules:
+            if not isinstance(rule, Mapping):
+                continue
+            window = rule.get("temporal_window")
+            if not isinstance(window, Mapping) or not window:
+                continue
+            signature = _stable_hash(sorted(_structural_signature(rule)))
+            counts[signature] = counts.get(signature, 0) + 1
+            windows.add(f"rule-bound:{signature}:{counts[signature]}")
     return frozenset(windows)
 
 
