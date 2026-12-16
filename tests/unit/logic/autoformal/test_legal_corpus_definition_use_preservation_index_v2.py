@@ -397,6 +397,53 @@ def test_exact_readback_refuses_integrity_valid_payload_substitution(base, input
         lookup(store, base, inputs["fol"], projections["fol"])
 
 
+@pytest.mark.parametrize("stage", ("put", "get"))
+def test_official_index_refuses_changes_to_the_proposed_entry_during_store_io(
+        stage, base, inputs, projections, no_execution):
+    def change_observation(entry):
+        changed = replace(entry, diagnostics=("changed after projection",), entry_digest="")
+        object.__setattr__(entry, "diagnostics", changed.diagnostics)
+        object.__setattr__(entry, "entry_digest", changed.entry_digest)
+        assert entry.verify_integrity() is entry
+
+    class ChangingStore(CountingStore):
+        def put(self, entry, **kwargs):
+            self.proposed = entry
+            if stage == "put":
+                change_observation(entry)
+            return super().put(entry, **kwargs)
+
+        def get(self, key, **kwargs):
+            stored = super().get(key, **kwargs)
+            if stage == "get":
+                change_observation(self.proposed)
+                change_observation(stored)
+            return stored
+
+    store = ChangingStore()
+    with pytest.raises(ValueError, match="observational index entry changed across store I/O"):
+        write(store, base, inputs["fol"])
+    assert store.proposed.entry_digest != projections["fol"].entry.entry_digest
+    assert store.stats()["writes"] == 1
+
+
+def test_official_index_refuses_a_miss_when_the_selected_key_changes(
+        base, inputs, projections, no_execution):
+    class ChangingLookup(CountingStore):
+        def lookup(self, key, **kwargs):
+            miss = super().lookup(key, **kwargs)
+            assert miss.hit is False
+            object.__setattr__(key, "tree_digest", "sha256:" + "9" * 64)
+            assert key.digest != miss.key_digest
+            return miss
+
+    store = ChangingLookup()
+    with pytest.raises(ValueError, match="observational index entry changed across store I/O"):
+        lookup(store, base, inputs["fol"], projections["fol"])
+    assert store.calls == ["lookup"]
+    assert store.stats()["writes"] == 0
+
+
 def test_review_change_during_store_io_prevents_success_receipt(base, inputs, no_execution):
     reviews = deepcopy(inputs["fol"]["review_inputs"])
     class MutatingStore(CountingStore):

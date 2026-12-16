@@ -61,6 +61,12 @@ complete entry, and replays again. A genuine missing entry returns `None`.
 Expired, incompatible or corrupt hits refuse explicitly. Profile or source
 search results cannot replace the complete expected key.
 
+Both operations check the live entry against its sealed projection after each
+store callback. Successful readback requires the exact projected entry, even
+when the returned entry is internally consistent on its own. A
+lookup whose selected key changes during the callback raises before returning
+a miss. These checks cover the proposed entry as well as the store's response.
+
 Write and lookup accept a bounded explicit `now` or use current wall time.
 Query time must not precede entry creation, and normal store expiration remains
 effective. Use the same explicit creation time to reproduce an entry identity.
