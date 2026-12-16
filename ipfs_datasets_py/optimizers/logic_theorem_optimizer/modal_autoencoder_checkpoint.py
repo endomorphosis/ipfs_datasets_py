@@ -1973,9 +1973,9 @@ class CheckpointLifecycleStore:
                     )
                 promoted = self.get(expected_current)
                 prior = self.get(prior_checkpoint_id)
-                if prior.lifecycle_state not in {"superseded", "promoted", "admitted"}:
+                if prior.lifecycle_state != "superseded":
                     raise IRCheckpointLifecycleError(
-                        "rollback target is not an admitted prior pointer"
+                        "rollback target must be a previously current, superseded checkpoint"
                     )
                 fence = current.fence + 1
                 rollback_outcome = IRCheckpointSideOutcome(

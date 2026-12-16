@@ -762,6 +762,36 @@ def test_reject_and_rollback_are_recorded_side_outcomes(tmp_path: Path) -> None:
     assert any(item.kind == "rollback_receipt" for item in rolled.outcomes)
 
 
+def test_rollback_refuses_admitted_checkpoint_that_was_never_current(
+    tmp_path: Path,
+) -> None:
+    store = CheckpointLifecycleStore(tmp_path / "lifecycle")
+    original, current, admitted = (
+        store.create(_semantic_manifest(f"ir:checkpoint:{name}")).manifest.checkpoint_id
+        for name in ("original", "current", "admitted")
+    )
+    for checkpoint_id in (original, current, admitted):
+        _advance(store, checkpoint_id, "admitted")
+    store.promote(_promotion(original, current))
+    promotion = store.promote(_promotion(current, original, expected=original))
+    admitted_manifest = store.get(admitted)
+    prior_manifest = store.get(original)
+    previous_outcomes = set(store.outcomes_dir.iterdir())
+
+    with pytest.raises(IRCheckpointLifecycleError, match="rollback target"):
+        store.rollback(
+            expected_current=current,
+            prior_checkpoint_id=admitted,
+            reason="operator-rollback",
+        )
+
+    assert store.current_pointer() == promotion.pointer
+    assert store.get(current) == promotion.manifest
+    assert store.get(admitted) == admitted_manifest
+    assert store.get(original) == prior_manifest
+    assert set(store.outcomes_dir.iterdir()) == previous_outcomes
+
+
 def test_exclusive_keys_and_incomplete_identities_fail_closed(tmp_path: Path) -> None:
     store = CheckpointLifecycleStore(tmp_path / "lifecycle")
     assert CHECKPOINT_WRITE_KEY == "checkpoint-write"

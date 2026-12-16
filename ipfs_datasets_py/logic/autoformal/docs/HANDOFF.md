@@ -5568,6 +5568,14 @@ The viewer verifier runs before the existing final replay and identity checks of
 
 The existing shared-state transaction guard fences the initial committed receipt snapshot. Active writers leave terminal duplicate decisions to the existing owned recheck. A rollback allows an explicit later caller attempt. Committed receipts remain idempotent. [Exact qualification evidence](/tmp/Guide670-P7-inflight-receipt-ordinary38-on8Sk7bX/actual-composed-qualification-Evidence671.json)
 
+### Restore only previously current checkpoints
+
+Checkpoint rollback requires a superseded checkpoint. A checkpoint that has
+only reached admission still requires a promotion decision before it can become
+current. The refusal preserves the current pointer, checkpoint manifests and
+outcome receipts. The existing rollback to a superseded checkpoint remains
+covered by the local software suite using fictional manifests.
+
 
 ## Evidence672 — Qualify the complete installed-Lean preservation roster and retain both counted packet families
 
