@@ -55,6 +55,13 @@ def _vector_map_snapshot(vectors, identities):
     return copied
 
 
+def _query_snapshot(vector, dimension):
+    _base._require(type(vector) in (list, tuple), "ordinary source query vector required")
+    snapshot = tuple(vector[:dimension + 1])
+    _base._require(len(snapshot) == dimension, "query and admitted candidate geometry dimensions differ")
+    return snapshot
+
+
 def prepare_hybrid_candidate_pair(candidates, *, source_candidate_vectors, formal_candidate_vectors) -> PreparedHybridCandidatePair:
     """Bind two immutable geometries to the same complete canonical targets.
 
@@ -160,7 +167,9 @@ def rerank_hybrid_policies(query_id, source_query_vector, formal_query_vector, p
     All new policies select using formal cosine, not reciprocal-rank scores.
     """
     _base._require(type(pair) is PreparedHybridCandidatePair, "factory-admitted hybrid candidate pair required")
-    _base._require(type(policies) in (list, tuple) and 1 <= len(policies) <= len(POLICIES)
+    _base._require(type(policies) in (list, tuple), "unique supported hybrid policies required")
+    policies = tuple(policies[:len(POLICIES) + 1])
+    _base._require(1 <= len(policies) <= len(POLICIES)
                    and all(type(policy) is str and policy in POLICIES for policy in policies)
                    and len(set(policies)) == len(policies), "unique supported hybrid policies required")
     _base._require(type(top_k) is int and type(shortlist) is int and type(head_budget) is int
@@ -168,6 +177,8 @@ def rerank_hybrid_policies(query_id, source_query_vector, formal_query_vector, p
                    "bounded top_k <= final shortlist <= head budget required")
     _base._require("quota_formal" not in policies or shortlist % 2 == 0, "quota discovery needs an even final budget")
     _base._require(type(rrf_k) is int and 1 <= rrf_k <= 4096, "bounded positive reciprocal-rank offset required")
+    source_query_vector = _query_snapshot(source_query_vector, pair.source_candidates.dimension)
+    formal_query_vector = _query_snapshot(formal_query_vector, pair.formal_candidates.dimension)
     snapshot, probabilities, argmax = _joint._prediction_snapshot(predicted_facets)
     complete_source = _base.rerank_candidates(query_id, source_query_vector, pair.source_candidates, policy="cosine",
                                              top_k=pair.candidate_count, shortlist=pair.candidate_count,
@@ -191,6 +202,7 @@ def rerank_hybrid_policies(query_id, source_query_vector, formal_query_vector, p
               "source_cosine_similarity": source_scores[identity], "formal_cosine_similarity": formal_scores[identity],
               "source_rank": source_ranks.get(identity), "formal_rank": formal_ranks.get(identity), "rrf_score": rrf[identity]}
              for identity in fusion_order]
+    union_sha256 = _base._digest(union)
     controls = {}
     for policy, query, prepared in (("source_only", source_query_vector, pair.source_candidates),
                                     ("formal_only", formal_query_vector, pair.formal_candidates)):
@@ -218,8 +230,10 @@ def rerank_hybrid_policies(query_id, source_query_vector, formal_query_vector, p
             "schema": SCHEMA, "head_budget": head_budget, "source_head_budget": head_budget,
             "formal_head_budget": head_budget, "final_budget": shortlist, "top_k": top_k,
             "shortlist": final_pool, "shortlist_count": len(final_pool), "candidate_count": pair.candidate_count,
-            "source_head_shortlist": source_head, "formal_head_shortlist": formal_head,
-            "unpruned_union": union, "unpruned_union_count": len(union), "unpruned_union_sha256": _base._digest(union),
+            "source_head_shortlist": [item.copy() for item in source_head],
+            "formal_head_shortlist": [item.copy() for item in formal_head],
+            "unpruned_union": [item.copy() for item in union],
+            "unpruned_union_count": len(union), "unpruned_union_sha256": union_sha256,
             "consulted_heads": consulted,
             "upstream_discovery_budget": head_budget * len(consulted),
             "upstream_candidates_consulted": sum(len(source_head if head == "source" else formal_head) for head in consulted),

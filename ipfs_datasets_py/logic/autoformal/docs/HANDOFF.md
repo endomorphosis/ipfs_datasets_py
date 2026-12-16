@@ -6378,6 +6378,21 @@ These checks supply no real statutory review or proof.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/reviewed-retrieval-json-qualification.json.DATA)
 
+## Keep hybrid retrieval queries and diagnostic records consistent
+
+Hybrid retrieval freezes the two query vectors and the policy list before
+discovery. The cosine heads, fixed controls and selection traces use those
+captured inputs throughout the batch. Separate policy traces have their own
+copies of head and union rows. The experiment also returns separate rows
+for shortlist and union diagnostics so those consumers can annotate their
+records independently.
+
+Five authored regressions reproduced the previous input and output aliasing.
+All 87 selected software cases passed. A comparison against the published
+implementation reproduced 15 identical policy rankings and traces for
+unchanged inputs across both supported embedding widths. The five cases
+that build numerical predecessor artifacts remain outside this run.
+
 ## LIR-23 · Account for incomplete cycle histories
 
 The cycle throughput reducer marked a 64-span diagnostic sample complete

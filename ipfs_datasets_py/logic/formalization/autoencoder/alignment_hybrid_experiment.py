@@ -96,8 +96,10 @@ def rank_hybrid_pair(query_ids, source_queries, formal_queries, candidates,
                 _require(union == trace["unpruned_union"], "policies must share the same unpruned two-head union")
             policy = row["policy"]
             rankings[policy].append({"id": row["id"], "retrieved": row["retrieved"], "selection_trace": trace})
-            shortlists[policy].append({"id": row["id"], "retrieved": trace["shortlist"]})
-        unions.append({"id": identity, "retrieved": union})
+            shortlists[policy].append({
+                "id": row["id"], "retrieved": [item.copy() for item in trace["shortlist"]],
+            })
+        unions.append({"id": identity, "retrieved": [item.copy() for item in union]})
     return rankings, shortlists, unions
 
 

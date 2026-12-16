@@ -142,6 +142,10 @@ def test_pair_ranking_boundary_has_no_query_targets_and_keeps_equal_unique_budge
     assert {item["candidate_id"] for item in shortlists["source_only"][0]["retrieved"]} == {"a", "b"}
     assert {item["candidate_id"] for item in shortlists["formal_only"][0]["retrieved"]} == {"c", "d"}
     assert len(union_rows) == 1 and len(union_rows[0]["retrieved"]) == 4
+    ranking_digest = digest(rankings)
+    shortlists["source_only"][0]["retrieved"][0]["candidate_id"] = "local-shortlist-annotation"
+    union_rows[0]["retrieved"][0]["candidate_id"] = "local-union-annotation"
+    assert digest(rankings) == ranking_digest
     with pytest.raises(TypeError):
         subject.rank_hybrid_pair(*args, query_targets=[target("executor", "register")])
     with pytest.raises(ValueError):
