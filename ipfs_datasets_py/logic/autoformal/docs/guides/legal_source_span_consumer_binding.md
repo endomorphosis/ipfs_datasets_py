@@ -118,6 +118,12 @@ zero-latent supervised profile above. A permitted training example may
 contain its own complete typed expression and governing definitions.
 It must never supply the answer to a held-out query.
 
+The reviewed joint retriever uses the independently pinned split view from
+the start of retrieval. For a fingerprinted split, it recomputes the
+held-out query's token-set or Unicode fingerprint from the exact text
+submitted for ranking. An omitted or substituted fingerprint stops
+ranking. Older unprofiled split views still use their content-hash check.
+
 Before the producer receives context, `evaluate_reviewed_source_span_producer_artifact`
 checks it against the held-out references. When comparing saved reports,
 `compare_reviewed_source_span_retention` checks the recorded examples again

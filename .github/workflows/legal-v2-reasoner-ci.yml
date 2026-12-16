@@ -1039,6 +1039,8 @@ jobs:
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_closure_requires_exact_reviewed_source_version_bytes
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_refuses_hf_graph_different_from_independently_reviewed_graph
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_reviewed_hf_graph_allows_optional_legal_id
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_refuses_viewer_text_different_from_reviewed_law
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_viewer_corpus_may_include_unselected_sources
             )
             ;;
           *)

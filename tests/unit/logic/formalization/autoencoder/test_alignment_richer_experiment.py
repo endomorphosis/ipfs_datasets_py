@@ -324,6 +324,62 @@ def test_development_target_mutation_cannot_change_construction_training_vocabul
         second["summaries"]["development"]["positive_exact_authored_ir"] + 1)
 
 
+@pytest.mark.parametrize("damage", ["input_hash", "source", "request", "vocabulary",
+                                    "missing_context", "foreign_context", "panel_reference"])
+def test_foreign_construction_cannot_score_as_the_selected_panel_input(configured_study, monkeypatch, damage):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.formalization.autoencoder import alignment_richer_evaluation as evaluation
+    from ipfs_datasets_py.logic.formalization.autoencoder import alignment_richer_panel as panel_owner
+
+    config_path, workspace = configured_study
+    output = workspace / "substituted-construction"
+    construct = subject.construct_panel_sources
+    score = evaluation.score_authored_reference
+    reference_reads = []
+
+    def observed_score(*args, **kwargs):
+        reference_reads.append(True)
+        return score(*args, **kwargs)
+
+    def substitute_after_dispatch(panel, vocabulary, deadline):
+        results = construct(panel, vocabulary, deadline)
+        context_case = damage in {"missing_context", "foreign_context"}
+        index = next(i for i, row in enumerate(panel["rows"])
+                     if row["split"] == "validation"
+                     and row["row_kind"] == ("explicit_context" if context_case else "positive"))
+        row = panel["rows"][index]
+        if damage == "input_hash":
+            results[index]["input_sha256"] = "a" * 64
+        elif damage == "panel_reference":
+            rule = row["target"]["rules"][0]
+            rule["modality"] = {"O": "P", "P": "F", "F": "O"}[rule["modality"]]
+            row["target_sha256"] = digest(row["target"])
+            panel["integrity"] = panel_owner._integrity(panel)
+            panel_owner.validate_alignment_richer_panel(panel)
+        else:
+            alternative_source = "The clerk must retain the certificate."
+            source = alternative_source if damage == "source" else row["source_text"]
+            foreign_id = "foreign-request" if damage == "request" else row["id"]
+            if damage == "vocabulary":
+                vocabulary = replace(vocabulary, actors=(*vocabulary.actors, "foreign_actor"))
+            premises = ()
+            if damage == "foreign_context":
+                assert row["context"]["text"] != alternative_source
+                premises = ({"id": row["id"] + ":context", "text": alternative_source},)
+            results[index]["construction"] = evaluation.construct_source(
+                source, vocabulary, request_id=foreign_id, context_premises=premises,
+                requires_context_resolution=damage == "foreign_context",
+            )
+        return results
+
+    monkeypatch.setattr(evaluation, "score_authored_reference", observed_score)
+    monkeypatch.setattr(subject, "construct_panel_sources", substitute_after_dispatch)
+    with pytest.raises(ValueError, match="selected panel|panel changed"):
+        subject.run_richer_experiment(config_path, ROOT, workspace, output)
+    assert reference_reads == [] and not output.exists()
+
+
 def test_deadline_before_construction_cannot_publish_completed_evidence(configured_study, monkeypatch):
     config_path, workspace = configured_study
     clock_values = iter([0., 1000.])
