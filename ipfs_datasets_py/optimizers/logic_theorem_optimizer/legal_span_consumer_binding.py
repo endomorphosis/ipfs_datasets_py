@@ -125,6 +125,13 @@ def _text(value, label, maximum):
              label + " requires bounded nonempty text")
 
 
+def _require_split_row_id(value):
+    # The split owner strips whitespace when authorizing use. Require the
+    # exact same ID for the earlier source lookup and the permission check.
+    _text(value, "row id", 512)
+    _require(value == value.strip(), "row id must not contain surrounding whitespace")
+
+
 def _implementation(span):
     _require(hashlib.sha256(Path(__file__).read_bytes()).hexdigest() == _SOURCE_AT_IMPORT,
              "consumer binding source changed since import")
@@ -202,7 +209,7 @@ def prepare_source_span_consumer_binding(rows, *, expected_rows_sha256, split_ma
     records, identifiers, sources = [], set(), set()
     for index, (row, eligibility_row, exposure_row) in enumerate(zip(rows_copy, eligibility, exposure)):
         _closed(row, _ROW_FIELDS, "zero-latent span row")
-        _text(row["id"], "row id", 512)
+        _require_split_row_id(row["id"])
         _require(row["id"] not in identifiers, "unique row IDs required")
         _text(row["source_text"], "source_text", MAX_BYTES)
         _require(row["source_text"] not in sources, "distinct exact source_text required")
@@ -625,7 +632,7 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
     records, identifiers, unit_ids = [], set(), set()
     for index, (row, exposure_row) in enumerate(zip(rows_copy, exposure)):
         _closed(row, _REVIEWED_ROW_FIELDS, "reviewed complete typed row")
-        _text(row["id"], "row id", 512)
+        _require_split_row_id(row["id"])
         _text(row["unit_id"], "row unit id", 512)
         _require(row["id"] not in identifiers and row["unit_id"] not in unit_ids,
                  "unique row and reviewed unit IDs required")

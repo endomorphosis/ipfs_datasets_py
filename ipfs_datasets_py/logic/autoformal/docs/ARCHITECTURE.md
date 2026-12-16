@@ -26,7 +26,15 @@ run a model. See [worker setup](HANDOFF.md#reuse-an-approved-validation-binding-
 
 ## Current Lean verifier profile
 
-New accepted Lean receipts and proof-cache reuse require `lean-kernel-verification/v4`. This profile treats LF and CRLF as record boundaries and preserves Unicode separators inside JSON strings. The receipt format remains `lean-kernel-receipt/v3` and the adapter remains `LeanKernelBackend@1`. Archived v2 and v3 verifier records retain their original identities and cannot authorize reuse. See [current acceptance rules](HANDOFF.md#lean-diagnostic-records-and-cache-reuse) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
+New accepted Lean receipts and proof-cache reuse require `lean-kernel-verification/v5`. A single bound dependency report must appear on stdout. The verifier also checks decoded JSON diagnostics on stderr so that Unicode escapes cannot conceal a second report. LF and CRLF delimit records, and Unicode separators inside JSON strings remain data. The receipt format stays `lean-kernel-receipt/v3` and the adapter stays `LeanKernelBackend@1`. Archived v2, v3 and v4 verifier records retain their identities and cannot authorize reuse. See [current acceptance rules](HANDOFF.md#lean-diagnostic-records-and-cache-reuse) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
+
+## Exact split IDs for supervised span consumers
+
+The original, V2 and V3 entry points in `legal_span_consumer_binding.py`
+require a row ID without leading or trailing whitespace. This keeps
+the manifest's source lookup and the split owner's permission check
+on the same identifier. Internal spaces retain their exact spelling.
+See [the signed fixture tests](HANDOFF.md#exact-split-ids-for-supervised-span-consumers).
 
 ## Source-screening rules and current cache verifier v2 — 2026-11-16
 

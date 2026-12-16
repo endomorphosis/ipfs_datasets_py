@@ -1620,7 +1620,11 @@ def test_current_signed_v3_source_and_meaning_reach_existing_consumer(current_mi
 
 
 def test_current_signed_v3_source_handoff_is_required_and_replayed_on_exit(current_mixed_source_handoff):
-    current, handoff = deepcopy(current_mixed_source_handoff)
+    current, original = current_mixed_source_handoff
+    # Only this mapping is mutated. The shared fixture also contains live
+    # Ed25519 signers, which must never be serialized to copy a test case.
+    handoff = {**original, "preparation_inputs": dict(original["preparation_inputs"])}
+    original_pin = original["preparation_inputs"]["expected_binding_manifest_sha256"]
     _, _, _, rows, options = reviewed_public_mixed_consumer_case(current=current)
     binding = owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options, bound_component_inputs=handoff)
     selected_inputs = reviewed_validation_inputs(options)
@@ -1642,6 +1646,7 @@ def test_current_signed_v3_source_handoff_is_required_and_replayed_on_exit(curre
             consumer=observe_then_withdraw_source,
         )
     assert observed == [rows]
+    assert original["preparation_inputs"]["expected_binding_manifest_sha256"] == original_pin
 
 
 @pytest.fixture(scope="module")
@@ -1701,3 +1706,57 @@ def test_current_checkpoint_source_isolation_accepts_independent_signed_sources(
     incomplete = {key: value for key, value in query.items() if key != "bound_component_identity"}
     with pytest.raises(owner.SourceSpanConsumerBindingError, match="current bound single-component heldout query"):
         require_isolated(incomplete, query_inputs, aggregate, expected_checkpoint_admission_inputs_sha256=pinned)
+
+
+@pytest.mark.parametrize("version,operation", [
+    ("legacy", "training"), ("legacy", "hparam_selection"),
+    ("v2", "training"), ("v3", "training"), ("v3", "hparam_selection"),
+])
+@pytest.mark.parametrize("template", ["{} ", "\u00a0{}"], ids=["trailing-space", "leading-nbsp"])
+def test_split_identity_rejects_padded_alias_of_an_authorized_row(version, operation, template):
+    if version == "legacy":
+        rows, options = case(operation=operation)
+        prepare = owner.prepare_source_span_consumer_binding
+    elif version == "v2":
+        _, _, _, rows, options = reviewed_public_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v2
+    else:
+        _, _, _, rows, options = reviewed_public_mixed_consumer_case(operation=operation)
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v3
+
+    # Keep a valid, fixed manifest with one source excluded from this use.
+    partition = "train" if operation == "training" else "validation"
+    excluded = rows[1]["id"]
+    manifest = splits.LegalIRSplitManifest(
+        examples=tuple(splits.LegalIRSplitExample.from_sample(
+            {"sample_id": row["id"], "text": row["source_text"]}) for row in rows),
+        assignments={row["id"]: "holdout" if row["id"] == excluded else partition for row in rows},
+        config_digest=source_digest("fictional permission scope"),
+    )
+    assert splits.validate_legal_ir_eval_splits(manifest).passed
+    options["split_manifest"] = manifest.to_dict()
+    options["expected_split_manifest_sha256"] = digest(options["split_manifest"])
+    assert prepare(rows, **options).receipt()["status"] == "blocked"
+
+    # Repin the offered records, preserving the excluded source, target and
+    # (for reviewed inputs) signed unit. Only its claimed split ID changes.
+    alias = template.format(rows[0]["id"])
+    rows[1]["id"] = options["exposure_records"][1]["id"] = alias
+    if version == "legacy":
+        options["eligibility_records"][1]["id"] = alias
+        options["expected_eligibility_sha256"] = digest(options["eligibility_records"])
+    options["expected_rows_sha256"] = digest(rows)
+    options["expected_exposure_sha256"] = digest(options["exposure_records"])
+    with pytest.raises(owner.SourceSpanConsumerBindingError, match="row id.*surrounding whitespace"):
+        prepare(rows, **options)
+
+
+def test_split_identity_preserves_exact_internal_spaces():
+    original = examples()
+    original[0]["id"] = "fictional  agency"
+    rows, options = case(rows=original)
+    binding = owner.prepare_source_span_consumer_binding(rows, **options)
+    assert binding.receipt()["status"] == "ready"
+    calls = []
+    consume(binding, rows, options, calls.append)
+    assert calls == [original]

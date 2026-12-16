@@ -78,10 +78,11 @@ LEAN_KERNEL_RECEIPT_VERSION: Final = "lean-kernel-receipt/v3"
 # Version this token whenever trust-relevant source, obligation, dependency,
 # native-identity or diagnostic acceptance rules change. It names the verifier
 # rules, not an execution grant; never infer it when decoding old receipts.
-LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v4"
+LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v5"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v2"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES: Final = (
     LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE, "lean-kernel-verification/v3",
+    "lean-kernel-verification/v4",
 )
 LEAN_SOURCE_BINDING_VERSION: Final = "lean-source-binding/v1"
 LEAN_AXIOM_REPORT_VERSION: Final = "lean-axiom-report/v2"
@@ -1194,6 +1195,10 @@ def _lean_error_diagnostics(stdout: str, stderr: str) -> tuple[str, ...]:
                     errors.append(diagnostic)
                 elif severity == "error":
                     errors.append(data)
+                elif stream == "stderr" and _AXIOM_MARKER.search(data):
+                    # JSON escapes can hide a second report from the raw
+                    # stderr check. Only the one bound stdout report counts.
+                    errors.append("stderr cannot establish or replace Lean dependency evidence")
     return tuple(errors)
 
 

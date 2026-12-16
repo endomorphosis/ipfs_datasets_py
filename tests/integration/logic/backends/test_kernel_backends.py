@@ -166,6 +166,7 @@ def _process_runner(
     output_truncated: bool = False,
     expected_suffix: str = "",
     adapt_guard_reports: bool = True,
+    stderr: str = "",
 ) -> tuple[BoundedToolRunner, list[object]]:
     invocations: list[object] = []
 
@@ -210,6 +211,7 @@ def _process_runner(
         return RawProcessResult(
             returncode=returncode,
             stdout=rendered,
+            stderr=stderr,
             elapsed_seconds=0.011,
             timed_out=timed_out,
             output_truncated=output_truncated,
@@ -637,10 +639,10 @@ def test_lean_requires_compiler_report_at_the_instrumented_source_position(field
 
 
 def _bound_lean_outcome(*, source="theorem wanted : True := by trivial\n", name="wanted", proposition="True",
-                        stdout=None, approved_axioms=()):
+                        stdout=None, stderr="", approved_axioms=()):
     if stdout is None:
         stdout = _axiom_message("'"+name+"' does not depend on any axioms")
-    runner, calls = _process_runner(stdout)
+    runner, calls = _process_runner(stdout, stderr=stderr)
     backend = LeanKernelBackend(native_identity_probe=_fictional_native_identity, runner=runner,approved_axioms=approved_axioms,
         native_probe=lambda:_available_native("lean","fixture-not-an-executed-compiler"))
     request = _request(family="lean4",encoding="lean4",source=source,
@@ -1188,7 +1190,8 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Current reviewed constructors explicitly bind the current verifier profile;
 # negative cache controls changed the complete owner. This pin never follows edits itself.
 # The two fixture constructors used below retain their exact previous ASTs.
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "d696ce1c6734de5b6853a05dc59b03a252cf31ff7a142df6442d19371a4e0038"
+# Before the v5 stderr checks: d696ce1c6734de5b6853a05dc59b03a252cf31ff7a142df6442d19371a4e0038
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "53e6b6db910eff3668853b9fe378129c2a1d3703780d8eac0f73b1e38b2d457d"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -1344,7 +1347,7 @@ def _assert_lean_native_v3_proof_cache_round_trip(
         expected_proposition=obligation.statement, bounds=bounds))
     assert profile_outcome.result.status is ResultStatus.PROVED and profile_outcome.receipt.accepted
     assert profile_outcome.receipt.native_identity.actual_version == version
-    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v4"
+    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v5"
     context = dict(schema_version=LEGAL_PROOF_CONTEXT_SCHEMA_VERSION, jurisdiction="fictional",
         interpretation_digest=stable_digest({"fictional_interpretation": 1}),
         dependency_versions={"fictional-definition": stable_digest({"definition": 1}),
@@ -1920,7 +1923,7 @@ def test_lean_fresh_backend_receipt_explicitly_binds_current_verification_profil
 
 @pytest.mark.parametrize("profile", [None, "lean-kernel-verification/v0", True, {}, [], 1,
                                     "lean-kernel-verification/v1", "lean-kernel-verification/v2",
-                                    "lean-kernel-verification/v3"])
+                                    "lean-kernel-verification/v3", "lean-kernel-verification/v4"])
 def test_lean_old_or_wrong_verification_profile_cannot_be_reissued_as_current(profile):
     outcome, _, _ = _bound_lean_outcome()
     value = copy.deepcopy(outcome.receipt.to_dict())
@@ -2948,3 +2951,51 @@ def test_lean_non_json_padding_cannot_hide_error_diagnostics(padding):
     assert not evaluate_lean_kernel_output(_lean_output(stdout, stderr=text), **expected)[0]
     plain = "'wanted' does not depend on any axioms\n"
     assert not evaluate_lean_kernel_output(_lean_output(plain + text), declaration="wanted")[0]
+
+
+@pytest.mark.parametrize("bound", [False, True])
+@pytest.mark.parametrize("severity", ["information", "info", "warning"])
+@pytest.mark.parametrize("suffix", [
+    "does not depend on any axioms",
+    "depends on axioms: [Classical.choice]",
+    "depends on axioms: [sorryAx]",
+])
+def test_lean_escaped_stderr_dependency_cannot_be_rescued_by_stdout(bound, severity, suffix):
+    stdout, expected = _bound_clean_lean_dependency_fixture()
+    if not bound:
+        expected = {"declaration": expected["declaration"]}
+    message = json.loads(stdout)
+    message.update(severity=severity, data=f"'{expected['declaration']}' {suffix}")
+    literal = json.dumps(message)
+    escaped = literal.replace("axioms", r"\u0061xioms").replace("sorryAx", r"sorry\u0041x")
+    assert escaped != literal and json.loads(escaped) == message
+    for stderr in (literal, escaped):
+        accepted, _, diagnostics = evaluate_lean_kernel_output(
+            _lean_output(stdout, stderr=stderr), **expected)
+        assert not accepted
+        assert any("stderr" in entry for entry in diagnostics)
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_lean_escaped_stderr_backend_receipt_honors_decoded_data(conflict):
+    stdout, expected = _bound_clean_lean_dependency_fixture()
+    data = (f"'{expected['declaration']}' depends on axioms: [Classical.choice]"
+            if conflict else "This warning is an example, with an escaped letter.")
+    literal = _axiom_message(data, severity="information" if conflict else "warning")
+    stderr = literal.replace("data", r"d\u0061ta").replace("axioms", r"\u0061xioms")
+    assert json.loads(stderr) == json.loads(literal)
+    outcome, calls, _ = _bound_lean_outcome(stdout=stdout, stderr=stderr)
+    assert len(calls) == 1
+    assert outcome.receipt.accepted is (not conflict)
+    assert outcome.receipt.expected_proposition_checked is (not conflict)
+    assert (outcome.result.status is ResultStatus.PROVED) is (not conflict)
+    if conflict:
+        assert any("stderr" in entry for entry in outcome.receipt.diagnostics)
+
+
+def test_lean_escaped_single_stdout_dependency_preserves_proof():
+    stdout, expected = _bound_clean_lean_dependency_fixture()
+    escaped = stdout.replace("axioms", r"\u0061xioms")
+    assert json.loads(escaped) == json.loads(stdout)
+    accepted, report, diagnostics = evaluate_lean_kernel_output(_lean_output(escaped), **expected)
+    assert accepted and report.declaration == expected["declaration"] and diagnostics == ()
