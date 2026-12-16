@@ -163,6 +163,26 @@ def _manifest(value, offered_guard):
     return resolved, examples
 
 
+def _check_split_example_source(example, source_text, metadata, *, reviewed=False):
+    """Check the source fields the declared split guard uses for this row."""
+    label = "reviewed " if reviewed else ""
+    if any(field in metadata for field in (
+            "near_duplicate_jaccard_threshold", "campaign_split_profile", "unicode_data_version")):
+        replay = getattr(splits, "legal_ir_split_source_fingerprint", None)
+        _require(callable(replay), label + "split fingerprint profile is unavailable")
+        try:
+            content_hash, fingerprint = replay(source_text, metadata=metadata)
+        except ValueError as error:
+            raise SourceSpanConsumerBindingError(
+                "invalid " + label + "split fingerprint profile: " + str(error)) from error
+        _require(example.token_fingerprint == fingerprint,
+                 label + "source fingerprint differs from split manifest example")
+    else:
+        content_hash = splits._content_hash(source_text)
+    mismatch = ("reviewed source content differs" if reviewed else "source content_hash differs")
+    _require(example.content_hash == content_hash, mismatch + " from split manifest example")
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class SourceSpanConsumerBinding:
     """Privately retained immutable input snapshots and preflight receipt."""
@@ -242,8 +262,7 @@ def prepare_source_span_consumer_binding(rows, *, expected_rows_sha256, split_ma
         _text(exposure_row["provenance_ref"], "exposure provenance_ref", 8192)
         example = examples.get(row["id"])
         if example is not None:
-            _require(example.content_hash == splits._content_hash(row["source_text"]),
-                     "source content_hash differs from split manifest example")
+            _check_split_example_source(example, row["source_text"], manifest.metadata)
         blockers = []
         if eligibility_row["status"] != "eligible":
             blockers.append({"reason": "eligibility_" + eligibility_row["status"]})
@@ -615,10 +634,6 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
     _require(type(exposure) is list and len(exposure) == len(rows_copy),
              "complete ordered exposure population required")
     manifest, examples = _manifest(manifest_copy, guards[1])
-    split_fingerprint = None
-    if "campaign_split_profile" in manifest.metadata or "unicode_data_version" in manifest.metadata:
-        split_fingerprint = getattr(splits, "legal_ir_split_source_fingerprint", None)
-        _require(callable(split_fingerprint), "reviewed split fingerprint profile is unavailable")
     global_blockers = []
     if report["semantic_use_eligible"] is not True or report["blockers"]:
         global_blockers.append({"reason": "semantic_admission_not_eligible", "details": report["blockers"]})
@@ -659,17 +674,7 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
                  "explicit target_exposure required")
         example = examples.get(row["id"])
         if example is not None:
-            if split_fingerprint is None:
-                content_hash = splits._content_hash(row["source_text"])
-            else:
-                try:
-                    content_hash, fingerprint = split_fingerprint(row["source_text"], metadata=manifest.metadata)
-                except ValueError as error:
-                    raise SourceSpanConsumerBindingError("invalid reviewed split fingerprint profile: " + str(error)) from error
-                _require(example.token_fingerprint == fingerprint,
-                         "reviewed source fingerprint differs from split manifest example")
-            _require(example.content_hash == content_hash,
-                     "reviewed source content differs from split manifest example")
+            _check_split_example_source(example, row["source_text"], manifest.metadata, reviewed=True)
         blockers = []
         required_exposure = REVIEWED_HELDOUT_EXPOSURE if heldout else _REQUIRED_EXPOSURE[operation]
         if exposure_row["target_exposure"] != required_exposure:

@@ -31,6 +31,7 @@ import json
 import math
 import os
 import re
+import stat
 import tempfile
 import threading
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -832,6 +833,13 @@ class LegalProofCache:
     _source_index: dict[str, dict[str, str]] = field(
         default_factory=dict, init=False, repr=False
     )
+    # Unselected revisions can rule out an implicit choice, never authorize one.
+    _unresolved_profiles: dict[str, set[str]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    # Keep interrupted writes available by exact CID only. An unrelated
+    # put or compatibility export must not add them to the durable inventory.
+    _unlisted_cids: set[str] = field(default_factory=set, init=False, repr=False)
     _disk_selectors_need_reload: bool = field(default=False, init=False, repr=False)
     _disk_index_stamp: tuple[int, ...] | None = field(default=None, init=False, repr=False)
     _hits: int = field(default=0, init=False, repr=False)
@@ -977,7 +985,7 @@ class LegalProofCache:
         if path is None:
             return None
         try:
-            info = path.stat()
+            info = path.lstat()
         except FileNotFoundError:
             return None
         return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
@@ -1001,7 +1009,12 @@ class LegalProofCache:
             return False
         if legacy_index is None:
             legacy_index = self._legacy_index_allowed()
-        return legacy_index and self._disk_index_stamp != self._current_disk_index_stamp()
+        # Without a committed generation, another writer may have added a
+        # competing payload since the last recovery. Recheck under the lock.
+        return legacy_index and (
+            self._disk_index_stamp is None
+            or self._disk_index_stamp != self._current_disk_index_stamp()
+        )
 
     def _record_path(self, content_cid: str) -> Path | None:
         records_dir = self._records_dir()
@@ -1012,9 +1025,12 @@ class LegalProofCache:
 
     def _index_record(self, record: LegalProofRecord) -> None:
         self._records[record.content_cid] = record
+        self._unlisted_cids.discard(record.content_cid)
         self._profile_index[record.profile] = record.content_cid
         by_source = self._source_index.setdefault(record.source_digest, {})
         by_source[record.profile] = record.content_cid
+        if record.source_digest in self._unresolved_profiles:
+            self._unresolved_profiles[record.source_digest].discard(record.profile)
 
     def put(
         self,
@@ -1079,7 +1095,10 @@ class LegalProofCache:
                 prior_indexes = None
                 if self._disk_selectors_are_stale(legacy_index):
                     # Load the current committed selection before the new record exists.
-                    prior_indexes = self._records, self._profile_index, self._source_index
+                    prior_indexes = (
+                        self._records, self._profile_index, self._source_index,
+                        self._unresolved_profiles, self._unlisted_cids,
+                    )
                     self._reload_disk_cache()
                 created_record = None
                 try:
@@ -1099,7 +1118,10 @@ class LegalProofCache:
                         self._persist_index(record)
                 except BaseException as error:
                     if prior_indexes is not None:
-                        self._records, self._profile_index, self._source_index = prior_indexes
+                        (
+                            self._records, self._profile_index, self._source_index,
+                            self._unresolved_profiles, self._unlisted_cids,
+                        ) = prior_indexes
                         self._disk_selectors_need_reload = True
                     if created_record is not None and isinstance(error, Exception):
                         # A cold cache can discover a record without an explicit
@@ -1194,7 +1216,7 @@ class LegalProofCache:
                         f"profile={profile!r}"
                     )
                 return self.get(cid)
-            if len(by_profile) > 1:
+            if len(by_profile) > 1 or self._unresolved_profiles.get(source_digest):
                 profiles = ", ".join(sorted(by_profile))
                 raise LegalProofCacheError(
                     "multiple proof records for source_digest="
@@ -1269,13 +1291,17 @@ class LegalProofCache:
                     f"duplicate proof content_cid on disk: {record.content_cid}"
                 )
             loaded[record.content_cid] = record
-            profile_index[record.profile] = record.content_cid
-            source_index.setdefault(record.source_digest, {})[
-                record.profile
-            ] = record.content_cid
 
         index_path = self._index_path()
-        if index_path is not None and index_path.is_file():
+        assert index_path is not None
+        try:
+            index_stat = index_path.lstat()
+        except FileNotFoundError:
+            index_stat = None
+        inventory: set[str] = set(loaded)
+        if index_stat is not None:
+            if not stat.S_ISREG(index_stat.st_mode):
+                raise LegalProofIntegrityError("legal proof cache index must be a regular file")
             try:
                 index_payload = _decode_disk_json(
                     index_path.read_text(encoding="utf-8")
@@ -1293,6 +1319,16 @@ class LegalProofCache:
                     "unsupported legal proof cache index schema: "
                     f"{index_payload.get('schema_version')!r}"
                 )
+            if "record_cids" in index_payload:
+                entries = index_payload["record_cids"]
+                if not isinstance(entries, list) or any(
+                    not isinstance(cid, str) or cid not in loaded for cid in entries
+                ):
+                    raise LegalProofIntegrityError("invalid proof index record_cids")
+                inventory = set(entries)
+                if len(inventory) != len(entries):
+                    raise LegalProofIntegrityError("duplicate proof index record_cids")
+
             profiles = index_payload.get("profiles", {})
             if not isinstance(profiles, Mapping):
                 raise LegalProofIntegrityError(
@@ -1312,7 +1348,7 @@ class LegalProofCache:
                     )
                 profile_index[profile] = cid
 
-            sources = index_payload.get("source_digests", {})
+            sources = index_payload.get("source_digests")
             if sources is None:
                 sources = {}
             if not isinstance(sources, Mapping):
@@ -1344,27 +1380,55 @@ class LegalProofCache:
                         )
                     source_index.setdefault(source_digest, {})[profile] = cid
 
-            # A put selects the same revision in both indexes for its
-            # source and profile. Legacy indexes may store only one view.
+            # Each explicit profile fixes its own source pair, even when
+            # the legacy source map contains entries for other profiles.
             for profile, cid in profile_index.items():
-                source_digest = loaded[cid].source_digest
-                by_profile = source_index[source_digest]
-                source_cid = by_profile[profile]
-                if source_cid == cid:
-                    continue
-                if profile not in profiles:
-                    profile_index[profile] = source_cid
-                elif profile not in sources.get(source_digest, {}):
-                    by_profile[profile] = cid
-                else:
+                digest = loaded[cid].source_digest
+                selected = source_index.setdefault(digest, {}).setdefault(profile, cid)
+                if selected != cid:
                     raise LegalProofIntegrityError(
                         "proof index selections disagree for the same source and profile"
                     )
+            if any(cid not in inventory for group in source_index.values() for cid in group.values()):
+                raise LegalProofIntegrityError("proof selection absent from index record_cids")
+
+        # File order carries no commit information. Only a genuinely missing
+        # index permits inference from payloads, and only for a unique pair.
+        # A surviving index can omit files left by an interrupted write.
+        revisions: dict[tuple[str, str], list[str]] = {}
+        for cid in inventory:
+            record = loaded[cid]
+            revisions.setdefault((record.source_digest, record.profile), []).append(cid)
+
+        unresolved: dict[str, set[str]] = {}
+        ambiguous_profiles: set[str] = set()
+        for (digest, profile), cids in revisions.items():
+            if profile in source_index.get(digest, {}):
+                continue
+            if len(cids) > 1:
+                unresolved.setdefault(digest, set()).add(profile)
+                ambiguous_profiles.add(profile)
+            elif index_stat is None:
+                source_index.setdefault(digest, {})[profile] = cids[0]
+
+        # The reverse inference is safe only for one selected source, with
+        # no competing unresolved revisions. Explicit profiles take priority.
+        candidates: dict[str, str] = {}
+        for group in source_index.values():
+            for profile, cid in group.items():
+                if profile in candidates:
+                    ambiguous_profiles.add(profile)
+                candidates[profile] = cid
+        for profile, cid in candidates.items():
+            if profile not in ambiguous_profiles:
+                profile_index.setdefault(profile, cid)
 
         stamp = self._current_disk_index_stamp()
         self._records = loaded
         self._profile_index = profile_index
         self._source_index = source_index
+        self._unresolved_profiles = unresolved
+        self._unlisted_cids = loaded.keys() - inventory
         self._disk_selectors_need_reload = False
         self._disk_index_stamp = stamp
         return len(loaded)
@@ -1376,6 +1440,8 @@ class LegalProofCache:
             self._records.clear()
             self._profile_index.clear()
             self._source_index.clear()
+            self._unresolved_profiles.clear()
+            self._unlisted_cids.clear()
             self._disk_selectors_need_reload = self.root is not None
             self._hits = 0
             self._misses = 0
@@ -1427,7 +1493,7 @@ class LegalProofCache:
             _atomic_write_json(path, payload)
 
     def _index_snapshot(self, *, pending: LegalProofRecord | None = None) -> dict[str, Any]:
-        cids = self._records.keys()
+        cids = self._records.keys() - self._unlisted_cids
         snapshot = {
             "interface": LEGAL_PROOF_CACHE_INTERFACE,
             "profiles": {

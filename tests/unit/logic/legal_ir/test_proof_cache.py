@@ -2407,6 +2407,330 @@ def test_reload_canonical_record_without_persisted_index(tmp_path: Path) -> None
     assert not index_path.exists()
 
 
+@pytest.mark.parametrize("lookup", ("profile", "source-profile", "source"))
+def test_index_loss_does_not_select_a_historical_bound_proof(
+    tmp_path: Path, lookup: str,
+) -> None:
+    revisions = []
+    for threshold in (1, 2):
+        metadata = {"fictional_threshold": threshold}
+        artifact, receipt, binding, context = _reissued_formal_content_binding(metadata, metadata)
+        record = LegalProofRecord.build(
+            artifact, profile="fictional-bound", jurisdiction="fictional",
+            theorem_receipts=(receipt,), proof_bindings=(binding,),
+        )
+        revisions.append((record, receipt, context))
+    # Commit in reverse CID order. Filenames do not encode the latest commit.
+    (current, current_receipt, context), (historical, old_receipt, old_context) = sorted(
+        revisions, key=lambda item: item[0].content_cid,
+    )
+    assert current.source_digest == historical.source_digest
+    assert current.artifact_digest != historical.artifact_digest
+    assert current_receipt.obligation_id == old_receipt.obligation_id
+    assert current_receipt.claim_digest != old_receipt.claim_digest
+    assert context == old_context
+
+    cache = LegalProofCache(root=tmp_path)
+    cache.put(historical)
+    cache.put(current)
+    index_path = tmp_path / "index.json"
+    committed = _load_json(index_path)
+    source, profile = current.source_digest, current.profile
+    assert committed["profiles"][profile] == current.content_cid
+    assert committed["source_digests"][source][profile] == current.content_cid
+    before = LegalProofCache(root=tmp_path)
+    assert before.get_by_profile(profile).content_cid == current.content_cid
+    selected = before.get_by_source_digest(source, profile=profile)
+    assert selected.theorem_receipt_results(
+        expected_context=context, obligation_id=current_receipt.obligation_id,
+    ) == (current_receipt,)
+
+    index_path.unlink()
+    recovered = LegalProofCache(root=tmp_path)
+    for record, receipt, exact_context in revisions:
+        archived = recovered.get(record.content_cid)
+        assert archived.to_dict() == record.to_dict()
+        assert archived.theorem_receipt_results(
+            expected_context=exact_context, obligation_id=receipt.obligation_id,
+        ) == (receipt,)
+
+    with pytest.raises(LegalProofCacheError):
+        if lookup == "profile":
+            recovered.get_by_profile(profile)
+        elif lookup == "source-profile":
+            recovered.get_by_source_digest(source, profile=profile)
+        else:
+            recovered.get_by_source_digest(source)
+    assert not index_path.exists()
+
+
+def test_index_loss_does_not_hide_an_ambiguous_profile_from_source_lookup(tmp_path: Path) -> None:
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    first = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-first")
+    current = cache.put(artifact, profile=first.profile, jurisdiction="fictional-current")
+    alternate = cache.put(artifact, profile="legal-alternate")
+    assert current.source_digest == alternate.source_digest
+    (tmp_path / "index.json").unlink()
+
+    recovered = LegalProofCache(root=tmp_path)
+    assert recovered.get_by_profile(alternate.profile).content_cid == alternate.content_cid
+    with pytest.raises(LegalProofCacheError):
+        recovered.get_by_source_digest(current.source_digest)
+    recovered.put(current)
+    reopened = LegalProofCache(root=tmp_path)
+    assert reopened.get_by_source_digest(current.source_digest, profile=current.profile) == current
+    assert reopened.get(alternate.content_cid) == alternate
+
+
+@pytest.mark.parametrize("lookup", ("profile", "source-profile", "source"))
+def test_surviving_index_does_not_select_a_proof_from_an_interrupted_put(
+    tmp_path: Path, lookup: str,
+) -> None:
+    cache = LegalProofCache(root=tmp_path)
+    committed = cache.put(_legal_artifact(), profile="legal-strict")
+    orphan, _, receipt, _, context = _bound_record()
+    assert orphan.source_digest != committed.source_digest
+    assert orphan.profile != committed.profile
+    index_path = tmp_path / "index.json"
+    durable_index = index_path.read_bytes()
+    assert _load_json(index_path)["record_cids"] == [committed.content_cid]
+
+    # The content was durably written, but the process stopped before it could
+    # select this proof in the committed index.
+    path = tmp_path / "records" / f"{orphan.content_cid}.json"
+    path.write_text(json.dumps(orphan.to_dict()), encoding="utf-8")
+    orphan_bytes = path.read_bytes()
+    recovered = LegalProofCache(root=tmp_path)
+    assert recovered.get_by_profile(committed.profile).content_cid == committed.content_cid
+    archived = recovered.get(orphan.content_cid)
+    assert archived.theorem_receipt_results(expected_context=context) == (receipt,)
+
+    with pytest.raises(LegalProofCacheError):
+        if lookup == "profile":
+            recovered.get_by_profile(orphan.profile)
+        elif lookup == "source-profile":
+            recovered.get_by_source_digest(orphan.source_digest, profile=orphan.profile)
+        else:
+            recovered.get_by_source_digest(orphan.source_digest)
+    assert index_path.read_bytes() == durable_index
+    assert path.read_bytes() == orphan_bytes
+
+
+@pytest.mark.parametrize("missing", ["profile", "pair", "null-sources"])
+def test_explicit_proof_selection_supplies_missing_legacy_entry(tmp_path, missing):
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    a = cache.put(artifact, profile="legal-strict", jurisdiction="first")
+    b = cache.put(artifact, profile=a.profile, jurisdiction="second")
+    selected = min((a, b), key=lambda item: item.content_cid)
+    cache.put(selected)
+    path = tmp_path / "index.json"
+    index = _load_json(path)
+    if missing == "profile":
+        del index["profiles"][selected.profile]
+    elif missing == "pair":
+        del index["source_digests"][selected.source_digest][selected.profile]
+    else:
+        index["source_digests"] = None
+    path.write_text(json.dumps(index), encoding="utf-8")
+    recovered = LegalProofCache(root=tmp_path)
+    assert recovered.get_by_profile(selected.profile) == selected
+    assert recovered.get_by_source_digest(selected.source_digest, profile=selected.profile) == selected
+
+
+@pytest.mark.parametrize("operation", ["export", "other-put", "reselect"])
+def test_index_loss_retains_unique_pairs_across_commits(tmp_path, operation):
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    first = cache.put(artifact, profile="legal-strict", jurisdiction="first")
+    selected = cache.put(artifact, profile=first.profile, jurisdiction="second")
+    alternate = cache.put(artifact, profile="legal-alternate")
+    source = selected.source_digest
+    (tmp_path / "index.json").unlink()
+    cache.reload()
+    if operation == "export":
+        cache.export_index_json_compat()
+    elif operation == "other-put":
+        cache.put(_legal_artifact(_reviewed_fixture(text="Agency shall publish revised notices.")),
+                  profile="other")
+    else:
+        cache.put(selected)
+    for reader in (cache, LegalProofCache(root=tmp_path)):
+        assert reader.get_by_source_digest(source, profile=alternate.profile) == alternate
+        with pytest.raises(LegalProofCacheError, match="specify profile"):
+            reader.get_by_source_digest(source)
+        if operation == "reselect":
+            assert reader.get_by_source_digest(source, profile=first.profile) == selected
+        else:
+            with pytest.raises(LegalProofCacheError):
+                reader.get_by_source_digest(source, profile=first.profile)
+        assert reader.get(first.content_cid) == first
+
+
+@pytest.mark.parametrize("layout", ["missing", "source-only", "empty-profiles"])
+def test_profile_recovery_requires_one_unambiguous_source(tmp_path, layout):
+    cache = LegalProofCache(root=tmp_path)
+    a = cache.put(_legal_artifact(), profile="legal-strict")
+    b = cache.put(_legal_artifact(_reviewed_fixture(text="Agency shall publish revised notices.")),
+                  profile=a.profile)
+    path = tmp_path / "index.json"
+    index = _load_json(path)
+    if layout == "missing":
+        path.unlink()
+    else:
+        if layout == "source-only":
+            del index["profiles"]
+        else:
+            index["profiles"] = {}
+        path.write_text(json.dumps(index), encoding="utf-8")
+    for reader in (cache, LegalProofCache(root=tmp_path)):
+        for record in (a, b):
+            assert reader.get_by_source_digest(record.source_digest, profile=a.profile) == record
+        with pytest.raises(LegalProofCacheError):
+            reader.get_by_profile(a.profile)
+
+
+@pytest.mark.parametrize("layout", ["no-maps", "null-sources", "empty-maps"])
+def test_unselected_payloads_stay_unselected_with_surviving_index(tmp_path, layout):
+    cache = LegalProofCache(root=tmp_path)
+    old = cache.put(_legal_artifact(), profile="legal-strict")
+    path = tmp_path / "index.json"
+    index = _load_json(path)
+    orphan, _, _, _, _ = _bound_record()
+    assert old.profile != orphan.profile
+    (tmp_path / "records" / f"{orphan.content_cid}.json").write_text(
+        json.dumps(orphan.to_dict()), encoding="utf-8"
+    )
+    index.pop("profiles")
+    index.pop("source_digests")
+    if layout == "null-sources":
+        index["source_digests"] = None
+    elif layout == "empty-maps":
+        index.update(profiles={}, source_digests={})
+    path.write_text(json.dumps(index), encoding="utf-8")
+    cold = LegalProofCache(root=tmp_path)
+    assert cold.get(orphan.content_cid) == orphan
+    for reader in (cache, cold):
+        with pytest.raises(LegalProofCacheError):
+            reader.get_by_profile(orphan.profile)
+        with pytest.raises(LegalProofCacheError):
+            reader.get_by_source_digest(orphan.source_digest)
+        with pytest.raises(LegalProofCacheError):
+            reader.get_by_source_digest(orphan.source_digest, profile=orphan.profile)
+
+
+@pytest.mark.parametrize("problem", ["index-directory", "unlisted-selection", "invalid-inventory"])
+def test_unreadable_or_contradictory_index_is_not_payload_recovery(tmp_path, problem):
+    cache = LegalProofCache(root=tmp_path)
+    record = cache.put(_legal_artifact(), profile="legal-strict")
+    path = tmp_path / "index.json"
+    if problem == "index-directory":
+        path.unlink()
+        path.mkdir()
+    else:
+        index = _load_json(path)
+        index["record_cids"] = [] if problem == "unlisted-selection" else record.content_cid
+        path.write_text(json.dumps(index), encoding="utf-8")
+    with pytest.raises(LegalProofIntegrityError):
+        cache.reload()
+    assert cache.get(record.content_cid) == record
+    with pytest.raises(LegalProofIntegrityError):
+        LegalProofCache(root=tmp_path)
+
+
+def test_unresolved_revision_does_not_select_another_source_after_export(tmp_path):
+    cache = LegalProofCache(root=tmp_path)
+    a = cache.put(_legal_artifact(), profile="legal-strict", jurisdiction="first")
+    cache.put(_legal_artifact(), profile=a.profile, jurisdiction="second")
+    b = cache.put(_legal_artifact(_reviewed_fixture(text="Agency shall publish revised notices.")),
+                  profile=a.profile)
+    (tmp_path / "index.json").unlink()
+    cache.reload()
+    cache.export_index_json_compat()
+    for reader in (cache, LegalProofCache(root=tmp_path)):
+        assert reader.get_by_source_digest(b.source_digest, profile=b.profile) == b
+        with pytest.raises(LegalProofCacheError):
+            reader.get_by_profile(a.profile)
+        with pytest.raises(LegalProofCacheError):
+            reader.get_by_source_digest(a.source_digest, profile=a.profile)
+
+
+@pytest.mark.parametrize("operation", ["export", "other-put"])
+def test_uncommitted_revisions_stay_out_of_durable_inventory(tmp_path, operation):
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    current = cache.put(artifact, profile="legal-strict")
+    extra = [
+        LegalProofRecord.build(artifact, profile="alternate", jurisdiction=revision)
+        for revision in ("first", "second")
+    ]
+    for record in extra:
+        (tmp_path / "records" / f"{record.content_cid}.json").write_text(
+            json.dumps(record.to_dict()), encoding="utf-8"
+        )
+    cache.reload()
+    assert cache.get_by_source_digest(current.source_digest) == current
+    if operation == "export":
+        cache.export_index_json_compat()
+    else:
+        cache.put(_legal_artifact(_reviewed_fixture(text="Agency shall publish revised notices.")),
+                  profile="other")
+    reopened = LegalProofCache(root=tmp_path)
+    assert reopened.get_by_source_digest(current.source_digest) == current
+    for record in extra:
+        assert reopened.get(record.content_cid) == record
+        assert record.content_cid not in _load_json(tmp_path / "index.json")["record_cids"]
+    reopened.put(extra[1])
+    index = _load_json(tmp_path / "index.json")
+    assert extra[1].content_cid in index["record_cids"]
+    assert extra[0].content_cid not in index["record_cids"]
+    assert LegalProofCache(root=tmp_path).get_by_profile("alternate") == extra[1]
+
+
+@pytest.mark.parametrize("lookup", ["profile", "pair", "source", "export", "put"])
+def test_missing_index_warm_reader_detects_new_ambiguous_revision(tmp_path, lookup):
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    old = cache.put(artifact, profile="legal-strict", jurisdiction="first")
+    index = tmp_path / "index.json"
+    index.unlink()
+    cache.reload()
+    assert cache.get_by_profile(old.profile) == old
+    newer = LegalProofRecord.build(artifact, profile=old.profile, jurisdiction="second")
+    (tmp_path / "records" / f"{newer.content_cid}.json").write_text(
+        json.dumps(newer.to_dict()), encoding="utf-8"
+    )
+    if lookup == "export":
+        cache.export_index_json_compat()
+    elif lookup == "put":
+        cache.put(_legal_artifact(_reviewed_fixture(text="Agency shall publish revised notices.")),
+                  profile="other")
+    with pytest.raises(LegalProofCacheError):
+        if lookup == "pair":
+            cache.get_by_source_digest(old.source_digest, profile=old.profile)
+        elif lookup == "source":
+            cache.get_by_source_digest(old.source_digest)
+        else:
+            cache.get_by_profile(old.profile)
+    assert cache.get(old.content_cid) == old
+    assert cache.get(newer.content_cid) == newer
+    if index.exists():
+        assert old.profile not in _load_json(index)["profiles"]
+
+
+def test_missing_index_warm_reader_refuses_dangling_link(tmp_path):
+    cache = LegalProofCache(root=tmp_path)
+    selected = cache.put(_legal_artifact(), profile="legal-strict")
+    index = tmp_path / "index.json"
+    index.unlink()
+    cache.reload()
+    index.symlink_to(tmp_path / "missing.json")
+    with pytest.raises(LegalProofIntegrityError):
+        cache.get_by_profile(selected.profile)
+    assert index.is_symlink()
+
+
 def test_export_index_receipt_retains_serialized_snapshot_while_concurrent_clear_finishes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

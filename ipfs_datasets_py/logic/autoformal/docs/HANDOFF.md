@@ -1,5 +1,38 @@
 # Current handoff
 
+## Proof selection after a restart and split fingerprint checks
+
+A cache with no index used to choose the last filename in CID order.
+Two verified records for the same source and profile can carry different
+claims, and this selected the older claim. The cache now retains exact CID
+access, refuses ambiguous selections and preserves unique source/profile
+pairs. A surviving index controls which files can supply a selection.
+An interrupted write stays outside the committed inventory across unrelated
+writes and exports. A missing index has no generation stamp, so warm readers
+recheck the directory under the existing lock. A lone valid file without an
+index is still recoverable for compatibility. Its original commit status
+cannot be inferred from that file alone.
+
+The legacy, V2 and V3 span consumers now recompute each consumed row's
+fingerprint when the split declares a near-duplicate threshold, campaign
+profile or Unicode version. A matching content hash alone had allowed
+different tokens into the overlap check. Manifests without these settings
+keep their content-hash check. The consumer cannot authenticate unprovided
+text on the other side of a split.
+
+All 40 new cases passed. The first 28 reproduced 17 failures and subsequent
+checks exposed partial-index, export and warm-reader defects. The local
+proof and storage CI selection passed 1,646 cases. All four cases reserved
+for installed Lean 4.34.1 passed separately. The fictional cache case ran
+one version query and two compilations. Reuse and mismatch checks ran no
+extra native processes. All 212 admission shard 0 and 76 split cases passed.
+A normal pytest rerun passed all 579 cache, consumer and split cases within
+that same set of 1,938 distinct tests. Two collection errors in an earlier
+CI run cleared after restoring the missing tracked scripts.
+The [qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/verified-selectors.json.DATA)
+identifies the code and test hashes. This evidence grants no statutory
+admission, model training permission or legal interpretation.
+
 ## Governing-definition dependency controls and Unicode payload identity
 
 The V3 span-consumer regression independently varies the dependency bytes and matching digest, the version, or both. Each rejects the old binding before callbacks and accepts a fresh fictional binding over the unchanged selected source and typed IR. All 22 selected ordinary tests passed, including 19 retained cases. [Consumer qualification](/tmp/LegalIR-80168-governing-definition-controls22-98ycciz8/actual-current-80168-definition-split-controls-ordinary22-qualified-closed.json)

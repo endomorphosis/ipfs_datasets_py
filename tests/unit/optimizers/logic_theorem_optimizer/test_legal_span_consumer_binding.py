@@ -1760,3 +1760,67 @@ def test_split_identity_preserves_exact_internal_spaces():
     calls = []
     consume(binding, rows, options, calls.append)
     assert calls == [original]
+
+
+@pytest.mark.parametrize("version", ["legacy", "v2", "v3"])
+@pytest.mark.parametrize("protected_row", ["near_duplicate", "damaged_fingerprint", "unrelated"])
+def test_threshold_only_split_replays_consumed_source_fingerprint(version, protected_row):
+    from dataclasses import replace
+
+    if version == "legacy":
+        rows, options = case(rows=examples()[:1])
+        prepare = owner.prepare_source_span_consumer_binding
+        dispatch = consume
+    elif version == "v2":
+        _, _, _, rows, options = reviewed_public_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v2
+        dispatch = reviewed_consume
+    else:
+        _, _, _, rows, options = reviewed_public_mixed_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v3
+
+        def dispatch(binding, rows, options, consumer):
+            return owner.consume_reviewed_source_span_binding_v3(binding, rows,
+                **reviewed_validation_inputs(options), consumer=consumer)
+
+    train_examples = tuple(splits.LegalIRSplitExample.from_sample(
+        {"sample_id": row["id"], "text": row["source_text"]}) for row in rows)
+    protected_text = ("Zebras migrate across distant grasslands." if protected_row == "unrelated"
+                      else rows[0]["source_text"] + "!")
+    holdout = splits.LegalIRSplitExample.from_sample(
+        {"sample_id": "fictional-protected-example", "text": protected_text})
+    assert holdout.content_hash != train_examples[0].content_hash
+    if protected_row != "unrelated":
+        assert holdout.token_fingerprint == train_examples[0].token_fingerprint
+    manifest = splits.LegalIRSplitManifest(
+        examples=(*train_examples, holdout),
+        assignments={**{row["id"]: "train" for row in rows}, holdout.sample_id: "holdout"},
+        config_digest=source_digest("fictional threshold-only policy"),
+        metadata={"near_duplicate_jaccard_threshold": 1.0},
+    )
+    assert manifest.guard_result().passed is (protected_row == "unrelated")
+    if protected_row == "damaged_fingerprint":
+        selected, *rest = train_examples
+        damaged = replace(selected, token_fingerprint=("zzq",))
+        manifest = replace(manifest, examples=(damaged, *rest, holdout))
+        assert manifest.guard_result().passed is True
+    options["split_manifest"] = manifest.to_dict()
+    options["expected_split_manifest_sha256"] = digest(options["split_manifest"])
+
+    if protected_row == "damaged_fingerprint":
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="source fingerprint differs"):
+            prepare(rows, **options)
+        return
+
+    binding = prepare(rows, **options)
+    calls = []
+    if protected_row == "near_duplicate":
+        assert binding.receipt()["status"] == "blocked"
+        assert {blocker["reason"] for blocker in binding.receipt()["blockers"]} == {"split_guard_failed"}
+        with pytest.raises(owner.SourceSpanConsumerBindingError):
+            dispatch(binding, rows, options, calls.append)
+        assert calls == []
+    else:
+        assert binding.receipt()["status"] == "ready"
+        dispatch(binding, rows, options, calls.append)
+        assert calls == [rows]

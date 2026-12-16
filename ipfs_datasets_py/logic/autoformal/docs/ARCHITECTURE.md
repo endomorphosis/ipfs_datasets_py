@@ -1,5 +1,20 @@
 # Architecture and owner map
 
+## Proof selection and source fingerprint replay
+
+`LegalProofCache` keeps verified CID reads separate from committed profile
+and source selections. A surviving index can supply a missing selector from
+the other view when the choice is unique. Records outside its inventory stay
+available by CID, including after export. Without an index, the cache can
+recover unique pairs but requires explicit reselection for competing
+revisions. Readers recheck this state under the cache lock. Reuse still
+requires the full proof binding and expected verification context.
+
+For the original and both reviewed span consumers, a declared similarity
+threshold also requires the split owner's fingerprint replay. A changed
+fingerprint fails before the consumer callback even when the submitted
+content hash matches. See [recovery and split checks](HANDOFF.md#proof-selection-after-a-restart-and-split-fingerprint-checks).
+
 ## Nested governing definitions
 
 The shared `_reviewed_definition_dependencies` function in
