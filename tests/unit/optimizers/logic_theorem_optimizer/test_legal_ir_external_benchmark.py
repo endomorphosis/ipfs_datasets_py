@@ -500,6 +500,31 @@ def test_external_benchmark_counts_only_complete_semantic_coverage(coverage):
     assert external["external_validity_score"] == pytest.approx(0.5)
 
 
+@pytest.mark.parametrize(("window", "measured"), [
+    pytest.param({"deadline": "2026-02-30"}, False, id="impossible-date"),
+    pytest.param({"duration": "1.5 days"}, False, id="partial-duration-match"),
+    pytest.param({"duration": "30 business days after filing"}, True, id="business-day-trigger"),
+])
+def test_external_benchmark_requires_temporal_coverage_even_on_an_exact_copy(window, measured):
+    from dataclasses import replace
+
+    selected, control = _packets()
+    reference = selected.to_dict()["reference_ir"]
+    reference["rules"][0]["temporal_window"] = window
+    selected = replace(selected, reference_ir=reference)
+    report = evaluate_external_legal_expert_benchmark(
+        [selected, control], [_prediction(selected), _prediction(control)],
+    )
+    result, retained = report.packet_results
+    evidence = result.detail["semantic_equivalence"]
+
+    assert retained.accepted
+    assert result.accepted is measured
+    assert ("temporal_window_agreement" in evidence["missing_metrics"]) is (not measured)
+    assert evidence["scores"].get("temporal_window_agreement") == (1.0 if measured else None)
+    assert report.to_dict()["external_validity"]["accepted_packet_count"] == (2 if measured else 1)
+
+
 @pytest.mark.parametrize(
     ("citation", "accepted", "required_citation"),
     [

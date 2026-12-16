@@ -6479,6 +6479,20 @@ module. The other retrieval steps and model fixtures were outside this run.
 This measures reported legacy fields. Statutory meaning, interpretation of
 relative time, canonical typed-IR validity and proof remain separate.
 
+### Measure only supported, complete temporal fields
+
+A reported date supplies temporal evidence when the complete field
+contains a valid ISO civil date or a four-digit year. Durations use a
+whole number with an optional reported event phrase. Calendar days and
+business days retain distinct labels in the comparison. The metric
+compares the declared window, with any legal holiday calendar and actual
+deadline calculation left to the temporal interpretation owners.
+
+Invalid dates and partial numbers previously received full credit on
+identical reports. They now make the temporal facet unmeasured, which
+prevents even an exact copy from passing the external benchmark.
+Valid year, leap-day, relative-trigger and day-kind controls pass.
+
 ## Keep conditions and exceptions attached to each reported rule
 
 In a fictional benchmark, the Agency and Court each had a duty to give

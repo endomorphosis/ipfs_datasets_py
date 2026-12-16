@@ -1050,6 +1050,42 @@ def test_temporal_comparison_withholds_explicit_unmeasured_deadline_credit(
         assert "deontic:semantic_equivalence_evidence_missing" in gate.block_reasons
 
 
+@pytest.mark.parametrize(("field", "value", "measured"), [
+    pytest.param("deadline", "2024-02-29", True, id="valid-leap-day"),
+    pytest.param("deadline", "2026-02-30", False, id="impossible-day"),
+    pytest.param("deadline", "2026-2-1", False, id="partial-iso-date"),
+    pytest.param("effective", "2026", True, id="bare-year"),
+    pytest.param("effective", "0000", False, id="invalid-year"),
+    pytest.param("deadline", "2026-02-01 or 2026-03-01", False, id="date-alternatives"),
+    pytest.param("duration", "1.5 days", False, id="fractional-duration"),
+    pytest.param("duration", "-5 days", False, id="negative-duration"),
+    pytest.param("duration", "5 to 10 days", False, id="duration-range"),
+    pytest.param("duration", "30 days or 45 days", False, id="duration-alternatives"),
+    pytest.param("duration", "within 30 days after filing", True, id="reported-trigger"),
+    pytest.param("duration", "30 calendar days", True, id="calendar-days"),
+    pytest.param("duration", "30 business days", True, id="business-days"),
+    pytest.param("duration", "1 month", True, id="whole-month"),
+])
+def test_temporal_credit_requires_a_complete_supported_reported_field(field, value, measured):
+    reference = _reference_ir()
+    reference["rules"][0]["temporal_window"] = {field: value}
+    payload = {**_all_semantic_scores(), "reference_ir": reference, "candidate_ir": deepcopy(reference)}
+    result = semantic_equivalence_from_metrics(payload, family="deontic")
+
+    assert (TEMPORAL_WINDOW_AGREEMENT in result.missing_metrics) is (not measured)
+    assert result.scores.get(TEMPORAL_WINDOW_AGREEMENT) == (1.0 if measured else None)
+
+
+def test_reported_business_and_calendar_day_windows_have_distinct_scores():
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    reference["rules"][0]["temporal_window"] = {"duration": "30 calendar days"}
+    candidate["rules"][0]["temporal_window"] = {"duration": "30 business days"}
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+
+    assert result.complete
+    assert result.scores[TEMPORAL_WINDOW_AGREEMENT] < 1.0
+
+
 
 def test_retrieved_payloads_keep_unbound_bank_availability_separate_from_index_evidence():
     import hashlib

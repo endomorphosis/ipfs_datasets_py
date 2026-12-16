@@ -1326,7 +1326,8 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
                 if parsed:
                     windows.add(parsed)
             for match in re.finditer(r"\b\d{4}-\d{2}-\d{2}\b", item):
-                windows.add(match.group(0))
+                if parsed := _date_like(match.group(0)):
+                    windows.add(parsed)
             for match in re.finditer(
                 r"\bwithin\s+\d+\s+(?:day|days|month|months|year|years)\b", item, re.I
             ):
@@ -1453,29 +1454,33 @@ def _proof_delta_score(left: frozenset[str], right: frozenset[str]) -> float:
 
 
 def _date_like(value: Any) -> str:
+    """Recognize a complete reported civil date or year."""
     if isinstance(value, date):
         return value.isoformat()
     text = _normalize_text(value)
-    if not text:
+    if re.fullmatch(r"[0-9]{4}", text):
+        return text if text != "0000" else ""
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
         return ""
-    match = re.search(r"\b\d{4}-\d{2}-\d{2}\b", text)
-    if match:
-        return match.group(0)
-    match = re.search(r"\b\d{4}\b", text)
-    return match.group(0) if match else ""
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        return ""
 
 
 def _duration_like(value: Any) -> str:
+    """Recognize a whole duration with an optional reported event label."""
     text = _normalize_text(value)
-    if not text:
-        return ""
-    match = re.search(r"\b(?:within\s+)?(\d+)\s+(day|days|month|months|year|years)\b", text)
+    match = re.fullmatch(
+        r"(?:within )?([0-9]+) ((?:(?:business|calendar) )?days?|months?|years?)"
+        r"(?: (?:after|before|from|of) [a-z][a-z_-]*(?: [a-z][a-z_-]*)*)?",
+        text,
+    )
     if not match:
         return ""
-    unit = match.group(2)
-    if unit.endswith("s"):
-        unit = unit[:-1]
-    return f"{int(match.group(1))}:{unit}"
+    quantity, unit = match.groups()
+    quantity = quantity.lstrip("0") or "0"
+    return f"{quantity}:{unit.removesuffix('s')}"
 
 
 def _compact_clause(text: str) -> str:
