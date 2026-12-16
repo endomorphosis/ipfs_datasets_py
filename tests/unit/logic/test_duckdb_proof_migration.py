@@ -517,6 +517,70 @@ def test_trusted_without_kernel_quarantines() -> None:
         translate_trust("trusted", kernel_accepted=False, deterministic_trusted=False)
 
 
+@pytest.mark.parametrize("level", ["independently_checkable", "authoritative"])
+def test_string_trust_cannot_bypass_enum_requirements(level):
+    with pytest.raises(ProofMigrationQuarantineError):
+        translate_trust(level, family=ProofCacheFamily.HAMMERS)
+
+
+@pytest.mark.parametrize("field", ["kernel_accepted", "deterministic_trusted", "atp_claimed_proof"])
+@pytest.mark.parametrize("flag", ["false", 1, 0, None])
+def test_legacy_hammer_migration_requires_real_attestations(field, flag):
+    entry = _hammer_entry(trust="trusted", kernel_accepted=True)
+    entry["outcome"][field] = flag
+    record = RawLegacyRecord(record_index=1, line_number=1, payload=entry)
+    with pytest.raises(ProofMigrationQuarantineError, match=field):
+        normalize_legacy_record(record, family=ProofCacheFamily.HAMMERS)
+
+
+@pytest.mark.parametrize("field", ["kernel_accepted", "deterministic_trusted"])
+def test_legacy_common_migration_does_not_coerce_attestations(field):
+    entry = {**_common_entry(), "trust": "trusted", field: "false"}
+    record = RawLegacyRecord(record_index=1, line_number=1, payload=entry)
+    with pytest.raises(ProofMigrationQuarantineError, match=field):
+        normalize_legacy_record(record, family=ProofCacheFamily.COMMON)
+
+
+@pytest.mark.parametrize("level", ["independently_checkable", ProofTrustLevel.INDEPENDENTLY_CHECKABLE])
+def test_legal_family_name_is_not_an_attestation(level):
+    with pytest.raises(ProofMigrationQuarantineError):
+        translate_trust(level, family=ProofCacheFamily.LEGAL_IR)
+
+
+def test_migrate_duplicate_attestation_retains_source_and_rejects_record(tmp_path):
+    payload = {"entries": [_hammer_entry(trust="trusted", kernel_accepted=True)]}
+    raw = json.dumps(payload).replace(
+        '"kernel_accepted": true', '"kernel_accepted": false, "kernel_accepted": true',
+    )
+    assert raw.count("kernel_accepted") == 2
+    path = _write(tmp_path / "hammer.json", raw)
+    migrator, _ = _migrator()
+    result = migrator.import_path(
+        path, family=ProofCacheFamily.HAMMERS, idempotency_key="duplicate-flag",
+    )
+    assert result.accepted_count == 0
+    assert result.rejected_count + result.quarantined_count == 1
+    assert path.read_text() == raw
+
+
+@pytest.mark.parametrize("family", [ProofCacheFamily.COMMON, ProofCacheFamily.INTEGRATION])
+@pytest.mark.parametrize("flag", ["false", 1, True, False])
+def test_legacy_is_proved_requires_a_boolean(family, flag):
+    if family == ProofCacheFamily.COMMON:
+        payload = _common_entry(result={"is_proved": flag})
+    else:
+        payload = _integration_entry()
+        payload["result_data"] = {"is_proved": flag}
+    del payload["status"]
+    row = RawLegacyRecord(record_index=1, line_number=1, payload=payload)
+    if type(flag) is bool:
+        normalized = normalize_legacy_record(row, family=family)
+        assert normalized.status is (ResultStatus.PROVED if flag else ResultStatus.UNKNOWN)
+    else:
+        with pytest.raises(ProofMigrationQuarantineError, match="is_proved"):
+            normalize_legacy_record(row, family=family)
+
+
 def test_authoritative_trust_cannot_be_inferred() -> None:
     with pytest.raises(ProofMigrationQuarantineError):
         translate_trust(ProofTrustLevel.AUTHORITATIVE)

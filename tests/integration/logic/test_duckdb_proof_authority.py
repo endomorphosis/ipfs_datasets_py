@@ -164,6 +164,32 @@ def test_authority_interface_and_defaults(authority_repo):
     assert isinstance(authority_repo, UnifiedProofAuthorityRepository)
 
 
+@pytest.mark.parametrize("flag", ["false", 1, 0, None])
+def test_coordinated_write_rejects_non_boolean_attestation(authority_repo, flag):
+    from ipfs_datasets_py.logic.common.duckdb_proof_migration import ProofMigrationQuarantineError
+
+    key = _key(authority_repo)
+    with pytest.raises(ProofMigrationQuarantineError, match="kernel_accepted"):
+        authority_repo.run_coordinated(
+            LegacyProofBackend.COMMON, key, lambda: {"checked": True},
+            status="proved", trust_level="trusted", kernel_accepted=flag,
+        )
+
+
+@pytest.mark.parametrize("flag", ["false", 1, 0, None])
+def test_summary_cannot_coerce_a_non_boolean_attestation(authority_repo, flag):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.common.proof_cache import ProofPublicationPolicyError
+
+    entry = SimpleNamespace(status="proved", kernel_accepted=flag)
+    with pytest.raises(ProofPublicationPolicyError):
+        authority_repo.publication_summary(entry, policy={"require_kernel": True})
+    entry.kernel_accepted = True
+    approved = authority_repo.publication_summary(entry, policy={"require_kernel": True})
+    assert approved["kernel_accepted"] is True
+
+
 def test_promote_to_authority_blocks_json_rewrite(authority_repo, tmp_path):
     decision = authority_repo.promote_to_authority(
         decision_id="dec:promo-1", reason="cutover"

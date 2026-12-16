@@ -53,6 +53,7 @@ from ..backends.cache_protocol import (
     VerificationCacheKey,
     VerificationCacheLookup,
     VerificationCacheProtocol,
+    authority_rank,
     content_digest,
     identity_digest,
     polarity_for_status,
@@ -2112,13 +2113,27 @@ class DuckDBProofStore:
         max_trust_level: ProofTrustLevel | str | None,
         max_evidence_authority: EvidenceAuthority | str | None,
     ) -> ProofTrustLevel | None:
+        evidence_ceiling = (
+            None if max_evidence_authority is None
+            else _enum(max_evidence_authority, EvidenceAuthority, "max_evidence_authority")
+        )
         if max_trust_level is not None:
             return _enum(max_trust_level, ProofTrustLevel, "max_trust_level")
-        if max_evidence_authority is not None:
-            return trust_level_from_evidence(
-                _enum(max_evidence_authority, EvidenceAuthority, "max_evidence_authority")
+        return None if evidence_ceiling is None else trust_level_from_evidence(evidence_ceiling)
+
+    @staticmethod
+    def _lookup_is_final(lookup: VerificationCacheLookup) -> bool:
+        # A caller ceiling cannot turn stronger evidence into a miss. Keep
+        # withheld historical rows too. An ordinary advisory result can still
+        # be upgraded by a producer when theorem authority is required.
+        return (
+            lookup.usable
+            or lookup.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
+            or (
+                lookup.reason is CacheLookupReason.AUTHORITY_MISMATCH
+                and (lookup.entry is None or lookup.entry.result_authority is not ResultAuthority.CANDIDATE)
             )
-        return None
+        )
 
     def _evaluate_entry(
         self,
@@ -2126,6 +2141,7 @@ class DuckDBProofStore:
         key: UnifiedProofKey,
         *,
         max_trust_level: ProofTrustLevel | None,
+        max_evidence_authority: EvidenceAuthority | str | None,
         now: float,
         single_flight_shared: bool = False,
         require_result_authority: ResultAuthority | str | None = None,
@@ -2202,22 +2218,25 @@ class DuckDBProofStore:
                 age_seconds=entry.age_seconds(now=now),
                 single_flight_shared=single_flight_shared,
             )
-        if max_trust_level is not None:
-            try:
-                entry.require_trust_at_most(max_trust_level)
-            except DuckDBProofStoreAuthorityError:
-                self._stats["rejections"] += 1
-                self._access_touch(key.digest, rejection=True, now=now)
-                ventry = entry.to_verification_cache_entry()
-                return VerificationCacheLookup(
-                    entry=ventry,
-                    hit=True,
-                    usable=False,
-                    reason=CacheLookupReason.INSUFFICIENT_AUTHORITY,
-                    key_digest=key.digest,
-                    age_seconds=entry.age_seconds(now=now),
-                    single_flight_shared=single_flight_shared,
-                )
+        # An entry can carry stronger evidence than its designated store trust.
+        if (
+            max_trust_level is not None
+            and trust_rank(entry.trust_level) > trust_rank(max_trust_level)
+        ) or (
+            max_evidence_authority is not None
+            and authority_rank(entry.evidence_authority) > authority_rank(max_evidence_authority)
+        ):
+            self._stats["rejections"] += 1
+            self._access_touch(key.digest, rejection=True, now=now)
+            return VerificationCacheLookup(
+                entry=entry.to_verification_cache_entry(),
+                hit=True,
+                usable=False,
+                reason=CacheLookupReason.INSUFFICIENT_AUTHORITY,
+                key_digest=key.digest,
+                age_seconds=entry.age_seconds(now=now),
+                single_flight_shared=single_flight_shared,
+            )
         reason = (
             CacheLookupReason.NEGATIVE_HIT
             if entry.polarity is CachePolarity.NEGATIVE
@@ -2279,7 +2298,10 @@ class DuckDBProofStore:
                         self._access_touch(unified.digest, miss=True, now=current)
                         return VerificationCacheLookup(entry=None, hit=False, usable=False,
                             reason=CacheLookupReason.MISS, key_digest=unified.digest)
-                    result = self._evaluate_entry(entry, unified, max_trust_level=ceiling, now=current)
+                    result = self._evaluate_entry(
+                        entry, unified, max_trust_level=ceiling,
+                        max_evidence_authority=max_evidence_authority, now=current,
+                    )
                     if result.usable and require_result_authority is not None:
                         required = _enum(require_result_authority, ResultAuthority, "require_result_authority")
                         if entry.result_authority is not required:
@@ -2322,6 +2344,7 @@ class DuckDBProofStore:
                 entry,
                 unified,
                 max_trust_level=ceiling,
+                max_evidence_authority=max_evidence_authority,
                 now=current,
                 require_result_authority=require_result_authority,
             )
@@ -2369,6 +2392,7 @@ class DuckDBProofStore:
                 entry,
                 unified,
                 max_trust_level=self._trust_ceiling(max_trust_level, max_evidence_authority),
+                max_evidence_authority=max_evidence_authority,
                 require_result_authority=require_result_authority,
                 now=time.time() if now is None else float(now),
                 count_hit=False,
@@ -2478,10 +2502,7 @@ class DuckDBProofStore:
             max_trust_level=max_trust_level,
             now=now,
         )
-        # A withheld historical row is an authority refusal, not a miss.
-        if existing.usable or (
-            existing.reason is CacheLookupReason.AUTHORITY_MISMATCH and existing.entry is None
-        ):
+        if self._lookup_is_final(existing):
             return existing
 
         leader = False
@@ -2494,9 +2515,7 @@ class DuckDBProofStore:
                 max_trust_level=max_trust_level,
                 now=now,
             )
-            if recheck.usable or (
-                recheck.reason is CacheLookupReason.AUTHORITY_MISMATCH and recheck.entry is None
-            ):
+            if self._lookup_is_final(recheck):
                 return recheck
             existing_flight = self._flights.get(unified.digest)
             if existing_flight is None:
@@ -2532,6 +2551,7 @@ class DuckDBProofStore:
                 flight.entry,
                 unified,
                 max_trust_level=ceiling,
+                max_evidence_authority=max_evidence_authority,
                 now=current,
                 single_flight_shared=True,
                 require_result_authority=require_result_authority,
@@ -2570,8 +2590,10 @@ class DuckDBProofStore:
             # representation. Keep that canonical snapshot, not a later row or
             # its trust-losing verification projection, for every waiting caller.
             entry = UnifiedProofEntry.from_dict(entry.to_dict()).verify_integrity()
+            if entry.key.digest != unified.digest:
+                raise DuckDBProofStoreError("serialized producer key does not match requested key")
             with self._lock:
-                # clear() can retire this producer while it computes outside the lock.
+                # Invalidation can retire this producer while it computes outside the lock.
                 if self._flights.get(unified.digest) is not flight:
                     return VerificationCacheLookup(
                         entry=None,
@@ -2584,6 +2606,7 @@ class DuckDBProofStore:
                 flight.entry = entry
             evaluated = self._evaluate_entry(
                 entry, unified, max_trust_level=ceiling,
+                max_evidence_authority=max_evidence_authority,
                 require_result_authority=required,
                 now=time.time() if now is None else float(now),
                 count_hit=False,
@@ -2608,35 +2631,47 @@ class DuckDBProofStore:
                 flight.event.set()
 
     def invalidate(self, key: UnifiedProofKey | VerificationCacheKey) -> bool:
-        unified = self._resolve_unified_key(key)
+        with self._lock:
+            unified = self._resolve_unified_key(key)
+            return self._invalidate_digest(unified.digest, unified)
+
+    def _invalidate_digest(self, digest: str, unified: UnifiedProofKey | None = None) -> bool:
+        """Retire one exact key, including any producer awaiting publication."""
         with self._lock:
             if self._connection is not None:
                 with self._sql_transaction():
                     self._sql_count()
-                    existing = self._sql_entry(unified)
-                    self._sql_delete(unified.digest)
-                    if self._sql_entry(unified) is not None:
-                        raise DuckDBProofStoreIntegrityError("SQL invalidation readback differs")
-                self._entries.pop(unified.digest, None)
-                self._verification_index.pop(unified.to_verification_cache_key().digest, None)
-                if existing is not None:
-                    self._stats["evictions"] += 1
-                return existing is not None
-            removed_entry = self._entries.pop(unified.digest, None)
-            if removed_entry is not None:
-                vdigest = removed_entry.key.to_verification_cache_key().digest
-                self._verification_index.pop(vdigest, None)
+                    if unified is None:
+                        # Digest-only invalidation can arrive on a cold store.
+                        # Recover the full checked key before deleting anything.
+                        count = self._sql(
+                            "SELECT count(*) FROM proof_keys WHERE key_digest=?", [digest],
+                        ).fetchone()[0]
+                        if count:
+                            unified, _ = self._sql_key(digest)
+                    existing = self._sql_entry(unified) if unified is not None else None
+                    if unified is not None:
+                        self._sql_delete(digest)
+                        if self._sql_entry(unified) is not None:
+                            raise DuckDBProofStoreIntegrityError("SQL invalidation readback differs")
+            else:
+                existing = self._entries.get(digest)
+
+            # SQL rollback must leave both the warm entry and its flight intact.
+            cached = self._entries.pop(digest, None)
+            if unified is None and cached is not None:
+                unified = cached.key
+            if unified is not None:
+                projection = unified.to_verification_cache_key().digest
+                if self._verification_index.get(projection) == digest:
+                    del self._verification_index[projection]
+            flight = self._flights.pop(digest, None)
+            if flight is not None:
+                flight.entry = None
+                flight.event.set()
+            if existing is not None:
                 self._stats["evictions"] += 1
-                return True
-            # Also try verification-index path.
-            if isinstance(key, VerificationCacheKey):
-                udigest = self._verification_index.pop(key.digest, None)
-                if udigest is not None:
-                    removed = self._entries.pop(udigest, None) is not None
-                    if removed:
-                        self._stats["evictions"] += 1
-                    return removed
-            return False
+            return existing is not None or flight is not None
 
     def clear(self) -> None:
         with self._lock:

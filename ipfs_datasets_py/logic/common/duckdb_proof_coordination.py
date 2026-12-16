@@ -33,7 +33,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Final
@@ -1161,11 +1161,13 @@ class DuckDBProofCoordinator:
                 produced, key=key
             )
         if isinstance(produced, UnifiedProofEntry):
-            if produced.key.digest != key.digest:
+            # Store, attempt record, and handoff must describe one canonical entry.
+            entry = UnifiedProofEntry.from_dict(produced.verify_integrity().to_dict()).verify_integrity()
+            if entry.key.digest != key.digest:
                 raise DuckDBProofCoordinationError(
                     "producer entry key does not match requested key"
                 )
-            return produced.verify_integrity()
+            return entry
         raise DuckDBProofCoordinationError(
             "producer must return UnifiedProofEntry, "
             "VerificationCacheEntry, or TypedBackendResult"
@@ -1177,12 +1179,15 @@ class DuckDBProofCoordinator:
         entry: UnifiedProofEntry | VerificationCacheEntry | TypedBackendResult,
         *,
         key: UnifiedProofKey | VerificationCacheKey | None = None,
+        max_trust_level: ProofTrustLevel | str | None = None,
+        max_evidence_authority: EvidenceAuthority | str | None = None,
         now: float | None = None,
     ) -> CoordinationResult:
         """Publish authority under a live fence; reject stale/expired fences.
 
         Dual-TTL negative caching is applied by the underlying store based on
         outcome polarity.  Negative outcomes never become positive authority.
+        Optional ceilings restrict the returned lookup for the caller.
         """
 
         if not isinstance(claim, ProofFenceClaim):
@@ -1212,10 +1217,18 @@ class DuckDBProofCoordinator:
             raise DuckDBProofCoordinationError(
                 "publication key digest does not match claim key_digest"
             )
+        trust_ceiling = self._store._trust_ceiling(max_trust_level, max_evidence_authority)
 
         with self._lock:
+            self._require_live_owner_locked(claim, now=current)
+
+        # A producer may call back into the coordinator during serialization.
+        # Finish that work outside the lock and check the same fence again.
+        unified_entry = self._coerce_entry(unified, entry, now=current)
+        with self._lock:
+            if now is None:
+                current = self.now()
             active = self._require_live_owner_locked(claim, now=current)
-            unified_entry = self._coerce_entry(unified, entry, now=current)
             # Negative caching policy: polarity is derived from outcome; refuse
             # to store an entry whose polarity contradicts the dual-TTL policy.
             expected_polarity = polarity_for_outcome(unified_entry.outcome)
@@ -1273,6 +1286,13 @@ class DuckDBProofCoordinator:
                 self._stats["negative_publications"] += 1
             else:
                 self._stats["positive_publications"] += 1
+            if trust_ceiling is not None or max_evidence_authority is not None:
+                evaluated = self._store._evaluate_entry(
+                    unified_entry, unified, max_trust_level=trust_ceiling,
+                    max_evidence_authority=max_evidence_authority, now=current, count_hit=False,
+                )
+                if not evaluated.usable:
+                    stored = replace(stored, entry=evaluated.entry, usable=False, reason=evaluated.reason)
             return CoordinationResult(
                 lookup=stored,
                 role=CoordinationRole.PRODUCER,
@@ -1435,16 +1455,16 @@ class DuckDBProofCoordinator:
         actor = _text(actor_id or _default_owner_id(), "actor_id")
         current = self.now() if now is None else float(now)
 
-        if isinstance(key, str):
-            key_digest = _text(key, "key_digest")
-            store_removed = False
-            # Best-effort: walk store via digest only when key objects given.
-        else:
-            unified = self._resolve_key(key)
-            key_digest = unified.digest
-            store_removed = self._store.invalidate(unified)
-
+        # Use the same coordinator → store lock order as publication. If
+        # durable deletion fails the original claim and handoff remain live.
         with self._lock:
+            if isinstance(key, str):
+                key_digest = _text(key, "key_digest")
+                store_removed = self._store._invalidate_digest(key_digest)
+            else:
+                unified = self._resolve_key(key)
+                key_digest = unified.digest
+                store_removed = self._store.invalidate(unified)
             claim = self._claims.pop(key_digest, None)
             flight = self._flights.pop(key_digest, None)
             self._handoffs.pop(key_digest, None)
@@ -1514,9 +1534,13 @@ class DuckDBProofCoordinator:
         key: UnifiedProofKey | VerificationCacheKey,
         *,
         max_trust_level: ProofTrustLevel | str | None = None,
+        max_evidence_authority: EvidenceAuthority | str | None = None,
         now: float | None = None,
     ) -> UnifiedProofEntry | None:
-        return self._store.get(key, max_trust_level=max_trust_level, now=now)
+        return self._store.get(
+            key, max_trust_level=max_trust_level,
+            max_evidence_authority=max_evidence_authority, now=now,
+        )
 
     def get_or_compute(
         self,
@@ -1557,14 +1581,14 @@ class DuckDBProofCoordinator:
                     "timed out waiting for fenced proof production"
                 )
 
-            # Fast path: usable store hit.
+            # A terminal refusal must preserve the selected observation.
             existing = self.lookup(
                 unified,
                 max_trust_level=max_trust_level,
                 max_evidence_authority=max_evidence_authority,
                 now=now,
             )
-            if existing.usable:
+            if self._store._lookup_is_final(existing):
                 return CoordinationResult(
                     lookup=existing,
                     role=CoordinationRole.CACHE_HIT,
@@ -1590,7 +1614,8 @@ class DuckDBProofCoordinator:
                 try:
                     produced = producer()
                     result = self.publish(
-                        claim, produced, key=unified, now=now
+                        claim, produced, key=unified, max_trust_level=max_trust_level,
+                        max_evidence_authority=max_evidence_authority, now=now,
                     )
                     return CoordinationResult(
                         lookup=result.lookup,
@@ -1643,7 +1668,7 @@ class DuckDBProofCoordinator:
                     max_evidence_authority=max_evidence_authority,
                     now=now,
                 )
-                if hit.usable:
+                if self._store._lookup_is_final(hit):
                     return CoordinationResult(
                         lookup=hit,
                         role=CoordinationRole.WAITER,
@@ -1668,19 +1693,14 @@ class DuckDBProofCoordinator:
                                 evaluated = self._store._evaluate_entry(
                                     entry,
                                     unified,
-                                    max_trust_level=(
-                                        None
-                                        if max_trust_level is None
-                                        else _enum(
-                                            max_trust_level,
-                                            ProofTrustLevel,
-                                            "max_trust_level",
-                                        )
+                                    max_trust_level=self._store._trust_ceiling(
+                                        max_trust_level, max_evidence_authority,
                                     ),
+                                    max_evidence_authority=max_evidence_authority,
                                     now=current,
                                     single_flight_shared=True,
                                 )
-                                if evaluated.usable:
+                                if self._store._lookup_is_final(evaluated):
                                     return CoordinationResult(
                                         lookup=evaluated,
                                         role=CoordinationRole.WAITER,

@@ -60,6 +60,10 @@ on:
       - "tests/unit/logic/legal_ir/test_extended_decompiler.py"
       - "tests/unit/logic/test_duckdb_proof_migration.py"
       - "tests/unit/logic/test_duckdb_proof_store.py"
+      - "tests/unit_tests/logic/hammers/test_proof_cache.py"
+      - "tests/unit_tests/logic/common/test_proof_cache_persistence.py"
+      - "tests/integration/logic/test_duckdb_proof_shadow.py"
+      - "tests/integration/logic/test_duckdb_proof_authority.py"
       - "tests/unit/logic/autoformal/**"
       - "tests/integration/logic/backends/test_kernel_backends.py"
       - "tests/reasoner/test_hybrid_v2_*.py"
@@ -128,6 +132,10 @@ on:
       - "tests/unit/logic/legal_ir/test_extended_decompiler.py"
       - "tests/unit/logic/test_duckdb_proof_migration.py"
       - "tests/unit/logic/test_duckdb_proof_store.py"
+      - "tests/unit_tests/logic/hammers/test_proof_cache.py"
+      - "tests/unit_tests/logic/common/test_proof_cache_persistence.py"
+      - "tests/integration/logic/test_duckdb_proof_shadow.py"
+      - "tests/integration/logic/test_duckdb_proof_authority.py"
       - "tests/unit/logic/autoformal/**"
       - "tests/integration/logic/backends/test_kernel_backends.py"
       - "tests/reasoner/test_hybrid_v2_*.py"
@@ -515,10 +523,12 @@ jobs:
           tests/unit/logic/autoformal/test_legal_graph_dependencies.py \
           tests/unit/logic/autoformal/test_legal_graph_review.py \
           tests/unit/logic/test_duckdb_proof_migration.py \
-          tests/unit/logic/test_duckdb_proof_store.py::test_exact_verification_cache_interop_bridge \
-          tests/unit/logic/test_duckdb_proof_store.py::test_verification_cache_entry_can_be_put_directly \
-          tests/unit/logic/test_duckdb_proof_store.py::test_advisory_verification_projection_uses_target_status_polarity \
-          tests/unit/logic/test_duckdb_proof_store.py::test_store_put_retains_advisory_candidate_without_proof_authority \
+          tests/unit_tests/logic/hammers/test_proof_cache.py \
+          tests/unit_tests/logic/common/test_proof_cache_persistence.py \
+          tests/unit/logic/test_duckdb_proof_store.py \
+          tests/unit/logic/test_duckdb_proof_coordination.py \
+          tests/integration/logic/test_duckdb_proof_shadow.py \
+          tests/integration/logic/test_duckdb_proof_authority.py \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v2_expected_type_and_dependency_policy \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v3_proof_cache_round_trip_and_exact_reuse_context \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_quoted_identifier_preserves_expected_goal \

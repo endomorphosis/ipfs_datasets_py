@@ -76,7 +76,8 @@ def _key(**changes):
     return build_unified_proof_key(**values)
 
 
-def _entry(key=None, *, tag="original", created_at=100.0):
+def _entry(key=None, *, tag="original", created_at=100.0,
+           evidence_authority=EvidenceAuthority.NONE):
     key = key or _key()
     raw_observation = ("authored observation: " + tag).encode()
     raw_receipt = ("authored historical receipt: " + tag).encode()
@@ -92,7 +93,7 @@ def _entry(key=None, *, tag="original", created_at=100.0):
         backend_version=key.backend_version,
         authority=ResultAuthority.CANDIDATE,
         status=ResultStatus.UNKNOWN,
-        translation_ceiling=EvidenceAuthority.NONE,
+        translation_ceiling=evidence_authority,
         witness={"observation_reference": envelope.to_dict()},
         reason="Retained engineering evidence supplies no new proof authority.",
         metadata={
@@ -116,7 +117,7 @@ def _entry(key=None, *, tag="original", created_at=100.0):
         key,
         result,
         created_at=created_at,
-        evidence_authority=EvidenceAuthority.NONE,
+        evidence_authority=evidence_authority,
         trust_level=ProofTrustLevel.NONE,
         envelope=envelope,
         evidence=(evidence,),
@@ -382,6 +383,35 @@ def test_sql_schema_failure_does_not_return_memory_success(sql_store):
         store.lookup(entry.key, now=100.0)
 
 
+def test_cold_coordinator_digest_retires_exact_sql_entry(sql_store):
+    from ipfs_datasets_py.logic.common.duckdb_proof_coordination import DuckDBProofCoordinator
+
+    _, connection, store = sql_store
+    entry = _entry()
+    other = _entry(_key(ir={"family": "tdfol"}), tag="tdfol")
+    for row in (entry, other):
+        store.put(row, now=100.0)
+    cold = DuckDBProofCoordinator(store=DuckDBProofStore(connection=connection))
+    assert cold.invalidate(entry.key.digest, now=100.0)
+    assert not cold.invalidate(entry.key.digest, now=100.0)
+    reopened = DuckDBProofStore(connection=connection)
+    assert reopened.get(entry.key, now=100.0) is None
+    _assert_observation(reopened.get(other.key, now=100.0), other)
+
+
+def test_key_invalidation_retires_pending_sql_producer(sql_store):
+    _, connection, store = sql_store
+    pending = _entry()
+
+    def invalidate_pending():
+        assert store.invalidate(pending.key)
+        return pending
+
+    reply = store.get_or_compute(pending.key, invalidate_pending, now=100.0)
+    assert reply.reason is CacheLookupReason.MISS and reply.entry is None
+    assert DuckDBProofStore(connection=connection).get(pending.key, now=100.0) is None
+
+
 def test_invalidate_from_cold_projected_key_cannot_resurrect(sql_store):
     _, connection, store = sql_store
     entry = _entry()
@@ -495,6 +525,28 @@ def test_unknown_observation_never_satisfies_theorem_authority(sql_store):
     assert observed.entry.result_authority is ResultAuthority.CANDIDATE
     assert observed.entry.evidence_authority is EvidenceAuthority.NONE
     assert reopened.get(entry.key, require_result_authority=ResultAuthority.THEOREM, now=100.0) is None
+
+
+def test_persisted_evidence_ceiling_is_independent_of_store_trust(sql_store):
+    _, connection, store = sql_store
+    entry = _entry(evidence_authority=EvidenceAuthority.ADVISORY)
+    assert store.put(entry, now=100.0).usable
+    reopened = DuckDBProofStore(connection=connection)
+    restricted = {
+        "max_evidence_authority": EvidenceAuthority.NONE,
+        "max_trust_level": ProofTrustLevel.AUTHORITATIVE,
+        "now": 101.0,
+    }
+    blocked = reopened.lookup(entry.key, **restricted)
+    assert blocked.hit and not blocked.usable
+    assert blocked.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
+    assert reopened.get(entry.key, **restricted) is None
+
+    accepted = reopened.get(
+        entry.key, max_evidence_authority=EvidenceAuthority.ADVISORY,
+        max_trust_level=ProofTrustLevel.NONE, now=101.0,
+    )
+    assert accepted is not None and accepted.to_dict() == entry.to_dict()
 
 
 def _authored_legal_coverage_entry(version, *, context_complete):

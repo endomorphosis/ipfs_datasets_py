@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import stat
@@ -109,33 +108,6 @@ def _canonical_bytes(value: Any) -> bytes:
         separators=(",", ":"),
         sort_keys=True,
     ).encode("utf-8")
-
-
-def _decode_disk_json(text: str) -> Any:
-    """Decode persisted JSON without duplicate fields or non-finite numbers."""
-    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate proof cache JSON key")
-            result[key] = value
-        return result
-
-    def finite_number(literal: str) -> float:
-        number = float(literal)
-        if not math.isfinite(number):
-            raise ValueError("non-finite number in proof cache JSON")
-        return number
-
-    try:
-        return json.loads(
-            text,
-            object_pairs_hook=unique_object,
-            parse_constant=finite_number,
-            parse_float=finite_number,
-        )
-    except RecursionError as exc:
-        raise ValueError("excessive proof cache JSON nesting") from exc
 
 
 def _sha256_digest(data: bytes) -> str:
@@ -1667,6 +1639,7 @@ def rebuild_offline_from_fixture_dir(
 
 from ..common.proof_cache import (  # noqa: E402
     LEGACY_PROOF_BACKENDS,
+    decode_proof_cache_json as _decode_disk_json,
     LegacyProofBackend,
     ProofAuthorityJSONRewriteError,
     ProofJSONCompatibilityError,

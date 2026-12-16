@@ -18,7 +18,7 @@ from ipfs_datasets_py.logic.hammers.proof_cache import (
 )
 
 
-def _key(**overrides):
+def _key(text=" theorem  notice\r\n  : True ", **overrides):
     values = {
         "selected_premises": [{"theorem": "p", "digest": "premise-v1"}],
         "translation_version": "translator-v1",
@@ -29,13 +29,13 @@ def _key(**overrides):
         "resource_budget": {"timeout_seconds": 5, "memory_mb": 256},
     }
     values.update(overrides)
-    return ProofCacheKey.build(" theorem  notice\r\n  : True ", **values)
+    return ProofCacheKey.build(text, **values)
 
 
 def test_key_is_canonical_and_covers_every_proof_input() -> None:
     key = _key()
     same = ProofCacheKey.build(
-        "theorem notice\n: True",
+        " theorem  notice\r\n  : True ",
         selected_premises=[{"digest": "premise-v1", "theorem": "p"}],
         translation_version="translator-v1",
         solver_identities={"z3": "4.13.3"},
@@ -45,6 +45,7 @@ def test_key_is_canonical_and_covers_every_proof_input() -> None:
         resource_budget={"memory_mb": 256, "timeout_seconds": 5},
     )
     assert same.digest == key.digest
+    assert _key(text="theorem notice\n: True").digest != key.digest
 
     dimensions = {
         "selected_premises": [{"digest": "premise-v2"}],

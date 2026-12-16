@@ -64,6 +64,30 @@ The [qualification record](https://github.com/endomorphosis/lift_coding/blob/mai
 identifies the tested sources, failures, local dependencies and worksheet
 hashes. No native Lean or model execution was part of this qualification.
 
+## Proof reuse across callers and invalidation
+
+For LIR-14, LIR-15 and LIR-22, check the [cache rules](ARCHITECTURE.md#proof-cache-identity-and-authority)
+before counting a hit as evidence. A trusted lookup used to accept a fresh
+advisory answer. A second request could also reuse a proof after whitespace
+changed inside a quoted literal. New text keys require the original UTF-8
+bytes. Retain old keys with their original receipts. Recompute any text
+obligation that has only a normalized historical key.
+
+The final local selection passed the same 676 distinct tests with the
+repository configuration and with the workflow's isolated pytest flags.
+This includes 290 legal cache tests, four checks of the native fixture
+loader and the original structured Leanstral key. The first collection
+used a stale package path. Repeating it against this checkout reproduced
+25 failures. Further tests exposed malformed flags, duplicate JSON fields,
+changed literals and publication after invalidation.
+
+The next persistence check needs the existing validation launcher and
+an operator-selected binding with its independent SHA-256. Run the
+[SQL persistence suite](../../../../tests/unit/logic/test_duckdb_proof_store_persistence.py)
+and the genuine SQL legal shadow test through that route. The local results
+cover in-memory stores and JSON files. They give no new SQL, installed
+Lean, model or statutory review result.
+
 ## Proof selection after a restart and split fingerprint checks
 
 A cache with no index used to choose the last filename in CID order.

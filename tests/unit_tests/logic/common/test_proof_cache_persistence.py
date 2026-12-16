@@ -77,6 +77,24 @@ def test_persistent_cache_skips_non_json_result_without_losing_memory_entry(tmp_
     assert cache.get_stats()["persistence_skipped_results"] == 1
 
 
+def test_duplicate_result_key_is_ignored_on_load_and_merge(tmp_path) -> None:
+    path = tmp_path / "proofs.json"
+    first = ProofCache(enable_persistence=True, persistence_path=str(path))
+    first.set("old", {"accepted": True}, prover_name="lean")
+    raw = json.dumps(json.loads(path.read_text(encoding="utf-8")))
+    field = '"accepted": true'
+    assert raw.count(field) == 1
+    path.write_text(raw.replace(field, '"accepted": false, ' + field), encoding="utf-8")
+
+    second = ProofCache(enable_persistence=True, persistence_path=str(path))
+    assert second.get("old", prover_name="lean") is None
+    assert second.get_stats()["persistence_errors"] == 1
+    second.set("new", {"accepted": True}, prover_name="lean")
+    reopened = ProofCache(enable_persistence=True, persistence_path=str(path))
+    assert reopened.get("old", prover_name="lean") is None
+    assert reopened.get("new", prover_name="lean") == {"accepted": True}
+
+
 def test_stale_parallel_cache_instances_merge_entries(tmp_path) -> None:
     path = tmp_path / "proofs.json"
     first = ProofCache(enable_persistence=True, persistence_path=str(path))

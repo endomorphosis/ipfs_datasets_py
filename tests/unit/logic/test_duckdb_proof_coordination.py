@@ -345,6 +345,143 @@ def test_at_most_one_valid_producer_publishes_per_proof_key() -> None:
     assert stored.outcome is ProofOutcomeKind.PROOF
 
 
+@pytest.mark.parametrize("ceiling", [
+    {"max_evidence_authority": EvidenceAuthority.NONE},
+    {"max_trust_level": ProofTrustLevel.NONE},
+])
+def test_coordinated_producer_returns_only_caller_eligible_evidence(ceiling):
+    coordinator = _coordinator()
+    key = _unified_key()
+    reply = coordinator.get_or_compute(key, _theorem, now=100.0, **ceiling)
+    assert reply.role is CoordinationRole.PRODUCER and reply.claim.status is ClaimStatus.PUBLISHED
+    assert not reply.hit and not reply.usable
+    assert reply.lookup.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
+    accepted = coordinator.lookup(key, max_evidence_authority=EvidenceAuthority.INDEPENDENTLY_CHECKABLE, now=100.0)
+    assert accepted.usable and accepted.entry.result_id == reply.entry.result_id
+
+
+def test_coordinated_waiter_rejects_an_ineligible_published_handoff(monkeypatch):
+    coordinator = _coordinator()
+    key = _unified_key()
+    leader = coordinator.claim(key, owner_id="leader", now=100.0)
+    assert leader.acquired
+    flight = coordinator._flights[key.digest]
+
+    def publish_while_waiting(*, timeout):
+        assert timeout > 0
+        published = coordinator.publish(leader, _theorem(), key=key, now=100.0)
+        assert published.usable
+
+    def unexpected_producer():
+        pytest.fail("waiter should use the completed generation's handoff")
+
+    monkeypatch.setattr(flight.event, "wait", publish_while_waiting)
+    reply = coordinator.get_or_compute(
+        key, unexpected_producer, owner_id="waiter", now=100.0,
+        max_evidence_authority=EvidenceAuthority.NONE,
+    )
+    assert reply.role is CoordinationRole.WAITER and reply.single_flight_shared
+    assert not reply.usable and reply.lookup.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
+    assert coordinator.get(key, now=100.0) is not None
+
+
+def test_coordinated_publication_checks_the_exact_serialized_entry():
+    coordinator = _coordinator()
+    key = _unified_key()
+    producer_entry = UnifiedProofEntry.from_typed_result(
+        key, _theorem(result_id="serialized-observation"), created_at=100.0,
+    )
+    local_entry = UnifiedProofEntry.from_typed_result(
+        key, _theorem(result_id="local-observation", translation_ceiling=EvidenceAuthority.NONE),
+        created_at=100.0,
+    )
+
+    class WireBackedObservation(UnifiedProofEntry):
+        def to_dict(self):
+            return producer_entry.to_dict()
+
+    wrapped_entry = WireBackedObservation.from_dict(local_entry.to_dict())
+    reply = coordinator.get_or_compute(
+        key, lambda: wrapped_entry, max_evidence_authority=EvidenceAuthority.NONE, now=100.0,
+    )
+    assert not reply.usable and reply.lookup.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
+    assert reply.entry.result_id == producer_entry.result_id
+    assert reply.attempt.entry_digest == producer_entry.entry_digest
+    assert coordinator.get(key, now=100.0).to_dict() == producer_entry.to_dict()
+
+
+@pytest.mark.parametrize("retire", ["invalidate", "expire"])
+def test_coordinator_rechecks_fence_after_producer_serialization(retire):
+    now = 100.0
+    coordinator = _coordinator(clock=lambda: now)
+    key = _unified_key()
+    entry = UnifiedProofEntry.from_typed_result(key, _theorem(), created_at=now)
+    claim = coordinator.claim(key, owner_id="original")
+
+    class RetiringEntry(UnifiedProofEntry):
+        def to_dict(self):
+            nonlocal now
+            if retire == "invalidate":
+                coordinator.invalidate(key)
+            else:
+                now = claim.expires_at
+            return entry.to_dict()
+
+    wrapped = RetiringEntry.from_dict(entry.to_dict())
+    with pytest.raises(StaleFenceError):
+        coordinator.publish(claim, wrapped, key=key)
+    assert coordinator.get(key, now=now) is None
+    assert key.digest not in coordinator._handoffs
+    assert coordinator.claim(key, owner_id="fresh").acquired
+
+
+def test_coordinator_get_checks_both_ceilings():
+    coordinator = _coordinator()
+    key = _unified_key()
+    coordinator.store.put_result(key, _theorem(), trust_level=ProofTrustLevel.NONE, now=100.0)
+    assert coordinator.get(key, now=101.0, max_evidence_authority="none") is None
+    assert coordinator.get(
+        key, now=101.0, max_evidence_authority=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        max_trust_level=ProofTrustLevel.NONE,
+    ) is not None
+
+
+def test_coordinator_ceiling_cannot_replace_an_existing_proof():
+    coordinator = _coordinator()
+    key = _unified_key()
+    coordinator.store.put_result(key, _theorem(), now=100.0)
+    result = coordinator.get_or_compute(
+        key, lambda: pytest.fail("the caller cannot replace a proof after refusal"),
+        now=101.0, max_evidence_authority=EvidenceAuthority.NONE,
+    )
+    assert not result.usable and result.lookup.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
+    assert result.role is CoordinationRole.CACHE_HIT and result.claim is None
+    assert coordinator.get(key, now=101.0).status is ResultStatus.PROVED
+
+
+@pytest.mark.parametrize("version", [
+    "legacy", "bound-v2", "bound-v2-coherent-coverage/v1", "bound-v2-coherent-coverage/v2",
+])
+def test_coordinator_keeps_withheld_legal_rows_out_of_advisory_retry(version):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.common.duckdb_proof_store import LEGAL_FORMAL_OBLIGATION_COVERAGE
+
+    key = _unified_key(backend_version=version)
+    old = replace(
+        UnifiedProofEntry.from_typed_result(key, _theorem(), created_at=100.0),
+        result_payload={"property": LEGAL_FORMAL_OBLIGATION_COVERAGE}, entry_digest="",
+    )
+    coordinator = _coordinator()
+    coordinator.store._entries[key.digest] = old
+    blocked = coordinator.get_or_compute(
+        key, lambda: pytest.fail("obsolete proof lookup invoked a producer"), now=101.0,
+    )
+    assert not blocked.usable and blocked.entry is None
+    assert blocked.lookup.reason is CacheLookupReason.AUTHORITY_MISMATCH
+    assert coordinator.store._entries[key.digest] == old
+
+
 def test_second_publish_from_same_generation_after_success_is_stale() -> None:
     coordinator = _coordinator()
     key = _unified_key()
@@ -577,6 +714,47 @@ def test_negative_outcome_uses_negative_ttl_and_remains_distinct() -> None:
     assert hit.usable
     assert hit.entry is not None
     assert hit.entry.polarity is CachePolarity.POSITIVE
+
+
+def test_digest_invalidation_removes_only_exact_stored_authority():
+    coordinator = _coordinator()
+    key = _unified_key()
+    other = _unified_key(backend_version="different")
+    for target in (key, other):
+        coordinator.get_or_compute(target, _theorem, now=100.0)
+    assert coordinator.invalidate(key.digest, now=101.0)
+    assert coordinator.get(key, now=101.0) is None
+    assert coordinator.get(other, now=101.0) is not None
+    assert not coordinator.invalidate(key.digest, now=102.0)
+
+
+def test_store_removal_and_claim_retirement_are_serialized(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    coordinator = _coordinator()
+    key = _unified_key()
+    claim = coordinator.claim(key, owner_id="owner", now=100.0)
+    invalidate = coordinator.store.invalidate
+
+    def try_publication():
+        # Try at the exact deletion boundary without relying on sleeps.
+        if coordinator._lock.acquire(blocking=False):
+            try:
+                coordinator.publish(claim, _theorem(), key=key, now=101.0)
+            finally:
+                coordinator._lock.release()
+
+    def remove_then_race(target):
+        removed = invalidate(target)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(try_publication).result(timeout=5)
+        return removed
+
+    monkeypatch.setattr(coordinator.store, "invalidate", remove_then_race)
+    assert coordinator.invalidate(key, now=101.0)
+    assert coordinator.get(key, now=102.0) is None
+    with pytest.raises(StaleFenceError):
+        coordinator.publish(claim, _theorem(), key=key, now=102.0)
 
 
 def test_invalidate_drops_authority_and_active_claim() -> None:

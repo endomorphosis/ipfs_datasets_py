@@ -66,6 +66,32 @@ at unanswered questions. Signing and adjudication retain their existing
 domains. Reviewed admission V2 and V3 share the
 [process evidence checks](guides/legal_norm_content_adjudication_v1.md#independent-process-evidence).
 
+## Proof cache identity and authority
+
+[Hammer](../../hammers/proof_cache.py) hashes each text obligation as
+the UTF-8 bytes of the exact string prefixed by
+`hammer-obligation-text/v2` and one zero byte. Spaces, tabs, Unicode
+composition and line endings can change a literal. Legacy keys stay
+readable by their original digest. Structured obligations retain canonical
+JSON key ordering. A fresh text lookup cannot inherit a normalized hash.
+
+The [common cache](../../common/proof_cache.py), Hammer, legal records and
+migration share strict decoding of persisted JSON. Duplicate fields and
+non-finite numbers fail decoding. Proof flags require boolean values.
+Migrating a legal record requires replay of its bound evidence before
+it can supply independent proof authority.
+
+The [store](../../common/duckdb_proof_store.py) evaluates each caller's
+trust and evidence limits against the serialized observation, including
+results produced or received while waiting. A refusal preserves the
+existing evidence. A theorem request can retry an ordinary advisory
+candidate. A candidate request cannot overwrite a theorem. The
+[coordinator](../../common/duckdb_proof_coordination.py) checks the live
+claim again after serialization and serializes store deletion with claim
+retirement. Invalidation prevents a late producer from publishing over
+a replacement. These concurrency guarantees apply within the owning
+process.
+
 ## Proof selection and source fingerprint replay
 
 `LegalProofCache` keeps verified CID reads separate from committed profile
