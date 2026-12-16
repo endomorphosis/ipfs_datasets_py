@@ -478,6 +478,60 @@ REVIEWED_SLOTS = ("complete_reviewed_meaning", "governing_context",
 REVIEWED_USES = ("formalization", "training", "hparam_selection", "heldout_evaluation", "proof_obligation")
 
 
+# Recognize the wire formats without importing unrelated review domains.
+# Empty and unsigned material cannot be the independent account of a review.
+_REVIEW_DRAFT_SCHEMAS = frozenset({
+    norm.PREPARATION_SCHEMA,
+    norm.COUNTED_PREPARATION_SCHEMA,
+    norm.PARENT_PREPARATION_SCHEMA,
+    norm.MIXED_PARENT_PREPARATION_SCHEMA,
+    content.TEMPLATE_SCHEMA,
+    content.PARENT_TEMPLATE_SCHEMA,
+    content.MIXED_PARENT_TEMPLATE_SCHEMA,
+    TEMPLATE_SCHEMA,
+    "legal-norm-definition-applicability-template/v1",
+    "legal-reviewed-norm-preparation/v2",
+    "legal-reviewed-mixed-sort-norm-preparation/v3",
+    "legal-corpus-source-review-blank-response-guide/v1",
+    "legal-source-sampling-review-blank-guide/v1",
+    "legal-corpus-legacy-source-response-template/v1",
+    "legal-corpus-legacy-source-adjudication-template/v1",
+    "legal-source-sampling-primary-definition-review-preparation/v2",
+    "legal-corpus-definition-review-evidence/v1",
+    "legal-corpus-v2-definition-review-evidence/v1",
+    "legal-corpus-parent-definition-review-evidence/v1",
+    "legal-corpus-v2-definition-use-review-evidence/v1",
+    "legal-corpus-parent-definition-use-review-evidence/v1",
+})
+
+
+def _is_review_draft(raw):
+    """Classify bounded attachments without changing the bytes covered by signatures."""
+    # Keep every schema key, including duplicates. A reference to a draft
+    # inside an independent process record does not make that record a draft.
+    draft = object()
+
+    def identify(pairs):
+        if any(key == "schema" and type(value) is str and value in _REVIEW_DRAFT_SCHEMAS
+               for key, value in pairs):
+            return draft
+        return None
+
+    try:
+        return json.loads(raw, object_pairs_hook=identify, parse_int=lambda _: None) is draft
+    except json.JSONDecodeError as error:
+        # The JSON decoder handles UTF-8/16/32 and their byte order marks.
+        return not error.doc.strip()
+    except (ValueError, RecursionError):
+        # Non-JSON evidence may be opaque. Its existing identity checks still apply.
+        return False
+
+
+def _nonprocess_document_ids(evidence, excluded_ids):
+    return {artifact_id for artifact_id, raw in evidence.items()
+            if artifact_id not in excluded_ids and _is_review_draft(raw)}
+
+
 def _reviewed_owners():
     from . import corpus_source, corpus_contracts, legal_relational_norm_v1, legal_graph_dependencies
     return corpus_source, corpus_contracts, legal_relational_norm_v1, legal_graph_dependencies
@@ -974,6 +1028,8 @@ def assess_reviewed_norm_admission_v2(preparation, registry, policy, reviews, *,
     excluded_ids.update(ref["dependency_artifact_id"] for ref in body["cross_references"])
     excluded_hashes.update(ref["dependency_sha256"] for ref in body["cross_references"])
     excluded_hashes.update(auth.digest(claim) for claim in detached["reviews"])
+    # Drafts can remain in signed context alongside independent process evidence.
+    excluded_ids.update(_nonprocess_document_ids(evidence, excluded_ids))
     for claim in detached["reviews"]:
         key = keys.get(claim["key_id"])
         if any(claim["principal_id"] == actor["principal_id"] or claim["signer_did"] == actor["signer_did"]

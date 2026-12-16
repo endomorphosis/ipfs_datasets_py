@@ -6,6 +6,20 @@ adjudication declaration over a complete, replayed
 all supplied answers, competing variants and dissent. Its current profile records
 choices without applying them or accepting a statutory interpretation.
 
+## Independent process evidence
+
+Reviewed admission V2 and V3 share the same attachment check. A valid
+signature can cover a blank worksheet. Reviewers must still provide a
+separate account of their process. Empty or whitespace-only documents and
+recognized review preparations or blank templates cannot satisfy that
+requirement. The check recognizes top-level schema declarations even if
+a later duplicate key tries to hide one. An independent record may reference
+a draft, and a draft may accompany qualifying process evidence.
+
+The original attachment bytes still determine each signed digest. Other
+opaque evidence keeps its existing validation rules. Its contents and the
+reviewer's actual independence still require substantive review.
+
 ## Inputs and signing boundary
 
 The template and declaration builders receive the exact typed assessment,

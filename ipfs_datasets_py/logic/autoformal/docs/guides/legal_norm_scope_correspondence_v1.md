@@ -267,10 +267,16 @@ The [accepted focused observation](../../../../../docs/autoformalization/evidenc
 The [retained official pilot](../../../../../docs/autoformalization/evidence/legal-ir-retained-official-pilot-20261024.json)
 already provides the separate 2024 Title 10 three-row physical cohort and its
 [unit crosswalk](../../../../../docs/autoformalization/evidence/legal-ir-retained-pilot-source-crosswalk-20261024.json).
-The real §7214 parent bundle, complete parent replay/scope inputs and cache join
-remain missing. The §7346 population of 837 records / 16 paired rows cannot
-supply §7214 source identity. Reuse the existing physical pilot and exact retained
-packet rather than regenerate either population.
+The later [documentary replay](legal_source_norm_scope_v1.md#documentary-parent-subspans)
+binds one real §7214 paragraph through the retained parent and source bank.
+Scope and both correspondence profiles include the additional producer
+identities whenever the two documentary reports are supplied. Replaying
+each of the two mixed proposals preserved its 11 anchors, 111 typed targets
+and 12 proposed links. The scope and relational report digests changed
+with their producers. Keep the earlier mappings with their original reports.
+The legacy cache join remains unresolved. Continue with
+[mixed parent review](legal_norm_interpretation_review_v1.md#mixed-parent-review)
+for each alternative independently.
 
 `source_bound` and source-translation authority remain false; selected
 interpretation and governing definition use remain null. All authority flags

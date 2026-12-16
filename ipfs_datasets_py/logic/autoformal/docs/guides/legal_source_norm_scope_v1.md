@@ -41,6 +41,26 @@ The returned scope validation, lossless family-extension bridge and flat-compati
 The [retained actual examples and replay](../../../../../docs/autoencoders/legal_ir_norm_integration_20261015.md) use the exact prior 2024 §§7213/7214 intakes and complete source-only use proposals. Their scope declarations are caller-authored, and the organizer/team has seen them. They are not blind targets, learned decoder outputs, accepted meanings or independent holdout examples. Reusing the §101 definition candidates and related nominations does not resolve the two norm interpretations.
 
 
+## Documentary parent subspans
+
+Use `legal_semantic_graph.build_documentary_parent_subspan` when the selected
+literal unit lies inside a source-only bank row. Pass original bytes for
+`parent_text_views` and `documentary_unit_selection` in `report_bytes`.
+Supply a separate `raw_sha256` and `canonical_sha256` for each report in
+`expected_report_pins`. Keep all three parts of `replay_inputs` together.
+
+- `parent_text_views_inputs` reproduces the complete physical row.
+- `paired_payload_inputs` replays the bank, coordinates and selected unit.
+- `selection` fixes `row_ordinal`, `expected_row_sha256` and `unit_id`.
+
+The bank must reproduce the neutral source-only rows with no original
+producer receipt or goals. The full text and metadata must match the
+physical parent, including the JSON types of metadata values. The returned
+bundle preserves both character and UTF-8 offsets. Use it with
+`bind_parent_source_occurrence` and the existing parent scope operations.
+Keep all original replay inputs for validation. The three-report parent
+profile below remains available. Neither profile resolves governing context.
+
 ## Original parent literal-occurrence profile
 
 The additional `prepare_parent_norm_scope_v1` API retains the same kind of

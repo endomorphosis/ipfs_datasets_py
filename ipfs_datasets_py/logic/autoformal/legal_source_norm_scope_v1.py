@@ -396,6 +396,8 @@ PARENT_ANCHOR_SCHEMA = "legal-parent-norm-scope-anchor/v1"
 MAX_PARENT_INPUT_BYTES = 64 * 1024 * 1024
 _PARENT_PINS = None
 _PARENT_REPORT_KEYS = {"parent_text_views", "cache_parent_occurrences", "parent_sentence_candidates"}
+_DOCUMENTARY_PARENT_REPORT_KEYS = {"parent_text_views", "documentary_unit_selection"}
+_DOCUMENTARY_PARENT_SCHEMA = "legal-documentary-parent-subspan/v1"
 _PARENT_REPLAY_REQUIRED = {
     "parent_bundle", "scope_request_raw", "scope_declaration_raw", "expected_manifest_cid",
     "source_occurrence_cid", "companion_record_cid", "report_bytes", "expected_report_pins",
@@ -436,12 +438,26 @@ def _parent_pins(owners=None):
     return dict(pins)
 
 
+def _with_documentary_pins(pins, replay):
+    """Add the current physical readers only for this replay, outside cached base profiles."""
+    if replay["parent_bundle"]["manifest"].get("schema") != _DOCUMENTARY_PARENT_SCHEMA:
+        return pins
+    from . import legal_semantic_graph as graph
+
+    current = graph._documentary_owner_pins()
+    _need(current == replay["parent_bundle"]["manifest"].get("producer_pins"),
+          "documentary parent producer pins changed")
+    for path, value in current.items():
+        _need(path not in pins or pins[path] == value, "inconsistent documentary producer closure")
+    return {**pins, **current}
+
+
 def _parent_snapshot(arguments):
     """Detach ordinary JSON and original bytes before physical replay imports.
 
-    The complete three-report population stays mandatory. Individual defaults
-    are the unchanged parent owner's limits; the aggregate includes the bundle,
-    reports, replay inputs, independent pins and lexical declarations.
+    Require the complete original evidence family for the selected parent
+    profile. The aggregate includes the bundle, reports, replay inputs,
+    independent pins and lexical declarations.
     """
     _need(type(arguments) is dict and _PARENT_REPLAY_REQUIRED <= set(arguments)
           and not (set(arguments) - _PARENT_REPLAY_REQUIRED - {"limits"}),
@@ -459,14 +475,19 @@ def _parent_snapshot(arguments):
         _need(key in _PARENT_LIMITS and type(value) is int and 0 < value <= _PARENT_LIMITS[key],
               "unknown, noninteger or raised parent limit")
     reports, pins = arguments["report_bytes"], arguments["expected_report_pins"]
-    _need(type(reports) is dict and set(reports) == _PARENT_REPORT_KEYS
-          and type(pins) is dict and set(pins) == _PARENT_REPORT_KEYS,
+    bundle = arguments["parent_bundle"]
+    _need(type(bundle) is dict and type(bundle.get("manifest")) is dict,
+          "ordinary complete parent bundle and manifest required")
+    report_keys = (_DOCUMENTARY_PARENT_REPORT_KEYS
+                   if bundle["manifest"].get("schema") == _DOCUMENTARY_PARENT_SCHEMA else _PARENT_REPORT_KEYS)
+    _need(type(reports) is dict and set(reports) == report_keys
+          and type(pins) is dict and set(pins) == report_keys,
           "complete original parent reports and independent pins required")
     detached, commitments, total = {}, {}, 0
     for key, value in arguments.items():
         if key == "report_bytes":
             detached[key] = {}
-            for name in sorted(_PARENT_REPORT_KEYS):
+            for name in sorted(report_keys):
                 raw = value[name]
                 _need(type(raw) is bytes and 0 < len(raw) <= _PARENT_LIMITS["max_report_bytes"],
                       "bounded complete original parent report bytes required: " + name)
@@ -573,7 +594,11 @@ def prepare_parent_norm_scope_v1(
     request_wire, declaration_wire = _wire(request, MAX_SCOPE_BYTES), _wire(declaration, MAX_SCOPE_BYTES)
     owners = _parent_owners()
     graph, parent, _, scope, bridge = owners
-    pins = _parent_pins(owners)
+
+    def owner_pins():
+        return _with_documentary_pins(_parent_pins(owners), detached)
+
+    pins = owner_pins()
     opening = binding = None
     opening_wire = None
     result = serialized = None
@@ -588,7 +613,7 @@ def prepare_parent_norm_scope_v1(
         _need(_wire(request, MAX_SCOPE_BYTES) == request_wire
               and _wire(declaration, MAX_SCOPE_BYTES) == declaration_wire,
               "parsed scope request or declaration changed during preparation")
-        _need(_parent_pins(owners) == pins, "parent scope producer sources changed during preparation")
+        _need(owner_pins() == pins, "parent scope producer sources changed during preparation")
 
     def binding_fence():
         if opening_wire is not None:

@@ -633,11 +633,13 @@ assert owner.norm_review_sha256({'unsigned':'only'}) == 'd362ea238923c97be34a473
 assert owner.__all__ == ['prepare_norm_review_evidence_v1','build_norm_review_subject_v1',
     'assess_norm_reviews_v1','validate_norm_review_assessment_v1','norm_review_sha256',
     'prepare_counted_norm_review_evidence_v1','validate_counted_norm_review_evidence_v1',
-    'prepare_parent_norm_review_evidence_v1','validate_parent_norm_review_evidence_v1']
+    'prepare_parent_norm_review_evidence_v1','validate_parent_norm_review_evidence_v1',
+    'prepare_mixed_parent_norm_review_evidence_v1','validate_mixed_parent_norm_review_evidence_v1']
 from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as content
 assert content.__all__ == ['build_norm_content_template_v1','build_norm_content_response_v1',
     'assess_norm_content_responses_v1','validate_norm_content_assessment_v1','norm_content_sha256',
     'build_parent_norm_content_template_v1','validate_parent_norm_content_template_v1',
+    'build_mixed_parent_norm_content_template_v1','validate_mixed_parent_norm_content_template_v1',
     'build_parent_norm_content_response_v1','validate_parent_norm_content_response_v1',
     'collect_parent_norm_content_responses_v1','validate_parent_norm_content_collection_v1']
 assert owner.PREPARATION_SCHEMA == 'legal-norm-interpretation-review-evidence/v1'
@@ -650,8 +652,8 @@ print(json.dumps({'operation_imports':attempts,'exports':owner.__all__, 'content
     result = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", code, str(root)],
         cwd=str(root), capture_output=True, text=True, timeout=20, check=True)
     observed = json.loads(result.stdout)
-    assert observed["operation_imports"] == [] and len(observed["exports"]) == 9
-    assert len(observed["content_exports"]) == 11
+    assert observed["operation_imports"] == [] and len(observed["exports"]) == 11
+    assert len(observed["content_exports"]) == 13
 
 
 def test_counted_review_full_public_replay_retains_original_join_and_zero_authority(
@@ -1475,3 +1477,241 @@ def test_parent_review_dependency_binding_refuses_changed_source_and_origin(
         with pytest.raises(ValueError, match="known parent review dependency owner differs"):
             cold._parent_review_pins(owners)
     assert cold._PARENT_REVIEW_OWNER_PINS == original_pins
+
+
+mixed_retained_reports = fixture.mixed_retained_reports
+
+
+def mixed_parent_review_arguments(tmp_path, retained, *, alternative=0, source_value=None):
+    value = fixture._mixed_parent_case(tmp_path, retained, alternative=alternative, source_value=source_value)
+    report = fixture._mixed_parent_prepare(value)
+    (scope_report, relational_report, mapping_request_raw), pins = fixture._mixed_parent_arguments(value)
+    return dict(correspondence=report,
+        expected_correspondence_sha256=correspondence.norm_scope_correspondence_sha256(report),
+        correspondence_inputs=dict(scope_report=scope_report, relational_report=relational_report,
+            mapping_request_raw=mapping_request_raw, **pins))
+
+
+@pytest.mark.parametrize("alternative", [0, 1], ids=["cap-within-permission", "cap-as-guard"])
+def test_mixed_parent_review_and_blank_worksheet_keep_exact_unsigned_inputs(
+        owner, tmp_path, mixed_retained_reports, alternative):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as content
+
+    arguments = mixed_parent_review_arguments(tmp_path, mixed_retained_reports, alternative=alternative)
+    checked = arguments["correspondence"]
+    with pytest.raises(ValueError, match="explicit parent correspondence v2 required"):
+        owner.prepare_parent_norm_review_evidence_v1(**arguments)
+    preparation = owner.prepare_mixed_parent_norm_review_evidence_v1(**arguments)
+    preparation_sha256 = owner.norm_review_sha256(preparation)
+    worksheet_arguments = dict(expected_preparation_sha256=preparation_sha256, **arguments)
+    worksheet = content.build_mixed_parent_norm_content_template_v1(preparation, **worksheet_arguments)
+    fragment = mixed_retained_reports[alternative]["report"]
+
+    assert preparation["schema"] == owner.MIXED_PARENT_PREPARATION_SCHEMA
+    assert preparation["correspondence"] == checked
+    assert preparation["ast_sha256"] == fragment["typed_expression_sha256"]
+    assert preparation["native_ast_sha256"] is fragment["native_ast"] is None
+    assert preparation["typed_context_inventory"] == checked["typed_context_inventory"]
+    assert preparation["source_rows"] == checked["request"]["source_rows"]
+    assert preparation["original_parent_context"]["availability"] == "required_unavailable"
+    assert preparation["counts"]["original_parent_context"] == 6
+    assert preparation["counts"]["original_unresolved_issues"] == len(checked["retained_unresolved"])
+    assert preparation["counts"]["interpretation_questions"] == 7
+    assert worksheet["schema"] == content.MIXED_PARENT_TEMPLATE_SCHEMA
+    assert worksheet["preparation"] == preparation
+    retained_fragment = worksheet["preparation"]["correspondence"]["relational_fragment"]
+    assert retained_fragment["renderer_ast"] == fragment["renderer_ast"]
+    assert retained_fragment["renderer_ast_sha256"] == fragment["renderer_ast_sha256"]
+    proposal = worksheet["response"]["candidate_proposal"]
+    assert proposal["typed_expression_sha256"] == fragment["typed_expression_sha256"]
+    assert proposal["native_ast_sha256"] is proposal["decision"] is None
+    assert [row["slot_id"] for row in worksheet["response"]["answers"]] == preparation["obligation_ids"]
+    assert all(answer["disposition"] is answer["finding"]["statement"] is None
+               for answer in worksheet["response"]["answers"])
+    for report in (preparation, worksheet):
+        assert_parent_review_unqualified(report)
+        assert report["subject"] is report["signature"] is report["registry"] is report["clock"] is None
+        assert report["selected_interpretation"] is None
+    assert worksheet["response_submission_allowed"] is False
+    assert owner.validate_mixed_parent_norm_review_evidence_v1(preparation,
+        expected_report_sha256=preparation_sha256, **arguments) == preparation
+    assert content.validate_mixed_parent_norm_content_template_v1(worksheet, preparation,
+        expected_report_sha256=content.norm_content_sha256(worksheet), **worksheet_arguments) == worksheet
+    with pytest.raises(ValueError, match="explicit unsigned parent review preparation required"):
+        content.build_parent_norm_content_template_v1(preparation, **worksheet_arguments)
+
+
+def test_mixed_parent_review_and_worksheet_refuse_wrong_profile_or_pins(
+        owner, tmp_path, mixed_retained_reports):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as content
+
+    mixed_path, object_path = tmp_path / "mixed", tmp_path / "object"
+    mixed_path.mkdir()
+    object_path.mkdir()
+    arguments = mixed_parent_review_arguments(mixed_path, mixed_retained_reports)
+    damaged = deepcopy(arguments)
+    damaged["correspondence_inputs"]["expected_relational_request_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="SHA256|sha256|digest|hash"):
+        owner.prepare_mixed_parent_norm_review_evidence_v1(**damaged)
+
+    preparation = owner.prepare_mixed_parent_norm_review_evidence_v1(**arguments)
+    worksheet_arguments = dict(expected_preparation_sha256=owner.norm_review_sha256(preparation), **arguments)
+    worksheet = content.build_mixed_parent_norm_content_template_v1(preparation, **worksheet_arguments)
+    worksheet["response"]["candidate_proposal"]["native_ast_sha256"] = sha(b"null")
+    with pytest.raises(ValueError, match="differs from complete original regeneration"):
+        content.validate_mixed_parent_norm_content_template_v1(worksheet, preparation,
+            expected_report_sha256=content.norm_content_sha256(worksheet), **worksheet_arguments)
+
+    original = parent_review_materialize(owner, object_path)
+    with pytest.raises(ValueError, match="explicit mixed parent correspondence required"):
+        owner.prepare_mixed_parent_norm_review_evidence_v1(**original["arguments"])
+    with pytest.raises(ValueError, match="explicit unsigned parent review preparation required"):
+        content.build_mixed_parent_norm_content_template_v1(original["preparation"],
+            expected_preparation_sha256=owner.norm_review_sha256(original["preparation"]), **original["arguments"])
+    assert parent_review_validate(owner, original) == original["preparation"]
+    original_worksheet = content.build_parent_norm_content_template_v1(original["preparation"],
+        expected_preparation_sha256=owner.norm_review_sha256(original["preparation"]), **original["arguments"])
+    assert original_worksheet["schema"] == content.PARENT_TEMPLATE_SCHEMA
+
+
+@pytest.mark.parametrize("consumer", ["review", "worksheet"])
+def test_mixed_parent_review_and_worksheet_reject_late_validator_replacement(
+        owner, tmp_path, mixed_retained_reports, monkeypatch, consumer):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as content
+
+    arguments = mixed_parent_review_arguments(tmp_path, mixed_retained_reports)
+    if consumer == "review":
+        module, name = correspondence, "validate_mixed_norm_scope_correspondence_v1"
+
+        def prepare():
+            return owner.prepare_mixed_parent_norm_review_evidence_v1(**arguments)
+    else:
+        module, name = owner, "validate_mixed_parent_norm_review_evidence_v1"
+        preparation = owner.prepare_mixed_parent_norm_review_evidence_v1(**arguments)
+
+        def prepare():
+            return content.build_mixed_parent_norm_content_template_v1(preparation,
+                expected_preparation_sha256=owner.norm_review_sha256(preparation), **arguments)
+
+    genuine = getattr(module, name)
+    replays = []
+
+    def substituted(*args, **kwargs):
+        raise AssertionError("a validator substituted during replay must not run")
+
+    def replace_after_replay(*args, **kwargs):
+        result = genuine(*args, **kwargs)
+        replays.append(result)
+        monkeypatch.setattr(module, name, substituted)
+        return result
+
+    monkeypatch.setattr(module, name, replace_after_replay)
+    with pytest.raises(ValueError, match="validator changed"):
+        prepare()
+    assert len(replays) == 2 and replays[0] == replays[1]
+
+
+def test_mixed_parent_review_rechecks_validator_after_final_encoding(
+        owner, tmp_path, mixed_retained_reports, monkeypatch):
+    arguments = mixed_parent_review_arguments(tmp_path, mixed_retained_reports)
+    source = owner._parent_review_owners()[2]
+    genuine_fence, genuine_wire = source._parent_serialized_fence, owner._wire
+    final_encodings = []
+
+    def substituted(*args, **kwargs):
+        raise AssertionError("a validator substituted during final encoding must not run")
+
+    def replace_during_final_encoding(value, raw, maximum, encoder):
+        if type(value) is not dict or value.get("schema") != owner.MIXED_PARENT_PREPARATION_SCHEMA:
+            return genuine_fence(value, raw, maximum, encoder)
+        with monkeypatch.context() as late:
+            def change_after_encoding(ready):
+                encoded = genuine_wire(ready)
+                final_encodings.append(encoded)
+                late.setattr(correspondence, "validate_mixed_norm_scope_correspondence_v1", substituted)
+                return encoded
+
+            late.setattr(owner, "_wire", change_after_encoding)
+            return genuine_fence(value, raw, maximum, encoder)
+
+    monkeypatch.setattr(source, "_parent_serialized_fence", replace_during_final_encoding)
+    with pytest.raises(ValueError, match="mixed parent correspondence validator changed"):
+        owner.prepare_mixed_parent_norm_review_evidence_v1(**arguments)
+    assert len(final_encodings) == 1
+
+
+@pytest.mark.parametrize("mixed", [False, True], ids=["object", "mixed"])
+@pytest.mark.parametrize("damage", ["origin", "bytes"])
+def test_parent_review_rechecks_dependency_after_final_encoding(
+        owner, tmp_path, request, monkeypatch, mixed, damage):
+    """The validator itself need not change for its source identity to drift."""
+    if mixed:
+        arguments = mixed_parent_review_arguments(tmp_path, request.getfixturevalue("mixed_retained_reports"))
+        prepare = owner.prepare_mixed_parent_norm_review_evidence_v1
+        schema = owner.MIXED_PARENT_PREPARATION_SCHEMA
+    else:
+        arguments = parent_review_materialize(owner, tmp_path)["arguments"]
+        prepare = owner.prepare_parent_norm_review_evidence_v1
+        schema = owner.PARENT_PREPARATION_SCHEMA
+    _, dependency, source = owner._parent_review_owners()
+    path = Path(dependency.__file__).resolve()
+    actual_read = Path.read_bytes
+    genuine_fence, genuine_wire = source._parent_serialized_fence, owner._wire
+    final_encodings = []
+
+    def changed_bytes(candidate):
+        raw = actual_read(candidate)
+        return raw + b"\n# Changed dependency\n" if candidate == path else raw
+
+    def change_during_final_encoding(value, raw, maximum, encoder):
+        if type(value) is not dict or value.get("schema") != schema:
+            return genuine_fence(value, raw, maximum, encoder)
+        with monkeypatch.context() as late:
+            def change_after_encoding(ready):
+                encoded = genuine_wire(ready)
+                final_encodings.append(encoded)
+                if damage == "origin":
+                    late.setattr(dependency, "__file__", str(tmp_path / "other.py"))
+                else:
+                    late.setattr(Path, "read_bytes", changed_bytes)
+                return encoded
+
+            late.setattr(owner, "_wire", change_after_encoding)
+            return genuine_fence(value, raw, maximum, encoder)
+
+    monkeypatch.setattr(source, "_parent_serialized_fence", change_during_final_encoding)
+    with pytest.raises(ValueError, match="known parent review dependency owner differs"):
+        prepare(**arguments)
+    assert len(final_encodings) == 1
+
+
+@pytest.mark.parametrize("mixed", [False, True], ids=["object", "mixed"])
+def test_documentary_parent_review_retains_full_physical_closure(
+        owner, tmp_path, mixed_retained_reports, mixed):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as content
+
+    source = fixture.documentary_parent_source(tmp_path)
+    physical = source["arguments"]["parent_bundle"]["manifest"]["producer_pins"]
+    if mixed:
+        arguments = mixed_parent_review_arguments(tmp_path, mixed_retained_reports, source_value=source)
+        preparation = owner.prepare_mixed_parent_norm_review_evidence_v1(**arguments)
+        build = content.build_mixed_parent_norm_content_template_v1
+        validate = content.validate_mixed_parent_norm_content_template_v1
+    else:
+        original = parent_review_materialize(owner, tmp_path, source_value=source)
+        arguments, preparation = original["arguments"], original["preparation"]
+        build = content.build_parent_norm_content_template_v1
+        validate = content.validate_parent_norm_content_template_v1
+
+    inputs = dict(expected_preparation_sha256=owner.norm_review_sha256(preparation), **arguments)
+    worksheet = build(preparation, **inputs)
+    for result in (arguments["correspondence"], preparation, worksheet):
+        assert physical.items() <= result["producer_pins"].items()
+        assert not any(result["authority"].values())
+        assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+    assert validate(worksheet, preparation, expected_report_sha256=content.norm_content_sha256(worksheet),
+                    **inputs) == worksheet
+    forged = deepcopy(preparation)
+    del forged["producer_pins"][next(k for k in physical if k.endswith("/legal_paired_payload_intake_v1.py"))]
+    with pytest.raises(ValueError, match="producer commitments"):
+        build(forged, expected_preparation_sha256=owner.norm_review_sha256(forged), **arguments)

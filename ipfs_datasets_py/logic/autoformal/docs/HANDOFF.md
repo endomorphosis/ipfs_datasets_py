@@ -1,5 +1,36 @@
 # Current handoff
 
+## Title 10 §7214 source replay and unsigned review
+
+LIR-05 and LIR-06 now have two blank worksheets for **one** retained §7214
+occurrence. The documentary replay matched the whole physical parent and
+selected 163 characters at [407, 570), UTF-8 bytes [408, 571). Both mappings
+keep their original typed expressions, anchors and proposed links. Only the
+scope and relational report hashes in each mapping changed on replay.
+
+Each alternative has 11 anchors, 111 typed targets, 12 proposed links and
+100 scaffolding targets. One places the cap within permission. The other
+uses it as a guard. Each still has six missing context items, six unresolved
+issues and seven interpretation questions. No answer, reviewer, governing
+edition or definition was supplied. Both training and evaluation masks are
+zero. The [worksheet guide](guides/legal_norm_content_responses_v1.md#mixed-parent-worksheets)
+describes the exact replay inputs.
+
+The next LIR-06 step is independent source and applicability review for
+§101 and the distinct §7213 and §7214 occurrences, including the Member and
+Detail relationship. Resolve the governing edition and definition before
+selecting a reading. Keep the unsigned worksheets outside signing, proof
+and corpus admission. Current V2 and V3 admissions also reject empty
+attachments and recognized blank forms as independent review evidence.
+
+The local admission workflow selections passed 746 cases. Normal pytest
+passed 666 cases, including all 273 tests in the review and response
+modules. The selections share 32 IDs, for 1,380 distinct passes. The
+installed-Lean relational test was deselected.
+The [qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/mixed-parent-review.json.DATA)
+identifies the tested sources, failures, local dependencies and worksheet
+hashes. No native Lean or model execution was part of this qualification.
+
 ## Proof selection after a restart and split fingerprint checks
 
 A cache with no index used to choose the last filename in CID order.
@@ -2702,7 +2733,7 @@ The [retained two-parent coordinate observation](../../../../docs/autoformalizat
 
 Preserve `producer_lineage_unavailable` and null physical Hugging Face joins for the legacy rows. A [separately identified retained-official pilot cohort](../../../../docs/autoformalization/evidence/legal-ir-retained-official-pilot-20261024.json) now materializes the 2024 Title 10 §§101, 7213 and 7214 normalized views as three local Parquet rows with eight UTF-8 fields and 1,649 uncompiled source-coordinate spans. Two separate bounded data runs passed four checks each: the existing public parent reader independently reread all three physical rows and reproduced the complete coordinate report without an Arrow decoder. Both successful runs closed their original compute/storage/source custody; the earlier failed generation remains separate. The new query/release and actual local Git cohort identity do not repair old cache lineage, select source meaning or governing definitions, supply entity annotations, or grant training/gold, graph or Lean admission. Coordinates address decoded normalized text, not encoded HTML or Parquet bytes. Relocation requires a new physical descriptor and replay. Continue the source/meaning/applicability review under this cohort’s own identity; a three-cache release still requires verified correspondence for every included record.
 
-The mixed parent-correspondence software profile does not close the real §7214 replay-input gap. Its fictional Clérk fixture is distinct from the available retained 2024 three-row physical pilot. The actual §7214 parent bundle, original complete parent scope/replay inputs and cache join remain missing; §7346's 837 records / 16 paired rows cannot substitute for that source identity. Preserve the exact retained paragraph and crosswalk, both unselected typed alternatives, false authority and four integer-zero masks. No new native, model, training or statutory-meaning qualification follows.
+The earlier mixed correspondence qualification used the fictional Clérk fixture. The documentary replay above now supplies the §7214 parent and scope under the retained cohort's own identity. The missing legacy cache join remains unresolved. Keep both typed alternatives unselected and all four masks at zero.
 
 The [retained-unit physical crosswalk](../../../../docs/autoformalization/evidence/legal-ir-retained-pilot-source-crosswalk-20261024.json) now links four existing §101/§7213/§7214 selected units to four exact interior selectors in the three-row cohort and three containing inventory spans. Four bounded data checks passed with original compute/storage/source closeout. Existing USC IDs, source-version/unit/occurrence CIDs, context references, blank guides and pending questions are preserved; the cohort and sampler were not regenerated. Each selector is contained in one inventory span, but no selected unit equals its whole containing span and the two §101 units share one span. This physical equality supplies neither source-region/meaning/applicability review nor a semantic graph admission.
 

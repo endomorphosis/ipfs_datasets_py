@@ -1,5 +1,20 @@
 # Architecture and owner map
 
+## Documentary source and mixed parent review
+
+The [source scope owner](guides/legal_source_norm_scope_v1.md#documentary-parent-subspans)
+can bind a literal unit inside a larger source-only row. The semantic graph
+owner replays the physical parent and the paired source bank. The original
+row stays intact. Scope and correspondence carry the additional producer
+identities through both the Object and mixed-sort profiles.
+
+Mixed correspondence has its own [unsigned review preparation](guides/legal_norm_interpretation_review_v1.md#mixed-parent-review)
+and [blank worksheet](guides/legal_norm_content_responses_v1.md#mixed-parent-worksheets).
+Both require full replay of the same physical inputs. The worksheet ends
+at unanswered questions. Signing and adjudication retain their existing
+domains. Reviewed admission V2 and V3 share the
+[process evidence checks](guides/legal_norm_content_adjudication_v1.md#independent-process-evidence).
+
 ## Proof selection and source fingerprint replay
 
 `LegalProofCache` keeps verified CID reads separate from committed profile

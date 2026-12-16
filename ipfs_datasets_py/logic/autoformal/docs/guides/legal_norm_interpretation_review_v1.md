@@ -151,6 +151,23 @@ existing domain; earlier claims without those references cannot authenticate
 later-added answers. It preserves every original obligation and pending variant,
 with definition applicability unresolved and all semantic/training masks zero.
 
+## Mixed parent review
+
+For a mixed-sort correspondence use
+`prepare_mixed_parent_norm_review_evidence_v1` with the independently retained
+`expected_correspondence_sha256` and complete `correspondence_inputs`.
+Keep the returned preparation and its digest separately. Pass both original
+arguments and `expected_report_sha256` to
+`validate_mixed_parent_norm_review_evidence_v1` for a saved preparation.
+
+The schema `legal-mixed-parent-norm-review-evidence/v1` preserves the typed
+expression, renderer identity, context, issues and questions. The native
+AST digest is null because this profile supplies no native AST. The Object
+profile has separate entry points. Both profiles check the original inputs,
+returned data and producer identities through final encoding. Continue with
+the [blank worksheet](legal_norm_content_responses_v1.md#mixed-parent-worksheets).
+No review subject or signed assessment is issued here.
+
 ## Unsigned parent literal-occurrence review evidence
 
 `prepare_parent_norm_review_evidence_v1` and

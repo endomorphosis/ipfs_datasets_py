@@ -4297,7 +4297,9 @@
         "assess_norm_reviews_v1",
         "validate_norm_review_assessment_v1",
         "prepare_parent_norm_review_evidence_v1",
-        "validate_parent_norm_review_evidence_v1"
+        "validate_parent_norm_review_evidence_v1",
+        "prepare_mixed_parent_norm_review_evidence_v1",
+        "validate_mixed_parent_norm_review_evidence_v1"
       ],
       "compatibility_dependency": true,
       "evidence_ids": [
@@ -4306,7 +4308,7 @@
       ],
       "guide": "ipfs_datasets_py/logic/autoformal/docs/guides/legal_norm_interpretation_review_v1.md",
       "id": "norm-interpretation-review-v1",
-      "notes": "Original relational norm preparation/subject/assessment/replay domain. Full correspondence and optional context are replayed. Counted-only APIs retain their separate source and qualification scope. Signature custody does not supply missing substantive source/meaning decisions; selected52-case authored integration passed; other owning suites remain unqualified by this cohort. The explicit parent review prerequisites preserve unsigned complete original occurrence/context replay. Separate original closing custody16/48 covers review and worksheet owners; its test37ce generation differs only by an unselected cold-import control from current test39d7 checked in the separate nomination/conditional source closures. No whole owning module or governing interpretation is admitted.",
+      "notes": "Mixed parent evidence replays the literal occurrence and typed candidate without a native AST or signing subject. Earlier qualification history follows. Original relational norm preparation/subject/assessment/replay domain. Full correspondence and optional context are replayed. Counted-only APIs retain their separate source and qualification scope. Signature custody does not supply missing substantive source/meaning decisions; selected52-case authored integration passed; other owning suites remain unqualified by this cohort. The explicit parent review prerequisites preserve unsigned complete original occurrence/context replay. Separate original closing custody16/48 covers review and worksheet owners; its test37ce generation differs only by an unselected cold-import control from current test39d7 checked in the separate nomination/conditional source closures. No whole owning module or governing interpretation is admitted.",
       "owner_module": "ipfs_datasets_py.logic.autoformal.legal_norm_interpretation_review_v1",
       "ownership_role": "existing_single_owner",
       "owning_tests": [
@@ -4856,7 +4858,11 @@
         "build_norm_content_template_v1",
         "build_norm_content_response_v1",
         "assess_norm_content_responses_v1",
-        "validate_norm_content_assessment_v1"
+        "validate_norm_content_assessment_v1",
+        "build_parent_norm_content_template_v1",
+        "validate_parent_norm_content_template_v1",
+        "build_mixed_parent_norm_content_template_v1",
+        "validate_mixed_parent_norm_content_template_v1"
       ],
       "compatibility_dependency": true,
       "evidence_ids": [
@@ -4864,7 +4870,7 @@
       ],
       "guide": "ipfs_datasets_py/logic/autoformal/docs/guides/legal_norm_content_responses_v1.md",
       "id": "norm-content-responses-v1",
-      "notes": "Unchanged typed norm-content response owner/test; selected current-public integration passed11cases/33phases (9response+2original norm controls), separate from historical121=67response+54norm-review cases and its legacy resource scope. Exact whole-body references bind original-domain signed claims; pending answers/dissent remain, with no selected meaning or governing definition and zero learning/gold masks. Actual A/B products remain blank templates. Fresh profile retained115checked source compile/exec filenames,112module entries/110physical origins;171source files/197pins. Six pinned initializer bypasses declared; onlylogic observed, five unused. Genuine cryptography49.0.0 ProfileG API bindings and positive fixture tests; no independent crypto-operation counts, binary/code-object identity or whole-package/environment qualification. New original compute/storage/source READs closed, retaining10files/2803822bytes. No actual review, legal-as-of decision, source/span/entity join, model/training or graph/Lean admission. Declaration-binding/adjudication/applicability migrations remain separate.",
+      "notes": "The mixed parent worksheet ends at the blank template. Filled Object responses retain their existing domain. Earlier qualification history follows. Unchanged typed norm-content response owner/test; selected current-public integration passed11cases/33phases (9response+2original norm controls), separate from historical121=67response+54norm-review cases and its legacy resource scope. Exact whole-body references bind original-domain signed claims; pending answers/dissent remain, with no selected meaning or governing definition and zero learning/gold masks. Actual A/B products remain blank templates. Fresh profile retained115checked source compile/exec filenames,112module entries/110physical origins;171source files/197pins. Six pinned initializer bypasses declared; onlylogic observed, five unused. Genuine cryptography49.0.0 ProfileG API bindings and positive fixture tests; no independent crypto-operation counts, binary/code-object identity or whole-package/environment qualification. New original compute/storage/source READs closed, retaining10files/2803822bytes. No actual review, legal-as-of decision, source/span/entity join, model/training or graph/Lean admission. Declaration-binding/adjudication/applicability migrations remain separate.",
       "owner_module": "ipfs_datasets_py.logic.autoformal.legal_norm_content_responses_v1",
       "ownership_role": "existing_single_owner",
       "owning_tests": [
@@ -5121,7 +5127,8 @@
         "bind_parent_scope",
         "build_graph",
         "graph_to_ast",
-        "validate_graph"
+        "validate_graph",
+        "build_documentary_parent_subspan"
       ],
       "compatibility_dependency": false,
       "evidence_ids": [
@@ -5147,7 +5154,7 @@
         "source_scope_commitments_supplied_independently": true,
         "source_semantics_verified": false
       },
-      "notes": "Indexes the existing graph owner once: relational depth32 only, canonical/normative24, unchanged4096-node/1MiB/wire/schema/identity contracts. Original13-case adapted engineering qualification and actual837-parent depth27 graph observation remain separate. No39-phase/defaultpytest/current-public runtime, selected legal meaning/definition/two-use, model/training/gold, graph-corpus or Lean admission. Explicit mixed_relational_norm_v1 reuses the existing mixed validator and ordered tree. Only its AST depth 48 and final 2 MiB output allowance are selected; prior profiles/shared defaults and their captured graphs remain unchanged. Complete retained candidates remain unselected and internally source-unbound.",
+      "notes": "The documentary source route replays the physical row and binds a literal subspan in a source-only bank. It grants no graph admission. Earlier qualification history follows. Indexes the existing graph owner once: relational depth32 only, canonical/normative24, unchanged4096-node/1MiB/wire/schema/identity contracts. Original13-case adapted engineering qualification and actual837-parent depth27 graph observation remain separate. No39-phase/defaultpytest/current-public runtime, selected legal meaning/definition/two-use, model/training/gold, graph-corpus or Lean admission. Explicit mixed_relational_norm_v1 reuses the existing mixed validator and ordered tree. Only its AST depth 48 and final 2 MiB output allowance are selected; prior profiles/shared defaults and their captured graphs remain unchanged. Complete retained candidates remain unselected and internally source-unbound.",
       "owner_module": "ipfs_datasets_py.logic.autoformal.legal_semantic_graph",
       "ownership_role": "existing_single_owner",
       "path": "ipfs_datasets_py/logic/autoformal/legal_semantic_graph.py",
@@ -11206,7 +11213,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-11-19T04:16:49.041834+00:00",
+  "last_updated_at_utc": "2026-12-16T15:33:48.749565+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",

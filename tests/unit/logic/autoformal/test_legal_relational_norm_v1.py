@@ -442,7 +442,7 @@ def mixed_retained_reports(tmp_path_factory):
     assert packet["selected_interpretation"] is packet["governing_definition_use"] is None
     assert packet["training_mask"] == packet["evaluation_gold_mask"] == 0
     result, observations = [], []
-    retained = tmp_path_factory.mktemp("mixed-retained-hypotheses", numbered=False)
+    retained = tmp_path_factory.mktemp("mixed-retained-hypotheses")
     for index, alternative in enumerate(packet["alternatives"]):
         request = {"schema": bridge.MIXED_REQUEST_SCHEMA, "profile": bridge.MIXED_PROFILE,
             "interpretation_status": "authored_unreviewed_declaration",

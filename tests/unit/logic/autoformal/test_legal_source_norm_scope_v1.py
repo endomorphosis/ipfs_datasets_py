@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from unittest.mock import patch
@@ -494,6 +495,12 @@ def parent_case(tmp_path, *, selected=0):
     assert len(companions) == 4
     arguments = physical.binding_arguments(original, companions[selected])
     source = physical.bind(original, companions[selected])
+    request, declaration = _parent_lexical_inputs()
+    return dict(physical=physical, original=original, arguments=arguments, source=source,
+        companions=companions, text=text, request=request, declaration=declaration)
+
+
+def _parent_lexical_inputs():
     request = {"source_text": _PARENT_TEXT,
         "context": {"role": "required_unavailable", "text": "", "bindings": {},
                     "sha256": hashlib.sha256(b"").hexdigest()}}
@@ -515,8 +522,7 @@ def parent_case(tmp_path, *, selected=0):
         unresolved=[dict(code="approval_necessity_unresolved",
             span=anchor(_PARENT_TEXT,_PARENT_TEXT.index("only with"),len(_PARENT_TEXT)-1),
             reason="No implication direction, sufficiency or legal roles are reviewed.")])
-    return dict(physical=physical, original=original, arguments=arguments, source=source,
-        companions=companions, text=text, request=request, declaration=seal(declaration))
+    return request, seal(declaration)
 
 
 def parent_arguments(value):
@@ -550,6 +556,204 @@ def _parent_false_authority(value):
     elif type(value) is list:
         for child in value:
             _parent_false_authority(child)
+
+
+def documentary_parent_case(tmp_path, *, wrong_whole_document=False, source_only=True, mismatch=None):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from ipfs_datasets_py.logic.autoformal import legal_parent_parquet_pages as pages, legal_parent_text_views as views
+    from ipfs_datasets_py.logic.autoformal import paired_span_census as paired, span_cache, uscode_ingest
+
+    parent_text = _PARENT_PREFIX + "In this source – " + _PARENT_TEXT + " fin."
+    parent_row = dict(legal_id="usc:us:10:1", law_name="Fixture", text=parent_text)
+    if mismatch == "metadata":
+        parent_row["index"] = 1
+    parent_path = tmp_path / "laws.parquet"
+    pq.write_table(pa.Table.from_pylist([parent_row]), parent_path, compression="snappy", data_page_version="1.0")
+    descriptor = dict(repository="fixture/parent", revision="a" * 40, path_in_repo=parent_path.name,
+        local_path=str(parent_path), sha256=hashlib.sha256(parent_path.read_bytes()).hexdigest(),
+        bytes=parent_path.stat().st_size, row_count=1, profile="legacy_laws_parquet/v1")
+    preflight = pages.preflight_parent_pages(descriptor, expected_descriptor_sha256=digest(descriptor))
+    view_inputs = dict(parent_descriptor=descriptor, expected_parent_descriptor_sha256=digest(descriptor),
+        preflight_report=preflight, expected_preflight_sha256=pages.parent_page_report_sha256(preflight),
+        row_ordinals=[0], expected_row_sha256s=[digest(parent_row)])
+    selected = pages.read_selected_parent_rows(descriptor, expected_descriptor_sha256=digest(descriptor),
+        preflight_report=preflight, expected_preflight_sha256=view_inputs["expected_preflight_sha256"],
+        row_ordinals=view_inputs["row_ordinals"], expected_row_sha256s=view_inputs["expected_row_sha256s"])
+    view_inputs["expected_selected_rows_report_sha256"] = pages.parent_row_report_sha256(selected)
+    view_report = views.prepare_parent_text_views(selected, **view_inputs)
+    view_bytes = wire(view_report)
+    bank_document = dict(parent_row)
+    if mismatch == "metadata":
+        bank_document["index"] = True
+    if wrong_whole_document:
+        bank_document["text"] += " Different ending."
+    text = bank_document["text"]
+    left = text.index(_PARENT_TEXT)
+    right = left + len(_PARENT_TEXT)
+    coordinates = uscode_ingest.inventory_uscode_source_coordinates([bank_document], release_id="fixture")
+    coordinate_pin = uscode_ingest.uscode_source_coordinates_sha256(coordinates)
+    index, = [i for i, span in enumerate(coordinates["spans"])
+              if span["source_char_start"] <= left < right <= span["source_char_end"]]
+    assert coordinates["spans"][index]["source_char_start"] < left
+    _, spans = span_cache._coordinate_replay(coordinates, coordinate_pin)
+    span = spans[index]
+    reference = span_cache._coordinate_reference(coordinates, spans, coordinate_pin, index)
+    observation = {key: span[key] for key in ("source_span_id", "text", "legal_id")}
+    observation["source_provenance_json"] = wire(reference).decode("utf-8")
+    if mismatch == "compiler":
+        observation["compiler_result"] = {"compilation_complete": True, "rule": {"subject": "fixture"}}
+    bank = paired.build_paired_census([observation], source_only=source_only and mismatch != "compiler",
+        release_id="fixture", source_coordinate_report=coordinates, expected_source_coordinate_report_sha256=coordinate_pin)
+    if mismatch == "compiler":
+        bank["goals"] = []
+        row = bank["paired_spans"][0]
+        row["goal_ids"] = []
+        assert row["compiler"]["status"] == "not_observed" and row["compiler"]["canonical_complete"]
+    elif mismatch == "artifact":
+        import zlib
+        bank["artifacts"].append(dict(kind="original_producer_receipt", artifact_sha256=hashlib.sha256(b"{}").hexdigest(),
+                                      encoding="zlib-json/v1", decoded_bytes=2, payload=zlib.compress(b"{}")))
+    written = paired.write_paired_census_bundle(bank, tmp_path / "paired")
+    retained = tmp_path / "bank"
+    for key in (*paired.TABLE_NAMES, "manifest"):
+        destination = retained / written[key]["path_in_repo"]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(written[key]["path"], destination)
+    roster = [dict(unit_id="fixture:source-unit", input_document_ordinal=0, start_char=left, end_char=right,
+                   start_utf8=len(text[:left].encode()), end_utf8=len(text[:right].encode()),
+                   text_sha256=hashlib.sha256(_PARENT_TEXT.encode()).hexdigest())]
+    roster_raw = wire(roster)
+    inputs = dict(
+        report_bytes=dict(parent_text_views=view_bytes, documentary_unit_selection=roster_raw),
+        expected_report_pins=dict(parent_text_views=dict(raw_sha256=hashlib.sha256(view_bytes).hexdigest(),
+                                                         canonical_sha256=views.parent_text_views_report_sha256(view_report)),
+            documentary_unit_selection=dict(raw_sha256=hashlib.sha256(roster_raw).hexdigest(),
+                                             canonical_sha256=hashlib.sha256(roster_raw).hexdigest())),
+        replay_inputs=dict(parent_text_views_inputs=view_inputs,
+                           paired_payload_inputs=dict(repository_root=str(retained), repository_id=paired.REPOSITORY,
+                               revision="a" * 40, manifest_path_in_repo=written["manifest"]["path_in_repo"],
+                               expected_manifest_sha256=written["manifest"]["sha256"],
+                               expected_source_coordinate_report_sha256=coordinate_pin),
+                           selection=dict(unit_id=roster[0]["unit_id"], row_ordinal=0,
+                                          expected_row_sha256=digest(parent_row))))
+    request, declaration = _parent_lexical_inputs()
+    return dict(documentary_inputs=inputs, request=request, declaration=declaration, text=parent_text)
+
+
+@pytest.mark.parametrize("mismatch", ["metadata", "artifact", "compiler"])
+def test_documentary_parent_requires_exact_metadata_and_source_only_bank(tmp_path, mismatch):
+    from ipfs_datasets_py.logic.autoformal import legal_semantic_graph as graph
+
+    inputs = documentary_parent_case(tmp_path, mismatch=mismatch)["documentary_inputs"]
+    message = "complete documentary source document differs" if mismatch == "metadata" else "only source observations"
+    with pytest.raises(ValueError, match=message):
+        graph.build_documentary_parent_subspan(**inputs)
+
+
+@pytest.mark.parametrize("pin", ["raw_sha256", "canonical_sha256"])
+def test_documentary_parent_requires_ordinary_report_pins(tmp_path, pin):
+    from ipfs_datasets_py.logic.autoformal import legal_semantic_graph as graph
+
+    class EqualToAnyDigest(str):
+        def __eq__(self, other):
+            return True
+
+    inputs = documentary_parent_case(tmp_path)["documentary_inputs"]
+    inputs["expected_report_pins"]["documentary_unit_selection"][pin] = EqualToAnyDigest("0" * 64)
+    with pytest.raises(ValueError, match="SHA256"):
+        graph.build_documentary_parent_subspan(**inputs)
+
+
+@pytest.mark.parametrize("target", ["views", "caller", "replay"])
+def test_documentary_parent_refuses_late_evidence_change(tmp_path, monkeypatch, target):
+    from ipfs_datasets_py.logic.autoformal import legal_semantic_graph as graph
+    from ipfs_datasets_py.logic.autoformal import legal_parent_text_views as views
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    inputs = documentary_parent_case(tmp_path)["documentary_inputs"]
+    validate = views.validate_parent_text_views
+    crosswalk = release.prepare_physical_span_crosswalk_v4
+    touched = []
+
+    def change_views(report, *args, **kwargs):
+        checked = validate(report, *args, **kwargs)
+        if target == "views":
+            report["views"][0]["text_view"]["view_sha256"] = "0" * 64
+        else:
+            inputs["replay_inputs"]["selection"]["row_ordinal"] += 1
+        touched.append(target)
+        return checked
+
+    def change_replay(*args, **kwargs):
+        result = crosswalk(*args, **kwargs)
+        kwargs["paired_payload_inputs"]["revision"] = "b" * 40
+        touched.append(target)
+        return result
+
+    if target == "replay":
+        monkeypatch.setattr(release, "prepare_physical_span_crosswalk_v4", change_replay)
+    else:
+        monkeypatch.setattr(views, "validate_parent_text_views", change_views)
+    with pytest.raises(ValueError, match="documentary .*changed"):
+        graph.build_documentary_parent_subspan(**inputs)
+    assert touched == [target]
+
+
+def test_documentary_parent_subspan_replays_exact_scope_without_replacing_containing_row(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_semantic_graph as graph
+
+    value = documentary_parent_case(tmp_path)
+    inputs = value["documentary_inputs"]
+    bundle = graph.build_documentary_parent_subspan(**inputs)
+    role = next(row for row in bundle["records"] if row.get("role") == "documentary_subspan")
+    value["arguments"] = dict(parent_bundle=bundle, expected_manifest_cid=bundle["manifest"]["record_cid"],
+        source_occurrence_cid=role["source_occurrence_cid"], companion_record_cid=role["record_cid"], **inputs)
+    report = parent_prepare(value)
+    parent_validate(report, value)
+    start = value["text"].index(_PARENT_TEXT)
+    selector = report["source_selector"]
+    assert selector["span_text"] == _PARENT_TEXT and selector["start_char"] == start
+    assert selector["start_utf8"] == len(value["text"][:start].encode())
+    assert report["parent_source_binding"]["source_version"]["extracted_view"]["sha256"] == hashlib.sha256(
+        value["text"].encode()).hexdigest()
+    assert report["parent_source_binding"]["cache_row_record"] is None
+    assert report["source_context_record"]["availability"] == "required_unavailable"
+    assert len(role["observations"]["span_rows"]) == 1
+    assert {"legal_paired_payload_intake_v1.py", "legal_release_coordinator_v1.py"} <= {
+        Path(path).name for path in report["producer_pins"]}
+    _parent_false_authority(report)
+
+
+@pytest.mark.parametrize("mutation, message", [
+    ("char", "character, UTF-8 or text digest differs"),
+    ("utf8", "character, UTF-8 or text digest differs"),
+    ("quote", "character, UTF-8 or text digest differs"),
+    ("row", "complete physical row differs"),
+    ("document", "complete documentary source document differs"),
+    ("goals", "only source observations"),
+])
+def test_documentary_parent_subspan_refuses_resealed_conflicting_custody(tmp_path, mutation, message):
+    from ipfs_datasets_py.logic.autoformal import legal_semantic_graph as graph
+
+    inputs = documentary_parent_case(tmp_path, wrong_whole_document=mutation == "document",
+                                     source_only=mutation != "goals")["documentary_inputs"]
+    if mutation == "row":
+        inputs["replay_inputs"]["selection"]["expected_row_sha256"] = "0" * 64
+    elif mutation in {"char", "utf8", "quote"}:
+        roster = json.loads(inputs["report_bytes"]["documentary_unit_selection"])
+        if mutation == "char":
+            roster[0]["start_char"] += 1
+        elif mutation == "utf8":
+            roster[0]["start_utf8"] += 1
+        else:
+            roster[0]["text_sha256"] = "0" * 64
+        raw = wire(roster)
+        digest = hashlib.sha256(raw).hexdigest()
+        inputs["report_bytes"]["documentary_unit_selection"] = raw
+        inputs["expected_report_pins"]["documentary_unit_selection"] = dict(raw_sha256=digest, canonical_sha256=digest)
+    with pytest.raises(ValueError, match=message):
+        graph.build_documentary_parent_subspan(**inputs)
 
 
 def test_parent_norm_scope_whole_selected_literal_geometry_and_open_context(tmp_path,monkeypatch):

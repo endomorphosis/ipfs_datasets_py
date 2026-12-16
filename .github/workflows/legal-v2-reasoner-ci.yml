@@ -375,6 +375,9 @@ jobs:
         - lane: admission-evidence
           group: admission
           shard: 1
+        - lane: admission-worksheets
+          group: admission
+          shard: 2
         - lane: cpu-0
           group: cpu
           shard: 0
@@ -429,7 +432,7 @@ jobs:
     - name: Install pinned CPU retrieval test dependency
       run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
     - name: Install the physical replay fixture dependencies
-      if: ${{ matrix.group == 'physical-replay' }}
+      if: ${{ matrix.group == 'physical-replay' || matrix.lane == 'admission-worksheets' }}
       run: |
         python -m pip install --only-binary=:all: pyarrow==23.0.1 beautifulsoup4==4.14.3
     - name: Restore pinned Lean toolchain
@@ -979,6 +982,26 @@ jobs:
               tests/unit/logic/autoformal/test_legal_norm_content_adjudication_v1.py
               tests/unit/logic/autoformal/test_legal_reviewed_norm_admission_v3.py
               tests/unit/logic/autoformal/test_corpus_norm_definition_adapter.py
+            )
+            ;;
+          2)
+            tests=(
+              tests/unit/logic/autoformal/test_legal_source_norm_scope_v1.py::test_documentary_parent_requires_exact_metadata_and_source_only_bank
+              tests/unit/logic/autoformal/test_legal_source_norm_scope_v1.py::test_documentary_parent_requires_ordinary_report_pins
+              tests/unit/logic/autoformal/test_legal_source_norm_scope_v1.py::test_documentary_parent_refuses_late_evidence_change
+              tests/unit/logic/autoformal/test_legal_source_norm_scope_v1.py::test_documentary_parent_subspan_replays_exact_scope_without_replacing_containing_row
+              tests/unit/logic/autoformal/test_legal_source_norm_scope_v1.py::test_documentary_parent_subspan_refuses_resealed_conflicting_custody
+              tests/unit/logic/autoformal/test_legal_norm_scope_correspondence_v1.py::test_mixed_documentary_parent_correspondence_retains_physical_producer_pins
+              tests/unit/logic/autoformal/test_legal_norm_interpretation_review_v1.py::test_counted_review_public_import_and_hashing_need_no_operation_owners
+              tests/unit/logic/autoformal/test_legal_norm_interpretation_review_v1.py::test_parent_review_genuine_occurrence_obligations_and_dependency_graph
+              tests/unit/logic/autoformal/test_legal_norm_interpretation_review_v1.py::test_mixed_parent_review_and_blank_worksheet_keep_exact_unsigned_inputs
+              tests/unit/logic/autoformal/test_legal_norm_interpretation_review_v1.py::test_mixed_parent_review_and_worksheet_refuse_wrong_profile_or_pins
+              tests/unit/logic/autoformal/test_legal_norm_interpretation_review_v1.py::test_mixed_parent_review_and_worksheet_reject_late_validator_replacement
+              tests/unit/logic/autoformal/test_legal_norm_interpretation_review_v1.py::test_mixed_parent_review_rechecks_validator_after_final_encoding
+              tests/unit/logic/autoformal/test_legal_norm_interpretation_review_v1.py::test_parent_review_rechecks_dependency_after_final_encoding
+              tests/unit/logic/autoformal/test_legal_norm_interpretation_review_v1.py::test_documentary_parent_review_retains_full_physical_closure
+              tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_parent_content_blank_worksheet_retains_all_fourteen_original_slots
+              tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_parent_worksheet_checks_producer_after_final_encoding
             )
             ;;
           *)

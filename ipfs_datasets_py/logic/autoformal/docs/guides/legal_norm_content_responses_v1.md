@@ -132,6 +132,33 @@ The signature fixtures used genuine Profile G Ed25519 API bindings from cryptogr
 
 Keep the older blank A/B templates bound to their original subjects. This source publication supplies no substantive response, signature authority, civil legal-as-of date, selected meaning, governing definition, second statutory norm, training target or graph/Lean admission. Obtain the missing independently supplied review/context/applicability inputs through the existing owners; declaration-binding, adjudication and applicability source migrations remain separate.
 
+## Mixed parent worksheets
+
+Start with the [mixed parent preparation](legal_norm_interpretation_review_v1.md#mixed-parent-review).
+The preparation, correspondence and complete original replay inputs must
+belong to the same alternative. Keep the expected digests independently.
+
+```python
+inputs = dict(
+    expected_preparation_sha256=preparation_sha256,
+    correspondence=correspondence,
+    expected_correspondence_sha256=correspondence_sha256,
+    correspondence_inputs=correspondence_inputs,
+)
+worksheet = content.build_mixed_parent_norm_content_template_v1(preparation, **inputs)
+content.validate_mixed_parent_norm_content_template_v1(
+    worksheet, preparation, expected_report_sha256=worksheet_sha256, **inputs
+)
+```
+
+Validation regenerates the entire blank
+`legal-mixed-parent-norm-content-template/v1` worksheet. Preserve the ordered
+context items, unresolved issues and interpretation questions. For the
+retained §7214 paragraph these total 19 per alternative. The mixed workflow
+ends here. The filled response and collection APIs below use the Object
+profile. Do not submit a mixed worksheet to them or treat it as review
+evidence.
+
 ## Unsigned responses for parent occurrences
 
 The parent workflow binds a literal source occurrence to its original

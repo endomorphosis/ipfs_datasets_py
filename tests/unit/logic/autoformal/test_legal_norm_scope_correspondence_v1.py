@@ -810,6 +810,39 @@ def _mixed_parent_validate(report, value):
         expected_report_sha256=subject.norm_scope_correspondence_sha256(report), **kwargs)
 
 
+def documentary_parent_source(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_semantic_graph as graph
+
+    source = scope_fixture.documentary_parent_case(tmp_path)
+    inputs = source["documentary_inputs"]
+    bundle = graph.build_documentary_parent_subspan(**inputs)
+    companion = next(record for record in bundle["records"] if record.get("role") == "documentary_subspan")
+    source["arguments"] = dict(parent_bundle=bundle, expected_manifest_cid=bundle["manifest"]["record_cid"],
+        source_occurrence_cid=companion["source_occurrence_cid"], companion_record_cid=companion["record_cid"], **inputs)
+    return source
+
+
+def test_mixed_documentary_parent_correspondence_retains_physical_producer_pins(
+        tmp_path, mixed_retained_reports):
+    source = documentary_parent_source(tmp_path)
+    bundle = source["arguments"]["parent_bundle"]
+    companion = next(record for record in bundle["records"] if record.get("role") == "documentary_subspan")
+    value = _mixed_parent_case(tmp_path, mixed_retained_reports, source_value=source)
+    report = _mixed_parent_prepare(value)
+    documentary_pins = bundle["manifest"]["producer_pins"]
+    assert documentary_pins.items() <= report["producer_pins"].items()
+    assert report["source_scope"]["source_selector"]["record_cid"] == companion["source_occurrence_cid"]
+    assert_no_authority(report)
+    assert _mixed_parent_validate(report, value) == report
+
+    # The returned closure is part of the independently replayed report.
+    truncated = deepcopy(report)
+    intake = next(path for path in documentary_pins if path.endswith("/legal_paired_payload_intake_v1.py"))
+    del truncated["producer_pins"][intake]
+    with pytest.raises(ValueError, match="complete original replay"):
+        _mixed_parent_validate(truncated, value)
+
+
 @pytest.mark.parametrize("alternative", [0, 1], ids=["cap-within-permission", "cap-as-guard"])
 def test_mixed_parent_correspondence_retains_exact_sorted_contexts_and_no_statutory_binding(
         tmp_path, mixed_retained_reports, alternative):

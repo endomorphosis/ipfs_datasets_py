@@ -11,6 +11,7 @@ from copy import deepcopy
 import hashlib
 import json
 import math
+from pathlib import Path
 import re
 
 from . import legal_statutory_context as context
@@ -22,6 +23,8 @@ SOURCE_SCHEMA = "legal-semantic-source-occurrence/v1"
 SCOPE_SCHEMA = "legal-semantic-explicit-scope/v1"
 PARENT_SOURCE_SCHEMA = "legal-semantic-parent-literal-source/v1"
 PARENT_SCOPE_SCHEMA = "legal-semantic-parent-declared-scope/v1"
+DOCUMENTARY_PARENT_SCHEMA = "legal-documentary-parent-subspan/v1"
+DOCUMENTARY_PARENT_REPORTS = ("parent_text_views", "documentary_unit_selection")
 PROFILES = ("canonical_rules_v1", "normative_scope_v1", "relational_norm_v1", "mixed_relational_norm_v1")
 MAX_BYTES = 1024 * 1024
 MAX_NODES = 4096
@@ -132,6 +135,198 @@ def bind_scope(*, jurisdiction, instrument, edition, applicability, definition_s
     return {**body, "scope_id": "legal-scope:sha256:" + digest(body)}
 
 
+def _documentary_owner_pins():
+    from . import corpus_parent_occurrence_adapter, legal_paired_payload_intake_v1
+    from . import legal_parent_parquet_pages, legal_parent_text_views, legal_release_coordinator_v1
+    from . import legal_source_span_entity_join_v1
+    from ipfs_datasets_py.utils import cid_utils
+
+    owners = (corpus_parent_occurrence_adapter, legal_parent_parquet_pages, legal_parent_text_views,
+              legal_release_coordinator_v1, legal_source_span_entity_join_v1, cid_utils)
+    paths = (Path(__file__).resolve(), *(Path(owner.__file__).resolve() for owner in owners))
+    pins = legal_paired_payload_intake_v1._pins(coordinate=True)
+    pins.update({str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths})
+    return pins
+
+
+def _require_documentary_bank(bank, coordinates):
+    """Regenerate every source-only observation, independent of its status labels."""
+    from . import paired_span_census as census
+
+    message = "documentary bank must contain only source observations"
+    require(bank["original_receipt_artifact_sha256"] is None
+            and bank["tables"]["goals"]["row_count"] == 0
+            and bank["tables"]["artifacts"]["row_count"] == 2 and bool(bank["rows"]), message)
+    observations = []
+    provenance = json.loads(bank["rows"][0]["derived_row_json"])["provenance"]
+    for entry in bank["rows"]:
+        row = json.loads(entry["derived_row_json"])
+        source = row["source"]
+        observations.append({
+            "source_span_id": source["span_id"], "text": source["text"], "legal_id": source["legal_id"],
+            "release_id": source["revision"], "source_provenance_json": entry["source_provenance_json"],
+        })
+    expected = census.build_paired_census(
+        observations, source_only=True, source_coordinate_report=coordinates,
+        expected_source_coordinate_report_sha256=bank["source_coordinates"]["report_sha256"],
+        repository_id=bank["repository_id"], agent_id=provenance["agent_id"],
+        code_identity=provenance["code_identity"], model_identity=provenance["model_identity"])
+    require(len(expected["paired_spans"]) == len(bank["rows"])
+            and all(item["derived_row_json"].encode("utf-8") == census._json(neutral)
+                    for item, neutral in zip(bank["rows"], expected["paired_spans"])), message)
+
+
+def build_documentary_parent_subspan(*, report_bytes, expected_report_pins, replay_inputs, limits=None):
+    """Bind one independently selected unit to a fully replayed literal parent.
+
+    The documentary bank must have no producer observations, original receipt
+    or goals. The containing rows remain intact. The role describes only exact
+    physical custody and carries the parent's unresolved context obligations.
+    """
+    from . import corpus_contracts as contracts, corpus_parent_occurrence_adapter as parent
+    from . import corpus_source as source, legal_parent_text_views as views
+    from . import legal_paired_payload_intake_v1 as paired, legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.utils.cid_utils import cid_for_bytes
+
+    bounds = parent._limits(limits)
+    _closed(report_bytes, DOCUMENTARY_PARENT_REPORTS, "documentary report population")
+    _closed(expected_report_pins, DOCUMENTARY_PARENT_REPORTS, "documentary report pins")
+    original_reports = report_bytes.copy()
+    original_pins = {}
+    reports, bindings = {}, {}
+    residual = bounds["max_total_input_bytes"]
+    for name in DOCUMENTARY_PARENT_REPORTS:
+        raw, pin = original_reports[name], expected_report_pins[name]
+        _closed(pin, {"raw_sha256", "canonical_sha256"}, "documentary report pin")
+        require(type(raw) is bytes and 0 < len(raw) <= min(bounds["max_report_bytes"], residual),
+                "bounded original documentary report bytes required")
+        for field in ("raw_sha256", "canonical_sha256"):
+            contracts.require_sha256(pin[field], "documentary " + field)
+        original_pins[name] = pin.copy()
+        raw_sha256 = hashlib.sha256(raw).hexdigest()
+        require(raw_sha256 == pin["raw_sha256"], "original documentary report SHA256 differs")
+        if name == "parent_text_views":
+            reports[name] = parent._load(raw, bounds["max_report_bytes"])
+            canonical_sha256 = views.parent_text_views_report_sha256(reports[name])
+        else:
+            unit_selection_raw = raw
+            # The crosswalk owner requires byte-exact canonical roster JSON.
+            canonical_sha256 = raw_sha256
+        require(canonical_sha256 == pin["canonical_sha256"], "canonical documentary report SHA256 differs")
+        bindings[name] = dict(raw_cid=cid_for_bytes(raw), raw_sha256=raw_sha256,
+                              raw_bytes=len(raw), canonical_sha256=canonical_sha256)
+        residual -= len(raw)
+
+    _closed(replay_inputs, {"parent_text_views_inputs", "paired_payload_inputs", "selection"},
+            "documentary parent replay inputs")
+    replay_raw = parent._plain(replay_inputs, min(bounds["max_replay_bytes"], residual))
+    replay = json.loads(replay_raw)
+    selection = replay["selection"]
+    _closed(selection, {"row_ordinal", "expected_row_sha256", "unit_id"}, "documentary parent selection")
+    contracts.require_int(selection["row_ordinal"], "documentary parent row ordinal")
+    contracts.require_sha256(selection["expected_row_sha256"], "documentary parent row SHA256")
+    _text(selection["unit_id"], "documentary unit ID")
+    producer_pins = _documentary_owner_pins()
+    view_report = reports["parent_text_views"]
+    def check_inputs():
+        require(report_bytes == original_reports and contracts.clone_json(expected_report_pins) == original_pins
+                and parent._plain(replay_inputs, bounds["max_replay_bytes"]) == replay_raw
+                and parent._plain(replay, bounds["max_replay_bytes"]) == replay_raw
+                and parent._limits(limits) == bounds, "documentary replay inputs changed")
+        require(views.parent_text_views_report_sha256(view_report) ==
+                bindings["parent_text_views"]["canonical_sha256"], "documentary parent views changed")
+
+    views.validate_parent_text_views(view_report, view_report["selected_rows_report"],
+        expected_report_sha256=bindings["parent_text_views"]["canonical_sha256"],
+        **replay["parent_text_views_inputs"])
+    check_inputs()
+    selected = [index for index, envelope in enumerate(view_report["views"])
+                if envelope["row_ordinal"] == selection["row_ordinal"]]
+    require(len(selected) == 1, "documentary parent physical row missing or ambiguous")
+    number = selected[0]
+    envelope = view_report["views"][number]
+    physical = view_report["selected_rows_report"]["rows"][number]
+    require(physical["raw_row_sha256"] == selection["expected_row_sha256"]
+            and envelope["text_view"] is not None, "documentary parent complete physical row differs")
+    view = envelope["text_view"]
+    identity = parent._identity(physical, view_report["selected_rows_report"]["descriptor"])
+    require(identity == view["source_identity"], "documentary parent source identity differs")
+
+    bank_args = replay["paired_payload_inputs"]
+    crosswalk = release.prepare_physical_span_crosswalk_v4(unit_selection_raw,
+        expected_unit_selection_sha256=bindings["documentary_unit_selection"]["raw_sha256"],
+        paired_payload_inputs=bank_args)
+    check_inputs()
+    units = json.loads(unit_selection_raw)
+    reports["documentary_unit_selection"] = units
+    bank = paired.prepare_paired_payload_intake_v2(**bank_args)
+    require(all(producer_pins.get(path) == sha for path, sha in bank["source_pins"].items()),
+            "documentary bank replay owners changed after opening")
+    coordinates = release._load_dual_view_coordinate_report(bank["source_coordinates"],
+        bank_args["expected_source_coordinate_report_sha256"])
+    _require_documentary_bank(bank, coordinates)
+    unit_index = next((index for index, unit in enumerate(units)
+                       if unit["unit_id"] == selection["unit_id"]), None)
+    require(unit_index is not None, "selected documentary unit missing")
+    unit = units[unit_index]
+    document = coordinates["documents"][unit["input_document_ordinal"]]
+    text = view["text"]
+    require(document["source_text"] == text and document["source_text_sha256"] == view["text_sha256"]
+            and parent._plain(document["source_metadata"], bounds["max_report_bytes"]) ==
+                parent._plain({key: value for key, value in physical["raw_row"].items() if key != "text"},
+                              bounds["max_report_bytes"]),
+            "complete documentary source document differs from physical parent")
+    version = source.build_source_version(
+        source_id="parent-literal-field:sha256:" + parent._digest(identity),
+        release_id=f"parquet:{identity['repository']}@{identity['revision']};sha256={identity['file_sha256']}",
+        edition=parent.UNDECLARED_EDITION, provision_id=f"physical-parent-row:{identity['row_ordinal']}:field:text",
+        raw_bytes=text.encode("utf-8"), expected_raw_sha256=view["text_sha256"],
+        extracted_text=text, expected_extracted_sha256=view["text_sha256"], extraction_profile=views.PROFILE,
+        normalization_profile="identity/v1", media_type="text/plain", historical_aliases=[])
+    occurrence = source.build_source_occurrence(version, expected_raw_sha256=view["text_sha256"],
+        extracted_text=text, expected_extracted_sha256=view["text_sha256"],
+        start_char=unit["start_char"], end_char=unit["end_char"],
+        start_utf8=unit["start_utf8"], end_utf8=unit["end_utf8"])
+    require(occurrence["span_sha256"] == unit["text_sha256"], "documentary parent quote digest differs")
+    context_record = source.build_context_declaration(occurrence, expected_occurrence_cid=occurrence["record_cid"],
+        availability="required_unavailable", reason="Exact documentary custody leaves governing context unresolved.",
+        context_references=[{"record_cid": version["record_cid"], "record_kind": "source_version",
+                             "purpose": "complete exact parent field; governing roles and context remain unresolved"}],
+        missing_requirements=list(parent.MISSING_CONTEXT))
+    parent_record = contracts.seal_record({
+        "schema": parent.PARENT_SCHEMA, "ordinal": number, "source_identity": identity,
+        "source_identity_sha256": parent._digest(identity), "source_version_cid": version["record_cid"],
+        "view_sha256": view["view_sha256"], "raw_row_sha256": physical["raw_row_sha256"],
+        "literal_legal_id_observation": physical["raw_row"].get("legal_id"),
+        "disposition": envelope["disposition"], "issues": envelope["issues"],
+        "external_binding": parent._external(reports, bindings, "parent_text_views", f"/views/{number}"),
+        "original_row_binding": parent._external(reports, bindings, "parent_text_views",
+                                                  f"/selected_rows_report/rows/{number}/raw_row"),
+        **parent.FALSE_FLAGS, **parent.UNSELECTED})
+    role = contracts.seal_record({
+        "schema": parent.ROLE_SCHEMA, "ordinal": 0, "role": "documentary_subspan", "owner_id": unit["unit_id"],
+        "parent_record_cid": parent_record["record_cid"], "source_version_cid": version["record_cid"],
+        "source_occurrence_cid": occurrence["record_cid"], "context_cid": context_record["record_cid"],
+        "external_binding": parent._external(reports, bindings, "documentary_unit_selection", f"/{unit_index}"),
+        "observations": {"source_document_sha256": document["source_text_sha256"],
+                         "unit_coverage": crosswalk["unit_coverage"][unit_index],
+                         "span_rows": [row for row in crosswalk["span_rows"] if unit["unit_id"] in row["unit_ids"]]},
+        **parent.FALSE_FLAGS, **parent.UNSELECTED})
+    records = [version, parent_record, occurrence, context_record, role]
+    require(len(records) <= bounds["max_records"], "documentary source record bound exceeded")
+    manifest = contracts.seal_record({
+        "schema": DOCUMENTARY_PARENT_SCHEMA, "report_bindings": bindings, "limits": bounds,
+        "replay_inputs_sha256": hashlib.sha256(replay_raw).hexdigest(),
+        "paired_manifest_sha256": crosswalk["paired_manifest_sha256"],
+        "source_coordinate_report_sha256": crosswalk["source_coordinate_report_sha256"],
+        "producer_pins": producer_pins,
+        "record_cids": [record["record_cid"] for record in records], **parent.FALSE_FLAGS, **parent.UNSELECTED})
+    result = json.loads(parent._plain({"manifest": manifest, "records": records}, bounds["max_collection_bytes"]))
+    require(_documentary_owner_pins() == producer_pins, "documentary parent replay owners changed before closing")
+    check_inputs()
+    return result
+
+
 def bind_parent_source_occurrence(parent_bundle, *, expected_manifest_cid,
                                   source_occurrence_cid, companion_record_cid,
                                   report_bytes, expected_report_pins, replay_inputs, limits=None):
@@ -152,8 +347,15 @@ def bind_parent_source_occurrence(parent_bundle, *, expected_manifest_cid,
     require(type(parent_bundle) is dict and type(parent_bundle.get("manifest")) is dict
             and parent_bundle["manifest"].get("record_cid") == expected_manifest_cid,
             "parent manifest identity differs")
-    checked = parent.validate_parent_occurrence_corpus(parent_bundle, report_bytes=report_bytes,
-        expected_report_pins=expected_report_pins, replay_inputs=replay_inputs, limits=limits)
+    if parent_bundle["manifest"].get("schema") == DOCUMENTARY_PARENT_SCHEMA:
+        checked = build_documentary_parent_subspan(report_bytes=report_bytes,
+            expected_report_pins=expected_report_pins, replay_inputs=replay_inputs, limits=limits)
+        maximum = parent._limits(limits)["max_collection_bytes"]
+        require(parent._plain(parent_bundle, maximum) == parent._plain(checked, maximum),
+                "documentary parent bundle differs from complete independent replay")
+    else:
+        checked = parent.validate_parent_occurrence_corpus(parent_bundle, report_bytes=report_bytes,
+            expected_report_pins=expected_report_pins, replay_inputs=replay_inputs, limits=limits)
     require(checked["manifest"]["record_cid"] == expected_manifest_cid, "parent manifest identity differs")
     records = {row["record_cid"]: row for row in checked["records"]}
     require(companion_record_cid in records and source_occurrence_cid in records,
