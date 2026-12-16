@@ -5478,6 +5478,22 @@ fidelity within the supported rule contract.
 [Qualification](/tmp/LegalIR-6cf-prose-roundtrip-j7zhm7b4/actual-quoted-prose-qualification.json)
 
 
+### Preserve explicit polarity when an actor has a negated surface
+
+Both source-withheld prose profiles abstain when the actor matches the
+typed parser's leading negated-subject grammar. The baseline rendered a
+permission for the opaque actor `no_clerk` as “No clerk may file notice.”
+The typed inverse recovered a prohibition for `clerk`. The renderer now
+reports unsupported actor semantics and issues neither text nor an
+attribution receipt. An explicit prohibition for `clerk` still renders
+“Clerk must not file notice” and recovers the same typed rule.
+
+All 26 focused cases passed after the change. Fourteen had failed on the
+baseline and 12 were unchanged controls. The six related local pytest
+modules passed all 660 cases. These fictional cases establish renderer and
+typed inverse behavior. [Canonical decompiler](../../legal_ir/canonical_decompiler.py)
+
+
 ### Compare a train-only source compiler on the same saved predictions
 
 The Legal384 scorer optionally compiles the same captured source texts

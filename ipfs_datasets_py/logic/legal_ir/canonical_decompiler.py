@@ -260,6 +260,13 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
                 "actor", word, message="canonical actor contains a modal delimiter"
             )
 
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _has_leading_negated_subject
+
+    if _has_leading_negated_subject(actor):
+        raise _UnsupportedQualifierSurface(
+            "actor", "negated_subject", message="canonical actor cannot encode subject negation"
+        )
+
     action = _readable_atom(rule.action)
     # A leading "not" attaches to the preceding modal in this prose grammar.
     if action.casefold().partition(" ")[0] == "not":
