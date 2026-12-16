@@ -476,6 +476,37 @@ REVIEWED_AUDIENCE = "legal-autoformalization-reviewed-norm/v2"
 REVIEWED_SLOTS = ("complete_reviewed_meaning", "governing_context",
     "definition_use_applicability", "complete_dependency_inventory", "permitted_uses")
 REVIEWED_USES = ("formalization", "training", "hparam_selection", "heldout_evaluation", "proof_obligation")
+_REVIEW_PREPARATION_SCHEMAS = frozenset({
+    norm.PREPARATION_SCHEMA,
+    norm.COUNTED_PREPARATION_SCHEMA,
+    norm.PARENT_PREPARATION_SCHEMA,
+    "legal-mixed-parent-norm-review-evidence/v1",
+    content.TEMPLATE_SCHEMA,
+    content.PARENT_TEMPLATE_SCHEMA,
+    "legal-mixed-parent-norm-content-template/v1",
+    "legal-reviewed-norm-preparation/v2",
+    "legal-reviewed-mixed-sort-norm-preparation/v3",
+})
+
+
+def _nonprocess_document_ids(evidence, excluded_ids):
+    """Find empty bodies and known UTF-8 preparation formats in bounded evidence."""
+    result = set()
+    for artifact_id, raw in evidence.items():
+        if artifact_id in excluded_ids:
+            continue
+        body = raw.removeprefix(b"\xef\xbb\xbf").strip()
+        if not body:
+            result.add(artifact_id)
+        elif body.startswith(b"{"):
+            try:
+                document = json.loads(body)
+            except (ValueError, RecursionError):
+                continue
+            schema = document.get("schema") if type(document) is dict else None
+            if type(schema) is str and schema in _REVIEW_PREPARATION_SCHEMAS:
+                result.add(artifact_id)
+    return result
 
 
 def _reviewed_owners():
@@ -974,6 +1005,8 @@ def assess_reviewed_norm_admission_v2(preparation, registry, policy, reviews, *,
     excluded_ids.update(ref["dependency_artifact_id"] for ref in body["cross_references"])
     excluded_hashes.update(ref["dependency_sha256"] for ref in body["cross_references"])
     excluded_hashes.update(auth.digest(claim) for claim in detached["reviews"])
+    # Drafts can remain in signed context alongside independent process evidence.
+    excluded_ids.update(_nonprocess_document_ids(evidence, excluded_ids))
     for claim in detached["reviews"]:
         key = keys.get(claim["key_id"])
         if any(claim["principal_id"] == actor["principal_id"] or claim["signer_did"] == actor["signer_did"]

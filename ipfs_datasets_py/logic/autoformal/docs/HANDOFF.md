@@ -4888,6 +4888,19 @@ Both existing in-memory cache owners require finite observation times before a l
 
 The signed norm admission owners exclude both exact dependency manifest identities from independent process evidence. The original manifest is still replayed under its issuance digest. [Exact qualification evidence](/tmp/Guide673-qualified-P2-review-and-type-evidence-6BGJWJdc/actual-composed-qualification-Evidence674.json)
 
+Current V2 and V3 admission also exclude empty attachments and recognized
+unsigned preparations and blank worksheets from independent process
+evidence. A signed review can keep a worksheet as context when it also
+supplies independent process evidence. Both admissions use the same
+exclusion for definition-use and cross-reference evidence. Recognized
+UTF-8 worksheet JSON remains excluded with a byte-order mark or layout
+whitespace. Other opaque evidence retains its existing handling.
+
+Signed claims and scope checks still use their original domains. Earlier
+signed preparations retain their historical producer hashes. Live replay
+requires a preparation and corresponding review claims bound to the
+current producers.
+
 
 ## Evidence675 — Bind retained type-capture qualification to exact current release component CIDs
 

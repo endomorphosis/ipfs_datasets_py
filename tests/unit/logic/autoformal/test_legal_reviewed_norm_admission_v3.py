@@ -1131,6 +1131,105 @@ def test_reviewed_v3_dependency_manifest_cannot_replace_independent_process_evid
     assert report["training_mask"] == report["evaluation_gold_mask"] == 0
 
 
+@pytest.fixture(scope="module")
+def unsigned_review_documents(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as responses
+    from tests.unit.logic.autoformal.test_legal_norm_interpretation_review_v1 import parent_review_materialize
+
+    draft = parent_review_materialize(norm, tmp_path_factory.mktemp("unsigned-review-process-evidence"))
+    preparation = draft["preparation"]
+    worksheet = responses.build_parent_norm_content_template_v1(
+        preparation, expected_preparation_sha256=norm.norm_review_sha256(preparation), **draft["arguments"],
+    )
+    assert worksheet["status"] == "blank_unsigned_parent_worksheet_not_a_response"
+    assert worksheet["unsigned_only"] is True
+    assert worksheet["training_mask"] == worksheet["evaluation_gold_mask"] == 0
+    worksheet_raw = norm._wire(worksheet)
+    return {
+        "worksheet": worksheet_raw,
+        "worksheet-with-bom": b"\xef\xbb\xbf \n\t" + worksheet_raw,
+        "preparation": norm._wire(preparation),
+        "empty": b"",
+        "whitespace": b" \t\r\n",
+        "separate-process-json": norm._wire({
+            "schema": "fixture:independent-review-process/v1",
+            "worksheet_schema_consulted": worksheet["schema"],
+            "statement": "The fictional reviewer records completed independent examination.",
+        }),
+    }
+
+
+@pytest.mark.parametrize(
+    ("body", "placement", "blocker"),
+    [
+        pytest.param(
+            "worksheet", "sole-review-attachment",
+            "whole_body_and_independent_process_evidence_required_for_each_review_obligation",
+            id="blank-worksheet",
+        ),
+        pytest.param(
+            "worksheet-with-bom", "sole-review-attachment",
+            "whole_body_and_independent_process_evidence_required_for_each_review_obligation",
+            id="blank-worksheet-with-bom-and-layout-whitespace",
+        ),
+        pytest.param(
+            "preparation", "sole-review-attachment",
+            "whole_body_and_independent_process_evidence_required_for_each_review_obligation",
+            id="unsigned-preparation",
+        ),
+        pytest.param(
+            "empty", "sole-review-attachment",
+            "whole_body_and_independent_process_evidence_required_for_each_review_obligation",
+            id="empty-process-evidence",
+        ),
+        pytest.param(
+            "whitespace", "sole-review-attachment",
+            "whole_body_and_independent_process_evidence_required_for_each_review_obligation",
+            id="whitespace-process-evidence",
+        ),
+        pytest.param("worksheet", "supplemental", None, id="worksheet-with-process-evidence"),
+        pytest.param("separate-process-json", "sole-review-attachment", None, id="independent-json-retained"),
+        pytest.param(
+            "worksheet", "definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed",
+            id="blank-definition-use-evidence",
+        ),
+    ],
+)
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+def test_review_preparation_does_not_substitute_for_independent_process_evidence(
+        sibling, v2_saved, mixed_case, unsigned_review_documents, body, placement, blocker, domain):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    alias = "fixture:review-attachment:" + body
+    raw = unsigned_review_documents[body]
+    case["evidence"][alias] = raw
+    reference = {"artifact_id": alias, "sha256": fixture.sha(raw)}
+    if placement == "definition-use":
+        case["declaration"]["definition_uses"][0]["evidence_refs"] = [reference]
+        if domain == "v2":
+            fixture.reviewed_refresh_signed_preparation_v2(legacy, case)
+        else:
+            case["preparation"] = prepare(sibling, case)
+            refresh_signed_reviews(case, sibling)
+    else:
+        for claim in case["reviews"]:
+            for obligation in claim["context_closure"]["obligations"]:
+                refs = obligation["evidence_refs"]
+                if placement == "sole-review-attachment":
+                    refs[1:] = [deepcopy(reference)]
+                else:
+                    refs.append(deepcopy(reference))
+        fixture.reviewed_resign_v2(case)
+    assert_signatures_valid(case)
+
+    report = (fixture.assess_reviewed_fixture_v2(legacy, case) if domain == "v2"
+              else assess(sibling, case))
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert report["semantic_use_eligible"] is (blocker is None), report["blockers"]
+    assert report["blockers"] == ([blocker] if blocker else [])
+    assert bool(report["permitted_uses"]) is (blocker is None)
+    assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
+
+
 def test_reviewed_v3_repackaged_view_across_source_ids_requires_alignment(sibling, mixed_case):
     original, alternate = fixture.reviewed_repeated_permission_source_v2(
         mixed_case, "different_unaligned_view_across_source_ids")
