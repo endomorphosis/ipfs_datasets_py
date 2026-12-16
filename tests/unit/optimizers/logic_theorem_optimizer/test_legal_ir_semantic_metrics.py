@@ -139,6 +139,94 @@ def test_semantic_metrics_detect_obligation_graph_temporal_and_proof_delta() -> 
     assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == pytest.approx(2.0)
 
 
+@pytest.mark.parametrize("damage", ["changed_case", "exchanged_rules"])
+def test_legacy_proof_obligation_delta_tracks_exact_rule_attachments(damage):
+    from copy import deepcopy
+
+    reference = _reference_ir()
+    candidate = _isomorphic_ir()
+    if damage == "changed_case":
+        candidate["rules"][0]["proof_obligation_ids"] = ["PO-Notice"]
+        expected_delta = 2.0
+    else:
+        other = dict(reference["rules"][0], id="records-rule", subject="Clerk",
+                     action="retain records", proof_obligation_ids=["po-records"])
+        reference["rules"].append(other)
+        candidate["rules"].append(deepcopy(other))
+        candidate["rules"][0]["proof_obligation_ids"] = ["po-records"]
+        candidate["rules"][1]["proof_obligation_ids"] = ["po-notice"]
+        expected_delta = 4.0
+
+    report = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert report.complete
+    assert report.raw_deltas[PROOF_OBLIGATION_DELTA] == expected_delta
+    assert report.scores[PROOF_OBLIGATION_DELTA_SCORE] == 0.0
+    baseline = {"view_family_metrics": {"deontic": {"reference_ir": reference, "candidate_ir": reference}}}
+    offered = {"view_family_metrics": {"deontic": {"reference_ir": reference, "candidate_ir": candidate,
+                                                **_all_semantic_scores()}}}
+    assert not compare_legal_ir_semantic_equivalence(baseline, offered, families=("deontic",)).accepted
+
+
+def test_legacy_proof_obligation_delta_ignores_identity_metadata_and_rule_order():
+    from copy import deepcopy
+
+    reference = _reference_ir()
+    other = dict(reference["rules"][0], id="records-rule", subject="Clerk",
+                 action="retain records", proof_obligation_ids=["po-records"])
+    reference["rules"].append(other)
+    candidate = deepcopy(reference)
+    candidate["rules"].reverse()
+    candidate["rules"][0]["id"] = "renumbered-records-rule"
+    candidate["rules"][0]["metadata"] = {"proof_obligation_ids": ["decorative"], "goal_name": "annotation"}
+    report = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert report.complete
+    assert report.raw_deltas[PROOF_OBLIGATION_DELTA] == 0.0
+    assert report.scores[PROOF_OBLIGATION_DELTA_SCORE] == 1.0
+
+
+def test_repeated_equal_rules_preserve_proof_inventory_boundaries():
+    from copy import deepcopy
+
+    reference = _reference_ir()
+    reference["rules"][0]["proof_obligation_ids"] = ["a", "b"]
+    reference["rules"].append(dict(reference["rules"][0], id="second", proof_obligation_ids=["c", "d"]))
+    candidate = deepcopy(reference)
+    candidate["rules"][0]["proof_obligation_ids"] = ["a", "c"]
+    candidate["rules"][1]["proof_obligation_ids"] = ["b", "d"]
+
+    report = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert report.complete
+    assert report.raw_deltas[PROOF_OBLIGATION_DELTA] == 4.0
+    assert report.scores[PROOF_OBLIGATION_DELTA_SCORE] < 1.0
+
+    reordered = deepcopy(reference)
+    reordered["rules"].reverse()
+    reordered["rules"][0]["proof_obligation_ids"].reverse()
+    positive = evaluate_legal_ir_semantic_equivalence(reference, reordered, family="deontic")
+    assert positive.raw_deltas[PROOF_OBLIGATION_DELTA] == 0.0
+    assert positive.scores[PROOF_OBLIGATION_DELTA_SCORE] == 1.0
+
+
+@pytest.mark.parametrize("location", ["malformed_rule", "unscoped_root"])
+def test_explicit_scores_cannot_supply_unmeasured_reported_proof_obligations(location):
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    reference["rules"][0]["proof_obligation_ids"] = []
+    candidate["rules"][0]["proof_obligation_ids"] = []
+    control = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert control.scores[PROOF_OBLIGATION_DELTA_SCORE] == 1.0
+    assert control.raw_deltas[PROOF_OBLIGATION_DELTA] == 0.0
+
+    if location == "malformed_rule":
+        candidate["rules"][0]["proof_obligation_ids"] = [{"goal_name": "Decorative"}]
+    else:
+        candidate["proof_obligations"] = ["Unscoped"]
+    report = semantic_equivalence_from_metrics({"reference_ir": reference, "candidate_ir": candidate,
+                                               **_all_semantic_scores()}, family="deontic")
+    assert PROOF_OBLIGATION_DELTA_SCORE in report.missing_metrics
+    assert PROOF_OBLIGATION_DELTA_SCORE not in report.scores
+    assert PROOF_OBLIGATION_DELTA not in report.raw_deltas
+
+
 def test_explicit_metric_payload_accepts_delta_alias_and_fails_closed_on_missing() -> None:
     complete = semantic_equivalence_from_metrics(
         {

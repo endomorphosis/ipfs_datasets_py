@@ -6456,6 +6456,19 @@ The focused run and workflow results overlap. Both used pytest with
 `-c /dev/null --noconftest`. These are software tests on authored examples.
 No new legal review, proof, model quality or corpus eligibility follows.
 
+## LIR-23 checks proof attachments in external benchmark answers
+
+The external benchmark checks required proof ID coverage separately from the
+semantic score. Two fictional duties can report the full required ID list
+while assigning each ID to the other duty. The rule-bound semantic comparison
+refuses that answer. Reordering or renumbering complete rules preserves their
+proof attachments and keeps the answer eligible in the same fixture.
+
+The new external benchmark controls replay the retained rule-binding scorer
+on the current source. The swapped answer passed the earlier evaluator.
+The corrected scorer passed the complete 137-case external benchmark suite.
+These checks measure reported proof IDs and rule associations in authored IR.
+
 ## Bind reported temporal windows to their rules
 
 LIR-23 now checks which reported rule carries each time limit. A candidate

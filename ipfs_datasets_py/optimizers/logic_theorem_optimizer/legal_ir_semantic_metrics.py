@@ -391,7 +391,6 @@ def evaluate_legal_ir_semantic_equivalence(
     counterexamples_right = _counterexample_signature(candidate, unsupported_right)
     proof_left = _proof_obligation_signature(reference)
     proof_right = _proof_obligation_signature(candidate)
-    proof_delta = float(len(proof_left ^ proof_right))
 
     scores = {
         STRUCTURAL_EQUIVALENCE: _set_similarity(structural_left, structural_right),
@@ -399,9 +398,16 @@ def evaluate_legal_ir_semantic_equivalence(
             obligations_left,
             obligations_right,
         ),
-        PROOF_OBLIGATION_DELTA_SCORE: _proof_delta_score(proof_left, proof_right),
     }
     missing: set[str] = set()
+    raw_deltas = {}
+    proof_delta = None
+    if proof_left is None or proof_right is None:
+        missing.add(PROOF_OBLIGATION_DELTA_SCORE)
+    else:
+        proof_delta = len(proof_left ^ proof_right)
+        scores[PROOF_OBLIGATION_DELTA_SCORE] = _proof_delta_score(proof_left, proof_right)
+        raw_deltas[PROOF_OBLIGATION_DELTA] = float(proof_delta)
     graph_status = "unsupported_graph"
     graph_score = None
     graph_left = graph_right = None
@@ -445,7 +451,7 @@ def evaluate_legal_ir_semantic_equivalence(
     return SemanticEquivalenceFamilyResult(
         family=family_name,
         scores=scores,
-        raw_deltas={PROOF_OBLIGATION_DELTA: proof_delta},
+        raw_deltas=raw_deltas,
         missing_metrics=tuple(metric for metric in SEMANTIC_EQUIVALENCE_METRICS if metric in missing),
         evidence_sources=("computed_ir_pair",),
         detail={
@@ -476,9 +482,9 @@ def evaluate_legal_ir_semantic_equivalence(
                 "reference": len(obligations_left),
             },
             "proof_obligation_counts": {
-                "candidate": len(proof_right),
-                "reference": len(proof_left),
-                "symmetric_difference": int(proof_delta),
+                "candidate": None if proof_right is None else len(proof_right),
+                "reference": None if proof_left is None else len(proof_left),
+                "symmetric_difference": proof_delta,
             },
             "temporal_window_signature_sizes": {
                 "candidate": len(temporal_right),
@@ -508,11 +514,14 @@ def semantic_equivalence_from_metrics(
             return computed
         merged = dict(explicit)
         merged.update(computed.scores)
-        for metric in (COUNTEREXAMPLE_EQUIVALENCE, TEMPORAL_WINDOW_AGREEMENT, GRAPH_ISOMORPHISM):
+        for metric in (COUNTEREXAMPLE_EQUIVALENCE, TEMPORAL_WINDOW_AGREEMENT, GRAPH_ISOMORPHISM,
+                       PROOF_OBLIGATION_DELTA_SCORE):
             if metric in computed.missing_metrics:
                 merged.pop(metric, None)
         raw_deltas = _explicit_proof_deltas(source)
         raw_deltas.update(computed.raw_deltas)
+        if PROOF_OBLIGATION_DELTA_SCORE in computed.missing_metrics:
+            raw_deltas.pop(PROOF_OBLIGATION_DELTA, None)
         return SemanticEquivalenceFamilyResult(
             family=computed.family,
             scores=merged,
@@ -1357,31 +1366,33 @@ def _decompiler_round_trip_signature(value: Any) -> frozenset[str]:
     return _legacy_round_trip_observation(value)[0]
 
 
-def _proof_obligation_signature(value: Any) -> frozenset[str]:
-    proof_ids: set[str] = set(_contextual_values(value, ("proof_obligation", "goal_name")))
-
-    def visit(item: Any) -> None:
-        if isinstance(item, Mapping):
-            for key, child in item.items():
-                key_text = _normalize_token(key)
-                if key_text in {
-                    "proof_obligation_ids",
-                    "proof_obligations",
-                    "obligation_id",
-                    "goal_name",
-                }:
-                    proof_ids.update(_flatten_scalars(child))
-                visit(child)
-            return
-        if isinstance(item, Sequence) and not isinstance(
-            item,
-            (str, bytes, bytearray),
-        ):
-            for child in item:
-                visit(child)
-
-    visit(value)
-    return frozenset(_normalize_scalar(item) for item in proof_ids if item)
+def _proof_obligation_signature(value: Any) -> frozenset[tuple[str, str, int]] | None:
+    """Measure declared proof IDs at their owning rules, excluding annotations."""
+    unscoped_fields = {"proof_obligation", "proof_obligations", "obligation_id", "goal_name"}
+    if (not isinstance(value, Mapping) or "proof_obligation_ids" in value
+            or unscoped_fields.intersection(value)):
+        return None
+    rules = value.get("rules", ())
+    if not isinstance(rules, Sequence) or isinstance(rules, (str, bytes, bytearray)):
+        return None
+    inventories: dict[str, list[tuple[str, ...]]] = {}
+    for rule in rules:
+        if not isinstance(rule, Mapping) or unscoped_fields.intersection(rule):
+            return None
+        proof_ids = rule.get("proof_obligation_ids", ())
+        if (not isinstance(proof_ids, Sequence) or isinstance(proof_ids, (str, bytes, bytearray))
+                or any(type(proof_id) is not str or not proof_id.strip() for proof_id in proof_ids)):
+            return None
+        if proof_ids:
+            scope = {key: child for key, child in rule.items() if key != "proof_obligation_ids"}
+            rule_digest = _stable_hash(sorted(_structural_signature(scope)))
+            inventories.setdefault(rule_digest, []).append(tuple(sorted(set(proof_ids))))
+    # Sort complete inventories for equivalent rule bodies so transport order
+    # and rule IDs are irrelevant without dissolving which proofs occur together.
+    return frozenset((rule_digest, proof_id, occurrence)
+                     for rule_digest, proof_groups in inventories.items()
+                     for occurrence, proof_group in enumerate(sorted(proof_groups))
+                     for proof_id in proof_group)
 
 
 def _contextual_values(value: Any, key_markers: Sequence[str]) -> set[str]:
@@ -1420,14 +1431,6 @@ def _triple_signature(triple: Any) -> str:
     return "edge:" + _stable_hash(terms) if all(terms) else ""
 
 
-def _flatten_scalars(value: Any) -> set[str]:
-    if isinstance(value, Mapping):
-        return {item for child in value.values() for item in _flatten_scalars(child)}
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        return {item for child in value for item in _flatten_scalars(child)}
-    return {_normalize_scalar(value)}
-
-
 def _set_similarity(left: frozenset[str], right: frozenset[str]) -> float:
     if not left and not right:
         return 1.0
@@ -1443,7 +1446,7 @@ def _empty_aware_similarity(left: frozenset[str], right: frozenset[str]) -> floa
     return _set_similarity(left, right)
 
 
-def _proof_delta_score(left: frozenset[str], right: frozenset[str]) -> float:
+def _proof_delta_score(left: frozenset[tuple[str, str, int]], right: frozenset[tuple[str, str, int]]) -> float:
     if not left and not right:
         return 1.0
     union = left | right

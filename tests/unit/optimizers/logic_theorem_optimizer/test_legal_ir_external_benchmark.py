@@ -1056,6 +1056,53 @@ def test_external_benchmark_retains_actor_action_boundaries(rotate):
     assert report.to_dict()["external_validity"]["accepted_packet_count"] == (1 if rotate else 2)
 
 
+@pytest.mark.parametrize("exchange", [False, True], ids=["reordered", "proofs-exchanged"])
+def test_external_benchmark_binds_required_proofs_to_their_rules(exchange):
+    from dataclasses import replace
+
+    selected, control = _packets()
+    notice = replace(selected.proof_obligations[0], obligation_id="fixture-notice-minimum", required=True)
+    copies = replace(notice, obligation_id="fixture-copies-maximum")
+    reference = selected.to_dict()["reference_ir"]
+    reference["rules"] = [
+        {"id": "notice", "modality": "obligation", "subject": "Agency",
+         "action": "file at least two notices", "proof_obligation_ids": [notice.obligation_id]},
+        {"id": "copies", "modality": "obligation", "subject": "Clerk",
+         "action": "retain at most three copies", "proof_obligation_ids": [copies.obligation_id]},
+    ]
+    reference["counterexamples"] = [
+        {"assignment": {"notices": 1}, "violates": notice.obligation_id},
+        {"assignment": {"copies": 4}, "violates": copies.obligation_id},
+    ]
+    selected = replace(selected, reference_ir=reference, proof_obligations=(notice, copies))
+    prediction = _prediction(selected)
+    prediction["packet_digest"] = selected.digest
+
+    candidate = selected.to_dict()["reference_ir"]
+    candidate["rules"].reverse()
+    first, second = candidate["rules"]
+    first["id"], second["id"] = "first", "second"
+    if exchange:
+        first["proof_obligation_ids"], second["proof_obligation_ids"] = (
+            second["proof_obligation_ids"], first["proof_obligation_ids"],
+        )
+    prediction["candidate_ir"] = candidate
+
+    report = evaluate_external_legal_expert_benchmark(
+        [selected, control], [prediction, _prediction(control)],
+    )
+    result, retained = report.packet_results
+    semantic = result.detail["semantic_equivalence"]
+    assert retained.accepted and semantic["complete"]
+    assert result.scores["proof_obligations"] == 1.0
+    assert all(value == 1.0 for metric, value in semantic["scores"].items()
+               if metric != "proof_obligation_delta_score")
+    assert result.accepted is (not exchange)
+    assert semantic["scores"]["proof_obligation_delta_score"] == (0.0 if exchange else 1.0)
+    assert result.block_reasons == (("semantic_equivalence_failed",) if exchange else ())
+    assert report.to_dict()["external_validity"]["accepted_packet_count"] == (1 if exchange else 2)
+
+
 @pytest.mark.parametrize("node_key,link_key,layout", [
     ("id", "edges", "source-target"),
     ("node_id", "edges", "from-to"),
