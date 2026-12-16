@@ -33,7 +33,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Final
@@ -1177,12 +1177,15 @@ class DuckDBProofCoordinator:
         entry: UnifiedProofEntry | VerificationCacheEntry | TypedBackendResult,
         *,
         key: UnifiedProofKey | VerificationCacheKey | None = None,
+        max_trust_level: ProofTrustLevel | str | None = None,
+        max_evidence_authority: EvidenceAuthority | str | None = None,
         now: float | None = None,
     ) -> CoordinationResult:
         """Publish authority under a live fence; reject stale/expired fences.
 
         Dual-TTL negative caching is applied by the underlying store based on
         outcome polarity.  Negative outcomes never become positive authority.
+        Optional ceilings restrict the returned lookup for the caller.
         """
 
         if not isinstance(claim, ProofFenceClaim):
@@ -1212,6 +1215,7 @@ class DuckDBProofCoordinator:
             raise DuckDBProofCoordinationError(
                 "publication key digest does not match claim key_digest"
             )
+        trust_ceiling = self._store._trust_ceiling(max_trust_level, max_evidence_authority)
 
         with self._lock:
             active = self._require_live_owner_locked(claim, now=current)
@@ -1273,6 +1277,13 @@ class DuckDBProofCoordinator:
                 self._stats["negative_publications"] += 1
             else:
                 self._stats["positive_publications"] += 1
+            if trust_ceiling is not None or max_evidence_authority is not None:
+                evaluated = self._store._evaluate_entry(
+                    unified_entry, unified, max_trust_level=trust_ceiling,
+                    max_evidence_authority=max_evidence_authority, now=current, count_hit=False,
+                )
+                if not evaluated.usable:
+                    stored = replace(stored, entry=evaluated.entry, usable=False, reason=evaluated.reason)
             return CoordinationResult(
                 lookup=stored,
                 role=CoordinationRole.PRODUCER,
@@ -1590,7 +1601,8 @@ class DuckDBProofCoordinator:
                 try:
                     produced = producer()
                     result = self.publish(
-                        claim, produced, key=unified, now=now
+                        claim, produced, key=unified, max_trust_level=max_trust_level,
+                        max_evidence_authority=max_evidence_authority, now=now,
                     )
                     return CoordinationResult(
                         lookup=result.lookup,
@@ -1668,19 +1680,14 @@ class DuckDBProofCoordinator:
                                 evaluated = self._store._evaluate_entry(
                                     entry,
                                     unified,
-                                    max_trust_level=(
-                                        None
-                                        if max_trust_level is None
-                                        else _enum(
-                                            max_trust_level,
-                                            ProofTrustLevel,
-                                            "max_trust_level",
-                                        )
+                                    max_trust_level=self._store._trust_ceiling(
+                                        max_trust_level, max_evidence_authority,
                                     ),
+                                    max_evidence_authority=max_evidence_authority,
                                     now=current,
                                     single_flight_shared=True,
                                 )
-                                if evaluated.usable:
+                                if evaluated.usable or evaluated.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY:
                                     return CoordinationResult(
                                         lookup=evaluated,
                                         role=CoordinationRole.WAITER,

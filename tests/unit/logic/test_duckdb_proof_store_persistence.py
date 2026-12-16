@@ -76,7 +76,8 @@ def _key(**changes):
     return build_unified_proof_key(**values)
 
 
-def _entry(key=None, *, tag="original", created_at=100.0):
+def _entry(key=None, *, tag="original", created_at=100.0,
+           evidence_authority=EvidenceAuthority.NONE):
     key = key or _key()
     raw_observation = ("authored observation: " + tag).encode()
     raw_receipt = ("authored historical receipt: " + tag).encode()
@@ -92,7 +93,7 @@ def _entry(key=None, *, tag="original", created_at=100.0):
         backend_version=key.backend_version,
         authority=ResultAuthority.CANDIDATE,
         status=ResultStatus.UNKNOWN,
-        translation_ceiling=EvidenceAuthority.NONE,
+        translation_ceiling=evidence_authority,
         witness={"observation_reference": envelope.to_dict()},
         reason="Retained engineering evidence supplies no new proof authority.",
         metadata={
@@ -116,7 +117,7 @@ def _entry(key=None, *, tag="original", created_at=100.0):
         key,
         result,
         created_at=created_at,
-        evidence_authority=EvidenceAuthority.NONE,
+        evidence_authority=evidence_authority,
         trust_level=ProofTrustLevel.NONE,
         envelope=envelope,
         evidence=(evidence,),
@@ -495,6 +496,28 @@ def test_unknown_observation_never_satisfies_theorem_authority(sql_store):
     assert observed.entry.result_authority is ResultAuthority.CANDIDATE
     assert observed.entry.evidence_authority is EvidenceAuthority.NONE
     assert reopened.get(entry.key, require_result_authority=ResultAuthority.THEOREM, now=100.0) is None
+
+
+def test_persisted_evidence_ceiling_is_independent_of_store_trust(sql_store):
+    _, connection, store = sql_store
+    entry = _entry(evidence_authority=EvidenceAuthority.ADVISORY)
+    assert store.put(entry, now=100.0).usable
+    reopened = DuckDBProofStore(connection=connection)
+    restricted = {
+        "max_evidence_authority": EvidenceAuthority.NONE,
+        "max_trust_level": ProofTrustLevel.AUTHORITATIVE,
+        "now": 101.0,
+    }
+    blocked = reopened.lookup(entry.key, **restricted)
+    assert blocked.hit and not blocked.usable
+    assert blocked.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
+    assert reopened.get(entry.key, **restricted) is None
+
+    accepted = reopened.get(
+        entry.key, max_evidence_authority=EvidenceAuthority.ADVISORY,
+        max_trust_level=ProofTrustLevel.NONE, now=101.0,
+    )
+    assert accepted is not None and accepted.to_dict() == entry.to_dict()
 
 
 def _authored_legal_coverage_entry(version, *, context_complete):
