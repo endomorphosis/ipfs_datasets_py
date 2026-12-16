@@ -2364,8 +2364,11 @@ def test_reviewed_mixed_retention_full_v1_label_swap_keeps_v3_receipts_out_of_v2
 def _fixture_reprofile_unicode_split(splits, manifest, rows):
     import unicodedata
 
+    # Enroll with exact fingerprint grouping so the held-out evaluator's
+    # stricter overlap check still has an independently testable boundary.
     metadata = {"campaign_split_profile": splits.UNICODE_CAMPAIGN_SPLIT_PROFILE,
-                "unicode_data_version": unicodedata.unidata_version}
+                "unicode_data_version": unicodedata.unidata_version,
+                "near_duplicate_jaccard_threshold": 1.0}
     by_id = {row["id"]: row["source_text"] for row in rows}
     for example in manifest["examples"]:
         content_hash, fingerprint = splits.legal_ir_split_source_fingerprint(
