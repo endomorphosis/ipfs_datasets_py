@@ -218,8 +218,7 @@ def _validate_construction(value):
              and value["roundtrip"]["success_means"] == "stage_completion_only"
              and value["roundtrip"]["source_fidelity_established"] is False, "roundtrip evidence scope differs")
     if native is not None:
-        result = CanonicalSemanticRoundTripResult.from_dict(native)
-        _require(result.request_cid == request.request_cid, "native roundtrip request differs")
+        result = CanonicalSemanticRoundTripResult.from_dict(native, expected_request=request)
         candidate = result.l1_result.canonical_ir.to_dict() if result.l1_result is not None and result.l1_result.canonical_ir is not None else None
         reparsed = result.l2_result.canonical_ir.to_dict() if result.l2_result is not None and result.l2_result.canonical_ir is not None else None
         rendered = result.t1_result.text if result.t1_result is not None else None

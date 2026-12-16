@@ -5358,6 +5358,16 @@ time limit before writing JUnit. Its outcome remains unqualified.
 [Local qualification](/tmp/LegalIR-2638-rich-v2-closing-fence-qcew19kz/actual-current-rich-v2-callback-32-closed.json)
 
 
+### Recheck direct reviewed V2 consumer results at callback exit
+
+The direct V2 training and held-out consumers now use the closing admission
+replay already used when a bound source is supplied. Previously, both signed
+fictional controls could return a callback result even after the supplied
+review time reached a declared key revocation. The closing replay blocks
+those results and clears eligibility masks on the refusal receipt. Each
+callback still runs once, and the preparation receipt retains its original
+identity.
+
 ### Prepare ordinary validation from a pinned job and existing binding
 
 The existing owned validation CLI accepts independently hashed JOB and BINDING
@@ -6088,6 +6098,17 @@ format. Cost per independently accepted formalization remains unmeasured.
 
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-matched-cycle-throughput-qualification.json.DATA)
 
+The child loader now checks the ordered sample hashes that back each
+child's declared digest. Previously a saved warm cycle could substitute
+or reorder its sample hashes, keep the cold sample digest and still
+report matched speedup. Each child's aggregate sample count must also
+equal its manifest size times its retained observation count. Different
+repeat counts remain valid on the two sides. Ten resealed controls
+reproduced the defect, and all 82 local benchmark tests passed after
+the fix. These checks establish saved sample and denominator
+consistency. Measured cost per independently accepted formalization
+still requires live evidence for the selected outputs.
+
 
 ### Keep physical official-review occurrences in one extraction view
 
@@ -6243,6 +6264,25 @@ survives loading while an unresolved reference still requires validation.
 The source-withheld workflow now selects the decoder, legacy readiness and
 temporal inventory tests. Its local invocation passed 789 cases and 26
 subtests. The separate deontic and temporal run passed all 1,338 cases.
+
+### Verify both compiler replies and retain partial disclosures
+
+The [round-trip owner](../../legal_ir/canonical_roundtrip.py) checks the
+request, source, policy and configuration before using each compiler reply.
+Source-map and unsupported-semantic spans must belong to the selected text.
+A successful reply must bind the selected compiler trace to the request
+and returned IR. A foreign L1 reply stops before decompilation. A foreign
+L2 reply retains the verified first two stages and stops before semantic
+comparison. The T1 trace binds the selected realizer and the exact text
+sent to L2.
+The [source-construction scorer](../../formalization/autoencoder/alignment_richer_evaluation.py)
+uses its retained caller request to reconstruct the exact selected L2
+request during readback. This preserves the source-withheld result wire.
+
+The semantic gate retains its separate partial-compilation checks. An
+unsupported clause disclosed in either compiler stage prevents a fidelity
+receipt, even when the projected IRs are equal. Tests preserve the original
+cycle and attach the omitted-span diagnostics to their reporting stages.
 
 ### Keep inclusive dates and refuse incomplete calendar tokens
 

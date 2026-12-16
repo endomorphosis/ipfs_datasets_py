@@ -818,7 +818,7 @@ def _validate_reviewed_source_span_consumer_binding(binding, rows, *, split_mani
 
 def consume_reviewed_source_span_binding_v2(binding, rows, *, split_manifest, admission_inputs,
         exposure_records, consumer, bound_component_inputs=None):
-    """Dispatch once; explicit bound-source snapshots remain current at callback exit."""
+    """Dispatch once and replay current admission and any bound source on exit."""
     receipt = validate_reviewed_source_span_consumer_binding_v2(binding, rows,
         split_manifest=split_manifest, admission_inputs=admission_inputs, exposure_records=exposure_records,
         bound_component_inputs=bound_component_inputs)
@@ -827,8 +827,6 @@ def consume_reviewed_source_span_binding_v2(binding, rows, *, split_manifest, ad
     _require(callable(consumer), "explicit callable consumer required")
     consumed_rows = json.loads(binding._rows_json)
     _check(binding._guards[0], consumed_rows, "detached complete reviewed consumer rows")
-    if not binding._bound_component_required:
-        return consumer(consumed_rows)
     try:
         return consumer(consumed_rows)
     finally:

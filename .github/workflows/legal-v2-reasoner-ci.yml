@@ -686,6 +686,7 @@ jobs:
           tests/unit/logic/legal_ir/test_canonical_compiler.py \
           tests/unit/logic/legal_ir/test_semantic_recompilation_gate.py \
           tests/integration/logic/test_canonical_semantic_roundtrip.py \
+          tests/unit/logic/formalization/autoencoder/test_alignment_richer_evaluation.py::test_reference_scoring_refuses_resealed_reparse_for_another_request \
           tests/unit/logic/legal_ir/test_canonical_decompiler.py \
           tests/unit/logic/legal_ir/test_canonical_decompiler_reconstruction.py \
           tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py \

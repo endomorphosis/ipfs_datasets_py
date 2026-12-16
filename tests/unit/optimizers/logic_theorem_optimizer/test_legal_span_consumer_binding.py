@@ -665,8 +665,8 @@ def test_reviewed_complete_target_is_preserved_and_admission_replayed_at_dispatc
     assert receipt["proof_authority"] is receipt["lean_corpus_authority"] is receipt["corpus_admitted"] is False
     received = []
     result = reviewed_consume(binding, rows, options, lambda batch: received.append(deepcopy(batch)))
-    assert result is None and received == [rows] and len(replays) == 2
-    assert replays[1]["source_inputs"][0]["raw_bytes"] == b"fictional exact UTF8 source\x00"
+    assert result is None and received == [rows] and len(replays) == 3
+    assert replays[1:] == [options["admission_inputs"]] * 2
     assert (rows, options) == originals
 
 
@@ -730,8 +730,8 @@ def test_reviewed_updated_clock_can_replay_the_same_stable_admission(monkeypatch
     options["admission_inputs"]["at_time_utc"] = "2026-11-08T08:01:00Z"
     calls = []
     reviewed_consume(binding, rows, options, calls.append)
-    assert calls == [rows] and len(replays) == 2
-    assert replays[-1]["at_time_utc"] == "2026-11-08T08:01:00Z"
+    assert calls == [rows] and len(replays) == 3
+    assert [replay["at_time_utc"] for replay in replays[1:]] == ["2026-11-08T08:01:00Z"] * 2
 
 
 @pytest.mark.parametrize("damage", ["raw_source", "request_raw"])
@@ -901,6 +901,49 @@ def reviewed_public_heldout_case():
         exposure["target_exposure"] = owner.REVIEWED_HELDOUT_EXPOSURE
     options["expected_exposure_sha256"] = digest(options["exposure_records"])
     return helper, admission, current, rows, options
+
+
+@pytest.mark.parametrize("operation", ["training", "heldout_evaluation"])
+@pytest.mark.parametrize("outcome", ["revoked", "success", "callback_error"])
+def test_reviewed_v2_callback_exit_replays_signed_admission(operation, outcome):
+    fixture = reviewed_public_consumer_case if operation == "training" else reviewed_public_heldout_case
+    helper, admission, case, rows, options = fixture()
+    revoked_at = "2026-10-15T12:04:00Z"
+    case["registry"]["keys"][0]["revoked_at_utc"] = revoked_at
+    case["registry"]["revocation_generation"] += 1
+    helper.reviewed_resign_v2(case)
+    replay = reviewed_public_admission_inputs(helper, admission, case)
+    options.update(admission_inputs=replay,
+                   expected_admission_inputs_sha256=owner.reviewed_admission_inputs_sha256(replay))
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+    original_receipt = binding.receipt()
+    assert original_receipt["status"] == "ready"
+    calls, marker = [], object()
+    original_error = PermissionError("fictional callback refusal")
+
+    def callback(received):
+        calls.append(deepcopy(received))
+        if outcome == "revoked":
+            replay["at_time_utc"] = revoked_at
+        if outcome == "callback_error":
+            raise original_error
+        return marker
+
+    if outcome == "revoked":
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="batch is blocked") as refusal:
+            reviewed_consume(binding, rows, options, callback)
+        receipt = refusal.value.receipt
+        assert receipt["status"] == "blocked"
+        assert receipt["ready_row_count"] == receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+        assert any(item["reason"] == "semantic_admission_not_eligible" for item in receipt["blockers"])
+    elif outcome == "callback_error":
+        with pytest.raises(PermissionError) as refusal:
+            reviewed_consume(binding, rows, options, callback)
+        assert refusal.value is original_error
+    else:
+        assert reviewed_consume(binding, rows, options, callback) is marker
+    assert calls == [rows]
+    assert binding.receipt() == original_receipt
 
 
 def test_reviewed_explicit_heldout_complete_component_retains_actual_dependency_closure():

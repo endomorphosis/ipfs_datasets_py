@@ -25,6 +25,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import tempfile
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -263,6 +264,49 @@ def canonical_sample_manifest(sample_ids: Sequence[str]) -> dict[str, Any]:
     }
     identity["sample_digest"] = content_digest(identity)
     return identity
+
+
+def _validate_sample_accounting(document: Mapping[str, Any]) -> None:
+    """Bind a saved cycle's sample denominator to its retained manifests."""
+    sample = document.get("canonical_sample")
+    if not isinstance(sample, Mapping) or sample.get("schema_version") != CANONICAL_SAMPLE_SCHEMA_VERSION:
+        raise BaselineEvidenceError("invalid canonical sample manifest")
+
+    ordered_hashes = sample.get("ordered_sample_id_hashes")
+    count = sample.get("sample_count")
+    if (
+        not isinstance(ordered_hashes, list)
+        or type(count) is not int
+        or count < 1
+        or len(ordered_hashes) != count
+        or any(
+            type(item) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}", item) is None
+            for item in ordered_hashes
+        )
+        or len(set(ordered_hashes)) != count
+    ):
+        raise BaselineEvidenceError("invalid canonical sample count or ordered sample hashes")
+
+    sample_body = dict(sample)
+    if sample_body.pop("sample_digest", None) != content_digest(sample_body):
+        raise BaselineEvidenceError("canonical sample digest does not match its body")
+
+    observations = document.get("source_evidence_digests")
+    repeats = document.get("observation_count")
+    measurements = document.get("measurements")
+    cycle = measurements.get("cycle") if isinstance(measurements, Mapping) else None
+    if (
+        type(repeats) is not int
+        or repeats < 1
+        or not isinstance(observations, list)
+        or len(observations) != repeats
+        or not isinstance(cycle, Mapping)
+        or type(cycle.get("cycle_count")) is not int
+        or cycle["cycle_count"] != repeats
+        or type(cycle.get("sample_count")) is not int
+        or cycle["sample_count"] != repeats * count
+    ):
+        raise BaselineEvidenceError("cycle sample accounting does not match the sample and observation manifests")
 
 
 def _runtime_block(summary: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -1027,6 +1071,7 @@ class CycleThroughputBaseline:
         expected = content_digest(document)
         if supplied and supplied != expected:
             raise BaselineEvidenceError("cycle baseline evidence digest does not match its body")
+        _validate_sample_accounting(document)
         document["evidence_digest"] = expected
         object.__setattr__(self, "_document", _deep_freeze(document))
 

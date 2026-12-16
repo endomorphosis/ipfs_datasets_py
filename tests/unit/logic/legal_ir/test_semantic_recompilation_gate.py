@@ -16,6 +16,7 @@ from ipfs_datasets_py.logic.bridge.translation import (
 from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
 from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     CanonicalAtomVocabulary,
+    CanonicalErrorCode,
     CanonicalRoundTripIR,
     CanonicalRule,
     CompilerRequest,
@@ -179,6 +180,118 @@ def test_incomplete_cycle_is_not_admitted() -> None:
     assert gate.fidelity_claim is FidelityClaim.NONE
     assert gate.receipt is None
     assert "incomplete_recompilation" in gate.declared_loss
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_equal_projected_ir_does_not_certify_an_omitted_norm(saved) -> None:
+    request = measured_parity_compiler_request(
+        "Company A shall submit backup report. Unknown party must invent widgets.",
+        request_id="partial-source-fidelity",
+        atom_vocabulary=_vocabulary(),
+    )
+    cycle = CanonicalSemanticRoundTrip().run(request)
+    assert cycle.status is OperationStatus.SUCCESS
+    assert cycle.l1_result is not None and cycle.l2_result is not None
+    assert cycle.l1_result.canonical_ir == cycle.l2_result.canonical_ir
+    assert cycle.l1_result.unsupported_semantics
+    assert not cycle.l2_result.unsupported_semantics
+    if saved:
+        cycle = CanonicalSemanticRoundTripResult.from_dict(cycle.to_dict())
+    original_wire = cycle.to_dict()
+    gate = evaluate_semantic_recompilation_gate(cycle)
+    assert gate.status is OperationStatus.ABSTAINED
+    assert not gate.admitted and gate.receipt is None
+    assert gate.fidelity_claim is FidelityClaim.NONE
+    assert gate.differences == ({
+        "kind": "partial_compilation",
+        "stage": "l1_compile",
+        "unsupported_semantics": [item.to_dict() for item in cycle.l1_result.unsupported_semantics],
+    },)
+    assert gate.roundtrip.to_dict() == original_wire
+
+
+def test_reparse_cannot_hide_an_extra_unsupported_clause() -> None:
+    from ipfs_datasets_py.utils.cid_utils import cid_for_bytes
+
+    class AddedClauseDecompiler(SourceWithheldCanonicalDecompiler):
+        def decompile(self, selected):
+            result = super().decompile(selected)
+            assert result.text is not None
+            text = result.text + " Unknown party must invent widgets."
+            text_cid = cid_for_bytes(text.encode("utf-8"))
+            trace = tuple(replace(item, output_cid=text_cid) for item in result.component_trace)
+            return replace(result, text=text, text_cid=text_cid, component_trace=trace)
+
+    request = measured_parity_compiler_request(
+        "Agency shall publish notice.", request_id="partial-reparse", atom_vocabulary=_vocabulary(),
+    )
+    cycle = CanonicalSemanticRoundTrip(decompiler=AddedClauseDecompiler()).run(request)
+    assert cycle.status is OperationStatus.SUCCESS
+    assert cycle.l1_result is not None and cycle.l2_result is not None
+    assert cycle.l1_result.canonical_ir == cycle.l2_result.canonical_ir
+    assert not cycle.l1_result.unsupported_semantics
+    assert cycle.l2_result.unsupported_semantics
+    gate = evaluate_semantic_recompilation_gate(cycle)
+    assert gate.status is OperationStatus.ABSTAINED
+    assert not gate.admitted and gate.receipt is None
+    assert gate.fidelity_claim is FidelityClaim.NONE
+    assert gate.differences == ({
+        "kind": "partial_compilation",
+        "stage": "l2_compile",
+        "unsupported_semantics": [item.to_dict() for item in cycle.l2_result.unsupported_semantics],
+    },)
+
+
+@pytest.mark.parametrize("wrong_stage", ["l1_compile", "l2_compile"])
+@pytest.mark.parametrize("change", ["request_id", "vocabulary", "foreign_provenance", "foreign_trace"])
+def test_foreign_compiler_reply_cannot_complete_the_cycle(wrong_stage, change) -> None:
+    requests = []
+
+    class ForeignReplyCompiler(TypedDeonticCanonicalCompiler):
+        def compile(self, selected):
+            requests.append(selected)
+            stage = "l1_compile" if len(requests) == 1 else "l2_compile"
+            if stage != wrong_stage:
+                return super().compile(selected)
+            if change == "vocabulary":
+                sibling = replace(
+                    selected,
+                    atom_vocabulary=replace(selected.atom_vocabulary, actors=("agency", "company_a", "council")),
+                )
+            else:
+                sibling = replace(selected, request_id="foreign-compiler-reply")
+            assert sibling.source_cid == selected.source_cid
+            assert sibling.request_cid != selected.request_cid
+            result = super().compile(sibling)
+            assert result.status is OperationStatus.SUCCESS
+            if change in {"foreign_provenance", "foreign_trace"}:
+                correct = super().compile(selected)
+                assert result.canonical_ir == correct.canonical_ir
+                if change == "foreign_provenance":
+                    return replace(correct, provenance=result.provenance)
+                return replace(correct, component_trace=result.component_trace)
+            return result
+
+    request = measured_parity_compiler_request(
+        "Agency shall publish notice.",
+        request_id="selected-compiler-request",
+        atom_vocabulary=_vocabulary(),
+    )
+    gate = run_with_preservation(request, orchestrator=CanonicalSemanticRoundTrip(compiler=ForeignReplyCompiler()))
+    cycle = gate.roundtrip
+    assert cycle.status is OperationStatus.FAILED
+    assert cycle.terminal_stage == wrong_stage
+    assert cycle.error is not None and cycle.error.code is CanonicalErrorCode.COMPONENT_FAILED
+    assert not gate.admitted and gate.receipt is None
+    assert cycle.l2_result is None
+    if wrong_stage == "l1_compile":
+        assert len(requests) == 1
+        assert cycle.l1_result is None and cycle.t1_result is None
+    else:
+        assert len(requests) == 2
+        assert cycle.l1_result is not None and cycle.t1_result is not None
+        assert cycle.completed_stages == ("l1_compile", "t1_decompile")
+    assert CanonicalSemanticRoundTripResult.from_dict(cycle.to_dict()) == cycle
 
 
 def test_recorded_directions_cover_every_required_equality_criterion_name() -> None:
@@ -502,3 +615,93 @@ def test_t1_receipt_binds_the_selected_decompiler_request(path) -> None:
         wire = {**cycle.to_dict(), **body, "result_cid": cid_for_dag_json(body)}
         with pytest.raises(CanonicalContractError):
             CanonicalSemanticRoundTripResult.from_dict(wire)
+
+
+@pytest.mark.parametrize("saved", [False, True])
+@pytest.mark.parametrize("change", ["output_cid", "config_cid", "deterministic"])
+def test_t1_trace_must_bind_the_selected_realizer_and_text(saved, change) -> None:
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError
+    from ipfs_datasets_py.utils.cid_utils import cid_for_bytes, cid_for_dag_json
+
+    class ForeignOutputTraceDecompiler(SourceWithheldCanonicalDecompiler):
+        def decompile(self, selected):
+            result = super().decompile(selected)
+            foreign = {
+                "output_cid": cid_for_bytes(b"Agency must publish a different notice."),
+                "config_cid": cid_for_dag_json({"foreign-configuration": 1}),
+                "deterministic": False,
+            }[change]
+            trace = tuple(replace(item, **{change: foreign}) for item in result.component_trace)
+            return replace(result, component_trace=trace)
+
+    request = measured_parity_compiler_request(
+        "Agency shall publish notice.", request_id="t1-trace-output", atom_vocabulary=_vocabulary(),
+    )
+    decompiler = ForeignOutputTraceDecompiler()
+    if saved:
+        cycle = CanonicalSemanticRoundTrip().run(request)
+        assert cycle.l1_result is not None and cycle.l1_result.canonical_ir is not None
+        selected = DecompilerRequest(canonical_ir=cycle.l1_result.canonical_ir, request_id="t1_decompile")
+        body = cycle.identity_payload()
+        body["stage_results"]["t1"] = decompiler.decompile(selected).to_dict()
+        wire = {**cycle.to_dict(), **body, "result_cid": cid_for_dag_json(body)}
+        with pytest.raises(CanonicalContractError, match="T1 trace"):
+            CanonicalSemanticRoundTripResult.from_dict(wire, expected_request=request)
+    else:
+        gate = run_with_preservation(request, orchestrator=CanonicalSemanticRoundTrip(decompiler=decompiler))
+        assert gate.status is OperationStatus.FAILED
+        assert gate.roundtrip.terminal_stage == "t1_decompile"
+        assert gate.roundtrip.t1_result is None and gate.roundtrip.l2_result is None
+        assert not gate.admitted and gate.receipt is None
+
+
+@pytest.mark.parametrize("saved", [False, True], ids=["live-L1", "saved-L2"])
+@pytest.mark.parametrize("change", [
+    "foreign-config", "nondeterministic", "foreign-policy", "foreign-source-map", "out-of-range",
+])
+def test_compiler_result_binds_trace_provenance_and_source_spans(saved, change) -> None:
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError
+    from ipfs_datasets_py.utils.cid_utils import cid_for_bytes, cid_for_dag_json
+
+    foreign_cid = cid_for_dag_json({"scope": "foreign-compiler-evidence"})
+
+    class ForeignEvidenceCompiler(TypedDeonticCanonicalCompiler):
+        def compile(self, selected):
+            result = super().compile(selected)
+            assert result.status is OperationStatus.SUCCESS
+            assert result.request_cid == selected.request_cid
+            if change == "foreign-config":
+                trace = replace(result.component_trace[0], config_cid=foreign_cid)
+                return replace(result, component_trace=(trace, *result.component_trace[1:]))
+            if change == "nondeterministic":
+                trace = replace(result.component_trace[0], deterministic=False)
+                return replace(result, component_trace=(trace, *result.component_trace[1:]))
+            if change == "foreign-policy":
+                return replace(result, provenance={**result.provenance, "policy_cid": foreign_cid})
+            entry = result.source_map[0]
+            if change == "foreign-source-map":
+                entry = replace(entry, source_cid=cid_for_bytes(b"Agency may file another report."))
+            else:
+                entry = replace(entry, end=len(selected.source_text) + 1)
+            return replace(result, source_map=(entry, *result.source_map[1:]))
+
+    request = measured_parity_compiler_request(
+        "Agency shall publish notice.", request_id="selected-compiler-evidence", atom_vocabulary=_vocabulary(),
+    )
+    compiler = ForeignEvidenceCompiler()
+    if saved:
+        cycle = CanonicalSemanticRoundTrip().run(request)
+        assert cycle.status is OperationStatus.SUCCESS
+        assert cycle.t1_result is not None and cycle.t1_result.text is not None
+        selected = replace(request, source_text=cycle.t1_result.text, request_id=f"{request.request_id}:l2")
+        body = cycle.identity_payload()
+        body["stage_results"]["l2"] = compiler.compile(selected).to_dict()
+        wire = {**cycle.to_dict(), **body, "result_cid": cid_for_dag_json(body)}
+        with pytest.raises(CanonicalContractError, match="L2 result"):
+            CanonicalSemanticRoundTripResult.from_dict(wire, expected_request=request)
+    else:
+        gate = run_with_preservation(request, orchestrator=CanonicalSemanticRoundTrip(compiler=compiler))
+        assert gate.status is OperationStatus.FAILED
+        assert gate.roundtrip.terminal_stage == "l1_compile"
+        assert gate.roundtrip.l1_result is None and gate.roundtrip.t1_result is None
+        assert not gate.admitted and gate.receipt is None

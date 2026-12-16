@@ -8,6 +8,7 @@ import pytest
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.cycle_throughput_benchmark import (
     BaselineEvidenceError,
     CycleThroughputBaseline,
+    MatchedCycleThroughputBaseline,
     build_cycle_throughput_baseline,
     build_matched_cycle_throughput_baseline,
     canonical_sample_manifest,
@@ -322,6 +323,65 @@ def test_matched_cycle_saved_report_refuses_resealed_divergent_child_projection(
     with pytest.raises(BaselineEvidenceError, match=message):
         MatchedCycleThroughputBaseline.from_dict(offered)
 
+
+@pytest.mark.parametrize("warm_ids", [
+    tuple(reversed(SAMPLE_IDS)),
+    ("canonical-a", "canonical-b", "different-source"),
+], ids=["reordered", "replaced"])
+def test_matched_cycle_rechecks_the_warm_manifest_behind_the_sample_digest(warm_ids):
+    baseline = build_matched_cycle_throughput_baseline([_summary("cold")], [_summary("warm")])
+    offered = baseline.to_dict()
+    offered["warm"]["canonical_sample"]["ordered_sample_id_hashes"] = (
+        canonical_sample_manifest(warm_ids)["ordered_sample_id_hashes"]
+    )
+    # Keep the cold selection ID in the changed warm child and reseal both envelopes.
+    offered["warm"].pop("evidence_digest")
+    offered["warm"]["evidence_digest"] = content_digest(offered["warm"])
+    offered.pop("evidence_digest")
+    offered["evidence_digest"] = content_digest(offered)
+
+    with pytest.raises(BaselineEvidenceError, match="canonical sample digest"):
+        MatchedCycleThroughputBaseline.from_dict(offered)
+
+
+@pytest.mark.parametrize("field,replacement", [
+    (("canonical_sample", "sample_count"), 4),
+    (("canonical_sample", "sample_count"), True),
+    (("canonical_sample", "ordered_sample_id_hashes"), ["sha256:" + "0" * 64] * 3),
+    (("canonical_sample", "ordered_sample_id_hashes"), ["sha256:" + "g" * 64] * 3),
+    (("measurements", "cycle", "sample_count"), 7),
+    (("measurements", "cycle", "cycle_count"), 3),
+    (("observation_count",), 3),
+    (("source_evidence_digests",), []),
+])
+def test_saved_cycle_refuses_resealed_inconsistent_sample_accounting(field, replacement):
+    offered = build_cycle_throughput_baseline([_summary("cold")] * 2, cache_state="cold").to_dict()
+    target = offered
+    for key in field[:-1]:
+        target = target[key]
+    target[field[-1]] = replacement
+    if field[0] == "canonical_sample":
+        sample = offered["canonical_sample"]
+        sample.pop("sample_digest")
+        sample["sample_digest"] = content_digest(sample)
+    offered.pop("evidence_digest")
+    offered["evidence_digest"] = content_digest(offered)
+
+    with pytest.raises(BaselineEvidenceError, match="canonical sample|cycle sample accounting"):
+        CycleThroughputBaseline.from_dict(offered)
+
+
+def test_saved_matched_cycle_counts_repeated_observations_on_each_side():
+    baseline = build_matched_cycle_throughput_baseline(
+        [_summary("cold")] * 2,
+        [_summary("warm")] * 3,
+    )
+    restored = MatchedCycleThroughputBaseline.from_dict(baseline.to_dict())
+
+    assert restored.to_dict() == baseline.to_dict()
+    assert restored.cold.measurements["cycle"]["sample_count"] == 2 * len(SAMPLE_IDS)
+    assert restored.warm.measurements["cycle"]["sample_count"] == 3 * len(SAMPLE_IDS)
+    assert restored.to_dict()["comparison"]["cycle_speedup_ratio"] == 2.0
 
 
 def test_matched_cycle_constructor_refuses_different_embedded_child():
