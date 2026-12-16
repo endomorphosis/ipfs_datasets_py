@@ -418,6 +418,12 @@ def test_governing_definition_rejects_implication_instead_of_complete_equivalenc
 
 
 @pytest.mark.parametrize('mutation,reason', [
+    ('bom_release', 'unpadded source identity'),
+    ('zero_width_provision', 'unpadded source identity'),
+    ('padded_source', 'unpadded source identity'),
+    ('padded_release', 'unpadded source identity'),
+    ('padded_edition', 'unpadded source identity'),
+    ('padded_provision', 'unpadded source identity'),
     ('duplicate_repackage', 'logical source occurrence'),
     ('overlapping_repackage', 'overlapping logical source'),
     ('repackaged_source_id', 'logical source occurrence'),

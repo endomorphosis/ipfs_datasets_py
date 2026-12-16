@@ -85,6 +85,29 @@ The [qualification record](https://github.com/endomorphosis/lift_coding/blob/mai
 identifies the tested sources, failures, local dependencies and worksheet
 hashes. No native Lean or model execution was part of this qualification.
 
+## Local checks on proof dispatch and review evidence
+
+For LIR-07, LIR-14 and LIR-23, a fourth condition or exception could
+disappear from a capped formula and the bridge could still route a simpler
+obligation. [Dispatch now honors proof refusals](ARCHITECTURE.md#from-proof-eligibility-to-dispatch)
+across parser, IR and export views. Forty [routing and export checks](../../../../tests/unit/logic/test_deontic_formula_omission_integration.py)
+include the real converter, blocked and eligible siblings, alternate adapters
+and legacy formula packets. The 75 selected bridge controls also passed.
+
+For LIR-05, LIR-06 and LIR-22, the [input checks](ARCHITECTURE.md#proof-and-review-input-integrity)
+cover padded identities, backward review times, malformed evidence sequences
+and conflicting manifest pins. The 41 focused proof cases failed on the
+preceding code and passed after correction. The split-profile fixture now
+keeps its valid threshold so malformed profiles reach the consumer.
+
+Nine local selections yielded 5,785 distinct passes and one skip for
+missing Z3. The 40 dispatch cases also ran in the 1,996-case source-withheld
+selection and count once. All 224 span checks, 409 signed-review checks
+and 117 graph checks passed. Keep the prior Lean and 43-case admission
+records with their original code. Both §7214 alternatives still require
+independent review. The managed SQL check still needs the operator binding
+and independent digest.
+
 ## Local integration of proof, review and scoring changes
 
 The LIR-14, LIR-15 and LIR-22 proof checks now compare the original

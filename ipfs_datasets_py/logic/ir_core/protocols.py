@@ -17,7 +17,7 @@ through the claim, request, backend attempt, and output digest.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, ClassVar, Final, Protocol, runtime_checkable
@@ -149,13 +149,16 @@ def _digest(value: Any, field_name: str) -> str:
     return normalized
 
 
+def _sequence(values: Any, field_name: str) -> Sequence[Any]:
+    # Iterating a mapping before validation would silently discard the values
+    # and could reproduce the digest of an unrelated list of premise IDs.
+    if not isinstance(values, Sequence) or isinstance(values, (str, bytes, bytearray, Mapping)):
+        raise ProtocolValidationError(f"{field_name} must be a sequence")
+    return values
+
+
 def _unique(values: Any, field_name: str) -> tuple[str, ...]:
-    if isinstance(values, (str, bytes, bytearray)):
-        raise ProtocolValidationError(f"{field_name} must be a sequence of strings")
-    try:
-        normalized = tuple(_text(value, field_name) for value in values)
-    except TypeError as exc:
-        raise ProtocolValidationError(f"{field_name} must be a sequence of strings") from exc
+    normalized = tuple(_text(value, field_name) for value in _sequence(values, field_name))
     if len(normalized) != len(set(normalized)):
         raise ProtocolValidationError(f"{field_name} values must be unique")
     return normalized
@@ -287,10 +290,10 @@ class BackendCapabilities:
         object.__setattr__(self, "logic_families", _unique(self.logic_families, "logic_family"))
         if not self.logic_families:
             raise ProtocolValidationError("logic_families must not be empty")
-        try:
-            query_kinds = tuple(_enum(item, QueryKind, "query_kind") for item in self.query_kinds)
-        except TypeError as exc:
-            raise ProtocolValidationError("query_kinds must be a sequence") from exc
+        query_kinds = tuple(
+            _enum(item, QueryKind, "query_kind")
+            for item in _sequence(self.query_kinds, "query_kinds")
+        )
         if not query_kinds or len(query_kinds) != len(set(query_kinds)):
             raise ProtocolValidationError("query_kinds must be non-empty and unique")
         object.__setattr__(self, "query_kinds", query_kinds)
@@ -322,8 +325,8 @@ class BackendCapabilities:
             "backend capabilities",
         )
         return cls(
-            logic_families=tuple(payload.get("logic_families", ())),
-            query_kinds=tuple(payload.get("query_kinds", ())),
+            logic_families=payload.get("logic_families", ()),
+            query_kinds=payload.get("query_kinds", ()),
             deterministic=payload.get("deterministic", False),
             schema_version=payload.get("schema_version", BACKEND_CAPABILITIES_SCHEMA_VERSION),
         )
@@ -466,7 +469,7 @@ class BackendRequest:
             claim_digest=payload.get("claim_digest", ""),
             obligation_id=payload.get("obligation_id", ""),
             obligation_digest=payload.get("obligation_digest", ""),
-            assumption_ids=tuple(payload.get("assumption_ids", ())),
+            assumption_ids=payload.get("assumption_ids", ()),
             logic_family=payload.get("logic_family", ""),
             query_kind=payload.get("query_kind", ""),
             bounds=ExecutionBounds.from_dict(payload.get("bounds", {})),
@@ -510,7 +513,10 @@ class BackendAttempt:
         object.__setattr__(
             self,
             "artifact_digests",
-            tuple(_digest(value, "artifact_digest") for value in self.artifact_digests),
+            tuple(
+                _digest(value, "artifact_digest")
+                for value in _sequence(self.artifact_digests, "artifact_digests")
+            ),
         )
         if len(self.artifact_digests) != len(set(self.artifact_digests)):
             raise ProtocolValidationError("artifact digests must be unique")
@@ -578,8 +584,8 @@ class BackendAttempt:
             bounds=ExecutionBounds.from_dict(payload.get("bounds", {})),
             usage=ResourceUsage.from_dict(payload.get("usage", {})),
             output_digest=payload.get("output_digest", ""),
-            artifact_digests=tuple(payload.get("artifact_digests", ())),
-            diagnostics=tuple(payload.get("diagnostics", ())),
+            artifact_digests=payload.get("artifact_digests", ()),
+            diagnostics=payload.get("diagnostics", ()),
             schema_version=payload.get("schema_version", BACKEND_ATTEMPT_SCHEMA_VERSION),
         )
 
@@ -604,7 +610,10 @@ class ResultAuthority:
         object.__setattr__(
             self,
             "evidence_digests",
-            tuple(_digest(value, "evidence_digest") for value in self.evidence_digests),
+            tuple(
+                _digest(value, "evidence_digest")
+                for value in _sequence(self.evidence_digests, "evidence_digests")
+            ),
         )
         if len(self.evidence_digests) != len(set(self.evidence_digests)):
             raise ProtocolValidationError("evidence digests must be unique")
@@ -669,7 +678,7 @@ class ResultAuthority:
             issuer=payload.get("issuer", ""),
             method=payload.get("method", ""),
             scope_digest=payload.get("scope_digest", ""),
-            evidence_digests=tuple(payload.get("evidence_digests", ())),
+            evidence_digests=payload.get("evidence_digests", ()),
             configuration_digest=payload.get("configuration_digest", ""),
             schema_version=payload.get("schema_version", RESULT_AUTHORITY_SCHEMA_VERSION),
         )
@@ -912,14 +921,14 @@ class BoundedResult:
             obligation_digest=payload.get("obligation_digest", ""),
             backend_id=payload.get("backend_id", ""),
             backend_version=payload.get("backend_version", ""),
-            assumption_ids=tuple(payload.get("assumption_ids", ())),
+            assumption_ids=payload.get("assumption_ids", ()),
             authority=ResultAuthority.from_dict(payload.get("authority", {})),
             status=payload.get("status", ""),
             bounds=ExecutionBounds.from_dict(payload.get("bounds", {})),
             usage=ResourceUsage.from_dict(payload.get("usage", {})),
             output_digest=payload.get("output_digest", ""),
             payload=FrozenMap(payload.get("payload", {})),
-            diagnostics=tuple(payload.get("diagnostics", ())),
+            diagnostics=payload.get("diagnostics", ()),
             schema_version=payload.get("schema_version", BOUNDED_RESULT_SCHEMA_VERSION),
         )
 
@@ -1197,7 +1206,7 @@ class ResultReceipt:
             status=payload.get("status", ""),
             backend_id=payload.get("backend_id", ""),
             backend_version=payload.get("backend_version", ""),
-            assumption_ids=tuple(payload.get("assumption_ids", ())),
+            assumption_ids=payload.get("assumption_ids", ()),
             bounds_digest=payload.get("bounds_digest", ""),
             output_digest=payload.get("output_digest", ""),
             issuer=payload.get("issuer", ""),
@@ -1382,7 +1391,7 @@ class ProofReceipt:
             status=payload.get("status", ""),
             backend_id=payload.get("backend_id", ""),
             backend_version=payload.get("backend_version", ""),
-            assumption_ids=tuple(payload.get("assumption_ids", ())),
+            assumption_ids=payload.get("assumption_ids", ()),
             bounds_digest=payload.get("bounds_digest", ""),
             output_digest=payload.get("output_digest", ""),
             verifier=payload.get("verifier", ""),

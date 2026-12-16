@@ -1468,9 +1468,12 @@ def test_reviewed_heldout_replays_explicit_unicode_split_fingerprints():
     with pytest.raises(owner.SourceSpanConsumerBindingError, match="reviewed source fingerprint differs"):
         owner.prepare_reviewed_source_span_consumer_binding_v2(rows, **offered_options(changed))
 
-    for metadata in ({"campaign_split_profile": "unknown/test-fixture"},
+    # Keep valid guard parameters so serialization reaches the consumer's profile check.
+    missing_profile = dict(manifest.metadata)
+    del missing_profile["campaign_split_profile"]
+    for metadata in ({**manifest.metadata, "campaign_split_profile": "unknown/test-fixture"},
                      {**manifest.metadata, "unicode_data_version": "0.0.0"},
-                     {"unicode_data_version": manifest.metadata["unicode_data_version"]}):
+                     missing_profile):
         candidate = replace(manifest, metadata=metadata)
         with pytest.raises(owner.SourceSpanConsumerBindingError, match="invalid reviewed split fingerprint profile"):
             owner.prepare_reviewed_source_span_consumer_binding_v2(rows, **offered_options(candidate))
@@ -1867,3 +1870,42 @@ def test_threshold_only_split_replays_consumed_source_fingerprint(version, prote
         assert binding.receipt()["status"] == "ready"
         dispatch(binding, rows, options, calls.append)
         assert calls == [rows]
+
+
+@pytest.mark.parametrize("version", ["v2", "v3"])
+@pytest.mark.parametrize("exit_offset", [0, 1, 2])
+def test_reviewed_consumer_exit_cannot_precede_callback_entry(version, exit_offset):
+    from datetime import datetime, timedelta
+
+    if version == "v2":
+        _, _, _, rows, options = reviewed_public_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v2
+        consume = owner.consume_reviewed_source_span_binding_v2
+    else:
+        _, _, _, rows, options = reviewed_public_mixed_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v3
+        consume = owner.consume_reviewed_source_span_binding_v3
+    binding = prepare(rows, **options)
+    assert binding.receipt()["status"] == "ready"
+    current = reviewed_validation_inputs(options)
+    replay = current["admission_inputs"] = dict(current["admission_inputs"])
+    prepared = datetime.fromisoformat(replay["at_time_utc"].replace("Z", "+00:00"))
+
+    def instant(seconds):
+        return (prepared + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+    replay["at_time_utc"] = instant(1)
+    callbacks = []
+
+    def observe(detached):
+        callbacks.append(detached)
+        replay["at_time_utc"] = instant(exit_offset)
+        return "observed"
+
+    if exit_offset == 0:
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="review evaluation time rollback"):
+            consume(binding, rows, **current, consumer=observe)
+    else:
+        assert consume(binding, rows, **current, consumer=observe) == "observed"
+    assert callbacks == [rows]
+    assert binding.receipt()["training_mask"] == binding.receipt()["evaluation_gold_mask"] == 0

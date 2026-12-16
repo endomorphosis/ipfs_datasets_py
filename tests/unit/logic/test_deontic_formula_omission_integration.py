@@ -406,3 +406,246 @@ def test_calendar_digits_lost_by_ascii_normalization_cannot_be_proof_ready(day):
     record = build_deontic_formula_record_from_ir(norm)
     assert record["proof_ready"] is False
     assert "formula_calendar_date_unresolved" in record["blockers"]
+
+
+def _omission_bridge(metadata, *, router=False):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.bridge.external_prover_router import ExternalProverRouterBridgeAdapter
+    from ipfs_datasets_py.logic.bridge.fol_tdfol import FolTdfolBridgeAdapter
+
+    converter = SimpleNamespace(convert=lambda text: SimpleNamespace(metadata=metadata))
+    adapter = FolTdfolBridgeAdapter(converter=converter)
+    if router:
+        return ExternalProverRouterBridgeAdapter(
+            tdfol_adapter=adapter, enable_native=False, enable_external_binaries=False,
+        )
+    return adapter
+
+
+@pytest.mark.parametrize("slot", ["conditions", "exceptions"])
+@pytest.mark.parametrize("view", ["proof_obligations", "document_export_tables", "parser_elements",
+                                  "legal_norm_irs", "legal_formula_records"])
+def test_capped_source_cannot_reenter_prover_through_another_view(slot, view):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import build_proof_obligation_record
+
+    element = source_element(slot)
+    norm = LegalNormIR.from_parser_element(element)
+    record = build_deontic_formula_record_from_ir(norm)
+    assert not record["proof_ready"] and MARKERS[slot] in record["blockers"]
+    offered = {
+        "proof_obligations": [build_proof_obligation_record(element)],
+        "document_export_tables": build_document_export_tables_from_ir([norm]),
+        "parser_elements": [element],
+        "legal_norm_irs": [norm.to_dict()],
+        "legal_formula_records": [record],
+    }
+    metadata = {view: offered[view]}
+    if view == "legal_formula_records":
+        metadata["legal_norm_irs"] = [norm.to_dict()]
+    adapter = _omission_bridge(metadata)
+    doc, context = adapter.encode(element["text"])
+    assert context["formula_records"] == []
+    assert not doc.views["proof_obligations"].payload["obligations"]
+    assert doc.frame_logic_triples == (
+        {"subject": doc.document_id, "predicate": "type", "object": "legal_tdfol_document"},
+    )
+    report = adapter.evaluate(element["text"])
+    assert report.status == "partial"
+    assert not report.proof_gate.compiles
+    assert report.proof_gate.valid_count == 0 and report.proof_gate.failed_count == 1
+    _, routed = _omission_bridge(metadata, router=True).encode(element["text"])
+    assert not routed["formulas"]
+
+
+@pytest.mark.parametrize("flag, value", [
+    ("proof_candidate", False), ("proof_ready", False), ("theorem_candidate", False),
+    ("blocked", True), ("requires_validation", True), ("repair_required", True),
+    ("requires_validation", ["review"]), ("proof_ready", 1),
+])
+def test_omission_mixed_bridge_routes_only_eligible_sources(flag, value):
+    formula = "O(Notify(agent))"
+    metadata = {
+        "deontic_proof_obligations": {"rows": [
+            {"formula": "O(File(person))", "source_id": "held", flag: value},
+            {"formula": formula, "source_id": "open", "proof_ready": True},
+        ]},
+        "proof_obligation_records": [
+            {"source_id": "held", "proof_input": "O(Override(person))"},
+        ],
+        "legal_norm_ir": {"source_id": "held", "action": "file", "actor": "person"},
+    }
+    text = "A person shall file if approved. The agent must notify."
+    snapshot = deepcopy(metadata)
+    _, routed = _omission_bridge(metadata, router=True).encode(text)
+    assert [row["source_id"] for row in routed["formula_records"]] == ["open"]
+    assert len(routed["formulas"]) == 1
+    report = _omission_bridge(metadata).evaluate(text)
+    assert report.status == "partial"
+    assert report.proof_gate.valid_count == report.proof_gate.failed_count == 1
+    assert metadata == snapshot
+
+
+def test_omission_withheld_document_cannot_gain_synthesized_guidance_or_disabled_success(monkeypatch):
+    from ipfs_datasets_py.logic.bridge import external_prover_router as router
+
+    metadata = {"proof_obligation_records": [{"blocked": True, "formula": "O(File(person))"}]}
+    guidance = {
+        "compiler_guidance_todo_routes": {"repair_tdfol_bridge_parse": 1},
+        "compiler_guidance_semantic_overlay_terms": {"if": 3, "when": 2, "shall": 3},
+    }
+    adapter = _omission_bridge(metadata, router=True)
+    monkeypatch.setattr(router, "_build_router", lambda **kwargs: pytest.fail("blocked dispatch"))
+    report = adapter.evaluate("The board shall file if approved.", compiler_guidance=guidance)
+    assert report.status == "partial"
+    assert not report.proof_gate.compiles
+    assert report.proof_gate.failed_count == 1 and report.proof_gate.valid_count == 0
+    assert not report.metadata["proof_gate_soft_pass"]
+    assert not report.proof_gate.verified_by
+
+
+@pytest.mark.parametrize("slot", ["conditions", "exceptions"])
+def test_omission_manifest_and_aligned_rows_follow_emitted_proof_gate(slot):
+    from ipfs_datasets_py.logic.deontic.exports import parser_elements_to_ir_aligned_export_tables
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        build_document_export_manifest, build_document_export_tables,
+    )
+
+    element = source_element(slot)
+    element["export_readiness"].update(proof_ready=True, formula_proof_ready=True, blockers=[], requires_validation=[])
+    legacy = build_document_export_tables([element])
+    assert not legacy["proof_obligations"][0]["proof_candidate"]
+    assert build_document_export_manifest([element], legacy)["quality"]["proof_candidates"] == 0
+    for name in ("formal_logic", "proof_obligations"):
+        legacy[name][0]["proof_candidate"] = True
+    legacy["proof_obligations"][0]["blocked"] = False
+    snapshot = deepcopy(legacy)
+    tables = parser_elements_to_ir_aligned_export_tables([element], legacy)
+    for name in ("formal_logic", "proof_obligations"):
+        assert tables[name][0]["proof_candidate"] is False
+    assert tables["proof_obligations"][0]["blocked"] is True
+    quality = build_document_export_manifest([element], tables)["quality"]
+    assert quality["proof_candidates"] == 0 and quality["repair_required"] == 1
+    assert legacy == snapshot
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_omission_bridge_and_manifest_retain_ready_controls(count):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        build_document_export_manifest, build_document_export_tables,
+    )
+
+    element = source_element("conditions", values=VALUES["conditions"][:count])
+    tables = build_document_export_tables([element])
+    assert build_document_export_manifest([element], tables)["quality"]["proof_candidates"] == 1
+    metadata = {"legal_norm_irs": [LegalNormIR.from_parser_element(element).to_dict()],
+                "document_export_tables": tables}
+    _, routed = _omission_bridge(metadata, router=True).encode(element["text"])
+    assert routed["formulas"]
+    assert element["source_id"] in {row["source_id"] for row in routed["formula_records"]}
+
+
+def test_omission_bridge_accepts_legacy_text_candidate_and_not_negative_aliases():
+    adapter = _omission_bridge({"proof_obligations": [
+        {"proof_candidate": "O(File(person))", "source_id": "legacy", "parse_ok": False},
+        {"proof_candidate": False, "source_id": "denied"},
+        {"formula": "O(Publish(agent))", "source_id": "denied"},
+    ]}, router=True)
+    _, context = adapter.encode("The person shall file.")
+    assert [record["source_id"] for record in context["formula_records"]] == ["legacy"]
+    assert len(context["formulas"]) == 1
+
+
+@pytest.mark.parametrize("metadata", [
+    {"legal_norm_ir": {"source_id": "held", "action": "file", "proof_ready": False}},
+    {"parser_element": {"source_id": "held", "export_readiness": {"proof_ready": False}}},
+    {"proof_obligation_records": {"blocked": True}},
+    {"proof_obligation_records": {"proof_ready": False, "rows": [{"formula": "O(File(person))"}]}},
+    {"proof_obligations": [{"proof_candidate": "false", "formula": "O(File(person))"}]},
+    {"proof_obligations": [{"blocked": True, "source_id": "held"}],
+     "proof_obligation_records": [{"formula": "O(File(person))", "source_id": " held "}]},
+])
+def test_omission_bridge_honors_explicit_refusals_on_minimal_inputs(metadata):
+    _, context = _omission_bridge(metadata, router=True).encode("The person must file.")
+    assert context["formulas"] == []
+
+
+def test_omission_bridge_mixed_unavailable_router_does_not_clear_withheld_source(monkeypatch):
+    from ipfs_datasets_py.logic.bridge import external_prover_router as router
+
+    monkeypatch.setattr(router, "_build_router", lambda **kwargs: object())
+    monkeypatch.setattr(router, "_router_available_provers", lambda router: ())
+    metadata = {"proof_obligations": [
+        {"source_id": "held", "formula": "O(File(person))", "proof_ready": False},
+        {"source_id": "open", "formula": "O(Notify(agent))", "proof_ready": True},
+    ]}
+    report = _omission_bridge(metadata, router=True).evaluate("Person must file. Agent must notify.")
+    assert report.status == "partial" and not report.proof_gate.compiles
+    assert report.proof_gate.valid_count == report.proof_gate.failed_count == 1
+    assert report.proof_gate.details[-1] == {
+        "source_id": "held", "reason": "proof_withheld", "dispatched": False,
+    }
+
+
+@pytest.mark.parametrize("metadata", [
+    {"proof_obligations": [{"source_id": "held", "payload": {
+        "records": [{"formula": "O(File(person))", "blocked": True}]}}]},
+    {"legal_norm_irs": [{"source_id": "held", "action": "file"}],
+     "legal_norm_ir": {"source_id": "held", "proof_ready": False}},
+    {"parser_elements": [{"source_id": "held", "action": "file"}],
+     "parser_element": {"source_id": "held", "export_readiness": {"formula_proof_ready": False}}},
+])
+def test_omission_nested_and_shadowed_alias_denials_survive(metadata):
+    _, ctx = _omission_bridge(metadata, router=True).encode("A person shall file.")
+    assert not ctx["formulas"]
+
+
+def test_omission_router_defends_against_alternate_adapter_blocked_record():
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.bridge.external_prover_router import ExternalProverRouterBridgeAdapter
+
+    records = [{"source_id": "held", "blocked": True, "proof_input": "O(File(person))"}]
+    adapter = ExternalProverRouterBridgeAdapter(
+        tdfol_adapter=SimpleNamespace(encode=lambda *a, **kw: (None, {"formula_records": records})),
+        enable_native=False,
+        enable_external_binaries=False,
+    )
+    doc, ctx = adapter.encode("Person shall file.")
+    assert doc.metadata["router_formula_count"] == 0
+    assert not ctx["formulas"]
+
+
+@pytest.mark.parametrize("reason", ["requires_validation", "repair_required"])
+def test_omission_manifest_and_router_respect_pending_work_on_candidate(reason):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        build_document_export_manifest, build_document_export_tables,
+    )
+
+    element = source_element("conditions", values=VALUES["conditions"][:1])
+    tables = build_document_export_tables([element])
+    proof, = tables["proof_obligations"]
+    assert proof["proof_candidate"] is True
+    proof[reason] = True
+    assert build_document_export_manifest([element], tables)["quality"]["proof_candidates"] == 0
+    _, ctx = _omission_bridge({"document_export_tables": tables}, router=True).encode(element["text"])
+    assert not ctx["formulas"]
+
+
+def test_omission_full_parser_veto_survives_replay_of_otherwise_ready_formula():
+    element = source_element("conditions", values=VALUES["conditions"][:1])
+    assert build_deontic_formula_record_from_ir(LegalNormIR.from_parser_element(element))["proof_ready"]
+    element["blocked"] = True
+    _, ctx = _omission_bridge({"parser_elements": [element]}, router=True).encode(element["text"])
+    assert not ctx["formulas"]
+
+
+@pytest.mark.parametrize("count, eligible", [(1, True), (4, False)])
+def test_omission_bridge_obeys_actual_converter_batch(count, eligible):
+    from ipfs_datasets_py.logic.bridge.fol_tdfol import FolTdfolBridgeAdapter
+
+    text = source_element("conditions", values=VALUES["conditions"][:count])["text"]
+    adapter = FolTdfolBridgeAdapter(converter_kwargs={
+        "enable_monitoring": False, "use_cache": False, "use_ml": False,
+    })
+    doc, context = adapter.encode(text)
+    assert bool(context["formula_records"]) is eligible
+    assert bool(doc.metadata["withheld_source_ids"]) is not eligible

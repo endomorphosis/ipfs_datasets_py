@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import unicodedata
 from pathlib import Path
 
 from . import legal_norm_content_responses_v1 as content
@@ -624,6 +625,13 @@ class _ReviewedSourceUseTracker:
         self.logical_norm_intervals = []
 
     def add(self, unit, version, occurrence):
+        # Never trim a signed identity. Padding must neither bypass the fixture
+        # prefix check nor make a repackaged provision a distinct legal use.
+        for field in ("source_id", "release_id", "edition", "provision_id"):
+            value = version[field]
+            _need(value == value.strip() and all(
+                unicodedata.category(char) not in ("Cc", "Cf") for char in (value[0], value[-1])
+            ), f"unpadded source identity required for {field}")
         raw_sha = version["raw_artifact"]["sha256"]
         view_sha = version["extracted_view"]["sha256"]
         start, end = occurrence["start_char"], occurrence["end_char"]

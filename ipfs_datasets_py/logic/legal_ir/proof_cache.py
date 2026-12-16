@@ -1618,11 +1618,13 @@ def rebuild_offline_from_fixture_dir(
         raise LegalProofCacheError(
             "fixture manifest interface is not LegalProofCache@1"
         )
-    cache = LegalProofCache(root=Path(root) if root is not None else None)
     samples = manifest.get("samples", {})
     if not isinstance(samples, Mapping):
         raise LegalProofCacheError("fixture manifest samples must be a mapping")
-    for _name, sample in samples.items():
+    # Earlier manifests can have only a path. Every identity that is present
+    # must match the verified record before we publish any part of the batch.
+    records = []
+    for name, sample in samples.items():
         if not isinstance(sample, Mapping):
             raise LegalProofCacheError("fixture sample entry must be a mapping")
         record_path = fixture_dir / str(sample.get("record_path", ""))
@@ -1633,6 +1635,18 @@ def rebuild_offline_from_fixture_dir(
                 f"unable to read fixture record {record_path}: {exc}"
             ) from exc
         record = LegalProofRecord.from_dict(payload)
+        for field_name in (
+            "content_cid", "content_digest", "artifact_cid", "artifact_digest",
+            "source_id", "source_digest", "profile", "jurisdiction",
+        ):
+            if field_name in sample and sample[field_name] != getattr(record, field_name):
+                raise LegalProofIntegrityError(
+                    f"fixture sample {name!r} {field_name} differs from the verified record"
+                )
+        records.append(record)
+
+    cache = LegalProofCache(root=Path(root) if root is not None else None)
+    for record in records:
         cache.put(record)
     return cache
 

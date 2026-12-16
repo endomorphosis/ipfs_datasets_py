@@ -7462,12 +7462,15 @@ def build_document_export_manifest(
         "quality": {
             "proof_candidates": sum(
                 1
-                for element in elements or []
-                if (element.get("export_readiness") or {}).get("proof_ready")
+                for row in tables.get("proof_obligations", [])
+                if row.get("theorem_candidate", row.get("proof_candidate")) is True
+                and row.get("proof_candidate", True) is True
+                and row.get("proof_ready", True) is True
+                and not row.get("blocked")
+                and not row.get("requires_validation")
+                and not row.get("repair_required")
             ),
-            "repair_required": sum(
-                1 for element in elements or [] if (element.get("llm_repair") or {}).get("required")
-            ),
+            "repair_required": len(tables.get("repair_queue") or []),
             "schema_valid": sum(
                 1 for element in elements or [] if element.get("schema_valid") is True
             ),

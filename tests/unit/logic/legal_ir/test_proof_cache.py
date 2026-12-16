@@ -3462,3 +3462,73 @@ def test_proof_reuse_rechecks_record_after_expected_context_read(change: str) ->
             record.verify_integrity()
     assert context_read is True
     assert record.content_cid == original_cid
+
+
+@pytest.mark.parametrize("kind", ["artifact-premises", "artifact-source", "assumption-source"])
+def test_bound_record_rejects_mapping_instead_of_original_sequence(kind):
+    """A changed wire record cannot reuse the unmodified digest or content ID."""
+    record, _, receipt, _, context = _bound_record()
+    payload = record.to_dict()
+    artifact = payload["artifact"]
+    subject = artifact["assumptions" if kind == "assumption-source" else "proof_obligations"][0]
+    field = "assumption_ids" if kind == "artifact-premises" else "source_refs"
+    original, = subject[field]
+    subject[field] = {original: "different premise or source"}
+    with pytest.raises(LegalProofCacheError, match="sequence"):
+        LegalProofRecord.from_dict(payload)
+    assert record.theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize("part", [
+    "claim", "assumption", "obligation", "request", "result", "receipt",
+    "attempt-artifacts", "attempt-diagnostics", "result-diagnostics", "evidence",
+])
+def test_bound_cache_rejects_nonarray_evidence_before_receipt_replay(part):
+    _, artifact, receipt, binding, _ = _bound_record()
+    header = receipt.to_dict()
+    item, field = {
+        "claim": (binding["claim"], "source_refs"),
+        "assumption": (binding["claim"]["assumptions"][0], "source_refs"),
+        "obligation": (binding["claim"]["obligations"][0], "assumption_ids"),
+        "request": (binding["request"], "assumption_ids"),
+        "result": (binding["result"], "assumption_ids"),
+        "receipt": (header, "assumption_ids"),
+        "attempt-artifacts": (binding["attempt"], "artifact_digests"),
+        "attempt-diagnostics": (binding["attempt"], "diagnostics"),
+        "result-diagnostics": (binding["result"], "diagnostics"),
+        "evidence": (binding["result"]["authority"], "evidence_digests"),
+    }[part]
+    item[field] = {key: "not a list" for key in item[field]}
+    with pytest.raises(LegalProofCacheError, match="sequence|replay failed"):
+        LegalProofRecord.build(
+            artifact, profile="fictional-bound", jurisdiction="fictional",
+            theorem_receipts=(header,), proof_bindings=(binding,),
+        )
+
+
+@pytest.mark.parametrize("pin", [
+    "content_cid", "content_digest", "source_id", "source_digest",
+    "artifact_cid", "artifact_digest", "profile", "jurisdiction",
+])
+def test_offline_rebuild_checks_each_declared_sample_identity_before_put(tmp_path, pin):
+    """A valid but unrelated record in the last row must leave the cache alone."""
+    first, second = _manifest()["samples"].values()
+    record, _, receipt, _, context = _bound_record()
+    directory, root = tmp_path / "fixtures", tmp_path / "cache"
+    directory.mkdir()
+    (directory / first["record_path"]).write_bytes((FIXTURES / first["record_path"]).read_bytes())
+    (directory / "proof.json").write_text(json.dumps(record.to_dict()), encoding="utf-8")
+    assert second[pin] != getattr(record, pin)
+    sample = {"record_path": "proof.json", pin: second[pin]}
+    manifest = {"interface": LEGAL_PROOF_CACHE_INTERFACE, "samples": {"first": first, "last": sample}}
+    path = directory / "manifest.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(LegalProofIntegrityError, match=pin):
+        rebuild_offline_from_fixture_dir(directory, root=root)
+    assert LegalProofCache(root=root).cids() == ()
+
+    sample[pin] = getattr(record, pin)
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    rebuilt = rebuild_offline_from_fixture_dir(directory, root=root)
+    assert set(rebuilt.cids()) == {first["content_cid"], record.content_cid}
+    assert rebuilt.get(record.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)

@@ -25,6 +25,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
+from functools import lru_cache
 import json
 import math
 import unicodedata
@@ -75,7 +76,18 @@ def _parse_pointer(pointer: str) -> tuple[str, ...]:
         return ()
     if not pointer.startswith("/"):
         raise CanonicalizationError(f"collection path {pointer!r} must be an RFC 6901 JSON Pointer")
+    # CollectionRule and CollectionSchema validate the same paths repeatedly.
+    # Cache only small exact strings, never arbitrary subclass objects.
+    if type(pointer) is str and len(pointer) <= 1024:
+        return _cached_pointer_parts(pointer)
+    return _decode_pointer_parts(pointer)
+
+
+def _decode_pointer_parts(pointer: str) -> tuple[str, ...]:
     return tuple(_decode_pointer_segment(part) for part in pointer[1:].split("/"))
+
+
+_cached_pointer_parts = lru_cache(maxsize=512)(_decode_pointer_parts)
 
 
 def _encode_pointer_segment(segment: str) -> str:

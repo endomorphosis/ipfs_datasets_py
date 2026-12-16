@@ -1884,6 +1884,21 @@ def reviewed_repeated_permission_source_v2(case, mutation):
         identity["release_id"] += ":separately-reviewed-legal-release"
     elif mutation == "different_edition":
         identity["edition"] += ":separately-reviewed-legal-edition"
+    elif mutation == "bom_release":
+        identity["release_id"] = "\ufeff" + identity["release_id"]
+    elif mutation == "zero_width_provision":
+        identity["provision_id"] += "\u200b"
+    elif mutation == "padded_source":
+        # A distinct provision avoids a duplicate-occurrence refusal hiding
+        # the leading space on the source identifier.
+        identity = {key: alternate_old[key] for key in identity}
+        identity["source_id"] = " " + identity["source_id"]
+    elif mutation == "padded_release":
+        identity["release_id"] += "\u00a0"
+    elif mutation == "padded_edition":
+        identity["edition"] += " "
+    elif mutation == "padded_provision":
+        identity["provision_id"] = "\t" + identity["provision_id"]
     relabeled_repackage = mutation in (
         "repackaged_source_id", "overlapping_repackage_source_id",
         "different_unaligned_view_across_source_ids",
@@ -1969,6 +1984,12 @@ def reviewed_refresh_signed_preparation_v2(owner, case):
 
 
 @pytest.mark.parametrize("mutation,reason", [
+    ("bom_release", "unpadded source identity"),
+    ("zero_width_provision", "unpadded source identity"),
+    ("padded_source", "unpadded source identity"),
+    ("padded_release", "unpadded source identity"),
+    ("padded_edition", "unpadded source identity"),
+    ("padded_provision", "unpadded source identity"),
     ("duplicate_repackage", "logical source occurrence"),
     ("overlapping_repackage", "overlapping logical source"),
     ("repackaged_source_id", "logical source occurrence"),

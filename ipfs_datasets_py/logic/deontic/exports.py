@@ -3953,6 +3953,12 @@ def _merge_legacy_core_rows(
         source_id = str(ir_row.get("source_id") or "")
         merged_row = dict(legacy_by_source_id.get(source_id, {}))
         merged_row.update(dict(ir_row))
+        # Legacy aliases must never advertise a candidate vetoed by the IR.
+        if ir_row.get("proof_ready") is False:
+            if "proof_candidate" in merged_row:
+                merged_row["proof_candidate"] = False
+            if "blocked" in merged_row:
+                merged_row["blocked"] = True
         merged_rows.append(merged_row)
     return merged_rows
 

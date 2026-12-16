@@ -60,6 +60,8 @@ on:
       - "ipfs_datasets_py/logic/common/duckdb_proof_*.py"
       - "tests/fixtures/legal_ir/proof_cache/**"
       - "tests/unit/logic/legal_ir/test_proof_cache.py"
+      - "tests/unit/logic/ir_core/test_claims_protocols.py"
+      - "tests/unit/logic/ir_core/test_canonical_pointer_reuse.py"
       - "tests/unit/logic/legal_ir/test_extended_decompiler.py"
       - "tests/unit/logic/test_duckdb_proof_migration.py"
       - "tests/unit/logic/test_duckdb_proof_store.py"
@@ -135,6 +137,8 @@ on:
       - "ipfs_datasets_py/logic/common/duckdb_proof_*.py"
       - "tests/fixtures/legal_ir/proof_cache/**"
       - "tests/unit/logic/legal_ir/test_proof_cache.py"
+      - "tests/unit/logic/ir_core/test_claims_protocols.py"
+      - "tests/unit/logic/ir_core/test_canonical_pointer_reuse.py"
       - "tests/unit/logic/legal_ir/test_extended_decompiler.py"
       - "tests/unit/logic/test_duckdb_proof_migration.py"
       - "tests/unit/logic/test_duckdb_proof_store.py"
@@ -513,6 +517,8 @@ jobs:
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
           tests/integration/logic/backends/test_kernel_backends.py \
           tests/unit/logic/legal_ir/test_proof_cache.py \
+          tests/unit/logic/ir_core/test_claims_protocols.py \
+          tests/unit/logic/ir_core/test_canonical_pointer_reuse.py \
           tests/unit/utils/test_cid_utils.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_storage_capacity.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_validation_operator_config.py \

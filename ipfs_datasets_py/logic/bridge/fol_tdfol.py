@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Mapping, Optional, Sequence
 
 from .types import (
@@ -124,7 +124,8 @@ class FolTdfolBridgeAdapter:
         bridge_inputs = _bridge_inputs_from_text(text, converter=self._converter())
         norms = bridge_inputs["norms"]
         resolved_document_id = document_id or _document_id("tdfol", text)
-        compiler_guidance_records = _formula_records_from_compiler_guidance(
+        withheld = bridge_inputs["withheld_sources"]
+        compiler_guidance_records = [] if withheld else _formula_records_from_compiler_guidance(
             text,
             compiler_guidance,
             norms=norms,
@@ -204,6 +205,7 @@ class FolTdfolBridgeAdapter:
                 views=views,
                 frame_logic_triples=triples,
                 metadata={
+                    "withheld_source_ids": withheld,
                     "deontic_norm_count": len(norms),
                     "tdfol_formula_count": len(formula_records),
                     "compiler_guidance_formula_count": len(compiler_guidance_records),
@@ -213,6 +215,7 @@ class FolTdfolBridgeAdapter:
             ),
             {
                 "formula_records": formula_records,
+                "withheld_sources": withheld,
                 "graph_data": graph_data,
                 "norms": norms,
                 "compiler_guidance_records": compiler_guidance_records,
@@ -242,9 +245,11 @@ class FolTdfolBridgeAdapter:
             compiler_guidance=compiler_guidance,
         )
         formula_records = list(context["formula_records"])
-        proof_gate = _proof_gate_from_tdfol_records(formula_records)
+        proof_gate = _account_for_withheld_sources(
+            _proof_gate_from_tdfol_records(formula_records), context["withheld_sources"],
+        )
         graph_result = GraphProjectionResult.from_graph_data(context["graph_data"])
-        attempted = max(1, len(formula_records))
+        attempted = max(1, proof_gate.attempted_count)
         failed = max(0, attempted - proof_gate.valid_count)
         parse_failure_ratio = failed / attempted
         compiler_ir_cross_entropy_loss = parse_failure_ratio
@@ -307,17 +312,126 @@ class FolTdfolBridgeAdapter:
         return self.converter
 
 
-def _bridge_inputs_from_text(text: str, *, converter: Any) -> dict[str, list[dict[str, Any]]]:
+def _withheld(row: Mapping[str, Any]) -> bool:
+    """Read explicit proof gates without interpreting legacy formula text as a flag."""
+    for key in ("proof_ready", "theorem_candidate", "formula_proof_ready"):
+        if key in row and row[key] is not True:
+            return True
+    candidate = row.get("proof_candidate", True)
+    # Older compiler packets used proof_candidate itself for formula text.
+    if candidate is not True and not (
+        isinstance(candidate, str)
+        and candidate.strip().lower() not in ("", "false", "no", "0")
+    ):
+        return True
+    return any(row.get(key) for key in ("blocked", "requires_validation", "repair_required"))
+
+
+def _proof_source_id(row: Mapping[str, Any]) -> str:
+    return str(row.get("source_id") or "").strip()
+
+
+def _denied_obligation(row: Mapping[str, Any]) -> bool:
+    """Check nested packet fields that the legacy formula extractor can visit."""
+    pending = [row]
+    seen: set[int] = set()
+    while pending:
+        item = pending.pop()
+        if id(item) in seen:
+            continue
+        if isinstance(item, Mapping):
+            seen.add(id(item))
+            if _withheld(item):
+                return True
+            pending.extend(item.values())
+        elif isinstance(item, Sequence) and not isinstance(item, (str, bytes)):
+            seen.add(id(item))
+            pending.extend(item)
+    return False
+
+
+def _eligible_for_dispatch(row: Mapping[str, Any], blocked: set[str]) -> bool:
+    if not blocked:
+        return True
+    # Without a source ID a refusal cannot be separated from a sibling alias.
+    source_id = _proof_source_id(row)
+    return bool(source_id) and "" not in blocked and source_id not in blocked
+
+
+def _withheld_sources(metadata: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> set[str]:
+    """Collect refusals before picking a preferred view or synthesizing any formula."""
+    blocked = {_proof_source_id(row) for row in rows if _denied_obligation(row)}
+    for row in _list_of_dicts(metadata.get("legal_formula_records")):
+        if _withheld(row):
+            blocked.add(_proof_source_id(row))
+
+    for plural, singular in (("parser_elements", "parser_element"), ("legal_norm_irs", "legal_norm_ir")):
+        inputs = _list_of_dicts(metadata.get(plural))
+        if isinstance(metadata.get(singular), Mapping):
+            single = dict(metadata[singular])
+            if single not in inputs:
+                inputs.append(single)
+        complete = []
+        for row in inputs:
+            quality = row.get("quality")
+            readiness = row.get("export_readiness")
+            if not readiness and isinstance(quality, Mapping):
+                readiness = quality.get("export_readiness")
+            if _withheld(row):
+                blocked.add(_proof_source_id(row))
+            if isinstance(readiness, Mapping) and readiness.get("formula_proof_ready") is False:
+                blocked.add(_proof_source_id(row))
+            if "schema_version" in row and "source_id" in row and "modality" in row:
+                complete.append(row)
+            elif isinstance(readiness, Mapping) and _withheld(readiness):
+                blocked.add(_proof_source_id(row))
+        if complete:
+            # Replay whole batches for omissions and same-document resolutions.
+            from ..deontic.formula_builder import build_deontic_formula_records_from_irs
+            from ..deontic.ir import LegalNormIR
+
+            replay = build_deontic_formula_records_from_irs(
+                LegalNormIR.from_parser_element(dict(row)) for row in complete
+            )
+            for row, record in zip(complete, replay, strict=True):
+                if _proof_source_id(row) != _proof_source_id(record) or _withheld(record):
+                    blocked.add(_proof_source_id(row))
+    return blocked
+
+
+def _account_for_withheld_sources(gate: ProofGateResult, sources: Sequence[str]) -> ProofGateResult:
+    """A withheld source fails the eligibility check without a prover attempt."""
+    if not sources:
+        return gate
+    return replace(
+        gate,
+        attempted_count=gate.attempted_count + len(sources),
+        failed_count=gate.failed_count + len(sources),
+        details=tuple(gate.details) + tuple(
+            {"source_id": source_id, "reason": "proof_withheld", "dispatched": False}
+            for source_id in sources
+        ),
+    )
+
+
+def _bridge_inputs_from_text(text: str, *, converter: Any) -> dict[str, Any]:
     result = converter.convert(text)
     metadata = dict(getattr(result, "metadata", {}) or {})
     proof_obligation_rows = _proof_obligation_rows_from_metadata(metadata)
     norms = _deontic_norms_from_metadata(metadata, fallback_text=text)
-    if not norms:
+    blocked = _withheld_sources(metadata, proof_obligation_rows)
+    if blocked:
+        proof_obligation_rows = [
+            row for row in proof_obligation_rows if _eligible_for_dispatch(row, blocked)
+        ]
+        norms = [row for row in norms if _eligible_for_dispatch(row, blocked)]
+    elif not norms:
         synthesized = _synthesized_norm_from_text(text)
         norms = [synthesized] if synthesized is not None else []
     return {
         "norms": norms,
         "proof_obligation_rows": proof_obligation_rows,
+        "withheld_sources": tuple(sorted(blocked)),
     }
 
 
@@ -562,6 +676,9 @@ def _proof_obligation_rows_from_value(value: Any) -> list[dict[str, Any]]:
             records = value.get(key)
             if isinstance(records, Sequence) and not isinstance(records, (str, bytes)):
                 rows.extend(dict(item) for item in records if isinstance(item, Mapping))
+        if _withheld(value):
+            # A container-level refusal also covers unnamed child records.
+            return [dict(value), *(dict(row, blocked=True) for row in rows)]
         if rows:
             return rows
         if any(key in value for key in _TDFOL_FORMULA_EXPORT_KEYS):

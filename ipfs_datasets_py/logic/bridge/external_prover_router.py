@@ -9,7 +9,14 @@ import re
 from typing import Any, Mapping, Optional, Sequence
 import time
 
-from .fol_tdfol import FolTdfolBridgeAdapter, coerce_tdfol_formula
+from .fol_tdfol import (
+    FolTdfolBridgeAdapter,
+    _account_for_withheld_sources,
+    _denied_obligation,
+    _eligible_for_dispatch,
+    _proof_source_id,
+    coerce_tdfol_formula,
+)
 from .types import (
     BridgeEvaluationReport,
     GraphProjectionResult,
@@ -145,6 +152,12 @@ class ExternalProverRouterBridgeAdapter:
             compiler_guidance=compiler_guidance,
         )
         records = list(context["formula_records"])
+        # A supplied adapter can return raw proof packets. Apply their vetoes
+        # before trying a formula object, sanitized text or legacy router input.
+        blocked = set(context.get("withheld_sources", ()))
+        blocked.update(_proof_source_id(row) for row in records if _denied_obligation(row))
+        records = [row for row in records if _eligible_for_dispatch(row, blocked)]
+        withheld = tuple(sorted(blocked))
         formula_resolution = _router_formula_resolution(records)
         formulas = list(formula_resolution.formulas)
         resolved_document_id = document_id or _document_id("external-prover", text)
@@ -222,6 +235,7 @@ class ExternalProverRouterBridgeAdapter:
                 frame_logic_triples=triples,
                 metadata={
                     "router_formula_count": len(records),
+                    "withheld_source_ids": withheld,
                     "router_resolved_formula_count": formula_resolution.resolved_count,
                     "router_sanitized_formula_count": formula_resolution.sanitized_count,
                     "router_text_fallback_formula_count": formula_resolution.text_fallback_count,
@@ -233,6 +247,7 @@ class ExternalProverRouterBridgeAdapter:
             ),
             {
                 "formula_records": records,
+                "withheld_sources": withheld,
                 "formulas": formulas,
                 "formula_resolution": formula_resolution.to_dict(),
                 "graph_data": graph_data,
@@ -261,34 +276,40 @@ class ExternalProverRouterBridgeAdapter:
             source_embedding=source_embedding,
             compiler_guidance=compiler_guidance,
         )
-        router = _build_router(
-            enable_native=self.enable_native,
-            enable_external_binaries=self.enable_external_binaries,
-        )
         formulas = list(context["formulas"])
+        withheld = context["withheld_sources"]
         guidance = dict(context["guidance"])
-        proof_gate = _proof_gate_from_router(
-            router,
-            formulas,
-            compiler_guidance=compiler_guidance,
-        )
         proof_gate_soft_pass = False
         proof_gate_soft_pass_reason = ""
-        if _supports_router_compatibility_soft_pass(proof_gate):
-            proof_gate = _router_compatibility_soft_pass_gate(proof_gate)
-            proof_gate_soft_pass = True
-            proof_gate_soft_pass_reason = "router_compatibility_soft_pass"
-        elif _supports_router_guidance_prover_gate_soft_pass(
-            proof_gate,
-            guidance=guidance,
-        ):
-            proof_gate = _router_guidance_soft_pass_gate(proof_gate, guidance=guidance)
-            proof_gate_soft_pass = True
-            proof_gate_soft_pass_reason = "router_guidance_prover_gate_soft_pass"
+        if withheld and not formulas:
+            proof_gate = ProofGateResult()
+            available_provers = []
+        else:
+            router = _build_router(
+                enable_native=self.enable_native,
+                enable_external_binaries=self.enable_external_binaries,
+            )
+            proof_gate = _proof_gate_from_router(
+                router,
+                formulas,
+                compiler_guidance=compiler_guidance,
+            )
+            if _supports_router_compatibility_soft_pass(proof_gate):
+                proof_gate = _router_compatibility_soft_pass_gate(proof_gate)
+                proof_gate_soft_pass = True
+                proof_gate_soft_pass_reason = "router_compatibility_soft_pass"
+            elif _supports_router_guidance_prover_gate_soft_pass(
+                proof_gate,
+                guidance=guidance,
+            ):
+                proof_gate = _router_guidance_soft_pass_gate(proof_gate, guidance=guidance)
+                proof_gate_soft_pass = True
+                proof_gate_soft_pass_reason = "router_guidance_prover_gate_soft_pass"
+            available_provers = _router_available_provers(router)
+        proof_gate = _account_for_withheld_sources(proof_gate, withheld)
         graph_result = GraphProjectionResult.from_graph_data(context["graph_data"])
         attempted = max(1, int(proof_gate.attempted_count or len(formulas)))
         failure_ratio = max(0.0, (attempted - proof_gate.valid_count) / attempted)
-        available_provers = _router_available_provers(router)
         unavailable_loss = 0.0 if available_provers else 1.0
         compiler_ir_cross_entropy_loss = failure_ratio
         compiler_ir_cosine_similarity = max(

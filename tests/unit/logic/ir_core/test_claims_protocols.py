@@ -613,3 +613,49 @@ def test_receipt_rejects_logic_family_changed_from_obligation(
             receipt_id="receipt:changed-logic-family",
             **{signer_option: "test-verifier"},
         )
+
+
+@pytest.mark.parametrize("field", ["assumption_ids", "source_refs"])
+@pytest.mark.parametrize("bad", ["ab", {"a": 1, "b": 2}, {}, b"", bytearray(), None])
+def test_obligation_identity_fields_must_be_sequences_before_coercion(field, bad):
+    obligation = _claim().obligations[0]
+    with pytest.raises(ClaimValidationError, match="sequence"):
+        ProofObligation.from_dict({**obligation.to_dict(), field: bad})
+    with pytest.raises(ClaimValidationError, match="sequence"):
+        replace(obligation, **{field: bad})
+
+
+@pytest.mark.parametrize("kind", ["request", "result", "result_receipt", "proof_receipt",
+                                  "attempt_artifacts", "authority_evidence", "diagnostics"])
+def test_protocol_sequences_reject_mapping_aliases_in_memory_and_on_wire(kind):
+    request, attempt, result = _result(QueryKind.THEOREM_PROOF, ResultStatus.PROVED)
+    result_receipt = ResultReceipt.issue(
+        _claim(), request, attempt, result, receipt_id="result:record", issuer="recorder",
+    )
+    proof = ProofReceipt.issue(
+        _claim(), request, attempt, result, receipt_id="proof:record", verifier="checker",
+    )
+    item, field = {
+        "request": (request, "assumption_ids"),
+        "result": (result, "assumption_ids"),
+        "result_receipt": (result_receipt, "assumption_ids"),
+        "proof_receipt": (proof, "assumption_ids"),
+        "attempt_artifacts": (replace(attempt, artifact_digests=("a" * 64,)), "artifact_digests"),
+        "authority_evidence": (replace(result.authority, evidence_digests=("b" * 64,)), "evidence_digests"),
+        "diagnostics": (replace(result, diagnostics=("advisory",)), "diagnostics"),
+    }[kind]
+    wire = item.to_dict()
+    assert type(item).from_dict(wire) == item
+    assert replace(item, **{field: list(wire[field])}) == item
+    alias = {entry: "extra value" for entry in wire[field]}
+    with pytest.raises(ProtocolValidationError, match="sequence"):
+        type(item).from_dict({**wire, field: alias})
+    with pytest.raises(ProtocolValidationError, match="sequence"):
+        replace(item, **{field: alias})
+
+
+def test_protocol_receipt_must_not_split_text_into_premise_ids():
+    request = _request()
+    assert replace(request, assumption_ids=["a", "b"]).assumption_ids == ("a", "b")
+    with pytest.raises(ProtocolValidationError, match="sequence"):
+        BackendRequest.from_dict({**request.to_dict(), "assumption_ids": "ab"})

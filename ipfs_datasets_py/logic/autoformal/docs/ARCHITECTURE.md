@@ -63,6 +63,48 @@ once when both records have the same verified source span and anchor.
 Both records keep their provenance. A different occurrence, an extra
 relation or conflicting source evidence stays visible.
 
+## From proof eligibility to dispatch
+
+For LIR-07, LIR-14 and LIR-23, the export manifest counts emitted proof
+candidates and repair rows. A parser flag alone cannot produce a candidate.
+A denial from the typed exporter also clears copied legacy candidate
+flags. The [TDFOL bridge](../../bridge/fol_tdfol.py) checks proof rows,
+formula records and available parser and norm views before selecting a
+formula. It rebuilds complete batches with the existing formula builder.
+If one view withholds a source, another view cannot promote that source.
+An unidentifiable refusal prevents separating the remaining inputs safely.
+
+Other identified sources in a mixed document can still proceed. A blocked
+source disables whole-document synthesis and compiler guidance. The
+[router](../../bridge/external_prover_router.py) checks incoming records
+before trying formula or text fallbacks. Each withheld source counts as a
+failed eligibility check with `dispatched=False`. If all sources are blocked,
+the router stays uninitialized and evaluation is partial. Parser success
+and router compatibility measures alone provide no kernel evidence.
+
+## Proof and review input integrity
+
+The [claim](../../ir_core/claims.py) and [backend](../../ir_core/protocols.py)
+readers validate ordered evidence before constructing immutable tuples.
+Treating a mapping as a list could otherwise preserve only its keys and
+hide a change under an existing digest. [Canonicalization](../../ir_core/canonical.py)
+reuses up to 512 immutable decoded JSON pointers for exact strings of at
+most 1,024 characters. Oversized paths and subclasses use the uncached
+decoder. Invalid escapes still fail on every call.
+
+The [offline proof cache](../../legal_ir/proof_cache.py) checks every
+declared sample identity against the corresponding verified record before
+inserting a batch. Older path-only manifests remain readable. This preflight
+cannot undo a later filesystem failure during insertion.
+
+For LIR-05 and LIR-06, V2 and V3 retain exact signed identifiers. The
+[review tracker](../legal_norm_content_adjudication_v1.py) rejects outer
+whitespace, control characters and format characters at either end of the
+source, release, edition and provision fields. The [reviewed span consumer](../../../optimizers/logic_theorem_optimizer/legal_span_consumer_binding.py)
+requires nondecreasing assessment times from preparation through callback
+entry and exit. A failed exit check suppresses the result. Any callback
+side effects remain the caller's responsibility.
+
 ## Proof feedback and evaluation
 
 The [proof router](../../integration/reasoning/legal_ir_proof_router.py)
