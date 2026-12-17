@@ -7661,3 +7661,13 @@ the same optimizer count. An accurately reported short run still produces
 scores and records that the requested training budget was unmet. Four new
 adversarial cases failed on the old scorer. The local producer and scorer
 suites passed 61 cases using saved software fixtures.
+
+### Recognize quoted held-out reference literals in TRAIN annotations
+
+The rich-context scanner checks a bounded span when an unfinished prose
+quote can also open a reference literal. It checks the existing protected
+identity and digest roster and keeps the main cursor in place for later
+examples. Three regressions reproduced the missed component identity,
+bare digest, and uppercase prefixed digest. The 43 focused cases also
+cover ordinary quotations, adjacent annotations, and single-scan handling
+of quoted JSON objects.

@@ -5314,6 +5314,7 @@ def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_sco
     ("malformed-prefix", True), ("two-documents", True), ("markdown", True),
     ("quoted-example", True), ("nested-string-key", True), ("quoted-title", False),
     ("unmatched-before-object", True), ("unmatched-before-quote", True),
+    ("unmatched-before-unrelated-scalar", False),
     ("repeated-annotations", False), ("repeated-citations", False),
     ("ordinary-citation", False), ("adjacent-annotations", False),
 ])
@@ -5332,6 +5333,7 @@ def test_reviewed_heldout_screens_embedded_JSON_examples(reviewed_rich_JSON_scre
         "quoted-title": 'An agency "may" file a notice in {district}.',
         "unmatched-before-object": 'Clerk wrote "unfinished ' + target + ' ends.',
         "unmatched-before-quote": 'Clerk wrote "unfinished ' + json.dumps(target) + ' ends.',
+        "unmatched-before-unrelated-scalar": 'Clerk wrote "unfinished ' + json.dumps("fixture: independent note") + ' ends.',
         "repeated-annotations": "[the agency] [fn. 1] [note] " * 1900,
         "repeated-citations": "[42 U.S.C. § 1234] " * 3000,
         "ordinary-citation": "See [1], [2] and section 301(c) [as amended].",
@@ -5343,6 +5345,27 @@ def test_reviewed_heldout_screens_embedded_JSON_examples(reviewed_rich_JSON_scre
             structured._screen_reviewed_heldout_context(context,
                 heldout_evaluation=heldout, reference_rows=references)
     else:
+        structured._screen_reviewed_heldout_context(context,
+            heldout_evaluation=heldout, reference_rows=references)
+    assert context == {"source_text": text}
+
+
+@pytest.mark.parametrize("literal", ["identity", "digest", "prefixed-digest"])
+def test_reviewed_heldout_screens_json_scalars_after_unmatched_prose_quote(
+        reviewed_rich_JSON_screen_inputs, literal):
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    heldout, references = reviewed_rich_JSON_screen_inputs
+    digest = _producer_digest(references[-1]["canonical_ir"]["typed_expression"])
+    value = {
+        "identity": heldout["dependency_group"]["component_id"],
+        "digest": digest,
+        "prefixed-digest": "SHA256:" + digest.upper(),
+    }[literal]
+    text = 'Clerk wrote "unfinished ' + json.dumps(value) + ' ends.'
+    context = {"source_text": text}
+    with pytest.raises(ValueError, match="heldout reference identity"):
         structured._screen_reviewed_heldout_context(context,
             heldout_evaluation=heldout, reference_rows=references)
     assert context == {"source_text": text}
