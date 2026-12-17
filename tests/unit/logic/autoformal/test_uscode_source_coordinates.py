@@ -1072,3 +1072,106 @@ def test_local_quote_spans_verify_manifest_unmodified_parent_and_partition(tmp_p
     assert row["byte_start"] == report["spans"][2]["source_utf8_byte_start"]
     assert row["selector"] == unique and row["split"] == "train"
     assert not any(evidence["authority"].values())
+
+
+@pytest.fixture
+def mixed_training_shard(tmp_path, monkeypatch):
+    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import ArtifactDescriptor
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_uscode_inventory import _build, _release, _row
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_source_partitions import _parts
+
+    root = tmp_path / "mixed"
+    source = [_row(i, text=f"The agency {i} shall act.  It may keep café 𝄞 records {i}.") for i in range(1, 65)]
+    fixture = _release(root, [source])
+    parts = _parts(_build(fixture))
+    sh, = fixture.release.corpus_shards
+    f = root / sh.relative_path
+    f.parent.mkdir(parents=True)
+    f.write_bytes(fixture.resolve(sh.reference).read_bytes())
+    release = fixture.release
+    pin = ArtifactDescriptor("manifest.json", release.manifest_reference["bytes"], release.manifest_reference["sha256"])
+    monkeypatch.setattr(ingest, "published_uscode_manifest",
+                        lambda repo, rev: pin if (repo, rev) == (release.repo_id, release.revision) else None)
+    selected = [i for i, r in enumerate(source) if parts.binding_for(r["entry_cid"])["split"] == "train"]
+    assert 0 < len(selected) < len(source)
+    return source, selected, sh, dict(release_root=root, repo_id=release.repo_id, revision=release.revision,
+                                      partitions=parts)
+
+
+@pytest.mark.parametrize("include", [True, False])
+def test_training_shard_projects_only_train_and_exact_geometry(mixed_training_shard, include, monkeypatch):
+    rows, selected, artifact, opts = mixed_training_shard
+    visited = []
+    original = ingest._occurrence_span_selectors
+
+    def record(document, **options):
+        visited.append(document["entry_cid"])
+        return original(document, **options)
+
+    monkeypatch.setattr(ingest, "_occurrence_span_selectors", record)
+    view = ingest.inspect_local_uscode_train_shard(artifact.relative_path, **opts, include_span_text=include)
+    assert view["schema"] == "uscode-training-shard-view/v1" and view["population"]["split"] == "train"
+    assert view["shard_sha256"] == artifact.sha256 and view["physical_rows_verified"] == len(rows)
+    assert view["span_text_included"] is include and view["training_parents"] == len(selected)
+    assert len(view["results"]) + view["other_split_rows"] == len(rows)
+    assert view["training_spans"] == 2 * len(selected)
+    assert visited == [rows[i]["entry_cid"] for i in selected]
+    assert not any(view[k] for k in ("training_qualified", "span_isolation_verified", "model_executed",
+                                    "legal_authority", "proof_authority", "admitted", "formalized"))
+    raw = json.dumps(view, ensure_ascii=False)
+    assert all(rows[i]["entry_cid"] not in raw and rows[i]["text"] not in raw for i in range(len(rows)) if i not in selected)
+    for pos, actual in zip(selected, view["results"], strict=True):
+        text = rows[pos]["text"]
+        binding = opts["partitions"].binding_for(rows[pos]["entry_cid"])
+        assert actual["row_index"] == pos and actual["legal_id"] == rows[pos]["legal_id"]
+        assert all(actual[k] == binding[k] for k in ("group_id", "split", "source_row_id", "entry_cid"))
+        assert hashlib.sha256(text.encode()).hexdigest() == actual["document_text_sha256"]
+        for j, interval in enumerate(actual["spans"]):
+            excerpt = text[interval["char_start"]:interval["char_end"]]
+            assert interval["ordinal"] == j and excerpt.encode() == text.encode()[interval["byte_start"]:interval["byte_end"]]
+            assert ("source_text" in interval) is include
+            if include:
+                assert interval["source_text"] == excerpt
+            else:
+                assert excerpt not in raw
+            selector = interval["selector"]
+            assert selector["source_text_sha256"] == hashlib.sha256(excerpt.encode()).hexdigest()
+            assert selector["entry_cid"] == actual["entry_cid"] and selector["shard_sha256"] == artifact.sha256
+
+
+def test_training_shard_selectors_replay_through_existing_materializer(tmp_path, mixed_training_shard):
+    rows, selected, artifact, opts = mixed_training_shard
+    view = ingest.inspect_local_uscode_train_shard(artifact.relative_path, **opts)
+    chosen = [view["results"][p]["spans"][1] for p in (-1, 0)]
+    selectors = [r["selector"] for r in chosen]
+    _, inputs, evidence = ingest.materialize_local_uscode_train_spans(
+        selectors, **opts, output_directory=tmp_path / "actual")
+    assert [r["selector"] for r in evidence["rows"]] == selectors
+    for inp, span, i in zip(inputs, chosen, (selected[-1], selected[0]), strict=True):
+        assert inp.text == rows[i]["text"][span["char_start"]:span["char_end"]]
+
+
+@pytest.mark.parametrize("change", ["metadata", "unknown", "manifest", "corpus", "symlink", "revision", "boolean", "empty"])
+def test_training_shard_fails_closed_on_drift(mixed_training_shard, change):
+    _, _, sh, opts = mixed_training_shard
+    root = opts["release_root"]
+    name = sh.relative_path
+    if change == "metadata":
+        opts["partitions"] = object()
+    elif change == "unknown":
+        name = "data/corpus/part-000009.parquet"
+    elif change == "manifest":
+        (root / "manifest.json").write_bytes(b"{}")
+    elif change == "corpus":
+        (root / name).write_bytes(b"changed")
+    elif change == "symlink":
+        dest = (root / name).rename(root / "renamed")
+        (root / name).symlink_to(dest)
+    elif change == "revision":
+        opts["revision"] = "1"*40
+    elif change == "boolean":
+        opts["include_span_text"] = 1
+    else:
+        name = ""
+    with pytest.raises(ValueError):
+        ingest.inspect_local_uscode_train_shard(name, **opts)

@@ -1,5 +1,13 @@
 # Current handoff
 
+## Inspect one entire source file
+
+[Verify a training shard](guides/uscode_source_coordinates.md#inspect-a-training-shard-without-running-the-decoder)
+to get sentence coordinates for all its training rows without running
+a model. Evidence `ipfs-uscode-ordered-coverage-20261217` records the
+16-shard census and subsequent copy and parser diagnostics separately.
+A text match does not settle the scope of a legal rule.
+
 ## Recheck many reverse wordings in one local pass
 
 [Combine literal alternatives](guides/uscode_source_coordinates.md#share-one-pass-over-many-possible-wordings)

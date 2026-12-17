@@ -10,6 +10,12 @@ and per-job logs in the existing workspace outside the release. Preserve
 every `entry_cid` when a section number resolves to several texts.
 The search result has no review, proof or training authority.
 
+For [batch source diagnostics](guides/uscode_source_coordinates.md#inspect-a-training-shard-without-running-the-decoder)
+use `--inspect-training-shard` with `--train-split` and `--retrieve-only`.
+Keep the path relative to the pinned manifest. Preserve any failure and
+check the declared file and frozen inventory before treating the output
+as a complete shard.
+
 For source review add [`--compare-uslm`](guides/uscode_source_coordinates.md#check-for-missing-references-in-the-indexed-text)
 with the exact local historical XML archive. Retain the separation between
 the indexed text and the comparison. Never use external reference labels

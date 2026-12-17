@@ -361,6 +361,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
                         help="Replay saved GTE-small query vectors for --rank-batch. Repeat per receipt.")
     parser.add_argument("--rank-sources", type=Path, metavar="DIR",
                         help="Local directory of <sha256>.txt diagnostic inputs for --rank-receipt.")
+    parser.add_argument("--inspect-training-shard", metavar="PATH",
+                        help="Read one local corpus path with --train-split. Save selectors without statutory text.")
     parser.add_argument("--train-split", nargs=4,
                         metavar=("INVENTORY", "INVENTORY_SHA256", "PARTITIONS", "PARTITIONS_SHA256"),
                         help="Score only the train split in the verified source partitions.")
@@ -395,6 +397,27 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if args.inspect_training_shard is not None:
+        from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+        # Read-only inspection has no query, output queue, embedding or database route.
+        allowed = {"inspect_training_shard", "graphrag_root", "graphrag_repo_id", "graphrag_revision",
+                   "train_split", "retrieve_only"}
+        if (searcher is not None or not args.graphrag_root or not args.retrieve_only or not args.train_split
+                or not args.inspect_training_shard.strip()
+                or not ingest.published_uscode_manifest(args.graphrag_repo_id, args.graphrag_revision)
+                or any(v != parser.get_default(k) for k, v in vars(args).items() if k not in allowed)):
+            parser.error("--inspect-training-shard requires only local pinned --graphrag-root, "
+                         "--graphrag-revision, --train-split and --retrieve-only")
+        if args.retrieve_only.exists() or args.retrieve_only.is_symlink():
+            parser.error("--retrieve-only needs a new output path")
+        try:
+            view = ingest.inspect_local_uscode_train_shard(
+                args.inspect_training_shard, partitions=_load_train_split(args.train_split),
+                release_root=args.graphrag_root, repo_id=args.graphrag_repo_id, revision=args.graphrag_revision)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        return _save_retrieval(view, args)
     if args.locate_quote_spans and (not args.quote or not args.graphrag_root or args.graphrag_cache
                                      or args.retrieve_only is None):
         parser.error("--locate-quote-spans requires local --quote with --graphrag-root and --retrieve-only")

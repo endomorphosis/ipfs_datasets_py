@@ -1066,6 +1066,17 @@ def locate_uscode_window(hit: dict[str, Any], *, query: str) -> dict[str, Any]:
     return result
 
 
+def _verified_row_span_selectors(row):
+    document = {
+        "entry_cid": row.entry_cid, "legal_id": row.legal_id, "text": row.text,
+        "text_sha256": row.text_sha256, "title": row.title, "section": row.section,
+        "record_sha256": row.record_sha256, "canonical_citation": row.canonical_citation,
+        "release_point": row.release_point, "shard": row.shard.relative_path, "row": row.row_index,
+    }
+    return _occurrence_span_selectors(
+        document, release_id=row.release_id, shard_sha256=row.shard.sha256)
+
+
 def materialize_uscode_train_spans(
     selectors: Sequence[dict[str, str]], *, partitions: Any, release: Any,
     resolver: Callable, output_directory: Any,
@@ -1114,14 +1125,7 @@ def materialize_uscode_train_spans(
     for source, parent in zip(parents.materialization.extraction.sources, parents.inputs, strict=True):
         row = source.row
         paths[(source.artifact.sha256, source.artifact.bytes)] = source.path
-        document = {
-            "entry_cid": row.entry_cid, "legal_id": row.legal_id, "text": row.text,
-            "text_sha256": row.text_sha256, "title": row.title, "section": row.section,
-            "record_sha256": row.record_sha256, "canonical_citation": row.canonical_citation,
-            "release_point": row.release_point, "shard": row.shard.relative_path, "row": row.row_index,
-        }
-        report, replayed = _occurrence_span_selectors(
-            document, release_id=row.release_id, shard_sha256=row.shard.sha256)
+        report, replayed = _verified_row_span_selectors(row)
         binding = partitions.binding_for(row.entry_cid)
         for span, actual in zip(report["spans"], replayed, strict=True):
             key = row.entry_cid, span["source_span_id"]
@@ -1155,16 +1159,7 @@ def materialize_uscode_train_spans(
     return parents, inputs, evidence
 
 
-def materialize_local_uscode_train_spans(
-    selectors: Sequence[dict[str, str]], *, partitions: Any, release_root: Any, repo_id: str, revision: str,
-    output_directory: Any,
-) -> tuple[Any, tuple, dict]:
-    """Re-read train selectors through the published manifest and local corpus shards.
-
-    Use the same physical inputs for quote and ranking lookups. Only the
-    pinned root manifest and its declared corpus are eligible for resolution.
-    No Hub transport, embedding step or partition reassignment is involved.
-    """
+def _local_uscode_release(release_root, repo_id, revision):
     from pathlib import Path
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_uscode_import import load_uscode_release
 
@@ -1186,6 +1181,89 @@ def materialize_local_uscode_train_spans(
             raise USCodeSourceCoordinatesError("non-canonical local corpus path")
         return path
 
+    return release, local
+
+
+def inspect_local_uscode_train_shard(
+    relative_path: str, *, partitions: Any, release_root: Any, repo_id: str, revision: str,
+    include_span_text: bool = False,
+) -> dict[str, Any]:
+    """Inspect a whole declared U.S. Code shard, projecting only training intervals.
+
+    Reuse the authenticated inventory, partition and corpus readers. Shared
+    files are checked in full. Only training parents contribute selectors or
+    text. Each span is qualified by its physical entry and both half-open
+    coordinate systems. Repeated legal IDs are never merged.
+
+    This is a bounded read-only view. Use materialize_local_uscode_train_spans
+    for actual embedding inputs. No enrollment, sampling or truncation
+    occurs. The requested shard must be all-ready in the complete inventory.
+    """
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_uscode_inventory import (
+        read_complete_inventory_shard,
+    )
+
+    if type(relative_path) is not str or not relative_path or type(include_span_text) is not bool:
+        raise USCodeSourceCoordinatesError("declared corpus shard and boolean text option required")
+    release, local = _local_uscode_release(release_root, repo_id, revision)
+    entries, selection = _training_population(partitions, release.release_id)
+    train = set(entries)
+    records = read_complete_inventory_shard(partitions.inventory, relative_path, release=release, resolver=local)
+    shard = release.artifact(relative_path)
+    results = []
+    span_count = byte_count = 0
+    for row in records:
+        binding = partitions.binding_for(row.entry_cid)
+        if (binding["split"] == "train") != (row.entry_cid in train):
+            raise USCodeSourceCoordinatesError("train population and binding disagree")
+        if row.entry_cid not in train:
+            continue
+        report, selectors = _verified_row_span_selectors(row)
+        spans = []
+        for n, (span, selector) in enumerate(zip(report["spans"], selectors, strict=True)):
+            interval = {
+                "ordinal": n, "selector": selector,
+                "byte_start": span["source_utf8_byte_start"], "byte_end": span["source_utf8_byte_end"],
+                "char_start": span["source_char_start"], "char_end": span["source_char_end"],
+            }
+            if include_span_text:
+                interval["source_text"] = span["source_text"]
+            spans.append(interval)
+        parent = {
+            "entry_cid": row.entry_cid, "legal_id": row.legal_id, "row_index": row.row_index,
+            "record_sha256": row.record_sha256, "document_text_sha256": row.text_sha256,
+            "source_row_id": binding["source_row_id"], "group_id": binding["group_id"],
+            "split": binding["split"], "spans": spans,
+        }
+        byte_count += len(_source_coordinates_wire(parent, 64 * 1024**2))
+        span_count += len(spans)
+        if byte_count > 128 * 1024**2 or span_count > 131072:
+            raise USCodeSourceCoordinatesError("training shard projection exceeds inspection limits")
+        results.append(parent)
+    return {
+        "schema": "uscode-training-shard-view/v1", "release_id": release.release_id,
+        "manifest_sha256": release.manifest_reference["sha256"], "release_point": release.release_point,
+        "shard": relative_path, "shard_sha256": shard.sha256, "shard_bytes": shard.bytes,
+        "population": selection, "physical_rows_verified": len(records), "training_parents": len(results),
+        "other_split_rows": len(records) - len(results), "training_spans": span_count,
+        "coordinate_origin": "decoded text field, half-open Unicode code points and UTF-8 bytes",
+        "span_text_included": include_span_text, "results": results,
+        "training_qualified": False, "span_isolation_verified": False, "model_executed": False,
+        "legal_authority": False, "proof_authority": False, "admitted": False, "formalized": False,
+    }
+
+
+def materialize_local_uscode_train_spans(
+    selectors: Sequence[dict[str, str]], *, partitions: Any, release_root: Any, repo_id: str, revision: str,
+    output_directory: Any,
+) -> tuple[Any, tuple, dict]:
+    """Re-read train selectors through the published manifest and local corpus shards.
+
+    Use the same physical inputs for quote and ranking lookups. Only the
+    pinned root manifest and its declared corpus are eligible for resolution.
+    No Hub transport, embedding step or partition reassignment is involved.
+    """
+    release, local = _local_uscode_release(release_root, repo_id, revision)
     return materialize_uscode_train_spans(
         selectors, partitions=partitions, release=release, resolver=local, output_directory=output_directory)
 

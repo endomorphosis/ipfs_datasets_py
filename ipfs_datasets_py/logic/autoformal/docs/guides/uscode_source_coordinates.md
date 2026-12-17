@@ -84,6 +84,56 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Inspect a training shard without running the decoder
+
+Use a declared corpus path from the pinned `justicedao/ipfs_uscode`
+manifest. Pass the verified source inventory, partition file and
+independent digests. Keep all four split arguments in that order.
+The command verifies every physical row in that shard and emits only
+training parent metadata and sentence selectors. It neither copies
+the other splits into the output nor starts a decoder.
+
+```bash
+python -m scripts.ops.legal_ir.run_uscode_on_sparse_graphrag \
+    --graphrag-root "$ROOT" --graphrag-revision "$REVISION" \
+    --inspect-training-shard data/corpus/part-000015.parquet \
+    --train-split "$INVENTORY" "$INVENTORY_SHA" "$PARTITIONS" "$PARTITIONS_SHA" \
+    --retrieve-only "$NEW_RESULT"
+```
+
+An incomplete inventory, changed source, reordered metadata, missing
+or excluded selected row, mixed mode or existing output file stops the
+request. Duplicate legal IDs remain separate physical entries. Preserve
+the release, shard digest, row index, entry CID and source span ID.
+Character and UTF-8 byte intervals are zero-based and half-open in the
+published document. Only the Python function
+`uscode_ingest.inspect_local_uscode_train_shard` accepts
+`include_span_text=True` for direct inspection. This option requires
+the same bindings. The view is bounded to 131,072 spans and 128 MiB
+of serialized parent rows.
+
+### Measured reach on the frozen source
+
+Evidence `ipfs-uscode-ordered-coverage-20261217` rechecked all 16
+physical corpus files of revision
+`91ca1838853ac82d7a12dd4ab47d9686f47667f9`. Of 541,565 indexed
+spans, 432,956 belonged to the training split. Of those, 175,766
+satisfied a narrow layout screen with one supported cue, contiguous
+arguments and a final period. A fixed 9,018-parameter local model
+attempted each once and copied the layout exactly on 174,848.
+The screen accepts a single word as the action and leaves all remaining
+words opaque. This can conceal a passive verb, a qualification or a
+section reference. Refusals cost the entire original length in the
+fixed-spelling reconstruction score.
+
+A separate historical source comparison, duplicate screen and context
+checks left 23,346 passages for dependency analysis. The English
+parser agreed with the narrow active-transitive structure on 127.
+These counts include every eligible passage, including the model's
+misses. Repeated sources occur in the training split. Accuracy on
+new statutes and legal meaning both remain unevaluated. The other
+splits were counted without sending their text to the decoder.
+
 ## Recover a phrase from the index
 
 If you have a verbatim quotation with one omission, pass the alternatives

@@ -1292,3 +1292,43 @@ def test_cli_locate_quote_spans_requires_retrieval_and_keeps_duplicates(tmp_path
     assert script.main(local + flag + out + ["--quote", "A shall not test."]) == 0
     loc, = json.loads((tmp_path / "two.json").read_bytes())["quote_locations"]
     assert loc["status"] == "unique_span" and loc["selector"] is not None
+
+
+def test_inspect_training_shard_uses_pinned_local_view_only(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    run = _module()
+    source = "data/corpus/part-000001.parquet"
+    output = tmp_path / "training.json"
+    pin = "1"*40
+    parts = object()
+    calls = []
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda _repo, rev: rev == pin)
+    monkeypatch.setattr(run, "_load_train_split", lambda paths: parts)
+
+    def see(name, **options):
+        assert name == source and options == dict(partitions=parts, release_root=tmp_path,
+                                                   revision=pin, repo_id="justicedao/ipfs_uscode")
+        calls.append(name)
+        return {"span_text_included": False, "training_spans": 9}
+
+    monkeypatch.setattr(ingest, "inspect_local_uscode_train_shard", see)
+    base = ["--inspect-training-shard", source, "--graphrag-root", str(tmp_path), "--graphrag-revision", pin,
+            "--retrieve-only", str(output), "--train-split", "source", "a"*64, "partition", "b"*64]
+    for bad in (base[:-5], base[:6] + base[8:], base[:2] + base[4:], base[:4] + base[6:]):
+        with pytest.raises(SystemExit):
+            run.main(bad)
+    for extra in (["--quote", "a"], ["--query", "x"], ["--legal-id", "a"], ["--rank-batch", "a"],
+                  ["--rank-windows"], ["--database", "db"], ["--schedule-queue", "q"], ["--top-k", "5"],
+                  ["--with-graph"], ["--graphrag-cache", "cached"], ["--hits", "file"], ["--compare-uslm", "house"]):
+        with pytest.raises(SystemExit):
+            run.main(base + extra)
+    with pytest.raises(SystemExit):
+        run.main(base, searcher=lambda *a: pytest.fail("external searcher"))
+    assert not output.exists() and calls == []
+    assert run.main(base) == 0
+    assert json.loads(output.read_bytes()) == {"span_text_included": False, "training_spans": 9}
+    with pytest.raises(SystemExit):
+        run.main(base)
+    assert calls == [source]
