@@ -287,10 +287,16 @@ def _proof_context(value: Any, *, retain_unpinned: bool = False) -> dict[str, An
     raw = dict(_as_mapping(value, "proof reuse context"))
     if set(raw) != _CONTEXT_FIELDS:
         raise LegalProofIntegrityError("complete closed proof reuse context is required")
+    for name in ("expected_declaration", "expected_proposition"):
+        _require_text(raw[name], name)
+    return _checked_context_fields(raw, retain_unpinned=retain_unpinned)
+
+
+def _checked_context_fields(raw: dict[str, Any], *, retain_unpinned: bool) -> dict[str, Any]:
+    """Check the fields shared by an individual proof and its coverage group."""
     if raw["schema_version"] != LEGAL_PROOF_CONTEXT_SCHEMA_VERSION:
         raise LegalProofIntegrityError("unsupported proof reuse context schema")
-    for name in ("backend_id", "backend_version", "expected_declaration", "expected_proposition",
-                 "interpretation_digest", "axiom_policy_digest"):
+    for name in ("backend_id", "backend_version", "interpretation_digest", "axiom_policy_digest"):
         _require_text(raw[name], name)
     _require_jurisdiction(raw["jurisdiction"])
     # Check and publish the same dependency revisions even if a
@@ -318,6 +324,73 @@ def _wire(value: Any, label: str) -> dict[str, Any]:
 def _verification_profile(context: Mapping[str, Any]) -> Any:
     metadata = context["toolchain"].get("metadata")
     return metadata.get("verification_profile") if isinstance(metadata, Mapping) else None
+
+
+def _check_coverage_toolchain(context: dict[str, Any]) -> None:
+    toolchain = context["toolchain"]
+    if context["backend_id"] != "lean" or not _CONTEXT_DIGEST_RE.fullmatch(context["axiom_policy_digest"]):
+        raise LegalProofIntegrityError("Lean coverage requires an exact axiom policy digest")
+    if toolchain.keys() == {"profile"}:
+        # Standalone summaries name a separately selected profile. They
+        # provide no executable observation or reusable theorem receipt.
+        _require_text(toolchain["profile"], "coverage toolchain profile")
+        return
+
+    from ..backends.kernel.lean import lean_axiom_policy_digest
+    from ..backends.kernel.wasm import KernelToolchainBinding
+
+    observed = KernelToolchainBinding(**toolchain)
+    metadata = toolchain["metadata"]
+    policy = lean_axiom_policy_digest(metadata["approved_axioms"], metadata["approved_imports"])
+    if (observed.to_dict() != toolchain or toolchain["plane"] != "native"
+            or observed.kernel_id != context["backend_id"] or observed.version != context["backend_version"]
+            or _verification_profile(context) != _CURRENT_LEAN_VERIFICATION_PROFILE
+            or not _CONTEXT_DIGEST_RE.fullmatch(metadata["native_identity_digest"])
+            or policy != context["axiom_policy_digest"] or policy != metadata["axiom_policy_digest"]):
+        raise LegalProofIntegrityError("whole-artifact toolchain differs from the declared proof policy")
+
+
+def _checked_coverage_scope(payload: dict[str, Any]) -> dict[str, Any]:
+    """Read the exact, nonempty formal scope committed to a whole-artifact key."""
+    from ..common.duckdb_proof_store import LEGAL_FORMAL_OBLIGATION_COVERAGE
+
+    flags = ("source_admission", "legal_admission", "corpus_admission")
+    if (payload["property"] != LEGAL_FORMAL_OBLIGATION_COVERAGE
+            or any(payload[name] is not False for name in flags)):
+        raise LegalProofIntegrityError("proof coverage is limited to formal obligations")
+    ids = payload["required_obligation_ids"]
+    if (not isinstance(ids, list) or not ids
+            or ids != sorted({_require_text(item, "obligation id") for item in ids})):
+        raise LegalProofIntegrityError("exact nonempty ordered obligation population required")
+    contexts = payload["complete_proof_contexts"]
+    if not isinstance(contexts, list) or not contexts:
+        raise LegalProofIntegrityError("complete proof context population required")
+    fields = _CONTEXT_FIELDS - {"expected_declaration", "expected_proposition"}
+    previous = None
+    for context in contexts:
+        if not isinstance(context, dict) or set(context) != fields:
+            raise LegalProofIntegrityError("closed whole-artifact context required")
+        checked = _checked_context_fields(context.copy(), retain_unpinned=False)
+        _check_coverage_toolchain(checked)
+        raw = _canonical_bytes(checked)
+        if previous is not None and previous >= raw:
+            raise LegalProofIntegrityError("noncanonical or duplicate coverage context")
+        previous = raw
+    return {name: payload[name] for name in (
+        "property", "required_obligation_ids", "complete_proof_contexts", *flags,
+    )}
+
+
+def _shadow_coverage_property(
+    scope: Mapping[str, Any], *, ir_digest: str, toolchain_digest: str, source_digest: str,
+    record_digest: str, legacy_digest: str, envelope_digest: str, envelope_size: int,
+) -> dict[str, Any]:
+    """Bind the summary to its exact legal record and independently keyed source."""
+    return dict(scope, shadow_binding=dict(
+        ir_digest=ir_digest, toolchain_digest=toolchain_digest, source_digest=source_digest,
+        record_digest=record_digest, legacy_digest=legacy_digest,
+        envelope_digest=envelope_digest, envelope_size=envelope_size,
+    ))
 
 
 def _binding_authority_matches_context(
@@ -901,7 +974,8 @@ class LegalProofCache:
             # detached canonical snapshot before inspecting or publishing it;
             # shallow nested mutations must not retain an earlier verified CID.
             record = LegalProofRecord.from_dict(record.to_dict())
-            envelope_bytes = _canonical_bytes(record.to_dict())
+            record_wire = record.to_dict()
+            envelope_bytes = _canonical_bytes(record_wire)
             bound = record.schema_version == LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION
             scope = record._formal_obligation_coverage() if bound else {}
             proved = bool(scope.get("complete_proof_contexts"))
@@ -924,6 +998,17 @@ class LegalProofCache:
                     _json_ready(item["context"]) for item in record.proof_bindings]}
                 key_args["ir"]["artifact_digest"] = record.artifact_digest
                 key_args["property_value"] = scope
+                if proved:
+                    from ..backends.cache_protocol import identity_digest
+                    from ..common.proof_cache import _legacy_digest
+
+                    key_args["property_value"] = _shadow_coverage_property(
+                        scope, ir_digest=identity_digest(key_args["ir"]),
+                        toolchain_digest=identity_digest(key_args["toolchain"]),
+                        source_digest=record.source_digest, record_digest=record.content_digest,
+                        legacy_digest=_legacy_digest(record_wire),
+                        envelope_digest=_sha256_digest(envelope_bytes), envelope_size=len(envelope_bytes),
+                    )
             key = repo.project_key(self._shadow_backend, **key_args)
             payload = dict(content_cid=record.content_cid, content_digest=record.content_digest,
                            profile=record.profile)
@@ -935,7 +1020,7 @@ class LegalProofCache:
                 trust_level="independently_checkable" if proved else "none",
                 kernel_accepted=proved, envelope_bytes=envelope_bytes,
                 envelope_content_id=record.content_cid,
-                legacy_payload=record.to_dict(), result_id=record.content_cid,
+                legacy_payload=record_wire, result_id=record.content_cid,
             )
         except Exception:
             pass

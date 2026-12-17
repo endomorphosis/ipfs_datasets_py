@@ -71,9 +71,30 @@ stores. Either way the worker and coordinator must agree on both.
 For current reuse the authority configuration in the proved result must
 match the digest of the selected context. Validate and compare a single
 snapshot of the dependency revisions. The coverage projection uses
-`bound-v2-coherent-coverage/v7`. A retained receipt can still be opened
+`bound-v2-coherent-coverage/v8`. A retained receipt can still be opened
 under its original identity. A missing or different configuration earns
 no current coverage, including after migration.
+
+The [unified proof store](../../common/duckdb_proof_store.py) checks
+the formal scope both when storing and when reading a positive legal
+aggregate. The required obligation IDs and the complete proof contexts
+must be nonempty, sorted and distinct. Every admission flag must be
+false. Three projections preserve different evidence.
+
+* A standalone summary must match the property selected by the caller.
+  A named toolchain profile supplies no executable observation.
+* The live [legal cache](../../legal_ir/proof_cache.py) commits its
+  source, IR, toolchain, record and envelope digests and byte count to
+  the property. Swapping records with identical obligations and context
+  now fails even after recomputing the entry checksum.
+* [Migration](../../common/duckdb_proof_migration.py) retains the
+  bindings. On readback, reconstruct the bound record and recompute its
+  original migration key, status, identifier and complete result payload.
+
+Keep earlier aggregates for inspection. Regenerate a current projection
+from the original proof record. Do not relabel a stored row. A coverage
+summary cannot grant theorem reuse. That still requires a verified
+record and the caller's exact expected context.
 
 After a whole-norm substitution, the original head predicate may have
 no remaining occurrences. The [preservation witness](../legal_native_ast_preservation.py)
@@ -779,7 +800,7 @@ receipt determines the actual executable and compiler version.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v7` and a result authority configuration digest matching the exact proof context. See [current acceptance rules](HANDOFF.md#one-lean-version-observation-per-proof) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v8` and a result authority configuration digest matching the exact proof context. See [current acceptance rules](HANDOFF.md#one-lean-version-observation-per-proof) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
 
 The Lean request reader passes translation fields to
 `KernelTranslationBinding` with their original JSON types. When supplied,

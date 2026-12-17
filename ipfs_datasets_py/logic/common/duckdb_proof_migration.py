@@ -1904,6 +1904,25 @@ def _normalize_legal_ir(
     )
 
 
+def _matches_migrated_legal_coverage(entry: UnifiedProofEntry, payload: dict[str, Any]) -> bool:
+    """Replay a projected v2 record through the original migration, without writing."""
+    from ..legal_ir.proof_cache import LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION, _normalize_artifact
+
+    artifact, _ = _normalize_artifact(payload["artifact"])
+    record = {name: payload[name] for name in (
+        "source_id", "source_digest", "profile", "artifact", "theorem_receipts",
+        "proof_bindings", "content_digest", "content_cid",
+    )}
+    # Each contributing proof was checked against the same record jurisdiction.
+    record.update(schema_version=LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION,
+                  artifact_digest=artifact.digest, artifact_cid=artifact.artifact_id,
+                  jurisdiction=payload["complete_proof_contexts"][0]["jurisdiction"])
+    expected = _normalize_legal_ir(RawLegacyRecord(record_index=0, line_number=0, payload=record))
+    return (expected.status is ResultStatus.PROVED and expected.key == entry.key
+            and expected.result_id == entry.result_id
+            and proof_store_content_digest(expected.result_payload) == proof_store_content_digest(payload))
+
+
 def normalize_legacy_record(
     record: RawLegacyRecord,
     *,

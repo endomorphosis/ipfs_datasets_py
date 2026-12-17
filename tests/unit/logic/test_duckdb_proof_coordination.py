@@ -92,6 +92,7 @@ from ipfs_datasets_py.logic.common.duckdb_proof_coordination import (
 )
 from ipfs_datasets_py.logic.common.duckdb_proof_store import (
     DUCKDB_PROOF_STORE_INTERFACE,
+    LEGAL_FORMAL_COVERAGE_VERSION,
     PROOFS_CATALOG_DDL,
     PROOFS_CATALOG_TABLES,
     DuckDBProofStore,
@@ -462,6 +463,8 @@ def test_coordinator_ceiling_cannot_replace_an_existing_proof():
 @pytest.mark.parametrize("version", [
     "legacy", "bound-v2", "bound-v2-coherent-coverage/v1", "bound-v2-coherent-coverage/v2",
     "bound-v2-coherent-coverage/v3", "bound-v2-coherent-coverage/v4",
+    "bound-v2-coherent-coverage/v5", "bound-v2-coherent-coverage/v6",
+    "bound-v2-coherent-coverage/v7", LEGAL_FORMAL_COVERAGE_VERSION,
 ])
 def test_coordinator_keeps_withheld_legal_rows_out_of_advisory_retry(version):
     from dataclasses import replace

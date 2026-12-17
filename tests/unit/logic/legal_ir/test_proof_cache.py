@@ -1574,6 +1574,7 @@ def test_artifact_coverage_requires_one_proof_context(variant, projection):
     ("bound-v2-coherent-coverage/v4", True),
     ("bound-v2-coherent-coverage/v5", True),
     ("bound-v2-coherent-coverage/v6", True),
+    ("bound-v2-coherent-coverage/v7", True),
 ])
 def test_old_aggregate_cache_authority_is_unusable_but_retained(legacy_version, had_complete_context):
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
@@ -2041,8 +2042,19 @@ def test_unified_get_eligibility_snapshot_after_actual_lookup(change, monkeypatc
         policy = {"max_trust_level": type(initial.trust_level).ADVISORY}
         replacement = original
     elif change == "result-authority":
-        different = next(value for value in type(original.result_authority) if value is not original.result_authority)
-        replacement = replace(original, result_authority=different, entry_digest="")
+        # Exercise the race with an admissible concurrent observation. A
+        # proved aggregate relabeled as SAT is refused by put itself.
+        from ipfs_datasets_py.logic.backends.results import (
+            CandidateResult, ResultAuthority as StoredAuthority, ResultStatus as StoredStatus,
+        )
+        from ipfs_datasets_py.logic.common.duckdb_proof_store import UnifiedProofEntry
+
+        pending = CandidateResult(
+            result_id="review:pending", backend_id=original.key.backend_id,
+            backend_version=original.key.backend_version, authority=StoredAuthority.CANDIDATE,
+            status=StoredStatus.UNKNOWN, reason="Independent recheck pending.",
+        )
+        replacement = UnifiedProofEntry.from_typed_result(original.key, pending, created_at=100.0)
     elif change == "equivalent-put":
         replacement = original
     store.put(initial, now=100.0)

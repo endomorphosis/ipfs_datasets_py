@@ -603,6 +603,31 @@ capability with an advisory version label and a valid unavailable
 failure. These tests reconstruct fictional records. They do not run
 Lean or change existing receipt or cache identities.
 
+## Replay the selected proof aggregate
+
+LIR-14 and LIR-15. Follow the [coverage checks](ARCHITECTURE.md#check-proof-configuration-and-expanded-predicates)
+when changing proof projections. Two different fictional sources using
+the same obligation names and context could exchange their evidence.
+The current shadow key binds the record and envelope to the source.
+The migration reader replays the carried proof chain. An invalid cached
+claim is withheld without replacing the row or calling a fresh producer.
+The previous v7 key could survive stripping the envelope fields, so
+v7 and earlier aggregate rows remain historical. Individual legal proof
+record CIDs and Lean verifier profiles are unchanged.
+
+A legal proof aggregate requires theorem authority and proved status.
+Other proof-like outcomes such as authorization and attestation cannot
+replace it. A lookup race test now writes a genuine pending candidate
+between lookup and return. Its former replacement relabeled a proved
+row as a satisfiability result, which is now refused at insertion.
+The pinned test module changed to cover both cases. The retained fixture
+and its earlier source hash remain available.
+
+A retained fictional Lean 4.34.1 record reopened under both projections.
+Each refused four independent edits and retained the original result.
+This was in-memory software replay. It establishes neither a new Lean
+execution nor managed SQL persistence or statutory approval.
+
 ## Check current proof coverage and the expanded signature
 
 LIR-14, LIR-17 and LIR-20. Use the [configuration and expansion checks](ARCHITECTURE.md#check-proof-configuration-and-expanded-predicates)
@@ -624,7 +649,7 @@ no new native qualification, managed SQL approval or statutory review.
 ## One Lean version observation per proof
 
 LIR-14 and LIR-15 use `lean-kernel-verification/v8` for new proofs and
-`bound-v2-coherent-coverage/v7` for current whole-artifact proof coverage.
+`bound-v2-coherent-coverage/v8` for current whole-artifact proof coverage.
 The generic adapter requires one complete version banner before dispatch
 and checks the same observation when replaying an accepted receipt.
 Four software controls previously let conflicting or split observations
