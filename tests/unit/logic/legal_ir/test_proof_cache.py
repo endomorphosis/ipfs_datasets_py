@@ -35,6 +35,7 @@ from ipfs_datasets_py.logic.legal_ir.adapter import LegalIRFormalizationAdapter
 from ipfs_datasets_py.logic.legal_ir.proof_cache import (
     LEGAL_PROOF_CACHE_INTERFACE,
     LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION,
+    LEGAL_PROOF_BINDING_SCHEMA_VERSION,
     LEGAL_PROOF_CONTEXT_SCHEMA_VERSION,
     build_legal_proof_binding,
     LEGAL_PROOF_CACHE_SCHEMA_VERSION,
@@ -557,6 +558,8 @@ def _bound_fixture(*, extra_obligation: bool = False,
                    source_aliases: dict[str, Any] | None = None,
                    sample: LegalSample | None = None,
                    obligation_id: str = "obligation:fictional-cache",
+                   reuse_context_overrides: dict[str, Any] | None = None,
+                   retained_wire: bool = False,
                    artifact: FormalizationArtifact | None = None):
     from ipfs_datasets_py.logic.backends.kernel import lean
     from ipfs_datasets_py.logic.backends.kernel.wasm import CapabilityPlane, KernelToolchainBinding
@@ -590,6 +593,8 @@ def _bound_fixture(*, extra_obligation: bool = False,
         dependency_versions={"fictional-definition": stable_digest({"definition": 1})},
         backend_id="lean", backend_version="fictional", toolchain=toolchain.to_dict(),
         expected_declaration="cache_fixture", expected_proposition="True", axiom_policy_digest=policy)
+    if reuse_context_overrides is not None:
+        context.update(reuse_context_overrides)
     claim = IRClaim(claim_id="claim:fictional-cache", declaration_id=artifact.declaration_id, statement="True",
         assumptions=artifact.assumptions, obligations=(obligation,), domain="legal", source_refs=(source_ref,),
         metadata={"artifact_digest": artifact.digest, "source_digest": artifact.declaration_digest,
@@ -619,8 +624,13 @@ def _bound_fixture(*, extra_obligation: bool = False,
             configuration_digest=stable_digest(context)), status=ResultStatus.PROVED,
         payload={"kernel_receipt": kernel.to_dict(), "fixture_only": True})
     receipt = ProofReceipt.issue(claim, request, attempt, result, receipt_id="receipt:fictional-cache", verifier="fictional-test")
-    binding = build_legal_proof_binding(artifact, receipt, claim=claim, request=request, attempt=attempt,
-                                      result=result, context=context)
+    if retained_wire:
+        binding = dict(schema_version=LEGAL_PROOF_BINDING_SCHEMA_VERSION, receipt_digest=receipt.digest,
+            artifact_digest=artifact.digest, source_digest=artifact.declaration_digest, claim=claim.to_dict(),
+            request=request.to_dict(), attempt=attempt.to_dict(), result=result.to_dict(), context=context)
+    else:
+        binding = build_legal_proof_binding(artifact, receipt, claim=claim, request=request, attempt=attempt,
+                                          result=result, context=context)
     return artifact, receipt, binding, context
 
 
@@ -657,6 +667,55 @@ def test_bound_proof_preserves_canonical_source_alias_reuse(aliases: dict[str, A
         theorem_receipts=(receipt,), proof_bindings=(binding,))
     assert record.theorem_receipt_results(expected_context=context,
         obligation_id=receipt.obligation_id) == (receipt,)
+
+
+@pytest.mark.parametrize("overrides", [
+    pytest.param({"interpretation_digest": "latest"}, id="mutable-interpretation"),
+    pytest.param({"dependency_versions": {"fictional-definition": "current"}},
+                 id="mutable-dependency"),
+])
+def test_current_legal_proof_reuse_requires_immutable_context_identifiers(overrides: dict[str, Any]) -> None:
+    # Prepare the entire claim, request, attempt, receipt and cache record from
+    # the same offered interpretation and dependency choices. Unchanged text
+    # such as "current" must not substitute for an immutable context pin.
+    with pytest.raises(LegalProofIntegrityError, match="immutable SHA-256"):
+        artifact, receipt, binding, context = _bound_fixture(reuse_context_overrides=overrides)
+        record = LegalProofRecord.build(artifact, profile="fictional-bound", jurisdiction="fictional",
+            theorem_receipts=(receipt,), proof_bindings=(binding,))
+        assert record.theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize("prefix", ("", "sha256:"), ids=("bare", "prefixed"))
+def test_current_legal_proof_reuse_preserves_digest_wire_forms(prefix: str) -> None:
+    interpretation = prefix + stable_digest({"fictional_interpretation": 1})
+    dependency_versions = {"fictional-definition": prefix + stable_digest({"definition": 1})}
+    artifact, receipt, binding, context = _bound_fixture(reuse_context_overrides={
+        "interpretation_digest": interpretation, "dependency_versions": dependency_versions,
+    })
+    record = LegalProofRecord.build(artifact, profile="fictional-bound", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,))
+    assert record.to_dict()["proof_bindings"][0]["context"] == context
+    assert context["interpretation_digest"] == interpretation
+    assert context["dependency_versions"] == dependency_versions
+    assert record.theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+def test_retained_unpinned_legal_proof_remains_readable_without_reuse_or_coverage(tmp_path: Path) -> None:
+    artifact, receipt, binding, context = _bound_fixture(
+        reuse_context_overrides={"dependency_versions": {"fictional-definition": "current"}},
+        retained_wire=True,
+    )
+    record = LegalProofRecord.build(artifact, profile="fictional-bound", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,))
+    root = tmp_path / "proof-cache"
+    cache = LegalProofCache(root=root)
+    cache.put(record)
+    reopened = LegalProofCache(root=root).get(record.content_cid)
+    assert reopened.to_dict() == record.to_dict()
+    assert reopened.theorem_receipts[0]["obligation_id"] == receipt.obligation_id
+    with pytest.raises(LegalProofIntegrityError, match="immutable SHA-256"):
+        reopened.theorem_receipt_results(expected_context=context)
+    assert reopened._formal_obligation_coverage()["complete_proof_contexts"] == []
 
 
 def _bound_record(*, extra_obligation: bool = False, native_resource_profile: dict[str, Any] | None = None):

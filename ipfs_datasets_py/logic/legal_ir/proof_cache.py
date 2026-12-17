@@ -72,6 +72,7 @@ _CURRENT_LEAN_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v8"
 
 _PROFILE_RE: Final = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 _DIGEST_RE: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
+_CONTEXT_DIGEST_RE: Final = re.compile(r"(?:sha256:)?[0-9a-f]{64}")
 _JURISDICTION_RE: Final = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 
 _RECORD_FIELDS: Final[frozenset[str]] = frozenset(
@@ -276,7 +277,12 @@ _BINDING_FIELDS: Final = frozenset({
 })
 
 
-def _proof_context(value: Any) -> dict[str, Any]:
+def _context_has_digest_pins(context: Mapping[str, Any]) -> bool:
+    pins = (context["interpretation_digest"], *context["dependency_versions"].values())
+    return all(_CONTEXT_DIGEST_RE.fullmatch(pin) is not None for pin in pins)
+
+
+def _proof_context(value: Any, *, retain_unpinned: bool = False) -> dict[str, Any]:
     """Normalize identities only; this never grants legal interpretation approval."""
     raw = dict(_as_mapping(value, "proof reuse context"))
     if set(raw) != _CONTEXT_FIELDS:
@@ -291,6 +297,8 @@ def _proof_context(value: Any) -> dict[str, Any]:
     for name, version in dependencies.items():
         _require_text(name, "dependency name")
         _require_text(version, "immutable dependency version")
+    if not retain_unpinned and not _context_has_digest_pins(raw):
+        raise LegalProofIntegrityError("proof interpretation and dependency versions require immutable SHA-256 digests")
     if not _as_mapping(raw["toolchain"], "toolchain profile"):
         raise LegalProofIntegrityError("an explicit toolchain profile is required")
     normalized = _json_ready(raw)
@@ -324,7 +332,9 @@ def _validate_proof_binding(
             or binding["artifact_digest"] != artifact.digest
             or binding["source_digest"] != artifact.declaration_digest):
         raise LegalProofIntegrityError("proof binding source/artifact/receipt identity differs")
-    context = _proof_context(binding["context"])
+    # Replay original bytes for custody. Reuse and coverage independently
+    # require immutable interpretation and dependency pins.
+    context = _proof_context(binding["context"], retain_unpinned=retain_archived_profile)
     if context["jurisdiction"] != jurisdiction:
         raise LegalProofIntegrityError("proof jurisdiction context differs")
     try:
@@ -638,11 +648,12 @@ class LegalProofRecord:
         obligation_by_receipt = {receipt.digest: receipt.obligation_id for receipt in self._theorem_receipt_headers()}
         coverage: dict[bytes, set[str]] = {}
         for binding in self.proof_bindings:
-            if _verification_profile(binding["context"]) != _CURRENT_LEAN_VERIFICATION_PROFILE:
+            context = _json_ready(binding["context"])
+            if (_verification_profile(context) != _CURRENT_LEAN_VERIFICATION_PROFILE
+                    or not _context_has_digest_pins(context)):
                 continue
             # The declaration and proposition are checked per receipt. All
             # other context identities must agree for their proofs to combine.
-            context = _json_ready(binding["context"])
             del context["expected_declaration"], context["expected_proposition"]
             coverage.setdefault(_canonical_bytes(context), set()).add(
                 obligation_by_receipt[binding["receipt_digest"]]
