@@ -319,11 +319,8 @@ class CanonicalSemanticRoundTripResult:
         if self.error is not None and not isinstance(self.error, CanonicalError):
             raise CanonicalContractError("roundtrip error must be canonical")
 
-        present = (
-            self.l1_result is not None,
-            self.t1_result is not None,
-            self.l2_result is not None,
-        )
+        stage_results = (self.l1_result, self.t1_result, self.l2_result)
+        present = tuple(result is not None for result in stage_results)
         if present not in {
             (False, False, False),
             (True, False, False),
@@ -353,12 +350,9 @@ class CanonicalSemanticRoundTripResult:
                 raise CanonicalContractError("T1 result is not bound to the source-withheld request")
             if not _bound_t1_trace(t1, ir_cid):
                 raise CanonicalContractError("T1 trace does not bind the L1 canonical IR and returned text")
-            if t1.status is not OperationStatus.SUCCESS and (
-                status is not t1.status
-                or self.terminal_stage != "t1_decompile"
-                or completed != ("l1_compile",)
-                or self.l2_result is not None
-                or self.error != _t1_failure_error(t1, ir_cid)
+            if (
+                t1.status is not OperationStatus.SUCCESS
+                and self.error != _t1_failure_error(t1, ir_cid)
             ):
                 raise CanonicalContractError("T1 failure is not bound to the L1 canonical IR and terminal stage")
         if self.l2_result is not None:
@@ -397,16 +391,9 @@ class CanonicalSemanticRoundTripResult:
                 self.terminal_stage != "complete"
                 or completed != CANONICAL_SEMANTIC_ROUNDTRIP_STAGES
                 or self.error is not None
-                or self.l1_result is None
-                or self.t1_result is None
-                or self.l2_result is None
                 or any(
-                    result.status is not OperationStatus.SUCCESS
-                    for result in (
-                        self.l1_result,
-                        self.t1_result,
-                        self.l2_result,
-                    )
+                    result is None or result.status is not OperationStatus.SUCCESS
+                    for result in stage_results
                 )
             ):
                 raise CanonicalContractError(
@@ -414,6 +401,31 @@ class CanonicalSemanticRoundTripResult:
                 )
         elif self.terminal_stage == "complete" or self.error is None:
             raise CanonicalContractError("non-successful roundtrip requires a stage and error")
+        elif self.terminal_stage in ("policy_validation", "component_validation"):
+            if completed or any(present) or status is not OperationStatus.FAILED:
+                raise CanonicalContractError("roundtrip preflight failure cannot include compiler stages")
+        else:
+            # A refused response may have been discarded at the request boundary.
+            # In either case only the preceding stages can have succeeded.
+            failed_index = CANONICAL_SEMANTIC_ROUNDTRIP_STAGES.index(self.terminal_stage)
+            if (
+                completed != CANONICAL_SEMANTIC_ROUNDTRIP_STAGES[:failed_index]
+                or any(
+                    result is None or result.status is not OperationStatus.SUCCESS
+                    for result in stage_results[:failed_index]
+                )
+                or any(present[failed_index + 1:])
+            ):
+                raise CanonicalContractError("roundtrip failure does not match the completed stage prefix")
+            terminal_result = stage_results[failed_index]
+            if terminal_result is None:
+                if status is not OperationStatus.FAILED:
+                    raise CanonicalContractError("roundtrip abstention requires the terminal stage result")
+            elif (
+                terminal_result.status is not status
+                or (self.terminal_stage != "t1_decompile" and terminal_result.error != self.error)
+            ):
+                raise CanonicalContractError("roundtrip failure does not match the terminal stage result")
 
     @property
     def model_call_count(self) -> int:
