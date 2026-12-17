@@ -1196,3 +1196,34 @@ def test_list_replay_uses_compiled_operators_and_source_children():
         assert key in code
     for k,v in u._LIST_SCOPE_MARKS.items():
         assert ('| "'+k+'" => some ("'+v+'",' in code)==(v not in ("priority","necessary"))
+
+
+def test_split_reference_matches_actual_target_kind_and_label():
+    cue="has the meaning"
+    text=cue+" given the term under section 2"
+    ref=dict(range=[text.index("section"),len(text)],span_sha256=d.sha(b"section 2"),
+             status="unique_address",destinations=[("m",2,0,0)])
+    t=dict(member="m",block=33,id="m:33:4",head={"text":"fruit"},node=3,owner=2,path=[1,2,3],
+           selector="inclusion",interpretation="inclusion",terminal="m:33:4",body_key=2,frame="h",
+           sequence=7,template_index=2,scope={},scope_key=2,frame_fact="test",cue={},phrase="pear",
+           chain=[],gap=None)
+    def link(items=(t,),source=ref,blocks=()):
+        return d._split_reference("fruit",text,len(cue),{"references":[source]},{("m","fruit"):items},blocks)
+    target=link()["selected"]
+    assert target["id"]=="m:33:4" and target["interpretation"]=="inclusion"
+    assert "same_sense" in target["conditions"]
+    assert link([])["gap"]=="missing_target"
+    assert link([t,t])["gap"]=="several_targets"
+    assert link(blocks={("m",33)})["gap"]=="dependent_reference"
+    assert link([dict(t,chain=["other"])])["gap"]=="dependent_reference"
+    assert link([dict(t,terminal=None)])["gap"]=="unresolved_direction"
+    assert link([dict(t,path=[7,8])])["gap"]=="missing_target"
+    with pytest.raises(ValueError,match="changed split locator"):
+        link(source=dict(ref,span_sha256="0"*64))
+
+
+def test_split_replay_rechecks_endpoints_and_both_possible_memberships():
+    src=d._shared_readback()
+    for fragment in ("USCodeSplitDefinitions.data","inspectTerm parts book.member","let op ← if seq",
+                     "evaluate (Point v h) t 0","recoverEnumeration parts","literal++carve++expand"):
+        assert fragment in src

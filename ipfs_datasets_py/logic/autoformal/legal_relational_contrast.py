@@ -5541,3 +5541,200 @@ theorem scoped_{key} (q : Qualifier) (a : Bool) (b h : Bool) :
 '''
     paths={"USCodeListScopes."+k:"USCodeListScopes.lean" for k in re.findall(r"^theorem (\w+)",code,re.M)}
     return code+"\nend USCodeListScopes\n"+"".join("#print axioms "+k+"\n" for k in paths),paths
+
+
+_DEFINITION_POLICIES=("literal","exclusion_first","inclusion_first")
+
+
+def _shared_readings(ops):
+    """Conjunctive siblings. Priority and extension are additional, optional interpretations."""
+    require(isinstance(ops,(list,tuple)) and 2<=len(ops)<=4 and all(k in _CONTEXT_OPS for k in ops)
+            and "equivalence" not in ops[1:],"unsupported shared head")
+    def union(indices):
+        return _binary_fold(["Item"+str(i) for i in indices],lambda a,b:"or("+a+", "+b+")") if indices else None
+    base=ops[0]=="equivalence"
+    plus=[i for i,k in enumerate(ops) if k=="inclusion"]
+    minus=[i for i,k in enumerate(ops) if k=="exclusion"]
+    # A head defined by inclusions alone is NOT closed to further members.
+    extra,excluded=union(plus),union(minus)
+    positive=union(([0] if base else [])+plus)
+    def remove(left,right):
+        return "and("+left+", not("+right+"))" if left and right else left
+    literal={}
+    for i,op in enumerate(ops):
+        term=_list_ontology(("definition",0,"collective",op,"",""))["printed"]
+        literal["clause"+str(i)]=term.replace("GroupMarker","Item"+str(i))
+    def alternative(exclusion_first):
+        if base:
+            if exclusion_first:
+                body=remove(positive,excluded)
+            else:
+                body=remove("Item0",excluded)
+                if extra:
+                    body="or("+body+", "+extra+")"
+            return {"amended_extent":"EquivalentClasses(HeadMarker, "+body+")"}
+        rules={}
+        if extra:
+            expr=remove(extra,excluded) if exclusion_first else extra
+            rules["add"]="SubClassOf("+expr+", HeadMarker)"
+        if excluded:
+            expr=excluded if exclusion_first else remove(excluded,extra)
+            rules["remove"]="DisjointClasses(HeadMarker, "+expr+")"
+        return rules
+    return dict(literal=literal,exclusion_first=alternative(True),inclusion_first=alternative(False))
+
+
+def _shared_truth(ops,values):
+    """Keep both candidate memberships, including the empty set when the hypotheses conflict."""
+    require(len(values)==len(ops) and all(type(b) is bool for b in values),"misbound item assignments")
+    no=any(v for v,k in zip(values,ops) if k=="exclusion")
+    yes=any(v for v,k in zip(values,ops) if k=="inclusion")
+    exact=ops[0]=="equivalence"
+    base=values[0] and exact
+    out={key:[] for key in _DEFINITION_POLICIES}
+    for h in (False,True):
+        out["literal"].append((not exact or h==base) and (not yes or h) and (not no or not h))
+        # In the absence of a complete base class these remain implications.
+        out["exclusion_first"].append(not h if no else h if yes else h==base if exact else True)
+        out["inclusion_first"].append(h if yes else not h if no else h==base if exact else True)
+    return out
+
+
+def _shared_arguments(ops):
+    """Test all assignments through the ontology parser, including the unassigned case."""
+    from itertools import product
+
+    rules=_shared_readings(ops)
+    query="ClassAssertion(HeadMarker, item)"
+    items=list(product((False,True),repeat=len(ops)))
+    trials=[dict(items=list(v),answers=_shared_truth(ops,v)) for v in items]
+    reports={}
+    totals=Counter()
+    for mode,claims in rules.items():
+        cases=[dict(context="open",premises=claims,query=query)]
+        for vs in items:
+            facts={}
+            for i,b in enumerate(vs):
+                key="Item"+str(i)
+                p=key if b else "not("+key+")"
+                facts["fact"+str(i)]=f"ClassAssertion({p}, item)"
+            cases.append(dict(context="".join(str(int(b)) for b in vs),premises={**claims,**facts},query=query))
+        request={"subject":"item","cases":cases}
+        report=compare_classifications(request)
+        readings=report["contexts"]
+        require(readings["open"]["joint_models"]>0 and readings["open"]["support"]=="neither",
+                "no arbitrary answer without a premise")
+        for case,row in zip(cases[1:],trials,strict=True):
+            r=readings[case["context"]]
+            witness=[r["counterexample"] is not None,r["witness"] is not None]
+            require(witness==row["answers"][mode] and bool(r["minimal_conflicts"])==(
+                    not any(witness))==(r["support"]=="both") and (mode=="literal" or any(witness)),
+                    "ontology and competing definition readings disagree")
+            totals[mode+":"+r["support"]]+=1
+            totals[mode+":alternative_positive"]+=len(r["positive_arguments"])>1
+            totals[mode+":alternative_negative"]+=len(r["negative_arguments"])>1
+        reports[mode]={"request":request,"contexts":readings}
+    for trial in trials:
+        literal,a,b=(trial["answers"][key] for key in _DEFINITION_POLICIES)
+        totals["assignments"]+=1
+        totals["priority_disagreement"]+=a!=b
+        totals["all_agree"]+=literal==a==b
+        require(not any(literal) or literal==a==b,"priority changed a consistent outcome")
+    return dict(ops=list(ops),trials=trials,profiles=reports,totals=dict(totals),membership_selected=False,
+                conflicts_in_law_asserted=False,closed_world=False,independent_review_required=False)
+
+
+_SHARED_LEAN=r'''import USCode
+import USCodeListScopes
+
+namespace USCodeSplitDefinitions
+open USCodeMeanings USCodeLists
+set_option autoImplicit false
+
+def data : String := include_str "split-definitions.tsv"
+
+def Literal (h b i x : Prop) : Prop :=
+  Means .equivalence h b ∧ Means .inclusion h i ∧ Means .exclusion h x
+
+def Carve (h b i x : Prop) : Prop := h ↔ (b ∨ i) ∧ ¬ x
+def Expand (h b i x : Prop) : Prop := h ↔ (b ∧ ¬ x) ∨ i
+
+theorem basePath {h b i x : Prop} (basis : b) (rule : Literal h b i x) : h :=
+  rule.1.mpr basis
+
+theorem extraPath {h b i x : Prop} (extra : i) (rule : Literal h b i x) : h :=
+  rule.2.1 extra
+
+theorem excludedPath {h b i x : Prop} (excluded : x) (rule : Literal h b i x) : ¬ h :=
+  rule.2.2 excluded
+
+theorem extensionClash {h b i x : Prop} (extra : i) (outside : ¬ b) (rule : Literal h b i x) :
+    False := outside (rule.1.mp (extraPath extra rule))
+
+theorem exclusionClash {h b i x : Prop} (basis : b) (excluded : x) (rule : Literal h b i x) :
+    False := excludedPath excluded rule (basePath basis rule)
+
+theorem twoPathsPossible : Literal True True True False :=
+  ⟨Iff.rfl, fun h => h, fun x => False.elim x⟩
+
+theorem retained {h b i x : Prop} (r : Literal h b i x) :
+    Carve h b i x ∧ Expand h b i x := by
+  have hx : h → ¬ x := fun a e => excludedPath e r a
+  exact ⟨⟨fun a => ⟨Or.inl (r.1.mp a),hx a⟩,fun w => w.1.elim r.1.mpr r.2.1⟩,
+    ⟨fun a => .inl ⟨r.1.mp a,hx a⟩,fun w => w.elim (fun p => r.1.mpr p.1) r.2.1⟩⟩
+
+theorem agreedOutsideOverlap {h b i x : Prop} (separate : i → ¬ x) :
+    Carve h b i x ↔ Expand h b i x := by
+  have map : (b ∨ i) ∧ ¬ x ↔ (b ∧ ¬ x) ∨ i :=
+    ⟨fun u => u.1.elim (fun a => .inl ⟨a,u.2⟩) .inr,
+     fun u => u.elim (fun w => ⟨.inl w.1,w.2⟩) (fun a => ⟨.inr a,separate a⟩)⟩
+  exact ⟨fun p => Iff.trans p map,fun p => Iff.trans p map.symm⟩
+
+theorem overlap {h b i x : Prop} (inc : i) (exc : x) (l : Carve h b i x)
+    (r : Expand h b i x) : False := (l.mp (r.mpr (.inr inc))).2 exc
+
+theorem eitherInterpretation (b i x : Prop) : (∃ h, Carve h b i x) ∧ (∃ h, Expand h b i x) :=
+  ⟨⟨_,Iff.rfl⟩,⟨_,Iff.rfl⟩⟩
+
+theorem incomplete : (Means .inclusion True False ∧ Means .exclusion True False) ∧
+                      (Means .inclusion False False ∧ Means .exclusion False False) :=
+  ⟨⟨fun h => False.elim h,fun h => False.elim h⟩,⟨fun h => h,fun h => False.elim h⟩⟩
+end USCodeSplitDefinitions
+'''
+
+
+def shared_definition_proofs(demand):
+    """Check every missing-fact case, assignment and policy. Reuse exact closed statements only."""
+    import re
+    module="USCodeSplitDefinitions"
+    paths={module+"."+s:module+".lean" for s in re.findall(r"^theorem (\w+)",_SHARED_LEAN,re.M)}
+    lines=[_SHARED_LEAN,*("#print axioms "+s for s in paths),"namespace "+module]
+    reports={}
+    proved={}
+    require(demand and all(type(n) is int and n>0 for n in demand.values()),"no shared definition demand")
+    for ops,uses in sorted(demand.items()):
+        require(type(ops) is tuple,"operator tuple required")
+        result=_shared_arguments(ops)
+        jobs=[]
+        checks={}
+        for mode,sub in result["profiles"].items():
+            for case in sub["request"]["cases"]:
+                key=case["context"]
+                proofs,_=prepare_classification_checks(dict(subject="item",cases=[case]))
+                require(proofs["contexts"][key]==sub["contexts"][key] and proofs["claims"] and
+                        not proofs["independent_review_required"] and not proofs["retractions_applied"],
+                        "different classification witness")
+                label=mode+"/"+key
+                checks[label]=proofs["request_sha256"]
+                for claim in proofs["claims"]:
+                    statement=claim["statement"]
+                    if statement not in proved:
+                        name="evidence"+str(len(proved))
+                        target=module+"."+name
+                        lines.extend(["theorem "+name+" : "+statement+" := by decide","#print axioms "+target])
+                        paths[target]=module+".lean"
+                        proved[statement]=target
+                    jobs.append(dict(claim,target=proved[statement],context=label))
+        reports["/".join(ops)]={**result,"uses":uses,"proofs":jobs,"profile":proofs["profile"],
+            "checked_cases":checks}
+    return "\n".join(lines+["end "+module,""]),paths,reports

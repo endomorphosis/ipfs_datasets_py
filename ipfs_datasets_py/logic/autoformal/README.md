@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Multi-clause definitions](docs/guides/uscode_source_coordinates.md#one-term-with-several-definition-clauses)
+compare literal accumulation with two priority readings and show
+how the conclusions change when facts are withheld.
+
 [List scopes](docs/guides/uscode_source_coordinates.md#scope-over-lists)
 compare competing attachments with the same child facts and track
 the difference between an inactive rule and an active conflict.

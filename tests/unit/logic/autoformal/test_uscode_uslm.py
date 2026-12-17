@@ -538,3 +538,33 @@ def test_unscoped_head_and_bad_parameters():
     for s,b in (("Under this title",1),("In this\nchapter",False),(" After notification",True)):
         with pytest.raises(ValueError):
             u.list_scope(s,continuation=b)
+
+
+def test_definition_head_shared_by_siblings():
+    lead="In this chapter, the term “label”"
+    group=["means an item","includes fresh fruit","does not include a stone"]
+    r=u.distributed_definition(lead,group,join="and",continuation=False)
+    assert r["status"]=="hypothesis" and lead[slice(*r["head"])]=="label"
+    assert r["prefix"]=="In this chapter, " and "local_restriction" in r["assumptions"]
+    assert [z["direction"] for z in r["clauses"]]==["equivalence","inclusion","exclusion"]
+    for piece,q in zip(group,r["clauses"],strict=True):
+        assert piece[slice(*q["cue"])]+" "+piece[slice(*q["body"])]==piece
+    assert u.distributed_definition(lead,group,join="or",continuation=False)["gap"]=="nonconjunctive"
+    assert u.distributed_definition(lead,group,join="and",continuation=True)["status"]=="open"
+    assert u.distributed_definition("The term",group,join="and",continuation=False) is None
+
+
+@pytest.mark.parametrize("first,second,gap",[
+    ("has the meaning in section 5","includes the following","reference"),
+    ("means an item","means a fruit","several_or_late_bases"),
+    ("includes a stone","shall mean a fruit","several_or_late_bases"),
+    ("means an item","may include fruit","unknown_direction"),
+    ("includes","includes all berries","empty_or_attached_body"),
+])
+def test_split_definition_open_cases(first,second,gap):
+    r=u.distributed_definition('"test"',[first,second],join="and",continuation=False)
+    if gap=="reference":
+        assert r["clauses"][0]["direction"]==gap
+        assert "reference_transport" in r["assumptions"]
+    else:
+        assert r["status"]=="open" and r["gap"]==gap

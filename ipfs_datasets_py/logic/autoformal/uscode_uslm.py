@@ -2571,3 +2571,70 @@ def list_scope(text,*,continuation):
     return dict(record,status="hypothesis",qualifier="exception" if kind=="exception" else "condition",
             restricted=[a+1,len(text)],cautions=sorted(warnings),
             context_cues=context.source_cues(text),shielded=[[s["char_start"],s["char_end"]] for s in spans])
+
+
+# A quoted term on its own line may take its operators from the children.
+# Keep the original coordinates. Conjoining these children with the existing
+# one-head, one-complement translation can yield an impossible shared class.
+_SHARED_HEAD=re.compile(r'(?:(?:the |a |an )?term )?(?:“(?P<curly>[^“”]{1,180})”|'
+        r'"(?P<straight>[^"]{1,180})")$',re.I)
+_SHARED_REF=re.compile(r"^(?:has|shall have) the (?:same )?meaning\b",re.I)
+
+
+def distributed_definition(lead,items,*,join,continuation):
+    """Return explicit open gaps for mixed or nondefinitional predicate lists."""
+    from . import uscode_definitions as d
+    require(isinstance(lead,str) and isinstance(items,(list,tuple)) and 2<=len(items)<=61 and
+            all(type(s) is str and s and s==s.strip() and not re.search(r"[\t\n\r\0]",s) for s in (lead,*items))
+            and type(continuation) is bool and join in (None,"","and","or"),"bad split definition")
+    match=_SHARED_HEAD.search(lead)
+    if not match or (match.start() and lead[match.start()-1]!=" "):
+        return None
+    label="curly" if match["curly"] else "straight"
+    row={"head":list(match.span(label)),"prefix":lead[:match.start()]}
+    def gap(name):
+        return dict(row,status="open",gap=name)
+    if continuation:
+        return gap("additional_clause")
+    if join!="and":
+        return gap("nonconjunctive")
+    if not match[label].strip() or match[label]!=match[label].strip():
+        return gap("blank_or_padded_head")
+    if any(c in row["prefix"] for c in '“”"'):
+        return gap("several_labels")
+    if row["prefix"] and not row["prefix"].endswith(", "):
+        return gap("intervening_phrase")
+    clauses=[]
+    warnings={"complement_meaning","outer_context","shared_membership","priority_unresolved"}
+    if row["prefix"]:
+        warnings.add("local_restriction")
+    for text in items:
+        ref=_SHARED_REF.match(text)
+        if ref:
+            end=ref.end()
+            op="reference"
+            warnings.add("reference_transport")
+        else:
+            # Require the original split to be accepted by the lexical
+            # definition owner after restoring just the quote and space.
+            left=lead[match.start(label)-1:]+" "
+            cue=d._CUE.match(left+text)
+            if not cue or cue.start("cue")!=len(left) or cue["cue"].lower() not in d._OPERATORS:
+                return gap("unknown_direction")
+            end=len(cue["cue"])
+            op=d._OPERATORS[cue["cue"].lower()]
+        if text[end:end+1]!=" " or not text[end+1:].strip():
+            return gap("empty_or_attached_body")
+        if len(text.encode())>d._MAX_LITERAL_BYTES:
+            return gap("oversize")
+        clauses.append({"cue":[0,end],"direction":op,"body":[end+1,len(text)]})
+        if _INNER_NEGATION.search(text[end+1:]):
+            warnings.add("embedded_negative")
+        if re.search(r'\b(?:or|and|if|unless|except|but|only|when|where)\b',text[end+1:],re.I):
+            warnings.add("internal_condition_or_coordination")
+    ops=[z["direction"] for z in clauses]
+    if "reference" in ops[1:] or "equivalence" in ops[1:]:
+        return gap("several_or_late_bases")
+    if len(ops)>4:
+        return gap("alternatives_bound")
+    return dict(row,status="hypothesis",clauses=clauses,assumptions=sorted(warnings))

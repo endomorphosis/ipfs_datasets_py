@@ -9177,3 +9177,384 @@ def local_list_scopes(*,list_scopes,list_scopes_sha256,**local):
             and counts["uses"]==counts["block_uses"] and counts["observed_rows"]==record["dispatch"]["rows"]==
                 counts["uses"]+2*counts["hypothesis"]+counts["control_rows"],"changed scope inventory")
     return record,objects,exe
+
+
+_SPLIT_DEFINITIONS="legal-uslm-split-definitions/v1"
+
+
+def _split_reference(label,text,end,navigation,by_name,pieces):
+    """Conditional transport needs a direct locator and unique, nonrecursive terminal."""
+    references=[z for z in (navigation or {}).get("references",()) if end<z["range"][0]
+                and z["range"][1]<=len(text)]
+    row=dict(references=references,gap="unresolved_locator",selected=None)
+    if len(references)!=1 or references[0]["status"]!="unique_address":
+        return row
+    ref=references[0]
+    a,b=ref["range"]
+    require(0<=a<b<=len(text) and ref["span_sha256"]==sha(text[a:b].encode()),"changed split locator")
+    phrase=text[end+1:]
+    form=_reference_form(phrase,end+1,ref)
+    names=_RENAMED.findall(phrase)
+    if len(names)>1 or not names and re.search('[“”"]',phrase) or form not in (
+            "direct_candidate","parenthetical_candidate"):
+        return dict(row,gap="qualified_reference",form=form)
+    lookup=names[0] if names else label
+    options=[t for m,node,_,_ in ref["destinations"] for t in by_name.get((m,lookup),()) if node in t["path"]]
+    row.update(form=form,lookup=lookup,targets=[t["id"] for t in options])
+    if len(options)!=1:
+        return dict(row,gap="several_targets" if options else "missing_target")
+    t,=options
+    if (t["member"],t["block"]) in pieces or t["chain"]:
+        return dict(row,gap="dependent_reference")
+    if not t["terminal"] or t["gap"] or t["interpretation"]=="unresolved":
+        return dict(row,gap="unresolved_direction")
+    require(t["head"]["text"]==lookup and t["terminal"]==t["id"] and t["interpretation"]==t["selector"]
+            and set(t["path"]) and t["body_key"] is not None,"missing reference endpoint")
+    return dict(row,gap=None,selected=dict(id=t["id"],term_sha256=sha(wire(t)),sequence=t["sequence"],
+        interpretation=t["interpretation"],terminal=t["terminal"],frame=t["frame"],template=t["template_index"],
+        body_key=t["body_key"],scope=t["scope"],head=t["head"],scope_key=t["scope_key"],frame_fact=t["frame_fact"],
+        member=t["member"],node=t["node"],owner=t["owner"],cue=t["cue"],phrase=t["phrase"],
+        lemma="USCodeMeanings.changeName",conditions=["same_sense","applicable_target","complete_reference"]))
+
+
+def _shared_candidate(r,link,material,by_name,templates):
+    """Bind every child individually. Never use an unresolved reference as a predicate."""
+    from . import legal_relational_contrast as contrast
+
+    ctx=material[r["block"]][0]
+    m=ctx.member
+    n=len(r["children"])
+    top,*pieces=r["pieces"][:n+1]
+    lead=ctx.row["text"][:top["stop"][0]]
+    items=[material[z["block"]][0].row["text"][:z["stop"][0]] for z in pieces]
+    choice=u.distributed_definition(lead,items,join=r["connective"],continuation=bool(r["continuation"]))
+    if not choice:
+        return None
+    head=_span(lead,*choice["head"])
+    row={**_LIMITS,**{k:r[k] for k in ("id","block","owner","node","member","split","sha256")},
+        "heading":lead,"head":head,"prefix":choice["prefix"],"scope":_scope(ctx,choice["prefix"],{}),
+        "connector":r["connective"],"group_sha256":link["record_sha256"],"binding_sha256":sha(wire(link)),
+        "previous":r["gap"],"status":choice["status"],"clauses":[]}
+    if choice["status"]=="open":
+        return dict(row,gap=choice["gap"])
+    local={(m,z["block"]) for z in r["pieces"]}
+    require(r["id"]==ctx.key and len(local)==n+1 and r["connective"]=="and" and
+            top["sha256"]==ctx.row["sha256"]==r["sha256"] and sha(wire(r))==link["record_sha256"],
+            "split definition has a different parent")
+    ops=[]
+    head_id="h"+sha(wire([ctx.key,head]))
+    for j,(piece,text,reading) in enumerate(zip(pieces,items,choice["clauses"],strict=True)):
+        inst=material[piece["block"]]
+        op=reading["direction"]
+        begin,end=reading["cue"]
+        t=dict(id=inst[0].key,block=piece["block"],node=piece["node"],slot="Item"+str(j),
+               cue=_span(text,begin,end),body=_span(text,*reading["body"]),sha256=piece["sha256"],
+               source_join=piece["source_join"],reference=None)
+        require(t["cue"]["text"]+" "+t["body"]["text"]==text and inst[0].row["sha256"]==t["sha256"]
+                and inst[0].path[:-1]==ctx.path and inst[0].row["owner"]==r["owner"],"different split predicate")
+        if op=="reference":
+            ref=_split_reference(head["text"],text,end,inst[3],by_name,local)
+            t["reference"]=ref
+            if ref["gap"]:
+                return dict(row,status="open",gap=ref["gap"],reference=ref)
+            op=ref["selected"]["interpretation"]
+            require(j==0 and templates[op]["index"]==ref["selected"]["template"],"wrong reference direction")
+        else:
+            require(op==_OPERATORS.get(t["cue"]["text"].lower()),"different child direction")
+        f=templates[op]
+        require(f["program"]==["definition",0,"collective",op,"",""] and
+                set(f["markers"])=={"HeadMarker","GroupMarker"},"unrelated definition mapping")
+        target="b"+sha(wire([t["id"],t["body"],t["reference"]]))
+        symbols=dict(head=head_id,context="c"+sha(wire([ctx.key,row["scope"]])),
+            body=target,origin="p"+t["sha256"],reading=op)
+        fact,_=contrast._slot_frame("o"+sha(wire([ctx.key,t["id"],j])),symbols)
+        t.update(op=op,frame_fact=fact,slots={"HeadMarker":head_id,"GroupMarker":target},
+                 formula_sha256=sha(wire(f)),index=f["index"],projections=f["projections"],lean=f["lean"])
+        ops.append(op)
+        row["clauses"].append(t)
+    return dict(row,programs=ops,comparison="/".join(ops),pieces=r["pieces"],assumptions=choice["assumptions"],
+                priority_selected=False,common_label_assumed=True,graph_symbol=head_id)
+
+
+def _shared_line(row,r,link,material):
+    original,answer=_enumeration_line(r,material,link["group"],link["indices"])
+    _,m,b,g,ids,sizes,n,k,*coords=original.decode().removesuffix("\n").split("\t")
+    require((m,int(b),k,coords)==(row["member"],row["block"],"group",["0"]*6)
+            and len(row["clauses"])==int(n) and sha(original)==link["line_sha256"]
+            and sha(answer)==link["readback_sha256"],"different split definition source")
+    head=row["head"]
+    cuts=[]
+    fields=[]
+    def slot(s):
+        return [s["utf8_start"],s["utf8_end"],s["text"]]
+    for t in row["clauses"]:
+        ref=t["reference"]
+        seq=str(ref["selected"]["sequence"]) if ref else "-"
+        cuts.append(str(t["cue"]["char_end"])+":"+seq)
+        fields.extend([t["id"],t["index"],t["op"],seq,ref["selected"]["id"] if ref else "-",*slot(t["cue"]),*slot(t["body"])])
+    return (_tsv("D",m,b,g,ids,sizes,n,head["char_start"],head["char_end"],",".join(cuts)),
+            _tsv("D",row["id"],*slot(head),*fields)+answer)
+
+
+def _shared_tables(controls):
+    from . import legal_relational_contrast as contrast
+    def bits(values):
+        return "".join(str(int(v)) for v in values)
+    for key,row in sorted(controls.items()):
+        for case in row["trials"]:
+            facts=bits(case["items"])
+            values="".join(bits(case["answers"][k]) for k in contrast._DEFINITION_POLICIES)
+            yield _tsv("T",key,facts),_tsv("T",key,facts,values)
+
+
+def _split_sweep(local,out):
+    from . import legal_relational_contrast as contrast
+    src=_modal_sources(local)
+    previous=src.header("list_scopes")
+    path=local["list_scopes"]/"blocks.tsv"
+    require(file_sha(path)==previous["files"]["blocks.tsv"],"wrong shared definition baseline")
+    with path.open("rb") as f:
+        gaps={(m,int(b)) for m,b,_,_,done,blank in (line.decode().rstrip("\n").split("\t") for line in f)
+              if done==blank=="0"}
+    require(len(gaps)==previous["counts"]["untouched_nonempty"],"incomplete shared definition baseline")
+    terms=defaultdict(list)
+    for term in _meaning_records(local["meanings"],local["meanings_sha256"],local=local):
+        terms[term["member"],term["head"]["text"]].append(term)
+    templates=src.json("meanings","formulas.json")
+    counts,demand,additions=Counter(),Counter(),Counter()
+    ledger,answers,targets=bytearray(),defaultdict(bytearray),defaultdict(bytearray)
+    with (out/"inventory.jsonl").open("xb") as f,(out/"terms.flr").open("xb") as facts:
+        for r,link,material,_,_ in _anonymous_enumerations(local,src):
+            if (r["member"],r["block"]) not in gaps:
+                continue
+            counts["introductions"]+=1
+            row=_shared_candidate(r,link,material,terms,templates)
+            if not row:
+                continue
+            f.write(wire(row))
+            counts["enrolled"]+=1
+            counts[row["status"]]+=1
+            if row["status"]=="open":
+                counts["gap:"+row["gap"]]+=1
+                continue
+            demand[tuple(row["programs"])]+=1
+            counts["split:"+str(row["split"])]+=1
+            counts["references"]+=any(t["reference"] for t in row["clauses"])
+            counts["block_uses"]+=len(row["pieces"])
+            counts["clauses"]+=len(row["clauses"])
+            for piece in row["pieces"]:
+                additions[r["member"],piece["block"]]+=1
+            for t in row["clauses"]:
+                facts.write((t["frame_fact"]+"\n").encode())
+                counts["direction:"+t["op"]]+=1
+                if t["reference"]:
+                    counts["transport:"+t["op"]]+=1
+                    dest=t["reference"]["selected"]
+                    h,cue=dest["head"],dest["cue"]
+                    targets[dest["member"]].extend(_tsv("R",dest["sequence"],dest["interpretation"],"T",
+                        dest["id"],dest["node"],dest["owner"] or 0,h["utf8_start"],h["utf8_end"],h["text"],
+                        cue["utf8_start"],cue["utf8_end"],cue["text"],dest["phrase"],dest["frame_fact"]))
+            line,read=_shared_line(row,r,link,material)
+            ledger.extend(line)
+            answers[row["member"]].extend(read)
+    with (out/"blocks.tsv").open("xb") as f:
+        f.writelines(_construction_blocks(local["list_scopes"],previous,additions,counts,total="block_uses"))
+    code,paths,controls=contrast.shared_definition_proofs(dict(demand))
+    counts.update(schedules=len(controls))
+    for sc in controls.values():
+        counts["argument_cases"]+=len(sc["checked_cases"])
+        counts["argument_checks"]+=len(sc["proofs"])
+        counts["profiles"]+=len(sc["profiles"])
+        counts["assignments"]+=len(sc["trials"])
+        counts["possible_literal_conflict"]+=sc["uses"]*bool(sc["totals"].get("literal:both"))
+        counts["possible_priority_change"]+=sc["uses"]*bool(sc["totals"].get("priority_disagreement"))
+        counts.update({"test:"+k:v for k,v in sc["totals"].items()})
+    tests,expected=bytearray(),bytearray()
+    for line,result in _shared_tables(controls):
+        tests.extend(line)
+        expected.extend(result)
+    tests.extend(ledger)
+    for m in u.member_names():
+        expected.extend(answers.pop(m,b""))
+        expected.extend(targets.pop(m,b""))
+    require(not answers and not targets,"unbound reference book")
+    counts.update(observed_rows=expected.count(b"\n"))
+    require(counts["assignments"]==counts["test:assignments"] and
+            counts["observed_rows"]==counts["block_uses"]+2*counts["hypothesis"]+counts["assignments"]+counts["references"]
+            and counts["enrolled"]==counts["hypothesis"]+counts["open"] and counts["hypothesis"]>0
+            and counts["block_uses"]==counts["hypothesis"]+counts["clauses"],"split coverage drift")
+    (out/"split-definitions.tsv").write_bytes(tests)
+    (out/"controls.json").write_bytes(wire(controls))
+    files={k:file_sha(out/k) for k in ("blocks.tsv","inventory.jsonl","split-definitions.tsv","terms.flr","controls.json")}
+    return code,paths,files,bytes(tests),bytes(expected),counts
+
+
+def _shared_readback():
+    return (_scope_readback().split("def gateOf")[0].replace(
+        "import USCodeListScopes","import USCodeSplitDefinitions")+r'''
+def sharedValues (line : List String) : Option String := do
+  let ["T",key,assignment] := line | none
+  let ops := (key.splitOn "/").toArray
+  let facts := (← assignment.toList.mapM binary).toArray
+  guard (ops.size == facts.size && ops.size ≥ 2 && ops.size ≤ 4)
+  let mut yes := false
+  let mut no := false
+  let mut exactClass := false
+  let mut base := false
+  let mut literal := ""
+  for h in [false,true] do
+    let mut result := true
+    for i in [:ops.size] do
+      let op ← ops[i]?
+      let v ← facts[i]?
+      let t ← formulas[← opKey op]?
+      result := result && evaluate (Point v h) t 0
+      if op == "inclusion" then yes := yes || v
+      if op == "exclusion" then no := no || v
+      if op == "equivalence" then
+        guard (i == 0)
+        exactClass := true
+        base := v
+    literal := literal ++ encodeBit result
+  let mut carve := ""
+  let mut expand := ""
+  for h in [false,true] do
+    let a := if exactClass then h == ((base || yes) && !no)
+             else (!yes || no || h) && (!no || !h)
+    let b := if exactClass then h == ((base && !no) || yes)
+             else (!yes || h) && (!no || yes || !h)
+    carve := carve ++ encodeBit a
+    expand := expand ++ encodeBit b
+  return String.intercalate "\t" ["T",key,assignment,literal++carve++expand]
+
+def sharedBody (parts : Array Segment) (terms : Array (List String))
+    (line : List String) : Option String := do
+  let ["D",m,b,g,ids,sizes,count,x,y,cuts] := line | none
+  let [start,n,a,z] ← [b,count,x,y].mapM String.toNat? | none
+  let limits := (← (sizes.splitOn ",").mapM String.toNat?).toArray
+  let directions := (cuts.splitOn ",").toArray
+  guard (limits.size == n+1 && directions.size == n && n ≤ 4)
+  let old ← recoverEnumeration parts (["L",m,b,g,ids,sizes,count,"group"] ++ List.replicate 6 "0")
+  let ["L",_,_,_,join,_,_,_] := ((old.splitOn "\t").take 8) | none
+  guard (join == "and")
+  let p ← parts[start-1]?
+  let endHead ← limits[0]?
+  let s := (p.words.take endHead).toString
+  guard (0 < a && a < z && z+1 == s.length &&
+      ((sliceRole s (a-1) a == "“" && sliceRole s z (z+1) == "”") ||
+       (sliceRole s (a-1) a == "\"" && sliceRole s z (z+1) == "\"")))
+  let mut fields := ["D",m++":"++b] ++ role s a z
+  for i in [:n] do
+    let [lastCue,seq] := (← directions[i]?).splitOn ":" | none
+    let cut ← lastCue.toNat?
+    let child ← parts[start+i]?
+    let stop ← limits[i+1]?
+    let text := (child.words.take stop).toString
+    guard (0 < cut && cut+1 < stop && sliceRole text cut (cut+1) == " ")
+    let word := (sliceRole text 0 cut).toLower
+    let mut endpoint := "-"
+    if seq != "-" then
+      let (member :: loc :: hs :: _) ← terms[← seq.toNat?]? | none
+      endpoint := member++":"++loc++":"++hs
+    let op ← if seq == "-" then definitional word else do
+      guard (i == 0 && ["has the meaning","has the same meaning","shall have the meaning",
+                        "shall have the same meaning"].contains word)
+      let [_,_,_,_,_,_,_,_,_,_,_,body,direction,via] ← terms[← seq.toNat?]? | none
+      guard (body != "-" && via == "-")
+      pure direction
+    let index ← opKey op
+    guard (index < 3 && (i == 0 || op != "equivalence"))
+    let _ ← validTemplate op index
+    fields := fields ++ [m++":"++toString (start+i+1),toString index,op,seq,endpoint] ++
+        role text 0 cut ++ role text (cut+1) stop
+  return String.intercalate "\t" fields ++ "\n" ++ old
+
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut terms := #[]
+    for row in USCodeMeanings.data.toSlice.split '\n' do
+      if let "T" :: j :: fields := row.toString.splitOn "\t" then
+        unless j.toNat? == some terms.size do throw (IO.userError "term ordering")
+        terms := terms.push fields
+    let mut groups : Std.HashMap String (Array (List String)) := {}
+    let mut refs : Std.HashMap String (Array Nat) := {}
+    for row in USCodeSplitDefinitions.data.toSlice.split '\n' do
+      if row.isEmpty then continue
+      let line := row.toString.splitOn "\t"
+      match line with
+      | "D" :: member :: _ =>
+        groups := groups.alter member (fun v => some ((v.getD #[]).push line))
+        let some cuts := line.getLast? | throw (IO.userError "missing directions")
+        for spec in cuts.splitOn "," do
+          let [_,seq] := spec.splitOn ":" | throw (IO.userError "invalid binding")
+          if seq == "-" then continue
+          let some j := seq.toNat? | throw (IO.userError "invalid reference index")
+          let some (target :: _) := terms[j]? | throw (IO.userError "missing target term")
+          refs := refs.alter target (fun v => some ((v.getD #[]).push j))
+      | _ =>
+        let some result := sharedValues line | throw (IO.userError "invalid assignment")
+        h.putStrLn result
+    for book in books do
+      let rows := groups.getD book.member #[]
+      let links := refs.getD book.member #[]
+      if !rows.isEmpty || !links.isEmpty then
+        let parts ← book.foldM #[] appendPart
+        for row in rows do
+          let some result := sharedBody parts terms row |
+            throw (IO.userError ("invalid split definition " ++ String.intercalate ":" (row.take 3)))
+          h.putStrLn result
+        for j in links do
+          let some (_ :: rest) := terms[j]? | throw (IO.userError "missing reference")
+          let some (item,original) := inspectTerm parts book.member j rest |
+            throw (IO.userError "invalid transported term")
+          h.putStrLn ("R\t"++toString j++"\t"++opName item.direction++"\t"++original)
+      groups := groups.erase book.member
+      refs := refs.erase book.member
+      IO.println book.member
+    unless groups.isEmpty && refs.isEmpty do throw (IO.userError "extra definition")
+''')
+
+
+def build_split_definitions(*,out,**local):
+    """Bind separate equivalence, inclusion and exclusion clauses on shared labels."""
+    from . import legal_relational_contrast as contrast, corpus_index as index
+    from ..parsers import description_logic, flogic
+
+    parent,objects,exe=local_list_scopes(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    code,paths,files,table,expected,counts=_split_sweep(local,out)
+    imported=_import_local({**objects,"split-definitions.tsv":table},code,paths,executable=exe,
+                    binaries=parent["binaries"],module="USCodeSplitDefinitions",out=out)
+    replay=(_compiled_replay(objects,receipt=imported,script_source=_shared_readback(),
+                expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_SPLIT_DEFINITIONS,**_tree_pins(local),**_LIMITS,**imported,
+        "counts":counts,"objects":len(objects),"files":files,"imports_include_data":True,
+        "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+        "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,index,contrast,description_logic,flogic)},
+        "scope":"Shared membership is stipulated per list. Every child extension is a free unary predicate. "
+          "Literal, inclusion-priority and exclusion-priority readings are contrasted under every assignment. "
+          "References require additional sense and context assumptions. No legal conflict is established.",
+        "independent_review_required":False,"retractions_applied":False,"priority_selected":False,
+        "import_passed":imported["passed"],"dispatch":replay,
+        "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_split_definitions(*,split_definitions,split_definitions_sha256,**local):
+    parent,objects,exe=local_list_scopes(**local)
+    record=_checked_capture(split_definitions,split_definitions_sha256,
+        parent={**_tree_pins(local),"source_archive":parent["source_archive"]},
+        schema=_SPLIT_DEFINITIONS,module="USCodeSplitDefinitions",binaries=parent["binaries"],inputs=objects)
+    counts=record["counts"]
+    require(record["dispatch"]["source_sha256"]==sha(_shared_readback().encode())
+            and not record["independent_review_required"] and not record["retractions_applied"]
+            and not record["priority_selected"] and counts["previous_blocks"]==parent["counts"]["attached_blocks"]
+            and counts["gained"]+counts["untouched_nonempty"]==parent["counts"]["untouched_nonempty"]
+            and counts["enrolled"]==counts["hypothesis"]+counts["open"]
+            and counts["uses"]==counts["hypothesis"]+counts["clauses"]
+            and counts["observed_rows"]==record["dispatch"]["rows"]==counts["uses"]+2*counts["hypothesis"]+
+                counts["assignments"]+counts["references"],"changed shared definition inventory")
+    return record,objects,exe

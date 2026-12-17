@@ -906,6 +906,13 @@ def release_main(argv: list[str]) -> int:
     def power_options():
         return dict(**quantity_options(),powers=args.powers,powers_sha256=args.powers_sha256)
     power_inputs(commands.add_parser("list-scopes",help="test shared scopes against actual enumeration and definition terms"))
+    def list_scope_inputs(cmd):
+        power_inputs(cmd)
+        cmd.add_argument("--list-scopes",type=Path,required=True)
+        cmd.add_argument("--list-scopes-sha256",required=True)
+    def list_scope_options():
+        return dict(**power_options(),list_scopes=args.list_scopes,list_scopes_sha256=args.list_scopes_sha256)
+    list_scope_inputs(commands.add_parser("split-definitions",help="contrast definitions with multiple directed predicates"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1698,6 +1705,14 @@ def release_main(argv: list[str]) -> int:
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
                                         child_process_slots=2,timeout=240):
                 result=defs.build_list_scopes(**power_options(),out=args.out)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
+                    "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
+                return int(not result["passed"])
+        if args.command=="split-definitions":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
+                                        child_process_slots=2,timeout=240):
+                result=defs.build_split_definitions(**list_scope_options(),out=args.out)
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
                     "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
                 return int(not result["passed"])

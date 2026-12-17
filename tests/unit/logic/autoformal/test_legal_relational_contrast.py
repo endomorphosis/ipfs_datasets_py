@@ -937,3 +937,41 @@ def test_list_scope_proofs_require_activation_and_shared_propositions():
     assert "theorem commonScope" in code and "theorem bothPossibleWithoutOverlap" in code
     assert "theorem noConversion" in code and "eligible q a ∨ ¬ eligible q a" in code
     assert "sorry" not in code and "native_decide" not in code
+
+
+def test_literal_definition_can_support_both_sides_without_an_answer():
+    report=c._shared_arguments(("equivalence","inclusion","exclusion"))
+    profiles=report["profiles"]
+    local=profiles["literal"]["contexts"]
+    assert local["open"]["support"]=="neither"
+    assert local["110"]["support"]=="positive_only" and len(local["110"]["positive_arguments"])==2
+    bad=local["111"]
+    assert bad["support"]=="both" and bad["joint_models"]==0 and len(bad["minimal_conflicts"])==2
+    assert bad["minimal_retractions"] and bad["counterexample"] is bad["witness"] is None
+    assert profiles["exclusion_first"]["contexts"]["111"]["joint_consequence"]=="refuted"
+    assert profiles["inclusion_first"]["contexts"]["111"]["joint_consequence"]=="entailed"
+    assert not report["membership_selected"] and not report["conflicts_in_law_asserted"]
+    assert report["totals"]["priority_disagreement"]==2
+
+
+def test_partial_definition_leaves_other_members_unknown():
+    report=c._shared_arguments(("inclusion","exclusion"))
+    for r in report["profiles"].values():
+        x=r["contexts"]["00"]
+        assert x["support"]=="neither" and x["witness"] and x["counterexample"]
+    assert report["profiles"]["literal"]["contexts"]["11"]["support"]=="both"
+    for ops in ((),("inclusion",),("equivalence","equivalence"),("inclusion","reference")):
+        with pytest.raises(ValueError):
+            c._shared_arguments(ops)
+
+
+def test_shared_proofs_reuse_only_identical_statements_and_keep_all_cases():
+    src,paths,controls=c.shared_definition_proofs({("equivalence","exclusion"):4})
+    item=controls["equivalence/exclusion"]
+    assert item["uses"]==4 and len(item["checked_cases"])==15
+    assert all(p["target"] in paths for p in item["proofs"])
+    assert src.count("#print axioms ")==len(paths)
+    assert len({p["target"] for p in item["proofs"]})==len({p["statement"] for p in item["proofs"]})
+    assert {p["context"] for p in item["proofs"]}==set(item["checked_cases"])
+    assert "theorem retained" in src and "theorem incomplete" in src
+    assert "theorem overlap" in src and "sorry" not in src and "native_decide" not in src

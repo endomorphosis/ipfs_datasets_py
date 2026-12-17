@@ -2,6 +2,12 @@
 
 ## USLM 119-102
 
+[Multi-clause definitions](guides/uscode_source_coordinates.md#one-term-with-several-definition-clauses)
+add 428 positions. The partial union reaches 472,920 blocks, leaving
+218,870 nonempty blocks untouched. The 24 hypothetical literal
+conflicts are assignments across eight templates. Check the two
+priority readings and the missing-fact case separately.
+
 [List scopes](guides/uscode_source_coordinates.md#scope-over-lists)
 link 3,320 child term readings to literal scope hypotheses. The
 17,316 native readbacks match. The partial union is 472,492 blocks

@@ -2,6 +2,12 @@
 
 ## Alternative readings and proofs without review
 
+`distributed_definition` recovers a quoted label before a coordinated
+sequence of directions. `build_split_definitions` follows unique
+direct references under assumptions. `shared_definition_proofs` checks
+all item assignments and each no-facts probe, reusing exact Boolean
+statements and retaining a separate claim reference per case.
+
 `list_scope` tests a shared introductory predicate for intact groups.
 `build_list_scopes` reopens the original terms and anonymous lists.
 `list_scope_proofs` keeps all three definition directions and makes

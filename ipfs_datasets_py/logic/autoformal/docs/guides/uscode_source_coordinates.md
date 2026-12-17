@@ -1740,6 +1740,69 @@ to reach 472,492 partially mapped blocks out of 692,662, leaving
 219,298 nonempty blocks untouched and 872 blank. No gate is declared
 applicable. No checkpoint or reviewer decision is needed here.
 
+## One term with several definition clauses
+
+```bash
+scopes=("${powered[@]}" --list-scopes "$OUT/list-scopes"
+        --list-scopes-sha256 "$(file_pin "$OUT/list-scopes/receipt.json")")
+"${usc[@]}" split-definitions "${scopes[@]}" --out "$OUT/split-definitions"
+```
+
+Suppose a label H means B, includes I and does not include X.
+Query the same object and compare three hypotheses.
+
+| Reading | Premises or definition |
+|---|---|
+| Literal | H ↔ B, I → H, X → ¬H |
+| Exclusion takes priority | H ↔ (B ∨ I) ∧ ¬X |
+| Inclusion takes priority | H ↔ (B ∧ ¬X) ∨ I |
+
+A group with **no** exhaustive base retains one-way rules. Without
+a known inclusion or exclusion, either membership can be consistent.
+For multiple inclusions, I is their union. X works the same way.
+In the literal reading B and I can give two different arguments for
+H. When X also holds the opposing conclusion has support. This is a
+test of assumptions for one object. Neither the resulting conflict
+nor the existence of a more permissive interpretation establishes
+the legal classification.
+
+The source pass retained 253 quoted headings and 112 gaps, including
+56 with unsupported directions. Its 141 conditional lists have 295
+clauses and eight ordered patterns of directions. Look up the pattern
+in `controls.json` using `comparison` in `inventory.jsonl`. The
+`terms.flr` facts keep the proposed head, child predicates, archive
+locations and contexts distinct. Each child references its original
+ontology, FOL, deontic FOL and TDFOL projections. The combined rules
+are compared with the description-logic and Lean owners.
+
+* Of 64 fully assigned **template** cases, 40 give identical answer
+  sets on all three readings. In 24 the literal rules support both
+  answers. Three make the priority readings disagree. A reading
+  can admit zero, one or two possible membership answers. Membership
+  support is computed separately on consistent premise subsets.
+* With these freely varied facts, 137 of 141 occurrences have a
+  pattern allowing a literal conflict. Eleven have a pattern where
+  changing priority can change the answer. These counts include no
+  evidence that the hypothetical object exists or satisfies the tests.
+  No hypothetical retraction is applied.
+* Withhold all item facts as well as enumerating every Boolean
+  assignment. The 216 cases across readings use 2,299 proof references.
+  Reusing identical closed statements gives 726 distinct checks.
+  Another 11 lemmas include the two proof paths, conditional
+  contradictions and agreement of the two priorities away from overlap.
+  All 737 axiom reports were empty.
+* The 795 matching readbacks include 13 reference endpoints. Python
+  checks the locator, exact label or explicit renaming, unique source
+  ancestry and chain restrictions. Lean reopens the destination term
+  by sequence and recovers its occurrence, roles and direction.
+  Ten are equivalences and three remain inclusions. Actual applicability
+  and sense identity are open conditions on transport. The earlier
+  development replay on 782 rows omitted the 13 separate endpoint rows.
+
+There are 428 new source positions. The partial union reaches 472,920
+of 692,662 blocks. Another 218,870 nonempty blocks remain untouched
+and 872 are blank. No new model training labels follow from a conflict.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction
