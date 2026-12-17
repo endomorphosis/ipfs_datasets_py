@@ -439,6 +439,8 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
                           and type(body.get("source_cid")) is str, error)
                     key = (row["legal_id"], body["source_cid"])
                     _need(key in remaining and body.get("text") == reviewed_sources[key], error)
+                    _need(body.get("release_point") == manifest["release_point"],
+                          error + ": release point differs from the selected manifest")
                     remaining.remove(key)
     _need(not remaining, error)
 

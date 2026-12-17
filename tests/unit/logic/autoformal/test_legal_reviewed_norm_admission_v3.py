@@ -746,8 +746,7 @@ def _official_bound_source_inputs(case, source_fixture):
     return arguments, contexts
 
 
-@pytest.fixture(scope="module")
-def official_bound_mixed_case(mixed_base):
+def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from tests.unit.logic.autoformal import test_corpus_source_bindings as binding_fixture
 
@@ -776,13 +775,26 @@ def official_bound_mixed_case(mixed_base):
     typed = typed_fixture.assess(binding_fixture.response_owner, data)
     reviewer = binding_fixture.adjudication_owner
     data = adjudication_fixture.signed_case(reviewer, data, typed, mode="external_pinned_trust")
-    for ordinal in range(1, len(units)):
-        decision = adjudication_fixture.author(reviewer, data, adjudication_fixture.choices(data, ordinal), ordinal)
-        data["adjudication_groups"][ordinal] = adjudication_fixture.sign_group(reviewer, data, decision, ordinal)
-    data["adjudication_report"] = adjudication_fixture.assess(reviewer, data)
+    def assess_adjudications(current, first_ordinal):
+        for ordinal in range(first_ordinal, len(units)):
+            choices = adjudication_fixture.choices(current, ordinal)
+            decision = adjudication_fixture.author(reviewer, current, choices, ordinal)
+            current["adjudication_groups"][ordinal] = adjudication_fixture.sign_group(
+                reviewer, current, decision, ordinal)
+        return adjudication_fixture.assess(reviewer, current)
+
+    data["adjudication_report"] = assess_adjudications(data, 1)
     application_owner, history_owner = binding_fixture.genesis_owner, binding_fixture.history_owner
     data = application_fixture.signed_case(application_owner, data)
     data["genesis_report"] = application_fixture.assess(application_owner, data)
+    genesis = data
+    if source_assessment_time is not None:
+        # Preserve the predecessor and replay the selected revision at the
+        # later observation using the original signed claim intervals.
+        data = history_fixture.clone_case(genesis)
+        data["at_time_utc"] = source_assessment_time
+        data["typed_report"] = typed_fixture.assess(binding_fixture.response_owner, data)
+        data["adjudication_report"] = assess_adjudications(data, 0)
     auth_inputs = history_fixture.clone_case(data)
     auth_inputs["revision_registry"], auth_inputs["revision_policy"], auth_inputs["revision_signers"] = (
         history_fixture.authority(history_owner, data))
@@ -794,7 +806,10 @@ def official_bound_mixed_case(mixed_base):
         step["revision_groups"][ordinal] = history_fixture.sign_group(history_owner, auth_inputs, decision, ordinal)
     step["expected_revision_group_pins"] = history_fixture.group_pins(step["revision_groups"])
     steps = [step]
-    history_report = history_fixture.assess(history_owner, data, steps)
+    history_time = data["at_time_utc"]
+    history_report = history_fixture.assess(history_owner, genesis, steps, at_time_utc=history_time)
+    assert history_fixture.epoch_report(history_report, history_fixture.GENESIS_ID) == genesis["genesis_report"]
+    history_replay = binding_fixture.replay_inputs(genesis, steps, at_time_utc=history_time)
     data = binding_fixture.signed_case(bindings, data, history_report,
         selected=binding_fixture.official_binding_choice(data))
     data["binding_policy"]["max_review_age_seconds"] = 2 * 86400
@@ -813,17 +828,22 @@ def official_bound_mixed_case(mixed_base):
         links.append({"unit_id": unit["unit_id"], "request_cid": data["preparation"]["requests"][ordinal]["record_cid"],
             "binding_declaration_ref": binding_fixture.ref(declaration), "context_declaration": supplied,
             "governing_context": context, "legal_as_of_civil_date": choice["applicability"]["legal_as_of_civil_date"]})
-    report = binding_fixture.assess(bindings, data, history_report, steps)
+    report = binding_fixture.assess(bindings, data, history_report, steps, replay=history_replay)
     assert all(row["structured_source_binding_declared_under_selected_profile"] for row in report["records"][:3])
     norm_inputs = {"declaration": mixed_base["declaration"], **prepare_args(mixed_base)}
     return dict(binding_report=report, binding_replay_inputs=dict(history_report=history_report,
-        history_replay_inputs=binding_fixture.replay_inputs(data, steps), binding_registry=data["binding_registry"],
+        history_replay_inputs=history_replay, binding_registry=data["binding_registry"],
         binding_policy=data["binding_policy"], binding_groups=data["binding_groups"],
         **binding_fixture.assess_arguments(data, history_report)),
         expected_binding_manifest_sha256=fixture.sha(binding_fixture.canonical_dag_json_bytes(report["manifest"])),
         unit_bindings=links, expected_unit_bindings_sha256=bindings.bound_norm_component_inputs_sha256(links),
         norm_preparation_inputs=norm_inputs,
         expected_norm_preparation_inputs_sha256=bindings.bound_norm_component_inputs_sha256(norm_inputs))
+
+
+@pytest.fixture(scope="module")
+def official_bound_mixed_case(mixed_base):
+    return _build_official_bound_mixed_case(mixed_base)
 
 
 def test_direct_official_bound_norm_replays_exact_sources_context_and_current_reviews(official_bound_mixed_case):
@@ -846,6 +866,57 @@ def test_direct_official_bound_norm_replays_exact_sources_context_and_current_re
         prepared, admission_inputs, admission_version="v3")
     assert identity["bound_component_report_sha256"] == report_sha
     assert commitment == bindings.bound_norm_component_inputs_sha256(prepared)
+
+
+@pytest.mark.parametrize("observation_delay", [
+    pytest.param(0, id="at-claim-issue"),
+    pytest.param(2, id="after-claim-issue"),
+])
+def test_direct_official_bound_norm_refuses_admission_before_source_observation(
+        official_bound_mixed_case, mixed_base, observation_delay):
+    from datetime import timedelta
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+
+    arguments = official_bound_mixed_case
+    source_time = auth._time(arguments["binding_report"]["manifest"]["evaluation_time_utc"])
+
+    def timestamp(time):
+        return time.isoformat().replace("+00:00", "Z")
+
+    if observation_delay:
+        source_time += timedelta(seconds=observation_delay)
+        arguments = _build_official_bound_mixed_case(mixed_base, source_assessment_time=timestamp(source_time))
+
+    replay = arguments["binding_replay_inputs"]
+    assert (replay["history_replay_inputs"]["at_time_utc"]
+            == arguments["binding_report"]["manifest"]["evaluation_time_utc"] == timestamp(source_time))
+    one_second_earlier = source_time - timedelta(seconds=1)
+    claims = [claim for group in replay["binding_groups"] for claim in group["reviews"]]
+    assert claims and all(claim["issued_at_utc"] == timestamp(source_time - timedelta(seconds=observation_delay))
+                          for claim in claims)
+    assert all(auth._time(claim["issued_at_utc"]) <= one_second_earlier < auth._time(claim["expires_at_utc"])
+               for claim in claims) is bool(observation_delay)
+
+    report = bindings.prepare_bound_norm_component_v2(**arguments)
+    report_sha = norm.norm_review_sha256(report)
+    handoff = dict(report=report, expected_report_sha256=report_sha, preparation_inputs=arguments)
+    handoff_sha = bindings.bound_norm_component_inputs_sha256(handoff)
+    admission_inputs = dict(preparation=report["norm_preparation"],
+        expected_preparation_sha256=report["norm_preparation_sha256"],
+        preparation_inputs=arguments["norm_preparation_inputs"])
+
+    def admit(at_time):
+        return bindings.validate_bound_norm_component_for_admission_v1(
+            handoff, dict(admission_inputs, at_time_utc=timestamp(at_time)), admission_version="v3")
+
+    identity, commitment = admit(source_time)
+    assert identity["bound_component_report_sha256"] == report_sha and commitment == handoff_sha
+    assert admit(source_time + timedelta(seconds=1)) == (identity, handoff_sha)
+    with pytest.raises(ValueError, match="source.*(observation|snapshot|history|not current)|rollback"):
+        admit(one_second_earlier)
+    assert norm.norm_review_sha256(report) == report_sha
+    assert bindings.bound_norm_component_inputs_sha256(handoff) == handoff_sha
 
 
 def test_direct_official_bound_norm_refuses_resealed_context_without_prior_reference(official_bound_mixed_case):

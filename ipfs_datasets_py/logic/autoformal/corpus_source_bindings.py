@@ -917,7 +917,11 @@ def _require_current_binding_reviews(checked, preparation_inputs, at_time_utc, *
 
     replay = preparation_inputs['binding_replay_inputs']
     history_replay = replay['history_replay_inputs']
-    same_time = auth._time(at_time_utc) == auth._time(history_replay['at_time_utc'])
+    assessment_time = auth._time(at_time_utc)
+    history_time = auth._time(history_replay['at_time_utc'])
+    if assessment_time < history_time:
+        _fail('admission assessment predates selected source history evaluation')
+    same_time = assessment_time == history_time
     if same_time and not trust_observations:
         return
 
@@ -963,6 +967,7 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         admission_version, current_source_binding_trust=None):
     """Replay source custody and any pinned current trust supplied for this use.
 
+    The admission clock must reach the independently selected history observation.
     A trust selection carried by the replay inputs is part of their commitment.
     A separate current release observation can impose an additional veto.
     """

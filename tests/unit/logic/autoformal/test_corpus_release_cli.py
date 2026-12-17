@@ -1143,6 +1143,14 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         corpus_rows[0]["text"] += "\nA different fictional viewer text."
     elif packaged_corpus_variant == "wrong-source":
         corpus_rows[0]["source_cid"] = cid("unrelated-fictional-viewer-source")
+    elif packaged_corpus_variant == "wrong-release-point":
+        corpus_rows[0]["release_point"] = "us/pl/117/263"
+    elif packaged_corpus_variant == "mutable-release-point":
+        corpus_rows[0]["release_point"] = "main"
+    elif packaged_corpus_variant == "null-release-point":
+        corpus_rows[0]["release_point"] = None
+    elif packaged_corpus_variant == "omitted-release-point":
+        del corpus_rows[0]["release_point"]
     elif packaged_corpus_variant == "omitted-row":
         del corpus_rows[0]
     elif packaged_corpus_variant == "duplicate-reviewed-source":
@@ -4675,6 +4683,28 @@ def test_physical_v4_refuses_viewer_text_different_from_reviewed_law(physical_cl
     with pytest.raises(ReleaseCoordinatorError, match=message):
         reviewed_physical_whole_norm_control_v2(
             physical_closure_material_v3, packaged_corpus_variant=damage)
+
+
+@pytest.mark.parametrize("variant", [
+    pytest.param(None, id="matching"),
+    "wrong-release-point",
+    "mutable-release-point",
+    "null-release-point",
+    "omitted-release-point",
+])
+def test_physical_v4_requires_selected_viewer_release_point(physical_closure_material_v3, variant):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    request = reviewed_physical_whole_norm_control_v2(
+        physical_closure_material_v3, packaged_corpus_variant=variant, derive_realization=False)
+    raw, pin = request["physical_request_raw"], request["physical_request_sha256"]
+    if variant is not None:
+        with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ.*release point"):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+        return
+    report = release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+    assert report["local_replay_complete"] is True
+    assert report["release_ready"] is report["admitted"] is False
 
 
 @pytest.mark.parametrize("variant", ["unselected-addition", "unselected-admitted"])
