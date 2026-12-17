@@ -1543,7 +1543,7 @@ def _compiled_readings(inputs, *, receipt, expected_digest, out, executable):
                             out=out, executable=executable)
 
 
-def _compiled_replay(inputs, *, receipt, script_source, expected, out, executable):
+def _compiled_replay(inputs, *, receipt, script_source, expected, out, executable, expected_stdout=None):
     from dataclasses import replace
     from ..backends import process
 
@@ -1567,7 +1567,8 @@ def _compiled_replay(inputs, *, receipt, script_source, expected, out, executabl
         and result.runtime is process.ToolRuntime.NATIVE and result.native_lifecycle.cleanup_confirmed
         and tuple(result.command) == command and not result.output_truncated and not result.error
         and not result.workspace_limit_exceeded and not result.stderr
-        and result.stdout == "".join(n+"\n" for n in u.member_names()) and str(executable) in receipt["binaries"]
+        and result.stdout == ("".join(n+"\n" for n in u.member_names()) if expected_stdout is None else expected_stdout)
+        and str(executable) in receipt["binaries"]
         and all(file_sha(Path(k)) == v for k, v in receipt["binaries"].items())
         and result.output_files.get(script) == script_source.encode() == (out/script).read_bytes()
         and data and data == expected and file_sha(out/table) == sha(data))
@@ -2050,3 +2051,112 @@ def build_qualifier_corpus(bodies, library, arguments, unified, temporal, qualif
               "passed": join["passed"] and dispatch["passed"] and dispatch["rows"] == counts["clauses"]}
     (out/"receipt.json").write_bytes(wire(result))
     return result
+
+
+def local_qualified(bodies, library, arguments, unified, temporal, qualified, *,
+                    qualified_sha256, lake_executable, **pins):
+    """Reopen the checked qualification library, including the exact compiled source readback."""
+    report, body, inputs, executable = local_temporal(bodies, library, arguments, unified, temporal,
+                                                       lake_executable=lake_executable, **pins)
+    checked = _checked_capture(qualified, qualified_sha256, parent=pins,
+             schema="legal-uslm-qualifier-corpus/v1", module="USCodeQualification",
+             binaries=report["binaries"], inputs=inputs)
+    require(checked["dispatch"]["rows"] == checked["counts"]["clauses"] and
+            checked["counts"]["templates_used"] == 42, "incomplete clause proof")
+    return checked, body, inputs, executable
+
+
+def _qualified_tables(qualified, receipt):
+    from . import legal_relational_contrast as contrast
+
+    def read(name):
+        raw = (qualified/name).read_bytes()
+        require(sha(raw) == receipt["files"][name], "changed qualifier table")
+        return json.loads(raw)
+    return contrast.joint_qualifier_contrasts(read("formulas.json"), read("contrasts.json"))
+
+
+def _joint_bindings(qualified, checked, comparisons):
+    """One link per source identity. Shared tables always retain their original finite denominator."""
+    from . import legal_relational_contrast as contrast
+
+    raw = (qualified/"clauses.tsv").read_bytes()
+    require(sha(raw) == checked["files"]["clauses.tsv"], "changed role inventory")
+    results, counts = {}, Counter()
+    for line in raw.splitlines(keepends=True):
+        key, q, order, *_, mode = line.decode().removesuffix("\n").split("\t")
+        require(key not in results and order in ("lead", "separated", "tail"), "unexpected clause")
+        names = [s+"/"+r for r in contrast._CUE_READINGS[mode] for s in contrast._SCOPE_VARIANTS]
+        links = {}
+        for profile, group in comparisons["contexts"].items():
+            plan = group["qualified"][q]["modes"][mode]
+            require(names == plan["hypotheses"], "unsupported alternatives")
+            links[profile] = [q, mode]
+            counts[profile+":all_compatible"] += bool(plan["all_active_true"])
+            counts[profile+":separable"] += any(p["both_active_separation_witnessed"] for p in plan["pairs"])
+        counts["clauses"] += 1
+        counts["readings"] += len(names)
+        counts["multi_modal"] += len(names) > 3
+        counts["use:"+q+"/"+mode] += 1
+        results[key] = {"record_sha256": sha(line), "links": links}
+    require(all(counts[k] == checked["counts"][k] for k in ("clauses", "readings")), "missing qualifiers")
+    return results, counts
+
+
+def build_joint_qualifiers(bodies, library, arguments, unified, temporal, qualified, *,
+                           lake_executable, out, **pins):
+    """Check every joint observation against Lean. No model service or adjudication."""
+    from . import legal_relational_contrast as contrast
+
+    checked, _, inputs, exe = local_qualified(bodies, library, arguments, unified, temporal, qualified,
+                                              lake_executable=lake_executable, **pins)
+    out.mkdir(parents=True, exist_ok=False)
+    summary = _qualified_tables(qualified, checked)
+    links, counts = _joint_bindings(qualified, checked, summary)
+    code, paths, matrix = contrast.joint_proof_source(summary)
+    files = {}
+    for name, data in (("comparisons.json", summary), ("links.json", links), ("frames.json", matrix)):
+        raw = wire(data)
+        (out/name).write_bytes(raw)
+        files[name] = sha(raw)
+    proof = _import_local(inputs, code, paths, executable=exe, binaries=checked["binaries"],
+                          module="USCodeAlternatives", out=out)
+    u._stage_checked_files(out, files, keep=False)
+    result = {"schema": "legal-uslm-joint-scopes/v1", **pins, **proof, "files": files, **_LIMITS,
+              "source_archive": checked["archive"], "qualifiers_sha256": checked["qualifiers_sha256"],
+              "counts": {**counts, **summary["counts"], "frames_checked": len(matrix) if proof["passed"] else 0},
+              "scope": "One bearer. Checked truth and activation for each table at point zero."
+                       " The interpretation assigning the marker, actor and act to a clause remains hypothetical."
+                       " Separating models refute equivalence in a class. No resolution of legal meaning.",
+              "producers": {k.__name__: file_sha(Path(k.__file__)) for k in (contrast, u)},
+              "producer": file_sha(Path(__file__))}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_joint(bodies, library, arguments, unified, temporal, qualified, joint, *, joint_sha256,
+                lake_executable, **pins):
+    """Exact local proof reuse. Rederive even the bit order and source-to-program mapping."""
+    from . import legal_relational_contrast as contrast
+
+    checked, _, inputs, exe = local_qualified(bodies, library, arguments, unified, temporal, qualified,
+                                              lake_executable=lake_executable, **pins)
+    raw = (joint/"receipt.json").read_bytes()
+    require(sha(raw) == joint_sha256, "wrong joint proof")
+    proof = json.loads(raw)
+    require(proof["schema"] == "legal-uslm-joint-scopes/v1" and proof["module"] == "USCodeAlternatives"
+            and proof["imported_objects"] == len(inputs) and proof["source_archive"] == checked["archive"]
+            and all(proof[k] is False for k in _LIMITS) and all(proof[k] == v for k, v in pins.items())
+            and proof["qualifiers_sha256"] == checked["qualifiers_sha256"], "incomplete joint profile")
+    dependencies = _checked_module(joint, proof, checked["binaries"])
+    observations = _qualified_tables(qualified, checked)
+    links, counts = _joint_bindings(qualified, checked, observations)
+    code, paths, matrix = contrast.joint_proof_source(observations)
+    require(not dependencies.keys() & inputs.keys() and sha(code.encode()) == proof["source_sha256"] and
+            sha(wire(paths)) == proof["theorems_sha256"] and proof["counts"] ==
+            {**counts, **observations["counts"], "frames_checked": len(matrix)} and proof["files"] ==
+            {"comparisons.json": sha(wire(observations)), "links.json": sha(wire(links)),
+             "frames.json": sha(wire(matrix))}, "changed proof comparison or order")
+    u._stage_checked_files(joint, proof["files"], keep=False)
+    inputs.update(dependencies)
+    return proof, inputs, exe, observations, links, matrix

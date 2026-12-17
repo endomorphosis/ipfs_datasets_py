@@ -352,7 +352,10 @@
         "local_unified",
         "build_temporal_corpus",
         "qualifier_fields",
-        "build_qualifier_corpus"
+        "build_qualifier_corpus",
+        "build_joint_qualifiers",
+        "local_qualified",
+        "local_joint"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -467,7 +470,15 @@
         "read_definition_pairs",
         "train_definition_model",
         "reopen_definition_model",
-        "evaluate_definition_models"
+        "evaluate_definition_models",
+        "clause_term",
+        "parse_clause_term",
+        "clause_prose",
+        "prepare_clause_pairs",
+        "read_clause_pairs",
+        "check_clause_runs",
+        "train_clause_model",
+        "evaluate_clause_models"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"
@@ -500,7 +511,11 @@
         "project_predictions",
         "prove_definition_controls",
         "train_definition_updates",
-        "reopen_definition_updates"
+        "reopen_definition_updates",
+        "train_clause_updates",
+        "reopen_clause_updates",
+        "prove_clause_strategies",
+        "learn_clause_strategies"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"
@@ -534,7 +549,9 @@
         "temporal_contrasts",
         "temporal_proof_source",
         "qualifier_contrasts",
-        "scope_proof_source"
+        "scope_proof_source",
+        "joint_qualifier_contrasts",
+        "joint_proof_source"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

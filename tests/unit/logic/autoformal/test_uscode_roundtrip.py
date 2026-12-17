@@ -274,3 +274,128 @@ def test_connective_repetitions_are_training_only_and_keep_target_spelling():
     assert all("literal" not in r["target"] for r in extra[len(once):] if r["direction"] == "encode")
     with pytest.raises(ValueError):
         p._training_pairs([entries[0], dict(entries[1], split="holdout")], "connectives")
+
+
+def _condition(phrase="If the box arrives, the agency shall act.", index=1):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+
+    fields = p._direct_clause(phrase)
+    item = f"usc02.xml:{index}:0"
+    row = {"id": item, "source": item, "normalized": phrase, "wording": phrase, "split": "train",
+           "mode": fields[-1], "term": p.clause_term(fields), "kind": fields[0], "order": fields[1],
+           "link": {"parent": "train-parent", "result": "unique_literal", "split": "train"},
+           "readings": list(contrast._CUE_READINGS[fields[-1]])}
+    link = {"record_sha256": p.sha(("\t".join([item, *fields])+"\n").encode()),
+            "links": {k: [fields[0], fields[-1]] for k in ("independent", "shared")}}
+    return row, link
+
+
+@pytest.mark.parametrize("compact", [False, True])
+@pytest.mark.parametrize("phrase,tag,order,num", [
+    ("If the box arrives, the agency shall act.", "O", "lead", 1),
+    ("When it rains, no office shall release permits.", "NShall", "lead", 3),
+    ("Unless the box arrives, the agency may not act.", "PN", "lead", 3),
+    ("The carrier shall not deliver items, unless it rains.", "ON", "separated", 2),
+    ("The carrier may deliver items if it rains.", "P", "tail", 1),
+    ("No agency may act unless it rains.", "NMay", "tail", 2),
+])
+def test_qualifier_alphabets_preserve_every_reading(phrase, tag, order, num, compact):
+    row, link = _condition(phrase)
+    assert row["mode"] == tag and row["order"] == order and len(row["readings"]) == num
+    term = row["term"]
+    assert p.clause_prose(term) == phrase
+    for k, source, target in (("encode", phrase, term), ("decode", term, phrase)):
+        pair = p._clause_pair(row, k, compact=compact)
+        src, table, language, rule = p._clause_language(source, k, compact=compact)
+        assert pair["source"] == src and pair["target"] in language and len(language) >= 4
+        assert p._clause_output(pair["target"].split(), k, table) == target == rule
+        assert pair["target"].split() == pointer.tokenize(pair["target"])
+        if compact:
+            assert len(table) <= len(p._clause_stream(source, k)[1])
+    emitted, names, _ = p._clause_declaration(row, term, link)
+    assert all("."+r in emitted for r in row["readings"])
+    assert len(names) == emitted.count("#print axioms") == 4
+
+
+def test_qualification_is_not_implied_by_a_cycle_or_lean_parsing():
+    row, link = _condition("The carrier shall act, unless it rains.")
+    wrong = row["term"].replace("separated", "tail").replace('"act"', '"act,"')
+    assert p.clause_prose(wrong) == row["wording"]
+    with pytest.raises(ValueError):
+        p._clause_declaration(row, wrong, link)
+    with pytest.raises(ValueError):
+        p._clause_declaration(dict(row, term=wrong), wrong, link)
+    with pytest.raises(ValueError):
+        p._clause_declaration(dict(row, readings=["allowed"]), row["term"], link)
+    for bad in [row["term"]+" #eval 1", row["term"].replace("exception", "condition"),
+                row["term"].replace("obligation", "permission"), row["term"].replace("act", "a\nct")]:
+        with pytest.raises(ValueError):
+            p.parse_clause_term(bad)
+    with pytest.raises(ValueError):
+        p._clause_output(["w5", ".", "#eval"], "decode", {"w5": "test"})
+    with pytest.raises(ValueError):
+        p._clause_output([",", "w5", "."], "decode", {"w5": "test"})
+    with pytest.raises(ValueError):
+        p._direct_clause("The registry shall file the form.")
+    with pytest.raises(ValueError):
+        p._clause_stream("If X, the clerk " + "shall "*190+"act.", "encode")
+    assert p._clause_const("unsafe shipments") == r'"\x75nsafe shipments"'
+
+
+def test_unseen_lexical_table_cannot_be_completed_from_an_answer():
+    for compact in (False, True):
+        row, _ = _condition()
+        _, words = p._clause_stream(row["wording"], "encode", compact=compact)
+        mapping = {v: k for k, v in words.items()}
+        with pytest.raises(ValueError):
+            p._clause_stream(row["term"].replace("box", "crate"), "decode", compact=compact, inputs=mapping)
+        unknown = next(f"w{i}" for i in range(50) if f"w{i}" not in words)
+        with pytest.raises(ValueError):
+            p._clause_output([unknown, "."], "decode", words)
+    assert p._word_runs(["If", "a", "w5", ",", "no", "one", "shall", "act"]) == [
+        "If", "a w5", ",", "no", "one", "shall", "act"]
+
+
+def test_clause_grammar_ranking_preserves_all_options_when_sense_is_swapped():
+    for direction in ("encode", "decode"):
+        options = []
+        for qualifier in ("If", "Unless"):
+            for modal in ("must", "may", "shall not"):
+                row, _ = _condition(f"{qualifier} it rains, the office {modal} act.")
+                value = row["wording"] if direction == "encode" else row["term"]
+                options.append(p._clause_language(value, direction)[2])
+        assert options[0] and all(language == options[0] for language in options)
+
+
+def test_source_bound_lean_prediction_requires_both_raw_tokens_and_role_identity():
+    row, link = _condition("Unless it rains, the agency may not act.")
+    item = {"id": row["id"], "row_sha256": p.sha(p.wire(row)), "source_bound": True}
+    for k, value, target in (("encode", row["wording"], row["term"]), ("decode", row["term"], row["wording"])):
+        item[k] = dict(input_sha256=p.sha(value.encode()), target_access=False, generated=True,
+                       tokens=p._clause_pair(row, k)["target"].split(), value=target, ended=True)
+        item[k+"_exact"] = True
+    failed = deepcopy(item)
+    failed["source_bound"] = failed["encode_exact"] = False
+    failed["encode"]["generated"] = False
+    failed["encode"].pop("value")
+    outputs = {"greedy": [failed], "rules_only": [item]}
+    code, proofs, (attempt,), expected = p._clause_module([row], outputs, {row["id"]: link})
+    assert len(proofs) == 6 and row["wording"].encode() in expected
+    assert not attempt["arms"]["greedy"]["expected_proofs"] and "theorem allReadings" in code
+    item["encode"]["tokens"][-1] = "obligation"
+    with pytest.raises(ValueError):
+        p._clause_module([row], outputs, {row["id"]: link})
+
+
+def test_repetition_never_adds_unseen_examples_or_uses_protected_examples():
+    rows = [_condition(phrase, i)[0] for i, phrase in enumerate([
+        "If it rains, the agency shall act.", "The agency shall act, unless it rains."])]
+    once = p._clause_schedule(rows, "once")
+    for variant in ("uniform", "punctuation"):
+        more = p._clause_schedule(rows, variant)
+        assert more[:len(once)] == once and len(more) == len(once)*2
+        assert len({r["id"] for r in more}) == len(more)
+        if variant == "punctuation":
+            assert all(r["id"].endswith(":1:0/"+r["direction"]) for r in more[len(once):])
+    with pytest.raises(ValueError):
+        p._clause_schedule([dict(rows[-1], split="validation")], "punctuation")

@@ -2,6 +2,20 @@
 
 ## USLM 119-102
 
+The [joint scope experiments](guides/uscode_source_coordinates.md#joint-scope-and-modality)
+cover all 31,965 uses of the existing qualifier templates. Lean checked
+896 finite frame and qualifier combinations plus 14 shared results.
+Each of the 8,605 clauses admits both coexistence and a separation of some
+pair in each profile. This is a conditional statement about the proposed
+readings with free interpretations.
+
+The [clause decoder](TRAINING_HISTORY.md#conditional-clause-decoder)
+achieved 229/245 exact free pairs on the locked holdout and 245/245 with
+grammar constraints. The rule-only control also got 245/245. The selected
+checkpoint used matched continuation with zero extra reward. The separate
+length policy made 59 updates from 64 training examples. Keep all these
+results distinct from the original ground and definition experiments.
+
 The [qualifier extension](guides/uscode_source_coordinates.md#conditional-and-exception-readings)
 imports the temporal build. Its 42 templates have 31,965 conditional
 uses in 8,605 source parts. Only 62 have atoms inside the old lexical

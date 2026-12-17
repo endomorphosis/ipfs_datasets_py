@@ -1,5 +1,97 @@
 # Training and experiment history
 
+## Conditional clause decoder
+
+The [release CLI](guides/uscode_source_coordinates.md#joint-scope-and-modality)
+uses 8,605 complete parts with prefix or suffix qualifiers. One typed Lean term
+per part preserves the alternative readings. Each direction receives one input,
+with no target-side vocabulary. The goal is exact reconstruction of the
+candidate syntax and normalized part. A predicate can be opaque even when
+every token matches. The held-out population has only one case inside the
+old atom grammar.
+
+The frozen partitions and near-duplicate rule kept 5,792 training, 461
+validation, 271 canary and 245 holdout cases. The exclusions were 591
+overlaps, 430 redundant clusters, 384 unbound, 363 exposed, 63 unsupported
+literals and 5 over the token limit. The grouping audit applies the same
+filters to all folds before learning. A preliminary 256-handle grouping
+changed the split decisions. There was no evaluation on that alphabet.
+With 1,024 handles all decisions agree. Grouping copies each maximal
+sequence between visible cue words or commas as one local symbol. The
+source table still holds every original spelling. These counts measure a
+model's sequence length, with no claim of storage or provider savings.
+
+| Free generation on validation | Word model | Grouped model |
+| --- | ---: | ---: |
+| Width 8, eight epochs | 0 | 0 |
+| Width 32, eight epochs | 1 | 201 |
+| Width 64, eight epochs | unrun | 316 |
+| Width 128, eight epochs | 319 | 400 |
+| Continued at 128 | 350 | 421 |
+| Matched updates | 354 | 428 |
+| With expected reward | 355 | 427 |
+| Equal weight midpoint | 352 | 427 |
+
+Each row reports exact output **in both directions** out of 461. Both
+width-128 fits used two ordered blocks of 2,896 training clauses, with
+319,411 parameters for words and 615,091 for groups. Neither the alphabet
+effect nor the number of continuation epochs is isolated. The word model
+continued for ten epochs and the grouped model for six. Two extra
+equal-budget word runs compared a uniform schedule with greater weight
+on comma-separated suffixes. The respective scores were 348 and 318,
+with 6 and 17 exact out of 42 on that subgroup. The two initial grouped
+width-128 copy and head ablations each got zero exact pairs.
+
+Matched updates start from the continued models and cover their last
+training block. Each direction has two counterfactual spellings with
+a common-frame, jointly active separation witness. No competing reading
+of the *same* wording is a negative. The checked term adds 0.1 times
+the expected pairwise error for three epochs. The grouped parent
+already ranked all 11,584 pairs correctly. Mean pairwise reward went
+from 0.8862 to 0.9438 with feedback and 0.8875 without. The extra
+feedback improved that surrogate while losing one exact validation pair.
+The weight midpoint uses only matched donors. It did not win either
+comparison.
+
+The separate proof experiment used the first 64 training items in
+their original order at the continued grouped checkpoint. Both directions
+matched for 59, giving 118 proofs plus three integrity checks per item
+and two shared theorems. All 297 axiom reports were empty. The five failed
+round trips stayed in the attempts ledger. Cache replay regenerated every
+prediction and fixed statement. `LeanstralProofPolicy` increased the
+probability of reusing the 30-byte lemma application from 0.5 to 0.914
+against a 190-byte explicit proof of the two directions. Each checked
+body of length B earns 1024 / (1024 + B). The comparison locks the
+statement, alternatives, source, toolchain and verifier-owned declarations.
+This policy only selects between fixed recipes. It makes no update to
+the text model or to the legal status of a proposition.
+
+The validation replay (11 fitted checkpoints plus six update arms)
+locked the grouped matched weights before accessing either reserved set.
+
+| Split | Cases | Free text → Lean | Free Lean → text | Both exact | Ranked grammar both | Rules both |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Validation | 461 | 435 | 436 | 428 | 461 | 461 |
+| Canary | 271 | 252 | 255 | 246 | 271 | 271 |
+| Holdout | 245 | 231 | 234 | 229 | 245 | 245 |
+
+Holdout loss was 0.02253 nats per output token for encoding and 0.03758
+for decoding with teacher forcing. Both full cycles reproduced 229 cases
+each. Fourteen of the 16 inexact pairs had at least 41 whitespace-delimited
+words. Losses across alphabets have different units. The two controls
+have lexical boundaries and copied words from a deterministic grammar.
+That grammar also constructed the weak targets. Its perfect agreement
+only checks internal consistency. No learned advantage over it was observed.
+
+Every exact forward result shares one native check with the other arms
+when their raw predictions independently reconstruct the same term. All
+977 distinct occurrences passed, with 3,910 empty axiom reports across
+roles, readings, fragments, semantics and two shared results. Byte-for-byte
+compiled readback covers 231 holdout results of free generation and 245
+of each constrained control. Failed free predictions receive no credit
+for the other arms' proofs. The [record](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+keeps the original evaluation, lock, proof and checkpoint identities.
+
 ## USLM 119-102 conditional round trips
 
 [Evidence and pins](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)

@@ -12,6 +12,10 @@ The [definition experiment](docs/TRAINING_HISTORY.md#conditional-definition-deco
 compares free generation, source-constrained ranking and rules on the same
 reserved readings. All three keep their own raw predictions and failures.
 
+The [clause experiment](docs/TRAINING_HISTORY.md#conditional-clause-decoder)
+checks joint activation, consistency and counterexamples across scope
+and modality. It adds a separate training-only proof length policy.
+
 ## Current Lean verifier profile
 
 New proof receipts and cache reuse require `lean-kernel-verification/v7`.

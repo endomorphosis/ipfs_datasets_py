@@ -110,3 +110,91 @@ def test_development_selection_is_stable_and_has_no_test_inputs():
     arms["parent"] = arm(1, 0, None)
     with pytest.raises(ValueError):
         pr._select(arms)
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_checked_training_preserves_same_wording_alternatives(compact):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    p = pr.pairs
+    first = c.qualifier_contrasts()
+    formulas = {key.split("_")[0]+"_"+s+"_"+key.split("_")[1]: obs
+                for key, ctx in first["contexts"].items() for s, obs in ctx["reports"].items()}
+    comparison = c.joint_qualifier_contrasts(formulas, first)
+    _, _, matrix = c.joint_proof_source(comparison)
+    assert p._table_witness(comparison, ("condition", "ON"), ("exception", "ON")) is None
+    assert p._table_witness(comparison, ("condition", "ON"), ("condition", "ON")) is None
+    rows, links = [], {}
+    for i, text in enumerate(["If it rains, no agency shall act.", "The agency may not act, unless it rains.",
+                              "The agency shall not act if it rains.", "When it rains, the clerk must act."]):
+        fields = p._direct_clause(text)
+        key = f"usc02.xml:{i+1}:0"
+        rows.append({"id": key, "source": key, "wording": text,
+                     "split": "train", "term": p.clause_term(fields)})
+        links[key] = {"links": {k: [fields[0], fields[-1]] for k in ("shared", "independent")},
+                      "record_sha256": p.sha(("\t".join([key, *fields])+"\n").encode())}
+    choices, certs = pr._clause_controls(rows, comparison, links, matrix, compact=compact)
+    assert len(choices) == len(rows)*2 and len(certs) == len(rows)
+    assert all(len({ch["target"], *ch["rejected"]}) == 3 for ch in choices)
+    for cert in certs.values():
+        for entry in cert["observations"]:
+            assert entry["original_truth"] != entry["rival_truth"]
+            assert all(k in matrix.values() for k in entry["references"])
+    with pytest.raises(ValueError, match="unbound training clause"):
+        pr._clause_controls([dict(rows[0], split="canary")], comparison, links, matrix)
+    with pytest.raises(ValueError, match="unbound training clause"):
+        pr._clause_controls([dict(rows[0], term=rows[1]["term"])], comparison, links, matrix)
+    links[rows[0]["id"]]["record_sha256"] = "0"*64
+    with pytest.raises(ValueError, match="unbound training clause"):
+        pr._clause_controls(rows, comparison, links, matrix)
+
+
+def test_only_the_same_checked_training_statement_can_receive_proof_length_feedback():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    from copy import deepcopy
+
+    p = pr.pairs
+    text = "If the permit exists, the office may not act."
+    fields = p._direct_clause(text)
+    kind, mode = fields[0], fields[-1]
+    key = "usc03.xml:123:0"
+    term = p.clause_term(fields)
+    item = {"source": key, "split": "train", "id": key, "kind": kind, "term": term, "wording": text,
+            "readings": list(c._CUE_READINGS[mode])}
+    link = {"links": {k: [kind, mode] for k in ("shared", "independent")},
+            "record_sha256": pr.sha(("\t".join([key, *fields])+"\n").encode())}
+
+    def predicted(direction, value, output):
+        sample = p._clause_pair(item, direction, compact=True)
+        return {"target_access": False, "tokens": sample["target"].split(), "status": "generated",
+                "generated": True, "ended": True, "input_sha256": pr.sha(value.encode()), "value": output}
+    obs = {"id": key, "row_sha256": pr.sha(pr.wire(item)), "encode_exact": True, "decode_exact": True,
+           "source_bound": True, "encode": predicted("encode", text, term),
+           "decode": predicted("decode", term, text)}
+
+    def build(i=item, o=obs):
+        return pr._strategy_program([i], [o], {key: link}, compact=True)
+    source, paths, attempts = build()
+    assert len(paths) == 7 and "theorem reuse " in source and "theorem directions " in source
+    assert source.count("whenApplied emitted c a e t s r ↔") == 2
+    kwargs = dict(proof_pin="a"*64, binary_pin="b"*64, design={"eligible": 1})
+    policy = pr._strategy_policy(attempts, **kwargs)
+    first, second = policy["events"][0]["rewards"].values()
+    assert first["comparison_sha256"] == second["comparison_sha256"]
+    assert first["proof_utf8_bytes"] < second["proof_utf8_bytes"] and policy["after"]["reuse"] > .5
+    with pytest.raises(ValueError):
+        build(dict(item, split="holdout"))
+    with pytest.raises(ValueError):
+        build(o=dict(obs, encode=dict(obs["encode"], target_access=True)))
+    with pytest.raises(ValueError):
+        build(o=dict(obs, encode=dict(obs["encode"], value=term.replace("condition", "exception"))))
+    wrong = dict(obs, decode=dict(obs["decode"], generated=False, status="invalid_prediction"),
+                 decode_exact=False)
+    wrong["decode"].pop("value")
+    assert not build(o=wrong)[2][0]["bindings"]
+    bad = deepcopy(attempts)
+    bad[0]["bindings"]["directions"]["proof_utf8_bytes"] = 1
+    with pytest.raises(ValueError, match="proof bytes"):
+        pr._strategy_policy(bad, **kwargs)
+    del bad[0]["bindings"]["directions"]
+    with pytest.raises(ValueError, match="incomplete proof"):
+        pr._strategy_policy(bad, **kwargs)

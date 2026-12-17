@@ -1007,6 +1007,20 @@ def _update_setup(directory, manifest_sha256, partitions, library, evidence, evi
 def train_definition_updates(directory, *, manifest_sha256, partitions, library, evidence, evidence_sha256,
                              parent_report, parent_sha256, out, epochs=8, seed=1729, reward_weight=0.5):
     """Two matched CE updates with/without expected contrast reward, plus a half delta."""
+    import time
+
+    started = time.monotonic()
+    validation, parent, inputs, choices, summary = _update_setup(directory, manifest_sha256, partitions, library,
+                                      evidence, evidence_sha256, parent_report, parent_sha256)
+    return _train_paired_updates(inputs, choices, summary, validation, parent, started=started, library=library,
+                evidence_sha256=evidence_sha256, parent_sha256=parent_sha256, manifest_sha256=manifest_sha256,
+                epochs=epochs, seed=seed, reward_weight=reward_weight, schema=_DEFINITION_MATCHED,
+                evaluate=pairs._definition_metrics, out=out)
+
+
+def _train_paired_updates(inputs, choices, summary, validation, parent, *, started, library, evidence_sha256,
+                          parent_sha256, manifest_sha256, epochs, seed, reward_weight, schema, evaluate, out,
+                          certificates=None):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
     import time
     import torch
@@ -1014,11 +1028,8 @@ def train_definition_updates(directory, *, manifest_sha256, partitions, library,
     require(torch.get_num_threads() == 1 and type(epochs) is int and 1 <= epochs <= 100
             and type(seed) is int and 0 <= seed < 2**31
             and type(reward_weight) is float and 0 < reward_weight <= 2, "bounded CPU update")
-    started = time.monotonic()
-    validation, parent, inputs, choices, summary = _update_setup(directory, manifest_sha256, partitions, library,
-                                      evidence, evidence_sha256, parent_report, parent_sha256)
     options = {"parent_descriptor": parent["checkpoint"], "evidence_sha256": evidence_sha256}
-    design = {"schema": _DEFINITION_MATCHED, "reward_weight": reward_weight, **summary, "manifest_sha256": manifest_sha256,
+    design = {"schema": schema, "reward_weight": reward_weight, **summary, "manifest_sha256": manifest_sha256,
               "library_sha256": file_sha(library/"receipt.json"), "evidence_sha256": evidence_sha256,
               "parent": parent_sha256, "parent_checkpoint": parent["checkpoint"], "parameters": parent["parameters"],
               "hidden": parent["hidden"], "train_readings": parent["train_readings"],
@@ -1029,6 +1040,9 @@ def train_definition_updates(directory, *, manifest_sha256, partitions, library,
               "proof_length": "fixed proof recipes, no reward for shortening statements or prose", **pairs._LIMITS}
     out.mkdir(parents=True, exist_ok=False)
     (out/"design.json").write_bytes(wire(design))
+    if certificates is not None:
+        (out/"certificates.json").write_bytes(wire(certificates))
+        require(file_sha(out/"certificates.json") == design["certificates_sha256"], "changed control proof")
     candidates, arms = {}, {}
     for name, strength in [("matched", 0.0), ("checked", reward_weight)]:
         candidates[name] = feedback.train_updates(inputs, choices, **options, out=out/name,
@@ -1037,7 +1051,7 @@ def train_definition_updates(directory, *, manifest_sha256, partitions, library,
                                                **options, out=out/"half")
     for name, desc in candidates.items():
         loaded = feedback.load_update(desc, **options)
-        scores = pairs._definition_metrics(loaded, validation)
+        scores = evaluate(loaded, validation)
         dest = out/name/"validation.json"
         dest.write_bytes(wire(scores))
         state = loaded["training"]
@@ -1054,12 +1068,19 @@ def train_definition_updates(directory, *, manifest_sha256, partitions, library,
 def reopen_definition_updates(path, digest, *, evidence, library, manifest_sha256, manifest, train,
                               validation, parents):
     """Verify a complete three-arm enrollment and all training proof bindings before selection."""
-    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
-
     report = _pinned(path, digest)
+    parent = _check_update_design(path, report, manifest_sha256, manifest["library_sha256"],
+                                  validation, parents, _DEFINITION_MATCHED)
+    observations = _replay_contrasts(train, manifest, manifest_sha256, library=library, evidence=evidence,
+                                     evidence_sha256=report["evidence_sha256"])
+    inputs, _, summary = _definition_update_data(train, validation, parent, observations)
+    return _load_update_models(path, report, summary, parent, inputs)
+
+
+def _check_update_design(path, report, manifest_sha256, library_sha256, validation, parents, schema):
     design = _pinned(path.parent/"design.json", report["design_sha256"])
-    require(report["schema"] == _DEFINITION_MATCHED and report["manifest_sha256"] == manifest_sha256 and
-            report["library_sha256"] == manifest["library_sha256"] and report["parent"] in parents and
+    require(report["schema"] == schema and report["manifest_sha256"] == manifest_sha256 and
+            report["library_sha256"] == library_sha256 and report["parent"] in parents and
             set(report["arms"]) == {"matched", "checked", "half"} and
             all(report[k] == v for k, v in design.items()) and all(report[k] is False for k in
                 (*pairs._LIMITS, "holdout_read", "canary_read", "meaning_selected", "validation_used_for_gradients")),
@@ -1068,9 +1089,13 @@ def reopen_definition_updates(path, digest, *, evidence, library, manifest_sha25
     require(parent["checkpoint"] == report["parent_checkpoint"] and parent["parameters"] == report["parameters"]
             and report["validation_readings"] == len(validation) and parent["hidden"] == report["hidden"],
             "different feedback parent")
-    observations = _replay_contrasts(train, manifest, manifest_sha256, library=library, evidence=evidence,
-                                     evidence_sha256=report["evidence_sha256"])
-    inputs, _, summary = _definition_update_data(train, validation, parent, observations)
+    return parent
+
+
+def _load_update_models(path, report, summary, parent, inputs):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+
+    manifest_sha256 = report["manifest_sha256"]
     require(all(report[k] == v for k, v in summary.items()), "different contrast inputs")
     options = dict(parent_descriptor=parent["checkpoint"], evidence_sha256=report["evidence_sha256"])
     stages = report["arms"]
@@ -1099,4 +1124,256 @@ def reopen_definition_updates(path, digest, *, evidence, library, manifest_sha25
             "feedback_arm": name, "weights": arm["weights"], "checkpoint": arm["checkpoint"],
             "manifest_sha256": manifest_sha256, "parameters": report["parameters"],
             "validation_readings": report["validation_readings"], "arms": {"validation": arm["validation"]}}))
+    return result
+
+
+_CLAUSE_MATCHED = "legal-uslm-qualifier-updates/v1"
+
+
+def _clause_controls(stage, comparisons, links, matrix, *, compact=False):
+    """Bind training-only choices to actual finite observations and the checked lexical inventory."""
+    choices, certificates, seen = [], {}, {}
+    for row in stage:
+        key = row["id"]
+        fields = pairs.parse_clause_term(row["term"])
+        typ = (fields[0], fields[-1])
+        link = links[key]
+        require(row["split"] == "train" and row["source"] == key and key not in certificates and
+                row["wording"] == pairs.clause_prose(row["term"]) and
+                sha(("\t".join([key, *fields])+"\n").encode()) == link["record_sha256"]
+                and all(link["links"][profile] == list(typ) for profile in ("shared", "independent")),
+                "unbound training clause")
+        contrasts = []
+        for changed in pairs._changed_clause(fields):
+            other = pairs.clause_term(changed)
+            rival = (changed[0], changed[-1])
+            if (typ, rival) not in seen:
+                proof = pairs._table_witness(comparisons, typ, rival)
+                require(proof and proof["original_truth"] != proof["rival_truth"], "no separation certificate")
+                refs = [matrix[proof["context"]+"/"+q+"/"+proof["case"]] for q in (typ[0], rival[0])]
+                seen[typ, rival] = {**proof, "references": refs}
+            contrasts.append({**seen[typ, rival], "term": other, "rival_mode": changed[-1],
+                              "rival_qualifier": changed[0], "changed_roles": [j for j in range(8)
+                                                                          if fields[j] != changed[j]]})
+        certificates[key] = {"row_sha256": sha(wire(row)), "observations": contrasts}
+        for direction in ("encode", "decode"):
+            forward = direction == "encode"
+            sample = pairs._clause_pair(row, direction, compact=compact)
+            _, table = pairs._clause_stream(row["wording"] if forward else row["term"], direction, compact=compact)
+            rejected = []
+            for contrast in contrasts:
+                value = contrast["term"] if forward else pairs.clause_prose(contrast["term"])
+                tokens, _ = pairs._clause_stream(value, "decode" if forward else "encode", compact=compact,
+                                                inputs={v: k for k, v in table.items()})
+                require(pairs._clause_output(tokens.split(), direction, table) == value,
+                        "unexpressible control spelling")
+                rejected.append(tokens)
+            require(len({sample["target"], *rejected}) == 3, "indistinguishable control")
+            choices.append({"id": sample["id"], "target": sample["target"], "rejected": rejected, "reward": 1.0})
+    require(choices and len(choices) == 2*len(stage), "missing controls")
+    return choices, certificates
+
+
+def _clause_update_data(train, validation, parent, verified):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+
+    def digest(data):
+        return feedback.sha(feedback.raw(data))
+    groups = pairs._definition_batches(train)
+    compact = parent["schema"] == pairs._CLAUSE_RUNS
+    stages = [pairs._clause_examples(group, compact=compact) for group in groups]
+    require(parent["schema"] in (pairs._QUALIFIER_TRAINER, pairs._CLAUSE_RUNS) and parent["schedule"] == "once"
+            and [digest(group) for group in stages] == parent["inputs"]
+            and digest(pairs._clause_examples(validation[:8], compact=compact)) == parent["tune"]
+            and parent["train_readings"] == len(train) and parent["validation_readings"] == len(validation),
+            "changed qualifier training schedule")
+    choices, certs = _clause_controls(groups[-1], *verified, compact=compact)
+    return stages[-1], choices, certs, {"eligible_stage": len(groups)-1, "examples_in_stage": len(groups[-1]),
+            "scheduled_pairs": len(stages[-1]), "contrast_readings": len(certs), "comparisons": 2*len(choices),
+            "choices_sha256": digest(choices), "certificates_sha256": sha(wire(certs))}
+
+
+def train_clause_updates(directory, *, manifest_sha256, partitions, parent_report, parent_sha256, out,
+                         epochs=3, seed=1729, reward_weight=0.1, alphabet_check=None, alphabet_sha256=None,
+                         **local):
+    """Keep feedback onboard the existing paired model, with separate source, plan and weight identities."""
+    from . import uscode_definitions as defs
+    import time
+
+    started = time.monotonic()
+    manifest = _pinned(directory/"manifest.json", manifest_sha256)
+    def read(split):
+        return pairs.read_clause_pairs(directory, manifest_sha256=manifest_sha256, partitions=partitions,
+                       split=split, operation=pairs._OPERATIONS[split])
+    train, valid = read("train"), read("validation")
+    from functools import partial
+    compact = pairs._check_alphabet(directory, manifest_sha256, alphabet_check, alphabet_sha256)
+    parent, _ = pairs._reopen_copy(parent_report, parent_sha256, manifest_sha256=manifest_sha256,
+                                   schema=pairs._CLAUSE_RUNS if compact else pairs._QUALIFIER_TRAINER)
+    require(parent.get("alphabet_check") == alphabet_sha256, "different qualifier alphabet")
+    proof, objects, _, *verified = defs.local_joint(**local)
+    del objects
+    require(all(proof[k] == manifest[k] for k in ("qualified_sha256", "qualifiers_sha256")),
+            "different source clauses")
+    inputs, choices, certs, summary = _clause_update_data(train, valid, parent, verified)
+    return _train_paired_updates(inputs, choices, summary, valid, parent, started=started,
+                library=local["qualified"], evidence_sha256=local["joint_sha256"], parent_sha256=parent_sha256,
+                manifest_sha256=manifest_sha256, epochs=epochs, seed=seed, reward_weight=reward_weight,
+                schema=_CLAUSE_MATCHED, evaluate=partial(pairs._clause_metrics, compact=compact),
+                out=out, certificates=certs)
+
+
+def reopen_clause_updates(path, digest, *, verified, joint_sha256, manifest_sha256, manifest, train,
+                          validation, parents):
+    """Rebuild the witnesses from the checked table and the input local alphabets before comparison."""
+    report = _pinned(path, digest)
+    require(report["evidence_sha256"] == joint_sha256, "different joint observation library")
+    parent = _check_update_design(path, report, manifest_sha256, manifest["qualified_sha256"],
+                                  validation, parents, _CLAUSE_MATCHED)
+    inputs, _, certs, summary = _clause_update_data(train, validation, parent, verified)
+    require(_pinned(path.parent/"certificates.json", summary["certificates_sha256"]) == certs,
+            "wrong training contrast cache")
+    entries = _load_update_models(path, report, summary, parent, inputs)
+    for _, _, model in entries:
+        model["schema"] = parent["schema"]
+    return entries
+
+
+_CLAUSE_POLICY = "legal-uslm-scope-proof-policy/v1"
+
+
+def _strategy_program(rows, forecasts, links, *, compact):
+    """One goal per exact training prediction. Keep every failed or duplicate attempt."""
+    import re
+
+    require(1 <= len(rows) <= 64 and len({r["id"] for r in rows}) == len(rows),
+            "invalid proof-policy batch")
+    name = "USCodeClauseDecoder"
+    code, attempts, seen = [pairs._CLAUSE_LEAN], [], set()
+    paths = {name+"."+k: name+".lean" for k in ("associates", "inTable")}
+    for row, obs in zip(rows, forecasts, strict=True):
+        key = row["id"]
+        require(row["split"] == "train" and row["source"] == key
+                and row["kind"] == pairs.parse_clause_term(row["term"])[0]
+                and re.fullmatch(r"usc[0-9]{2}A?\.xml:[0-9]+:[0-9]+", key)
+                and all(obs[k]["status"] == "generated" or not obs[k]["generated"] for k in ("encode", "decode")),
+                "training predictions only")
+        source = sha(row["wording"].encode())
+        pair = pairs._replay_clause_forecast(row, obs, compact=compact)
+        item = {"id": key, "source": source, "observation": sha(wire(obs)),
+                "both_exact": all(pair), "duplicate": source in seen, "bindings": {}}
+        attempts.append(item)
+        seen.add(source)
+        if not all(pair) or item["duplicate"]:
+            continue
+        source_text, declarations, ref = pairs._clause_declaration(
+            row, obs["encode"]["value"], links[key], strategies=True)
+        goal = pairs._clause_goal(row["kind"], "["+", ".join("."+r for r in row["readings"])+"]")
+        for label, body in pairs._CLAUSE_BODIES.items():
+            statement = "theorem "+label+" "+goal+" :=\n  "+body
+            ident = name+"."+ref.removesuffix(".emitted")+"."+label
+            require(source_text.count(statement) == 1 and ident in declarations, "changed proof target")
+            item["bindings"][label] = {"theorem": ident, "submitted": sha(wire([ident, statement])),
+                                        "proof_utf8_bytes": len(body.encode())}
+        require(not paths.keys() & set(declarations), "repeated theorem")
+        item["comparison"] = sha(wire([key, source, ref, goal, links[key]]))
+        paths.update({k: name+".lean" for k in declarations})
+        code.append(source_text)
+    code.append("end "+name+"\n")
+    return "".join(code), paths, attempts
+
+
+def _strategy_data(directory, manifest_sha256, partitions, parent_report, parent_sha256,
+                   alphabet_check, alphabet_sha256, local):
+    from . import uscode_definitions as defs
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+    import torch
+
+    require(torch.get_num_threads() == 1, "deterministic proof training")
+    compact = pairs._check_alphabet(directory, manifest_sha256, alphabet_check, alphabet_sha256)
+    manifest = _pinned(directory/"manifest.json", manifest_sha256)
+    rows = pairs.read_clause_pairs(directory, manifest_sha256=manifest_sha256, partitions=partitions,
+                                   split="train", operation=pairs._OPERATIONS["train"])
+    parent, loaded = pairs._reopen_copy(parent_report, parent_sha256, manifest_sha256=manifest_sha256,
+                                        schema=pairs._CLAUSE_RUNS if compact else pairs._QUALIFIER_TRAINER)
+    require(parent.get("alphabet_check") == alphabet_sha256 and parent["train_readings"] == len(rows) and
+            parent["inputs"] == [aligned._sha(aligned._raw(pairs._clause_schedule(batch, parent["schedule"],
+                compact=compact))) for batch in pairs._definition_batches(rows)], "changed training roster")
+    checked, objects, exe, _, links, _ = defs.local_joint(**local)
+    require(all(checked[k] == manifest[k] for k in ("qualified_sha256", "qualifiers_sha256")),
+            "unrelated clause library")
+    batch = rows[:64]
+    forecasts = pairs._clause_metrics(loaded, batch, compact=compact, cycles=False)["predictions"]
+    source, paths, attempts = _strategy_program(batch, forecasts, links, compact=compact)
+    design = {"schema": _CLAUSE_POLICY, "manifest_sha256": manifest_sha256, "parent_sha256": parent_sha256,
+              "weights": parent["weights"], "joint_sha256": local["joint_sha256"], "alphabet": alphabet_sha256,
+              "enrolled": len(batch), "eligible": sum(bool(i["bindings"]) for i in attempts),
+              "predictions_sha256": sha(wire(forecasts)), "attempts_sha256": sha(wire(attempts)),
+              "strategies": list(pairs._CLAUSE_BODIES), "holdout_read": False, "canary_read": False,
+              "meaning_selected": False, "semantic_updates": 0, "provider_calls": 0, **pairs._LIMITS}
+    return checked["binaries"], objects, exe, source, paths, forecasts, attempts, design
+
+
+def prove_clause_strategies(directory, *, manifest_sha256, partitions, parent_report, parent_sha256, out,
+                            alphabet_check=None, alphabet_sha256=None, **local):
+    """Compare two fixed proof bodies in one context. Neither can alter the source or conclusion."""
+    from . import uscode_definitions as defs
+
+    binaries, inputs, exe, source, paths, forecasts, attempts, design = _strategy_data(
+        directory, manifest_sha256, partitions, parent_report, parent_sha256, alphabet_check, alphabet_sha256, local)
+    out.mkdir(parents=True, exist_ok=False)
+    (out/"predictions.json").write_bytes(wire(forecasts))
+    (out/"attempts.json").write_bytes(wire(attempts))
+    (out/"design.json").write_bytes(wire(design))
+    result = defs._import_local(inputs, source, paths, executable=exe, binaries=binaries,
+                                module="USCodeClauseDecoder", out=out)
+    receipt = {**design, **result, "design_sha256": sha(wire(design))}
+    (out/"receipt.json").write_bytes(wire(receipt))
+    return receipt
+
+
+def _strategy_policy(attempts, *, proof_pin, binary_pin, design):
+    from dataclasses import asdict
+    from ..modal.leanstral import LeanstralProofPolicy, LeanstralProofReward, _update_proof_policy
+
+    policy = LeanstralProofPolicy(strategies=tuple(pairs._CLAUSE_BODIES))
+    before, updates = policy.probabilities(), []
+    for item in attempts:
+        if not item["bindings"]:
+            continue
+        require(item["both_exact"] and not item["duplicate"] and item["source"] not in policy.source_sha256s
+                and set(item["bindings"]) == set(policy.strategies), "incomplete proof comparison")
+        comparison = sha(wire([item["comparison"], binary_pin, proof_pin]))
+        rewards = {}
+        for k in policy.strategies:
+            binding = item["bindings"][k]
+            size = len(pairs._CLAUSE_BODIES[k].encode())
+            require(binding["proof_utf8_bytes"] == size > 0, "incomplete proof bytes")
+            rewards[k] = LeanstralProofReward(comparison, binding["submitted"], 1, size)
+        policy = _update_proof_policy(policy, item["source"], binary_pin, [r.score for r in rewards.values()])
+        updates.append({"id": item["id"], "rewards": {k: v.to_dict() for k, v in rewards.items()},
+                        "probabilities": policy.probabilities()})
+    require(len(updates) == design["eligible"] > 0, "missing proof evidence")
+    return {**design, "evidence": proof_pin, "before": before, "after": policy.probabilities(),
+            "policy": asdict(policy), "events": updates, "updates": len(updates)}
+
+
+def learn_clause_strategies(directory, *, manifest_sha256, partitions, parent_report, parent_sha256, out,
+                            evidence, evidence_sha256, alphabet_check=None, alphabet_sha256=None, **local):
+    """Rederive predictions, all theorem bindings and proof lengths before any cached reward."""
+    from . import uscode_definitions as defs
+
+    proof = _pinned(evidence/"receipt.json", evidence_sha256)
+    binaries, inputs, _, source, paths, forecasts, attempts, design = _strategy_data(
+        directory, manifest_sha256, partitions, parent_report, parent_sha256, alphabet_check, alphabet_sha256, local)
+    require(proof["module"] == "USCodeClauseDecoder" and proof["source_sha256"] == sha(source.encode())
+            and proof["imported_objects"] == len(inputs) and proof["theorems_sha256"] == sha(wire(paths))
+            and all(proof[k] == v for k, v in design.items()) and proof["design_sha256"] == sha(wire(design))
+            and _pinned(evidence/"design.json", proof["design_sha256"]) == design
+            and _pinned(evidence/"predictions.json", design["predictions_sha256"]) == forecasts
+            and _pinned(evidence/"attempts.json", design["attempts_sha256"]) == attempts, "incorrect proof batch")
+    defs._checked_module(evidence, proof, binaries)
+    result = _strategy_policy(attempts, proof_pin=evidence_sha256, binary_pin=sha(wire(binaries)), design=design)
+    out.mkdir(parents=True, exist_ok=False)
+    (out/"policy.json").write_bytes(wire(result))
     return result

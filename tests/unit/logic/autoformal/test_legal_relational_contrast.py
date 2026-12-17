@@ -266,3 +266,36 @@ def test_qualifier_placement_has_counterexamples_separate_from_activation():
         c._modal_request("required", "exception", "unknown")
     with pytest.raises(ValueError):
         c._modal_request("required", None, "joint")
+
+
+def test_joint_scopes_compare_all_pairs_within_a_common_world_and_emit_proofs():
+    saved = c.qualifier_contrasts()
+    formulas = {q+"_"+p+"_"+r: report
+                for key, group in saved["contexts"].items() for q, r in [key.split("_")]
+                for p, report in group["reports"].items()}
+    joined = c.joint_qualifier_contrasts(formulas, saved)
+    assert joined["counts"] == {"shared:truths": 8064, "independent:truths": 10752}
+    assert not joined["meaning_selected"] and not joined["independent_review_required"]
+    for profile, context in joined["contexts"].items():
+        for q in ("condition", "exception"):
+            entries = context["qualified"][q]["modes"]
+            assert len(entries["PN"]["hypotheses"]) == 9
+            assert len(entries["PN"]["pairs"]) == 36
+            assert all(e["coexistence_witnessed"] for e in entries["PN"]["pairs"])
+            assert entries["PN"]["all_active_true"]
+            target, = [e for e in entries["ON"]["pairs"]
+                       if e["alternatives"] == ["gate/forbidden", "gate/requiredOmission"]]
+            assert target["disagreement"] == ({"numerator": 0, "denominator": 24, "rate": 0}
+                if profile == "shared" else {"numerator": 64, "denominator": 128, "rate": .5})
+            assert not target["all_equivalent_proved"] and not target["unconditional_contradiction_proved"]
+    src, paths, mapping = c.joint_proof_source(joined)
+    assert src.count("#print axioms ") == len(paths) == 910
+    assert len(mapping) == 896 and set(mapping.values()) <= paths.keys()
+    assert "USCodeAlternatives.reflected" in paths
+    assert all(forbidden not in src for forbidden in ("sorry", "native_decide", "unsafe", "admit"))
+    joined["contexts"]["shared"]["qualified"]["condition"]["observations"][0]["active"][0] = None
+    with pytest.raises(ValueError, match="truth bits"):
+        c.joint_proof_source(joined)
+    saved["contexts"]["condition_required"]["comparison"]["observations"][0]["case"] = "other"
+    with pytest.raises(ValueError, match="common observations"):
+        c.joint_qualifier_contrasts(formulas, saved)

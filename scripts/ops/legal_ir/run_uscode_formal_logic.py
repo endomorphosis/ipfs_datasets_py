@@ -434,7 +434,26 @@ def release_main(argv: list[str]) -> int:
     dupdate.add_argument("--epochs", type=int, default=8)
     dupdate.add_argument("--reward-weight", type=float, default=0.5)
     dupdate.add_argument("--seed", type=int, default=1729)
-    for command in (dcohort, dtrain, deval, dchecks, dupdate):
+    qcohort = commands.add_parser("clause-pairs", help="prepare all-reading conditional syntax targets")
+    for name in ("qualifiers", "qualified"):
+        qcohort.add_argument("--"+name, type=Path, required=True)
+        qcohort.add_argument("--"+name+"-sha256", required=True)
+    qfit = commands.add_parser("fit-clauses", help="fit a small bidirectional qualifier decoder")
+    qfit.add_argument("--pairs", type=Path, required=True)
+    qfit.add_argument("--pairs-sha256", required=True)
+    qfit.add_argument("--hidden", type=int, default=8)
+    qfit.add_argument("--epochs", type=int, default=8)
+    qfit.add_argument("--seed", type=int, default=1729)
+    qfit.add_argument("--parent-report", type=Path)
+    qfit.add_argument("--parent-sha256")
+    qfit.add_argument("--alphabet-check", type=Path)
+    qfit.add_argument("--alphabet-sha256")
+    qaudit = commands.add_parser("clause-runs", help="audit grouping of non-control words across partitions")
+    for name in ("qualifiers", "qualified", "pairs"):
+        qaudit.add_argument("--"+name, type=Path, required=True)
+    qaudit.add_argument("--pairs-sha256", required=True)
+    qfit.add_argument("--schedule", choices=("once", "uniform", "punctuation"), default="once")
+    for command in (dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit):
         command.add_argument("--corpus", type=Path, required=True)
         command.add_argument("--source-census", type=Path, required=True)
         command.add_argument("--source-sha256", required=True)
@@ -467,6 +486,50 @@ def release_main(argv: list[str]) -> int:
     qproof.add_argument("--lake", type=Path, required=True)
     qproof.add_argument("--toolchain", required=True)
     qproof.add_argument("--out", type=Path, required=True)
+    jq = commands.add_parser("joint-qualifiers", help="check modality and scope on common observations")
+    def joint_inputs(cmd, *, joint=False):
+        for field in ("bodies", "library", "arguments", "unified", "temporal", "qualified")+(("joint",) if joint else ()):
+            cmd.add_argument("--"+field, type=Path, required=True)
+            cmd.add_argument("--"+field+"-sha256", required=True)
+        cmd.add_argument("--lake", type=Path, required=True)
+        cmd.add_argument("--toolchain", required=True)
+    def joint_options():
+        return {**{k: getattr(args, k) for s in ("bodies", "library", "arguments", "unified", "temporal", "qualified",
+                  *(("joint",) if hasattr(args, "joint") else ())) for k in (s, s+"_sha256")},
+                "lake_executable": args.lake, "toolchain": args.toolchain}
+    joint_inputs(jq)
+    jq.add_argument("--out", type=Path, required=True)
+    def clause_model_options(command):
+        joint_inputs(command, joint=True)
+        for field in ("corpus", "source-census", "partitions", "pairs", "out"):
+            command.add_argument("--"+field, type=Path, required=True)
+        for field in ("source", "partitions", "pairs"):
+            command.add_argument("--"+field+"-sha256", required=True)
+    qupdate = commands.add_parser("update-clauses", help="compare checked qualifier contrast updates")
+    clause_model_options(qupdate)
+    qupdate.add_argument("--alphabet-check", type=Path)
+    qupdate.add_argument("--alphabet-sha256")
+    qupdate.add_argument("--parent-report", type=Path, required=True)
+    qupdate.add_argument("--parent-sha256", required=True)
+    qupdate.add_argument("--epochs", type=int, default=3)
+    qupdate.add_argument("--reward-weight", type=float, default=0.1)
+    qupdate.add_argument("--seed", type=int, default=1729)
+    qeval = commands.add_parser("evaluate-clauses", help="lock a clause decoder and check exact typed outputs")
+    clause_model_options(qeval)
+    qeval.add_argument("--entry", nargs=2, action="append", required=True, metavar=("REPORT", "SHA256"))
+    qeval.add_argument("--updates", nargs=2, action="append", default=[], metavar=("REPORT", "SHA256"))
+    qeval.add_argument("--alphabet-check", type=Path)
+    qeval.add_argument("--alphabet-sha256")
+    for action in ("prove-clause-strategies", "learn-clause-strategies"):
+        proof_choice = commands.add_parser(action, help="bound local strategy comparison for training clauses")
+        clause_model_options(proof_choice)
+        proof_choice.add_argument("--parent-report", type=Path, required=True)
+        proof_choice.add_argument("--parent-sha256", required=True)
+        proof_choice.add_argument("--alphabet-check", type=Path)
+        proof_choice.add_argument("--alphabet-sha256")
+        if action == "learn-clause-strategies":
+            proof_choice.add_argument("--evidence", type=Path, required=True)
+            proof_choice.add_argument("--evidence-sha256", required=True)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -717,14 +780,24 @@ def release_main(argv: list[str]) -> int:
                      "selected": result["selected"], "axioms": result["axiom_reports"],
                      "compiled": {k: r["compiled"] for k, r in result["results"].items()}}))
                 return 0 if result["passed"] else 1
-        if args.command in ("definition-pairs", "fit-definitions"):
+        if args.command in ("definition-pairs", "fit-definitions", "clause-pairs", "fit-clauses", "clause-runs"):
             from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
-            prepare = args.command == "definition-pairs"
+            prepare = args.command in ("definition-pairs", "clause-pairs", "clause-runs")
             with acquire_resource_lease(ResourceLane.VALIDATION if prepare else ResourceLane.TRAINER,
                     cpu_slots=1, memory_mb=4800, child_process_slots=0, timeout=180):
                 _, partitions = uslm.reopen_partitions(args.corpus, args.source_census, args.partitions,
                             inventory_sha256=args.source_sha256, partition_sha256=args.partitions_sha256)
-                if prepare:
+                if args.command == "clause-runs":
+                    check = pairs.check_clause_runs(args.pairs, manifest_sha256=args.pairs_sha256,
+                            qualifiers=args.qualifiers, qualified=args.qualified, partitions=partitions)
+                    args.out.mkdir(parents=True, exist_ok=False)
+                    (args.out/"report.json").write_bytes(uslm.wire(check))
+                    print(json.dumps({"sha256": uslm.file_sha(args.out/"report.json"), "screened": check["screened"]}))
+                elif args.command == "clause-pairs":
+                    result = pairs.prepare_clause_pairs(args.qualifiers, args.qualified, partitions=partitions,
+                          qualifiers_sha256=args.qualifiers_sha256, qualified_sha256=args.qualified_sha256, out=args.out)
+                    print(json.dumps({"sha256": uslm.file_sha(args.out/"manifest.json"), "counts": result["counts"]}))
+                elif prepare:
                     result = pairs.prepare_definition_pairs(args.definitions, args.graphs, args.library,
                         definitions_sha256=args.definitions_sha256, graphs_sha256=args.graphs_sha256,
                         library_sha256=args.library_sha256, partitions=partitions, out=args.out)
@@ -732,9 +805,12 @@ def release_main(argv: list[str]) -> int:
                 else:
                     import torch
                     torch.set_num_threads(1)
-                    result = pairs.train_definition_model(args.pairs, manifest_sha256=args.pairs_sha256,
+                    fit = pairs.train_clause_model if args.command == "fit-clauses" else pairs.train_definition_model
+                    result = fit(args.pairs, manifest_sha256=args.pairs_sha256,
                          partitions=partitions, out=args.out, hidden=args.hidden, epochs=args.epochs, seed=args.seed,
-                         parent_report=args.parent_report, parent_sha256=args.parent_sha256, schedule=args.schedule)
+                         parent_report=args.parent_report, parent_sha256=args.parent_sha256,
+                         schedule=args.schedule, **({"alphabet_check": args.alphabet_check,
+                         "alphabet_sha256": args.alphabet_sha256} if args.command == "fit-clauses" else {}))
                     print(json.dumps({"sha256": uslm.file_sha(args.out/"report.json"),
                           "validation": result["arms"]["validation"]["counts"], "seconds": result["total_seconds"]}))
                 return 0
@@ -795,6 +871,69 @@ def release_main(argv: list[str]) -> int:
             print(json.dumps({"passed": result["passed"], "sha256": uslm.file_sha(args.out/"receipt.json"),
                   "counts": result["counts"], "axiom_reports": result["axiom_reports"]}, sort_keys=True))
             return 0 if result["passed"] else 1
+        if args.command == "joint-qualifiers":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=9000,
+                                        child_process_slots=2, timeout=180):
+                proof = defs.build_joint_qualifiers(**joint_options(), out=args.out)
+                print(json.dumps({"sha256": uslm.file_sha(args.out/"receipt.json"),
+                    "passed": proof["passed"], "counts": proof["counts"], "axiom_reports": proof["axiom_reports"]}))
+                return 0 if proof["passed"] else 1
+        if args.command == "update-clauses":
+            from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+            with acquire_resource_lease(ResourceLane.TRAINER, cpu_slots=1, memory_mb=6400,
+                                        child_process_slots=1, timeout=180):
+                import torch
+                torch.set_num_threads(1)
+                _, partitions = uslm.reopen_partitions(args.corpus, args.source_census, args.partitions,
+                    inventory_sha256=args.source_sha256, partition_sha256=args.partitions_sha256)
+                result = feedback.train_clause_updates(args.pairs, manifest_sha256=args.pairs_sha256,
+                    partitions=partitions, parent_report=args.parent_report, parent_sha256=args.parent_sha256,
+                    alphabet_check=args.alphabet_check, alphabet_sha256=args.alphabet_sha256,
+                    out=args.out, epochs=args.epochs, seed=args.seed, reward_weight=args.reward_weight, **joint_options())
+                print(json.dumps({"sha256": uslm.file_sha(args.out/"report.json"),
+                    "comparisons": result["comparisons"], "seconds": result["seconds"],
+                    "validation": {k: arm["validation"]["counts"]["both_exact"] for k, arm in result["arms"].items()}}))
+                return 0
+        if args.command == "evaluate-clauses":
+            from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=9700,
+                                        child_process_slots=2, timeout=180):
+                import torch
+                torch.set_num_threads(1)
+                _, partitions = uslm.reopen_partitions(args.corpus, args.source_census, args.partitions,
+                    inventory_sha256=args.source_sha256, partition_sha256=args.partitions_sha256)
+                result = pairs.evaluate_clause_models(args.pairs, manifest_sha256=args.pairs_sha256,
+                    partitions=partitions, models=[(Path(path), pin) for path, pin in args.entry],
+                    updates=[(Path(path), pin) for path, pin in args.updates],
+                    alphabet_check=args.alphabet_check, alphabet_sha256=args.alphabet_sha256,
+                    out=args.out, **joint_options())
+                print(json.dumps({"sha256": uslm.file_sha(args.out/"report.json"), "passed": result["passed"],
+                    "axiom_reports": result["axiom_reports"], "selected": result["selected"],
+                    "compiled": {k: r["compiled"] for k, r in result["results"].items()},
+                    "both_exact": {k: r["counts"]["both_exact"] for k, r in result["results"].items()}}))
+                return 0 if result["passed"] else 1
+        if args.command in ("prove-clause-strategies", "learn-clause-strategies"):
+            from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=9700,
+                                        child_process_slots=2, timeout=180):
+                import torch
+                torch.set_num_threads(1)
+                _, partitions = uslm.reopen_partitions(args.corpus, args.source_census, args.partitions,
+                    inventory_sha256=args.source_sha256, partition_sha256=args.partitions_sha256)
+                options = dict(manifest_sha256=args.pairs_sha256, partitions=partitions, out=args.out,
+                    parent_report=args.parent_report, parent_sha256=args.parent_sha256,
+                    alphabet_check=args.alphabet_check, alphabet_sha256=args.alphabet_sha256, **joint_options())
+                if args.command == "prove-clause-strategies":
+                    result = feedback.prove_clause_strategies(args.pairs, **options)
+                    print(json.dumps({"sha256": uslm.file_sha(args.out/"receipt.json"),
+                        **{k: result[k] for k in ("passed", "enrolled", "eligible", "axiom_reports")}}))
+                    return 0 if result["passed"] else 1
+                result = feedback.learn_clause_strategies(args.pairs, **options,
+                    evidence=args.evidence, evidence_sha256=args.evidence_sha256)
+                print(json.dumps({"sha256": uslm.file_sha(args.out/"policy.json"),
+                    **{k: result[k] for k in ("updates", "before", "after")}}))
+                return 0
     raise ValueError("unknown release command")
 
 

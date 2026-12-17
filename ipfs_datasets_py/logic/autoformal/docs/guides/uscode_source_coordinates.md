@@ -230,6 +230,102 @@ ideal outcomes. Waiving a duty never supplies a permission by itself.
 The finite counts describe the chosen probes. Neither these results nor
 the spelling checks certify that the source expresses any of the scopes.
 
+## Joint scope and modality
+
+Use `joint-qualifiers` to compare all readings of each spelling in **one**
+context. Its shared profile has 192 frames with two outcome points and
+nonempty ideal sets. Its independent profile has 256 active one-point
+frames with freely variable obligation, permission and prohibition tables.
+The latter duplicates that point for the two-place Lean table. It has
+no connection with human review. The same assignments serve all clauses.
+Never multiply the sample size by the number of source links.
+
+`comparisons.json` keeps the truth and activation of each alternative,
+the profile assumptions, coexistence witnesses and directional separations.
+`frames.json` records the Lean checks for these assignments. `links.json`
+joins each bound source tuple to the appropriate rows for both profiles.
+For “may not” with a condition there are nine combinations of modality
+and placement. Every pair has a model where both apply and both hold.
+33 of 36 pairs can also be separated in the shared profile and 30 in the
+independent profile. A prohibition and an obligation to omit, both under
+the external gate, disagree in 0 of 24 and 64 of 128 jointly active frames
+respectively. This sensitivity to assumptions is why one must keep the
+interpretations and the witnesses together. Missing assignments or an
+inactive rule cannot establish incompatibility.
+
+The [training history](../TRAINING_HISTORY.md#conditional-clause-decoder)
+separates learned reconstruction, grammatical choices, proof checks and
+strategy learning. Use fresh paths. Continue the release commands below
+after building the unified corpus, retaining the same Bash variables,
+original source pins and partitions. This example includes the temporal
+and qualifier steps so a first run can follow it directly. On an existing
+run reuse the trusted local receipts and start at the next missing step.
+
+```bash
+unified=(--unified "$OUT/unified" --unified-sha256 "$(file_pin "$OUT/unified/receipt.json")")
+local_build=("${bodies[@]}" "${lib[@]}" "${native[@]}" "${arguments[@]}" "${unified[@]}")
+"${usc[@]}" temporal-corpus "${local_build[@]}" --out "$OUT/temporal"
+local_build+=(--temporal "$OUT/temporal" --temporal-sha256 "$(file_pin "$OUT/temporal/receipt.json")")
+"${usc[@]}" qualifiers "${bodies[@]}" "${unified[@]}" --crosswalk "$OUT/crosswalk" \
+  --crosswalk-sha256 "$(file_pin "$OUT/crosswalk/manifest.json")" --out "$OUT/qualifiers"
+qualifiers=(--qualifiers "$OUT/qualifiers" --qualifiers-sha256 "$(file_pin "$OUT/qualifiers/manifest.json")")
+"${usc[@]}" qualifier-corpus "${local_build[@]}" "${qualifiers[@]}" --out "$OUT/qualified"
+qualified=(--qualified "$OUT/qualified" --qualified-sha256 "$(file_pin "$OUT/qualified/receipt.json")")
+local_build+=("${qualified[@]}")
+"${usc[@]}" joint-qualifiers "${local_build[@]}" --out "$OUT/joint"
+local_build+=(--joint "$OUT/joint" --joint-sha256 "$(file_pin "$OUT/joint/receipt.json")")
+"${usc[@]}" clause-pairs "${hf[@]}" "${qualifiers[@]}" "${qualified[@]}" --out "$OUT/clauses"
+qp=("${hf[@]}" --pairs "$OUT/clauses" --pairs-sha256 "$(file_pin "$OUT/clauses/manifest.json")")
+"${usc[@]}" clause-runs "${qp[@]}" --qualified "$OUT/qualified" --qualifiers "$OUT/qualifiers" --out "$OUT/runs"
+alphabet=(--alphabet-check "$OUT/runs/report.json" --alphabet-sha256 "$(file_pin "$OUT/runs/report.json")")
+entries=()
+updates=()
+fit_clause() {
+  local width="$1" label="$2"
+  shift 2
+  "${usc[@]}" fit-clauses "${qp[@]}" --hidden "$width" --out "$OUT/$label" "$@"
+  entries+=(--entry "$OUT/$label/report.json" "$(file_pin "$OUT/$label/report.json")")
+}
+clause_parent() {
+  parent=(--parent-report "$OUT/$1/report.json" --parent-sha256 "$(file_pin "$OUT/$1/report.json")")
+}
+update_clause() {
+  local label="$1"
+  shift
+  "${usc[@]}" update-clauses "${qp[@]}" "${local_build[@]}" "${parent[@]}" "$@" \
+    --seed 1731 --reward-weight 0.1 --epochs 3 --out "$OUT/$label"
+  updates+=(--updates "$OUT/$label/report.json" "$(file_pin "$OUT/$label/report.json")")
+}
+for h in 8 32 128; do fit_clause "$h" "word$h"; done
+clause_parent word128
+fit_clause 128 wordB "${parent[@]}" --epochs 10 --seed 1730
+clause_parent wordB
+for s in uniform punctuation; do
+  fit_clause 128 "word-$s" "${parent[@]}" --epochs 4 --seed 1732 --schedule "$s"
+done
+update_clause wordUpdate
+for h in 8 32 64 128; do fit_clause "$h" "run$h" "${alphabet[@]}"; done
+clause_parent run128
+fit_clause 128 runB "${alphabet[@]}" "${parent[@]}" --epochs 6 --seed 1730
+clause_parent runB
+update_clause runUpdate "${alphabet[@]}"
+policy=("${qp[@]}" "${local_build[@]}" "${alphabet[@]}" "${parent[@]}")
+"${usc[@]}" prove-clause-strategies "${policy[@]}" --out "$OUT/cproofs"
+"${usc[@]}" learn-clause-strategies "${policy[@]}" --evidence "$OUT/cproofs" \
+  --evidence-sha256 "$(file_pin "$OUT/cproofs/receipt.json")" --out "$OUT/cpolicy"
+"${usc[@]}" evaluate-clauses "${qp[@]}" "${local_build[@]}" "${alphabet[@]}" \
+  "${entries[@]}" "${updates[@]}" --out "$OUT/ceval"
+```
+
+One CPU thread suffices for the model. All Lean runs are local.
+Keep the original roster, split exclusions and failed predictions.
+`evaluate-clauses` replays all validation predictions and losses before
+writing the locked selection. It then runs canary and holdout, including
+two separate controls. Only identical source-bound forward terms can
+share Lean proofs. The compiled reader restores the original normalized
+text. The theorem states the conditional meaning of the encoded fields.
+It supplies no facts about the actor, setting or intended effect.
+
 ## Temporal alternatives on the same observations
 
 The temporal command takes pinned **local** builds. The four hashes are

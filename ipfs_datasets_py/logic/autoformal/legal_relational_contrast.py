@@ -1962,3 +1962,320 @@ def scope_proof_source(toolchain, *, template_sources, comparisons):
         targets[label] = module+".lean"
     require(len(records) == 42 and len(checks) == 5*len(records), "partial scope library")
     return "\n".join(body)+"\n", targets, records
+
+
+def _joint_frames(profile):
+    """Factor guards and operator tables exactly as in the common modal experiments."""
+    if profile == "shared":
+        frames = _modal_models(True)
+        for base in frames:
+            for v in range(4):
+                yield {**base, "case": base["case"]+"c"+str(v),
+                       "atoms": {**base["atoms"], "ClauseMarker": [[j, 0] for j in range(2) if (v >> j) & 1]}}
+    else:
+        require(profile == "independent", "unknown table profile")
+        for base in _modal_models(False):
+            if not base["case"].startswith("v11"):
+                continue
+            for v in (0, 1):
+                yield {**base, "case": base["case"]+"c"+str(v),
+                       "atoms": {**base["atoms"], "ClauseMarker": [[0, 0]] if v else []}}
+
+
+def _reading_cross(rows, names, assumptions):
+    """Use the finite comparison primitive once per pair even for nine-member families."""
+    comparisons = []
+    for i, j in combinations(range(len(names)), 2):
+        both = [{"case": r["case"], **{k: [r[k][i], r[k][j]] for k in ("values", "active")}} for r in rows]
+        comparisons.extend(compare_truths(both, assumptions=assumptions, alternatives=[names[i], names[j]])["pairs"])
+    return {"hypotheses": names, "pairs": comparisons, "frames": len(rows),
+            "jointly_active": sum(all(r["active"]) for r in rows),
+            "all_active_true": [r["case"] for r in rows if all(r["active"]+r["values"])],
+            "all_active_false": [r["case"] for r in rows if all(r["active"]) and not any(r["values"])]}
+
+
+def joint_qualifier_contrasts(formulas, scope_library):
+    """Cross modality and attachment on identical observations. Retain actual hypothetical witnesses."""
+    # Group seven modal readings under each scope to respect the bounded comparator.
+    requests, contexts, counts = scope_requests(), {}, Counter()
+    require(set(requests) == set(formulas), "incomplete qualified program")
+    for profile, assumptions in (
+        ("shared", "One bearer. Two points. All nonempty ideal subsets. O all, P some, F none."
+                   " Category, applicability, action and qualifier vary."),
+        ("independent", "One bearer at one point. Category and applicability hold. Independent O, P and F"
+                        " truth tables. Vary action and qualifier. The sole point is duplicated in Lean.")):
+        frames = list(_joint_frames(profile))
+        require(len(frames) == (192 if profile == "shared" else 256), "incomplete table sweep")
+        group = {"assumptions": assumptions, "models": frames, "qualified": {}}
+        for q in _SCOPE_ROLES:
+            records = [{"case": model["case"], "values": [], "active": []} for model in frames]
+            roster, pins = [], {}
+            for i, p in enumerate(_SCOPE_VARIANTS):
+                chosen = {r: (raw, sha(raw)) for r in _MODAL_FORMS for raw in [requests[q+"_"+p+"_"+r]]}
+                report = compare_alternatives(chosen, frames, assumptions=assumptions,
+                         subject_sha256=sha(wire({r: pin for r, (_, pin) in chosen.items()})))
+                require(not report["errors"] and list(chosen) == report["comparison"]["alternatives"],
+                        "unresolved joint comparison")
+                for r, data in report["reports"].items():
+                    name = q+"_"+p+"_"+r
+                    prior = scope_library["contexts"][q+"_"+r]
+                    require(data == prior["reports"][p] and all(data[k] == formulas[name][k] for k in
+                            ("report_sha256", "request_sha256")), "different template or truth semantics")
+                    pins[name] = data
+                    roster.append(p+"/"+r)
+                for n, (target, row) in enumerate(zip(records, report["comparison"]["observations"], strict=True)):
+                    require(row["case"] == target["case"], "changed joint observation")
+                    for key in ("active", "values"):
+                        target[key].extend(row[key])
+                    if profile == "shared":
+                        for j, r in enumerate(chosen):
+                            prior = scope_library["contexts"][q+"_"+r]
+                            model = prior["interpretations"][n]
+                            op = _MODAL_FORMS[r][0]
+                            previous = prior["comparison"]["observations"][n]
+                            require(model == {**frames[n], "modal": {op: frames[n]["modal"][op]}}
+                                    and previous["case"] == target["case"]
+                                    and all(row[k][j] == previous[k][i] for k in ("values", "active")),
+                                    "mismatched common observations")
+            modes = {}
+            for mode, readings in _CUE_READINGS.items():
+                if not readings:
+                    continue
+                variants = [p+"/"+r for r in readings for p in _SCOPE_VARIANTS]
+                pos = [roster.index(name) for name in variants]
+                rows = [{"case": r["case"], **{k: [r[k][i] for i in pos] for k in ("values", "active")}}
+                        for r in records]
+                modes[mode] = _reading_cross(rows, variants, assumptions)
+            group["qualified"][q] = {"names": roster, "pins": pins, "observations": records, "modes": modes}
+            counts[profile+":truths"] += len(roster)*len(records)
+        contexts[profile] = group
+    return {"schema": "legal-joint-modal-scope/v1", "contexts": contexts, "counts": counts,
+            "independent_review_required": False, "meaning_selected": False, "unbounded_equivalence": False,
+            "measures_task_frequency": False, "unknown_is_conflict": False}
+
+
+_JOINT_LEAN = r'''import USCode
+import USCodeQualification
+namespace USCodeAlternatives
+open USCodeBody USCodeModal USCodeQualification
+set_option autoImplicit false
+
+structure Table where
+  zz : Bool
+  oz : Bool
+  zo : Bool
+  oo : Bool
+
+def Table.lookup (f : Table) (x y : Bool) : Bool :=
+  if x then (if y then f.oo else f.oz) else (if y then f.zo else f.zz)
+
+def Table.interp (f : Table) (p : Nat → Prop) (_ : Nat) : Prop :=
+  ∃ x y : Bool, (p 0 ↔ x = true) ∧ (p 1 ↔ y = true) ∧ f.lookup x y = true
+
+structure Frame where
+  category : Bool
+  applies : Bool
+  atom : Bool × Bool
+  conduct : Bool × Bool
+  duty : Table
+  permit : Table
+  forbid : Table
+
+def bit (v : Bool × Bool) (n : Nat) : Bool := if n == 0 then v.1 else v.2
+
+def Frame.context (f : Frame) : Context Unit :=
+  ⟨fun _ _ => f.category = true, fun _ _ => f.applies = true,
+    fun _ n => bit f.conduct n = true, f.duty.interp, f.permit.interp, f.forbid.interp⟩
+
+def Frame.marker (f : Frame) (_ : Unit) (n : Nat) : Prop := bit f.atom n = true
+
+def eligibleB (q : Qualifier) (b : Bool) : Bool :=
+  match q with
+  | .condition => b
+  | .exception => !b
+
+def activeB (f : Frame) (q : Qualifier) (s : Scope) : Bool :=
+  match s with
+  | .gate => (f.category && f.applies) && eligibleB q (bit f.atom 0)
+  | .conditional => f.category && f.applies
+  | .joint => f.category && f.applies
+
+def actionB (r : Reading) (b : Bool) : Bool :=
+  match r with
+  | .required => b
+  | .allowed => b
+  | .forbidden => b
+  | .requiredOmission => !b
+  | .noPermission => b
+  | .allowedOmission => !b
+  | .noDuty => b
+
+def payloadB (s : Scope) (g a : Bool) : Bool :=
+  match s with
+  | .gate => a
+  | .conditional => !g || a
+  | .joint => g && a
+
+def Frame.body (f : Frame) (q : Qualifier) (s : Scope) (r : Reading) (n : Nat) : Bool :=
+  payloadB s (eligibleB q (bit f.atom n)) (actionB r (bit f.conduct n))
+
+def claimB (f : Frame) (r : Reading) (p : Nat → Bool) : Bool :=
+  match r with
+  | .required | .requiredOmission => f.duty.lookup (p 0) (p 1)
+  | .allowed | .allowedOmission => f.permit.lookup (p 0) (p 1)
+  | .forbidden => f.forbid.lookup (p 0) (p 1)
+  | .noPermission => !f.permit.lookup (p 0) (p 1)
+  | .noDuty => !f.duty.lookup (p 0) (p 1)
+
+def truth (f : Frame) (q : Qualifier) (s : Scope) (r : Reading) : Bool :=
+  !activeB f q s || claimB f r (f.body q s r)
+
+theorem bitIdentity {x y : Bool} (h : x = true ↔ y = true) : x = y := by
+  cases x <;> cases y
+  · rfl
+  · exact Bool.noConfusion (h.mpr rfl)
+  · exact Bool.noConfusion (h.mp rfl)
+  · rfl
+
+theorem exactTable (f : Table) {p : Nat → Prop} {b : Nat → Bool}
+    (h : ∀ n, p n ↔ b n = true) (t : Nat) : f.interp p t ↔ f.lookup (b 0) (b 1) = true := by
+  constructor
+  · intro hx
+    obtain ⟨x,y,hx,hy,he⟩ := hx
+    have a := bitIdentity (hx.symm.trans (h 0))
+    have b' := bitIdentity (hy.symm.trans (h 1))
+    cases a
+    cases b'
+    exact he
+  · exact fun e => ⟨_, _, h 0, h 1, e⟩
+
+theorem negative {a : Prop} {x : Bool} (h : a ↔ x = true) : ¬ a ↔ (!x) = true := by
+  cases x
+  · exact ⟨fun _ => rfl, fun _ u => Bool.noConfusion (h.mp u)⟩
+  · exact ⟨fun u => (u (h.mpr rfl)).elim, fun u => Bool.noConfusion u⟩
+
+theorem both {a b : Prop} {x y : Bool} (l : a ↔ x = true) (r : b ↔ y = true) :
+    a ∧ b ↔ (x && y) = true := by
+  cases x
+  · exact ⟨fun h => Bool.noConfusion (l.mp h.1), fun h => Bool.noConfusion h⟩
+  · exact ⟨fun h => r.mp h.2, fun h => ⟨l.mpr rfl, r.mpr h⟩⟩
+
+theorem implies {a b : Prop} {x y : Bool} (l : a ↔ x = true) (r : b ↔ y = true) :
+    (a → b) ↔ (!x || y) = true := by
+  cases x
+  · exact ⟨fun _ => rfl, fun _ h => Bool.noConfusion (l.mp h)⟩
+  · exact ⟨fun h => r.mp (h (l.mpr rfl)), fun h _ => r.mpr h⟩
+
+theorem qualified (f : Frame) (q : Qualifier) (u : Nat) :
+    eligible q (f.marker () u) ↔ eligibleB q (bit f.atom u) = true := by
+  cases q
+  · exact Iff.rfl
+  · exact negative (x := bit f.atom u) Iff.rfl
+
+theorem performed (f : Frame) (r : Reading) (u : Nat) :
+    action r (f.context.conduct ()) u ↔ actionB r (bit f.conduct u) = true := by
+  cases r <;> first | exact Iff.rfl | exact negative (x := bit f.conduct u) Iff.rfl
+
+theorem activationChecked (f : Frame) (q : Qualifier) (s : Scope) :
+    appliesAt f.context f.marker q s () 0 ↔ activeB f q s = true := by
+  have l := both (x := f.category) (y := f.applies) Iff.rfl Iff.rfl
+  cases s
+  · exact both l (qualified f q 0)
+  · exact l
+  · exact l
+
+theorem contentChecked (f : Frame) (q : Qualifier) (s : Scope) (r : Reading) (u : Nat) :
+    payload s (fun n => eligible q (f.marker () n)) (action r (f.context.conduct ())) u ↔
+      f.body q s r u = true := by
+  cases s
+  · exact performed f r u
+  · exact implies (qualified f q u) (performed f r u)
+  · exact both (qualified f q u) (performed f r u)
+
+theorem modalityChecked (f : Frame) (r : Reading) {p : Nat → Prop} {b : Nat → Bool}
+    (h : ∀ u, p u ↔ b u = true) : claim f.context r p 0 ↔ claimB f r b = true := by
+  cases r
+  · exact exactTable f.duty h 0
+  · exact exactTable f.permit h 0
+  · exact exactTable f.forbid h 0
+  · exact exactTable f.duty h 0
+  · exact negative (exactTable f.permit h 0)
+  · exact exactTable f.permit h 0
+  · exact negative (exactTable f.duty h 0)
+
+theorem reflected (f : Frame) (q : Qualifier) (s : Scope) (r : Reading) :
+    expression f.context f.marker () 0 q s r ↔ truth f q s r = true := by
+  apply (USCodeQualification.projection f.context f.marker () 0 q s r).trans
+  have h := implies (activationChecked f q s) (modalityChecked f r (contentChecked f q s r))
+  exact ⟨fun hx => h.mp (hx ()), fun hb x => by cases x; exact h.mpr hb⟩
+
+theorem coexist {f : Frame} {q : Qualifier} {s t : Scope} {r u : Reading}
+    (x : truth f q s r = true) (y : truth f q t u = true) :
+    expression f.context f.marker () 0 q s r ∧ expression f.context f.marker () 0 q t u :=
+  ⟨(reflected _ _ _ _).mpr x, (reflected _ _ _ _).mpr y⟩
+
+theorem separate {f : Frame} {q : Qualifier} {s t : Scope} {r u : Reading}
+    (x : truth f q s r = true) (y : truth f q t u = false) :
+    expression f.context f.marker () 0 q s r ∧ ¬ expression f.context f.marker () 0 q t u :=
+  ⟨(reflected _ _ _ _).mpr x, fun h => Bool.noConfusion (y.symm.trans ((reflected _ _ _ _).mp h))⟩
+
+theorem incompatibleInFrame {f : Frame} {q : Qualifier} {s : Scope} {r : Reading}
+    (h : truth f q s r = false) (k : expression f.context f.marker () 0 q s r) : False :=
+  Bool.noConfusion (h.symm.trans ((reflected _ _ _ _).mp k))
+'''
+
+
+def _frame_term(frame):
+    """A one-point table extends to a pair by ignoring the second input bit."""
+    n = frame["worlds"]
+    require(n in (1, 2) and frame["domains"] == {"Object": 1} and frame["at"] == 0, "bad world")
+    def flag(k, point=0):
+        return str([point % n, 0] in frame["atoms"][k+"Marker"]).lower()
+    def pair(k):
+        return "("+flag(k)+", "+flag(k, 1)+")"
+    def table(k):
+        mask = frame["modal"][k][0]
+        return "⟨"+", ".join(str(bool(mask & (1 << (v % (1 << n))))).lower() for v in range(4))+"⟩"
+    return "⟨"+", ".join([flag("Category"), flag("Applies"), pair("Clause"), pair("Conduct"),
+                            *map(table, "OPF")])+"⟩"
+
+
+def joint_proof_source(checks):
+    """Conjoin exact activation and truth bits for each frame under the proved interpretation."""
+    import re
+
+    module = "USCodeAlternatives"
+    bits = []
+    names = []
+    for scope in _SCOPE_VARIANTS:
+        for reading in _MODAL_FORMS:
+            names.append(scope+"/"+reading)
+            bits.extend([f"activeB f q .{scope}", f"truth f q .{scope} .{reading}"])
+    bodies = [_JOINT_LEAN, "\ndef observation (f : Frame) (q : Qualifier) : List Bool := [\n  "+
+              ",\n  ".join(bits)+"]\n"]
+    targets = re.findall(r"^theorem ([a-zA-Z]+) ", _JOINT_LEAN, re.M)
+    matrix = {}
+    for profile in ("shared", "independent"):
+        record = checks["contexts"][profile]
+        require(record["models"] == list(_joint_frames(profile)), "changed activation or hypothesis table")
+        for j, frame in enumerate(record["models"]):
+            label = profile.capitalize()+str(j)
+            bodies.append("def case"+label+" : Frame := "+_frame_term(frame)+"\n")
+            for q in _SCOPE_ROLES:
+                group = record["qualified"][q]
+                require(names == group["names"] and len(group["observations"]) == len(record["models"]),
+                        "partial frame sweep")
+                row = group["observations"][j]
+                fields = [b for av in zip(row["active"], row["values"], strict=True) for b in av]
+                require(row["case"] == frame["case"] and len(fields) == len(bits)
+                        and all(type(b) is bool for b in fields), "unbound truth bits")
+                target = "check"+label+q.capitalize()
+                bodies.append(f"theorem {target} : observation case{label} .{q} = ["+
+                              ", ".join(str(b).lower() for b in fields)+"] := rfl\n")
+                targets.append(target)
+                matrix[profile+"/"+q+"/"+frame["case"]] = module+"."+target
+    require(len(matrix) == 896 and len(targets) == len(set(targets)) == 910, "unexpected frame sweep")
+    paths = {module+"."+k: module+".lean" for k in targets}
+    bodies.append("\nend "+module+"\n")
+    bodies.extend("#print axioms "+k+"\n" for k in paths)
+    return "".join(bodies), paths, matrix

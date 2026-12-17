@@ -647,19 +647,20 @@ def definition_prose(term):
     return f"“{head}” {_DEF_CUES[operator]} {words}."
 
 
-def _literal_map(literals):
+def _literal_map(literals, *, reserved=_DEFINITION_CONTROL, run_handle=False):
     """Collision-free word handles assigned using this input only. No training dictionary."""
+    size = 1024 if run_handle else 256
     mapping, reverse = {}, {}
     for literal in literals:
-        for word in _literal_words(literal):
-            if word in mapping or word in _DEFINITION_CONTROL:
+        for word in ([literal] if run_handle else _literal_words(literal)):
+            if word in mapping or word in reserved:
                 continue
             # Vocabulary stays bounded. Resolve collisions before generation,
             # never look up an unknown predicted slot in a target or corpus.
             require(len(mapping) < 191, "literal dictionary bound")
-            key = int(sha(word.encode())[:8], 16) % 256
+            key = int(sha(word.encode())[:8], 16) % size
             while "w"+str(key) in reverse:
-                key = (key+1) % 256
+                key = (key+1) % size
             token = "w"+str(key)
             reverse[token], mapping[word] = word, token
     return mapping, reverse
@@ -749,7 +750,7 @@ def _definition_pair(row, direction):
     return {"id": row["id"]+"/"+direction, "direction": direction, "source": source, "target": stream}
 
 
-def _definition_roster(pool):
+def _definition_roster(pool, *, pair=_definition_pair):
     """Remove whole cross-partition similarity components before exposure and deduplication."""
     by_source = {}
     for row in pool:
@@ -763,20 +764,26 @@ def _definition_roster(pool):
         owners[key].add(row["split"])
         if row["member"] in _EXPOSURE:
             touched.add(key)
+        if "unsupported" in row:
+            continue
         for direction in ("encode", "decode"):
-            pair = _definition_pair(row, direction)
+            sample = pair(row, direction)
             for role in ("source", "target"):
-                streams[direction, role, pair[role]].add(row["split"])
+                streams[direction, role, sample[role]].add(row["split"])
     blocked = set()
     for row in pool:
-        if any(len(streams[direction, role, _definition_pair(row, direction)[role]]) != 1
+        if "unsupported" in row:
+            continue
+        if any(len(streams[direction, role, pair(row, direction)[role]]) != 1
                for direction in ("encode", "decode") for role in ("source", "target")):
             blocked.add(clusters[row["source"]])
     seen = {}
     for row in pool:
         key = clusters[row["source"]]
         row["cluster"] = key
-        if row["split"] not in _OPERATIONS:
+        if "unsupported" in row:
+            reason = row["unsupported"]
+        elif row["split"] not in _OPERATIONS:
             reason = "unbound"
         elif len(owners[key]) > 1:
             reason = "near_or_exact_overlap"
@@ -949,18 +956,22 @@ def _definition_batches(rows):
 
 
 def _training_pairs(rows, schedule):
-    """Revisit existing readings only. Match exposure counts with a uniform control."""
-    require(schedule in {"once", "uniform", "connectives"}, "unknown training exposure")
+    return _repeated_pairs(rows, schedule, _direction_pairs, "connectives", "mode", ("all", "any"))
+
+
+def _repeated_pairs(rows, schedule, examples, focus, feature, labels):
+    """Revisit training readings only. Match pair counts with a uniform control."""
+    require(schedule in {"once", "uniform", focus}, "unknown training exposure")
     require(0 < len(rows) <= 4096 and all(row["split"] == "train" for row in rows),
             "repetition is for train only")
-    pairs = _direction_pairs(rows)
+    pairs = examples(rows)
     if schedule == "once":
         return pairs
     order = sorted(range(len(rows)), key=lambda i: sha(rows[i]["id"].encode()))
-    count = Counter(row["mode"] for row in rows)
-    groups = {key: [i for i in order if rows[i]["mode"] == key] for key in ("all", "any")}
-    if schedule == "connectives":
-        require(all(groups.values()), "both connective types required")
+    count = Counter(row[feature] for row in rows)
+    groups = {key: [i for i in order if rows[i][feature] == key] for key in labels}
+    if schedule == focus:
+        require(all(groups.values()), "missing exposure stratum")
     for n in range(min(4096-len(rows), len(rows))):
         if schedule == "uniform":
             i = order[n]
@@ -1009,17 +1020,15 @@ def _binding(row, term):
             and definition_prose(term) == row["normalized"])
 
 
-def _definition_metrics(loaded, rows, *, ablation=None, cycles=True):
+def _copy_loss(loaded, examples, ablation):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
-    import time
     import torch
 
-    started = time.monotonic()
     pointer._ablate(loaded["model"], ablation)
     loaded["model"].eval()
     vocab = loaded["config"]["vocabulary"]
-    records = pointer.legacy._pairs(_direction_pairs(rows))
-    metrics, predictions, nll = Counter(), [], {}
+    records = pointer.legacy._pairs(examples)
+    nll = {}
     if ablation is None:
         with torch.inference_mode():
             for direction in ("encode", "decode"):
@@ -1033,6 +1042,15 @@ def _definition_metrics(loaded, rows, *, ablation=None, cycles=True):
                     weight += count
                 nll[direction] = {"tokens": weight, "nats_per_token": total/weight if not uncovered else None,
                                   "unavailable_target_types_summed_by_example": uncovered}
+    return nll
+
+
+def _definition_metrics(loaded, rows, *, ablation=None, cycles=True):
+    import time
+
+    started = time.monotonic()
+    nll = _copy_loss(loaded, _direction_pairs(rows), ablation)
+    metrics, predictions = Counter(), []
     for row in rows:
         fwd = _definition_generate(loaded, row["wording"], "encode", row["reading"], ablation=ablation)
         rev = _definition_generate(loaded, row["term"], "decode", ablation=ablation)
@@ -1075,12 +1093,6 @@ def _definition_metrics(loaded, rows, *, ablation=None, cycles=True):
 def train_definition_model(directory, *, manifest_sha256, partitions, out, hidden=8, epochs=12, seed=1729,
                            parent_report=None, parent_sha256=None, schedule="once"):
     """Ordered continuation. No protected access or reweighting by validation outcomes."""
-    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
-    import torch
-    import time
-
-    require(type(epochs) is int and 1 <= epochs <= 200 and type(hidden) is int and hidden in (8, 16, 32, 64, 128)
-            and type(seed) is int and 0 <= seed < 2**31-30 and torch.get_num_threads() == 1, "training bounds")
     def read(split):
         return read_definition_pairs(directory, manifest_sha256=manifest_sha256, partitions=partitions,
                                      split=split, operation=_OPERATIONS[split])
@@ -1088,6 +1100,19 @@ def train_definition_model(directory, *, manifest_sha256, partitions, out, hidde
     batches = [_training_pairs(part, schedule) for part in _definition_batches(train)]
     valid = read("validation")
     tuning = _direction_pairs(valid)
+    return _fit_copy(train, valid, batches, tuning, manifest_sha256=manifest_sha256, out=out, hidden=hidden,
+                     epochs=epochs, seed=seed, parent_report=parent_report, parent_sha256=parent_sha256,
+                     schedule=schedule, schema=_DEFINITION_TRAINER, evaluate=_definition_metrics)
+
+
+def _fit_copy(train, valid, batches, tuning, *, manifest_sha256, out, hidden, epochs, seed, parent_report,
+              parent_sha256, schedule, schema, evaluate, alphabet_check=None):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+    import torch
+    import time
+
+    require(type(epochs) is int and 1 <= epochs <= 200 and type(hidden) is int and hidden in (8, 16, 32, 64, 128)
+            and type(seed) is int and 0 <= seed < 2**31-30 and torch.get_num_threads() == 1, "training bounds")
     # Diagnostic tuning subset is fixed before training. The whole validation
     # set is evaluated after the final stage. Neither tunes optimizer steps.
     tune = tuning[:16]
@@ -1096,14 +1121,14 @@ def train_definition_model(directory, *, manifest_sha256, partitions, out, hidde
         require(not keys.intersection((r["direction"], r[role]) for r in tuning), "encoded overlap")
     descriptor = None
     if parent_report is not None:
-        parent, _ = reopen_definition_model(parent_report, parent_sha256, manifest_sha256=manifest_sha256)
+        parent, _ = _reopen_copy(parent_report, parent_sha256, manifest_sha256=manifest_sha256, schema=schema)
         require(parent["hidden"] == hidden, "incompatible parent width")
         descriptor = parent["checkpoint"]
     else:
         require(parent_sha256 is None, "parent report required")
     out.mkdir(parents=True, exist_ok=False)
     started = time.monotonic()
-    settings = {"schema": _DEFINITION_TRAINER, "manifest_sha256": manifest_sha256, "hidden": hidden,
+    settings = {"schema": schema, "manifest_sha256": manifest_sha256, "hidden": hidden,
                 "seed": seed, "epochs_per_stage": epochs, "copy_dropout": 0.2,
                 "inputs": [aligned._sha(aligned._raw(b)) for b in batches],
                 "train_readings": len(train), "validation_readings": len(valid),
@@ -1115,6 +1140,8 @@ def train_definition_model(directory, *, manifest_sha256, partitions, out, hidde
                 "slot_policy": "256 seedless input-local handles with collision resolution",
                 "validation_used_for_gradients": False, "canary_read": False, "holdout_read": False,
                 "meaning_selected": False, "provider_calls": 0, **_LIMITS}
+    if alphabet_check is not None:
+        settings.update(alphabet_check=alphabet_check, slot_policy="1024 digest handles for non-control runs")
     (out/"design.json").write_bytes(wire(settings))
     stages = []
     for i, batch in enumerate(batches):
@@ -1141,7 +1168,7 @@ def train_definition_model(directory, *, manifest_sha256, partitions, out, hidde
               "parameters": sum(w.numel() for w in loaded["model"].parameters()), "arms": {}}
     for name, ablation in (("validation", None), ("no_copy", "disable_copy"), ("zero_head", "zero_output_head")):
         rows = valid if ablation is None else valid[:32]
-        metrics = _definition_metrics(aligned._load_parent(descriptor), rows, ablation=ablation, cycles=not ablation)
+        metrics = evaluate(aligned._load_parent(descriptor), rows, ablation=ablation, cycles=not ablation)
         path = out/(name+".json")
         path.write_bytes(wire(metrics))
         report["arms"][name] = {k: v for k, v in metrics.items() if k != "predictions"} | {"sha256": file_sha(path)}
@@ -1151,12 +1178,16 @@ def train_definition_model(directory, *, manifest_sha256, partitions, out, hidde
 
 
 def reopen_definition_model(report_path, report_sha256, *, manifest_sha256):
+    return _reopen_copy(report_path, report_sha256, manifest_sha256=manifest_sha256, schema=_DEFINITION_TRAINER)
+
+
+def _reopen_copy(report_path, report_sha256, *, manifest_sha256, schema):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
 
     raw = report_path.read_bytes()
     require(sha(raw) == report_sha256, "wrong definition model report")
     report = json.loads(raw)
-    require(report["schema"] == _DEFINITION_TRAINER and report["manifest_sha256"] == manifest_sha256 and
+    require(report["schema"] == schema and report["manifest_sha256"] == manifest_sha256 and
             report["canary_read"] is False and report["holdout_read"] is False and report["meaning_selected"] is False
             and all(report[k] is False for k in _LIMITS) and report["checkpoint"] == report["stages"][-1]["checkpoint"]
             and len(report["stages"]) == len(report["inputs"]) > 0, "foreign checkpoint scope")
@@ -1349,7 +1380,8 @@ def _definition_module(rows, observations, library_index):
     return "".join(code), paths, attempts
 
 
-def _rank_definition_models(reports):
+def _rank_definition_models(reports, *, groups=("equivalence", "exclusion", "inclusion", "atom", "any", "all"),
+                            use_loss=True):
     """Use validation only. Prefer full reconstruction, rare forms, forward binding, cycles, then NLL."""
     require(0 < len(reports) <= 24 and len({r["weights"] for r in reports}) == len(reports),
             "empty or repeated models")
@@ -1360,12 +1392,12 @@ def _rank_definition_models(reports):
         counts = arm["counts"]
         require(counts["readings"] == report["validation_readings"] and arm["cycles_enabled"]
                 and arm["weight_ablation"] is None, "invalid selection metrics")
-        rates = [counts[k+":both"]/counts[k+":n"] for k in ("equivalence", "exclusion", "inclusion",
-                 "atom", "any", "all") if counts.get(k+":n")]
+        rates = [counts[k+":both"]/counts[k+":n"] for k in groups if counts.get(k+":n")]
         loss = [v["nats_per_token"] for v in arm["teacher_forced"].values()]
         require(len(loss) == 2 and all(x is not None for x in loss), "incomplete validation loss")
         return (counts["both_exact"], min(rates), counts["bound"],
-                counts["through_prose_exact"] + counts["through_lean_exact"], -sum(loss), -report["parameters"])
+                counts["through_prose_exact"] + counts["through_lean_exact"], -sum(loss) if use_loss else 0,
+                -report["parameters"])
     return max(reports, key=score)
 
 
@@ -1493,10 +1525,131 @@ def _share_prediction_check(rows, forecasts, index):
                             "unique_bound_rows": len(proofs), "emissions": items}
 
 
+def _fit_replay(path, loaded, report, validation, evaluate):
+    forecast = evaluate(loaded, validation)
+    previous = path.read_bytes()
+    require(sha(previous) == report["arms"]["validation"]["sha256"], "validation pin differs")
+    original = json.loads(previous)
+    require(all(forecast[k] == original[k] for k in ("predictions", "counts", "teacher_forced", "weights"))
+            and all(original[k] == report["arms"]["validation"][k] for k in original if k != "predictions"),
+            "validation replay changed")
+    return forecast
+
+
+def _fit_roster(models, manifest_sha256, train, validation, *, scheme, stages_for, tune_for):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+
+    def digest(rows):
+        return aligned._sha(aligned._raw(rows))
+    stages, tuning = {}, {}
+    groups = _definition_batches(train)
+    parents, replays = {}, []
+    for path, expected in models:
+        raw = path.read_bytes()
+        require(sha(raw) == expected, "different enrollment")
+        schema = json.loads(raw)["schema"]
+        require(schema in scheme, "incompatible population")
+        report, loaded = _reopen_copy(path, expected, manifest_sha256=manifest_sha256, schema=schema)
+        schedule = report.get("schedule", "once")
+        key = (schema, schedule)
+        if key not in stages:
+            stages[key] = [digest(stages_for(group, schedule, schema)) for group in groups]
+        if schema not in tuning:
+            tuning[schema] = digest(tune_for(validation[:8], schema)[:16])
+        require(report["inputs"] == stages[key] and report["tune"] == tuning[schema]
+                and report["train_readings"] == len(train) and report["validation_readings"] == len(validation)
+                and report["validation_used_for_gradients"] is False, "different tuning or training population")
+        if report["parent"] is not None:
+            parent = parents.get(report["parent"])
+            require(parent and parent["checkpoint"] == report["parent_checkpoint"]
+                    and parent["schema"] == schema, "missing prior enrolled parent")
+        require(expected not in parents, "duplicate enrollment")
+        parents[expected] = report
+        replays.append((path.parent/"validation.json", loaded, report, expected))
+    return parents, replays
+
+
+def _evaluate_locked(read, validation, replays, selected, *, evaluate, compare, lock, out):
+    """Check the complete enrollment against validation before opening held-out examples."""
+    forecasts = {}
+    out.mkdir(parents=True, exist_ok=False)
+    selection = []
+    for file, loaded, report, digest in replays:
+        forecast = _fit_replay(file, loaded, report, validation,
+                               lambda model, rows: evaluate(model, rows, report))
+        selection.append({"report": digest, "arm": report.get("feedback_arm"), "weights": report["weights"],
+                          "observed": report["arms"]["validation"]["sha256"],
+                          "counts": forecast["counts"], "loss": forecast["teacher_forced"],
+                          "selected": selected is report})
+        if selected is report:
+            forecasts["validation"] = validation, forecast
+    loaded, = [loaded for _, loaded, r, _ in replays if r is selected]
+    require(sum(r["selected"] for r in selection) == 1, "no unique selection")
+    (out/"replayed.json").write_bytes(wire(selection))
+    lock.update(replayed_sha256=sha(wire(selection)), validation_replayed=True)
+    (out/"lock.json").write_bytes(wire(lock))
+    for split in ("canary", "holdout"):
+        require(file_sha(out/"lock.json") == sha(wire(lock)), "changed selection")
+        rows = read(split)
+        forecasts[split] = rows, evaluate(loaded, rows, selected)
+    results = {}
+    all_rows, observations = [], {key: [] for key in ("greedy", *lock["secondary"])}
+    for split, (rows, metrics) in forecasts.items():
+        require(metrics["weights"] == lock["weights"], "different inference checkpoint")
+        (out/(split+".json")).write_bytes(wire(metrics))
+        results[split] = {k: v for k, v in metrics.items() if k != "predictions"}
+        results[split].update(sha256=file_sha(out/(split+".json")))
+        all_rows.extend(rows)
+        observations["greedy"].extend(metrics["predictions"])
+        others = compare(loaded, rows)
+        require(others["search_pins"] == lock["search_pins"], "grammar policy changed")
+        path = out/(split+"-grammar.json")
+        path.write_bytes(wire(others))
+        results[split]["grammar_sha256"] = file_sha(path)
+        results[split]["grammar_seconds"] = others["seconds"]
+        for name, arm in others["arms"].items():
+            results[split][name] = arm["counts"]
+            observations[name].extend(arm["predictions"])
+    require(len({r["id"] for r in all_rows}) == len(all_rows), "repeated evaluation reading")
+    require(file_sha(out/"replayed.json") == lock["replayed_sha256"], "changed validation ledger")
+    return all_rows, observations, results
+
+
+def _finish_evaluation(out, lock, check, results, attempts, started, scope):
+    import time
+
+    for result in results.values():
+        result["compiled"] = result["counts"]["bound"] if check["passed"] else 0
+        for name in lock["secondary"]:
+            result[name]["compiled"] = result[name]["bound"] if check["passed"] else 0
+    require(file_sha(out/"lock.json") == sha(wire(lock)) and
+            file_sha(out/"attempts.json") == sha(wire(attempts)), "changed evaluation output")
+    result = {**lock, **check, "lock_sha256": sha(wire(lock)), "attempts_sha256": sha(wire(attempts)),
+              "canary_read": True, "holdout_read": True, "results": results,
+              "scope": scope, "seconds": time.monotonic()-started}
+    (out/"report.json").write_bytes(wire(result))
+    return result
+
+
+def _freeze(replays, selected, *, schema, search_policy, models, updates, manifest_sha256, library_sha256,
+            policy, extra=None):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_grammar_search as search
+    pin, = [digest for _, _, report, digest in replays if selected is report]
+    return {"schema": schema, "secondary": ["constrained", "rules_only"], "search_policy": search_policy,
+            "search_pins": search.implementation_pins(), "selection_uses_free_generation_only": True,
+            "producer": file_sha(Path(__file__)), "enrolled": [entry[1] for entry in models],
+            "updates_enrolled": [entry[1] for entry in updates], "selected_arm": selected.get("feedback_arm"),
+            "selected_checkpoint": selected["checkpoint"]["sha256"],
+            "selected": pin, "weights": selected["weights"], "manifest": manifest_sha256,
+            "library": library_sha256, "splits": ["validation", "canary", "holdout"], "policy": policy,
+            "greedy": True, "updates": 0, "meaning_selected": False, "review_required": False,
+            "validation_replayed": False, "training_feedback": selected.get("feedback_arm") in ("checked", "half"),
+            "provider_calls": 0, **_LIMITS, **(extra or {})}
+
+
 def evaluate_definition_models(directory, *, manifest_sha256, partitions, models, library, library_sha256,
                                lake_executable, toolchain, out, updates=()):
     """Recheck stages, replay validation and freeze the choice before accessing reserved data."""
-    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
     from . import uscode_definitions as defs
     import time
     import torch
@@ -1507,106 +1660,869 @@ def evaluate_definition_models(directory, *, manifest_sha256, partitions, models
     def read(split):
         return read_definition_pairs(directory, manifest_sha256=manifest_sha256, partitions=partitions,
                                      split=split, operation=_OPERATIONS[split])
-    def digest(rows):
-        return aligned._sha(aligned._raw(rows))
     train, validation = read("train"), read("validation")
     m = json.loads((directory/"manifest.json").read_bytes())
     require(library_sha256 == m["library_sha256"] and file_sha(directory/"manifest.json") == manifest_sha256,
             "different local library")
     receipt, index, inputs, exe = defs.local_library(library, library_sha256, graphs_sha256=m["graphs_sha256"],
                                                      lake_executable=lake_executable, toolchain=toolchain)
-    stages = {}
-    groups = _definition_batches(train)
-    tuning = digest(_direction_pairs(validation)[:16])
-    reports, weights, replays, parents = [], {}, [], {}
-    for path, expected in models:
-        report, loaded = reopen_definition_model(path, expected, manifest_sha256=manifest_sha256)
-        schedule = report.get("schedule", "once")
-        if schedule not in stages:
-            stages[schedule] = [digest(_training_pairs(group, schedule)) for group in groups]
-        require(report["inputs"] == stages[schedule] and report["tune"] == tuning
-                and report["train_readings"] == len(train)
-                and report["validation_readings"] == len(validation) and not report["validation_used_for_gradients"],
-                "different tuning or training population")
-        require(report["parent"] is None or any(pin == report["parent"] and r["checkpoint"] == report["parent_checkpoint"]
-                for pin, r in weights.values()), "missing prior enrolled parent")
-        weights[report["weights"]] = expected, report
-        parents[expected] = report
-        reports.append(report)
-        replays.append((path.parent/"validation.json", loaded, report))
-    if updates:
-        from . import uscode_proof_feedback as feedback
-        for path, expected, evidence in updates:
-            matched = feedback.reopen_definition_updates(path, expected, evidence=evidence, library=library,
-                       manifest_sha256=manifest_sha256, manifest=m, train=train, validation=validation, parents=parents)
-            for file, loaded, report in matched:
-                weights[report["weights"]] = expected, report
-                reports.append(report)
-                replays.append((file, loaded, report))
-    selected = _rank_definition_models(reports)
-    out.mkdir(parents=True, exist_ok=False)
-    forecasts = {}
-    for file, loaded, report in replays:
-        forecast = _definition_metrics(loaded, validation)
-        previous = file.read_bytes()
-        require(sha(previous) == report["arms"]["validation"]["sha256"], "validation pin differs")
-        original = json.loads(previous)
-        require(all(forecast[k] == original[k] for k in ("predictions", "counts", "teacher_forced", "weights"))
-                and all(original[k] == report["arms"]["validation"][k] for k in original if k != "predictions"),
-                "validation replay changed")
-        if selected is report:
-            forecasts["validation"] = validation, forecast
-    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_grammar_search as search
-    lock = {"schema": "legal-uslm-definition-locked-evaluation/v1",
-            "secondary": ["constrained", "rules_only"], "search_policy": _DEFINITION_SEARCH,
-            "search_pins": search.implementation_pins(), "selection_uses_free_generation_only": True,
-            "producer": file_sha(Path(__file__)), "enrolled": [pin for _, pin in models],
-            "updates_enrolled": [pin for _, pin, _ in updates], "selected_arm": selected.get("feedback_arm"),
-            "selected_checkpoint": selected["checkpoint"]["sha256"],
-            "selected": weights[selected["weights"]][0], "weights": selected["weights"], "manifest": manifest_sha256,
-            "library": library_sha256, "splits": ["validation", "canary", "holdout"],
-            "policy": "validation both, worst form, binding, cycles, negative summed NLL, smaller width",
-            "greedy": True, "updates": 0, "meaning_selected": False, "review_required": False,
-            "validation_replayed": True, "training_feedback": selected.get("feedback_arm") in ("checked", "half"),
-            "provider_calls": 0, **_LIMITS}
-    (out/"lock.json").write_bytes(wire(lock))
-    loaded, = [loaded for _, loaded, r in replays if r is selected]
-    for split in ("canary", "holdout"):
-        rows = read(split)
-        forecasts[split] = rows, _definition_metrics(loaded, rows)
-    results = {}
-    all_rows, observations = [], {key: [] for key in ("greedy", *lock["secondary"])}
-    for split, (rows, metrics) in forecasts.items():
-        require(metrics["weights"] == lock["weights"], "different inference checkpoint")
-        (out/(split+".json")).write_bytes(wire(metrics))
-        results[split] = {k: v for k, v in metrics.items() if k != "predictions"}
-        results[split].update(sha256=file_sha(out/(split+".json")))
-        all_rows.extend(rows)
-        observations["greedy"].extend(metrics["predictions"])
-        others = _compare_definition_languages(loaded, rows)
-        require(others["search_pins"] == lock["search_pins"], "grammar policy changed")
-        path = out/(split+"-grammar.json")
-        path.write_bytes(wire(others))
-        results[split]["grammar_sha256"] = file_sha(path)
-        results[split]["grammar_seconds"] = others["seconds"]
-        for name, arm in others["arms"].items():
-            results[split][name] = arm["counts"]
-            observations[name].extend(arm["predictions"])
-    require(len({r["id"] for r in all_rows}) == len(all_rows), "repeated evaluation reading")
+    parents, replays = _fit_roster(models, manifest_sha256, train, validation, scheme={_DEFINITION_TRAINER},
+            stages_for=lambda group, schedule, _: _training_pairs(group, schedule),
+            tune_for=lambda rows, _: _direction_pairs(rows))
+    from . import uscode_proof_feedback as feedback
+    for path, expected, evidence in updates:
+        matched = feedback.reopen_definition_updates(path, expected, evidence=evidence, library=library,
+                   manifest_sha256=manifest_sha256, manifest=m, train=train, validation=validation, parents=parents)
+        replays.extend((*entry, expected) for entry in matched)
+    selected = _rank_definition_models([r for _, _, r, _ in replays])
+    lock = _freeze(replays, selected, schema="legal-uslm-definition-locked-evaluation/v1",
+                   search_policy=_DEFINITION_SEARCH, models=models, updates=updates,
+                   manifest_sha256=manifest_sha256, library_sha256=library_sha256,
+                   policy="validation both, worst form, binding, cycles, negative summed NLL, smaller width")
+    all_rows, observations, results = _evaluate_locked(read, validation, replays, selected,
+            evaluate=lambda loaded, rows, _: _definition_metrics(loaded, rows), compare=_compare_definition_languages,
+            lock=lock, out=out)
     source, paths, attempts = _share_prediction_check(all_rows, observations, index)
     (out/"attempts.json").write_bytes(wire(attempts))
     check = defs._import_local(inputs, source, paths, executable=exe, binaries=receipt["binaries"],
                                 module="USCodePredictions", out=out)
-    for result in results.values():
-        result["compiled"] = result["counts"]["bound"] if check["passed"] else 0
-        for name in lock["secondary"]:
-            result[name]["compiled"] = result[name]["bound"] if check["passed"] else 0
-    require(file_sha(out/"lock.json") == sha(wire(lock)) and
-            file_sha(out/"attempts.json") == sha(wire(attempts)), "changed evaluation output")
-    result = {**lock, **check, "lock_sha256": sha(wire(lock)), "attempts_sha256": sha(wire(attempts)),
-              "canary_read": True, "holdout_read": True, "results": results,
-              "scope": "Conditional lexical roles, ordered normalized fragments, typed AST and denotation."
-                      " No claim of governing meaning. Source literals are joined by a local reversible table.",
-              "seconds": time.monotonic()-started}
-    (out/"report.json").write_bytes(wire(result))
+    return _finish_evaluation(out, lock, check, results, attempts, started,
+             "Conditional lexical roles, ordered normalized fragments, typed AST and denotation."
+             " No claim of governing meaning. Source literals are joined by a local reversible table.")
+
+
+# Conditional laws use the same bounded, bidirectional copy model as definitions.
+# The target is a single typed Clause. Its interpretation is a set, never a selected legal answer.
+_QUALIFIER_PAIRS = "legal-uslm-qualifier-pairs/v1"
+_QUALIFIER_TRAINER = "legal-uslm-qualifier-paired-fit/v1"
+_CLAUSE_RUNS = "legal-uslm-qualifier-runs-fit/v1"
+_CLAUSE_CUES = frozenset(("If if when When unless Unless Except except where provided that "
+                          "shall may must is permitted required allowed to not no No").split())
+_LEAN_MODES = {"O": "obligation", "P": "permission", "ON": "negObligationCue",
+               "PN": "negPermissionCue", "NShall": "negativeShall", "NMust": "negativeMust",
+               "NMay": "negativeMay", "NRequired": "negativeRequired", "NAllowed": "negativeMay",
+               "NPermitted": "negativeMay"}
+_CLAUSE_TERM = re.compile(r'(lead|tail|separated) \.(condition|exception) ' +
+                          r' '.join([r'"([^"]+)"']*5)+r' \.([a-zA-Z]+)')
+_QUALIFIER_CUES = {"if", "when", "unless", "provided that", "except when", "except where"}
+
+
+def _clause_role(words, modal, order):
+    require(modal in source._MODES, "unknown modal")
+    normalized = "No "+words[3:] if order == "lead" and words.startswith("no ") else words
+    return source.cue_mode(normalized, modal)
+
+
+def clause_term(fields):
+    """Spell the actual Lean Clause parameters with lexical content kept in source order."""
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+
+    kind, order, cue, atom, subject, modal, conduct, mode = fields
+    require(order in ("lead", "tail", "separated") and cue.lower() in _QUALIFIER_CUES
+            and kind == ("exception" if cue.lower().startswith(("unless", "except")) else "condition")
+            and mode in _LEAN_MODES and mode == _clause_role(subject, modal, order), "unknown clause tag")
+    literals = [cue, atom, subject, modal, conduct] if order == "lead" else [subject, modal, conduct, cue, atom]
+    for s in literals:
+        _literal_words(s)
+    return " ".join([order, "."+kind, *map(string, literals), "."+_LEAN_MODES[mode]])
+
+
+def parse_clause_term(value):
+    require(type(value) is str and 0 < len(value.encode()) <= 16384, "bounded clause term required")
+    m = _CLAUSE_TERM.fullmatch(value)
+    require(m, "malformed clause spelling")
+    order, kind, a, b, c, d, e, _ = m.groups()
+    cue, atom, subject, modal, conduct = (a, b, c, d, e) if order == "lead" else (d, e, a, b, c)
+    fields = [kind, order, cue, atom, subject, modal, conduct, _clause_role(subject, modal, order)]
+    require(clause_term(fields) == value, "invalid predicted modality or meaning")
+    return fields
+
+
+def clause_prose(value):
+    _, order, cue, atom, subject, modal, conduct, _ = parse_clause_term(value)
+    norm, test = subject+" "+modal+" "+conduct, cue+" "+atom
+    return (test+", "+norm if order == "lead" else norm+(", " if order == "separated" else " ")+test)+"."
+
+
+def _clause_words(s):
+    # Split terminal commas without consulting an occurrence plan or proposed source rules.
+    result = []
+    for w in _literal_words(s):
+        if w.endswith(","):
+            require(len(w) > 1 and not w.endswith(",,"), "unsupported comma")
+            result.extend((w[:-1], ","))
+        else:
+            result.append(w)
     return result
+
+
+def _word_runs(words):
+    """Maximal runs of non-control words. No parser, proposed boundary, or row identity."""
+    out, phrase = [], []
+    for w in words:
+        if w == "," or w in _CLAUSE_CUES:
+            if phrase:
+                out.append(" ".join(phrase))
+                phrase.clear()
+            out.append(w)
+        else:
+            phrase.append(w)
+    if phrase:
+        out.append(" ".join(phrase))
+    return out
+
+
+def _clause_stream(value, direction, *, inputs=None, compact=False):
+    """Lexical escaping only. The encoder sees the original part, with no role hints."""
+    require(direction in ("encode", "decode"), "invalid clause direction")
+    if direction == "encode":
+        require(value.endswith("."), "missing final stop")
+        words = _clause_words(value[:-1])
+        groups = [words]
+    else:
+        parse_clause_term(value)
+        order, kind, *literals, mode = _CLAUSE_TERM.fullmatch(value).groups()
+        groups = [_clause_words(x) for x in literals]
+    control = _CLAUSE_CUES | {","}
+    if compact:
+        groups = [_word_runs(g) for g in groups]
+    if inputs is None:
+        inputs, reverse = _literal_map([s for g in groups for s in g], reserved=control, run_handle=compact)
+    else:
+        reverse = {v: k for k, v in inputs.items()}
+    def encode(group):
+        require(all(t in inputs or t in control for t in group), "unseen literal in target")
+        return [inputs.get(t, t) for t in group]
+    if direction == "encode":
+        tokens = [*encode(groups[0]), "."]
+    else:
+        tokens = [order, ".", kind]
+        for group in groups:
+            tokens.extend(['"', *encode(group), '"'])
+        tokens.extend([".", mode])
+    require(0 < len(tokens) < 160, "clause token budget")
+    return " ".join(tokens), reverse
+
+
+def _clause_output(tokens, direction, reverse):
+    def phrase(ts):
+        words = []
+        for t in ts:
+            if t == ",":
+                require(words and not words[-1].endswith(","), "detached comma")
+                words[-1] += ","
+            else:
+                require(t in reverse or t in _CLAUSE_CUES, "unknown clause literal")
+                words.append(reverse.get(t, t))
+        require(words, "empty phrase")
+        return " ".join(words)
+    require(1 <= len(tokens) < 160 and direction in ("encode", "decode"), "bounded clause stream")
+    if direction == "decode":
+        require(tokens[-1] == ".", "unterminated text")
+        return phrase(tokens[:-1])+"."
+    require(len(tokens) >= 20 and tokens[1] == tokens[-2] == "." and tokens.count('"') == 10,
+            "incomplete clause term")
+    fields, i = [], 3
+    for _ in range(5):
+        require(i < len(tokens)-2 and tokens[i] == '"', "invalid clause separator")
+        end = tokens.index('"', i+1)
+        fields.append('"'+phrase(tokens[i+1:end])+'"')
+        i = end+1
+    require(i == len(tokens)-2, "unexpected material")
+    value = " ".join([tokens[0], "."+tokens[2], *fields, "."+tokens[-1]])
+    parse_clause_term(value)
+    return value
+
+
+def _clause_pair(row, direction, *, compact=False):
+    encode = direction == "encode"
+    source_stream, reverse = _clause_stream(row["wording"] if encode else row["term"], direction, compact=compact)
+    destination = row["term"] if encode else row["wording"]
+    target, _ = _clause_stream(destination, "decode" if encode else "encode",
+                               inputs={v: k for k, v in reverse.items()}, compact=compact)
+    require(_clause_output(target.split(), direction, reverse) == destination, "irreversible qualifier words")
+    return {"id": row["id"]+"/"+direction, "source": source_stream, "direction": direction, "target": target}
+
+
+def _clause_row(row):
+    from . import uscode_definitions as defs
+
+    fields = defs.qualifier_fields(row)
+    term = clause_term(fields)
+    require(parse_clause_term(term) == fields and clause_prose(term) == row["text"], "inexact clause")
+    result = {"id": row["id"], "source": row["id"], "wording": row["text"], "normalized": row["text"],
+              "term": term, "member": row["id"].split(":")[0], "link": row["link"], "mode": fields[-1],
+              "split": row["link"].get("split"), "kind": fields[0], "order": fields[1],
+              "readings": row["role_readings"], "profile": row["profile"], "flags": row["flags"],
+              "record_sha256": row["record_sha256"], "parent_sha256": sha(wire(row))}
+    for direction in ("encode", "decode"):
+        _clause_pair(result, direction)
+    return result
+
+
+def prepare_clause_pairs(qualifiers, qualified, *, qualifiers_sha256, qualified_sha256, partitions, out):
+    """Use the existing frozen source partitions. Fail on missing positions, branch or table drift."""
+    from . import uscode_definitions as defs
+
+    raw = (qualified/"receipt.json").read_bytes()
+    require(sha(raw) == qualified_sha256, "qualifier proof pin")
+    proof = json.loads(raw)
+    raw = (qualifiers/"manifest.json").read_bytes()
+    require(sha(raw) == qualifiers_sha256 == proof["qualifiers_sha256"], "clause manifest pin")
+    inventory = json.loads(raw)
+    require(proof["schema"] == "legal-uslm-qualifier-corpus/v1" and proof["passed"] is True
+            and proof["dispatch"]["match"] and proof["dispatch"]["passed"] and not proof["diagnostics"]
+            and proof["expected"] == proof["axiom_reports"] == 221 and proof["counts"]["templates_used"] == 42
+            and proof["dispatch"]["rows"] == proof["counts"]["clauses"] == inventory["counts"]["hypothesis"]
+            and inventory["splits"] == partitions.verification_summary()
+            and all(proof[k] is False for k in defs._LIMITS), "qualifier training profile")
+    rows = defs.qualifier_inputs(qualifiers, qualifiers_sha256, **{k: proof[k] for k in
+                                ("unified_sha256", "bodies_sha256", "crosswalk_sha256")})
+    out.mkdir(parents=True, exist_ok=False)
+    counts, pool, groups = Counter(), [], defaultdict(list)
+    with (qualified/"observed.tsv").open("rb") as replay:
+        require(sha(replay.read()) == proof["dispatch"]["observed_sha256"] == proof["dispatch"]["expected_sha256"],
+                "qualifier replay changed")
+        replay.seek(0)
+        for row, line in zip(rows, replay, strict=True):
+            key, *_, choices, wording = line.decode().removesuffix("\n").split("\t")
+            require((key, wording) == (row["id"], row["text"]) and
+                    choices.split(",") == [p+"/"+r for r in row["role_readings"]
+                                            for p in ("gate", "conditional", "joint")], "wrong scope options")
+            try:
+                item = _clause_row(row)
+            except ValueError as error:
+                require(str(error) in ("unsupported literal", "clause token budget", "unsupported comma",
+                                       "literal dictionary bound"), "unexpected clause codec failure")
+                # Unsupported examples still block near duplicates across splits.
+                item = {"id": key, "source": key, "member": key.split(":")[0], "normalized": wording,
+                        "split": row["link"].get("split"), "unsupported": str(error)}
+            pool.append(item)
+    with (out/"decisions.jsonl").open("xb") as log:
+        for row, reason in _definition_roster(pool, pair=_clause_pair):
+            counts["screened"] += 1
+            log.write(wire({"id": row["id"], "split": row["split"], "cluster": row["cluster"],
+                            "decision": reason or "selected", "unsupported": row.get("unsupported")}))
+            if reason:
+                counts["excluded:"+reason] += 1
+                continue
+            split = row["split"]
+            require(row["link"]["result"] == "unique_literal" and
+                    partitions.binding_for(row["link"]["parent"])["split"] == split, "wrong clause partition")
+            counts[split] += 1
+            for key in ("mode", "kind", "profile", "order"):
+                counts[split+":"+row[key]] += 1
+            groups[split].append(row)
+    data = {}
+    for split, operation in _OPERATIONS.items():
+        selected = groups[split]
+        require(selected and len(selected) == len({row["cluster"] for row in selected}), "invalid cohort")
+        path = out/(split+".jsonl")
+        with path.open("xb") as stream:
+            for row in selected:
+                stream.write(wire(row))
+        data[split] = {"sha256": file_sha(path), "rows": len(selected), "operation": operation}
+    result = {"schema": _QUALIFIER_PAIRS, "partitions": partitions.verification_summary(),
+              "qualifiers_sha256": qualifiers_sha256, "qualified_sha256": qualified_sha256,
+              "counts": counts, "files": data, "producer": file_sha(Path(__file__)),
+              "decisions": file_sha(out/"decisions.jsonl"), "exposure_titles": sorted(_EXPOSURE),
+              "near_duplicate_threshold": _NEAR, "unit": "one complete normalized part with all readings",
+              "target": "conditional syntax, no preference between alternatives", "meaning_selected": False, **_LIMITS}
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+def read_clause_pairs(directory, *, manifest_sha256, partitions, split, operation):
+    from . import legal_relational_contrast as contrast
+
+    require(split in _OPERATIONS and operation == _OPERATIONS[split], "protected operation")
+    raw = (directory/"manifest.json").read_bytes()
+    require(sha(raw) == manifest_sha256, "clause cohort bytes")
+    m = json.loads(raw)
+    require(m["schema"] == _QUALIFIER_PAIRS and m["partitions"] == partitions.verification_summary()
+            and all(m[k] is False for k in _LIMITS) and m["meaning_selected"] is False, "different scope")
+    f = m["files"][split]
+    raw = (directory/(split+".jsonl")).read_bytes()
+    require(sha(raw) == f["sha256"] and f["operation"] == operation, "qualifier split identity")
+    rows = list(map(json.loads, raw.splitlines()))
+    require(len(rows) == f["rows"] == len({r["id"] for r in rows}) and rows, "qualifier roster")
+    partitions.authorize(operation, sorted({r["link"]["parent"] for r in rows}))
+    for row in rows:
+        fields = parse_clause_term(row["term"])
+        require(row["split"] == row["link"]["split"] == split and row["link"]["result"] == "unique_literal"
+                and row["id"] == row["source"] and row["normalized"] == row["wording"] == clause_prose(row["term"])
+                and [row["kind"], row["order"], row["mode"]] == [fields[0], fields[1], fields[-1]]
+                and row["readings"] == list(contrast._CUE_READINGS[fields[-1]]), "different clause or source")
+    return rows
+
+
+def _clause_generate(loaded, value, direction, *, ablation=None, compact=False):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+
+    try:
+        stream, table = _clause_stream(value, direction, compact=compact)
+    except ValueError:
+        return {"status": "unsupported_input", "generated": False}
+    output = pointer._generate(loaded["model"], loaded["config"], stream, direction, 160,
+                               disable_copy=ablation == "disable_copy")
+    require(output["target_access"] is False and output["teacher_forcing"] is False, "teacher assisted")
+    result = {"input_sha256": sha(value.encode()), "tokens": output["tokens"], "status": output["status"],
+              "ended": output["ended"], "generated": False, "alias_count": len(table), "target_access": False}
+    if output["status"] == "generated":
+        try:
+            result["value"] = _clause_output(output["tokens"], direction, table)
+            result["generated"] = True
+        except ValueError:
+            result["status"] = "invalid_prediction"
+    return result
+
+
+def _clause_examples(rows, *, compact=False):
+    return [_clause_pair(row, direction, compact=compact) for row in rows for direction in ("encode", "decode")]
+
+
+def _clause_metrics(loaded, rows, *, ablation=None, cycles=True, compact=False):
+    import time
+
+    started = time.monotonic()
+    nll = _copy_loss(loaded, _clause_examples(rows, compact=compact), ablation)
+    metrics, predictions = Counter(), []
+    for row in rows:
+        forward = _clause_generate(loaded, row["wording"], "encode", ablation=ablation, compact=compact)
+        reverse = _clause_generate(loaded, row["term"], "decode", ablation=ablation, compact=compact)
+        predicted = forward.get("value")
+        exact, inverse = predicted == row["term"], reverse.get("value") == row["wording"]
+        both = exact and inverse
+        obs = {"id": row["id"], "encode": forward, "decode": reverse, "row_sha256": sha(wire(row)),
+               "encode_exact": exact, "decode_exact": inverse, "both_exact": both}
+        fields = parse_clause_term(row["term"])
+        hypothesis = parse_clause_term(predicted) if predicted else [None]*8
+        preserved = bool(predicted and clause_prose(predicted) == row["wording"])
+        bound = preserved and hypothesis == fields
+        require(bound == exact, "clause roles or inverse differ")
+        obs["text_preserved"] = preserved
+        obs["source_bound"] = bound
+        metrics["readings"] += 1
+        metrics["parsed"] += int(bool(predicted))
+        metrics["normalized_form"] += int(reverse["generated"])
+        metrics["bound"] += int(bound)
+        metrics["text_preserved"] += int(preserved)
+        metrics["preserved_text_wrong_roles"] += int(preserved and not exact)
+        metrics["encode_exact"] += int(exact)
+        metrics["decode_exact"] += int(inverse)
+        metrics["both_exact"] += int(both)
+        for i, key in enumerate(("kind", "order", "cue", "atom", "subject", "modal", "conduct", "polarity")):
+            metrics[key+"_exact"] += int(fields[i] == hypothesis[i])
+        width = len(row["wording"].split())
+        for k in (row["kind"], row["order"], row["mode"], "01_20" if width <= 20 else "21_40" if width <= 40 else "41+"):
+            metrics[k+":n"] += 1
+            metrics[k+":both"] += int(both)
+        if cycles:
+            if predicted:
+                obs["through_lean"] = reverse if exact else _clause_generate(loaded, predicted, "decode", compact=compact)
+            if reverse["generated"]:
+                obs["through_prose"] = forward if inverse else _clause_generate(loaded, reverse["value"], "encode", compact=compact)
+            metrics["through_lean_exact"] += int(obs.get("through_lean", {}).get("value") == row["wording"])
+            metrics["through_prose_exact"] += int(obs.get("through_prose", {}).get("value") == row["term"])
+        predictions.append(obs)
+    return {"counts": metrics, "teacher_forced": nll, "predictions": predictions, "cycles_enabled": cycles,
+            "weight_ablation": ablation, "seconds": time.monotonic()-started,
+            "weights": loaded["training"]["final_state_sha256"]}
+
+
+def _clause_schedule(rows, schedule, *, compact=False):
+    return _repeated_pairs(rows, schedule, lambda items: _clause_examples(items, compact=compact),
+                           "punctuation", "order", ("separated",))
+
+
+def train_clause_model(directory, *, manifest_sha256, partitions, out, hidden=8, epochs=8, seed=1729,
+                       parent_report=None, parent_sha256=None, schedule="once", alphabet_check=None,
+                       alphabet_sha256=None):
+    """Use the same two-direction local pointer model, schedule and ablations as definitions."""
+    def read(split):
+        return read_clause_pairs(directory, manifest_sha256=manifest_sha256, partitions=partitions,
+                                 split=split, operation=_OPERATIONS[split])
+    train, valid = read("train"), read("validation")
+    from functools import partial
+    compact = _check_alphabet(directory, manifest_sha256, alphabet_check, alphabet_sha256)
+    batches = [_clause_schedule(part, schedule, compact=compact) for part in _definition_batches(train)]
+    return _fit_copy(train, valid, batches, _clause_examples(valid, compact=compact),
+                     manifest_sha256=manifest_sha256, out=out, hidden=hidden, epochs=epochs, seed=seed,
+                     parent_report=parent_report, parent_sha256=parent_sha256, schedule=schedule,
+                     schema=_CLAUSE_RUNS if compact else _QUALIFIER_TRAINER,
+                     evaluate=partial(_clause_metrics, compact=compact), alphabet_check=alphabet_sha256)
+
+
+def _changed_clause(fields):
+    """Two non-paraphrases for testing reconstruction. No preference among the readings of one spelling."""
+    kind, order, cue, atom, subject, modal, conduct, mode = fields
+    flip = "if" if kind == "exception" else "unless"
+    opposite = ["condition" if kind == "exception" else "exception", order,
+                flip.capitalize() if cue[0].isupper() else flip, atom, subject, modal, conduct, mode]
+    if mode.startswith("N"):
+        require(subject.lower().startswith("no "), "negative subject expected")
+        subject = subject[3:]
+    elif mode in ("ON", "PN"):
+        modal = modal.removesuffix(" not")
+    else:
+        modal = ("shall" if mode == "O" else "may")+" not"
+    positive_or_negative = [kind, order, cue, atom, subject, modal, conduct, _clause_role(subject, modal, order)]
+    # For a negative obligation, swapping only the qualifier admits no
+    # common separation of all readings in our two profiles. Flip both
+    # polarities in that control and record the full mutation explicitly.
+    if mode in ("ON", "NShall", "NMust"):
+        opposite[4:] = positive_or_negative[4:]
+    yield opposite
+    yield positive_or_negative
+
+
+def _table_witness(report, original, rival):
+    """Both antecedents active. Obtain opposite verdicts for the *whole* option sets at one scope."""
+    from . import legal_relational_contrast as contrast
+
+    for profile in ("shared", "independent"):
+        group = report["contexts"][profile]["qualified"]
+        for s in contrast._SCOPE_VARIANTS:
+            def positions(q, mode):
+                g = group[q]
+                parts = [s+"/"+r for r in contrast._CUE_READINGS[mode]]
+                return g["observations"], parts, [g["names"].index(x) for x in parts]
+            left, lhs, i = positions(*original)
+            right, rhs, j = positions(*rival)
+            if not i or not j:
+                continue
+            for a, b in zip(left, right, strict=True):
+                require(a["case"] == b["case"], "changed world")
+                if not all(a["active"][u] for u in i) or not all(b["active"][v] for v in j):
+                    continue
+                yes, no = {a["values"][u] for u in i}, {b["values"][v] for v in j}
+                if (yes, no) in (({True}, {False}), ({False}, {True})):
+                    return {"context": profile, "case": a["case"], "scope": s, "original": lhs, "rival": rhs,
+                            "original_truth": True in yes, "rival_truth": True in no}
+    return None
+
+
+_CLAUSE_SEARCH = "conditional-scope-alternatives/v1"
+
+
+def _direct_clause(wording):
+    """Reapply the same source parser to this input, including its vetoes, with no lookup."""
+    from . import legal_flat_scope_dependencies_v3 as scope, legal_relational_contrast as contrast
+    from . import uscode_definitions as defs
+
+    _clause_stream(wording, "encode")
+    protected, problems = scope._protect(wording)
+    require(not problems, "uncertain syntax")
+    matches = list(scope.MODAL.finditer(scope._mask(wording, protected)))
+    require(len(matches) == 1 and matches[0][0] in source._MODES, "one simple modal expected")
+    m = matches[0]
+    tag = source.cue_mode(wording[:m.start()], m[0])
+    identity = "clause:"+sha(wording.encode())
+    record = source.qualifier_hypothesis(wording, identity, expected_modal=m.span(),
+                                         choices=contrast._CUE_READINGS[tag])
+    require(record["status"] == "hypothesis", "no syntax hypothesis")
+    return defs.qualifier_fields({**record, "text": wording, "source_sha256": sha(wording.encode())})
+
+
+def _clause_language(value, direction, *, compact=False):
+    """Leave qualifier sense, deontic cue and polarity open, even when spelled by the input.
+
+    The alternatives use fixed role boundaries and order. The direct source
+    parser is a control. It offers no reference index or score to the model.
+    """
+    stream, table = _clause_stream(value, direction, compact=compact)
+    forward = direction == "encode"
+    fields = _direct_clause(value) if forward else parse_clause_term(value)
+    kind, order, cue, atom, subject, modal, conduct, mode = fields
+    # Hold aliases and nominal phrases fixed. Cross negation (where grammatical)
+    # with a common O/P choice and the complementary connective.
+    if mode.startswith("N") and modal in ("shall", "may"):
+        modals = ("shall", "may")
+    elif modal.startswith("is "):
+        modals = ("shall", "may", "is required to", "is permitted to", "is allowed to")
+    else:
+        modals = ("shall", "may", "must", "shall not", "may not", "must not")
+    opposite = "unless" if kind == "condition" else "if"
+    other = opposite.capitalize() if cue[0].isupper() else opposite
+    options, reverse = set(), {v: k for k, v in table.items()}
+    for conjunction in (cue, other):
+        k = "exception" if conjunction.lower().startswith(("unless", "except")) else "condition"
+        for surface in modals:
+            variant = _clause_role(subject, surface, order)
+            if variant == "open":
+                continue
+            term = clause_term([k, order, conjunction, atom, subject, surface, conduct, variant])
+            spelling = term if forward else clause_prose(term)
+            try:
+                encoded, _ = _clause_stream(spelling, "decode" if forward else "encode", inputs=reverse, compact=compact)
+            except ValueError as error:
+                require(str(error) == "clause token budget", "invalid candidate stream")
+                continue
+            require(_clause_output(encoded.split(), direction, table) == spelling, "lossy grammar option")
+            options.add(encoded)
+    direct = clause_term(fields) if forward else clause_prose(value)
+    raw, _ = _clause_stream(direct, "decode" if forward else "encode", inputs=reverse, compact=compact)
+    require(2 <= len(options) <= 16 and raw in options, "incomplete spelling options")
+    return stream, table, sorted(options), direct
+
+
+def _constrained_clause(loaded, value, direction, *, compact=False):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_grammar_search as search
+
+    common = {"input_sha256": sha(value.encode()), "target_access": False, "generated": False, "ended": False}
+    try:
+        stream, table, options, direct = _clause_language(value, direction, compact=compact)
+    except ValueError as exc:
+        bad = {**common, "status": "unsupported_input", "reason": str(exc)}
+        return bad, dict(bad)
+    forward = direction == "encode"
+    encoded, _ = _clause_stream(direct, "decode" if forward else "encode", inputs={v: k for k, v in table.items()},
+                                compact=compact)
+    control = {**common, "status": "rules_only", "value": direct, "tokens": encoded.split(),
+               "generated": True, "ended": True}
+    vocabulary = set(loaded["config"]["vocabulary"]) | set(stream.split())
+    if any(set(option.split())-vocabulary for option in options):
+        return {**common, "status": "missing_token"}, control
+    rank = search.score_copy_language(loaded, stream, direction, options,
+                    policy_id=_CLAUSE_SEARCH, policy_sha256=file_sha(Path(__file__)))
+    require(rank["reference_index_access"] is False and rank["eos_included"] is True, "assisted ranking")
+    model = {**common, "search": rank, "status": "tied_or_unavailable"}
+    if rank["winner"] is not None:
+        tokens = options[rank["winner"]].split()
+        model.update(generated=True, ended=True, tokens=tokens, status="constrained",
+                     value=_clause_output(tokens, direction, table))
+    return model, control
+
+
+def _compare_clause_languages(loaded, rows, *, compact=False):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_grammar_search as search
+    import time
+
+    started = time.monotonic()
+    results = {name: {"counts": Counter(), "predictions": []} for name in ("constrained", "rules_only")}
+    for row in rows:
+        outputs = _constrained_clause(loaded, row["wording"], "encode", compact=compact)
+        inputs = _constrained_clause(loaded, row["term"], "decode", compact=compact)
+        for result, enc, dec in zip(results.values(), outputs, inputs, strict=True):
+            metrics = result["counts"]
+            enc_ok, dec_ok = enc.get("value") == row["term"], dec.get("value") == row["wording"]
+            metrics["readings"] += 1
+            metrics["encode_exact"] += int(enc_ok)
+            metrics["decode_exact"] += int(dec_ok)
+            metrics["bound"] += int(enc_ok)
+            metrics["both_exact"] += int(enc_ok and dec_ok)
+            for key in (row["mode"], row["order"], row["kind"]):
+                metrics[key+":n"] += 1
+                metrics[key+":both"] += int(enc_ok and dec_ok)
+            result["predictions"].append({"id": row["id"], "encode": enc,
+                "decode": dec, "row_sha256": sha(wire(row)), "encode_exact": enc_ok,
+                "decode_exact": dec_ok, "source_bound": enc_ok})
+    return {"policy": _CLAUSE_SEARCH, "search_pins": search.implementation_pins(),
+            "scope": "Source grammar supplies lexical role boundaries and punctuation."
+                     " Model ranks complete modal and connective options. No free generation.",
+            "seconds": time.monotonic()-started, "arms": results}
+
+
+_CLAUSE_LEAN = r'''import USCode
+import USCodeAlternatives
+namespace USCodeClauseDecoder
+open USCodeBody USCodeModal USCodeQualification
+set_option autoImplicit false
+
+def lead (q : Qualifier) (cue marker subject modal conduct : String) (m : Mode) : Clause :=
+  ⟨q, .lead, cue, marker, subject, modal, conduct, m⟩
+def tail (q : Qualifier) (subject modal conduct cue marker : String) (m : Mode) : Clause :=
+  ⟨q, .tail, cue, marker, subject, modal, conduct, m⟩
+def separated (q : Qualifier) (subject modal conduct cue marker : String) (m : Mode) : Clause :=
+  ⟨q, .separated, cue, marker, subject, modal, conduct, m⟩
+
+def fragments (k : Clause) : List String :=
+  let test := [k.connective, " ", k.atom]
+  let rule := [k.subject, " ", k.modal, " ", k.conduct]
+  match k.order with
+  | .lead => test ++ [", "] ++ rule ++ ["."]
+  | .tail => rule ++ [" "] ++ test ++ ["."]
+  | .separated => rule ++ [", "] ++ test ++ ["."]
+
+def whenApplied {E : Type} (k : Clause) (c : Context E) (a : E → Nat → Prop) (e : E)
+    (t : Nat) (s : Scope) (r : Reading) : Prop :=
+  r ∈ k.options ∧ expression c a e t k.qualifier s r
+
+theorem associates {E : Type} (k : Clause) (c : Context E) (a : E → Nat → Prop) (e : E)
+    (t : Nat) (s : Scope) (r : Reading) :
+    whenApplied k c a e t s r ↔ r ∈ k.options ∧ norm c a k.qualifier s r t :=
+  ⟨fun h => ⟨h.1, (USCodeQualification.projection _ _ _ _ _ _ _).mp h.2⟩,
+   fun h => ⟨h.1, (USCodeQualification.projection _ _ _ _ _ _ _).mpr h.2⟩⟩
+
+theorem inTable (k : Clause) (f : USCodeAlternatives.Frame) (s : Scope) (r : Reading) :
+    whenApplied k f.context f.marker () 0 s r ↔ r ∈ k.options ∧
+      USCodeAlternatives.truth f k.qualifier s r = true :=
+  ⟨fun h => ⟨h.1, (USCodeAlternatives.reflected _ _ _ _).mp h.2⟩,
+   fun h => ⟨h.1, (USCodeAlternatives.reflected _ _ _ _).mpr h.2⟩⟩
+#print axioms associates
+#print axioms inTable
+'''
+
+
+def _clause_const(s):
+    """Re-escape reserved tokens in a quoted literal only, preserving the compiled bytes."""
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+    from . import legal_pilot_lake as pilot
+
+    _literal_words(s.strip() or "space")
+    require(not re.search(r'[\x00-\x1f"\\]', s), "unsupported Lean string")
+    return pilot._REFUSED.sub(lambda m: "\\x"+format(ord(m[0][0]), "02x")+m[0][1:], string(s))
+
+
+_CLAUSE_BODIES = {
+    "reuse": "associates emitted c a e t s r",
+    "directions": ("⟨fun h => ⟨h.1, (USCodeQualification.projection c a e t emitted.qualifier s r).mp h.2⟩,\n"
+                   "   fun h => ⟨h.1, (USCodeQualification.projection c a e t emitted.qualifier s r).mpr h.2⟩⟩"),
+}
+
+
+def _clause_goal(kind, readings):
+    return "\n".join(["{E : Type} (c : Context E) (a : E → Nat → Prop) (e : E)",
+                      "    (t : Nat) (s : Scope) (r : Reading) :",
+                      "    whenApplied emitted c a e t s r ↔",
+                      f"      r ∈ ({readings} : List Reading) ∧ norm c a .{kind} s r t"])
+
+
+def _clause_declaration(row, term, link, *, strategies=False):
+    """Re-emit the exact successful term. Check the independent TSV role tuple before compiling."""
+    from . import legal_relational_contrast as contrast
+
+    fields = parse_clause_term(term)
+    kind, order, cue, marker, subject, modal, conduct, mode = fields
+    require(sha(("\t".join([row["id"], *fields])+"\n").encode()) == link["record_sha256"]
+            and term == row["term"] and row["wording"] == clause_prose(term)
+            and row["readings"] == list(contrast._CUE_READINGS[mode])
+            and link["links"] == {k: [kind, mode] for k in ("shared", "independent")}, "unbound emission")
+    namespace = "Item"+sha(wire([row["id"], term]))
+    rule = [subject, " ", modal, " ", conduct]
+    test = [cue, " ", marker]
+    pieces = test+[", "]+rule if order == "lead" else rule+[", " if order == "separated" else " "]+test
+    pieces.append(".")
+    require("".join(pieces) == row["wording"], "incorrect qualifier restoration")
+    body = re.sub(r'"([^"]+)"', lambda m: _clause_const(m[1]), term)
+    literals = ", ".join(_clause_const(x) for x in fields[2:7])
+    expected = f"⟨.{kind}, .{order}, {literals}, .{_LEAN_MODES[mode]}⟩"
+    readings = "["+", ".join("."+r for r in row["readings"])+"]"
+    fragments = "["+", ".join(_clause_const(x) for x in pieces)+"]"
+    lines = ["namespace "+namespace, "def emitted : Clause := "+body,
+             "theorem roles : emitted = "+expected+" := rfl",
+             "theorem allReadings : emitted.options = "+readings+" := rfl",
+             "theorem text : fragments emitted = "+fragments+" := rfl"]
+    names = ["roles", "allReadings", "text"]
+    goal = _clause_goal(kind, readings)
+    for strategy, proof in _CLAUSE_BODIES.items():
+        if strategies or strategy == "reuse":
+            names.append(strategy if strategies else "semantics")
+            lines.append("theorem "+names[-1]+" "+goal+" :=\n  "+proof)
+    lines.extend("#print axioms "+k for k in names)
+    lines.append("end "+namespace+"\n")
+    return "\n".join(lines), ["USCodeClauseDecoder."+namespace+"."+name for name in names], namespace+".emitted"
+
+
+def _replay_clause_forecast(row, obs, *, compact=False):
+    """Reparse raw tokens using only the corresponding source input, never a target-side dictionary."""
+    require(obs["id"] == row["id"] and obs["row_sha256"] == sha(wire(row)), "foreign forecast")
+    ok = []
+    for direction in ("encode", "decode"):
+        forward = direction == "encode"
+        value = row["wording"] if forward else row["term"]
+        pred = obs[direction]
+        require(pred["input_sha256"] == sha(value.encode()) and pred["target_access"] is False,
+                "assisted or unrelated clause prediction")
+        if pred["generated"]:
+            _, reverse = _clause_stream(value, direction, compact=compact)
+            require(pred["ended"] and _clause_output(pred["tokens"], direction, reverse) == pred["value"],
+                    "failed clause token replay")
+        else:
+            require("value" not in pred, "imputed qualifier")
+        correct = pred.get("value") == (row["term"] if forward else row["wording"])
+        require(correct == obs[direction+"_exact"], "different exact spelling")
+        ok.append(correct)
+    require(ok[0] == obs["source_bound"], "unbound clause")
+    return tuple(ok)
+
+
+def _clause_module(rows, forecasts, links, *, compact=False):
+    """Share native compilation only after an independent replay for every arm and direction."""
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+
+    module = "USCodeClauseDecoder.lean"
+    paths = {"USCodeClauseDecoder."+k: module for k in ("associates", "inTable")}
+    code, attempts, checks, records = [_CLAUSE_LEAN], [], [], []
+    require(forecasts and all(len(v) == len(rows) for v in forecasts.values()), "missing prediction")
+    require(len({r["id"] for r in rows}) == len(rows), "duplicate term evaluation")
+    for j, row in enumerate(rows):
+        key = row["id"]
+        require(re.fullmatch(r"usc[0-9]{2}A?\.xml:[0-9]+:[0-9]+", key), "bad occurrence")
+        results = {name: _replay_clause_forecast(row, items[j], compact=compact) for name, items in forecasts.items()}
+        support = [name for name, (accepted, _) in results.items() if accepted]
+        names = []
+        if support:
+            term = forecasts[support[0]][j]["encode"]["value"]
+            require(all(forecasts[k][j]["encode"]["value"] == term for k in support), "distinct predictions")
+            declaration, names, ref = _clause_declaration(row, term, links[key])
+            require(not paths.keys() & set(names), "repeated prediction")
+            code.append(declaration)
+            paths.update({k: module for k in names})
+            records.append("("+string(key)+", "+ref+")")
+            checks.append(key+"\t"+row["wording"])
+        attempts.append({"id": key, "row_sha256": sha(wire(row)), "arms": {
+            name: {"encode_exact": good, "decode_exact": inverse, "expected_proofs": names if good else []}
+            for name, (good, inverse) in results.items()}})
+    require(records and len(paths) == 4*len(records)+2, "empty source-bound evaluation")
+    groups = []
+    for i in range(0, len(records), 50):
+        name = "part"+str(i)
+        code.append("def "+name+" : List (String × Clause) := [\n  "+",\n  ".join(records[i:i+50])+"]\n")
+        groups.append(name)
+    code.append("def clauses : List (List (String × Clause)) := ["+", ".join(groups)+"]\n")
+    code.append("end USCodeClauseDecoder\n")
+    return "".join(code), paths, attempts, ("\n".join(checks)+"\n").encode()
+
+
+_CLAUSE_READBACK = r'''import USCodeClauseDecoder
+open USCodeQualification USCodeClauseDecoder
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for block in clauses do
+      for (key, k) in block do
+        unless k.valid && k.words == String.join (fragments k) do
+          throw (IO.userError "invalid predicted qualifier")
+        h.putStrLn (key ++ "\t" ++ k.words)
+  IO.println "checked actual terms"
+'''
+
+
+def check_clause_runs(directory, *, manifest_sha256, qualifiers, qualified, partitions):
+    """Re-run the split filter for a different reversible alphabet. Do not tune on reserved folds."""
+    from . import uscode_definitions as defs
+
+    raw = (directory/"manifest.json").read_bytes()
+    require(sha(raw) == manifest_sha256, "wrong clause cohort")
+    m = json.loads(raw)
+    require(m["partitions"] == partitions.verification_summary() and m["schema"] == _QUALIFIER_PAIRS and
+            all(m[k] is False for k in _LIMITS), "different clause cohort")
+    proof = (qualified/"receipt.json").read_bytes()
+    require(sha(proof) == m["qualified_sha256"], "different qualifier proof")
+    p = json.loads(proof)
+    require(p["passed"] and m["qualifiers_sha256"] == p["qualifiers_sha256"], "unverified clauses")
+    decisions = (directory/"decisions.jsonl").read_bytes()
+    require(sha(decisions) == m["decisions"], "wrong filter decisions")
+    rows = defs.qualifier_inputs(qualifiers, m["qualifiers_sha256"], **{k: p[k] for k in
+                  ("unified_sha256", "bodies_sha256", "crosswalk_sha256")})
+    pool = []
+    choices = list(map(json.loads, decisions.splitlines()))
+    for row, prior in zip(rows, choices, strict=True):
+        key = row["id"]
+        require((key, row["link"].get("split")) == (prior["id"], prior["split"]), "wrong cohort record")
+        if prior["unsupported"]:
+            item = {"id": key, "source": key, "member": key.split(":")[0], "normalized": row["text"],
+                    "split": prior["split"], "unsupported": prior["unsupported"]}
+        else:
+            item = _clause_row(row)
+        pool.append(item)
+    groups = defaultdict(list)
+    for (row, reason), old in zip(_definition_roster(pool, pair=lambda item, d: _clause_pair(item, d, compact=True)),
+                                  choices, strict=True):
+        require(row["cluster"] == old["cluster"] and (reason or "selected") == old["decision"],
+                "new word runs change split eligibility")
+        if not reason:
+            groups[row["split"]].append(row)
+    require(set(groups) == set(_OPERATIONS) and all(
+            sha(b"".join(wire(r) for r in group)) == m["files"][split]["sha256"]
+            for split, group in groups.items()), "changed qualifier split")
+    return {"manifest_sha256": manifest_sha256, "decisions": m["decisions"], "screened": len(choices),
+            "schema": "legal-uslm-local-run-alphabet/v1", "policy": _run_policy(), "selection_changed": False,
+            "training": False, "evaluation": False, "provider_calls": 0, "cross_split_overlap": False, **_LIMITS}
+
+
+def _check_alphabet(directory, manifest_sha256, path, pin):
+    if path is None:
+        require(pin is None, "missing alphabet check")
+        return False
+    raw = path.read_bytes()
+    require(sha(raw) == pin, "wrong alphabet audit")
+    data = json.loads(raw)
+    raw = (directory/"manifest.json").read_bytes()
+    require(sha(raw) == manifest_sha256 == data["manifest_sha256"], "different cohort")
+    m = json.loads(raw)
+    require(data["schema"] == "legal-uslm-local-run-alphabet/v1"
+            and data["decisions"] == m["decisions"] == file_sha(directory/"decisions.jsonl")
+            and data["screened"] == m["counts"]["screened"] and data["policy"] == _run_policy()
+            and all(data[k] is False for k in (*_LIMITS, "selection_changed", "training",
+                                                "evaluation", "cross_split_overlap")), "changed run alphabet")
+    return True
+
+
+def _run_policy():
+    import inspect
+    return sha(wire([sorted(_CLAUSE_CUES), *[inspect.getsource(fn) for fn in (
+        _literal_map, _clause_words, _word_runs, _clause_stream, _clause_output, _clause_pair, _definition_roster)]]))
+
+
+def _clause_rank(reports):
+    """Require exact recovery in both directions. Avoid comparing NLLs across incompatible alphabets."""
+    from . import legal_relational_contrast as contrast
+    keys = ("condition", "exception", "lead", "tail", "separated", "01_20", "21_40", "41+", *contrast._CUE_READINGS)
+    return _rank_definition_models(reports, groups=keys, use_loss=False)
+
+
+def evaluate_clause_models(directory, *, manifest_sha256, partitions, models, out, updates=(),
+                           alphabet_check=None, alphabet_sha256=None, **local):
+    """Close a qualifier cohort using a single free-generation selection and a local Lean readback."""
+    from . import uscode_definitions as defs, uscode_proof_feedback as feedback
+    import time
+    import torch
+
+    require(torch.get_num_threads() == 1 and 0 < len(models) and len(models)+3*len(updates) <= 24,
+            "bounded CPU qualifier enrollment required")
+    started = time.monotonic()
+    def read(split):
+        return read_clause_pairs(directory, manifest_sha256=manifest_sha256, partitions=partitions, split=split,
+                                 operation=_OPERATIONS[split])
+    train, validation = read("train"), read("validation")
+    m = feedback._pinned(directory/"manifest.json", manifest_sha256)
+    receipt, inputs, exe, *verified = defs.local_joint(**local)
+    require(all(receipt[k] == m[k] for k in ("qualifiers_sha256", "qualified_sha256")),
+            "different target grammar")
+    compact = _check_alphabet(directory, manifest_sha256, alphabet_check, alphabet_sha256)
+    parents, replays = _fit_roster(models, manifest_sha256, train, validation,
+         scheme={_QUALIFIER_TRAINER, _CLAUSE_RUNS} if compact else {_QUALIFIER_TRAINER},
+         stages_for=lambda group, schedule, schema: _clause_schedule(group, schedule, compact=schema == _CLAUSE_RUNS),
+         tune_for=lambda rows, schema: _clause_examples(rows, compact=schema == _CLAUSE_RUNS))
+    for parent in parents.values():
+        require(parent.get("alphabet_check") == (alphabet_sha256 if parent["schema"] == _CLAUSE_RUNS else None),
+                "different alphabet audit")
+    for path, digest in updates:
+        matched = feedback.reopen_clause_updates(path, digest, verified=verified, joint_sha256=local["joint_sha256"],
+             manifest_sha256=manifest_sha256, manifest=m, train=train, validation=validation, parents=parents)
+        replays.extend((*entry, digest) for entry in matched)
+    selected = _clause_rank([report for _, _, report, _ in replays])
+    def runs(report):
+        return report.get("schema") == _CLAUSE_RUNS
+    lock = _freeze(replays, selected, schema="legal-uslm-qualifier-locked-evaluation/v1",
+            search_policy=_CLAUSE_SEARCH, models=models, updates=updates, manifest_sha256=manifest_sha256,
+            library_sha256=local["joint_sha256"], policy="validation both, worst group, bound, cycles, fewer parameters",
+            extra={"alphabet_check": alphabet_sha256, "grouped": runs(selected),
+                   "declared_prose": "exact normalized source part", "same_scope_for_all_alternatives": True})
+    rows, predictions, results = _evaluate_locked(read, validation, replays, selected,
+            evaluate=lambda loaded, rows, report: _clause_metrics(loaded, rows, compact=runs(report)),
+            compare=lambda loaded, rows: _compare_clause_languages(loaded, rows, compact=runs(selected)),
+            lock=lock, out=out)
+    code, paths, attempts, expected = _clause_module(rows, predictions, verified[1], compact=runs(selected))
+    (out/"attempts.json").write_bytes(wire(attempts))
+    native = defs._import_local(inputs, code, paths, executable=exe, binaries=receipt["binaries"],
+                                module="USCodeClauseDecoder", out=out)
+    dispatch = (defs._compiled_replay(inputs, receipt=native, script_source=_CLAUSE_READBACK,
+         expected=expected, out=out, executable=exe, expected_stdout="checked actual terms\n")
+         if native["passed"] else {"passed": False})
+    check = {**native, "import_passed": native["passed"], "dispatch": dispatch,
+             "passed": native["passed"] and dispatch["passed"] and dispatch["rows"]*4+2 == len(paths)}
+    return _finish_evaluation(out, lock, check, results, attempts, started,
+             "Source-bound role and alternative preservation, lexical reconstruction and conditional denotation."
+             " Mapping the opaque terms to facts remains hypothetical.")

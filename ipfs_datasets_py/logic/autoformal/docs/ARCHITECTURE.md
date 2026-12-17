@@ -39,6 +39,20 @@ keeps its distinct contract. This research path never invents a signature,
 changes a historical partition, or converts a failed prediction into a
 training success.
 
+The [joint qualifier experiment](guides/uscode_source_coordinates.md#joint-scope-and-modality)
+reuses both the modal library and the checked scope interpretations.
+`legal_relational_contrast` enumerates the same observations for all
+variants of a cue. Lean proves agreement between finite tables and
+projected semantics, including activation. `uscode_definitions.local_joint`
+checks the imported modules and reconstructs the observations and mappings
+before a consumer uses them. `uscode_roundtrip` supplies the same local
+alphabet for a prediction, cycles and controls. `uscode_proof_feedback`
+selects training contrasts from replayed countermodels. Its separate
+length learner uses local compiled module receipts. A cached comparison
+must reproduce both original proof bodies, all names, assumptions and
+predicted token sequences. These receipts remain separate from the
+ground pilot's v7 kernel records.
+
 ## Leanstral audits and submitted proofs
 
 The [registry](../../modal/leanstral_theorems.py) builds the expected
