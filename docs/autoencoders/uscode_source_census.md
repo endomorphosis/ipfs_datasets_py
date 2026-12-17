@@ -16,11 +16,20 @@ size. Original section bytes remain in the pinned source; the census hashes the
 historical extractor's normalized sentence bytes and stores no duplicate text.
 
 The controller is the sole DuckDB writer, protected by a local exclusive lock.
-It commits occurrence rows, cumulative counts and the next-section cursor in
-one transaction. Resume rehashes inputs, checks revisions, code and tokenizer
-pins, then replays historical prefix ordinals. Changes to runtime section batch
-size are allowed; changes to generation pins are refused. Original input ledger
-indexes are TEMP and rebuilt, so the durable database avoids copying them.
+It saves the canonical manifest digest in `census_state` in the same
+transaction that creates the occurrence table and initial cursor. Resume
+rehashes inputs, checks revisions, code and tokenizer pins, and verifies the
+database's own manifest digest before reading its cursor or exporting counts.
+The exact marker can initialize a missing or empty database after an interrupted
+start. A database with an older unbound format or a conflicting generation
+needs a fresh census output directory. Preserve the original database and
+report as historical evidence.
+
+Each source batch commits its occurrence rows, cumulative counts and cursor in
+one transaction, with the original source and ledger identities checked before
+commit. The tokenizer identity is checked again after loading. Resume replays
+historical prefix ordinals and permits changes to the runtime section batch
+size. The ledger indexes are rebuilt as temporary tables.
 
 Required dependencies are `duckdb` and `pyarrow`. `tokenizers` is optional only
 when a local tokenizer JSON, exact hash, producer ID and immutable revision are

@@ -7483,3 +7483,29 @@ different pairs. This includes every three-vertex directed graph with
 optional loops as a reference, with two comparisons per reference.
 NetworkX was used only for the independent check. These results do
 not establish legal source correspondence, admission or Lean proof.
+
+## Resume the pinned U.S. Code source census
+
+The [local census](../../../../docs/autoencoders/uscode_source_census.md)
+binds its DuckDB cursor to the same manifest as its source, progress
+ledger, extractor and tokenizer. It checks verified input identities
+before committing each batch. Preserve older unbound databases as
+historical evidence and start a fresh generation in durable workspace
+storage. All nine focused cases failed before the change. The full
+census and intake test run passed 47 cases after it.
+
+The pinned `justicedao/ipfs_uscode` revision `5016b86a` contains
+60,077 physical rows, of which 60,068 are source documents and nine
+are metadata rows. A new generation resumed at offsets two and three
+and reached offset 128. A read-only comparison found all 18,342
+occurrence rows identical to the retained prefix.
+
+The historical target reconciliation for these same pinned inputs
+observed 3,840,988 occurrences. It retained 64,969 archived-target
+occurrences and aggregate counts for 3,776,019 outside-target
+occurrences. The old progress ledger had 378,935 unresolved source
+records and one non-span row. These measurements describe the pinned
+artifact. An official-edition occurrence inventory, reviewed rules
+and Lean coverage remain open.
+
+[Census and resume evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/current-uscode-census-Yn66MJVF/verified-uscode-physical-denominator-and-resume.json)

@@ -80,6 +80,7 @@ def _tokenizer(path: str | None, sha256: str | None, producer_id: str | None,
     pin = intake._file_identity(path, sha256, max_bytes=64 * 1024 * 1024)
     from tokenizers import Tokenizer
     tokenizer = Tokenizer.from_file(pin["path"])
+    intake._unchanged(pin)
     if tokenizer.truncation is not None:
         raise intake.SpanIntakeError("complete-span token census forbids configured truncation")
     tokenizer.no_truncation()
@@ -89,7 +90,16 @@ def _tokenizer(path: str | None, sha256: str | None, producer_id: str | None,
                        "add_special_tokens": True, "padding": False, "truncation": False}
 
 
-def _initialize(connection, progress, *, max_row_group_bytes: int) -> intake.ProgressIndex:
+def _initialize(connection, progress, *, manifest_sha256: str,
+                max_row_group_bytes: int) -> intake.ProgressIndex:
+    tables = {table for (table,) in connection.execute("SHOW TABLES").fetchall()}
+    if tables and (
+        tables != {"census_state", "source_occurrences"}
+        or connection.execute(
+            "SELECT value FROM census_state WHERE key='manifest_sha256'"
+        ).fetchall() != [(manifest_sha256,)]
+    ):
+        raise intake.SpanIntakeError("database generation does not match this census manifest")
     parquet = intake._parquet(progress["path"], max_rows=2_000_000,
                               max_row_group_bytes=max_row_group_bytes)
     required = {"record_kind", "dataset_id", "source_span_id", "source_sha256", "legal_id"}
@@ -98,7 +108,6 @@ def _initialize(connection, progress, *, max_row_group_bytes: int) -> intake.Pro
     import pyarrow as pa
     if any(not pa.types.is_string(parquet.schema_arrow.field(n).type) for n in required):
         raise intake.SpanIntakeError("progress identity columns must be strings")
-    connection.execute("CREATE TABLE IF NOT EXISTS census_state (key VARCHAR PRIMARY KEY, value VARCHAR)")
     # The immutable queue is already durable. Rebuild inexpensive TEMP indexes
     # instead of persisting duplicate identity/hash strings on every generation.
     connection.execute("CREATE TEMP TABLE ledger_rows AS SELECT row_number() OVER ()-1 AS ledger_row, "
@@ -112,16 +121,22 @@ def _initialize(connection, progress, *, max_row_group_bytes: int) -> intake.Pro
         "count(*) FILTER (WHERE NOT coalesce((" + VALID + "),FALSE)) AS invalid_rows, "
         "count(DISTINCT coalesce(source_sha256,''))>1 OR count(DISTINCT coalesce(legal_id,''))>1 AS conflict "
         "FROM ledger_rows WHERE record_kind='span' GROUP BY source_span_id")
-    if connection.execute("SELECT count(*) FROM census_state WHERE key='initialized'").fetchone()[0] == 0:
+    intake._unchanged(progress)
+    if not tables:
         connection.execute("BEGIN")
         try:
+            connection.execute("CREATE TABLE census_state (key VARCHAR PRIMARY KEY, value VARCHAR)")
             connection.execute("CREATE TABLE source_occurrences (occurrence_id BLOB PRIMARY KEY, "
                 "source_span_id VARCHAR, source_sha256 VARCHAR, legal_id VARCHAR, entry_cid VARCHAR, "
                 "title VARCHAR, section VARCHAR, citation VARCHAR, source_section_offset BIGINT, "
                 "historical_document_batch_index BIGINT, historical_span_ordinal BIGINT, "
                 "utf8_bytes BIGINT, unicode_characters BIGINT, token_count BIGINT, "
                 "byte_cohort VARCHAR, token_cohort VARCHAR, source_join_disposition VARCHAR)")
-            connection.execute("INSERT INTO census_state VALUES ('initialized','true'),('next_section','0'),('done','false'),('intake_counts','{}')")
+            connection.execute(
+                "INSERT INTO census_state VALUES ('manifest_sha256',?),('initialized','true'),"
+                "('next_section','0'),('done','false'),('intake_counts','{}')",
+                [manifest_sha256],
+            )
             connection.execute("COMMIT")
         except Exception:
             connection.execute("ROLLBACK")
@@ -305,7 +320,8 @@ def run_source_census(*, progress_parquet: str, progress_sha256: str, progress_r
             spill_mb = max(1,min(128,storage_max_bytes//(4*1024*1024)))
             connection.execute(f"SET max_temp_directory_size='{spill_mb}MB'")
             connection.execute("SET checkpoint_threshold='8MB'")
-            index = _initialize(connection,progress,max_row_group_bytes=max_row_group_bytes)
+            index = _initialize(connection, progress, manifest_sha256=_digest(manifest),
+                                max_row_group_bytes=max_row_group_bytes)
             _storage(directory,storage_max_bytes)
             cursor = int(connection.execute("SELECT value FROM census_state WHERE key='next_section'").fetchone()[0])
             completed = connection.execute("SELECT value FROM census_state WHERE key='done'").fetchone()[0] == "true"
@@ -350,6 +366,8 @@ def run_source_census(*, progress_parquet: str, progress_sha256: str, progress_r
                         connection.execute("UPDATE census_state SET value=? WHERE key='intake_counts'",[_json(cumulative)])
                         if _before_commit:
                             _before_commit(batch)
+                        intake._unchanged(source)
+                        intake._unchanged(progress)
                         connection.execute("COMMIT")
                     except Exception:
                         connection.execute("ROLLBACK")
