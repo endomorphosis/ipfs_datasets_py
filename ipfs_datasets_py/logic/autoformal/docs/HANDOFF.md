@@ -7786,3 +7786,15 @@ to the structured deadline in a decompile/reparse round trip.
 Structured deadlines and exceptions still round-trip through the
 existing compiler. The local compiler and decompiler suites passed
 336 checks after restoring the pinned sparse benchmark constructor.
+
+### Authenticate the native CI toolchain before proof dispatch
+
+The existing Linux native CI lane checks the installed Lean and Lake
+against the pinned release archive immediately after selecting their
+paths. All three workflow selectors must identify the witnessed
+siblings before the first proof step. The native fixture uses the
+same archive verifier and retains the separate local AArch64 route.
+The 23 fictional archive controls passed locally. The workflow shell
+and Python block also parsed, and the verifier imported by the
+workflow's exact module path. Actual hosted dispatch and installed
+proof execution remain unmeasured.

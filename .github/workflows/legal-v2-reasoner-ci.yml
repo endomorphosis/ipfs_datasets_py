@@ -533,6 +533,25 @@ jobs:
         printf '%s\n' "IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE=$HOME/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake" >> "$GITHUB_ENV"
         printf '%s\n' "IPFS_DATASETS_BOUND_NORM_NATIVE_LAKE=$HOME/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake" >> "$GITHUB_ENV"
       if: ${{ matrix.group == 'native' || matrix.group == 'physical-replay' }}
+    - name: Verify installed Lean and Lake against the pinned release archive
+      if: ${{ matrix.group == 'native' }}
+      env:
+        PYTHONPATH: ${{ github.workspace }}
+      run: |
+        python - <<'LEAN_ARCHIVE_PREFLIGHT'
+        import os
+        from pathlib import Path
+        from tests.unit.logic.autoformal.test_legal_corpus_definition_use_native_v2 import (
+            _bound_norm_installed_tools_from_archive,
+        )
+
+        lake = Path(os.environ["IPFS_DATASETS_BOUND_NORM_NATIVE_LAKE"])
+        if (Path(os.environ["IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE"]) != lake
+                or Path(os.environ["IPFS_DATASETS_LEAN_EXECUTABLE"]) != lake.with_name("lean")):
+            raise SystemExit("native CI executable paths must match the witnessed Lean and Lake")
+        _bound_norm_installed_tools_from_archive(
+            lake, Path(os.environ["IPFS_DATASETS_BOUND_NORM_NATIVE_ARCHIVE"]))
+        LEAN_ARCHIVE_PREFLIGHT
     - name: Run focused proof, cache and storage contracts
       env:
         IPFS_DATASETS_RUN_NATIVE_LEAN: '0'

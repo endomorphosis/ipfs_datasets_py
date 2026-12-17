@@ -967,12 +967,7 @@ def bound_norm_installed_lake():
     executable = Path(value)
     archive = os.environ.get("IPFS_DATASETS_BOUND_NORM_NATIVE_ARCHIVE")
     if archive:
-        expected_archive_install = Path.home() / ".elan" / "toolchains" / "leanprover--lean4---v4.34.1" / "bin" / "lake"
-        if executable != expected_archive_install:
-            raise ValueError("archive-backed Lean witness: canonical home toolchain path required")
-        return _bound_norm_archive_native_witness(
-            executable, Path(archive),
-            expected_archive_sha256=_BOUND_NORM_AMD64_RELEASE_ARCHIVE_SHA256)
+        return _bound_norm_installed_tools_from_archive(executable, Path(archive))
     expected = Path("/home/barberb/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake")
     assert executable.is_absolute() and executable == executable.resolve() == expected
     pins = {
@@ -5219,10 +5214,18 @@ def test_whole_norm_definition_application_installed_lean_reports_exact_helper_a
 
 
 # This is an additional fixture trust route, not a Product toolchain profile.
-# The outer fixture supplies this fixed published release checksum; environment
+# The installed-tools witness supplies this fixed published release checksum; environment
 # variables supply paths only. Local AArch64 discovery above retains its pins.
 _BOUND_NORM_AMD64_RELEASE_ARCHIVE_SHA256 = "47bf4bbd78f70c2e9670598ab7124d92b6efb7330ff33e5fbb4030f6fd72e4e4"
 _BOUND_NORM_AMD64_RELEASE_ROOT = "lean-4.34.1-linux"
+
+
+def _bound_norm_installed_tools_from_archive(executable: Path, archive: Path):
+    expected = Path.home() / ".elan" / "toolchains" / "leanprover--lean4---v4.34.1" / "bin" / "lake"
+    if executable != expected:
+        raise ValueError("archive-backed Lean witness: canonical home toolchain path required")
+    return _bound_norm_archive_native_witness(
+        executable, archive, expected_archive_sha256=_BOUND_NORM_AMD64_RELEASE_ARCHIVE_SHA256)
 
 
 def _bound_norm_archive_native_witness(executable, archive, *, expected_archive_sha256,
@@ -5230,7 +5233,7 @@ def _bound_norm_archive_native_witness(executable, archive, *, expected_archive_
     """Match fixed-release members to installed siblings without extracting.
 
     Only fictional tests override the internal expected digest/decoder. The
-    outer fixture always passes the fixed release digest and no decoder. Version
+    installed-tools witness passes the fixed release digest and no decoder. Version
     provenance is that authenticated release/root, not an invented ELF version
     string or a new subprocess. Later Native owner observations stay separate.
     """
@@ -5434,13 +5437,23 @@ def _bound_norm_fictional_archive_case(tmp_path, *, entries=None):
     return executable, archive, sha(archive.read_bytes()), decode, bodies
 
 
-def test_bound_norm_archive_witness_matches_both_authenticated_fictional_members(tmp_path):
+def test_bound_norm_archive_witness_matches_both_authenticated_fictional_members(tmp_path, monkeypatch):
     executable, archive, digest, decode, bodies = _bound_norm_fictional_archive_case(tmp_path)
-    observed, pins = _bound_norm_archive_native_witness(
-        executable, archive, expected_archive_sha256=digest, _decoder=decode)
+    assert digest != _BOUND_NORM_AMD64_RELEASE_ARCHIVE_SHA256
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    verify = _bound_norm_archive_native_witness
+
+    def verify_fictional_archive(lake, archive_path, *, expected_archive_sha256):
+        assert expected_archive_sha256 == _BOUND_NORM_AMD64_RELEASE_ARCHIVE_SHA256
+        return verify(lake, archive_path, expected_archive_sha256=digest, _decoder=decode)
+
+    monkeypatch.setattr(sys.modules[__name__], "_bound_norm_archive_native_witness", verify_fictional_archive)
+    observed, pins = _bound_norm_installed_tools_from_archive(executable, archive)
     assert observed == executable
     assert pins == {str(executable.parent / name): sha(body) for name, body in bodies.items()}
-    assert digest != _BOUND_NORM_AMD64_RELEASE_ARCHIVE_SHA256
+    (executable.parent / "lean").write_bytes(bodies["lean"][:-1] + b"!")
+    with pytest.raises(ValueError, match="installed bytes differ from authenticated member"):
+        _bound_norm_installed_tools_from_archive(executable, archive)
 
 
 @pytest.mark.parametrize("damage", ["missing-archive", "wrong-digest", "malformed-tar",
