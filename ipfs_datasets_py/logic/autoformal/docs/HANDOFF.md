@@ -159,6 +159,22 @@ recovered the original component in a fresh process after fixture cleanup.
 The 20 obligations in that retained packet remain uncompiled. The fixture
 has no authority for training, corpus admission or publication.
 
+### Supply independent source history on the release command
+
+LIR-02, LIR-14 and LIR-21. The release command now passes the complete
+signed source history to the existing V4 validator. Use the
+[separate transport and input digests](guides/legal_corpus_graph_exchange.md#select-signed-source-history-on-the-release-command).
+The original physical request and the history stay separate. Earlier
+profiles reject the new options.
+
+Previously all eight command cases stopped during argument parsing.
+The updated command passed 13 focused checks and 45 separate compatibility
+checks. A signed fictional component replayed with a current registry.
+Revocation blocked reuse. A damaged file, an incorrect input commitment
+and an incomplete selection each failed before a closure could be returned.
+The successful case retained pending proof, zero training and evaluation
+masks and no admission. No statutory decision or Native run was involved.
+
 ### Bind the retained law to the physical V4 release namespace
 
 LIR-09 and LIR-21. The official dual-view coordinator now checks the

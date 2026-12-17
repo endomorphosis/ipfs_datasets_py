@@ -200,6 +200,36 @@ source-binding claims at that time. The current-review observation and
 optional declared eligibility evidence carry the source history identity and
 input digest.
 
+### Select signed source history on the release command
+
+For physical V4, serialize the history separately with
+`legal_corpus_definition_use_lake_v2.encode_parent_replay_value_v1`. Use the
+SHA-256 of those typed bytes for `HISTORY_FILE_SHA`. Obtain `INPUT_SHA`
+independently from the reviewed input selection. The validator recomputes
+that commitment from the decoded history. The two digests serve different
+purposes.
+
+```sh
+python -m scripts.ops.legal_ir.validate_uscode_corpus_release validate-closure \
+  --profile reviewed-source-use-whole-norm-physical-source-replay/v1 \
+  --request "$REQUEST" --request-sha256 "$REQUEST_SHA" \
+  --bound-component-inputs "$HISTORY" --bound-component-inputs-sha256 "$HISTORY_FILE_SHA" \
+  --bound-component-inputs-commitment-sha256 "$INPUT_SHA" \
+  --current-review "$REVIEW" --current-review-sha256 "$REVIEW_SHA" \
+  --include-declared-eligibility
+```
+
+Supply all three history options together. The command reads a bounded
+regular file through the existing descriptor checks and verifies the pinned
+transport before decoding. The success receipt includes
+`bound_component_inputs_transport_sha256`. Compare
+`closure.bound_component_inputs_sha256` with the reviewed input commitment.
+Keep the source material and review files under their existing custody.
+The optional current review can veto historical claims. A successful local
+
+### Check viewer and Native observations separately
+replay leaves proof, admission and publication decisions with their owners.
+
 The same closure can bind an independently pinned law viewer receipt
 through its original readback verifier while holding the physical source
 files. The viewer observation is scoped to the law repository. For checked
