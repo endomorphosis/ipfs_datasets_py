@@ -2096,40 +2096,10 @@ def _check_digest_omitted_loader_output(loader, request):
 
 def _check_reviewed_generation_terminal(item, *, vocab, bos, eos, max_output_tokens,
                                         scope, time_limit_supported):
-    """Check the recorded token boundary without decoding or changing the tokens."""
-    def need(ok, message):
-        if not ok:
-            raise ValueError(f"{scope} {message}")
+    from .legal_ir_evaluation_artifacts import _check_reviewed_generation_terminal as check_terminal
 
-    tokens, text = item["generated_token_ids"], item["generated_text"]
-    need(type(tokens) is list and 1 <= len(tokens) <= max_output_tokens
-         and all(type(token) is int and 0 <= token < vocab for token in tokens)
-         and tokens[0] == bos and all(token not in (bos, eos) for token in tokens[1:-1])
-         and (text is None or type(text) is str),
-         "raw generation tokens or text differ from the saved tokenizer contract")
-    terminal = tokens[-1] if len(tokens) > 1 else None
-    outcome, reason = item["outcome"], item["reason"]
-    need(outcome in ("complete", "abstained", "incomplete", "invalid"),
-         "saved generation disposition differs")
-    if outcome == "complete":
-        need(terminal == eos and len(tokens) >= 3 and type(text) is str and reason is None,
-             "complete output requires observed EOS after a generated body")
-    elif outcome == "abstained":
-        need(terminal == eos and len(tokens) == 2 and text is None and reason == "empty_output",
-             "abstention requires empty EOS output")
-    elif outcome == "incomplete":
-        at_limit = len(tokens) == max_output_tokens
-        expected_reason = "output_limit_without_eos" if at_limit else "generation_time_limit_without_eos"
-        need((at_limit or time_limit_supported) and terminal not in (bos, eos)
-             and text is None and reason == expected_reason,
-             "incomplete output contradicts the token limit or terminal evidence")
-    elif reason == "unexpected_bos_in_output":
-        need(terminal == bos and text is None, "unexpected BOS must terminate the output")
-    else:
-        need(terminal == eos and len(tokens) >= 3
-             and (reason == "invalid_output_transport" and text is None
-                  or reason == "invalid_complete_norm_json" and type(text) is str),
-             "invalid output contradicts its terminal or transport evidence")
+    check_terminal(item, vocab=vocab, bos=bos, eos=eos, max_output_tokens=max_output_tokens,
+                   scope=scope, time_limit_supported=time_limit_supported)
 
 
 def _check_digest_omitted_generation_outputs(generation, request):

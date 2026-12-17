@@ -2658,6 +2658,23 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     raise InvalidEvaluationArtifactError("normal retention rich source wire could not be replayed") from error
         else:
             require(call.get("completed") is False, "normal retention completed generation requires its input receipt")
+        if call["completed"]:
+            contract = receipt["tokenizer_contract"]
+            vocab, bos, eos = (contract.get(key) for key in ("vocab_size", "bos_token_id", "eos_token_id"))
+            scope = "Llama cache comparison" if llama_cache_profiles else "normal retention"
+            require(contract.get("schema") == "reviewed-decoder-tokenizer-contract/v2"
+                    and type(vocab) is int and type(bos) is int and type(eos) is int
+                    and 0 <= bos < vocab and 0 <= eos < vocab and bos != eos,
+                    scope + " requires the saved tokenizer contract")
+            for item in raw:
+                try:
+                    _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
+                        max_output_tokens=profile["max_output_tokens"], scope=scope,
+                        time_limit_supported=profiled_generation)
+                except ValueError as error:
+                    raise InvalidEvaluationArtifactError(str(error)) from error
+                require(item["outcome"] == "complete" or item["candidate"] is None,
+                        scope + " requires null non-complete candidates")
         normalized = {key: value for key, value in commitment.items()
                       if key not in pair and key not in checkpoint_sources and key != "assets"}
         normalized["assets"] = normalized_assets
@@ -2793,7 +2810,6 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             prior_payload["reference_population"],
             previous["metadata"]["source_generation_observation"]["last_call"],
             current["metadata"]["source_generation_observation"]["last_call"],
-            max_output_tokens=prior_config["input_profile"]["max_output_tokens"],
         )
         return {
             "schema": "reviewed-llama-cache-profile-token-comparison/v1",
@@ -2880,29 +2896,48 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     return result
 
 
-def _compare_reviewed_llama_token_traces(references, baseline, shared_prefix, *, max_output_tokens):
-    from .autoencoder_inference import _check_reviewed_generation_terminal
+def _check_reviewed_generation_terminal(item, *, vocab, bos, eos, max_output_tokens,
+                                        scope, time_limit_supported):
+    """Check the recorded token boundary without decoding or changing the tokens."""
+    def need(ok, message):
+        if not ok:
+            raise ValueError(f"{scope} {message}")
 
+    tokens, text = item["generated_token_ids"], item["generated_text"]
+    need(type(tokens) is list and 1 <= len(tokens) <= max_output_tokens
+         and all(type(token) is int and 0 <= token < vocab for token in tokens)
+         and tokens[0] == bos and all(token not in (bos, eos) for token in tokens[1:-1])
+         and (text is None or type(text) is str),
+         "raw generation tokens or text differ from the saved tokenizer contract")
+    terminal = tokens[-1] if len(tokens) > 1 else None
+    outcome, reason = item["outcome"], item["reason"]
+    need(outcome in ("complete", "abstained", "incomplete", "invalid"),
+         "saved generation disposition differs")
+    if outcome == "complete":
+        need(terminal == eos and len(tokens) >= 3 and type(text) is str and reason is None,
+             "complete output requires observed EOS after a generated body")
+    elif outcome == "abstained":
+        need(terminal == eos and len(tokens) == 2 and text is None and reason == "empty_output",
+             "abstention requires empty EOS output")
+    elif outcome == "incomplete":
+        at_limit = len(tokens) == max_output_tokens
+        expected_reason = "output_limit_without_eos" if at_limit else "generation_time_limit_without_eos"
+        need((at_limit or time_limit_supported) and terminal not in (bos, eos)
+             and text is None and reason == expected_reason,
+             "incomplete output contradicts the token limit or terminal evidence")
+    elif reason == "unexpected_bos_in_output":
+        need(terminal == bos and text is None, "unexpected BOS must terminate the output")
+    else:
+        need(terminal == eos and len(tokens) >= 3
+             and (reason == "invalid_output_transport" and text is None
+                  or reason == "invalid_complete_norm_json" and type(text) is str),
+             "invalid output contradicts its terminal or transport evidence")
+
+
+def _compare_reviewed_llama_token_traces(references, baseline, shared_prefix):
     def traces(call):
         raw = call["raw_generation_outputs"]
-        if raw is None:
-            return [None] * len(references)
-        contract = call["input_receipt"]["tokenizer_contract"]
-        vocab, bos, eos = (contract.get(name) for name in ("vocab_size", "bos_token_id", "eos_token_id"))
-        if (contract.get("schema") != "reviewed-decoder-tokenizer-contract/v2"
-                or type(vocab) is not int or type(bos) is not int or type(eos) is not int
-                or not 0 <= bos < vocab or not 0 <= eos < vocab or bos == eos):
-            raise InvalidEvaluationArtifactError("Llama cache comparison requires the saved tokenizer contract")
-        for item in raw:
-            try:
-                _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
-                    max_output_tokens=max_output_tokens, scope="Llama cache comparison",
-                    time_limit_supported=True)
-            except ValueError as error:
-                raise InvalidEvaluationArtifactError(str(error)) from error
-            if item["outcome"] != "complete" and item["candidate"] is not None:
-                raise InvalidEvaluationArtifactError("Llama cache comparison requires null incomplete candidates")
-        return raw
+        return [None] * len(references) if raw is None else raw
 
     def disposition(item, call):
         if item is None:
