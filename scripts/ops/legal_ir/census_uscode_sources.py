@@ -2,6 +2,7 @@
 """Census immutable local US Code sources without models, network, or admission."""
 from __future__ import annotations
 import argparse
+from collections import Counter
 from hashlib import file_digest, sha256
 import json
 import os
@@ -20,7 +21,9 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.uscode_source_census im
 _OLRC_BATCH_PLAN_SCHEMA = "legal-olrc-uslm-source-review-batch-plan/v1"
 _OLRC_BATCH_STATE_SCHEMA = "legal-olrc-uslm-source-review-batch-state/v1"
 _OLRC_BATCH_COMPLETION_SCHEMA = "legal-olrc-uslm-source-review-batch-completion/v1"
+_OLRC_PLANNING_REPORT_SCHEMA = "legal-olrc-uslm-source-review-planning-report/v1"
 _OLRC_BATCH_PLAN_MAX_BYTES = 64 * 1024**2
+_OLRC_ROSTER_MAX_BYTES = 512 * 1024**2
 _OLRC_SHA256 = re.compile(r"[0-9a-f]{64}")
 _OLRC_ATTEMPT = re.compile(r"attempt-([0-9]{6})")
 
@@ -69,6 +72,7 @@ def _official_xml_review(argv):
                         help="Pinned ordered selector batches, with one durable completion record per batch")
     parser.add_argument("--expected-selection-sha256")
     parser.add_argument("--expected-batch-plan-sha256")
+    parser.add_argument("--max-new-batches", type=int, help="Stop after writing this many new batches")
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--prepare-physical-source", action="store_true",
                         help="Write candidate law rows and a source-only paired bundle for exact operative selections")
@@ -77,12 +81,16 @@ def _official_xml_review(argv):
     selector_path = args.pop("selectors_json")
     batch_path = args.pop("batch_plan_json")
     batch_pin = args.pop("expected_batch_plan_sha256")
+    max_new_batches = args.pop("max_new_batches")
     if batch_path is not None:
         if batch_pin is None or args.pop("expected_selection_sha256") is not None:
             parser.error("batch mode requires only --expected-batch-plan-sha256")
-        print(json.dumps(_run_olrc_review_batches(output, batch_path, batch_pin, **args), sort_keys=True))
+        if max_new_batches is not None and max_new_batches < 1:
+            parser.error("--max-new-batches must be positive")
+        print(json.dumps(_run_olrc_review_batches(
+            output, batch_path, batch_pin, max_new_batches=max_new_batches, **args), sort_keys=True))
         return
-    if batch_pin is not None or args["expected_selection_sha256"] is None:
+    if batch_pin is not None or max_new_batches is not None or args["expected_selection_sha256"] is None:
         parser.error("single selection mode requires only --expected-selection-sha256")
     with selector_path.open("rb") as stream:
         selector_bytes = stream.read(4 * 1024**2 + 1)
@@ -124,20 +132,229 @@ def _write_olrc_review_output(output, selectors, result, archive):
     return summary
 
 
+def _olrc_roster_range(row, lower, upper):
+    start = (row.get("xml_start_byte"), row.get("start_char"), row.get("start_utf8"))
+    end = (row.get("xml_end_byte"), row.get("end_char"), row.get("end_utf8"))
+    if (any(type(value) is not int for value in (*start, *end))
+            or start[0] >= end[0]
+            or any(not low <= first <= last <= high
+                   for low, first, last, high in zip(lower, start, end, upper, strict=True))):
+        raise ValueError("OLRC roster range differs from its containing source or overlaps a preceding range")
+    return start, end
+
+
+def _olrc_roster_selectors(member, row, start, end):
+    regions = row.get("regions")
+    blockers = row.get("blockers")
+    if (type(regions) is not list or type(blockers) is not list
+            or any(type(reason) is not str for reason in blockers)):
+        raise ValueError("invalid OLRC roster body or blocker population")
+    source = {"member": member, "occurrence_id": row["occurrence_id"], "identifier": row["identifier"]}
+    anchor = {key: source[key] for key in ("member", "occurrence_id")}
+    complete = not blockers and bool(regions)
+    omitted = set(blockers)
+    selectors = []
+    previous = start
+    for region in regions:
+        if type(region) is not dict:
+            raise ValueError("invalid OLRC roster body region")
+        low, high = _olrc_roster_range(region, previous, end)
+        previous = high
+        path = region.get("child_path")
+        issues = region.get("blockers")
+        if (type(path) is not list or len(path) != 1 or type(path[0]) is not dict
+                or path[0].get("xml_start_byte") != low[0] or type(issues) is not list
+                or any(type(reason) is not str for reason in issues)):
+            raise ValueError("invalid OLRC roster body child or blockers")
+        selector = {**anchor, "child_path": path}
+        if "footnote_segments" not in region:
+            if issues:
+                complete = False
+                omitted.update(issues)
+            else:
+                if low[1] >= high[1] or low[2] >= high[2]:
+                    raise ValueError("empty unblocked OLRC roster region")
+                selectors.append(selector)
+            continue
+        segments = region["footnote_segments"]
+        if type(segments) is not list or not segments or issues != ["documentary_descendant"]:
+            raise ValueError("invalid OLRC roster footnote segment population")
+        segment_previous = low
+        for index, segment in enumerate(segments):
+            if (type(segment) is not dict or type(segment.get("footnote_segment")) is not int
+                    or segment["footnote_segment"] != index):
+                raise ValueError("unordered, duplicate or absent OLRC roster footnote segment")
+            segment_start, segment_previous = _olrc_roster_range(segment, segment_previous, high)
+            if segment_start[1] >= segment_previous[1] or segment_start[2] >= segment_previous[2]:
+                raise ValueError("empty OLRC roster footnote segment")
+            selectors.append({**selector, "footnote_segment": index})
+    if row.get("complete_body_selection_with_footnote_segments") is not complete:
+        raise ValueError("OLRC roster completeness differs from its region evidence")
+    return source, selectors, complete, sorted(omitted)
+
+
+def _build_olrc_batch_plan(inventory):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_review, uscode_ingest
+    from ipfs_datasets_py.processors.legal_data import uscode_identity
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    if (type(inventory) is not dict or inventory.get("schema") != "uscode-official-xml-archive-inventory/v1"
+            or inventory.get("archive_population_enumerated") is not True
+            or inventory.get("legal_admission") is not False):
+        raise ValueError("a complete documentary OLRC inventory is required")
+    archive = inventory.get("archive")
+    summary = inventory.get("operative_roster")
+    members = inventory.get("member_inventory")
+    release = inventory.get("release_point")
+    if (type(archive) is not dict or set(archive) != {"bytes", "sha256"}
+            or type(archive["sha256"]) is not str or _OLRC_SHA256.fullmatch(archive["sha256"]) is None
+            or type(archive["bytes"]) is not int or not 0 < archive["bytes"] <= catalog._MAX_ARCHIVE_BYTES
+            or type(summary) is not dict or summary.get("schema") != "uscode-official-xml-operative-roster/v2"
+            or type(members) is not list or not members or type(release) is not str
+            or catalog.parse_release_point_id(release)[0] != release):
+        raise ValueError("exact archive, release and V2 operative roster required")
+
+    documents = []
+    physical_ids, title_names = Counter(), set()
+    main_count = complete_count = 0
+    for member in members:
+        if type(member) is not dict or type(member.get("member")) is not str:
+            raise ValueError("invalid OLRC roster archive member")
+        name = member["member"]
+        match = catalog._XML_MEMBER.fullmatch(name)
+        rows, anchors, xml_bytes = (member.get(key) for key in ("operative_sections", "sections", "xml_bytes"))
+        if (match is None or name in title_names or member.get("title_code") != match[1].lower()
+                or type(rows) is not list or type(anchors) is not list or type(xml_bytes) is not int
+                or not 0 < xml_bytes <= catalog._MAX_XML_BYTES
+                or any(type(anchor) is not dict or "context" not in anchor for anchor in anchors)):
+            raise ValueError("invalid OLRC roster archive member or physical section list")
+        title_names.add(name)
+        main_anchors = [anchor for anchor in anchors if anchor["context"] == "main"]
+        if len(rows) != len(main_anchors):
+            raise ValueError("OLRC operative roster differs from the main occurrence population")
+        previous_start = -1
+        for row, anchor in zip(rows, main_anchors, strict=True):
+            if type(row) is not dict:
+                raise ValueError("invalid OLRC operative roster row")
+            start, end, chars, text_bytes = (row.get(field) for field in (
+                "xml_start_byte", "xml_end_byte", "view_characters", "view_utf8_bytes",
+            ))
+            if (any(type(number) is not int for number in (start, end, chars, text_bytes))
+                    or not 0 <= start < end <= xml_bytes or start <= previous_start
+                    or not 0 <= chars <= text_bytes <= 4 * chars
+                    or anchor.get("section_start_byte") != start or row.get("identifier") != anchor.get("identifier")
+                    or row.get("occurrence_id") != anchor.get("occurrence_id")
+                    or row["occurrence_id"] != catalog.digest_mapping({
+                        "archive_sha256": archive["sha256"], "member": name, "section_start_byte": start,
+                    })):
+                raise ValueError("OLRC roster occurrence identity or geometry differs")
+            previous_start = start
+            source, selectors, complete, omitted = _olrc_roster_selectors(name, row, (start, 0, 0), (end, chars, text_bytes))
+            main_count += 1
+            complete_count += complete
+            canonical_id = None
+            literal_id = None
+            try:
+                title, section = corpus_source_review._olrc_main_section({
+                    "provision": anchor, "xml_start_byte": start, "member": name,
+                })
+                literal_id = f"usc:us:{title}:{section}"
+                canonical_id = uscode_identity.parse_legal_id(literal_id, strict_qualifiers=True).legal_id
+                physical_ids[canonical_id] += 1
+            except (corpus_source_review.contracts.CorpusContractError, uscode_identity.UscodeIdentityError):
+                pass
+            reasons = []
+            if not complete:
+                reasons.extend(["incomplete_body_selection", *omitted])
+            if canonical_id is None or canonical_id != literal_id:
+                reasons.append("unsupported_physical_section_identifier")
+            if end - start > catalog._MAX_REVIEW_RAW_BYTES:
+                reasons.append("document_xml_exceeds_batch_bound")
+            if text_bytes > uscode_ingest.SOURCE_COORDINATE_LIMITS["max_text_bytes"]:
+                reasons.append("document_text_exceeds_coordinate_bound")
+            if len(selectors) > catalog._MAX_REVIEW_SELECTORS:
+                reasons.append("document_selector_count_exceeds_batch_bound")
+            documents.append((source, selectors, canonical_id, end - start, text_bytes, reasons))
+    if (summary.get("main_sections") != main_count
+            or summary.get("complete_body_selections_with_footnote_segments") != complete_count):
+        raise ValueError("OLRC operative roster summary differs from its main section records")
+
+    batches, unplanned, selected = [], [], []
+    document_count = raw_total = text_total = planned = 0
+
+    def append_batch(selectors):
+        catalog._xml_review_batch(selectors, require_operative=True)
+        batches.append({"selectors": selectors,
+                        "expected_selection_sha256": corpus_source_review.olrc_xml_selection_sha256(selectors)})
+
+    for source, selectors, identity, raw_size, text_size, reasons in documents:
+        if physical_ids[identity] > 1:
+            reasons.append("ambiguous_physical_section_identifier")
+        if reasons:
+            unplanned.append({**source, "blockers": reasons})
+            continue
+        if (document_count == catalog._MAX_REVIEW_DOCUMENTS
+                or len(selected) + len(selectors) > catalog._MAX_REVIEW_SELECTORS
+                or raw_total + raw_size > catalog._MAX_REVIEW_RAW_BYTES
+                or text_total + text_size > min(catalog._MAX_REVIEW_TEXT_BYTES,
+                                                uscode_ingest.SOURCE_COORDINATE_LIMITS["max_total_text_bytes"])):
+            append_batch(selected)
+            selected = []
+            document_count = raw_total = text_total = 0
+        selected.extend(selectors)
+        document_count += 1
+        raw_total += raw_size
+        text_total += text_size
+        planned += 1
+    if selected:
+        append_batch(selected)
+
+    plan = {"schema": _OLRC_BATCH_PLAN_SCHEMA, "release_point": release, "archive_sha256": archive["sha256"],
+            "prepare_physical_source": True, "batches": batches}
+    report = {"schema": _OLRC_PLANNING_REPORT_SCHEMA, "release_point": release, "archive": archive,
+              "main_sections": main_count, "structurally_complete_sections": complete_count,
+              "planned_sections": planned, "planned_selectors": sum(len(batch["selectors"]) for batch in batches),
+              "batch_count": len(batches), "unplanned_sections": len(unplanned), "unplanned": unplanned,
+              "preparation_limits_require_replay": True, "legal_admission": False}
+    return plan, report
+
+
+def _official_xml_review_plan(argv):
+    parser = argparse.ArgumentParser(description="Plan physical source-review batches from a pinned OLRC roster.")
+    parser.add_argument("--inventory-json", type=Path, required=True)
+    parser.add_argument("--expected-inventory-sha256", required=True)
+    parser.add_argument("--output-directory", type=Path, required=True)
+    args = parser.parse_args(argv)
+    raw = _read_review_file(None, args.inventory_json, _OLRC_ROSTER_MAX_BYTES, args.expected_inventory_sha256)
+    plan, report = _build_olrc_batch_plan(json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_olrc_json_fields))
+    plan_raw = json.dumps(plan, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
+    if len(plan_raw) > _OLRC_BATCH_PLAN_MAX_BYTES:
+        raise ValueError("complete OLRC batch plan exceeds the existing encoded size bound")
+    output = args.output_directory
+    output.mkdir(exist_ok=False)
+    if plan["batches"]:
+        _publish_olrc_batch_record(output / "batch-plan.json", plan_raw)
+    report["inventory"] = {"bytes": len(raw), "sha256": args.expected_inventory_sha256}
+    report["batch_plan"] = {"bytes": len(plan_raw), "sha256": sha256(plan_raw).hexdigest()} if plan["batches"] else None
+    _durable_json(output / "planning-report.json", report)
+    print(json.dumps({key: value for key, value in report.items() if key != "unplanned"}, sort_keys=True))
+
+
+def _unique_olrc_json_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate field in OLRC input")
+    return result
+
+
 def _olrc_batch_plan(plan_path, plan_sha256, release_point, archive_sha256, physical):
     from ipfs_datasets_py.logic.autoformal import corpus_source_review
     from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
 
-    def unique_fields(pairs):
-        result = dict(pairs)
-        if len(result) != len(pairs):
-            raise ValueError("duplicate field in OLRC batch plan")
-        return result
-
     if _OLRC_SHA256.fullmatch(plan_sha256) is None or _OLRC_SHA256.fullmatch(archive_sha256) is None:
         raise ValueError("independent OLRC batch plan and archive SHA-256 pins required")
     raw = _read_review_file(None, plan_path, _OLRC_BATCH_PLAN_MAX_BYTES, plan_sha256)
-    plan = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+    plan = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_olrc_json_fields)
     if (type(plan) is not dict
             or plan.keys() != {"schema", "release_point", "archive_sha256", "prepare_physical_source", "batches"}
             or plan["schema"] != _OLRC_BATCH_PLAN_SCHEMA or plan["release_point"] != release_point
@@ -330,7 +547,7 @@ def _next_olrc_attempt(directory):
 
 
 def _run_olrc_review_batches(output, plan_path, plan_sha256, *, release_point, xml_archive,
-                             expected_archive_sha256, prepare_physical_source):
+                             expected_archive_sha256, prepare_physical_source, max_new_batches=None):
     from ipfs_datasets_py.logic.autoformal.corpus_source_review import open_olrc_xml_source_review_batches
 
     physical = prepare_physical_source
@@ -364,7 +581,8 @@ def _run_olrc_review_batches(output, plan_path, plan_sha256, *, release_point, x
                     release_point, expected_archive_sha256, physical,
                 )
                 completed += 1
-        for ordinal in range(completed + 1, len(batches) + 1):
+        target = len(batches) if max_new_batches is None else min(len(batches), completed + max_new_batches)
+        for ordinal in range(completed + 1, target + 1):
             batch = batches[ordinal - 1]
             directory = output / f"batch-{ordinal:06d}"
             attempt = _next_olrc_attempt(directory)
@@ -383,9 +601,13 @@ def _run_olrc_review_batches(output, plan_path, plan_sha256, *, release_point, x
             _publish_olrc_batch_record(directory / "completed.json", _olrc_batch_json(
                 {**expected, "attempt": attempt.name, "artifacts": artifacts},
             ))
-    return {"schema": _OLRC_BATCH_STATE_SCHEMA, "release_point": release_point, "plan_sha256": plan_sha256,
-            "completed_batches": len(batches), "reused_batches": completed, "written_batches": len(batches) - completed,
-            "source_review_requests": sum(len(batch["selectors"]) for batch in batches), "legal_admission": False}
+    summary = {"schema": _OLRC_BATCH_STATE_SCHEMA, "release_point": release_point, "plan_sha256": plan_sha256,
+               "completed_batches": target, "reused_batches": completed, "written_batches": target - completed,
+               "source_review_requests": sum(len(batch["selectors"]) for batch in batches[:target]),
+               "legal_admission": False}
+    if max_new_batches is not None:
+        summary.update(planned_batches=len(batches), run_complete=target == len(batches))
+    return summary
 
 
 def _write_olrc_physical_source(output, result, archive):
@@ -581,6 +803,9 @@ def main(argv=None):
         return
     if argv[:1] == ["official-xml-review"]:
         _official_xml_review(argv[1:])
+        return
+    if argv[:1] == ["official-xml-review-plan"]:
+        _official_xml_review_plan(argv[1:])
         return
     if argv[:1] == ["official-xml-review-packets"]:
         _official_xml_review_packets(argv[1:])

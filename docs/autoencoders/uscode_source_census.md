@@ -169,6 +169,42 @@ identities. Output from this command carries documentary source evidence.
 
 [Actual batches, equivalence and resume checks](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uslm-batched-review-Y8pWrSbL/CLOSED-official-batched-source-review.json)
 
+## Plan batches from the release roster
+
+Generate a physical review plan from the exact V2 inventory produced by
+`official-xml --include-footnote-segments`.
+
+```bash
+python scripts/ops/legal_ir/census_uscode_sources.py official-xml-review-plan \
+  --inventory-json /OWNED/official-xml-inventory/inventory.json \
+  --expected-inventory-sha256 INVENTORY_SHA256 \
+  --output-directory /OWNED/review-plan
+```
+
+`planning-report.json` accounts for every main-section occurrence and lists
+why each omitted occurrence was held. `batch-plan.json` keeps all ranges of
+each planned occurrence in one batch and uses the current document, selector,
+and source byte limits. It preserves literal identifiers. The V2 roster
+does not carry sentence expansion or serialized artifact sizes. The existing
+physical writer still checks those limits against the selected source.
+
+Pass the emitted `batch-plan.json` and its reported SHA-256 to
+`official-xml-review --prepare-physical-source`. `--max-new-batches N`
+adds at most N batches after verifying the entire completed prefix. Use
+the same plan hash and output directory on every continuation.
+
+For release 119-102 the plan covers 46,129 of 60,444 main-section
+occurrences in 4,614 batches. The report retains 10,128 incomplete
+structural selections and 4,187 structurally complete occurrences with
+section identifiers that contain an en dash. The first 35 batches
+produced candidate source and review artifacts. The next batch has 192
+clipped spans and exceeds the paired bundle's 128-row limit. Its failed
+attempt has no completion receipt, and the first 35 receipts are retained.
+Legal review, model supervision, proof verification, and admission require
+separate evidence.
+
+[Release plan, prepared prefix, and exact capacity finding](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uslm-release-plan-vljRebMo/CLOSED-official-release-plan-and-prepared-prefix.json)
+
 ## Resume selected inputs from a pinned shard inventory
 
 Supply `--reuse-inventory`, `--inventory-sha256`, and `--inventory-bytes` to

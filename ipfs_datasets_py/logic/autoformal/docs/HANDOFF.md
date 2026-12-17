@@ -1,5 +1,20 @@
 # Current handoff
 
+## Plan physical source review from the pinned release roster
+
+The release planner keeps each occurrence's complete set of literal
+selectors in one batch. Release 119-102 has 46,129 planned main-section
+occurrences across 4,614 batches. The report keeps an exact disposition
+for the remaining 14,315. `--max-new-batches` advances a bounded prefix
+without changing the plan identity or replacing verified completions.
+
+The first 35 batches have completion records. The next batch's 192 clipped
+spans exceed the physical paired bundle limit of 128, even though the batch
+fits the roster's selector and byte bounds. Planning with exact clipped
+counts is needed to advance past this batch and retain the existing bound.
+
+[Release plan and physical preparation receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uslm-release-plan-vljRebMo/CLOSED-official-release-plan-and-prepared-prefix.json)
+
 ## Resume a pinned plan of OLRC review batches
 
 The existing source-review command accepts an exact ordered batch plan.

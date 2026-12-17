@@ -1101,3 +1101,161 @@ def test_review_batch_cli_cannot_combine_single_selection_flags(tmp_path):
         main([*args, "--expected-selection-sha256", "0" * 64])
     assert error.value.code == 2
     assert not output.exists()
+
+
+def _official_review_plan_fixture(tmp_path, title=None):
+    if title is None:
+        sections = [
+            '<section identifier="/us/usc/t1/s1">'
+            '<content>Keep the café log.</content><content>Keep the café log.</content></section>',
+            *(f'<section identifier="/us/usc/t1/s{number}"><content>Record {number}.</content></section>'
+              for number in range(2, 10)),
+            '<section identifier="/us/usc/t1/s10">'
+            f'<content>Verify the record.{_footnote_xml()} Preserve the receipt.</content>'
+            '<content>Report the outcome.</content></section>',
+            '<section identifier="/us/usc/t1/s11"><content>Send the notice.</content></section>',
+            '<section identifier="/us/usc/t1/s12" status="repealed"><content>Prior rule.</content></section>',
+            '<section identifier="/us/usc/t1/s13"><content>First body.</content>'
+            '<content>Keep this text.<ref class="footnoteRef" idref="unpaired">1</ref></content><proviso/></section>',
+            '<section identifier="/us/usc/t1/s14.1"><content>Unmapped alias.</content></section>',
+        ]
+        title = _document("".join(sections), after_main="<notes><note>" +
+                          _section("/us/usc/t1/s15") + "</note></notes>")
+    inputs = _write_inputs(tmp_path, [("usc01.xml", title)])
+    inventory = inventory_official_xml_archive(**inputs, include_footnote_segments=True)
+    inventory_path = tmp_path / "inventory.json"
+    raw = json.dumps(inventory).encode("utf-8")
+    inventory_path.write_bytes(raw)
+    output = tmp_path / "plan-output"
+    cli = Path(__file__).resolve().parents[3] / "scripts/ops/legal_ir/census_uscode_sources.py"
+    main = runpy.run_path(str(cli))["main"]
+    args = ["official-xml-review-plan", "--inventory-json", str(inventory_path),
+            "--expected-inventory-sha256", sha256(raw).hexdigest(), "--output-directory", str(output)]
+    return main, args, output, inventory_path, inventory, inputs, title
+
+
+def test_review_plan_cli_replays_complete_source_sections_and_retains_unplanned(tmp_path, capsys):
+    main, args, output, _, inventory, inputs, title = _official_review_plan_fixture(tmp_path)
+    main(args)
+    capsys.readouterr()
+    plan_path = output / "batch-plan.json"
+    plan_raw = plan_path.read_bytes()
+    plan = json.loads(plan_raw)
+    report = json.loads((output / "planning-report.json").read_bytes())
+    assert plan.keys() == {"schema", "release_point", "archive_sha256", "prepare_physical_source", "batches"}
+    assert plan["schema"] == "legal-olrc-uslm-source-review-batch-plan/v1"
+    assert plan["release_point"] == RELEASE_POINT
+    assert plan["archive_sha256"] == inputs["expected_archive_sha256"]
+    assert plan["prepare_physical_source"] is True
+    assert (report["main_sections"], report["planned_sections"], report["planned_selectors"],
+            report["batch_count"], report["unplanned_sections"]) == (14, 11, 14, 2, 3)
+    reasons = {row["identifier"]: row["blockers"] for row in report["unplanned"]}
+    assert reasons.keys() == {"/us/usc/t1/s12", "/us/usc/t1/s13", "/us/usc/t1/s14.1"}
+    for identifier in ("/us/usc/t1/s12", "/us/usc/t1/s13"):
+        assert "incomplete_body_selection" in reasons[identifier]
+    assert "unsupported_physical_section_identifier" in reasons["/us/usc/t1/s14.1"]
+
+    member, = inventory["member_inventory"]
+    sections = member["operative_sections"]
+    expected_batches = []
+    for documents in (sections[:10], sections[10:11]):
+        selectors = []
+        for document in documents:
+            for region in document["regions"]:
+                selector = {"member": member["member"], "occurrence_id": document["occurrence_id"],
+                            "child_path": region["child_path"]}
+                if "footnote_segments" in region:
+                    selectors.extend({**selector, "footnote_segment": segment["footnote_segment"]}
+                                     for segment in region["footnote_segments"])
+                else:
+                    selectors.append(selector)
+        expected_batches.append({"selectors": selectors,
+                                 "expected_selection_sha256": corpus_source_review.olrc_xml_selection_sha256(selectors)})
+    assert plan["batches"] == expected_batches
+    first, duplicate = plan["batches"][0]["selectors"][:2]
+    first_byte, duplicate_byte = (selector["child_path"][0]["xml_start_byte"] for selector in (first, duplicate))
+    body = "<content>Keep the café log.</content>".encode()
+    assert first_byte == title.index(body)
+    assert duplicate_byte == title.index(body, first_byte + len(body))
+    split = plan["batches"][0]["selectors"][-3:]
+    assert [selector.get("footnote_segment") for selector in split] == [0, 1, None]
+    assert split[0]["child_path"] == split[1]["child_path"]
+
+    replay = tmp_path / "review-output"
+    replay_args = [
+        "official-xml-review", "--release-point", RELEASE_POINT, "--prepare-physical-source",
+        "--xml-archive", str(inputs["xml_archive"]), "--expected-archive-sha256", inputs["expected_archive_sha256"],
+        "--batch-plan-json", str(plan_path), "--expected-batch-plan-sha256", sha256(plan_raw).hexdigest(),
+        "--output-directory", str(replay), "--max-new-batches", "1",
+    ]
+    main(replay_args)
+    partial = json.loads(capsys.readouterr().out)
+    assert partial["completed_batches"] == partial["written_batches"] == 1
+    assert partial["planned_batches"] == 2 and partial["run_complete"] is False
+    first_receipt = replay / "batch-000001" / "completed.json"
+    first_bytes = first_receipt.read_bytes()
+    assert not (replay / "batch-000002" / "completed.json").exists()
+    main(replay_args)
+    result = json.loads(capsys.readouterr().out)
+    assert (result["completed_batches"], result["source_review_requests"], result["legal_admission"]) == (2, 14, False)
+    assert result["run_complete"] is True and result["written_batches"] == result["reused_batches"] == 1
+    assert first_receipt.read_bytes() == first_bytes
+    assert (replay / "batch-000002" / "completed.json").is_file()
+    first_batch = replay / "batch-000001" / "attempt-000001"
+    custody = json.loads((first_batch / "source-custody.json").read_bytes())
+    selected = custody["selections"][-3:]
+    assert [row.get("footnote_segment") for row in selected] == [0, 1, None]
+    assert [title[row["xml_start_byte"]:row["xml_end_byte"]] for row in selected] == [
+        b"<content>Verify the record.", b" Preserve the receipt.</content>",
+        b"<content>Report the outcome.</content>",
+    ]
+    physical = json.loads((first_batch / "physical-source-inputs.json").read_bytes())
+    assert physical["admitted"] is physical["formalized"] is physical["enqueued"] is False
+
+
+def test_review_plan_cli_packs_selector_limit_without_splitting_a_section(tmp_path):
+    title = _document("".join(
+        f'<section identifier="/us/usc/t1/s{number}">' + "<content>One region.</content>" * regions + "</section>"
+        for number, regions in enumerate((65, 64, 1, 129), 1)
+    ))
+    main, args, output, _, inventory, _, _ = _official_review_plan_fixture(tmp_path, title)
+    main(args)
+    plan = json.loads((output / "batch-plan.json").read_bytes())
+    assert [len(batch["selectors"]) for batch in plan["batches"]] == [65, 65]
+    member, = inventory["member_inventory"]
+    first, second, third, oversized = member["operative_sections"]
+    assert [list(dict.fromkeys(selector["occurrence_id"] for selector in batch["selectors"]))
+            for batch in plan["batches"]] == [[first["occurrence_id"]], [second["occurrence_id"], third["occurrence_id"]]]
+    report = json.loads((output / "planning-report.json").read_bytes())
+    assert (report["planned_sections"], report["planned_selectors"], report["unplanned_sections"]) == (3, 130, 1)
+    unplanned, = report["unplanned"]
+    assert unplanned["identifier"] == "/us/usc/t1/s4"
+    assert unplanned["occurrence_id"] == oversized["occurrence_id"]
+    assert "document_selector_count_exceeds_batch_bound" in unplanned["blockers"]
+
+
+def test_review_plan_cli_rejects_incorrect_byte_pin_before_writes(tmp_path):
+    main, args, output, inventory_path, _, _, _ = _official_review_plan_fixture(tmp_path)
+    inventory_path.write_bytes(inventory_path.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="digest|SHA"):
+        main(args)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("mutation", ["duplicate-occurrence", "roster-geometry", "duplicate-segment"])
+def test_review_plan_cli_rejects_repinned_inconsistent_inventory(tmp_path, mutation):
+    main, args, output, inventory_path, inventory, _, _ = _official_review_plan_fixture(tmp_path)
+    member, = inventory["member_inventory"]
+    rows = member["operative_sections"]
+    if mutation == "duplicate-occurrence":
+        rows[1] = rows[0]
+    elif mutation == "roster-geometry":
+        rows[0]["xml_start_byte"] += 1
+    else:
+        rows[9]["regions"][0]["footnote_segments"][1]["footnote_segment"] = 0
+    raw = json.dumps(inventory).encode("utf-8")
+    inventory_path.write_bytes(raw)
+    args[args.index("--expected-inventory-sha256") + 1] = sha256(raw).hexdigest()
+    with pytest.raises(ValueError, match="roster|occurrence|segment|inventory"):
+        main(args)
+    assert not output.exists()
