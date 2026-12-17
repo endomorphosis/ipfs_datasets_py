@@ -8082,3 +8082,17 @@ conditional obligations with empty axiom reports, including four
 definition expansions. The earlier partial retention remains a separate
 run. These results preserve the fictional proof artifacts and leave
 reviewed statutory and admitted-parent custody separate.
+
+### Verify saved generation token budgets before retention scoring
+
+The observed normal producer route now checks that each retained token
+trace uses ordinary nonnegative integers and fits the declared output
+budget, including its initial BOS. The scorer refuses an oversized,
+empty or non-integer trace before scoring either panel. The check uses
+retained observations and the existing locked profile.
+
+All 22 selected retention controls passed. The broader run also exposed
+an older bound-source callback fixture that returned two values where
+the consumer now returns three. The corrected fictional fixture retains
+its original revocation and mutation assertions and declares no current
+source-trust authority.

@@ -1894,6 +1894,7 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     checkpoint identities. The normal source-producer route also replays its
     observed input commitments: only checkpoint artifacts and their derived
     profile ID may vary. Generic callbacks require the same literal profile.
+    Saved generation traces must fit the budget, including the initial BOS.
     Completed full-wire observations must retain the candidate's exact
     canonical generated text. Digest-omitted observations replay strict
     saved-text assembly through the pure input owner. Both checks use the
@@ -2367,6 +2368,11 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                             and {key: item[key] for key in ("id", "outcome", "candidate")} == output
                             for item, row, output in zip(raw, payload["reference_population"], outputs, strict=True)),
                     "normal retention outputs differ from observed generation")
+            for item in raw:
+                tokens = item["generated_token_ids"]
+                require(type(tokens) is list and 1 <= len(tokens) <= profile["max_output_tokens"]
+                        and all(type(token) is int and token >= 0 for token in tokens),
+                        "normal retention token trace violates the saved generation budget")
             if digest_omitted_generation:
                 # Replay the producer's exact row commitments without importing
                 # numerical owners or interpreting EOS/text as legal meaning.

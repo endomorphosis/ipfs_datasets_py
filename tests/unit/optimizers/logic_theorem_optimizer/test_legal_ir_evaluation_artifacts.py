@@ -489,7 +489,7 @@ def test_reviewed_producer_bridge_replays_bound_component_at_all_gates(monkeypat
         assert admission_version == "v2"
         if offered["current_epoch"] == "fixture:revoked":
             raise _producer_consumer.SourceSpanConsumerBindingError("fictional current source replay differs")
-        return identity, _producer_consumer.reviewed_admission_inputs_sha256(offered)
+        return identity, _producer_consumer.reviewed_admission_inputs_sha256(offered), False
 
     monkeypatch.setattr(_producer_consumer, "_reviewed_bound_component", replay_component)
     binding = _producer_consumer.prepare_reviewed_source_span_consumer_binding_v2(
@@ -2057,6 +2057,40 @@ def test_reviewed_normal_retention_requires_complete_candidate_to_match_generate
 
     monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", record_score)
     with pytest.raises(ValueError, match="normal retention complete candidate differs from canonical generated text"):
+        _compare_reviewed_retention(before, changed)
+    assert score_calls == []
+
+
+@pytest.mark.parametrize("damage", ("over-budget", "empty", "boolean-token"))
+def test_reviewed_retention_refuses_impossible_saved_generation_budget(
+        reviewed_normal_retention_artifacts, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    before, after = reviewed_normal_retention_artifacts["complete"]
+    offered = after.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    budget = payload["configuration"]["input_profile"]["max_output_tokens"]
+    call = offered["metadata"]["source_generation_observation"]["last_call"]
+    raw = call["raw_generation_outputs"][0]
+    original = raw["generated_token_ids"]
+    assert 1 < len(original) <= budget
+    if damage == "over-budget":
+        raw["generated_token_ids"] = [original[0], *([0] * (budget - 1)), original[-1]]
+    elif damage == "empty":
+        raw["generated_token_ids"] = []
+    else:
+        raw["generated_token_ids"] = [original[0], False, original[-1]]
+    changed = _reseal_reviewed_retention(after, offered)
+
+    evaluate = legal_ir_semantic_metrics.evaluate_complete_norm_payloads
+    score_calls = []
+
+    def record_score(*args, **kwargs):
+        score_calls.append(True)
+        return evaluate(*args, **kwargs)
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", record_score)
+    with pytest.raises(ValueError, match="normal retention token trace violates the saved generation budget"):
         _compare_reviewed_retention(before, changed)
     assert score_calls == []
 
