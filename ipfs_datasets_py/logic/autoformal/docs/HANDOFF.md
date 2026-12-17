@@ -5872,6 +5872,12 @@ an isolated scheduler fixture and authored Lake results. Reopening a packet
 gives a historical observation. Proof, legal and training authority remain
 unchanged, and a genuine capture requires current operator admission.
 
+The V7 CLI reads `probe-input.json` within the managed writer's bounded
+input envelope. It verifies the selected SHA256 before decoding and
+replays the original source and request pins. The receipt field
+`probe_input_fits_release_cli` still records the historical 1 MiB cutoff
+so existing receipts can be replayed. Other input roles keep their limits.
+
 ## Evidence607 — Exact required citation scoring
 
 External benchmark citation credit now requires the selected U.S. Code section and full case-sensitive subdivision path. Dotted and plain reporter abbreviations and subdivision spacing are accepted. Citations grouped together for split assignment still earn credit individually. Unparsed text retains its normalization under a separate key, and repeated terminal periods fail structured recognition. The first focused run reproduced ten failures. Three additional cases exposed key collisions and malformed punctuation before the follow-up fix. The final run passed 60 owning and nine downstream gate tests. Packet and split identities remain stable. [Citation scorer fixture evidence](/tmp/P8-external-citation-identity-private-y3MYOQWy/actual-exact-citation-benchmark-qualification.json)
