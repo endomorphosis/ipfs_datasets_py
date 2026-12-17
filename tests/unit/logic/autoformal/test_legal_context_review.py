@@ -242,11 +242,8 @@ def test_nonfinite_or_duplicate_json_key_rejected(tmp_path):
 
 
 @pytest.fixture(scope='module')
-def official_packet():
-    source = Path('/home/barberb/lift_coding/artifacts/legal-decoder-uscode-fidelity-20261003/official-context-02/manifest.json')
-    if not source.is_file():
-        pytest.skip('optional immutable local official-context02 integration fixture is unavailable')
-    assert review.file_ref(source)['sha256'] == '6d22979d7ec8162b19625aca411e3fa94bb2be2b20be6d113ff9f1ae9d3f6bdd'
+def official_packet(official_context_manifest):
+    source = official_context_manifest
     packet = review.build_packet(source)
     validate(packet, source)
     return packet, source

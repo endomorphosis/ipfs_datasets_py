@@ -10,7 +10,6 @@ from ipfs_datasets_py.logic.autoformal import legal_statutory_routing as routing
 from scripts.ops.legal_ir import evaluate_legal_uscode_fidelity as views
 
 URL = "https://www.govinfo.gov/content/pkg/USCODE-2024-title5/html/USCODE-2024-title5-chap1-sec1.htm"
-OFFICIAL = Path("/home/barberb/lift_coding/artifacts/legal-decoder-uscode-fidelity-20261003/official-context-02")
 
 
 def fixture(tmp_path, paragraphs, *, note=None, name="case"):
@@ -159,9 +158,15 @@ def test_document_reference_tampering_rejected(tmp_path):
         routing.route_source(sources[0], d, raw)
 
 
-@pytest.mark.skipif(not (OFFICIAL / "manifest.json").exists(), reason="pinned local five-section integration corpus unavailable")
-def test_all_86_actual_views_preserve_identity_hierarchy_and_context():
-    manifest = json.loads((OFFICIAL / "manifest.json").read_text())
+def test_pinned_context_rejects_changed_producer(official_context_manifest):
+    manifest = json.loads(official_context_manifest.read_text())
+    manifest["implementation"][-1]["sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="implementation changed"):
+        views.validate_manifest(manifest)
+
+
+def test_all_86_actual_views_preserve_identity_hierarchy_and_context(official_context_manifest):
+    manifest = json.loads(official_context_manifest.read_text())
     sources = views.validate_manifest(manifest)
     documents = {routing.read_ref(x["document"])["document_id"]: (routing.read_ref(x["document"]), Path(x["raw_html"]["path"]).read_bytes()) for x in manifest["documents"]}
     results = [routing.route_source(s, *documents[s["document_id"]]) for s in sources]
