@@ -5498,6 +5498,8 @@ The existing gate revalidates a supplied full split manifest before using compac
 
 Reports that carry both direct and nested split manifests now validate both views. The guard requires canonical digest agreement for complete views and assignment agreement for legacy membership-only projections. It retains saved refusals. The three owning files passed 201 ordinary cases, with 58 additional subtest outcomes. See the [split membership guide](guides/legal_ir_split_membership.md#direct-and-nested-manifest-evidence).
 
+A single manifest also requires its sample-to-split assignments and its partition membership lists to agree when it provides both. A conflicting or malformed pair blocks training authorization, hyperparameter selection, and promotion. A manifest with one membership view still follows its existing checks.
+
 
 ## Evidence645 — Require a deontic operator in reviewed normative uses
 

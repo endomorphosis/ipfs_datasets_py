@@ -253,6 +253,7 @@ def test_manifest_validation_detects_content_citation_and_near_duplicate_leakage
         ),
     )
     payload = manifest.to_dict(include_digest=False)
+    payload.pop("samples_by_split")
     payload["assignments"] = {
         **payload["assignments"],
         "holdout-copy": HOLDOUT_SPLIT,
@@ -747,6 +748,7 @@ def test_versioned_citation_grouping_keeps_equivalent_provisions_together(profil
     assert require_training_split(roundtrip, [{"citation": "5 U.S.C. § 701"}]).passed
 
     crossed = {**payload, "assignments": {**manifest.assignments, "same-provision": TRAIN_SPLIT}}
+    crossed.pop("samples_by_split")
     violations = validate_legal_ir_eval_splits(crossed).violations
     assert [(item.kind, item.key) for item in violations] == [("citation_cluster", "usc:5:552a")]
 
@@ -876,6 +878,7 @@ def test_unicode_citation_grouping_keeps_the_same_provision_out_of_training(prof
     assert require_training_split(roundtrip, [{"citation": "港湾手続法第十条"}]).passed
 
     crossed = {**raw, "assignments": {**manifest.assignments, "repeated-citation": TRAIN_SPLIT}}
+    crossed.pop("samples_by_split")
     violations = validate_legal_ir_eval_splits(crossed).violations
     assert [(item.kind, item.key) for item in violations] == [
         ("citation_cluster", "text:星間手続法第十条"),
@@ -958,6 +961,7 @@ def test_saved_split_summary_cannot_override_current_manifest_leakage(layout: st
     assert saved["passed"] is True
     # Reuse an earlier successful summary with a different assignment.
     leaked = {**clean, "assignments": {**clean["assignments"], "heldout-source": HOLDOUT_SPLIT}}
+    leaked.pop("samples_by_split")
     assert validate_legal_ir_eval_splits(leaked).passed is False
 
     fields = {"applied_count": 2, "quality_gate": "pass"}
@@ -1146,6 +1150,7 @@ def test_split_guard_replays_saved_near_duplicate_fingerprints(saved_keys: str) 
                 example["near_duplicate_key"] = "saved:" + example["sample_id"]
 
     assert validate_legal_ir_eval_splits(payload).passed
+    payload.pop("samples_by_split")
     payload["assignments"]["canary-near"] = CANARY_SPLIT
     guard = validate_legal_ir_eval_splits(payload)
     assert not guard.passed
@@ -1182,6 +1187,7 @@ def test_grouped_builder_split_guard_requires_retained_near_threshold(profile: s
     assert len({example.content_hash for example in manifest.examples}) == 2
     assert len({example.near_duplicate_key for example in manifest.examples}) == 1
     payload = manifest.to_dict(include_digest=False)
+    payload.pop("samples_by_split")
     payload["assignments"]["first"] = HOLDOUT_SPLIT
     for example in payload["examples"]:
         del example["near_duplicate_key"]
@@ -1202,6 +1208,7 @@ def test_explicit_grouped_profile_needs_threshold_without_builder_metadata(profi
         _citation_split_config(), split_profile=profile,
     )
     payload = manifest.to_dict(include_digest=False)
+    payload.pop("samples_by_split")
     payload["assignments"].update(train=TRAIN_SPLIT, held=HOLDOUT_SPLIT)
     for example in payload["examples"]:
         example.pop("near_duplicate_key", None)
@@ -1277,12 +1284,13 @@ def test_promotion_joins_both_current_split_manifests(layout, blocked):
         LegalIRSplitExample.from_sample({"sample_id": sid, "text": "Agency must file notice."})
         for sid in ("train-source", "heldout-source")
     )
-    clean = LegalIRSplitManifest(
-        examples=examples,
-        assignments={row.sample_id: TRAIN_SPLIT for row in examples},
-        config_digest="dual-evidence-control",
-    ).to_dict()
-    leaked = {**clean, "assignments": {**clean["assignments"], "heldout-source": HOLDOUT_SPLIT}}
+    def manifest_with_assignments(assignments):
+        return LegalIRSplitManifest(
+            examples=examples, assignments=assignments, config_digest="dual-evidence-control",
+        ).to_dict()
+
+    clean = manifest_with_assignments({row.sample_id: TRAIN_SPLIT for row in examples})
+    leaked = manifest_with_assignments({**clean["assignments"], "heldout-source": HOLDOUT_SPLIT})
     assert validate_legal_ir_eval_splits(clean).passed
     assert not validate_legal_ir_eval_splits(leaked).passed
 
@@ -1292,7 +1300,7 @@ def test_promotion_joins_both_current_split_manifests(layout, blocked):
     elif layout == "nested-leaked":
         nested = leaked
     elif layout == "different-clean":
-        direct = {**clean, "assignments": {row.sample_id: HOLDOUT_SPLIT for row in examples}}
+        direct = manifest_with_assignments({row.sample_id: HOLDOUT_SPLIT for row in examples})
         assert validate_legal_ir_eval_splits(direct).passed
         assert LegalIRSplitManifest.from_mapping(direct).digest != LegalIRSplitManifest.from_mapping(nested).digest
     elif layout == "malformed-complete":
@@ -1330,3 +1338,34 @@ def test_promotion_joins_both_current_split_manifests(layout, blocked):
     assert result["promotion_allowed"] is (not blocked)
     if blocked:
         assert result["promotion_block_reason"] == "split_guard_blocked"
+
+
+@pytest.mark.parametrize("damage", ["opposite", "both", "omitted", "extra", "malformed", "malformed-primary"])
+def test_split_manifest_rejects_conflicting_own_membership_views(damage):
+    sample = LegalIRSplitExample.from_sample({"sample_id": "example", "text": "The clerk files a notice."})
+    manifest = LegalIRSplitManifest(
+        examples=(sample,), assignments={sample.sample_id: TRAIN_SPLIT}, config_digest="membership-views",
+    ).to_dict()
+    assert require_training_split(manifest, items=[{"sample_id": sample.sample_id}]).passed
+    projection = manifest["samples_by_split"]
+    if damage == "opposite":
+        projection[TRAIN_SPLIT].remove(sample.sample_id)
+        projection[HOLDOUT_SPLIT].append(sample.sample_id)
+    elif damage == "both":
+        projection[HOLDOUT_SPLIT].append(sample.sample_id)
+    elif damage == "omitted":
+        projection[TRAIN_SPLIT].clear()
+    elif damage == "extra":
+        projection[HOLDOUT_SPLIT].append("unrecorded")
+    elif damage == "malformed":
+        manifest["samples_by_split"] = [sample.sample_id]
+    elif damage == "malformed-primary":
+        manifest["assignments"] = [sample.sample_id]
+
+    with pytest.raises(ValueError, match="split assignment views disagree"):
+        require_training_split(manifest, items=[{"sample_id": sample.sample_id}])
+    assert split_guard_blocks_operation(manifest, HPARAM_SELECTION_OPERATION)
+    result = compiler_guidance_promotion_gate({"applied_count": 1, "quality_gate": "pass",
+                                              "legal_ir_split_manifest": manifest})
+    assert result["promotion_allowed"] is False
+    assert result["promotion_block_reason"] == "split_guard_blocked"

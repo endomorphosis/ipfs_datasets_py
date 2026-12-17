@@ -750,20 +750,30 @@ class LegalIRSplitManifest:
             if isinstance(item, Mapping)
         )
         assignments = payload.get("assignments")
+        samples_by_split = payload.get("samples_by_split")
+        projected_assignments = {}
+        conflicts: dict[str, list[str]] = defaultdict(list)
+        if isinstance(samples_by_split, Mapping):
+            for split, sample_ids in samples_by_split.items():
+                for sample_id in _sequence_strings(sample_ids):
+                    conflicts[sample_id].append(str(split))
+                    projected_assignments[sample_id] = str(split)
+        projected_conflicts = {
+            sample_id: tuple(dict.fromkeys(splits))
+            for sample_id, splits in conflicts.items()
+            if len(set(splits)) > 1
+        }
+        if "assignments" in payload and "samples_by_split" in payload:
+            if (
+                not isinstance(assignments, Mapping)
+                or not isinstance(samples_by_split, Mapping)
+                or projected_conflicts
+                or projected_assignments != {str(key): str(value) for key, value in assignments.items()}
+            ):
+                raise ValueError("LegalIR split assignment views disagree")
         if not isinstance(assignments, Mapping):
-            samples_by_split = payload.get("samples_by_split", {})
-            assignments = {}
-            conflicts: dict[str, list[str]] = defaultdict(list)
-            if isinstance(samples_by_split, Mapping):
-                for split, sample_ids in samples_by_split.items():
-                    for sample_id in _sequence_strings(sample_ids):
-                        conflicts[sample_id].append(str(split))
-                        assignments[sample_id] = str(split)
-            assignment_conflicts = {
-                sample_id: tuple(dict.fromkeys(splits))
-                for sample_id, splits in conflicts.items()
-                if len(set(splits)) > 1
-            }
+            assignments = projected_assignments
+            assignment_conflicts = projected_conflicts
         else:
             raw_conflicts = payload.get("assignment_conflicts", {})
             assignment_conflicts = (
@@ -1423,8 +1433,6 @@ def split_guard_from_payload(payload: Mapping[str, Any]) -> LegalIRSplitGuardRes
                 if not agrees:
                     return LegalIRSplitGuardResult(passed=False)
     except (TypeError, ValueError):
-        if not paired:
-            raise
         return LegalIRSplitGuardResult(passed=False)
 
     # Saved restrictions are cumulative. A producer can include an inline

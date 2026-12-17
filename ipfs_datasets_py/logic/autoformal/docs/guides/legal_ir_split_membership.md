@@ -59,6 +59,8 @@ manifest-only validation. No training labels or statutory decisions are created.
 
 ## Direct and nested manifest evidence
 
+A manifest can express membership as `assignments` or `samples_by_split`. If it provides both, they must assign exactly the same samples to the same partitions. Omitted, extra, or contradictory memberships block the operation. A worker changing assignments should serialize both views from the same manifest.
+
 An operation report can carry both a direct split manifest and a nested
 `legal_ir_split_manifest`. The shared guard validates both offered split
 views before consulting the saved summary. Either view can block an
