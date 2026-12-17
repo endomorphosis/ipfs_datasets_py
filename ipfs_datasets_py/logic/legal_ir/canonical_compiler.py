@@ -77,7 +77,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-typed-calendar-boundaries/v14"
+ATOM_PROJECTION_REVISION: Final = "ordered-ascii-atom-projection-unicode-exact/v15"
 """Version the flat projection's refusal of unrepresented actor and action coordination."""
 
 
@@ -258,19 +258,24 @@ def _best_atom(
     text = " ".join(pieces)
     if not _clean_text(text):
         return "" if allow_empty else ""
-    scored = sorted(
-        (
-            (
-                max([_jaccard(text, candidate)] + [_jaccard(piece, candidate) for piece in pieces]),
-                candidate,
-            )
-            for candidate in candidates
-        ),
-        key=lambda item: (-item[0], item[1]),
-    )
-    if not scored or scored[0][0] < threshold:
+    surfaces = [text, *pieces]
+    ascii_surfaces = [surface for surface in surfaces if _clean_text(surface).isascii()]
+    literal_surfaces = {_readable_atom_key(surface) for surface in ascii_surfaces}
+    ordered_surfaces = {_tokens(surface) for surface in ascii_surfaces}
+
+    def rank(candidate: str) -> tuple[float, bool, bool, str]:
+        similarity = max(_jaccard(surface, candidate) for surface in surfaces)
+        ascii_candidate = _clean_text(candidate).isascii()
+        literal = ascii_candidate and _readable_atom_key(candidate) in literal_surfaces
+        # A perfect set match can still reverse a relation or change repetition.
+        reordered = similarity == 1.0 and ascii_candidate and _tokens(candidate) not in ordered_surfaces
+        return -similarity, reordered, not literal, candidate
+
+    best = min((rank(candidate) for candidate in candidates), default=None)
+    if best is None:
         return ""
-    return scored[0][1]
+    negative_similarity, reordered, _, candidate = best
+    return candidate if not reordered and -negative_similarity >= threshold else ""
 
 
 def _map_many(value: object, candidates: Sequence[str]) -> tuple[str, ...]:

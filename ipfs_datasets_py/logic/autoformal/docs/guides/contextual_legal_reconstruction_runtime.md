@@ -120,6 +120,14 @@ modal clauses can still produce separate typed rules with their original
 actions and objects. Shared-modal coordination remains available in the
 source for review rather than being decomposed by this lexical guard.
 
+The flat compiler prefers the complete ordered ASCII surface when vocabulary
+atoms tie on word-set similarity. A perfect set match with a different
+sequence cannot supply a required atom. For example, “the trustee approves
+the lender” keeps the trustee as the approving party when both orders appear
+in the vocabulary. Without an order-preserving match, the strict compiler
+reports an unmapped facet and abstains. The projection revision is recorded
+in the compiler configuration CID.
+
 ## Explicit interfaces and original asset selection
 
 `ipfs_datasets_py.logic.formalization.autoencoder.contextual_legal_ir_runtime`

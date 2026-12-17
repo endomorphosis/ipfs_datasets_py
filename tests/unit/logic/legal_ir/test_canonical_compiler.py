@@ -1332,3 +1332,88 @@ def test_partial_projection_keeps_independent_norm_after_predicate_coordination_
     assert {
         source[item.start:item.end].rstrip(".") for item in result.source_map
     } == {"Company A shall withdraw notice"}
+
+
+@pytest.mark.parametrize(
+    ("source", "vocabulary", "field", "expected"),
+    [
+        pytest.param(
+            "Company A shall submit backup report.",
+            _vocabulary(actors=("a_company", "company_a")),
+            "actor", "company_a", id="exact-actor",
+        ),
+        pytest.param(
+            "The agency shall provide public notice.",
+            _vocabulary(
+                actions=("notice_provide_public", "provide_public_notice"), objects=("public_notice",),
+            ),
+            "action", "provide_public_notice", id="exact-action",
+        ),
+        pytest.param(
+            "Senior counsel shall submit signed disclosure.",
+            _vocabulary(actors=("senior_counsel",), objects=("signed_disclosure", "disclosure_signed")),
+            "object", "signed_disclosure", id="exact-object",
+        ),
+        pytest.param(
+            "The agency shall submit backup report if the trustee approves the lender.",
+            _vocabulary(qualifiers=("the_lender_approves_the_trustee", "the_trustee_approves_the_lender")),
+            "conditions", ("the_trustee_approves_the_lender",), id="condition-role-order",
+        ),
+        pytest.param(
+            "The agency shall submit backup report unless the trustee approves the lender.",
+            _vocabulary(qualifiers=("the_trustee_approves_the_lender", "the_lender_approves_the_trustee")),
+            "exceptions", ("the_trustee_approves_the_lender",), id="exception-role-order",
+        ),
+        pytest.param(
+            "The agency shall submit backup report if the lender approves the trustee.",
+            _vocabulary(qualifiers=("the_trustee_approves_the_lender", "the_lender_approves_the_trustee")),
+            "conditions", ("the_lender_approves_the_trustee",), id="other-explicit-role-order",
+        ),
+        pytest.param(
+            "The agency shall submit backup report.",
+            _vocabulary(actors=("agency_b", "agency_a")),
+            "actor", "agency_a", id="historical-fuzzy-tie",
+        ),
+    ],
+)
+def test_compiler_prefers_complete_ordered_surface_over_lexical_tie(
+    source: str, vocabulary: CanonicalAtomVocabulary, field: str,
+    expected: str | tuple[str, ...],
+) -> None:
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir is not None
+    [rule] = result.canonical_ir.rules
+    assert getattr(rule, field) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "vocabulary", "issue_code"),
+    [
+        pytest.param(
+            "Company A shall submit backup report.",
+            _vocabulary(actors=("a_company", "company")),
+            "typed_deontic.unmapped_required_atom", id="actor-reordered-only",
+        ),
+        pytest.param(
+            "The agency shall submit backup report if the trustee approves the lender.",
+            _vocabulary(qualifiers=("the_lender_approves_the_trustee",)),
+            "typed_deontic.unmapped_condition", id="condition-reversed-only",
+        ),
+        pytest.param(
+            "The agency shall submit backup report unless the trustee approves the lender.",
+            _vocabulary(qualifiers=("the_lender_approves_the_trustee",)),
+            "typed_deontic.unmapped_exception", id="exception-reversed-only",
+        ),
+    ],
+)
+def test_compiler_does_not_use_reordered_token_bag_as_an_exact_match(
+    source: str, vocabulary: CanonicalAtomVocabulary, issue_code: str,
+) -> None:
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [issue_code]
