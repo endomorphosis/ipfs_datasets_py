@@ -8609,6 +8609,40 @@ and fixed continuation, with complete generation and production cache
 reuse still unqualified. The verified join SHA-256 is
 `a82a1640745ec66c73ee66d669987aa395a92a004076b44464e26846eaa7d533`.
 
+### Use exact Llama prefix reuse in the reviewed decoder
+
+Set `generation_profile` to `builtin-llama-shared-prefix-kv/v1` in the
+existing reviewed generation policy to opt in for CPU BF16 eager Llama
+with the modern native dynamic cache. The worker qualifies every
+complete ChatML frame first. It reuses at least 1,024 identical
+adjacent prefix tokens only after checking exact model state and the
+detached cache bytes. The receiver retains the full attention mask
+and uses absolute positions for its suffix. The cache stays local to
+one call, and prefix staging is limited to 128 MiB. The default profile
+is unchanged. Saved retention comparisons require the same complete
+generation policy on both inputs.
+
+The focused local worker and evaluation suites passed 57 and 52 tests.
+The final shared-prefix saved-comparison case also passed after the
+legacy fixture compatibility check was added. The tests cover cache
+and weight mutation, attention scaling, exact positions and masks,
+unchanged checkpoint state, and mixed-profile refusal.
+
+At `39152b7e`, a freshly verified zero-step SmolLM2 import matched all
+134,515,008 vendor BF16 parameters. The existing reviewed producer ran
+all three fictional rich-context inputs with one CPU, the same 3 GiB
+RSS cap, and the same 20-second soft per-row deadline. The native
+forward hooks observed token counts of 4,179, 124, and 1,001 with
+prefix offsets of 0, 4,066, and 2,098. The first full prefill took
+49.22 seconds. The two suffix prefills took 0.78 and 8.76 seconds,
+excluding the cache and model checks outside the forward. The
+deadline is checked between forwards. The run closed cleanly after
+25 forwards in 173.51 seconds, with peak sampled RSS of 3,180,052,480
+bytes. All three rows stopped without EOS. Complete generation,
+matched end-to-end latency, and legal correctness remain unmeasured
+by this arm. The native report SHA-256 is
+`5408374e85a322d645a3c3a1d664cfe19220cb14e6632417611ca7832c6524de`.
+
 ### Bound Lean executable hashing before compiler admission
 
 The existing kernel hashes exactly the executable size observed at
