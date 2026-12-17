@@ -491,6 +491,23 @@ recompile to the original fields. Eight baseline controls changed the
 condition on round trip. All 484 selected local reconstruction and
 compiler cases passed with the three tracked benchmark fixtures present.
 
+## Check the evidence behind each external benchmark acceptance
+
+LIR-20 and LIR-23 now check proof labels, citation anchors, required or
+alternative families, decompiler checks, raw coverage and all seven
+semantic scores. Selection also applies under a reduced gate policy.
+[Keep the original ordered result digest separately](ARCHITECTURE.md#reconcile-external-benchmark-results-before-promotion)
+to detect coherent rewrites. Preserve legacy population-only selections
+and summary-only diagnostics under their original scope.
+
+Local checks reproduced 51 contradictory acceptances. Three changing
+reports exposed a second read and six controls showed an explicit
+selection could be bypassed. All 720 cases in the final six modules
+passed. The command-line gate accepted the original fictional producer
+output and refused both a rewritten proof label and an absent semantic
+measurement. These tests establish report consistency. The scorer still
+operates on reported IR and cannot authenticate a statutory reading.
+
 ## Verify what the decoder received before scoring saved generations
 
 LIR-19 and LIR-20 now rebuild V11 and V12 source-only input receipts

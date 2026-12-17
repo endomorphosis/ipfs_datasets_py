@@ -209,6 +209,33 @@ This English pattern covers approval, consent, authorization and permission
 with a limited set of modifiers. Quoted cues, “not only with” and a
 bare “with” do not trigger it. An unflagged source still needs review.
 
+## Reconcile external benchmark results before promotion
+
+For LIR-20 and LIR-23 the
+[benchmark evaluator](../../../optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py)
+and the [promotion gate](../../../../scripts/ops/legal_ir/hammer_leanstral_rollout_gate.py)
+distinguish three checks. They reconcile totals with dispositions, compare
+the ordered population against an independent selection and require the
+evidence to support each measured acceptance. An unmeasured reference
+still blocks promotion. A lower semantic score, missing proof label or
+conflicting citation anchor blocks even when the stated totals agree.
+The gate preserves the reported counts and lists the inconsistent IDs.
+
+For exact result replay, call `report.promotion_selection()` on the original
+trusted evaluation and keep its return value independently. Supply that
+value as `expected_external_benchmark` to the gate. Its optional
+`packet_results_digest` binds the ordered JSON rows, including the
+reported scores and observations. The gate snapshots selectors before
+reading the report and checks every selector against the same rows.
+A selection that only has `benchmark_digest` and `packet_ids` still checks
+the population. It cannot detect a consistent substitution of both the
+required and matched labels. A digest computed from the submitted file
+itself cannot provide an independent comparison.
+
+A matching result binds reported evidence. It confers no authority to
+train on the benchmark and supplies no independent proof of legal
+equivalence, executable provenance, or successful reconstruction.
+
 ## From proof eligibility to dispatch
 
 For LIR-07, LIR-14 and LIR-23, the export manifest counts emitted proof
