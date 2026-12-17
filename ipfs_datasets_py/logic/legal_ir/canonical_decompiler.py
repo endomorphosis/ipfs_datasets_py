@@ -214,6 +214,27 @@ def _require_unambiguous_predicate_exception(action: str, object_surface: str) -
             )
 
 
+def _require_unambiguous_subject_to(sentence: str, parts: list[tuple[str, str]]) -> None:
+    """Refuse an opaque phrase that recompilation extracts as a condition."""
+    if "subject to" not in sentence.casefold():
+        return
+
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_condition_details
+
+    for clause in extract_condition_details(sentence):
+        if clause["clause_type"] != "subject_to":
+            continue
+        offset = clause["clause_span"][0]
+        start = 0
+        for facet, surface in parts:
+            end = start + len(surface)
+            if start <= offset < end:
+                raise _UnsupportedQualifierSurface(
+                    facet, "subject_to", message="opaque subject-to clause requires a separate typed condition",
+                )
+            start = end + 1
+
+
 def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
     """Refuse a typed temporal facet hidden in an opaque predicate surface.
 
@@ -301,28 +322,30 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
             "action", "not", message="canonical action cannot begin with a modal negation"
         )
     _require_unambiguous_qualifier_surface(action, "action")
-    parts = [actor, _MODAL_PHRASES[rule.modality], action]
+    parts = [("actor", actor), ("modality", _MODAL_PHRASES[rule.modality]), ("action", action)]
     object_surface = _readable_atom(rule.object)
     if rule.object:
         _require_unambiguous_qualifier_surface(object_surface, "object")
-        parts.append(object_surface)
+        parts.append(("object", object_surface))
     _require_unambiguous_predicate_exception(action, object_surface)
 
-    sentence = " ".join(parts)
     temporal = _temporal_not_already_in_object(rule)
     if temporal:
         temporal_surface = _join_atoms(
             temporal, "and", facet="temporal", named_calendar_dates=named_calendar_dates,
         )
-        sentence += " " + temporal_surface
+        parts.append(("temporal", temporal_surface))
     if rule.conditions:
-        sentence += f" {SOURCE_WITHHELD_DECOMPILER_CONFIG['condition_connector']} " + _join_atoms(
+        conditions = _join_atoms(
             rule.conditions, "and", facet="conditions"
         )
+        parts.append(("conditions", f"{SOURCE_WITHHELD_DECOMPILER_CONFIG['condition_connector']} {conditions}"))
     if rule.exceptions:
-        sentence += f" {SOURCE_WITHHELD_DECOMPILER_CONFIG['exception_connector']} " + _join_atoms(
+        exceptions = _join_atoms(
             rule.exceptions, "or", facet="exceptions"
         )
+        parts.append(("exceptions", f"{SOURCE_WITHHELD_DECOMPILER_CONFIG['exception_connector']} {exceptions}"))
+    sentence = " ".join(surface for _, surface in parts)
     if not sentence.strip():
         raise CanonicalContractError("rule cannot produce a nonblank sentence")
     initial = sentence[0]
@@ -333,6 +356,7 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
     rendered = uppercase_initial + sentence[1:] + "."
     # An action ending in punctuation can split from the following object.
     _require_sentence_count(rendered, 1)
+    _require_unambiguous_subject_to(sentence + ".", parts)
     return rendered
 
 

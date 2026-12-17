@@ -692,6 +692,63 @@ def test_except_substring_in_opaque_object_retains_its_role():
     assert rebuilt.canonical_ir == request.canonical_ir
 
 
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("action", "object_atom", "conditions", "exceptions", "surface", "facet"), [
+    ("file", "notice_subject_to_consent", (), (),
+     "Clerk must file notice subject to consent.", "object"),
+    ("file_subject", "to_consent", (), (),
+     "Clerk must file subject to consent.", "action"),
+    ("file", "notice", ("agency_is_subject_to_consent",), (),
+     "Clerk must file notice if agency is subject to consent.", "conditions"),
+    ("file", "notice", (), ("records_are_subject_to_consent",),
+     "Clerk must file notice unless records are subject to consent.", "exceptions"),
+], ids=("opaque-object", "action-object-boundary", "within-condition", "within-exception"))
+def test_opaque_subject_to_cannot_add_a_separate_condition(
+    calendar_profile, action, object_atom, conditions, exceptions, surface, facet,
+):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    opaque = CanonicalRule("O", "clerk", action, object_atom, conditions=conditions, exceptions=exceptions)
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=tuple(sorted({"file", action})),
+        objects=tuple(sorted({"notice", object_atom})),
+        qualifiers=tuple(sorted({"consent", *conditions, *exceptions})),
+    )
+    rebuilt = TypedDeonticCanonicalCompiler().compile(CompilerRequest(surface, "scope", vocabulary))
+    assert rebuilt.status is OperationStatus.SUCCESS
+    assert len(rebuilt.canonical_ir.rules) == 1
+    assert rebuilt.canonical_ir.rules[0].conditions == tuple(sorted({"consent", *conditions}))
+    assert rebuilt.canonical_ir.rules[0] != opaque
+
+    ir = CanonicalRoundTripIR((opaque,))
+    request = _calendar_request(ir) if calendar_profile else _request(opaque)
+    result = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": facet, "delimiter": "subject_to"}
+    assert result.text is None and result.text_cid is None and result.component_trace == ()
+
+
+@pytest.mark.parametrize(("rule", "surface"), [
+    (CanonicalRule("O", "clerk", "file", "notice", conditions=("consent",)),
+     "Clerk must file notice if consent."),
+    (CanonicalRule("O", "clerk", "file", "notice_subject_to_the_jurisdiction_of_the_board"),
+     "Clerk must file notice subject to the jurisdiction of the board."),
+], ids=("independent-condition", "jurisdiction-phrase"))
+def test_subject_to_guard_preserves_the_existing_condition_and_jurisdiction_forms(rule, surface):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    request = _request(rule)
+    result = SourceWithheldCanonicalDecompiler().decompile(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == surface
+    vocabulary = CanonicalAtomVocabulary(actors=(rule.actor,), actions=(rule.action,),
+                                        objects=(rule.object,), qualifiers=rule.conditions)
+    rebuilt = TypedDeonticCanonicalCompiler().compile(CompilerRequest(surface, "scope", vocabulary))
+    assert rebuilt.status is OperationStatus.SUCCESS
+    assert rebuilt.canonical_ir == request.canonical_ir
+
+
 @pytest.mark.parametrize("actor_word", ["must", "may"])
 def test_actor_modal_words_cannot_collide_with_the_rule_modal_boundary(actor_word):
     first_modality, second_modality, second_action = (
