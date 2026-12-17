@@ -7502,3 +7502,8 @@ checkpoint, generation batches and declared ablation for every
 scored report. It preserves artifact digests for the bytes scored.
 The local suite passed 44 tests. A measured replay requires the
 original comparison plan, frozen checkpoint and saved report bundle.
+
+The replay also checks the ablation reported by each hybrid decoder batch and
+whether each row actually enabled its latent input. A normal batch relabeled
+as disabled cannot supply an intervention score. The same checks cover
+the held-out, regression, tuning, and dataset-transfer panels.

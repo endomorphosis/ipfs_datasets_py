@@ -78,19 +78,26 @@ def saved_comparison(tmp_path):
     frozen = _write(run / "frozen-heads.json", heads)
     entries.extend([{"name": "existing_source", "kind": "source"},
                     {"name": "existing_latent", "kind": "latent"}])
-    def generation(rows, checkpoint_pin, control):
+    def generation(rows, checkpoint_pin, control, *, arm=None):
+        batch = {"checkpoint_sha256": checkpoint_pin, "teacher_forcing": False, "target_access": False}
+        if arm is not None:
+            disabled = control == "disabled_latent"
+            batch["latent_ablation"] = "disabled" if disabled else "none"
+            rows = [{**row, "latent_input_enabled": producer.ARMS[arm][0] and not disabled} for row in rows]
+        batch["rows"] = deepcopy(rows)
         return {"rows": rows, "control": control, "generation_inputs_contained_references": False,
-                "reports": [{"rows": deepcopy(rows), "checkpoint_sha256": checkpoint_pin,
-                             "teacher_forcing": False, "target_access": False}]}
+                "reports": [batch]}
 
     scores = {}
+    arms = {entry["name"]: entry.get("arm") for entry in entries}
     for name, checkpoint_pin in model_pins.items():
+        arm = arms[name]
         exact = name != "source_ce-13"
         prediction = {"source_sha256": source["source_sha256"],
                       "status": "decoded" if exact else "abstained",
                       "canonical_ir": target if exact else None,
                       "teacher_forcing": False, "target_access": False}
-        report = {"generation": generation([prediction], checkpoint_pin, "normal"),
+        report = {"generation": generation([prediction], checkpoint_pin, "normal", arm=arm),
                   "metrics": {"exact": int(exact), "decoded": int(exact),
                               "rows": [{"id": source["id"], "exact": exact,
                                         "facets": dict.fromkeys(comparison.FACETS, exact)}]}}
@@ -98,11 +105,11 @@ def saved_comparison(tmp_path):
         controls = (comparison.CONTROLS if name.startswith("hybrid_") else
                     ("zero_latent", "rotated_latent") if name == "existing_latent" else ())
         for control in controls:
-            report["generation"]["control"] = control
+            report["generation"] = generation([prediction], checkpoint_pin, control, arm=arm)
             _write(run / name / f"challenge-{control}.json", report)
         _write(run / name / "dataset-transfer.json", {
             "generation": generation([{**prediction, "source_sha256": oov["source_sha256"]}],
-                                    checkpoint_pin, "normal"),
+                                    checkpoint_pin, "normal", arm=arm),
             "metrics": {"decoded": int(exact), "abstained": int(not exact)},
         })
         scores[name] = {}
@@ -111,7 +118,7 @@ def saved_comparison(tmp_path):
             predictions[1].update(status="abstained", canonical_ir=None, reason="generation_length_limit")
             metrics = producer.score(predictions, rows, rows)
             _write(run / name / f"{panel}.json", {
-                "generation": generation(predictions, checkpoint_pin, "normal"), "metrics": metrics,
+                "generation": generation(predictions, checkpoint_pin, "normal", arm=arm), "metrics": metrics,
             })
             scores[name][panel] = {key: value for key, value in metrics.items() if key != "rows"}
     _write(run / "summary.json", {
@@ -130,7 +137,32 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     observed = report["other_panel_recorded_metrics"]["source_facets-13"]["heldout"]
     assert (observed["count"], observed["decoded"], observed["abstained"], observed["exact"]) == (2, 1, 1, 1)
     assert report["dataset_transfer"]["existing_latent"]["semantic_accuracy"] is None
+    assert report["latent_sensitivity"]["hybrid_ce-13"]["disabled_latent"]["control_metrics"]["count"] == 1
     assert report["statutory_semantic_accuracy_verified"] is False
+
+
+@pytest.mark.parametrize(("panel", "damage", "message"), [
+    ("challenge-disabled_latent", "renamed-normal", "saved hybrid batch latent ablation differs"),
+    ("challenge-disabled_latent", "absent-ablation", "saved hybrid batch latent ablation differs"),
+    ("challenge-disabled_latent", "numeric-row", "saved hybrid row latent input state differs"),
+    ("heldout", "disabled-row", "saved hybrid row latent input state differs"),
+    ("dataset-transfer", "disabled-row", "saved hybrid row latent input state differs"),
+])
+def test_comparison_requires_observed_latent_ablation(saved_comparison, panel, damage, message):
+    path = saved_comparison / "hybrid_ce-13" / f"{panel}.json"
+    report = _read(path)
+    if damage == "renamed-normal":
+        report = _read(path.with_name("challenge.json"))
+        report["generation"]["control"] = "disabled_latent"
+    elif damage == "absent-ablation":
+        del report["generation"]["reports"][0]["latent_ablation"]
+    else:
+        observed = 0 if damage == "numeric-row" else False
+        report["generation"]["rows"][0]["latent_input_enabled"] = observed
+        report["generation"]["reports"][0]["rows"][0]["latent_input_enabled"] = observed
+    _write(path, report)
+    with pytest.raises(ValueError, match=message):
+        comparison.summarize(saved_comparison)
 
 
 @pytest.mark.parametrize(("damage", "message"), [
