@@ -115,7 +115,7 @@ def _candidate(value):
     return json.loads(_wire(value))
 
 
-def _mapping(candidate):
+def _mapping(candidate, *, allow_action_phrases=False):
     """Construct a structural mapping only; no expressions or clocks are inferred."""
     source_sha, identity = candidate["source_sha256"], digest(candidate)
     source_ref = provenance.SourceRef(
@@ -141,9 +141,12 @@ def _mapping(candidate):
                     "native_facet": "conditions" if facet == "temporal" else facet,
                     "native_index": item_index + (len(rule["conditions"]) if facet == "temporal" else 0)})
         formulas.append(formula)
-        ledger.append({"canonical_rule_index": index, "native_formula_index": index,
-                       "canonical_rule_sha256": digest(rule), "native_formula_sha256": native.digest(formula),
-                       "qualifier_origins": origins})
+        record = {"canonical_rule_index": index, "native_formula_index": index,
+                  "canonical_rule_sha256": digest(rule), "native_formula_sha256": native.digest(formula),
+                  "qualifier_origins": origins}
+        if allow_action_phrases and qualified._is_action_phrase(rule["action"]):
+            record["action_source_literal"] = rule["action"]
+        ledger.append(record)
     projection = {"projection_id": "canonical-qualified/" + identity + "/deontic/v1",
         "source_digest": source_sha, "logic_family": "deontic", "profile": "modal_ir_deontic_structural",
         "payload": {"schema": "modal-ir-family-partition/v3", "document_id": candidate["candidate_id"],
@@ -181,8 +184,12 @@ def reconstruct_canonical(native_projection, reversible_mapping):
             raise ValueError("complete ordered rule mapping required")
         rules = []
         for index, (formula, record) in enumerate(zip(formulas, records)):
-            _closed(record, {"canonical_rule_index", "native_formula_index", "canonical_rule_sha256",
-                             "native_formula_sha256", "qualifier_origins"}, "rule mapping")
+            fields = {"canonical_rule_index", "native_formula_index", "canonical_rule_sha256",
+                      "native_formula_sha256", "qualifier_origins"}
+            has_action_phrase = type(record) is dict and "action_source_literal" in record
+            if has_action_phrase:
+                fields.add("action_source_literal")
+            _closed(record, fields, "rule mapping")
             if (type(record["canonical_rule_index"]) is not int or type(record["native_formula_index"]) is not int or
                     record["canonical_rule_index"] != index or record["native_formula_index"] != index or
                     native.digest(formula) != record["native_formula_sha256"]):
@@ -196,7 +203,11 @@ def reconstruct_canonical(native_projection, reversible_mapping):
             _closed(predicate, {"name", "arguments", "role"}, "reversible predicate")
             if formula["metadata"] != {} or predicate["role"] not in (None, "clause"):
                 raise ValueError("uninterpreted metadata or unsupported predicate role in reversible formula")
-            qualified._predicate({"name": predicate["name"], "arguments": predicate["arguments"]})
+            if has_action_phrase and (not qualified._is_action_phrase(record["action_source_literal"]) or
+                                      record["action_source_literal"] != predicate["name"]):
+                raise ValueError("action phrase mapping differs from the predicate literal")
+            qualified._predicate({"name": predicate["name"], "arguments": predicate["arguments"]},
+                                 allow_action_phrase=has_action_phrase)
             conditions = qualified._list(formula["conditions"], "native_conditions", empty=True, bound=16)
             exceptions = qualified._list(formula["exceptions"], "native_exceptions", empty=True, bound=8)
             for literal in conditions + exceptions:

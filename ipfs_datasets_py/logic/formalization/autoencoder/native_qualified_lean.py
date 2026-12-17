@@ -22,6 +22,7 @@ _SOURCE_SHA = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 _SHA = re.compile(r"[0-9a-f]{64}")
 _ID = re.compile(r"[A-Za-z][A-Za-z0-9_.:/-]{0,255}")
 _ATOM = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}")
+_ACTION_PHRASE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?: [A-Za-z][A-Za-z0-9_]*){1,7}")
 require, string = old.require, old.string
 
 
@@ -106,13 +107,19 @@ class ExplicitProjectionInterpretation:
         return hashlib.sha256(self._bytes).hexdigest()
 
 
-def _predicate(value):
+def _is_action_phrase(value):
+    return type(value) is str and len(value) <= 128 and _ACTION_PHRASE.fullmatch(value) is not None
+
+
+def _predicate(value, *, allow_action_phrase=False):
     _closed(value, {"name", "arguments"}, "declared_predicate")
-    require(type(value["name"]) is str and _ATOM.fullmatch(value["name"]), "explicit_atomic_predicate_name_required")
+    name = value["name"]
+    require(type(name) is str and (_ATOM.fullmatch(name) or (allow_action_phrase and _is_action_phrase(name))),
+            "explicit_atomic_predicate_name_required")
     args = _list(value["arguments"], "predicate_arguments", empty=True, bound=16)
     for arg in args:
         _text(arg, "predicate_argument")
-    return "(fun t => i.atom " + string(value["name"]) + " [" + ", ".join(
+    return "(fun t => i.atom " + string(name) + " [" + ", ".join(
         "i.constant " + string(arg) for arg in args) + "] t)"
 
 

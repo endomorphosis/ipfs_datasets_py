@@ -183,7 +183,7 @@ def _event_trigger(row, temporal, conditions, exceptions, literal_bindings, *, c
     return code
 
 
-def _formula(row, declaration, family, literal_bindings, *, calendar_event=None):
+def _formula(row, declaration, family, literal_bindings, *, calendar_event=None, allow_action_phrase=False):
     base._closed(row, {"conditions", "exceptions", "formula_id", "metadata", "operator", "predicate", "provenance"}, "ModalIR_formula")
     base._text(row["formula_id"], "formula_id")
     require(row["metadata"] == {}, "uninterpreted_ModalIR_metadata")
@@ -191,7 +191,8 @@ def _formula(row, declaration, family, literal_bindings, *, calendar_event=None)
     base._closed(row["operator"], {"family", "system", "symbol", "label"}, "ModalIR_operator")
     base._closed(row["predicate"], {"name", "arguments", "role"}, "ModalIR_predicate")
     require(row["predicate"]["role"] in (None, "clause"), "unsupported_ModalIR_predicate_role")
-    atom = base._predicate({key: row["predicate"][key] for key in ("name", "arguments")})
+    atom = base._predicate({key: row["predicate"][key] for key in ("name", "arguments")},
+                           allow_action_phrase=allow_action_phrase)
     op = row["operator"]
     legal_ops = {"O": "obligation", "P": "permission", "F": "prohibition"}
     temporal_ops = {"F": "eventually", "G": "always"}

@@ -62,6 +62,25 @@ one day late. The source-withheld renderer recovered the authored
 controlled prose from the typed result. These fictional checks do not
 settle statutory applicability or the truth of an event.
 
+### Bind a multiword action in the effective-date profile
+
+`candidate_from_effective_date_prose` accepts a quoted action phrase such
+as `"submit a notice"` in the controlled effective-date grammar. A phrase
+contains two to eight ASCII identifier words separated by single spaces,
+up to 128 characters. The interpretation skeleton supplies the action's
+literal and exact character span inside its own quotes. Select
+`opaque_source_action_predicate` in the action's `semantics` field to use
+the exact phrase as the Lean predicate string with its ordered arguments.
+Generic and qualifier predicates still require atomic names.
+
+Training projection and source-only span validation keep the entire
+phrase. A truncated prediction or a declaration borrowing a repeated
+phrase from another slot is refused. Installed Lean and compiled-only
+readback recovered the complete source rule and checked its reconstructed
+proposition with empty axiom dependencies. The mapping and predicate
+strings preserve the action wording. Legal applicability and admission
+remain pending review.
+
 ### Decode unseen dates and named events
 
 The [span adapter](../../../optimizers/logic_theorem_optimizer/legal_span_effective_event.py)

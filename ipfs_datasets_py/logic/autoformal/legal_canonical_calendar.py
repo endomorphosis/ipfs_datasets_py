@@ -38,6 +38,8 @@ _EFFECTIVE_PREFIX = re.compile(r"\s*effective(?:\s+|[-_])from\b", re.IGNORECASE)
 _EFFECTIVE_SOURCE_MARKER = re.compile(r"(?: Temporal: |; )effective from\b")
 _EFFECTIVE_CHOICES = {"placement": "activation_at_evaluation_origin_before_modality",
                       "lower_inclusive": True}
+_ACTION_SEMANTICS = "opaque_source_action_predicate"
+_NORM_CUES = {"O": "must", "P": "may", "F": "must not"}
 digest = previous.digest
 
 
@@ -218,11 +220,21 @@ def _effective_source_candidate(source_text, candidate_id):
 
     if type(typed) is not extended_contracts.ExtendedEffectiveDateLegalIR:
         raise ValueError("exact controlled effective-date source required")
-    rules, source_occurrences, event_deadlines = [], {}, []
+    rules, source_occurrences, event_deadlines, action_phrases = [], {}, [], []
     line_start = 0
     for source_index, (statement, line) in enumerate(zip(typed.statements, source_text.split("\n"), strict=True)):
         if type(statement) is not extended_contracts.NormV2 or statement.scope:
             raise ValueError("effective-date calendar supports unscoped norms")
+        if base._is_action_phrase(statement.action):
+            # Exact renderer replay fixes the quoted actor and modality prefix.
+            # The same words in other slots cannot supply the action span.
+            actor = json.dumps(statement.actor, ensure_ascii=False)
+            prefix = f'Norm: {actor} {_NORM_CUES[statement.modality]} "'
+            if not line.startswith(prefix + statement.action + '" '):
+                raise ValueError("action phrase differs from its exact source slot")
+            start = line_start + len(prefix)
+            action_phrases.append({"source_statement_index": source_index, "source_text": statement.action,
+                "source_span": {"char_start": start, "char_end": start + len(statement.action)}})
         temporal = []
         for temporal_index, atom in enumerate(statement.temporal):
             if type(atom) is extended_contracts.EffectiveFrom:
@@ -267,6 +279,8 @@ def _effective_source_candidate(source_text, candidate_id):
     evidence = {"typed_source_ir": typed.to_dict(), "canonical_to_source_statement_index": source_order}
     if event_deadlines:
         evidence["typed_event_deadline_spans"] = event_deadlines
+    if action_phrases:
+        evidence["typed_action_phrase_spans"] = action_phrases
     return candidate, evidence
 
 
@@ -325,7 +339,7 @@ def _candidate(candidate, *, effective=False):
             elif native.parse_duration_literal(literal, allow_bare_minimum=True) is None:
                 raise ValueError("unsupported temporal atom")
         base._predicate({"name": rule["action"], "arguments": [rule["actor"]] +
-                         ([rule["object"]] if rule["object"] != "" else [])})
+                         ([rule["object"]] if rule["object"] != "" else [])}, allow_action_phrase=effective)
     if contracts.CanonicalRoundTripIR.from_dict(ir).to_dict() != ir:
         raise ValueError("canonical IR must already be ordered and deduplicated")
     if len(previous._wire(ir)) > previous.MAX_IR_BYTES:
@@ -380,6 +394,12 @@ def _interpretation_skeleton(candidate, projection, mapping, typed):
         result.update(schema=EFFECTIVE_INTERPRETATION_SCHEMA,
             typed_source_ir_sha256=digest(typed["typed_source_ir"]),
             canonical_to_source_statement_index=typed["canonical_to_source_statement_index"])
+        actions = {row["source_statement_index"]: row for row in typed.get("typed_action_phrase_spans", [])}
+        for declaration, source_index in zip(result["formulas"], result["canonical_to_source_statement_index"], strict=True):
+            if source_index in actions:
+                row = actions[source_index]
+                declaration["action"] = {"source_text": row["source_text"], "source_span": row["source_span"],
+                                         "semantics": None}
     return result
 
 
@@ -391,13 +411,13 @@ def interpretation_skeleton(candidate):
         return previous.interpretation_skeleton(candidate)
     try:
         candidate, typed = _checked_calendar_candidate(candidate, effective)
-        projection, mapping, _ = previous._mapping(candidate)
+        projection, mapping, _ = previous._mapping(candidate, allow_action_phrases=effective)
         return _interpretation_skeleton(candidate, projection, mapping, typed)
     except (KeyError, IndexError, TypeError, UnicodeError, RecursionError) as error:
         raise ValueError("invalid canonical calendar candidate") from error
 
 
-def _calendar_body(formula, declaration, literal_bindings):
+def _calendar_body(formula, declaration, literal_bindings, *, allow_action_phrase=False):
     temporal = declaration["temporal"]
     previous._closed(temporal, set(_CALENDAR_CHOICES) | {"date", "date_ordinal", "source_index", "source_text"}, "calendar declaration")
     expected_date = parse_calendar_literal(temporal["source_text"])
@@ -420,7 +440,8 @@ def _calendar_body(formula, declaration, literal_bindings):
     if any(native._DURATION.fullmatch(literal) or _CALENDAR.fullmatch(literal)
            for literal in formula["conditions"][:-1]):
         raise ValueError("temporal literal cannot be hidden as an activation condition")
-    atom = base._predicate({key: formula["predicate"][key] for key in ("name", "arguments")})
+    atom = base._predicate({key: formula["predicate"][key] for key in ("name", "arguments")},
+                           allow_action_phrase=allow_action_phrase)
     ordinal = expected_date["date_ordinal"]
     # Day0 is outside the declared date epoch. Guard the evaluation origin in
     # the interval itself, not outside the modality where falsehood is vacuous.
@@ -473,7 +494,7 @@ def prepare_canonical_qualified(candidate, interpretation):
     try:
         pins = _effective_producer_pins() if effective else producer_pins()
         candidate, typed_source = _checked_calendar_candidate(candidate, effective)
-        projection, mapping, source_ref = previous._mapping(candidate)
+        projection, mapping, source_ref = previous._mapping(candidate, allow_action_phrases=effective)
         skeleton = _interpretation_skeleton(candidate, projection, mapping, typed_source)
         previous._closed(interpretation, set(skeleton), "calendar interpretation")
         if effective:
@@ -495,6 +516,13 @@ def prepare_canonical_qualified(candidate, interpretation):
             if (type(declaration["formula_index"]) is not int or declaration["formula_index"] != index or
                     declaration["original_formula_sha256"] != native.digest(formula)):
                 raise ValueError("ordered native formula hash binding differs")
+            allow_action_phrase = "action" in declared
+            if allow_action_phrase:
+                action = declaration["action"]
+                expected_action = dict(declared["action"], semantics=_ACTION_SEMANTICS)
+                if previous._wire(action) != previous._wire(expected_action):
+                    raise ValueError("action phrase requires its exact source span and explicit opaque predicate semantics")
+                declaration = {key: value for key, value in declaration.items() if key != "action"}
             temporal, expected_temporal = declaration["temporal"], declared["temporal"]
             if expected_temporal is not None:
                 if (type(temporal) is not dict or type(temporal.get("source_index")) is not int or
@@ -516,13 +544,13 @@ def prepare_canonical_qualified(candidate, interpretation):
                         raise ValueError("typed event deadline differs from its source statement span")
                     calendar_event = _typed_event_parts(literal)
             if temporal is not None and temporal["source_text"].startswith("before "):
-                body, typed = _calendar_body(formula, declaration, bindings)
+                body, typed = _calendar_body(formula, declaration, bindings, allow_action_phrase=allow_action_phrase)
                 typed_temporal.append(dict(typed, formula_index=index, canonical_temporal_index=0,
                                            native_condition_index=temporal["source_index"]))
                 operators.extend(["activation_all", "activation_time_waiver", "before_calendar_date", formula["operator"]["symbol"]])
             else:
                 body, ops = native._formula(formula, declaration, "deontic", bindings,
-                                            calendar_event=calendar_event)
+                                            calendar_event=calendar_event, allow_action_phrase=allow_action_phrase)
                 operators.extend(ops)
             if explicit_start is not None:
                 active = f"effectiveFromActive_{index}"
@@ -565,6 +593,10 @@ def prepare_canonical_qualified(candidate, interpretation):
                 lowered["event_deadline_source_spans_bound"] = True
                 lowered["assumptions"].append(
                     "Each named event triggers a closed response window on the same declared Gregorian day ordinals.")
+            if typed_source.get("typed_action_phrase_spans"):
+                lowered["action_phrase_source_spans_bound"] = True
+                lowered["assumptions"].append(
+                    "Each declared action phrase is the exact uninterpreted predicate string with the original ordered arguments.")
             if _effective_producer_pins() != pins:
                 raise ValueError("effective-date source or lowering producer pins changed")
         payload = {"schema": schema, **evidence, "original": projection, "interpretation": interpretation,

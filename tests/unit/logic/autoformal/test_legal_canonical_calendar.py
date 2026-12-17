@@ -1172,3 +1172,169 @@ def test_typed_calendar_event_refuses_a_deadline_hidden_as_an_opaque_qualifier(f
               + f" Temporal: {_EFFECTIVE_LITERAL}{deadline}.")
     with pytest.raises(ValueError, match="typed deadline.*opaque qualifier"):
         effective_calendar_candidate(source)
+
+
+_PHRASAL_ACTION = "submit a notice"
+_PHRASAL_ACTION_SOURCE = _COMPOSED_SOURCE.replace(
+    '"agency" must "retain" "record"',
+    f'"Café {_PHRASAL_ACTION}" must "{_PHRASAL_ACTION}" "{_PHRASAL_ACTION}"',
+    1,
+)
+
+
+def test_effective_calendar_binds_phrasal_action_to_its_exact_source_slot():
+    source = _PHRASAL_ACTION_SOURCE
+    row = effective_calendar_candidate(source)
+    rule, = row["canonical_ir"]["rules"]
+    assert rule["action"] == _PHRASAL_ACTION
+    start = source.index('must "') + len('must "')
+    end = start + len(_PHRASAL_ACTION)
+    assert source[start:end] == _PHRASAL_ACTION
+    assert len(source[:start].encode("utf-8")) > start
+
+    declaration = _composed_declaration(row)
+    action = declaration["formulas"][0]["action"]
+    assert action == {"source_text": _PHRASAL_ACTION,
+                      "source_span": {"char_start": start, "char_end": end},
+                      "semantics": None}
+    action["semantics"] = "opaque_source_action_predicate"
+    result = calendar.prepare_canonical_qualified(row, declaration)
+    assert result["original_canonical_ir"] == row["canonical_ir"]
+    assert f'i.atom "{_PHRASAL_ACTION}" ' in result["lean_body"]
+    assert result["source_semantics_verified"] is result["admitted"] is False
+    projection, mapping = result["native_projection"], result["reversible_mapping"]
+    assert previous.reconstruct_canonical(projection, mapping) == row["canonical_ir"]
+    changed = deepcopy(mapping)
+    changed["rules"][0]["action_source_literal"] = "submit the notice"
+    with pytest.raises(ValueError, match="action phrase mapping differs"):
+        previous.reconstruct_canonical(projection, changed)
+    del changed["rules"][0]["action_source_literal"]
+    with pytest.raises(ValueError, match="explicit_atomic_predicate_name_required"):
+        previous.reconstruct_canonical(projection, changed)
+
+
+def _interpreted_phrasal_action(row):
+    interpretation = _composed_declaration(row)
+    for formula in interpretation["formulas"]:
+        if "action" in formula:
+            formula["action"]["semantics"] = "opaque_source_action_predicate"
+    return interpretation
+
+
+@pytest.mark.parametrize("mutation", [
+    "absent_action", "absent_semantics", "unselected_semantics", "invented_semantics",
+    "changed_source_text", "actor_span", "object_span",
+])
+def test_effective_calendar_refuses_unbound_phrasal_action_declaration(mutation):
+    row = effective_calendar_candidate(_PHRASAL_ACTION_SOURCE)
+    interpretation = _interpreted_phrasal_action(row)
+    formula, = interpretation["formulas"]
+    if mutation == "absent_action":
+        del formula["action"]
+    else:
+        action = formula["action"]
+        if mutation == "absent_semantics":
+            del action["semantics"]
+        elif mutation == "unselected_semantics":
+            action["semantics"] = None
+        elif mutation == "invented_semantics":
+            action["semantics"] = "independently_reviewed"
+        elif mutation == "changed_source_text":
+            action["source_text"] = "submit the notice"
+        else:
+            source = row["source_text"]
+            start = source.index(_PHRASAL_ACTION) if mutation == "actor_span" else source.rindex(_PHRASAL_ACTION)
+            end = start + len(_PHRASAL_ACTION)
+            assert source[start:end] == action["source_text"]
+            assert action["source_span"] != {"char_start": start, "char_end": end}
+            action["source_span"] = {"char_start": start, "char_end": end}
+    with pytest.raises(ValueError):
+        calendar.prepare_canonical_qualified(row, interpretation)
+
+
+def test_effective_calendar_checks_phrasal_action_against_its_own_statement():
+    first = _PHRASAL_ACTION_SOURCE
+    second = first.replace(" must ", " may ", 1)
+    row = effective_calendar_candidate(first + "\n" + second)
+    interpretation = _interpreted_phrasal_action(row)
+    formulas = interpretation["formulas"]
+    starts = [first.index('must "') + len('must "'),
+              len(first) + 1 + second.index('may "') + len('may "')]
+    spans = [{"char_start": start, "char_end": start + len(_PHRASAL_ACTION)} for start in starts]
+    assert [formula["action"]["source_span"] for formula in formulas] == [
+        spans[index] for index in interpretation["canonical_to_source_statement_index"]
+    ]
+    assert calendar.prepare_canonical_qualified(row, interpretation)["original_canonical_ir"] == row["canonical_ir"]
+    formulas[0]["action"]["source_span"] = dict(formulas[1]["action"]["source_span"])
+    with pytest.raises(ValueError):
+        calendar.prepare_canonical_qualified(row, interpretation)
+
+
+@pytest.mark.parametrize("phrase", [
+    "submit  a notice", "submit a nòtice", "submit a notice!",
+    "submit a b c d e f g h", "submit " + "a" * 122,
+])
+def test_effective_calendar_refuses_action_outside_the_bounded_phrase_grammar(phrase):
+    source = _PHRASAL_ACTION_SOURCE.replace(f'must "{_PHRASAL_ACTION}"', f'must "{phrase}"', 1)
+    with pytest.raises(ValueError):
+        effective_calendar_candidate(source)
+
+
+def test_phrasal_action_does_not_change_generic_or_qualifier_predicate_contracts():
+    atomic_row = effective_calendar_candidate(_COMPOSED_SOURCE)
+    declaration = _composed_declaration(atomic_row)
+    assert "action" not in declaration["formulas"][0]
+    assert 'i.atom "retain" ' in calendar.prepare_canonical_qualified(atomic_row, declaration)["lean_body"]
+    declaration["formulas"][0]["conditions"][0]["expression"]["predicate"]["name"] = _PHRASAL_ACTION
+    with pytest.raises(ValueError, match="explicit_atomic_predicate_name_required"):
+        calendar.prepare_canonical_qualified(atomic_row, declaration)
+
+    legacy_row = candidate()
+    legacy_row["canonical_ir"]["rules"][0]["action"] = _PHRASAL_ACTION
+    with pytest.raises(ValueError, match="explicit_atomic_predicate_name_required"):
+        calendar.interpretation_skeleton(legacy_row)
+
+
+def test_real_lake_roundtrips_phrasal_action_from_compiled_calendar_only(tmp_path):
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    lake = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
+    if not lake:
+        pytest.skip("set explicit installed Lake executable")
+    toolchain = "leanprover/lean4:v4.34.1"
+    row = effective_calendar_candidate(_PHRASAL_ACTION_SOURCE)
+    interpretation = _interpreted_phrasal_action(row)
+    build = tmp_path / "build"
+    receipt = gate.build_qualified_legal(
+        [{"candidate": row, "interpretation": interpretation}],
+        toolchain=toolchain, lake_executable=lake, output_directory=build, retain_compiled_modules=True,
+    ).to_dict()
+    assert receipt["build_passed"] and receipt["manifest_coverage_passed"]
+    assert receipt["compiled_module_artifacts_retained"] is True
+    artifacts = {
+        path.relative_to(build / "compiled").as_posix(): path.read_bytes()
+        for path in (build / "compiled").rglob("*.olean")
+    }
+    assert {path: hashlib.sha256(raw).hexdigest() for path, raw in artifacts.items()} == receipt["artifact_sha256"]
+    rmtree(build)
+    result = gate.readback_compiled_calendar(artifacts, expected_artifact_sha256=receipt["artifact_sha256"],
+                                             lake_executable=lake, toolchain=toolchain)
+    assert result["status"] == "passed"
+    assert result["source_text_staged"] is result["source_semantics_verified"] is False
+    assert result["proof_authority"] is result["admitted"] is False
+    reconstructed, = result["rows"]
+    assert reconstructed["status"] == "reconstructed"
+    assert reconstructed["normalized_prose"] == _PHRASAL_ACTION_SOURCE
+    assert reconstructed["typed_ir"] == compile_extended(
+        _PHRASAL_ACTION_SOURCE, profile=EFFECTIVE_DATE_PROSE_PROFILE).to_dict()
+    for stage in ("observation", "equivalence"):
+        operation = result["execution"][stage]
+        assert operation["returncode"] == 0
+        assert operation["lifecycle"]["leader_reaped"] and operation["lifecycle"]["cleanup_confirmed"]
+    theorem, = result["execution"]["equivalence"]["axiom_free_theorems"]
+    assert theorem == "calendarReadback0000_00"
+    (tmp_path / "phrasal-action-native.json").write_text(
+        json.dumps({"build": receipt, "readback": result}, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8",
+    )
