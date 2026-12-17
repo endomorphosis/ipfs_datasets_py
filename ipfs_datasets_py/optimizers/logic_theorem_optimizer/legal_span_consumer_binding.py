@@ -501,14 +501,19 @@ def _reviewed_assessment_for_version(admission_inputs, version):
 def _reviewed_bound_component(bound_component_inputs, admission_inputs, admission_version):
     """Replay an explicitly requested current corpus-source handoff."""
     if bound_component_inputs is None:
-        return None, None
+        return None, None, False
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
 
+    _require(type(bound_component_inputs) is dict, "complete bound component replay requires exact closed fields")
+    # Capture the outer fields so that identity uses the same trust selection
+    # the source owner validates. The owner snapshots and checks nested data.
+    replay = bound_component_inputs.copy()
     try:
-        return corpus_source_bindings.validate_bound_norm_component_for_admission_v1(
-            bound_component_inputs, admission_inputs, admission_version=admission_version)
+        identity, commitment = corpus_source_bindings.validate_bound_norm_component_for_admission_v1(
+            replay, admission_inputs, admission_version=admission_version)
     except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError) as error:
         raise SourceSpanConsumerBindingError(str(error)) from error
+    return identity, commitment, "current_source_binding_trust" in replay
 
 
 def _reviewed_stable_identity(report, admission_inputs, bound_component_identity=None):
@@ -625,7 +630,7 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
     rows_copy, manifest_copy, exposure = copies
     admission_copy, admission_sha = _reviewed_snapshot(admission_inputs)
     _require(admission_sha == expected_admission_inputs_sha256, "complete admission replay input commitment differs")
-    bound_identity, bound_inputs_sha = _reviewed_bound_component(
+    bound_identity, bound_inputs_sha, has_source_trust = _reviewed_bound_component(
         bound_component_inputs, admission_copy, _admission_version)
     report = (_reviewed_assessment(admission_copy) if _admission_version == "v2"
               else _reviewed_assessment_for_version(admission_copy, "v3"))
@@ -703,7 +708,10 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
                         for item in record["blockers"])
     blocked = sum(record["status"] == "blocked" for record in records)
     implementation = _reviewed_implementation()
-    identity_guard = _guard(_reviewed_stable_identity(report, admission_copy, bound_identity))
+    identity = _reviewed_stable_identity(report, admission_copy, bound_identity)
+    if has_source_trust:
+        identity["bound_component_inputs_with_current_trust_sha256"] = bound_inputs_sha
+    identity_guard = _guard(identity)
     receipt = {"schema": schema, "profile": profile, "operation": operation,
         "target_codec": target_codec, "status": "blocked" if blockers else "ready",
         "row_count": len(records), "ready_row_count": len(records) - blocked,
@@ -761,17 +769,19 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
 def validate_reviewed_source_span_consumer_binding_v2(binding, rows, *, split_manifest,
         admission_inputs, exposure_records, bound_component_inputs=None):
     """Replay the original V2 domain; V3 bindings cannot be relabeled."""
-    return _validate_reviewed_source_span_consumer_binding(binding, rows,
+    receipt, _ = _validate_reviewed_source_span_consumer_binding(binding, rows,
         split_manifest=split_manifest, admission_inputs=admission_inputs, exposure_records=exposure_records,
         _admission_version="v2", bound_component_inputs=bound_component_inputs)
+    return receipt
 
 
 def validate_reviewed_source_span_consumer_binding_v3(binding, rows, *, split_manifest,
         admission_inputs, exposure_records, bound_component_inputs=None):
     """Replay current V3 admission and any selected bound-source handoff."""
-    return _validate_reviewed_source_span_consumer_binding(binding, rows,
+    receipt, _ = _validate_reviewed_source_span_consumer_binding(binding, rows,
         split_manifest=split_manifest, admission_inputs=admission_inputs, exposure_records=exposure_records,
         _admission_version="v3", bound_component_inputs=bound_component_inputs)
+    return receipt
 
 
 def _validate_reviewed_source_span_consumer_binding(binding, rows, *, split_manifest,
@@ -813,53 +823,50 @@ def _validate_reviewed_source_span_consumer_binding(binding, rows, *, split_mani
     current_time = legal_graph_review._time(fresh._assessment_time_utc)
     prepared_time = legal_graph_review._time(binding._assessment_time_utc)
     _require(current_time >= prepared_time, "review evaluation time rollback")
-    return receipt
+    return receipt, current_time
 
 
 def consume_reviewed_source_span_binding_v2(binding, rows, *, split_manifest, admission_inputs,
         exposure_records, consumer, bound_component_inputs=None):
-    """Dispatch once; explicit bound-source snapshots remain current at callback exit."""
-    receipt = validate_reviewed_source_span_consumer_binding_v2(binding, rows,
+    """Dispatch once and replay current admission and any bound source on exit."""
+    return _consume_reviewed_source_span_binding(binding, rows, _admission_version="v2",
         split_manifest=split_manifest, admission_inputs=admission_inputs, exposure_records=exposure_records,
-        bound_component_inputs=bound_component_inputs)
-    if receipt["status"] != "ready":
-        raise SourceSpanConsumerBindingError("reviewed source-span consumer batch is blocked", receipt=receipt)
-    _require(callable(consumer), "explicit callable consumer required")
-    consumed_rows = json.loads(binding._rows_json)
-    _check(binding._guards[0], consumed_rows, "detached complete reviewed consumer rows")
-    if not binding._bound_component_required:
-        return consumer(consumed_rows)
-    try:
-        return consumer(consumed_rows)
-    finally:
-        # Rejecting a stale result cannot undo callback side effects.
-        current = validate_reviewed_source_span_consumer_binding_v2(binding, rows,
-            split_manifest=split_manifest, admission_inputs=admission_inputs,
-            exposure_records=exposure_records, bound_component_inputs=bound_component_inputs)
-        if current["status"] != "ready":
-            raise SourceSpanConsumerBindingError("reviewed source-span consumer batch is blocked", receipt=current)
-        _check(binding._guards[0], consumed_rows, "detached complete reviewed consumer rows")
+        consumer=consumer, bound_component_inputs=bound_component_inputs)
 
 
 def consume_reviewed_source_span_binding_v3(binding, rows, *, split_manifest, admission_inputs,
         exposure_records, consumer, bound_component_inputs=None):
     """Dispatch full V3 rows once and replay current admission and source on exit."""
-    receipt = validate_reviewed_source_span_consumer_binding_v3(binding, rows,
+    return _consume_reviewed_source_span_binding(binding, rows, _admission_version="v3",
         split_manifest=split_manifest, admission_inputs=admission_inputs, exposure_records=exposure_records,
-        bound_component_inputs=bound_component_inputs)
-    if receipt["status"] != "ready":
-        raise SourceSpanConsumerBindingError("reviewed source-span consumer batch is blocked", receipt=receipt)
+        consumer=consumer, bound_component_inputs=bound_component_inputs)
+
+
+def _consume_reviewed_source_span_binding(binding, rows, *, _admission_version,
+        split_manifest, admission_inputs, exposure_records, consumer, bound_component_inputs):
+    def replay():
+        receipt, assessed_at = _validate_reviewed_source_span_consumer_binding(
+            binding, rows, _admission_version=_admission_version, split_manifest=split_manifest,
+            admission_inputs=admission_inputs, exposure_records=exposure_records,
+            bound_component_inputs=bound_component_inputs)
+        if receipt["status"] != "ready":
+            raise SourceSpanConsumerBindingError("reviewed source-span consumer batch is blocked", receipt=receipt)
+        return assessed_at
+
+    # Compare the actual assessment snapshots, without rereading caller data
+    # for the timestamps or adding fields to the historical receipt schema.
+    entered_at = replay()
     _require(callable(consumer), "explicit callable consumer required")
     consumed_rows = json.loads(binding._rows_json)
     _check(binding._guards[0], consumed_rows, "detached complete reviewed consumer rows")
     try:
         return consumer(consumed_rows)
     finally:
-        current = validate_reviewed_source_span_consumer_binding_v3(binding, rows,
-            split_manifest=split_manifest, admission_inputs=admission_inputs, exposure_records=exposure_records,
-            bound_component_inputs=bound_component_inputs)
-        if current["status"] != "ready":
-            raise SourceSpanConsumerBindingError("reviewed source-span consumer batch is blocked", receipt=current)
+        # Rejecting a stale result cannot undo callback side effects.
+        _require(replay() >= entered_at, "review evaluation time rollback during consumption")
+        # The digest deliberately equates list and tuple arrays. Reviewed
+        # rows must still be ordinary JSON when the callback returns.
+        _preflight(consumed_rows)
         _check(binding._guards[0], consumed_rows, "detached complete reviewed consumer rows")
 
 

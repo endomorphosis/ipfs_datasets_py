@@ -1,4 +1,4 @@
-"""Bounded source-only warnings for one unresolved attributed-actor pattern.
+"""Bounded source-only checks for attributed actors and approval requirements.
 
 This is a conservative English pattern guard, not a coreference resolver or a
 semantic parser. A third-person deontic subject after two distinct named
@@ -15,6 +15,14 @@ SCHEMA = "canonical-source-guard-analysis/v1"
 IMPLEMENTATION_PROFILE = "source-only-attributed-pronoun-pattern/v1"
 MAX_SOURCE_CHARS = 65_536
 MAX_DIAGNOSTICS = 128
+
+APPROVAL_NECESSITY_UNRESOLVED = "approval_necessity_unresolved"
+_APPROVAL_REQUIREMENT = re.compile(
+    r"(?P<negated>\bnot\s+)?\bonly\s+with\s+(?:(?:the|an?)\s+)?"
+    r"(?:(?:prior|advance|express|written)\s+){0,3}"
+    r"(?:approval|consent|authorization|permission)\b",
+    re.IGNORECASE,
+)
 
 # Bound noun phrases to six lexical words. The pattern starts at a clause
 # boundary and requires an explicit recipient and complementizer. It does not
@@ -74,6 +82,19 @@ def _quoted_mask(text: str) -> bytearray:
     if closing is not None:
         mask[start:] = b"\x01" * (len(text) - start)
     return mask
+
+
+def approval_requirement_markers(text: str) -> tuple[tuple[int, int], ...]:
+    """Locate literal approval cues without assigning a condition direction."""
+    # "Not only with ... but also ..." does not assert necessity.
+    matches = tuple(
+        match.span() for match in _APPROVAL_REQUIREMENT.finditer(text)
+        if match["negated"] is None
+    )
+    if not matches:
+        return ()
+    quoted = _quoted_mask(text)
+    return tuple((begin, end) for begin, end in matches if not any(quoted[begin:end]))
 
 
 def analyze_canonical_source(source_text: str) -> dict:

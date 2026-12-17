@@ -1175,6 +1175,25 @@ def test_current_target_metadata_without_checked_receipt_never_reaches_update(sa
         ("changed_dependency", "failed current receipt replay"),
         ("unreviewed_source", "requires a reviewed sample source"),
         ("missing_modal_binding", "does not bind the current modal interpretation"),
+        ("custom_adapter", None),
+        ("generic_producer", None),
+        ("graph", None),
+        ("substituted_frame", "current formalization"),
+        ("substituted_graph_context", "current formalization"),
+        ("substituted_link", "current formalization"),
+        ("substituted_diagnostic", "current formalization"),
+        ("substituted_modality", "current formalization"),
+        ("substituted_actor", "current formalization"),
+        ("substituted_action", "current formalization"),
+        ("substituted_object", "current formalization"),
+        ("substituted_exception", "current formalization"),
+        ("substituted_legacy_formula", "current formalization"),
+        ("substituted_revision", "current formalization"),
+        ("substituted_formula_status", "current formalization"),
+        ("substituted_span", "current formalization"),
+        ("substituted_symbol", "current formalization"),
+        ("substituted_polarity", "current formalization"),
+        ("substituted_view", "current formalization"),
     ],
 )
 def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
@@ -1192,6 +1211,10 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
     from tests.unit.logic.legal_ir.test_proof_cache import _bound_feedback_fixture, _legal_artifact
 
     train, holdout = samples
+    if scenario in {"graph", "substituted_frame", "substituted_graph_context", "substituted_link"}:
+        from tests.unit.logic.legal_ir.test_proof_cache import _reviewed_fixture
+
+        train = _reviewed_fixture()
     train, proof, obligation, context = _bound_feedback_fixture(
         train, "obligation:checked-feedback-trainer-fixture"
     )
@@ -1293,9 +1316,25 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
             expected_proof_context=dict(context, dependency_versions=dependencies),
         )
 
-    elif scenario in {"unreviewed_source", "missing_modal_binding", "missing_source_citation"}:
+    elif scenario.startswith("substituted_") or scenario in {
+        "unreviewed_source", "missing_modal_binding", "missing_source_citation",
+        "custom_adapter", "generic_producer",
+    }:
         artifact = _legal_artifact(train)
-        if scenario == "unreviewed_source":
+        if scenario in {"custom_adapter", "generic_producer"}:
+            from ipfs_datasets_py.logic.legal_ir.adapter import LegalIRFormalizationAdapter
+
+            adapter = LegalIRFormalizationAdapter(
+                license_expression="CC0-1.0", producer_id="fixture:current-adapter",
+            )
+            adapted = adapter.adapt_sample(train)
+            config = adapter.default_config(adapted)
+            if scenario == "generic_producer":
+                config = replace(config, producer_id="")
+            artifact = adapter.compile(adapted, config)
+        elif scenario.startswith("substituted_"):
+            artifact = _substituted_feedback_artifact(artifact, scenario)
+        elif scenario == "unreviewed_source":
             source_map = replace(
                 artifact.source_map,
                 sources=tuple(
@@ -1333,14 +1372,21 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
         )
 
     if producer_error is not None:
-        with pytest.raises(ProofFeedbackTrustError, match=producer_error):
-            project(target)
-        # Rebind the offered record's two structural pins so the consumers
-        # must replay checked evidence before they can refuse it.
+        # Include the freshly issued receipt for a changed formalization so
+        # stale receipt IDs cannot explain a refusal in either consumer.
+        if scenario.startswith("substituted_"):
+            reference = f"protocol-proof-sha256:{checked_receipt.digest}"
+            record = replace(
+                record, record_id="", receipt_ids=(reference,),
+                kernel_reconstruction=replace(record.kernel_reconstruction, receipt_id=reference),
+            )
+        else:
+            with pytest.raises(ProofFeedbackTrustError, match=producer_error):
+                project(target)
         offered = replace(record, record_id="", obligation_digest=target.obligation_digest)
         offered = replace(offered, record_id=offered.expected_record_id)
     else:
-        offered = record
+        offered = project(target) if scenario in {"custom_adapter", "generic_producer"} else record
 
     target = replace(target, expected_feedback_record_id=offered.record_id)
     wire = json.loads(json.dumps(offered.to_dict()))
@@ -1349,7 +1395,7 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
     assert detached.record_id == target.expected_feedback_record_id
     assert detached.obligation_digest == target.obligation_digest
     accepted = producer_error is None
-    assert target.matches(detached) is accepted
+    matched = target.matches(detached)
 
     encoder = AdaptiveModalAutoencoder(compute_device="python")
     before = encoder.state.to_dict()
@@ -1374,15 +1420,25 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
         ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
         current_proof_targets=targets,
     )
+    auxiliary = encoder.train_proof_auxiliary_heads(
+        [wire], expected_versions=versions, current_proof_targets=targets, learning_rate=0
+    )
+    if scenario.startswith("substituted_"):
+        try:
+            project(target)
+        except ProofFeedbackTrustError as exc:
+            assert producer_error in str(exc)
+            projected = False
+        else:
+            projected = True
+        assert (projected, matched, len(updates), auxiliary["eligible_count"]) == (False, False, 0, 0)
+    assert matched is accepted
     if accepted:
-        assert updates == [(record.record_id, target.sample_sha256)]
+        assert updates == [(offered.record_id, target.sample_sha256)]
         assert result.block_reasons == {"no_bounded_learning_target": 1}
     else:
         assert not updates
         assert result.block_reasons == {"proof_feedback_current_target_mismatch": 1}
-    auxiliary = encoder.train_proof_auxiliary_heads(
-        [wire], expected_versions=versions, current_proof_targets=targets, learning_rate=0
-    )
     assert auxiliary["eligible_count"] == int(accepted)
     assert auxiliary["skipped_current_target_count"] == int(not accepted)
     assert result.applied_count == auxiliary["applied_count"] == 0
@@ -2039,3 +2095,699 @@ def test_current_proof_after_repeat_embedding_read(samples, change):
         expected = expected[1:]
     assert report["eligible_count"] == report["applied_count"] == len(expected)
     assert autoencoder.state.applied_proof_feedback_ids == expected
+
+
+@pytest.mark.parametrize("selection", ["canonical", "foreign-train", "foreign-holdout", "same-side"])
+@pytest.mark.parametrize("consumer", ["target", "auxiliary", "primary"])
+def test_checked_feedback_partition_belongs_to_selected_sample(samples, monkeypatch, selection, consumer):
+    """A self-consistent split for a different sample cannot authorize this proof."""
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackPartition, build_legal_ir_proof_feedback_record,
+    )
+
+    train, other = samples
+    versions = _versions()
+    _, target = _current_feedback_fixture(train, versions)
+    obligation, = target.legal_proof_record.formalization_artifact().proof_obligations
+    true_partition = (ProofFeedbackPartition.HOLDOUT if selection == "foreign-train"
+                      else ProofFeedbackPartition.TRAIN)
+    offered_partition = (ProofFeedbackPartition.HOLDOUT if selection == "foreign-holdout"
+                         else ProofFeedbackPartition.TRAIN)
+    for index in range(128):
+        policy = ProofFeedbackPartitionPolicy(holdout_fraction=0.5, salt=f"fixture-{index}")
+        if (policy.assign(train.sample_id) is true_partition
+                and policy.assign(other.sample_id) is offered_partition):
+            break
+    else:
+        pytest.fail("fixture requires distinct partition controls")
+    record = build_legal_ir_proof_feedback_record(
+        obligation, training_target=target, partition_policy=policy, versions=versions,
+    )
+    assert record.partition is true_partition
+    if selection != "canonical":
+        record = replace(record, record_id="", partition=offered_partition,
+                         partition_key_digest=proof_feedback_content_digest(other.sample_id))
+        record = replace(record, record_id=record.expected_record_id)
+    target = replace(target, expected_feedback_record_id=record.record_id)
+    record = LegalIRProofFeedbackRecord.from_dict(json.loads(json.dumps(record.to_dict())))
+    assert record.partition is offered_partition
+    assert record.positive and record.eligible_for_training
+    accepted = selection == "canonical"
+    if consumer == "target":
+        assert target.matches(record) is accepted
+        return
+
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    initial = encoder.state.to_dict()
+    targets = {target.obligation_id: target}
+    if consumer == "auxiliary":
+        result = encoder.train_proof_auxiliary_heads(
+            [record], expected_versions=versions, current_proof_targets=targets, learning_rate=0,
+        )
+        assert result["eligible_count"] == int(accepted)
+    else:
+        trainer = TrustedFeedbackTrainer(
+            encoder, expected_versions=versions,
+            config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+        )
+        updates = []
+
+        def stop_before_update(model, guidance, sample, *, feedback_id, learning_rate):
+            updates.append(feedback_id)
+            return False
+
+        monkeypatch.setitem(trainer.train.__globals__, "_apply_bounded_sample_update", stop_before_update)
+        result = trainer.train(
+            [record], {train.sample_id: train},
+            ablation_evidence=_ablation(train.sample_id, other.sample_id),
+            current_proof_targets=targets,
+        )
+        assert result.applied_count == 0
+        assert updates == ([record.record_id] if accepted else [])
+    assert encoder.state.to_dict() == initial
+
+
+@pytest.mark.parametrize("when", ["before", "sample-read", "unchanged"])
+def test_checked_feedback_content_is_current_after_sample_read(samples, when):
+    from copy import deepcopy
+
+    record, target = _current_feedback_fixture(deepcopy(samples[0]), _versions())
+    assert target.matches(record)
+    observed = []
+
+    def read():
+        observed.append(when)
+        if when == "sample-read":
+            record.semantic_slots["actor"] = "present"
+
+    target = _target_with_sample_read(target, read)
+    if when == "before":
+        record.semantic_slots["actor"] = "present"
+    matched = target.matches(record)
+    if when != "before":
+        assert observed
+    assert (record.record_id == record.expected_record_id) == (when == "unchanged")
+    assert matched is (when == "unchanged")
+
+
+def _substituted_feedback_artifact(artifact, scenario):
+    """Change the actual adapter output before issuing a fresh, internally valid receipt."""
+    from dataclasses import replace
+
+    if scenario == "substituted_diagnostic":
+        report = artifact.diagnostics
+        modified = tuple(
+            replace(item, message="a different diagnostic", diagnostic_id="")
+            if item.location.field_path == "/embedding_vector" else item
+            for item in report.diagnostics
+        )
+        assert modified != report.diagnostics
+        return replace(artifact, diagnostics=replace(report, diagnostics=modified))
+    if scenario == "substituted_link":
+        assert artifact.cross_view_links
+        return replace(artifact, cross_view_links=())
+    if scenario in {"substituted_frame", "substituted_graph_context"}:
+        frame, = (f for f in artifact.formulas if "legal_frame_logic" in f.expression)
+        data = frame.expression.to_dict()
+        if scenario == "substituted_frame":
+            data["predicate"] = "may_publish"
+        else:
+            data["legal_frame_logic"]["triples"][0]["predicate"] = "may_publish"
+        altered = replace(frame, expression=data)
+        assert altered != frame
+        return replace(artifact, formulas=tuple(altered if f is frame else f for f in artifact.formulas))
+    if scenario == "substituted_span":
+        first, *rest = artifact.source_map.spans
+        span = replace(first, metadata={**first.metadata, "scope": "unrelated"})
+        return replace(artifact, source_map=replace(artifact.source_map, spans=(span, *rest)))
+    if scenario == "substituted_symbol":
+        first, *rest = artifact.symbol_table.symbols
+        symbol = replace(first, name="substituted_symbol")
+        return replace(artifact, symbol_table=replace(artifact.symbol_table, symbols=(symbol, *rest)))
+    if scenario == "substituted_revision":
+        source, = artifact.source_map.sources
+        source = replace(source, source_revision=source.source_revision + "-other")
+        return replace(artifact, source_map=replace(artifact.source_map, sources=(source,)))
+
+    index = next(i for i, f in enumerate(artifact.formulas) if "norm_type" in f.expression)
+    formula = artifact.formulas[index]
+    if scenario == "substituted_view":
+        changed = replace(formula, metadata={**formula.metadata, "preferred_view_id": "other-view"})
+    elif scenario == "substituted_formula_status":
+        changed = replace(formula, opaque=not formula.opaque)
+    else:
+        data = formula.expression.to_dict()
+        if scenario == "substituted_modality":
+            assert data["norm_type"] == "obligation"
+            data.update(norm_type="permission", operator="P")
+        elif scenario == "substituted_actor":
+            data["actor"] = "fictional_other_officer"
+        elif scenario == "substituted_action":
+            data["action"] = "withhold"
+        elif scenario == "substituted_polarity":
+            data["polarity"] = "negative"
+        elif scenario == "substituted_object":
+            data["object"] = "fictional_other_record"
+        elif scenario == "substituted_exception":
+            data["exceptions"] = ["a different exception applies"]
+        elif scenario == "substituted_legacy_formula":
+            data["legal_modal_ir"]["operator"]["symbol"] = "P"
+        else:
+            raise AssertionError(scenario)
+        changed = replace(formula, expression=data)
+    assert changed != formula
+    return replace(artifact, formulas=artifact.formulas[:index] + (changed,) + artifact.formulas[index + 1:])
+
+
+@pytest.mark.parametrize("mutation", ["none", "sample", "proof"])
+def test_target_matches_checks_current_inputs_after_formalization(samples, monkeypatch, mutation):
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.legal_ir.adapter import LegalIRFormalizationAdapter
+
+    record, target = _current_feedback_fixture(deepcopy(samples[0]), _versions())
+    original = LegalIRFormalizationAdapter.adapt_artifact
+    calls = []
+
+    def replay(*args, **kwargs):
+        projected = original(*args, **kwargs)
+        calls.append(projected.digest)
+        if mutation == "sample":
+            target.current_sample.modal_ir.metadata["interpretation"] = "changed"
+        elif mutation == "proof":
+            target.legal_proof_record.artifact["proof_obligations"][0]["statement"] = "False"
+        return projected
+
+    monkeypatch.setattr(LegalIRFormalizationAdapter, "adapt_artifact", replay)
+    matched = target.matches(record)
+    assert len(calls) == 1
+    assert matched is (mutation == "none")
+
+
+@pytest.mark.parametrize(
+    ("variant", "applies"),
+    [
+        ("empty-feedback", True),
+        ("empty-guidance", True),
+        ("holdout-feedback", False),
+        ("rejected-feedback", False),
+    ],
+)
+def test_feedback_envelope_accepts_at_most_one_nested_payload(samples, variant, applies):
+    train, holdout = samples
+    versions = _versions()
+    guidance = _hammer(train.sample_id, "feedback-nested-envelope", versions)
+    alternatives = {
+        "empty-feedback": {"guidance": guidance, "feedback": {}},
+        "empty-guidance": {"guidance": {}, "feedback": guidance},
+        "holdout-feedback": {
+            "guidance": guidance,
+            "feedback": _hammer(
+                holdout.sample_id, "feedback-nested-holdout", versions, partition="holdout"
+            ),
+        },
+        "rejected-feedback": {
+            "guidance": guidance,
+            "feedback": _hammer(
+                train.sample_id, "feedback-nested-rejection", versions, trusted=False
+            ),
+        },
+    }
+    autoencoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = json.dumps(autoencoder.state.to_dict(), sort_keys=True, allow_nan=False)
+    report = TrustedFeedbackTrainer(
+        autoencoder,
+        expected_versions=versions,
+        config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+    ).train(
+        [alternatives[variant]],
+        {train.sample_id: train, holdout.sample_id: holdout},
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+
+    assert report.applied_count == int(applies)
+    assert report.candidate_count == report.accounted_count == 1
+    assert report.write_to_autoencoder_weights is applies
+    if applies:
+        assert report.applied_feedback_ids == (guidance["guidance_id"],)
+        assert report.block_reasons == {}
+    else:
+        assert report.invalid_count == 1
+        assert report.block_reasons == {"invalid_feedback": 1}
+        after = json.dumps(autoencoder.state.to_dict(), sort_keys=True, allow_nan=False)
+        assert after == before
+
+
+def test_ablation_without_selected_training_samples_cannot_authorize_weight_writes(
+    samples,
+) -> None:
+    train, holdout = samples
+    versions = _versions()
+    baseline = {
+        "holdout_id": "scope-boundary",
+        "legal_ir_view_cross_entropy_loss": 0.8,
+        "source_copy_penalty": 0.0,
+        "symbolic_validity_success_rate": 1.0,
+    }
+    candidate = {**baseline, "legal_ir_view_cross_entropy_loss": 0.6}
+    evidence = evaluate_trusted_feedback_ablation(
+        baseline, candidate, heldout_sample_ids=(holdout.sample_id,)
+    )
+    encoder = AdaptiveModalAutoencoder()
+    before = json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False)
+
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        [_hammer(train.sample_id, "no-ablation-training-scope", versions)],
+        {train.sample_id: train},
+        ablation_evidence=evidence,
+        production_weight_writes_enabled=True,
+    )
+
+    assert result.applied_count == 0
+    assert result.block_reasons == {"heldout_ablation_not_passed": 1}
+    assert json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False) == before
+    assert evidence.heldout_benefit is True
+    assert evidence.training_sample_ids == ()
+    assert evidence.production_writes_allowed is False
+    assert evidence.block_reasons == ("training_samples_missing",)
+    assert evidence.to_dict()["production_writes_allowed"] is False
+
+
+@pytest.mark.parametrize(
+    ("form", "expected_reason"),
+    [
+        ("missing", "heldout_ablation_not_passed"),
+        ("empty", "heldout_ablation_not_passed"),
+        ("null", "heldout_ablation_not_passed"),
+        ("mapping", "heldout_ablation_not_passed"),
+        ("string", "heldout_ablation_not_passed"),
+        ("blank", "heldout_ablation_not_passed"),
+        ("other", "sample_not_covered_by_ablation"),
+        ("selected", None),
+    ],
+)
+def test_serialized_ablation_requires_an_explicit_training_sample_scope(
+    samples, form, expected_reason
+) -> None:
+    train, holdout = samples
+    versions = _versions()
+    evidence = _ablation(train.sample_id, holdout.sample_id).to_dict()
+    assert evidence["production_writes_allowed"] is True
+    if form == "missing":
+        del evidence["training_sample_ids"]
+    else:
+        evidence["training_sample_ids"] = {
+            "empty": [],
+            "null": None,
+            "mapping": {train.sample_id: True},
+            "string": train.sample_id,
+            "blank": [train.sample_id, " "],
+            "other": ["another-train-sample"],
+            "selected": [train.sample_id],
+        }[form]
+    encoder = AdaptiveModalAutoencoder()
+    before = json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False)
+
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        [_hammer(train.sample_id, "ablation-training-scope", versions)],
+        {train.sample_id: train},
+        ablation_evidence=evidence,
+        production_weight_writes_enabled=True,
+    )
+
+    if expected_reason is None:
+        assert result.applied_count == 1
+        assert encoder.state.applied_leanstral_guidance_ids == ["ablation-training-scope"]
+        assert json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False) != before
+    else:
+        assert result.applied_count == 0
+        assert result.block_reasons == {expected_reason: 1}
+        assert json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False) == before
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_reason"),
+    [
+        ("resolved-holdout", "ablation_sample_identity_mismatch"),
+        ("conflicting-selector", "ablation_sample_identity_mismatch"),
+        ("conflicting-nested-roster", "heldout_ablation_not_passed"),
+        ("heldout-string-alias", "heldout_ablation_not_passed"),
+        ("agreeing-nested-roster", None),
+    ],
+)
+def test_ablation_receipt_scope_binds_the_resolved_training_sample(
+    samples, case, expected_reason
+) -> None:
+    train, holdout = samples
+    versions = _versions()
+    encoder = AdaptiveModalAutoencoder()
+    before = json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False)
+    feedback = _hammer(train.sample_id, "ablation-resolved-sample", versions)
+    evidence = _ablation(train.sample_id, holdout.sample_id).to_dict()
+    resolved = train
+    if case == "resolved-holdout":
+        resolved = holdout
+    elif case == "conflicting-selector":
+        feedback["training_sample_id"] = holdout.sample_id
+    elif case == "heldout-string-alias":
+        evidence["heldout_sample_ids"] = train.sample_id
+    else:
+        other_id = "other-train-sample" if case == "conflicting-nested-roster" else train.sample_id
+        evidence["trusted_feedback_ablation_evidence"] = _ablation(
+            other_id, holdout.sample_id
+        ).to_dict()
+
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        [feedback],
+        {train.sample_id: resolved},
+        ablation_evidence=evidence,
+        production_weight_writes_enabled=True,
+    )
+
+    if expected_reason is None:
+        assert result.applied_count == 1
+        assert encoder.state.applied_leanstral_guidance_ids == ["ablation-resolved-sample"]
+    else:
+        assert result.applied_count == 0
+        assert result.block_reasons == {expected_reason: 1}
+        assert json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False) == before
+
+
+@pytest.mark.parametrize(
+    ("training_ids", "heldout_ids", "reason"),
+    [
+        ({"train": True}, ("holdout",), "training_sample_ids_invalid"),
+        (("train",), "holdout", "heldout_sample_ids_invalid"),
+        (("train",), (), "heldout_samples_missing"),
+        (("train",), ("train",), "train_holdout_overlap"),
+    ],
+)
+def test_ablation_does_not_report_isolation_without_two_valid_rosters(
+    training_ids, heldout_ids, reason
+) -> None:
+    baseline = {
+        "holdout_id": "diagnostic-holdout",
+        "legal_ir_view_cross_entropy_loss": 0.8,
+        "source_copy_penalty": 0.0,
+        "symbolic_validity_success_rate": 1.0,
+    }
+    evidence = evaluate_trusted_feedback_ablation(
+        baseline,
+        {**baseline, "legal_ir_view_cross_entropy_loss": 0.6},
+        training_sample_ids=training_ids,
+        heldout_sample_ids=heldout_ids,
+    )
+
+    assert evidence.heldout_benefit is True
+    assert evidence.holdout_isolated is False
+    assert evidence.production_writes_allowed is False
+    assert evidence.block_reasons == (reason,)
+
+
+@pytest.mark.parametrize("change", [
+    "control", "regressed", "tied", "overstated", "missing", "nonfinite", "boolean",
+    "negative-threshold", "conflicting-projection", "failed-symbolic-projection",
+    "higher-is-better", "overstated-higher",
+])
+def test_optimizer_recomputes_heldout_benefit_before_any_weight_write(samples, change):
+    train, holdout = samples
+    versions = _versions()
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    receipt = _ablation(train.sample_id, holdout.sample_id).to_dict()
+    if change == "regressed":
+        receipt["candidate_primary_value"] = 0.9
+    elif change == "tied":
+        receipt["candidate_primary_value"] = receipt["baseline_primary_value"]
+    elif change == "overstated":
+        receipt["heldout_improvement"] = 0.4
+    elif change == "missing":
+        del receipt["baseline_primary_value"]
+    elif change == "nonfinite":
+        receipt["candidate_primary_value"] = float("nan")
+    elif change == "boolean":
+        receipt["baseline_primary_value"] = True
+    elif change == "negative-threshold":
+        receipt["minimum_improvement"] = -1.0
+    elif change in ("conflicting-projection", "failed-symbolic-projection"):
+        projected = dict(receipt)
+        if change == "conflicting-projection":
+            projected["candidate_primary_value"] = 0.7
+        else:
+            projected["symbolic_validity_guard_passed"] = False
+        receipt["trusted_feedback_ablation_evidence"] = projected
+    elif change in ("higher-is-better", "overstated-higher"):
+        baseline = dict(reconstruction_success_rate=0.54, source_copy_penalty=0.0,
+                        symbolic_validity_success_rate=1.0)
+        candidate = dict(baseline, reconstruction_success_rate=0.69)
+        receipt = evaluate_trusted_feedback_ablation(
+            baseline, candidate, holdout_id="authored-benefit",
+            primary_metric="reconstruction_success_rate",
+            training_sample_ids=[train.sample_id], heldout_sample_ids=[holdout.sample_id],
+        ).to_dict()
+        if change == "overstated-higher":
+            receipt["heldout_improvement"] = 0.3
+    before = encoder.state.state_identity()
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        [_hammer(train.sample_id, "observed-benefit-" + change, versions)],
+        {train.sample_id: train}, ablation_evidence=receipt, production_weight_writes_enabled=True,
+    )
+    if change in ("control", "higher-is-better"):
+        assert result.applied_count == 1
+        assert encoder.state.state_identity() != before
+    else:
+        assert result.applied_count == 0
+        assert result.block_reasons == {"heldout_ablation_not_passed": 1}
+        assert encoder.state.state_identity() == before
+
+
+@pytest.mark.parametrize("mode", [
+    "minimum-of-repeats", "rounded-values", "inverted-delta", "null-delta",
+    "inverted-guard", "string-boolean", "typed-regression", "typed-broken-threshold",
+])
+def test_benefit_respects_repeated_controls_and_explicit_failed_checks(samples, mode):
+    from dataclasses import replace
+
+    train, holdout = samples
+    versions = _versions()
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    evidence = _ablation(train.sample_id, holdout.sample_id)
+    offered = evidence.to_dict()
+    if mode == "minimum-of-repeats":
+        offered["heldout_improvement"] = 0.11
+    elif mode == "rounded-values":
+        offered["candidate_primary_value"] += 1e-12
+    elif mode == "inverted-delta":
+        offered["metric_deltas"][offered["primary_metric"]] = -0.2
+    elif mode == "null-delta":
+        offered["metric_deltas"][offered["primary_metric"]] = None
+    elif mode == "inverted-guard":
+        offered["production_writes_allowed"] = False
+    elif mode == "string-boolean":
+        offered["symbolic_validity_guard_passed"] = "yes"
+    elif mode == "typed-regression":
+        offered = replace(evidence, candidate_primary_value=0.85)
+    else:
+        offered = replace(evidence, minimum_improvement=-0.1)
+    before = encoder.state.state_identity()
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        [_hammer(train.sample_id, "benefit-" + mode, versions)], {train.sample_id: train},
+        ablation_evidence=offered, production_weight_writes_enabled=True,
+    )
+    if mode in ("minimum-of-repeats", "rounded-values"):
+        assert result.applied_count == 1
+        assert encoder.state.state_identity() != before
+    else:
+        assert result.applied_count == 0
+        assert result.block_reasons == {"heldout_ablation_not_passed": 1}
+        assert encoder.state.state_identity() == before
+        if mode.startswith("typed-"):
+            assert offered.heldout_benefit is offered.production_writes_allowed is False
+
+
+@pytest.mark.parametrize("change", [
+    "flat", "families", "declared", "bool-loss", "bool-copy", "bool-symbolic",
+    "negative-copy", "impossible-validity", "conflict-holdout", "mixed-holdout",
+    "dropped-family", "other-family", "missing-loss", "missing-copy", "unmeasured",
+])
+def test_feedback_aggregate_uses_the_same_observed_families_and_holdout(samples, change):
+    train, holdout = samples
+    versions = _versions()
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    loss = "legal_ir_view_cross_entropy_loss"
+    base = {loss: 0.8, "source_copy_penalty": 0.0, "symbolic_validity_success_rate": 1.0}
+    candidate = dict(base, **{loss: 0.6})
+    labels = {"holdout_id": "fixed-validation"}
+    if change == "bool-loss":
+        candidate[loss] = False
+    elif change == "bool-copy":
+        candidate["source_copy_penalty"] = False
+    elif change == "bool-symbolic":
+        candidate["symbolic_validity_success_rate"] = True
+    elif change == "negative-copy":
+        candidate["source_copy_penalty"] = -0.5
+    elif change == "impossible-validity":
+        candidate["symbolic_validity_success_rate"] = 1.5
+    elif change == "conflict-holdout":
+        candidate["holdout_id"] = "foreign"
+        labels["candidate_holdout_id"] = "fixed-validation"
+    elif change == "mixed-holdout":
+        class Measured:
+            def __init__(self):
+                self.calls = 0
+
+            def to_dict(self):
+                self.calls += 1
+                if self.calls == 1:
+                    return dict(candidate, holdout_id="foreign")
+                return dict(base, holdout_id="fixed-validation")
+
+        supplied = Measured()
+    elif change in (
+        "families", "declared", "dropped-family", "other-family",
+        "missing-loss", "missing-copy", "unmeasured",
+    ):
+        if change in ("declared", "unmeasured"):
+            base["observed_metrics"] = candidate["observed_metrics"] = list(base)
+        base = {"view_family_metrics": {"rule": dict(base), "effect": dict(base)}}
+        observed = {"effect": dict(candidate), "rule": dict(candidate)}
+        if change == "dropped-family":
+            del observed["effect"]
+        elif change == "other-family":
+            observed["deadline"] = observed.pop("rule")
+        elif change == "missing-loss":
+            del observed["rule"][loss]
+        elif change == "missing-copy":
+            del observed["effect"]["source_copy_penalty"]
+        elif change == "unmeasured":
+            observed["effect"]["observed_metrics"] = [loss]
+        candidate = {"view_family_metrics": observed}
+
+    evidence = evaluate_trusted_feedback_ablation(
+        base, supplied if change == "mixed-holdout" else candidate,
+        training_sample_ids=[train.sample_id], heldout_sample_ids=[holdout.sample_id],
+        **labels,
+    )
+    before = model.state.state_identity()
+    report = TrustedFeedbackTrainer(model, expected_versions=versions).train(
+        [_hammer(train.sample_id, "matched-observations-" + change, versions)],
+        {train.sample_id: train}, ablation_evidence=evidence,
+        production_weight_writes_enabled=True,
+    )
+    if change in ("flat", "families", "declared"):
+        assert evidence.production_writes_allowed and report.applied_count == 1
+    else:
+        assert report.applied_count == 0
+        assert evidence.block_reasons and not evidence.production_writes_allowed
+        assert model.state.state_identity() == before
+        if change == "mixed-holdout":
+            assert supplied.calls == 1
+
+
+
+@pytest.mark.parametrize("damage", [
+    "same", "allowed-tolerance", "missing-deltas", "missing-primary", "missing-symbolic",
+    "missing-copy", "negative-symbolic", "negative-copy", "boolean-copy", "null-reasons",
+    "blank-holdout", "blank-experiment", "negative-tolerance", "typed-contradiction",
+])
+def test_ablation_cannot_overrule_adverse_or_absent_measurements(samples, damage):
+    from dataclasses import replace
+
+    train, holdout = samples
+    versions = _versions()
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.state_identity()
+    typed = _ablation(train.sample_id, holdout.sample_id)
+    payload = typed.to_dict()
+    symbolic = "symbolic_validity_success_rate"
+    copy = "source_copy_penalty"
+    if damage == "allowed-tolerance":
+        baseline = {typed.primary_metric: 0.8, copy: 0.0, symbolic: 1.0}
+        payload = evaluate_trusted_feedback_ablation(
+            baseline, dict(baseline, **{typed.primary_metric: 0.6, copy: 0.0002}),
+            training_sample_ids=[train.sample_id], heldout_sample_ids=[holdout.sample_id],
+            holdout_id="measured-noise", metric_tolerance=0.0003,
+        ).to_dict()
+    elif damage == "missing-deltas":
+        del payload["metric_deltas"]
+    elif damage in ("missing-primary", "missing-symbolic", "missing-copy"):
+        key = {"missing-primary": typed.primary_metric, "missing-symbolic": symbolic, "missing-copy": copy}
+        del payload["metric_deltas"][key[damage]]
+    elif damage == "negative-symbolic":
+        payload["metric_deltas"][symbolic] = -0.5
+    elif damage == "negative-copy":
+        payload["metric_deltas"][copy] = -0.4
+    elif damage == "boolean-copy":
+        payload["metric_deltas"][copy] = True
+    elif damage == "null-reasons":
+        payload["block_reasons"] = None
+    elif damage == "blank-holdout":
+        payload["holdout_id"] = "  "
+    elif damage == "blank-experiment":
+        payload["ablation_id"] = ""
+    elif damage == "negative-tolerance":
+        payload["metric_tolerance"] = -0.2
+    elif damage == "typed-contradiction":
+        payload = replace(typed, metric_deltas=dict(typed.metric_deltas, **{copy: -0.1}))
+
+    update = TrustedFeedbackTrainer(model, expected_versions=versions).train(
+        [_hammer(train.sample_id, "adverse-" + damage, versions)], {train.sample_id: train},
+        ablation_evidence=payload, production_weight_writes_enabled=True,
+    )
+    if damage in ("same", "allowed-tolerance"):
+        assert update.applied_count == 1
+    else:
+        assert update.applied_count == 0
+        assert model.state.state_identity() == before
+        assert update.block_reasons == {"heldout_ablation_not_passed": 1}
+        if damage == "typed-contradiction":
+            assert payload.production_writes_allowed is False
+
+
+
+@pytest.mark.parametrize("case", [
+    "agreed", "legacy-only", "train-duplicate", "heldout-duplicate",
+    "baseline-conflict", "candidate-conflict", "train-duplicate-on-wire",
+    "heldout-duplicate-on-wire", "label-conflict-on-wire",
+])
+def test_heldout_membership_cannot_change_across_aliases_or_serialization(samples, case):
+    train, holdout = samples
+    versions = _versions()
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    common = {
+        "source_copy_penalty": 0.0, "symbolic_validity_success_rate": 1.0,
+        "canary_id": "stable",
+    }
+    if case != "legacy-only":
+        common["holdout_id"] = "stable"
+    before = dict(common, legal_ir_view_cross_entropy_loss=0.8)
+    after = dict(common, legal_ir_view_cross_entropy_loss=0.6)
+    if case == "baseline-conflict":
+        before["canary_id"] = "other-split"
+    if case == "candidate-conflict":
+        after["canary_id"] = "other-split"
+    evidence = evaluate_trusted_feedback_ablation(
+        before, after,
+        training_sample_ids=[train.sample_id] * (2 if case == "train-duplicate" else 1),
+        heldout_sample_ids=[holdout.sample_id] * (2 if case == "heldout-duplicate" else 1),
+    )
+    payload = evidence.to_dict()
+    if case == "train-duplicate-on-wire":
+        payload["training_sample_ids"] *= 2
+    elif case == "heldout-duplicate-on-wire":
+        payload["heldout_sample_ids"] *= 2
+    elif case == "label-conflict-on-wire":
+        payload["canary_id"] = "different-split"
+
+    state = encoder.state.state_identity()
+    report = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        [_hammer(train.sample_id, "alias-scope-" + case, versions)], {train.sample_id: train},
+        ablation_evidence=payload, production_weight_writes_enabled=True,
+    )
+    if case in ("agreed", "legacy-only"):
+        assert report.applied_count == 1
+        assert encoder.state.state_identity() != state
+    else:
+        assert report.applied_count == 0
+        assert encoder.state.state_identity() == state
+        if not case.endswith("-on-wire"):
+            assert not evidence.production_writes_allowed

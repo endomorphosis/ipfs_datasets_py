@@ -403,6 +403,8 @@ def _tool_resource_observation(limits: ToolRunLimits, *, dispatched: bool, retur
         trigger: str | None = None, stage: str = "execution", rss_current_bytes: int | None = None,
         rss_peak_sampled_bytes: int | None = None,
         effective_limits: tuple[tuple[str, int | float | bool | None], ...] | None = None) -> ToolResourceObservation:
+    if type(returncode) is not int:
+        returncode = None
     known = trigger is not None
     if trigger is None:
         trigger = ("unknown_signal" if returncode is not None and returncode < 0 else
@@ -486,8 +488,10 @@ class ToolRunResult:
 
     @property
     def ok(self) -> bool:
+        """Recognize a successful process exit only from an integer status."""
         return (
-            self.returncode == 0
+            type(self.returncode) is int
+            and self.returncode == 0
             and not self.timed_out
             and not self.cancelled
             and not self.unavailable
@@ -2440,7 +2444,9 @@ class BoundedToolRunner:
             reason = "resource_limit"
         elif unavailable:
             reason = "unavailable"
-        elif raw.returncode not in (0, None):
+        elif type(raw.returncode) is not int:
+            reason = "error"
+        elif raw.returncode != 0:
             reason = "nonzero_exit"
         elif raw.error:
             reason = "error"

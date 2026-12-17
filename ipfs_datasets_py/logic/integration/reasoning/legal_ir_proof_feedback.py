@@ -22,7 +22,7 @@ import math
 import os
 import re
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Iterable, Iterator, Mapping, Optional, Sequence
@@ -44,6 +44,7 @@ from .legal_ir_proof_router import (
 from .legal_ir_view_contracts import LEGAL_IR_VIEW_CONTRACT_REGISTRY_VERSION
 
 if TYPE_CHECKING:
+    from ...formalization.compiler import FormalizationArtifact
     from ...legal_ir.proof_cache import LegalProofRecord
     from ....optimizers.logic_theorem_optimizer.legal_samples import LegalSample
 
@@ -1043,9 +1044,12 @@ def _route_features(
         )
         availability[route] = not unavailable
         if (
-            attempt.stage.value == "deterministic"
-            and status in {"passed", "proved"}
-            and attempt.trust_level >= ProofTrustLevel.DETERMINISTIC
+            route_result.trust_satisfied
+            and route_result.trust_level >= ProofTrustLevel.DETERMINISTIC
+            and attempt.stage.value == "deterministic"
+            and status == "proved"
+            and attempt.trust_level == ProofTrustLevel.DETERMINISTIC
+            and attempt.trust_level >= route_result.required_trust
         ):
             deterministic_trusted = True
     return availability, statuses, deterministic_trusted
@@ -1153,6 +1157,7 @@ class ProofFeedbackTrainingTarget:
 
         from ...ir_core.claims import stable_digest
         from ...ir_core.provenance import SourceReviewStatus
+        from ...legal_ir.adapter import LegalIRFormalizationAdapter
         from ...legal_ir.proof_cache import LegalProofCacheError, LegalProofRecord
 
         if type(proof) is not LegalProofRecord:
@@ -1189,7 +1194,8 @@ class ProofFeedbackTrainingTarget:
         if type(getattr(sample, "text", None)) is not str:
             raise ProofFeedbackTrustError("an exact current legal sample is required")
         try:
-            sample_digest = proof_feedback_sample_digest(sample)
+            sample_fields = _validated_sample_fields(sample)
+            sample_digest = _sample_fields_digest(sample_fields)
         except ValueError as exc:
             raise ProofFeedbackTrustError("an exact current legal sample is required") from exc
         if sample.sample_id != self.sample_id or sample_digest != self.sample_sha256:
@@ -1212,6 +1218,26 @@ class ProofFeedbackTrainingTarget:
         if (legacy_identity != sample.modal_ir.canonical_hash()
                 or artifact.declaration_digest != f"sha256:{legacy_identity}"):
             raise ProofFeedbackTrustError("checked artifact does not bind the current modal interpretation")
+
+        # A receipt commits to the submitted artifact. Its modal hash alone
+        # cannot establish that the formulas were projected from this sample.
+        # Replay the adapter without touching the embedding a second time.
+        source = selected_sources[0]
+        config = artifact.compiler_config
+        try:
+            adapter = LegalIRFormalizationAdapter(
+                source_review_status=source.review_status,
+                license_expression=source.license_expression,
+                producer_id=config.producer_id or artifact.diagnostics.producer_id,
+            )
+            projected = adapter.adapt_artifact(
+                {**sample_fields, "normalized_text": sample.normalized_text}, config=config,
+            )
+            matches = _formalization_digest(projected) == _formalization_digest(artifact)
+        except (TypeError, ValueError) as exc:
+            raise ProofFeedbackTrustError("cannot replay the current formalization") from exc
+        if not matches:
+            raise ProofFeedbackTrustError("checked artifact differs from the current formalization")
         return KernelReconstructionFeedback(
             status="proved",
             attempted=True,
@@ -1227,7 +1253,7 @@ class ProofFeedbackTrainingTarget:
         try:
             # Validation already read the embedding. Re-read only the bound
             # fields so a later row cannot re-enter that unrelated iterator.
-            return _sample_identity_digest(self.current_sample) == self.sample_sha256
+            return _sample_fields_digest(_sample_identity_fields(self.current_sample)) == self.sample_sha256
         except (TypeError, ValueError):
             return False
 
@@ -1255,11 +1281,21 @@ class ProofFeedbackTrainingTarget:
             and self.obligation_digest == record.obligation_digest
         ):
             return False
+        # A self-consistent record can carry another sample's split key.
+        # Match the selected sample before using either sign for learning.
+        if (record.partition_key_digest != _digest(self.sample_id)
+                or type(record.partition_policy) is not ProofFeedbackPartitionPolicy
+                or record.partition is not record.partition_policy.assign(self.sample_id)):
+            return False
         if not record.positive:
             return self.legal_proof_record is None
         try:
             kernel = self._checked_kernel_feedback()
-        except ProofFeedbackTrustError:
+            # A frozen feedback record still owns mutable slot maps. Recheck
+            # their canonical identity after reading the selected sample.
+            if not self.selected_sample_is_current() or record.record_id != record.expected_record_id:
+                return False
+        except (TypeError, ValueError, RecursionError):
             return False
         return (not record.deterministic_trusted
                 and record.kernel_reconstruction == kernel
@@ -1267,20 +1303,50 @@ class ProofFeedbackTrainingTarget:
                 and self.selected_proof_is_current())
 
 
+def _formalization_digest(artifact: FormalizationArtifact) -> str:
+    """Compare the adapter output without proof inputs or runtime feature hashes."""
+    # Proof replay separately binds assumptions and obligations. The adapter
+    # also reports hashes for four fields outside the semantic sample identity.
+    runtime = {"/embedding_model", "/embedding_vector", "/parser_trace", "/losses"}
+    report = artifact.diagnostics
+    diagnostics = []
+    for item in report.diagnostics:
+        if item.location.field_path in runtime:
+            metadata = dict(item.metadata)
+            digest = metadata.pop("content_digest", None)
+            if type(digest) is not str or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+                raise ProofFeedbackTrustError("malformed runtime feature digest")
+            item = replace(item, metadata=metadata)
+        diagnostics.append(item)
+    return replace(
+        artifact,
+        assumptions=(),
+        proof_obligations=(),
+        diagnostics=replace(report, diagnostics=tuple(diagnostics)),
+    ).digest
+
+
 def proof_feedback_sample_digest(sample: Any) -> str:
     """Hash the current sample's source and parsed representation, without embeddings."""
+    return _sample_fields_digest(_validated_sample_fields(sample))
+
+
+def _validated_sample_fields(sample: Any) -> dict[str, Any]:
+    """Detach the same semantic fields for hashing and adapter replay."""
     from ....optimizers.logic_theorem_optimizer.legal_samples import LegalSample
 
     if type(sample) is not LegalSample:
         raise ProofFeedbackError("typed LegalSample required for current proof feedback")
     sample.validate()
-    return _sample_identity_digest(sample)
+    return _json_ready(_sample_identity_fields(sample))
 
 
-def _sample_identity_digest(sample: LegalSample) -> str:
-    """Hash the bound fields of an already validated legal sample."""
-    return proof_feedback_content_digest({
-        "schema": "legal-ir-proof-feedback-sample/v2",
+def _sample_fields_digest(fields: Mapping[str, Any]) -> str:
+    return proof_feedback_content_digest({"schema": "legal-ir-proof-feedback-sample/v2", **fields})
+
+
+def _sample_identity_fields(sample: LegalSample) -> dict[str, Any]:
+    return {
         "sample_id": sample.sample_id,
         "source": sample.source,
         "title": sample.title,
@@ -1289,7 +1355,7 @@ def _sample_identity_digest(sample: LegalSample) -> str:
         "text": sample.text,
         "selected_frame": sample.selected_frame,
         "modal_ir": sample.modal_ir.to_dict(),
-    })
+    }
 
 
 def carries_typed_proof_feedback(value: Any) -> bool:
@@ -1329,7 +1395,9 @@ def build_legal_ir_proof_feedback_record(
     complete audit envelope without pre-filtering it.  Its value is
     intentionally ignored and cannot affect either content or record identity.
     A checked positive training target requires the exact protocol obligation.
-    Legacy positive reconstruction also requires the matching routed proof.
+    Deterministic and reconstruction positives require the matching routed proof.
+    An explicit deterministic flag can suppress projection, but cannot supply
+    route authority.
     """
 
     del unverified_leanstral_assertions
@@ -1400,6 +1468,11 @@ def build_legal_ir_proof_feedback_record(
     if route_result is not None and route_result.obligation_id != obligation_id:
         raise ProofFeedbackTrustError("route result obligation does not match selected obligation")
     availability, route_statuses, route_deterministic = _route_features(route_result)
+    if deterministic_trusted is not None:
+        override = _trust_boolean(deterministic_trusted, "deterministic_trusted")
+        if override and not route_deterministic:
+            raise ProofFeedbackTrustError("deterministic feedback requires a proved route meeting the selected trust policy")
+        route_deterministic = override
     hammer_result = (
         getattr(route_result, "hammer_result", None) if route_result is not None else None
     )
@@ -1424,18 +1497,22 @@ def build_legal_ir_proof_feedback_record(
             raise ProofFeedbackTrustError("receipt obligation does not match selected obligation")
         if formula_id and receipt_map.get("input_formula_id") != formula_id:
             raise ProofFeedbackTrustError("receipt formula does not match selected formula")
+    if kernel.verified or route_deterministic:
         if hammer_result is None:
-            raise ProofFeedbackTrustError("positive reconstruction feedback requires routed statement binding")
+            raise ProofFeedbackTrustError("positive feedback requires routed statement binding")
         goal = hammer_result.goal
-        if goal.statement != statement:
+        if route_result.checked_statement != statement or goal.statement != statement:
             raise ProofFeedbackTrustError("routed proof statement does not match selected statement")
         if goal.metadata.get("obligation_id") not in (None, "", obligation_id):
             raise ProofFeedbackTrustError("routed proof obligation does not match selected obligation")
+        if route_result.checked_formula_id not in (None, formula_id):
+            raise ProofFeedbackTrustError("routed proof formula does not match selected formula")
         if formula_id and any(
             goal.metadata.get(field) not in (None, "", formula_id)
             for field in ("input_formula_id", "formula_id")
         ):
             raise ProofFeedbackTrustError("routed proof formula does not match selected formula")
+    if kernel.verified:
         if not route_result.trust_satisfied:
             raise ProofFeedbackTrustError("positive reconstruction feedback requires verified routed proof")
         if reconstruction_receipt is not None:
@@ -1495,9 +1572,7 @@ def build_legal_ir_proof_feedback_record(
         kernel_reconstruction=kernel,
         counterexample=counterexample,
         minimal_failing_contract=minimal_failing_contract,
-        deterministic_trusted=route_deterministic
-        if deterministic_trusted is None
-        else deterministic_trusted,
+        deterministic_trusted=route_deterministic,
         repair_label=repair_label
         or metadata.get("repair_label")
         or metadata.get("repair_lane")
@@ -1583,21 +1658,20 @@ class ProofFeedbackStore:
                 handle.write(encoded)
                 handle.flush()
                 os.fsync(handle.fileno())
-            # Another process may win the same idempotent write.  os.replace is
-            # safe because identical IDs have already been content-validated.
-            if path.exists():
+            # Publish the complete record only if the address is still free.
+            # A competing writer may have installed it after the first check.
+            try:
+                os.link(temporary_name, path)
+            except FileExistsError:
                 if path.read_bytes() != encoded:
                     raise ProofFeedbackIntegrityError(f"content-address collision at {path}")
                 return False
-            os.replace(temporary_name, path)
-            temporary_name = ""
             return True
         finally:
-            if temporary_name:
-                try:
-                    os.unlink(temporary_name)
-                except FileNotFoundError:
-                    pass
+            try:
+                os.unlink(temporary_name)
+            except FileNotFoundError:
+                pass
 
     def put_many(self, records: Iterable[LegalIRProofFeedbackRecord]) -> int:
         return sum(1 for record in records if self.put(record))

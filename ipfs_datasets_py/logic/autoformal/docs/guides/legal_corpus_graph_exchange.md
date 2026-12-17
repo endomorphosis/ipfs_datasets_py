@@ -142,6 +142,181 @@ must separately bind exact span/entity dataset revisions, reviewed semantic
 artifacts, resolved definition dependencies, generated Lean modules, toolchain
 and actual compilation/theorem receipts. No such release is claimed by v1.
 
+## Physical graph and law identity
+
+For physical V2, both V3 transports and source-only V4, each graph row in
+the local Hugging Face viewer package must match the independently reviewed
+graph. Replay joins the entry CID and complete canonical node or edge.
+A matching relation and endpoints cannot validate substituted evidence.
+The physical entity table must also cover the reviewed nodes and edges
+exactly once. See [nested uses](legal_corpus_norm_definition_adapter.md#nested-uses-in-reviewed-graphs)
+for the two directions between governing and dependent definitions.
+
+For a selected law the viewer ID, source CID and text must agree with
+the captured document. Multiple normative spans may share one law row.
+An unrelated viewer row remains outside that selection. Canonical
+provision IDs retain strict qualifier checks. Only an identity-view
+fictional fixture can use a noncanonical provision alias, and that alias
+must equal the selected entry CID. A physical package accepted by an
+earlier producer can fail these checks. Keep the original bytes and
+producer identity alongside the refusal.
+
+In the official dual-view V4 profile, the retained law Parquet descriptor
+must name the same repository and immutable revision as the replayed law
+namespace. This check also applies when the exact descriptor-bound bytes
+are reopened at a temporary path. Matching file bytes under two declared
+revisions does not establish that they belong to the same release.
+
+For an official comparison source reviewed in the full normalized view,
+the selector rebuilds the GovInfo source-version record from the pinned
+acquisition descriptor, raw HTML and full view report. The reviewed record
+and the physical selector must agree in both Unicode and UTF-8 coordinates.
+Those coordinates distinguish repeated text in the same view. The URL/SHA
+route requires unique occurrences in both of its separate text views.
+For a source-bound V4 graph, supply the complete signed history as
+`bound_component_inputs` and its independently obtained
+`expected_bound_component_inputs_sha256`. Use the same pair with
+`validate_reviewed_physical_realization_context_v2` and with the shared
+`prepare_reviewed_physical_definition_realization_corpus_v2` and
+`validate_reviewed_physical_definition_realization_corpus_v2` APIs.
+Keep the history outside the physical request. It retains the existing
+signed-input snapshot bounds, while the physical packet retains its own
+wire and artifact bounds.
+
+Replay checks both input identities and the full physical crosswalk recorded
+in the reviewed declaration. The source-bound project records the history
+commitment and physical bindings and generates conditional Lean text over
+the retained original units. The opening and closing replays use the
+review time pinned by the request.
+
+The [native owner](legal_corpus_definition_use_native_v2.md) now accepts
+this preparation with the same independent physical and history pins.
+Its V3 receipt carries both identities through retained and live checks.
+A local installed build on a fictional signed graph preserved one
+definition and two distinct uses. Current-review release and statutory
+admission remain separate decisions.
+
+The Python entry point `validate_uscode_release_closure_v4` accepts the same
+source input pair. It replays the signed history on opening and closing
+and checks its producer generation after the physical file descriptors
+close. To add `current_review`, supply the independently selected review
+time, original admission trust pins, and current dependency observations.
+A separate `current_source_binding_trust` selection can veto the original
+source-binding claims at that time. The current-review observation and
+optional declared eligibility evidence carry the source history identity and
+input digest.
+
+The same closure can bind an independently pinned law viewer receipt
+through its original readback verifier while holding the physical source
+files. The viewer observation is scoped to the law repository. For checked
+Native evidence of the complete source-bound component, call
+`observe_reviewed_source_bound_native_component_v1` with its original handle.
+
+Use the same input pair with the Native physical preflight, build, and
+packet-replay APIs. The joined build receipt uses
+`legal-reviewed-source-bound-physical-definition-realization-native-build/v3`.
+For receipt serialization select `source_bound=True`. Replay checks that the
+receipt, crosswalk context, and current signed history carry the same digest.
+Reopening an observed live result also requires the original issuing thread
+and handle. Native execution requires the existing owned validation route.
+
+The default V1 byte replay still has a separate scope. It cannot certify
+the physical viewer checks. Local physical replay grants no statutory,
+proof, training, publication or remote-readback authority.
+
+### Checking nested definitions in a live component
+
+Use the source-bound V2 realization API with
+`reviewed-source-use/v1` and `nested-whole-norm-definition-expansion/v1`.
+The [two-definition contract](../ARCHITECTURE.md#checking-a-two-definition-dependency)
+keeps the dependent definition separate from its governing definition.
+Supply the original source history and reviewed graph. Reuse the same
+selector pair for the native build, receipt and packet hashing, and
+`observe_reviewed_source_bound_native_component_v1`. The observation
+requires the original verified handle on the issuing thread, the complete
+packet, independent compiler and compiled-module pins, and current review
+inputs. Saved JSON cannot replace a live handle. An observed conditional
+build leaves proof qualification pending.
+
+The original definition-expansion profile assumes the source definition at
+the selected time. A permission operator that evaluates its body one step
+later can distinguish predicates that agree at that time. Both
+[retained §7214 drafts](../../../../../docs/autoformalization/evidence/legal-ir-title10-7214-pending-compositions-20261024.json)
+place their candidate `Officer` predicate inside permission, with the
+governing-definition choice still unset.
+
+The nonphysical source-bound V2 path accepts explicit
+`definition_application_profile="modal-whole-norm-definition-expansion/v1"`
+with `instance_identity_profile="reviewed-source-use/v1"`. For a selected
+occurrence inside an obligation, permission or prohibition, the generated
+theorem assumes the original source definition at every time. A second
+premise says that the same modal operator preserves equivalence between
+bodies that agree pointwise. Both premises are theorem arguments. The
+generated project preserves the original operator, argument roles, binder
+scope and selected source paths. Pass the same profile selection through
+preparation, build, receipt serialization and packet replay.
+
+Physical release and incremental realization keep their existing profiles.
+Qualification of the new recorded premises through installed Lean remains
+pending.
+
+To evaluate a newer source-binding trust generation, include
+`current_source_binding_trust` in `current_review`. Supply the separate
+source-binding registry and policy, each with an independent SHA-256 pin.
+The coordinator checks the original source-binding reviewers at the
+requested evaluation time, even when it matches the original review time.
+Revocation, withdrawal of a role or scope, and expiry can veto reuse.
+The observation records the caller-supplied trust digests and discloses
+that registry freshness is unauthenticated. The signed component and
+Native packet keep their original commitments. Calls without this
+selection use the original pinned source-binding trust.
+
+When a reviewer changes a governing definition, keep the prior receipt
+with the prior interpretation. Supply the revised signed inputs and
+recompute the graph, preservation and realization pins even if every
+source occurrence is unchanged. The corrected profile requires a fresh
+native build. A handle issued for the correction cannot open the prior
+signed inputs. Check the fixture label on the returned observation. It
+comes from the admission selected for current review. A later edit to
+the caller's copy cannot turn a fictional observation into real evidence.
+
+Use the dependency manifest from the signed preparation and supply
+a current observation for every artifact. For the governing definition,
+key the observed request digest by its `ir_artifact_id`. A replacement
+digest or an explicit `None` blocks the component even when the original
+declaration digest is supplied. Omitting the key makes the observation
+set incomplete. Historical observations reproduce the old result but
+cannot establish which interpretation is current.
+
+Prepare a fresh V3 consumer binding after re-review, even if only the
+two unchanged norm rows will be consumed. Their target, split and
+exposure hashes do not capture the changed governing interpretation.
+Replay admission at callback entry and exit. A rejected result cannot
+undo an external side effect that the callback already performed.
+Keep any update provisional until validation succeeds.
+
+### Replaying retained V4 inputs
+
+The V4 request binds the original law and entity bytes. Save its original
+wire bytes and hash along with a separately pinned archive of the three
+manifest-selected paired-cache tables. Use the existing replay codec for
+the archive. Each key is a manifest path and its value is the exact
+Parquet body. With these files available locally, the existing CLI can
+replay the component after the original workspace disappears.
+
+```bash
+python -B -m scripts.ops.legal_ir.validate_uscode_corpus_release validate-closure \
+  --profile reviewed-source-use-whole-norm-physical-source-replay/v1 \
+  --request "$REQUEST" --request-sha256 "$REQUEST_SHA256" \
+  --replay-retained-artifacts --paired-cache-archive "$PAIRED_ARCHIVE" \
+  --paired-cache-archive-sha256 "$PAIRED_SHA256" --include-declared-eligibility
+```
+
+For the signed dual-view fixture, the CLI retained all 57 original closure
+fields exactly. It added `physical_input_replay=embedded-reviewed-artifacts`
+and `original_physical_custody_reestablished=false`. These describe the
+fresh local replay. They confer no original-parent authority.
+
 ## Read-only selected release-component replay
 
 The separate `reviewed-norm-v2-local-replay/v1` profile is available through the existing coordinator's `validate_uscode_release_closure_v1(request_raw, expected_request_sha256=...)` API and CLI:

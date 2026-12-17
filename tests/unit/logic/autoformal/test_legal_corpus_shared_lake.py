@@ -965,11 +965,19 @@ def test_parent_shared_caller_mutation_during_genuine_child_replay_is_not_return
     assert entered
 
 
+def _copy_parent_review_cases(cases):
+    # Copy all mutable evidence together so references between the signed
+    # components and their review inputs survive. Keep the fixture key handles
+    # local. Copying one would try to pickle a native Ed25519 private key.
+    keys = {id(signer): signer for case in cases for signer in case["signed"]["signers"]}
+    return deepcopy(cases, keys)
+
+
 def test_parent_shared_fresh_blocked_review_keeps_its_outcome_and_no_authority(parent_shared_examples):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as parent_owner
 
     example = parent_shared_examples["fol"]
-    cases = deepcopy(example["cases"])
+    cases = _copy_parent_review_cases(example["cases"])
     signed = cases[1]["signed"]
     signed["registry"]["mode"] = signed["policy"]["mode"] = "synthetic_fixture"
     example["support"].signing.refresh(signed)
@@ -1009,7 +1017,7 @@ def test_parent_shared_offered_mutation_during_genuine_regeneration_is_not_retur
 
 def test_parent_shared_saved_assessment_cannot_hide_a_fresh_key_revocation(parent_shared_examples):
     example = parent_shared_examples["fol"]
-    cases = deepcopy(example["cases"])
+    cases = _copy_parent_review_cases(example["cases"])
     signed = cases[1]["signed"]
     signed["registry"]["keys"][0]["revoked_at_utc"] = example["support"].signing.NOW
     example["support"].signing.refresh(signed)
@@ -1335,7 +1343,7 @@ def test_parent_shared_replay_historical_load_does_not_authorize_changed_physica
 def test_parent_shared_replay_saved_trust_cannot_hide_resigned_current_revocation(parent_shared_replay_transport):
     control = parent_shared_replay_transport
     loaded = load_parent_shared_replay_fixture(control)
-    signed = deepcopy(control["data"]["signed"])
+    signed = _copy_parent_review_cases([control["data"]])[0]["signed"]
     original_reviews = deepcopy(signed["reviews"])
     signed["registry"]["keys"][0]["revoked_at_utc"] = control["support"].signing.NOW
     control["support"].signing.refresh(signed)
@@ -2649,9 +2657,9 @@ def test_reviewed_definition_realization_resealed_source_and_binding_mutants_ref
         reviewed_definition_realization_validate(control, forged)
 
 
-def reviewed_definition_realization_fresh_case(control, change):
-    """Fresh signatures on deliberately fictional AST changes, never real law."""
-    mh, owner = control["mixed_helper"], control["owner"]
+def _changed_realization_inputs(control, change):
+    """Build the fictional relational inputs before admission or signing."""
+    mh = control["mixed_helper"]
     case = mh.cloned(control["case"])
     unit = case["declaration"]["units"][2 if change == "opaque-head" else 0]
     if change == "opaque-head":
@@ -2703,6 +2711,13 @@ def reviewed_definition_realization_fresh_case(control, change):
             if type(node) is dict and node.get("kind") == "predicate" and node.get("symbol") == "CoveredOfficer":
                 targets.append(mapping["typed_path"])
         case["declaration"]["definition_uses"][1]["target_typed_paths"] = targets
+    return case
+
+
+def reviewed_definition_realization_fresh_case(control, change):
+    """Fresh signatures on deliberately fictional AST changes, never real law."""
+    mh, owner = control["mixed_helper"], control["owner"]
+    case = _changed_realization_inputs(control, change)
     case["preparation"] = mh.prepare(owner, case)
     mh.refresh_signed_reviews(case, owner)
     mh.assert_signatures_valid(case)
@@ -2720,6 +2735,11 @@ def reviewed_definition_realization_fresh_case(control, change):
 
 @pytest.mark.parametrize("change", ["recursive-body", "quantified-body", "opaque-head"])
 def test_reviewed_definition_realization_refuses_fresh_reviewed_unsupported_bodies_or_modal_occurrences(reviewed_definition_realization_control, change):
+    if change == "recursive-body":
+        # V3 now rejects a cycle before a review can be signed.
+        with pytest.raises(ValueError, match="predicate occurs in its own definition"):
+            reviewed_definition_realization_fresh_case(reviewed_definition_realization_control, change)
+        return
     changed = reviewed_definition_realization_fresh_case(reviewed_definition_realization_control, change)
     # Unsupported realization must be tested after genuine full V3 admission,
     # graph and child preservation, never with a forged accepted report.
@@ -3226,6 +3246,60 @@ def reviewed_definition_application_node_ids_v1(value):
     return []
 
 
+def test_whole_norm_proof_refuses_before_rendering_past_project_budget(monkeypatch):
+    def quantified(leaf, depth):
+        result = leaf
+        for index in reversed(range(depth)):
+            result = {
+                "kind": "exists" if index % 2 else "forall", "node_id": f"binder:{index}",
+                "binders": [{"name": f"x{index}"}], "arguments": [result],
+            }
+        return result
+
+    original_leaf = {"kind": "predicate", "symbol": "Covered", "arguments": [{"symbol": "x0"}]}
+    expanded_leaf = {**original_leaf, "symbol": "Registered"}
+    depth = 4
+    original = quantified(original_leaf, depth)
+    expanded = quantified(expanded_leaf, depth)
+    path = "/root" + "/arguments/0" * depth
+    proof = shared._reviewed_definition_application_proof(original, expanded, [path])
+    assert proof.count("(hSourceDefinition bound0)") == 2**depth
+    size = len(proof.encode("utf-8"))
+    assert len(proof) < size  # Existential proof syntax includes multibyte brackets.
+
+    monkeypatch.setattr(shared.joint_owner, "MAX_PROJECT_BYTES", size)
+    assert shared._reviewed_definition_application_proof(original, expanded, [path]) == proof
+    monkeypatch.setattr(shared.joint_owner, "MAX_PROJECT_BYTES", size - 1)
+
+    def refuse_emission():
+        pytest.fail("over-budget proof reached the output buffer")
+
+    monkeypatch.setattr(shared, "StringIO", refuse_emission, raising=False)
+    with pytest.raises(contracts.CorpusContractError, match="definition application proof exceeds"):
+        shared._reviewed_definition_application_proof(original, expanded, [path])
+
+
+def test_whole_norm_application_counts_both_reviewed_expansions_in_one_budget(
+        reviewed_definition_application_control_v1):
+    from ipfs_datasets_py.logic.autoformal import legal_native_ast_preservation as native_ast
+
+    _, realization = reviewed_definition_application_control_v1
+    manifest = realization.to_dict()
+    module = manifest["expected_modules"][-2]
+    args = (manifest["selection"], manifest["units"], manifest["definition_applications"], native_ast, module)
+    emitted, names, bindings = shared._reviewed_definition_application_lean(
+        *args, max_bytes=shared.joint_owner.MAX_PROJECT_BYTES)
+    assert len(manifest["definition_applications"]) == 2
+    assert names == manifest["definition_application_obligations"]
+    assert bindings == manifest["theorem_bindings"][-len(names):]
+    assert dict(realization.files)[module.replace(".", "/") + ".lean"].endswith(emitted + "end " + module + "\n")
+
+    size = len(emitted.encode("utf-8"))
+    assert shared._reviewed_definition_application_lean(*args, max_bytes=size) == (emitted, names, bindings)
+    with pytest.raises(contracts.CorpusContractError, match="definition application proof exceeds"):
+        shared._reviewed_definition_application_lean(*args, max_bytes=size - 1)
+
+
 @pytest.mark.parametrize("change", ["negated-body", "repeated-body"])
 def test_whole_norm_definition_application_rebinds_every_boolean_body_without_capture(
         reviewed_definition_realization_control, change):
@@ -3290,6 +3364,18 @@ def test_whole_norm_definition_application_refuses_cross_unit_signature_or_binde
 @pytest.mark.parametrize("change", ["recursive-body", "quantified-body", "opaque-head"])
 def test_whole_norm_definition_application_retains_fresh_reviewed_unsupported_refusals(
         reviewed_definition_realization_control, change):
+    if change == "recursive-body":
+        # Exercise the independent realization guard on the original relational
+        # report. There is no admissible V3 graph for this cyclic definition.
+        case = _changed_realization_inputs(reviewed_definition_realization_control, change)
+        definition = case["declaration"]["units"][0]
+        unit_id = definition["unit_id"]
+        report = case["relational_inputs"][unit_id]["report"]
+        with pytest.raises(ValueError, match="nonrecursive exact unary Object body atoms required"):
+            shared._reviewed_unary_definition(
+                definition, {unit_id: {"canonical_ir": report}}, {}, native,
+            )
+        return
     changed = reviewed_definition_realization_fresh_case(reviewed_definition_realization_control, change)
     assert changed["admission"]["fixture_only"] and changed["admission"]["semantic_use_eligible"]
     with pytest.raises(ValueError, match="nonrecursive|definition bodies|opaque modalities"):
@@ -3422,13 +3508,21 @@ def test_physical_realization_api_refuses_none_request_on_healthy_legacy_control
 
 
 def test_reviewed_source_bound_preservation_v4_retains_signed_mixed_graph_and_children(tmp_path):
+    _check_source_bound_mixed_project(tmp_path, nested=False)
+
+
+def test_nested_governing_definition_reaches_source_bound_project_and_consumer(tmp_path):
+    _check_source_bound_mixed_project(tmp_path, nested=True)
+
+
+def _check_source_bound_mixed_project(tmp_path, *, nested):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments, _lir02_complete_case
 
-    fixture = _lir02_complete_case(tmp_path, source_owner, mixed=True)
+    fixture = _lir02_complete_case(tmp_path, source_owner, mixed=True, nested=nested)
     source_inputs = _lir02_arguments(fixture)
     source_report = source_owner.prepare_bound_norm_component_v2(**source_inputs)
     args, replay = fixture["norm_fixture"].reviewed_assessment_arguments_v2(admission_owner, fixture["case"])
@@ -3476,10 +3570,11 @@ def test_reviewed_source_bound_preservation_v4_retains_signed_mixed_graph_and_ch
     for pins in (graph["producer_pins"], identity["producer_pins"]):
         assert all(manifest["producer_pins"][path] == digest for path, digest in pins.items())
     assert bindings["units"] == manifest["units"]
-    assert len(manifest["units"]) == len(graph["unit_records"]) == 3
+    expected_count = 4 if nested else 3
+    assert len(manifest["units"]) == len(graph["unit_records"]) == expected_count
     assert [unit["unit_id"] for unit in manifest["units"]] == [unit["unit_id"] for unit in graph["unit_records"]]
-    assert [unit["child_family"] for unit in manifest["units"]] == ["deontic_fol", "deontic_fol", "tdfol"]
-    assert len(manifest["preservation_obligations"]) == len(set(manifest["preservation_obligations"])) == 15
+    assert [unit["child_family"] for unit in manifest["units"]] == ["deontic_fol"] * (expected_count - 1) + ["tdfol"]
+    assert len(manifest["preservation_obligations"]) == len(set(manifest["preservation_obligations"])) == 5 * expected_count
     for unit in manifest["units"]:
         child = files[unit["child_manifest_path"]]
         assert sha(child.encode("utf-8")) == unit["child_manifest_sha256"]
@@ -3507,6 +3602,51 @@ def test_reviewed_source_bound_preservation_v4_retains_signed_mixed_graph_and_ch
             graph, admission, *args, bound_component_inputs=bound_inputs,
             expected_bound_component_inputs_sha256="0" * 64, **preservation_options,
         )
+
+    if nested:
+        from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_fixture_module
+
+        assert len({unit["source_occurrence_cid"] for unit in manifest["units"]}) == 4
+        assert len(graph["definition_use_records"]) == 2
+        dependent, parent = manifest["units"][:2]
+        assert dependent["parent_unit_ids"] == [parent["unit_id"]]
+        nodes = {row["stable_id"]: row["record_cid"] for row in graph["graph"]["nodes"]
+                 if row["node_type"] == "definition_assertion"}
+        edge, = [row for row in graph["graph"]["edges"] if row["relation"] == "USES_DEFINITION"
+                 and row["src_cid"] in nodes.values()]
+        assert edge["src_cid"] == nodes[dependent["unit_id"]]
+        assert edge["dst_cid"] == nodes[parent["unit_id"]]
+        assert edge["evidence_cids"] == [dependent["graph_ast_record_cid"], parent["graph_ast_record_cid"],
+                                         graph["admission_record"]["record_cid"]]
+        assert manifest["support_profile"]["cross_unit_definition_application_proved"] is False
+
+        span_fixture = _lir02_fixture_module("test_legal_span_consumer_binding.py", consumer=True)
+        _, _, _, rows, options = span_fixture.reviewed_public_mixed_consumer_case(current=fixture["case"])
+        targets = {entry["unit_id"]: json.loads(entry["ast_json"]) for entry in graph["ast_records"]}
+        assert {row["unit_id"]: row["canonical_ir"] for row in rows} == targets
+        binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+            rows, bound_component_inputs=bound_inputs, **options)
+        receipt = consumer.validate_reviewed_source_span_consumer_binding_v3(
+            binding, rows, bound_component_inputs=bound_inputs, split_manifest=options["split_manifest"],
+            admission_inputs=options["admission_inputs"], exposure_records=options["exposure_records"])
+        assert receipt["status"] == "ready" and receipt["ready_row_count"] == 4
+        assert receipt["bound_component_inputs_sha256"] == bound_sha256
+        assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+        assert not any(receipt[key] for key in ("training_executed", "proof_authority", "corpus_admitted"))
+
+        # A caller can recompute row and exposure digests but cannot erase
+        # the selected parent from a target authenticated by independent review.
+        assert rows[0]["unit_id"] == dependent["unit_id"]
+        target = rows[0]["canonical_ir"]
+        link, = [use for use in target["definition_uses"] if use["use_unit_id"] == dependent["unit_id"]]
+        assert link["definition_unit_id"] == parent["unit_id"]
+        target["definition_uses"].remove(link)
+        options["exposure_records"][0]["canonical_ir_sha256"] = span_fixture.digest(target)
+        options["expected_rows_sha256"] = span_fixture.digest(rows)
+        options["expected_exposure_sha256"] = span_fixture.digest(options["exposure_records"])
+        with pytest.raises(ValueError, match="complete row target differs"):
+            consumer.prepare_reviewed_source_span_consumer_binding_v3(
+                rows, bound_component_inputs=bound_inputs, **options)
 
 
 def test_reviewed_source_bound_realization_v2_retains_conditional_both_uses(tmp_path):
@@ -3614,3 +3754,203 @@ def test_reviewed_source_bound_realization_v2_retains_conditional_both_uses(tmp_
     with pytest.raises(ValueError, match="record schema or CID scope differs"):
         shared.prepare_reviewed_definition_realization_corpus_v1(
             preservation, graph, admission, *args, **realization_options)
+
+
+def _reviewed_source_bound_modal_case(tmp_path, source_owner):
+    """Re-sign a fictional permission containing the selected Object heads."""
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_corpus_incremental as incremental
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments, _lir02_complete_case, _lir02_repin
+
+    seed = _lir02_complete_case(tmp_path, source_owner, mixed=True)
+    case = fixture.cloned(seed["case"])
+    unit = case["declaration"]["units"][2]
+    request = json.loads(case["relational_inputs"][unit["unit_id"]]["request_raw"])
+    parent = request["expression"]["root"]
+    for _ in range(3):
+        parent = parent["arguments"][0]
+    original = deepcopy(parent["arguments"][0])
+    wrapper = deepcopy(original["arguments"][1])
+    wrapper["node_id"] = "fixture:new:whole-norm-modal"
+    wrapper["extension"]["node_id"] = "fixture:new:whole-norm-modal:extension"
+    wrapper["extension"]["children"] = [original]
+    parent["arguments"][0] = wrapper
+    incremental.reviewed_incremental_refresh_request_v3({"mixed_helper": fixture}, case, 2, request)
+    case["preparation"] = fixture.prepare(admission, case)
+    fixture.refresh_signed_reviews(case, admission)
+    fixture.assert_signatures_valid(case)
+    arguments = _lir02_arguments(seed)
+    arguments["norm_preparation_inputs"] = {
+        "declaration": case["declaration"], **fixture.fixture.reviewed_prepare_arguments_v2(case)}
+    return dict(seed, arguments=_lir02_repin(arguments), case=case)
+
+
+def test_reviewed_source_bound_modal_whole_norm_preserves_exact_conditional_scope(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments
+
+    fixture = _reviewed_source_bound_modal_case(tmp_path, source_owner)
+    source_inputs = _lir02_arguments(fixture)
+    source_report = source_owner.prepare_bound_norm_component_v2(**source_inputs)
+    args, replay = fixture["norm_fixture"].reviewed_assessment_arguments_v2(admission_owner, fixture["case"])
+    admission = admission_owner.assess_reviewed_norm_admission_v3(*args, **replay)
+    assert admission["fixture_only"] is admission["semantic_use_eligible"] is True
+    bound_inputs = {
+        "report": source_report,
+        "expected_report_sha256": admission_owner.norm.norm_review_sha256(source_report),
+        "preparation_inputs": source_inputs,
+    }
+    source_options = {
+        "bound_component_inputs": bound_inputs,
+        "expected_bound_component_inputs_sha256": consumer.reviewed_admission_inputs_sha256(bound_inputs),
+    }
+    graph_options = {"expected_admission_sha256": admission_owner.norm_content_adjudication_sha256(admission), **replay}
+    graph = graph_owner.build_reviewed_source_bound_norm_graph_v4(admission, *args, **graph_options, **source_options)
+    options = {"expected_graph_sha256": graph_owner.norm_definition_graph_sha256(graph), "toolchain": TOOLCHAIN,
+               "instance_identity_profile": shared.REVIEWED_SOURCE_USE_IDENTITY_PROFILE,
+               **graph_options, **source_options}
+    preservation = shared.prepare_reviewed_source_bound_norm_preservation_corpus_v4(graph, admission, *args, **options)
+    options.update(expected_preservation_sha256=shared.reviewed_preservation_corpus_sha256(preservation))
+    prepare = shared.prepare_reviewed_source_bound_definition_realization_corpus_v2
+    for profile in (None, "whole-norm-definition-expansion/v1"):
+        with pytest.raises(ValueError, match="outside opaque modalities"):
+            prepare(preservation, graph, admission, *args, definition_application_profile=profile, **options)
+
+    profile = "modal-whole-norm-definition-expansion/v1"
+    options.update(definition_application_profile=profile)
+    offered = prepare(preservation, graph, admission, *args, **options)
+    manifest, files = offered.to_dict(), dict(offered.files)
+    for name, raw in preservation.files:
+        assert files["definition-realization-original-lakefile.txt" if name == "lakefile.toml" else name] == raw
+    first, second = manifest["definition_applications"]
+    assert first["definition_use_record_cid"] != second["definition_use_record_cid"]
+    assert not any("/extension/children/0" in path for path in first["target_typed_paths"])
+    assert all("/extension/children/0" in path for path in second["target_typed_paths"])
+    from tests.unit.logic.autoformal.test_legal_relational_norm_v1 import _mixed_typed_truth
+
+    # A concrete extensional permission can inspect a time at which the
+    # original source definition is false even when true at the theorem time.
+    domains = {"Object": ("officer",), "EventFrame": ("event",), "TimeFrame": ("time",)}
+    definition = json.loads(second["definition_typed_expression"])["root"]
+    original = json.loads(second["original_typed_expression"])["root"]
+    expanded = json.loads(second["expanded_typed_expression"])["root"]
+
+    def permission(operator, body, ambient):
+        assert operator == "P"
+        return body(1)
+
+    def atoms(name, entities, ambient):
+        assert name in {"CoveredOfficer", "AppointedByBoard", "InspectsRegisterAt"}
+        return name == "CoveredOfficer" and ambient == 1
+
+    assert _mixed_typed_truth(definition, domains, atoms, permission, ambient=0) is True
+    assert _mixed_typed_truth(definition, domains, atoms, permission, ambient=1) is False
+    assert _mixed_typed_truth(original, domains, atoms, permission) is False
+    assert _mixed_typed_truth(expanded, domains, atoms, permission) is True
+    for node in (definition, original, expanded):
+        assert _mixed_typed_truth(node, domains, lambda *args: False, permission) is True
+    assert manifest["support_profile"]["head_occurrences_under_modalities_supported"] is True
+    assert manifest["support_profile"]["source_definition_premise_all_times"] is True
+    assert manifest["support_profile"]["pointwise_modal_congruence_premise_required"] is True
+    assert manifest["support_profile"]["opaque_modal_rewrite"] is False
+    assert manifest["proof_status"] == manifest["lean_compilation_status"] == "not_executed"
+    assert not any(manifest["authority"].values())
+    assert len(manifest["preservation_obligations"]) == len(set(manifest["preservation_obligations"])) == 30
+    module = manifest["expected_modules"][-2].replace(".", "/") + ".lean"
+    source = files[module]
+    assert "(hSourceDefinition : ∀ u : Nat," in source
+    assert "(hModalCongruence :" in source and 'hModalCongruence "deontic:P"' in source
+    assert "hSourceDefinition modalTime" in source
+    assert "example : ∀" in source
+    assert "propext" not in source and "funext" not in source
+    validate = shared.validate_reviewed_source_bound_definition_realization_corpus_v2
+    assert validate(offered, preservation, graph, admission, *args, **options,
+        expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(offered)) == offered
+    files[module] = source.replace("hSourceDefinition modalTime", "hSourceDefinition t", 1)
+    assert files[module] != source
+    altered = reviewed_preservation_reseal_fixture_v2(offered, manifest, files)
+    with pytest.raises(ValueError):
+        validate(altered, preservation, graph, admission, *args, **options,
+            expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(altered))
+
+
+def test_mixed_preservation_binds_the_reviewed_nested_definition_choice():
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    case = fixture.mixed_base.__wrapped__(admission_owner, None)
+    dependent, first, alternative = fixture._competing_definition_fixture(case)
+    dependent_id = dependent["unit_id"]
+    compared = []
+    for parent in (first, alternative):
+        parent_id = parent["unit_id"]
+        dependent["parent_unit_ids"] = [parent_id]
+        case["preparation"] = fixture.prepare(admission_owner, case)
+        fixture.refresh_signed_reviews(case, admission_owner)
+        fixture.assert_signatures_valid(case)
+        admission = fixture.assess(admission_owner, case)
+        assert admission["semantic_use_eligible"] is admission["fixture_only"] is True
+        args, kwargs = fixture.fixture.reviewed_assessment_arguments_v2(admission_owner, case)
+        admission_sha = admission_owner.norm_content_adjudication_sha256(admission)
+        graph = graph_owner.build_reviewed_norm_graph_v3(
+            admission, *args, expected_admission_sha256=admission_sha, **kwargs,
+        )
+        graph_sha = graph_owner.norm_definition_graph_sha256(graph)
+        control = dict(admission=admission, admission_sha=admission_sha, graph=graph,
+                       graph_sha=graph_sha, args=args, kwargs=kwargs)
+        prepared = reviewed_source_use_prepare_fixture(control, 3)
+        assert reviewed_source_use_validate_fixture(control, 3, prepared) == prepared
+        manifest = prepared.to_dict()
+        graph_ast, = [row for row in graph["ast_records"] if row["unit_id"] == dependent_id]
+        ir = json.loads(graph_ast["ast_json"])
+        link, = [row for row in ir["definition_uses"] if row["use_unit_id"] == dependent_id]
+        assert link["definition_unit_id"] == parent_id
+        assert link["target_typed_paths"] == ["/root/arguments/0/arguments/1"]
+        assert link["evidence_refs"] == []
+        node_ids = {row["stable_id"]: row["record_cid"] for row in graph["graph"]["nodes"]
+                    if row["node_type"] == "definition_assertion"}
+        selected = [edge["dst_cid"] for edge in graph["graph"]["edges"]
+                    if edge["relation"] == "USES_DEFINITION" and edge["src_cid"] == node_ids[dependent_id]]
+        assert selected == [node_ids[parent_id]]
+        bindings = json.loads(dict(prepared.files)["reviewed-input-bindings.json"])
+        assert bindings["reviewed_graph_sha256"] == graph_sha
+        assert bindings["definition_use_record_cids"] == [
+            row["record_cid"] for row in graph["definition_use_records"]
+        ]
+        unit, = [row for row in manifest["units"] if row["unit_id"] == dependent_id]
+        assert unit["parent_unit_ids"] == [parent_id]
+        assert unit["complete_ir_sha256"] == graph_ast["ast_sha256"] == sha(canonical_dag_json_bytes(ir))
+        assert unit["graph_ast_record_cid"] == graph_ast["record_cid"]
+        assert unit["source_use_binding"]["complete_ir_sha256"] == unit["complete_ir_sha256"]
+        child = json.loads(dict(prepared.files)[unit["child_manifest_path"]])
+        assert child["source_use_binding"] == unit["source_use_binding"]
+        assert child["source_use_binding_sha256"] == unit["source_use_binding_sha256"]
+        assert len(manifest["units"]) == 6 and len(manifest["preservation_obligations"]) == 30
+        assert manifest["support_profile"]["cross_unit_definition_application_proved"] is False
+        assert manifest["proof_status"] == manifest["lean_compilation_status"] == "not_executed"
+        assert not any(manifest["authority"].values())
+        compared.append((prepared, control, ir, unit))
+
+    (previous, _, old_ir, old_unit), (current, control, new_ir, new_unit) = compared
+    assert old_ir["typed_expression"] == new_ir["typed_expression"]
+    assert old_unit["source_occurrence_cid"] == new_unit["source_occurrence_cid"]
+    assert old_unit["relational_request_sha256"] == new_unit["relational_request_sha256"]
+    assert old_unit["complete_ir_sha256"] != new_unit["complete_ir_sha256"]
+    assert old_unit["instance_module"] != new_unit["instance_module"]
+    assert shared.reviewed_preservation_corpus_sha256(previous) != shared.reviewed_preservation_corpus_sha256(current)
+    with pytest.raises(ValueError, match="mixed reviewed preservation differs from complete current regeneration"):
+        reviewed_source_use_validate_fixture(control, 3, previous)
+    with pytest.raises(ValueError, match="initial realization requires one complete definition"):
+        shared.prepare_reviewed_definition_realization_corpus_v1(
+            current, control["graph"], control["admission"], *control["args"],
+            expected_preservation_sha256=shared.reviewed_preservation_corpus_sha256(current),
+            expected_graph_sha256=control["graph_sha"],
+            expected_admission_sha256=control["admission_sha"],
+            toolchain=TOOLCHAIN, instance_identity_profile="reviewed-source-use/v1",
+            **control["kwargs"],
+        )

@@ -387,11 +387,38 @@ def evaluate_legal_ir_semantic_equivalence(
     decompiler_right, round_trip_right = _legacy_round_trip_observation(candidate_ir)
     unsupported_left = _legacy_raw_ir_unsupported_paths(reference_ir)
     unsupported_right = _legacy_raw_ir_unsupported_paths(candidate_ir)
-    counterexamples_left = _counterexample_signature(reference, unsupported_left)
-    counterexamples_right = _counterexample_signature(candidate, unsupported_right)
+    reference_reports_scenarios = isinstance(reference, Mapping) and "counterexamples" in reference
+    candidate_reports_scenarios = isinstance(candidate, Mapping) and "counterexamples" in candidate
+    compare_scenarios = reference_reports_scenarios or candidate_reports_scenarios
+    counterexamples_left = _counterexample_signature(
+        reference, unsupported_left, require_collection=compare_scenarios,
+    )
+    counterexamples_right = _counterexample_signature(
+        candidate, unsupported_right, require_collection=compare_scenarios,
+    )
     proof_left = _proof_obligation_signature(reference)
     proof_right = _proof_obligation_signature(candidate)
     proof_delta = float(len(proof_left ^ proof_right))
+    bindings_left = _rule_proof_bindings(reference)
+    bindings_right = _rule_proof_bindings(candidate)
+    reference_binding_count = sum(
+        len(ids) * count for groups in bindings_left.values() for ids, count in groups.items()
+    )
+    candidate_binding_count = sum(
+        len(ids) * count for groups in bindings_right.values() for ids, count in groups.items()
+    )
+    matched_bindings = 0
+    for rule_digest in bindings_left.keys() & bindings_right.keys():
+        left = bindings_left[rule_digest]
+        right = bindings_right[rule_digest]
+        if sum(left.values()) == sum(right.values()) == 1:
+            matched_bindings += len(next(iter(left)) & next(iter(right)))
+        else:
+            # Repeated surfaces have no stable occurrence order. Match the
+            # multiset of complete groups to distinguish splits and reassignments.
+            matched_bindings += sum(len(ids) * count for ids, count in (left & right).items())
+    binding_total = reference_binding_count + candidate_binding_count - matched_bindings
+    binding_score = round(matched_bindings / binding_total, 12) if binding_total else 1.0
 
     scores = {
         STRUCTURAL_EQUIVALENCE: _set_similarity(structural_left, structural_right),
@@ -399,7 +426,7 @@ def evaluate_legal_ir_semantic_equivalence(
             obligations_left,
             obligations_right,
         ),
-        PROOF_OBLIGATION_DELTA_SCORE: _proof_delta_score(proof_left, proof_right),
+        PROOF_OBLIGATION_DELTA_SCORE: min(_proof_delta_score(proof_left, proof_right), binding_score),
     }
     missing: set[str] = set()
     graph_status = "unsupported_graph"
@@ -467,6 +494,10 @@ def evaluate_legal_ir_semantic_equivalence(
                 "candidate": None if counterexamples_right is None else len(counterexamples_right),
                 "reference": None if counterexamples_left is None else len(counterexamples_left),
             },
+            "counterexample_collections_reported": {
+                "candidate": candidate_reports_scenarios,
+                "reference": reference_reports_scenarios,
+            },
             "graph_signature_sizes": {
                 "candidate": None if graph_right is None else len(graph_right),
                 "reference": None if graph_left is None else len(graph_left),
@@ -479,6 +510,11 @@ def evaluate_legal_ir_semantic_equivalence(
                 "candidate": len(proof_right),
                 "reference": len(proof_left),
                 "symmetric_difference": int(proof_delta),
+            },
+            "reported_rule_proof_bindings": {
+                "candidate": candidate_binding_count,
+                "reference": reference_binding_count,
+                "matched": matched_bindings,
             },
             "temporal_window_signature_sizes": {
                 "candidate": len(temporal_right),
@@ -497,6 +533,20 @@ def semantic_equivalence_from_metrics(
 
     source = dict(payload or {})
     reference_ir, candidate_ir = _reference_candidate_pair(source)
+    if reference_ir is _CONFLICTING_IR or candidate_ir is _CONFLICTING_IR:
+        error = "conflicting_raw_ir_aliases"
+    elif (reference_ir is _MISSING) != (candidate_ir is _MISSING):
+        error = "incomplete_raw_ir_pair"
+    else:
+        error = None
+    if error is not None:
+        return SemanticEquivalenceFamilyResult(
+            family=_canonical_family_or_unscoped(family),
+            scores={},
+            missing_metrics=SEMANTIC_EQUIVALENCE_METRICS,
+            evidence_sources=("reported_ir_pair",),
+            detail={"raw_pair_error": error},
+        )
     if reference_ir is not _MISSING and candidate_ir is not _MISSING:
         computed = evaluate_legal_ir_semantic_equivalence(
             reference_ir,
@@ -637,6 +687,7 @@ class _Missing:
 
 
 _MISSING = _Missing()
+_CONFLICTING_IR = object()
 
 
 def _extract_family_payloads(
@@ -676,7 +727,8 @@ def _merge_nested_family_payload(
     for raw_family, raw_metrics in nested.items():
         family = _canonical_family_or_empty(str(raw_family))
         if family in by_family and isinstance(raw_metrics, Mapping):
-            by_family[family].update(dict(raw_metrics))
+            for key, value in raw_metrics.items():
+                _merge_family_entry(by_family[family], key, value)
 
 
 def _merge_flat_family_payload(
@@ -699,8 +751,22 @@ def _merge_flat_family_payload(
                 for alias in aliases:
                     marker = f"{alias}_"
                     if remainder.startswith(marker):
-                        by_family[family][remainder.removeprefix(marker)] = value
+                        _merge_family_entry(by_family[family], remainder.removeprefix(marker), value)
                         break
+
+
+def _merge_family_entry(destination: dict[str, Any], key: str, value: Any) -> None:
+    # Nested raw evidence has the same standing as a flat or top-level alias.
+    if key == "semantic_equivalence":
+        if isinstance(value, Mapping):
+            reference, candidate = _reference_candidate_pair(value)
+            for alias, offered in (("reference_ir", reference), ("candidate_ir", candidate)):
+                if offered is not _MISSING:
+                    destination[alias] = _merge_reported_ir(destination.get(alias, _MISSING), offered)
+    elif key in _REFERENCE_KEYS or key in _CANDIDATE_KEYS:
+        destination[key] = _merge_reported_ir(destination.get(key, _MISSING), value)
+    else:
+        destination[key] = value
 
 
 def _explicit_semantic_scores(payload: Mapping[str, Any]) -> dict[str, float]:
@@ -726,20 +792,34 @@ def _explicit_proof_deltas(payload: Mapping[str, Any]) -> dict[str, float]:
     return {}
 
 
+def _merge_reported_ir(current: Any, offered: Any) -> Any:
+    if current is _MISSING or current is offered:
+        return offered
+    try:
+        # Compare JSON values without Python's bool/int equality or lossy
+        # score rounding. Mapping insertion order has no semantic effect.
+        options = dict(sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        if json.dumps(current, **options) == json.dumps(offered, **options):
+            return current
+    except (TypeError, ValueError, RecursionError):
+        pass
+    return _CONFLICTING_IR
+
+
 def _reference_candidate_pair(payload: Mapping[str, Any]) -> tuple[Any, Any]:
-    reference = _MISSING
-    candidate = _MISSING
-    pair = payload.get("semantic_equivalence")
-    if isinstance(pair, Mapping):
-        reference, candidate = _reference_candidate_pair(pair)
-    for key in _REFERENCE_KEYS:
-        if key in payload:
-            reference = payload[key]
-            break
-    for key in _CANDIDATE_KEYS:
-        if key in payload:
-            candidate = payload[key]
-            break
+    reference = candidate = _MISSING
+    seen = set()
+    while isinstance(payload, Mapping):
+        if id(payload) in seen:
+            return _CONFLICTING_IR, _CONFLICTING_IR
+        seen.add(id(payload))
+        for key in _REFERENCE_KEYS:
+            if key in payload:
+                reference = _merge_reported_ir(reference, payload[key])
+        for key in _CANDIDATE_KEYS:
+            if key in payload:
+                candidate = _merge_reported_ir(candidate, payload[key])
+        payload = payload.get("semantic_equivalence")
     return reference, candidate
 
 
@@ -785,6 +865,8 @@ def _semantic_block_reasons(
 ) -> list[str]:
     reasons: list[str] = []
     for family, result in family_results.items():
+        if result.before.detail.get("raw_pair_error") or result.after.detail.get("raw_pair_error"):
+            reasons.append(f"{family}:invalid_raw_ir_pair")
         if config.require_complete_metrics and result.missing_metrics:
             reasons.append(f"{family}:semantic_equivalence_evidence_missing")
         if result.threshold_failures:
@@ -1024,6 +1106,12 @@ def _structural_signature(value: Any) -> frozenset[str]:
     return frozenset(tokens)
 
 
+def _reported_rule_signature(rule: Mapping[str, Any]) -> str:
+    """Identify reported rule structure independently of its proof labels."""
+    body = {key: value for key, value in rule.items() if key != "proof_obligation_ids"}
+    return _stable_hash(sorted(_structural_signature(body)))
+
+
 def _obligation_signature(value: Any) -> frozenset[str]:
     obligations: set[str] = set()
 
@@ -1118,10 +1206,13 @@ def _obligation_signature(value: Any) -> frozenset[str]:
 
 def _counterexample_signature(
     value: Any, unsupported_paths: Sequence[str],
+    *, require_collection: bool,
 ) -> frozenset[str] | None:
     if any(path.startswith(("/counterexamples:", "/counterexamples/")) for path in unsupported_paths):
         return None
     if not isinstance(value, Mapping) or "counterexamples" not in value:
+        if require_collection:
+            return None
         return frozenset(_contextual_values(value, ("counterexample", "cex", "witness_model")))
     # Keep each reported obligation joined to its typed assignment. Scenario
     # order and the insertion order of variables have no scoring significance.
@@ -1347,7 +1438,7 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
             window = rule.get("temporal_window")
             if not isinstance(window, Mapping) or not window:
                 continue
-            signature = _stable_hash(sorted(_structural_signature(rule)))
+            signature = _reported_rule_signature(rule)
             counts[signature] = counts.get(signature, 0) + 1
             windows.add(f"rule-bound:{signature}:{counts[signature]}")
     return frozenset(windows)
@@ -1382,6 +1473,25 @@ def _proof_obligation_signature(value: Any) -> frozenset[str]:
 
     visit(value)
     return frozenset(_normalize_scalar(item) for item in proof_ids if item)
+
+
+def _rule_proof_bindings(value: Any) -> dict[str, Counter[frozenset[str]]]:
+    """Group exact reported proof IDs by occurrence of each legacy rule surface."""
+    rules = value.get("rules") if isinstance(value, Mapping) else None
+    bindings: dict[str, Counter[frozenset[str]]] = {}
+    if not isinstance(rules, Sequence) or isinstance(rules, (str, bytes, bytearray)):
+        return bindings
+    for rule in rules:
+        if not isinstance(rule, Mapping):
+            continue
+        labels = rule.get("proof_obligation_ids")
+        if not isinstance(labels, Sequence) or isinstance(labels, (str, bytes, bytearray)):
+            continue
+        identifiers = frozenset(label for label in labels if type(label) is str and label.strip())
+        if identifiers:
+            rule_digest = _reported_rule_signature(rule)
+            bindings.setdefault(rule_digest, Counter())[identifiers] += 1
+    return bindings
 
 
 def _contextual_values(value: Any, key_markers: Sequence[str]) -> set[str]:
@@ -2610,7 +2720,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     This compares literal structure/custody; it authenticates no producer,
     reference, legal relationship, syntax family, split or governing definition.
     V4 requires one shared reviewed context-set commitment and checks the
-    selected endpoint scopes against the independent formal payloads.
+    selected endpoint scopes against the independent formal payloads. The
+    complete index handoff must carry the exact source/formal context union.
     Index-conditioned availability requires the complete V4 handoff and its
     independently selected checkpoint-wire digest. Without the handoff,
     availability is measured relative to the supplied candidate bank.
@@ -2691,6 +2802,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
              and type(index.get('formal_row_count')) is int
              and index['formal_row_count'] == len(endpoints),
              'complete index endpoint roster required')
+        sources = index.get('source_endpoints')
+        need(type(sources) is list and type(index.get('source_row_count')) is int
+             and index['source_row_count'] == len(sources),
+             'complete index source endpoint roster required for context verification')
         for endpoint in endpoints:
             need(type(endpoint) is dict and identity(endpoint.get('id'))
                  and endpoint['id'] in bank and endpoint['id'] not in indexed_endpoints,
@@ -2700,6 +2815,13 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                  'index endpoint formal payload differs from independent candidate')
             check_v4_context(endpoint, bank[key], 'index endpoint')
             indexed_endpoints[key] = endpoint
+        from ...logic.formalization.autoencoder import alignment_relation_declarations as relations
+
+        context_pin = relations._reviewed_context_set_sha256(
+            index.get('context_set'), {'source': sources, 'formal': endpoints},
+        )
+        need(context_pin == index['context_set_sha256'],
+             'index context-set digest differs from complete endpoint scopes')
 
     pair_cases=[dict(case_id='pair:'+str(i)+':'+str(j),reference=ref,candidate=candidate,outcome='complete')
                 for i,ref in enumerate(refs.values()) for j,candidate in enumerate(bank.values())]

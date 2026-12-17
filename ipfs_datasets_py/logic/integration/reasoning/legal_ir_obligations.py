@@ -220,6 +220,26 @@ class LegalIRProofObligation:
         }
 
 
+def _selected_graph_document_hashes(obligations: Iterable[LegalIRProofObligation]) -> tuple[Any, ...]:
+    """Capture declared graph source identities before proof producers run."""
+    return tuple(
+        obligation.metadata["document_hash"]
+        for obligation in obligations
+        if obligation.kind == "knowledge_graph_edge_typing" and "document_hash" in obligation.metadata
+    )
+
+
+def _require_graph_document_hashes(expected_hashes: tuple[Any, ...], sample_or_document: Any) -> None:
+    """Verify the supplied graph source using the generator's document identity."""
+    if not expected_hashes:
+        return
+    document = _document(sample_or_document)
+    observed_hash = _document_hash(document, _sample_id(sample_or_document)) if document is not None else None
+    if any(type(expected) is not str or not expected or expected != observed_hash
+           for expected in expected_hashes):
+        raise ValueError("proof document does not match the selected graph obligation")
+
+
 def _obligation(
     *,
     sample_id: str,

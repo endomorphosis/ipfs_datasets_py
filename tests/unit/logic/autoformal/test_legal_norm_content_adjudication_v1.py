@@ -363,6 +363,30 @@ def test_public_current_observations_invalidate_dependencies_without_replacing_o
     assert_unapplied(report)
 
 
+def test_public_corrected_support_cannot_leave_historical_typed_answers_current(owner, fixtures, case):
+    support_id = fixtures["content"].supporting_ref(case)["artifact_id"]
+    retained = case["response_inputs"]["evidence_artifacts"][support_id]
+    current = case["adjudication"]["evidence_artifacts"]
+    assert current[support_id] == retained
+    current[support_id] = b"Corrected fictional context supersedes the original evidence."
+
+    report = assess(owner, case)
+
+    original = report["original_typed_assessment"]
+    assert wire(original) == wire(case["typed_assessment"])
+    assert original["counts"]["authenticated_typed_responses"] == 2
+    assert case["response_inputs"]["evidence_artifacts"][support_id] == retained
+    rechecked = report["current_typed_assessment"]
+    assert rechecked["raw_norm_assessment"]["authenticated_evidence_count"] == 2
+    assert rechecked["counts"]["authenticated_typed_responses"] == 0
+    assert all("supporting evidence missing, changed or self-referential" in row["content_blockers"]
+               for row in rechecked["response_results"])
+    assert report["common_body_authenticated_under_selected_trust"] is True
+    assert report["current_source_prerequisites_satisfied"] is False
+    assert report["adjudication_prerequisites_satisfied_under_selected_trust"] is False
+    assert_unapplied(report)
+
+
 def test_public_absent_declaration_keeps_complete_population_pending_without_inventing_choices(owner, case):
     case["adjudication"]["reviews"] = []
     report = assess(owner, case, declaration_artifact_id=None,
@@ -1195,6 +1219,39 @@ def test_reviewed_v2_source_or_ir_payload_cannot_replace_independent_process_evi
     assert report["semantic_use_eligible"] is False
 
 
+@pytest.mark.parametrize("schema", [
+    "legal-parent-norm-content-response/v1",
+    "legal-parent-norm-content-collection/v1",
+    "legal-parent-norm-content-answer-variant/v1",
+    "legal-parent-norm-content-pending-question/v1",
+    "legal-parent-norm-response-evidence/v1",
+    "legal-parent-norm-response-population/v1",
+    "legal-mixed-parent-norm-content-response/v1",
+    "legal-mixed-parent-norm-content-collection/v1",
+    "legal-mixed-parent-norm-content-answer-variant/v1",
+    "legal-mixed-parent-norm-content-pending-question/v1",
+    "legal-mixed-parent-norm-response-evidence/v1",
+    "legal-mixed-parent-norm-response-population/v1",
+])
+def test_reviewed_v2_unsigned_parent_documents_cannot_replace_independent_process_evidence(
+        owner, reviewed_case_v2, schema):
+    case = reviewed_case_v2
+    identity = "fixture:unsigned-parent-process-alias"
+    raw = wire({"schema": schema})
+    case["evidence"][identity] = raw
+    attachment = {"artifact_id": identity, "sha256": sha(raw)}
+    for claim in case["reviews"]:
+        for obligation in claim["context_closure"]["obligations"]:
+            obligation["evidence_refs"] = [obligation["evidence_refs"][0], deepcopy(attachment)]
+    reviewed_resign_v2(case)
+
+    report = assess_reviewed_fixture_v2(owner, case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert report["semantic_use_eligible"] is False
+    assert report["blockers"] == ["whole_body_and_independent_process_evidence_required_for_each_review_obligation"]
+    assert report["permitted_uses"] == []
+
+
 # Complete candidate syntax uses a single explicitly fictional, unreviewed
 # provision. It does not synthesize a three-unit review, signer or approval.
 def complete_candidate_fixture_v1():
@@ -1734,6 +1791,31 @@ def test_candidate_mixed_v3_delegates_genuine_many_sorted_lowering_without_autho
     assert candidate == original
 
 
+@pytest.mark.parametrize("version, profile", [(1, "object"), (2, "object"), (3, "object"), (3, "mixed")])
+def test_candidate_validation_refuses_non_boolean_legacy_modal(owner, complete_candidate_v1,
+        mixed_candidate_v3, version, profile):
+    from tests.unit.logic.autoformal import test_legal_relational_norm_v1 as fixtures
+
+    if profile == "mixed":
+        candidate, known = mixed_candidate_v3
+        sort = fixtures.OBJECT
+    else:
+        candidate = complete_candidate_v1
+        known = {"known_source_binding": candidate["source_binding"],
+                 "known_governing_context": candidate["governing_context"]}
+        if version > 1:
+            known["known_selection_context"] = caller_selection_fixture_v2()
+        sort = fixtures.signatures.LogicSort("Bool", kind="parametric", arguments=(fixtures.OBJECT,))
+    node = next(node for _, node in fixtures._mixed_typed_nodes(candidate["typed_expression"]["root"])
+                if node["kind"] == "extension")
+    node["sort"] = sort.to_dict()
+    fixtures._mixed_reseal_expression({"expression": candidate["typed_expression"]})
+    validators = (owner.validate_complete_norm_candidate_v1,
+                  owner.validate_complete_norm_candidate_v2, owner.validate_complete_norm_candidate_v3)
+    with pytest.raises(owner.CompleteNormCandidateUnsupportedError, match="legacy modal result must be exact Bool"):
+        validators[version - 1](candidate, **known)
+
+
 def test_candidate_mixed_v3_preserves_legacy_refusals(owner, mixed_candidate_v3):
     candidate, known = mixed_candidate_v3
     with pytest.raises(owner.CompleteNormCandidateUnsupportedError):
@@ -1851,6 +1933,21 @@ def reviewed_repeated_permission_source_v2(case, mutation):
         identity["release_id"] += ":separately-reviewed-legal-release"
     elif mutation == "different_edition":
         identity["edition"] += ":separately-reviewed-legal-edition"
+    elif mutation == "bom_release":
+        identity["release_id"] = "\ufeff" + identity["release_id"]
+    elif mutation == "zero_width_provision":
+        identity["provision_id"] += "\u200b"
+    elif mutation == "padded_source":
+        # A distinct provision avoids a duplicate-occurrence refusal hiding
+        # the leading space on the source identifier.
+        identity = {key: alternate_old[key] for key in identity}
+        identity["source_id"] = " " + identity["source_id"]
+    elif mutation == "padded_release":
+        identity["release_id"] += "\u00a0"
+    elif mutation == "padded_edition":
+        identity["edition"] += " "
+    elif mutation == "padded_provision":
+        identity["provision_id"] = "\t" + identity["provision_id"]
     relabeled_repackage = mutation in (
         "repackaged_source_id", "overlapping_repackage_source_id",
         "different_unaligned_view_across_source_ids",
@@ -1936,6 +2033,12 @@ def reviewed_refresh_signed_preparation_v2(owner, case):
 
 
 @pytest.mark.parametrize("mutation,reason", [
+    ("bom_release", "unpadded source identity"),
+    ("zero_width_provision", "unpadded source identity"),
+    ("padded_source", "unpadded source identity"),
+    ("padded_release", "unpadded source identity"),
+    ("padded_edition", "unpadded source identity"),
+    ("padded_provision", "unpadded source identity"),
     ("duplicate_repackage", "logical source occurrence"),
     ("overlapping_repackage", "overlapping logical source"),
     ("repackaged_source_id", "logical source occurrence"),

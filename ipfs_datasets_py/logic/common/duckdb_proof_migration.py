@@ -39,6 +39,7 @@ from ..backends.cache_protocol import (
 from ..backends.results import ResultAuthority, ResultStatus
 from ..families.models import EvidenceAuthority
 from ..ir_core.claims import FrozenMap
+from .proof_cache import decode_proof_cache_json
 from .duckdb_proof_store import (
     DuckDBProofStore,
     DuckDBProofStoreError,
@@ -416,6 +417,12 @@ def detect_proof_cache_family(
 # ---------------------------------------------------------------------------
 
 
+def _legacy_proof_status(flag: Any) -> str:
+    if type(flag) is not bool:
+        raise ProofMigrationQuarantineError("is_proved must be a boolean")
+    return "proved" if flag else "unknown"
+
+
 def translate_status(value: Any) -> ResultStatus:
     """Map a legacy status token onto :class:`ResultStatus`.
 
@@ -465,6 +472,13 @@ def translate_trust(
     * any other promotion claim is quarantined
     """
 
+    for name, flag in (
+        ("kernel_accepted", kernel_accepted),
+        ("deterministic_trusted", deterministic_trusted),
+    ):
+        if type(flag) is not bool:
+            raise ProofMigrationQuarantineError(f"{name} must be a boolean")
+
     if evidence_authority is not None:
         try:
             resolved_evidence = (
@@ -513,14 +527,15 @@ def translate_trust(
                     )
                 return ProofTrustLevel.INDEPENDENTLY_CHECKABLE
             try:
-                return ProofTrustLevel(text)
+                level = ProofTrustLevel(text)
             except ValueError as error:
                 raise ProofMigrationQuarantineError(
                     f"trust {text!r} is not a closed ProofTrustLevel"
                 ) from error
-        raise ProofMigrationQuarantineError(
-            f"trust {text!r} has no closed mapping"
-        )
+        else:
+            raise ProofMigrationQuarantineError(
+                f"trust {text!r} has no closed mapping"
+            )
 
     if level is ProofTrustLevel.AUTHORITATIVE:
         # Authoritative cannot be inferred from legacy caches.
@@ -530,9 +545,6 @@ def translate_trust(
     if level is ProofTrustLevel.INDEPENDENTLY_CHECKABLE and not (
         kernel_accepted or deterministic_trusted
     ):
-        if family is not None and ProofCacheFamily.parse(family) is ProofCacheFamily.LEGAL_IR:
-            # Legal-IR theorem receipts carry independent checkability.
-            return level
         raise ProofMigrationQuarantineError(
             "independently_checkable trust requires kernel or deterministic proof"
         )
@@ -1255,8 +1267,8 @@ def _iter_json_entry_list(
         return
 
     try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError) as exc:
+        data = decode_proof_cache_json(raw.decode("utf-8"))
+    except ValueError as exc:
         yield RawLegacyRecord(
             record_index=0,
             line_number=getattr(exc, "lineno", 1) or 1,
@@ -1350,8 +1362,8 @@ def _iter_legal_ir_records(
                     continue
                 rec_digest = original_byte_digest(raw)
                 try:
-                    payload = json.loads(raw.decode("utf-8"))
-                except (UnicodeError, json.JSONDecodeError) as exc:
+                    payload = decode_proof_cache_json(raw.decode("utf-8"))
+                except ValueError as exc:
                     yield RawLegacyRecord(
                         record_index=index,
                         line_number=index + 1,
@@ -1495,17 +1507,15 @@ def _normalize_common_like(
     if status_value is None and isinstance(result, Mapping):
         status_value = result.get("status")
         if status_value is None and "is_proved" in result:
-            status_value = "proved" if result.get("is_proved") else "unknown"
-        if status_value is None and "is_proved" in payload:
-            status_value = "proved" if payload.get("is_proved") else "unknown"
+            status_value = _legacy_proof_status(result["is_proved"])
     if status_value is None and "is_proved" in payload:
-        status_value = "proved" if payload.get("is_proved") else "unknown"
+        status_value = _legacy_proof_status(payload["is_proved"])
     status = translate_status(status_value)
 
     trust = translate_trust(
         payload.get("trust") or payload.get("trust_level"),
-        kernel_accepted=bool(payload.get("kernel_accepted")),
-        deterministic_trusted=bool(payload.get("deterministic_trusted")),
+        kernel_accepted=payload.get("kernel_accepted", False),
+        deterministic_trusted=payload.get("deterministic_trusted", False),
         family=family,
     )
 
@@ -1580,7 +1590,7 @@ def _normalize_integration(
     if status_value is None and isinstance(result_data, Mapping):
         status_value = result_data.get("status")
         if status_value is None and "is_proved" in result_data:
-            status_value = "proved" if result_data.get("is_proved") else "unknown"
+            status_value = _legacy_proof_status(result_data["is_proved"])
     status = translate_status(status_value)
 
     # Conflicting TTL: metadata.ttl vs top-level ttl with different values.
@@ -1679,11 +1689,14 @@ def _normalize_hammer(
             f"hammer key cannot be lifted: {error}"
         ) from error
 
+    outcome_payload = dict(outcome_payload)
+    if type(outcome_payload.get("atp_claimed_proof", False)) is not bool:
+        raise ProofMigrationQuarantineError("atp_claimed_proof must be a boolean")
     status = translate_status(outcome_payload.get("status"))
     trust = translate_trust(
         outcome_payload.get("trust"),
-        kernel_accepted=bool(outcome_payload.get("kernel_accepted")),
-        deterministic_trusted=bool(outcome_payload.get("deterministic_trusted")),
+        kernel_accepted=outcome_payload.get("kernel_accepted", False),
+        deterministic_trusted=outcome_payload.get("deterministic_trusted", False),
         family=family,
     )
     created_at = _finite_timestamp(
@@ -1810,11 +1823,9 @@ def _normalize_legal_ir(
 
     if proved:
         status = ResultStatus.PROVED
-        trust = translate_trust(
-            "independently_checkable",
-            family=family,
-        )
+        # Only a replayed bound record above supplies this evidence.
         evidence = EvidenceAuthority.INDEPENDENTLY_CHECKABLE
+        trust = trust_level_from_evidence(evidence)
     else:
         # Artifact cached without theorem proof — advisory only.
         status = ResultStatus.CANDIDATE
@@ -2152,10 +2163,10 @@ class ProofCacheMigrator:
         peek_payload: Mapping[str, Any] | None = None
         if target.is_file():
             try:
-                peek = json.loads(target.read_text(encoding="utf-8"))
+                peek = decode_proof_cache_json(target.read_text(encoding="utf-8"))
                 if isinstance(peek, Mapping):
                     peek_payload = peek
-            except (OSError, UnicodeError, json.JSONDecodeError):
+            except (OSError, ValueError):
                 peek_payload = None
 
         parsed_family = detect_proof_cache_family(

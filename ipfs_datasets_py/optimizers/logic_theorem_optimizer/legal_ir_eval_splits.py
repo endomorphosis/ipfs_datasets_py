@@ -337,6 +337,20 @@ def _date_value(value: Any) -> date | None:
     return None
 
 
+def _source_span_offset(value: Any) -> int | None:
+    if value is None:
+        return None
+    if type(value) is int and value >= 0:
+        return value
+    if type(value) is str:
+        token = value.strip()
+        if not token:
+            return None
+        if re.fullmatch(r"\+?[0-9]+", token):
+            return int(token)
+    raise ValueError("source span offsets must be nonnegative integers")
+
+
 def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
     raw_span = _get(sample, "source_span", "span", default=None)
     start: Any = _get(sample, "span_start", "source_start", "char_start", "start", default=None)
@@ -361,18 +375,18 @@ def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
             default="",
         )
     )
-    try:
-        resolved_start = int(start) if start is not None and start != "" else None
-        resolved_end = int(end) if end is not None and end != "" else None
-    except (TypeError, ValueError):
-        resolved_start = None
-        resolved_end = None
+    resolved_start = _source_span_offset(start)
+    resolved_end = _source_span_offset(end)
+    if (resolved_start is None) != (resolved_end is None) or (
+        resolved_start is not None and resolved_end is not None and resolved_start >= resolved_end
+    ):
+        raise ValueError("source span requires a complete nonempty half-open range")
     return source_id, resolved_start, resolved_end, span_id
 
 
 def _source_span_key(sample: Any) -> str:
     source_id, start, end, span_id = _source_span(sample)
-    if start is not None and end is not None:
+    if source_id and start is not None and end is not None:
         return f"{source_id}:{start}:{end}"
     if span_id:
         return f"{source_id}:{span_id}"
@@ -750,20 +764,30 @@ class LegalIRSplitManifest:
             if isinstance(item, Mapping)
         )
         assignments = payload.get("assignments")
+        samples_by_split = payload.get("samples_by_split")
+        projected_assignments = {}
+        conflicts: dict[str, list[str]] = defaultdict(list)
+        if isinstance(samples_by_split, Mapping):
+            for split, sample_ids in samples_by_split.items():
+                for sample_id in _sequence_strings(sample_ids):
+                    conflicts[sample_id].append(str(split))
+                    projected_assignments[sample_id] = str(split)
+        projected_conflicts = {
+            sample_id: tuple(dict.fromkeys(splits))
+            for sample_id, splits in conflicts.items()
+            if len(set(splits)) > 1
+        }
+        if "assignments" in payload and "samples_by_split" in payload:
+            if (
+                not isinstance(assignments, Mapping)
+                or not isinstance(samples_by_split, Mapping)
+                or projected_conflicts
+                or projected_assignments != {str(key): str(value) for key, value in assignments.items()}
+            ):
+                raise ValueError("LegalIR split assignment views disagree")
         if not isinstance(assignments, Mapping):
-            samples_by_split = payload.get("samples_by_split", {})
-            assignments = {}
-            conflicts: dict[str, list[str]] = defaultdict(list)
-            if isinstance(samples_by_split, Mapping):
-                for split, sample_ids in samples_by_split.items():
-                    for sample_id in _sequence_strings(sample_ids):
-                        conflicts[sample_id].append(str(split))
-                        assignments[sample_id] = str(split)
-            assignment_conflicts = {
-                sample_id: tuple(dict.fromkeys(splits))
-                for sample_id, splits in conflicts.items()
-                if len(set(splits)) > 1
-            }
+            assignments = projected_assignments
+            assignment_conflicts = projected_conflicts
         else:
             raw_conflicts = payload.get("assignment_conflicts", {})
             assignment_conflicts = (
@@ -1305,7 +1329,11 @@ def authorize_legal_ir_split_use(
                         })
                         continue
         if not sample_ids:
-            source_key = _source_span_key(item)
+            try:
+                source_key = _source_span_key(item)
+            except ValueError:
+                disallowed.append({"reason": "invalid_source_span", "item_index": item_index})
+                continue
             sample_ids = tuple(
                 example.sample_id
                 for example in resolved.examples
@@ -1423,8 +1451,6 @@ def split_guard_from_payload(payload: Mapping[str, Any]) -> LegalIRSplitGuardRes
                 if not agrees:
                     return LegalIRSplitGuardResult(passed=False)
     except (TypeError, ValueError):
-        if not paired:
-            raise
         return LegalIRSplitGuardResult(passed=False)
 
     # Saved restrictions are cumulative. A producer can include an inline

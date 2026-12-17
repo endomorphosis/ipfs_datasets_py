@@ -73,6 +73,7 @@ from threading import RLock
 import time
 import logging
 import json
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -107,6 +108,33 @@ except ImportError:
 IPFS_BACKEND_AVAILABLE: bool | None = None  # None = not yet probed
 IPFSBackedRemoteCache = None  # type: ignore
 get_ipfs_backend = None  # type: ignore
+
+
+def decode_proof_cache_json(text: str) -> Any:
+    """Decode persisted JSON without duplicate fields or non-finite numbers."""
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate proof cache JSON key")
+            result[key] = value
+        return result
+
+    def finite_number(literal: str) -> float:
+        number = float(literal)
+        if not math.isfinite(number):
+            raise ValueError("non-finite number in proof cache JSON")
+        return number
+
+    try:
+        return json.loads(
+            text,
+            object_pairs_hook=unique_object,
+            parse_constant=finite_number,
+            parse_float=finite_number,
+        )
+    except RecursionError as exc:
+        raise ValueError("excessive proof cache JSON nesting") from exc
 
 
 def _probe_ipfs_backend() -> bool:
@@ -431,7 +459,7 @@ class ProofCache:
         if not path.exists():
             return
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = decode_proof_cache_json(path.read_text(encoding="utf-8"))
             if not isinstance(payload, dict):
                 raise ValueError("proof cache payload must be an object")
             if payload.get("schema_version") != _PERSISTENCE_SCHEMA_VERSION:
@@ -462,7 +490,7 @@ class ProofCache:
                     self.cache[entry.cid] = entry
                     loaded += 1
                 self.stats["persistence_loads"] += loaded
-        except (OSError, TypeError, ValueError, KeyError, json.JSONDecodeError) as exc:
+        except (OSError, TypeError, ValueError, KeyError) as exc:
             self.stats["persistence_errors"] += 1
             logger.warning(
                 "Ignoring unreadable proof cache persistence file %s: %s",
@@ -520,8 +548,8 @@ class ProofCache:
         if not path.exists():
             return payload
         try:
-            existing = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            existing = decode_proof_cache_json(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
             return payload
         if (
             not isinstance(existing, dict)
@@ -3122,8 +3150,8 @@ class UnifiedProofShadowRepository:
                 f"legacy JSON import source is not a file: {target}"
             )
         try:
-            payload = json.loads(target.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            payload = decode_proof_cache_json(target.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
             raise ProofJSONCompatibilityError(
                 f"legacy JSON import unreadable ({target}): {exc}"
             ) from exc
@@ -3431,10 +3459,8 @@ class UnifiedProofShadowRepository:
             "status": status,
             "trust_level": trust_level,
             "outcome_kind": str(getattr(entry, "outcome_kind", "") or ""),
-            "kernel_accepted": bool(getattr(entry, "kernel_accepted", False)),
-            "deterministic_trusted": bool(
-                getattr(entry, "deterministic_trusted", False)
-            ),
+            "kernel_accepted": getattr(entry, "kernel_accepted", False) is True,
+            "deterministic_trusted": getattr(entry, "deterministic_trusted", False) is True,
             "envelope_content_id": str(
                 getattr(envelope, "content_id", "")
                 or getattr(entry, "envelope_content_id", "")
@@ -3960,10 +3986,8 @@ class UnifiedProofShadowRepository:
                 family = family_for_backend(parsed)
                 resolved_trust = translate_trust(
                     trust_level,
-                    kernel_accepted=bool(write_kwargs.get("kernel_accepted")),
-                    deterministic_trusted=bool(
-                        write_kwargs.get("deterministic_trusted")
-                    ),
+                    kernel_accepted=write_kwargs.get("kernel_accepted", False),
+                    deterministic_trusted=write_kwargs.get("deterministic_trusted", False),
                     family=family,
                 )
                 outcome = outcome_kind_for_status(resolved_status)
