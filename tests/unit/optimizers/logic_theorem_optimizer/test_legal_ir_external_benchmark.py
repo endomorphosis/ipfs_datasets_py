@@ -1545,3 +1545,55 @@ def test_external_benchmark_requires_consistent_boolean_round_trip_claims(claims
         assert result.block_reasons == ("decompiler_round_trip_failed",)
     assert report.external_validity_score == (1.0 if accepted else 0.5)
     assert report.to_dict()["external_validity"]["packet_count"] == 2
+
+
+@pytest.mark.parametrize(
+    ("kind", "term", "output", "accepted"),
+    [
+        pytest.param("required", "may", "The mayoral agency shall file.", False, id="actor-name"),
+        pytest.param("required", "must", "The agency may file the mustard report.", False, id="unrelated-word"),
+        pytest.param("required", "may not", "The agency may notify council.", False, id="negation-prefix"),
+        pytest.param("required", "may file", "The agency may filekeeper notices.", False, id="phrase-end"),
+        pytest.param("required", "must", "The agency mustn't file.", False, id="straight-contraction"),
+        pytest.param("required", "must", "The agency mustn’t file.", False, id="curly-contraction"),
+        pytest.param("required", "can", "The agency can't file.", False, id="short-contraction"),
+        pytest.param("required", "may", "The agency may\u0338 file.", False, id="combining-mark"),
+        pytest.param("required", "may", "The agency may-not file.", False, id="hyphenated-negation"),
+        pytest.param("forbidden", "shall", "The Shallot board may file.", True, id="forbidden-name-prefix"),
+        pytest.param("forbidden", "may not", "The agency may notify council.", True, id="forbidden-negation-prefix"),
+        pytest.param("forbidden", "shall", "The agency SHALL file.", False, id="forbidden-standalone"),
+        pytest.param("required", "may", "The agency MAY, after notice, file.", True, id="standalone-punctuation"),
+        pytest.param("required", "shall not represent", 'The rule says “SHALL NOT REPRESENT.”', True, id="literal-phrase"),
+        pytest.param("required", "may may", "The actor xmay may may file.", True, id="second-overlapping-match"),
+        pytest.param("required", "conflict", "The conflicted party gives consent.", True, id="legacy-thematic-fragment"),
+    ],
+)
+def test_external_benchmark_modal_terms_require_complete_words(kind, term, output, accepted):
+    from dataclasses import replace
+
+    packet, control = _packets()
+    expectation = replace(
+        packet.decompiler_expectations,
+        required_terms=(term,) if kind == "required" else (),
+        forbidden_terms=(term,) if kind == "forbidden" else (),
+    )
+    packet = replace(packet, decompiler_expectations=expectation)
+    prediction = {**_prediction(packet), "packet_digest": packet.digest, "decompiled_text": output}
+
+    report = evaluate_external_legal_expert_benchmark(
+        (packet, control), [prediction, _prediction(control)]
+    )
+    result, retained = report.packet_results
+    reason = (
+        "decompiler_missing_required_terms"
+        if kind == "required"
+        else "decompiler_forbidden_terms_present"
+    )
+    assert result.accepted is accepted
+    assert result.block_reasons == (() if accepted else (reason,))
+    detail = result.detail["decompiler_expectations"]
+    assert detail["missing_required_terms"] == ([term] if not accepted and kind == "required" else [])
+    assert detail["forbidden_terms_present"] == ([term] if not accepted and kind == "forbidden" else [])
+    assert retained.accepted
+    assert report.accepted is accepted
+    assert report.external_validity_score == (1.0 if accepted else 0.5)
