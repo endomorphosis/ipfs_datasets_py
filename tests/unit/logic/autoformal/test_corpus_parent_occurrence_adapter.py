@@ -961,3 +961,39 @@ def test_bounded_json_rejects_oversized_key_and_unpaired_surrogate(owner):
         owner._plain({"x" * 4097: None}, 8192)
     with pytest.raises(contracts.CorpusContractError, match="valid UTF8 JSON strings"):
         owner._plain(["\ud800"], 8192)
+
+
+def test_original_json_budget_replay_needs_no_bulk_reserialization(owner, monkeypatch):
+    raw = '{"z": -0.0, "α": {"text": "quoted\\n資料📖", "ordinates": [1, false, null, 5e-90]}}'
+    value = json.loads(raw)
+    maximum = len(canonical(value))
+    def refuse_bulk(value, *args, **kwargs):
+        if type(value) in (dict, list):
+            pytest.fail("decoded original report was serialized again during validation")
+        return original_dumps(value, *args, **kwargs)
+
+    original_dumps = owner.json.dumps
+    with monkeypatch.context() as patch:
+        patch.setattr(owner.json, "dumps", refuse_bulk)
+        observed = owner._load(raw.encode("utf-8"), maximum)
+    assert canonical(observed) == canonical(value)
+    with pytest.raises(contracts.CorpusContractError, match="byte bound"):
+        owner._load(raw.encode("utf-8"), maximum - 1)
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        (b'{"text":1,"text":2}', "duplicate original report JSON key"),
+        (b'{"text":NaN}', "non-finite original report JSON"),
+        (b'{"text":1e309}', "finite JSON number required"),
+        (b'{"text":9223372036854775808}', "bounded ordinary JSON integer"),
+        (b'{"text":"\\ud800"}', "valid UTF8 JSON strings"),
+        (('{"' + '界' * 1366 + '":null}').encode("utf-8"), "ordinary bounded JSON keys"),
+        (b'{"text":' + b'[' * 50 + b'0' + b']' * 50 + b'}', "complete JSON node/depth bound"),
+        (b'[1,2]', "original report must be a JSON object"),
+    ],
+)
+def test_original_json_validation_retains_exact_refusals(owner, raw, message):
+    with pytest.raises(contracts.CorpusContractError, match=message):
+        owner._load(raw, 10000)

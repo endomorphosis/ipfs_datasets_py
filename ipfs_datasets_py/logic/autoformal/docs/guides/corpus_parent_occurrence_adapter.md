@@ -78,6 +78,15 @@ controls, keys and syntax before bulk serialization; replay inputs also respect
 the remaining aggregate input budget. These are input/serialization bounds rather than absolute
 process-memory or cryptographic-distribution guarantees.
 
+The original report reader validates the complete parsed tree against its
+canonical byte limit without serializing that tree again. It still rejects
+duplicate keys, non-finite numbers, invalid UTF-8 and excessive nesting.
+The encoder uses the same canonical output and checks its byte length
+against preflight accounting. Non-ASCII strings are checked in small
+UTF-8 chunks, so the preflight does not allocate a full encoded copy of a
+source string. Raw report pins and the independent canonical owner digest
+retain their existing checks.
+
 `validate_parent_occurrence_corpus` takes the original independent inputs again,
 regenerates the collection and compares its complete ordered contents. Individual
 record seals and a repaired manifest alone cannot establish correct membership.

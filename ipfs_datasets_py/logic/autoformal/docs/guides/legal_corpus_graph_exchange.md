@@ -245,7 +245,7 @@ later can distinguish predicates that agree at that time. Both
 place their candidate `Officer` predicate inside permission, with the
 governing-definition choice still unset.
 
-The nonphysical source-bound V2 path accepts explicit
+Source-bound definition realization accepts explicit
 `definition_application_profile="modal-whole-norm-definition-expansion/v1"`
 with `instance_identity_profile="reviewed-source-use/v1"`. For a selected
 occurrence inside an obligation, permission or prohibition, the generated
@@ -253,12 +253,16 @@ theorem assumes the original source definition at every time. A second
 premise says that the same modal operator preserves equivalence between
 bodies that agree pointwise. Both premises are theorem arguments. The
 generated project preserves the original operator, argument roles, binder
-scope and selected source paths. Pass the same profile selection through
-preparation, build, receipt serialization and packet replay.
+scope and selected source paths.
 
-Physical release and incremental realization keep their existing profiles.
-Qualification of the new recorded premises through installed Lean remains
-pending.
+For physical preparation, select both profiles in the V4 replay request and
+pass the same profiles to the realization API. Supply the separately pinned
+signed source-binding inputs and the original physical request and digest.
+The preparation retains the physical law, paired-span and entity evidence,
+and reports Lean compilation and proof status as `not_executed`. The
+existing nonphysical Native route takes the same explicit profile through
+build, receipt serialization and packet replay. Physical modal proof and
+corpus admission remain pending.
 
 To evaluate a newer source-binding trust generation, include
 `current_source_binding_trust` in `current_review`. Supply the separate
@@ -294,6 +298,29 @@ exposure hashes do not capture the changed governing interpretation.
 Replay admission at callback entry and exit. A rejected result cannot
 undo an external side effect that the callback already performed.
 Keep any update provisional until validation succeeds.
+
+### Replay the signed V4 source binding from the CLI
+
+Supply the replay envelope encoded with the existing parent replay byte
+codec. The file SHA256 authenticates the serialized envelope, including
+its original byte leaves. The separate input commitment binds the
+hydrated source input used by the coordinator. Obtain both from the
+selected source replay rather than substituting one for the other.
+
+```bash
+python -B -m scripts.ops.legal_ir.validate_uscode_corpus_release validate-closure \
+  --profile reviewed-source-use-whole-norm-physical-source-replay/v1 \
+  --request "$REQUEST" --request-sha256 "$REQUEST_SHA256" \
+  --bound-component-inputs "$BOUND_SOURCE_REPLAY" \
+  --bound-component-inputs-sha256 "$BOUND_SOURCE_FILE_SHA256" \
+  --bound-component-inputs-commitment-sha256 "$BOUND_SOURCE_INPUT_SHA256"
+```
+
+To select a current physical review, supply the existing `--current-review`
+and `--current-review-sha256` pair. The coordinator replays the original
+signed binding and verifies the selected current review. Revoked source
+review trust stops source-bound replay. A successful local replay leaves
+model, Native Lean, and corpus admission authority unchanged.
 
 ### Replaying retained V4 inputs
 

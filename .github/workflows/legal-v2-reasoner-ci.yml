@@ -832,6 +832,10 @@ jobs:
           tests/unit/logic/autoformal/test_legal_official_markup_context.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_uscode_source_census.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_uscode_archive_reconciliation.py \
+          tests/unit/logic/autoformal/test_corpus_parent_occurrence_adapter.py::test_original_json_budget_replay_needs_no_bulk_reserialization \
+          tests/unit/logic/autoformal/test_corpus_parent_occurrence_adapter.py::test_original_json_validation_retains_exact_refusals \
+          tests/unit/logic/autoformal/test_corpus_parent_occurrence_adapter.py::test_bounded_json_counts_exact_canonical_string_bytes \
+          tests/unit/logic/autoformal/test_corpus_parent_occurrence_adapter.py::test_bounded_json_rejects_oversized_key_and_unpaired_surrogate \
           -q --tb=short --junitxml=legal-source-census-context-junit.xml
       if: ${{ matrix.group == 'contracts' }}
     - name: Run Hammer and proof-feedback trust boundaries

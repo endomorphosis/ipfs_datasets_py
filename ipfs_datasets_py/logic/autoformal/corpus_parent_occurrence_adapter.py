@@ -116,8 +116,8 @@ def _limits(value):
 _JSON_ASCII_ESCAPE = re.compile(r'["\\\x00-\x1f]')
 
 
-def _plain(value, maximum):
-    """Separate report/collection bounds never enlarge common sealed records."""
+def _validated_json_size(value, maximum):
+    """Validate the complete plain tree and count its canonical UTF-8 bytes."""
     remaining = MAX_JSON_NODES
     remaining_bytes = maximum
 
@@ -128,33 +128,28 @@ def _plain(value, maximum):
             _fail("complete JSON byte bound exceeded before serialization")
 
     def string(item, *, key=False):
-        # Each code point requires at least one JSON byte. Refuse before making
-        # a UTF8 or escaped-string copy, then account exactly without allocation.
-        if len(item) + 2 > remaining_bytes or key and len(item) > 4096:
+        nonlocal remaining_bytes
+        # Each code point needs at least one byte. Count only expansions
+        # after charging the unescaped length and both quote delimiters.
+        utf8_size = len(item)
+        if utf8_size + 2 > remaining_bytes or key and utf8_size > 4096:
             _fail("complete JSON string/key byte bound exceeded before encoding")
-        consume(2)  # quotation delimiters
-        if item.isascii():
-            # Scan only the characters that expand on the wire. Leave the
-            # byte limit in force before allocating an encoded string.
-            consume(len(item))
-            for match in _JSON_ASCII_ESCAPE.finditer(item):
-                consume(1 if match.group() in '\"\\\b\f\n\r\t' else 5)
-            return
-        utf8_size = 0
-        for char in item:
-            code = ord(char)
-            if 0xD800 <= code <= 0xDFFF:
-                _fail("valid UTF8 JSON strings required")
-            width = 1 if code <= 0x7F else 2 if code <= 0x7FF else 3 if code <= 0xFFFF else 4
-            utf8_size += width
-            if key and utf8_size > 4096:
-                _fail("ordinary bounded JSON keys required")
-            if char in ('"', "\\") or char in "\b\f\n\r\t":
-                consume(2)
-            elif code < 0x20:
-                consume(6)  # canonical \u00XX escape
-            else:
-                consume(width)
+        remaining_bytes -= utf8_size + 2
+        if not item.isascii():
+            # Exact UTF-8 lengths from bounded scratch space. In particular,
+            # do not allocate a complete encoded copy of a source string.
+            for offset in range(0, len(item), 512):
+                chunk = item[offset:offset + 512]
+                try:
+                    extra = len(chunk.encode("utf-8")) - len(chunk)
+                except UnicodeEncodeError:
+                    _fail("valid UTF8 JSON strings required")
+                utf8_size += extra
+                if key and utf8_size > 4096:
+                    _fail("ordinary bounded JSON keys required")
+                consume(extra)
+        for match in _JSON_ASCII_ESCAPE.finditer(item):
+            consume(1 if match.group() in '\"\\\b\f\n\r\t' else 5)
 
     def visit(item, depth):
         nonlocal remaining
@@ -162,20 +157,16 @@ def _plain(value, maximum):
         if depth > MAX_JSON_DEPTH or remaining < 0:
             _fail("complete JSON node/depth bound exceeded")
         if type(item) is dict:
-            consume(2)
-            for index, (key, child) in enumerate(item.items()):
+            count = len(item)
+            consume(2 + count + max(0, count - 1))  # braces, colons and commas
+            for key, child in item.items():
                 if type(key) is not str:
                     _fail("ordinary bounded JSON keys required")
-                if index:
-                    consume(1)
                 string(key, key=True)
-                consume(1)
                 visit(child, depth + 1)
         elif type(item) is list:
-            consume(2)
-            for index, child in enumerate(item):
-                if index:
-                    consume(1)
+            consume(2 + max(0, len(item) - 1))  # brackets and commas
+            for child in item:
                 visit(child, depth + 1)
         elif type(item) is str:
             string(item)
@@ -186,7 +177,7 @@ def _plain(value, maximum):
         elif type(item) is float:
             if not math.isfinite(item):
                 _fail("finite JSON number required")
-            consume(len(json.dumps(item, allow_nan=False)))
+            consume(len(repr(item)))  # finite floats use this spelling in json.dumps
         elif item is None:
             consume(4)
         elif type(item) is bool:
@@ -194,8 +185,14 @@ def _plain(value, maximum):
         elif item is not None and type(item) is not bool:
             _fail("plain JSON required; custom readers and callbacks are refused")
 
+    visit(value, 0)
+    return maximum - remaining_bytes
+
+
+def _plain(value, maximum):
+    """Separate report/collection bounds never enlarge common sealed records."""
     try:
-        visit(value, 0)
+        size = _validated_json_size(value, maximum)
         raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
                          allow_nan=False).encode("utf-8")
     except (TypeError, ValueError, UnicodeError, RecursionError, OverflowError) as error:
@@ -204,7 +201,7 @@ def _plain(value, maximum):
         raise contracts.CorpusContractError("bounded finite UTF8 JSON required") from error
     if len(raw) > maximum:
         _fail("complete JSON byte bound exceeded; no truncation")
-    if len(raw) != maximum - remaining_bytes:
+    if len(raw) != size:
         _fail("incremental JSON byte accounting differs from canonical encoding")
     return raw
 
@@ -223,8 +220,8 @@ def _load(raw, maximum):
 
     try:
         result = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
-        _plain(result, maximum)
-    except (ValueError, UnicodeError, RecursionError) as error:
+        _validated_json_size(result, maximum)
+    except (TypeError, ValueError, UnicodeError, RecursionError, OverflowError) as error:
         if isinstance(error, contracts.CorpusContractError):
             raise
         raise contracts.CorpusContractError("invalid original report JSON bytes") from error

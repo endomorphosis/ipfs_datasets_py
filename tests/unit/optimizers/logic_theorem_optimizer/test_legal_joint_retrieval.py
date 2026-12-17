@@ -1155,6 +1155,41 @@ def test_reviewed_v4_source_query_preparation_retains_authenticated_context_set(
 
 
 
+@pytest.mark.parametrize("near_duplicate", [False, True], ids=["unrelated", "punctuation-alias"])
+def test_reviewed_v4_dense_replay_checks_heldout_overlap_without_split_profile(
+        reviewed_fixture_owner, near_duplicate):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    owner = reviewed_fixture_owner
+    training = owner.fixtures.reviewed_pair_fixture_v4()
+    training_text = training["preparation_inputs"]["source_lane"]["rows"][0]["input"]["source_text"]
+    query = {"id": "query:reviewed-v4-dense-overlap", "split_sample_id": "sample:reviewed-v4-dense-overlap",
+             "source_text": training_text + "!" if near_duplicate else "Lunar catalogues count stellar clusters."}
+    case, query, lane, expected = _reviewed_structural_query_fixture(
+        owner, training, query=query, admission_version="v4")
+    manifest = splits.LegalIRSplitManifest.from_mapping(case["preparation_inputs"]["split_manifest"])
+    assert manifest.metadata == {"fixture_only": True}
+    assert splits.validate_legal_ir_eval_splits(manifest).passed
+    if near_duplicate:
+        train_hash, train_terms = splits.legal_ir_split_source_fingerprint(training_text, metadata=manifest.metadata)
+        query_hash, query_terms = splits.legal_ir_split_source_fingerprint(query["source_text"], metadata=manifest.metadata)
+        assert query_hash != train_hash and query_terms == train_terms
+
+    args, options = owner.reviewed_mask_arguments_v2(training)
+    fitted = retrieval.train_reviewed_retriever_v4(*args, **options, steps=0, joint_dimension=8)
+    assert fitted["report"]["optimizer_steps"] == 0
+    checkpoint = fitted["checkpoint"]
+    ranker = retrieval.ReviewedLegalJointRetriever(
+        checkpoint, expected_checkpoint_sha256=retrieval.checkpoint_digest(checkpoint))
+    if near_duplicate:
+        with pytest.raises(ValueError, match="heldout and TRAIN share a near-duplicate source group"):
+            _structural_call(ranker, owner, case, query, lane, expected, top_k=6, mode="raw")
+    else:
+        result = _structural_call(ranker, owner, case, query, lane, expected, top_k=6, mode="raw")
+        assert result["query_split_guard_verified"] and result["retrieved_count"] == 1
+        assert len(result["rows"][0]["retrieved_ids"]) == 6
+
+
 def test_reviewed_lexical_baseline_abstains_on_source_without_tokens(
         reviewed_trained, reviewed_fixture_owner, reviewed_case, monkeypatch):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import frame_bm25_selector as lexical

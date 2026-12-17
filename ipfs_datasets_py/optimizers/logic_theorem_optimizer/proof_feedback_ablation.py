@@ -23,6 +23,7 @@ from ...logic.integration.reasoning.legal_ir_learned_guidance import (
 from ...logic.integration.reasoning.legal_ir_proof_feedback import (
     LegalIRProofFeedbackRecord,
     ProofFeedbackVersions,
+    canonical_proof_feedback_json,
     carries_typed_proof_feedback,
     proof_feedback_content_digest,
 )
@@ -43,6 +44,7 @@ from .trusted_feedback_trainer import (
 
 
 PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-proof-feedback-causal-ablation-v1"
+_CAUSAL_ABLATION_ID_PREFIX: Final = "lir-proof-feedback-causal-ablation-"
 NO_FEEDBACK_ARM: Final = "none"
 HAMMER_ONLY_ARM: Final = "hammer"
 VERIFIED_LEANSTRAL_HAMMER_ARM: Final = "verified_leanstral_hammer"
@@ -198,6 +200,7 @@ class ProofFeedbackAblationReport(_SerializableMapping):
     schema_version: str = TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION
     baseline_state_sha256: str = ""
     metric_tolerance: float = 0.0
+    identity_descriptor: Mapping[str, Any] = field(default_factory=dict, repr=False)
 
     @property
     def heldout_benefit(self) -> bool:
@@ -219,6 +222,8 @@ class ProofFeedbackAblationReport(_SerializableMapping):
         reasons = self.block_reasons
         if not reasons and not _causal_measurements_match(self):
             reasons = ("causal_measurements_mismatch",)
+        if not reasons and _causal_training_input_digests(self) is None:
+            reasons = ("causal_input_identity_mismatch",)
         return TrustedFeedbackAblationEvidence(
             ablation_id=self.ablation_id,
             holdout_id=self.holdout_id,
@@ -258,6 +263,7 @@ class ProofFeedbackAblationReport(_SerializableMapping):
             "heldout_sample_ids": list(self.heldout_sample_ids),
             "holdout_id": self.holdout_id,
             "holdout_isolated": self.holdout_isolated,
+            "identity_descriptor": json.loads(canonical_proof_feedback_json(self.identity_descriptor)),
             "metric_deltas": {
                 str(key): round(float(value), 12)
                 for key, value in sorted(self.metric_deltas.items())
@@ -481,7 +487,8 @@ def run_proof_feedback_ablation(
     if math.isfinite(candidate_mean):
         evidence_candidate = candidate_mean
     return ProofFeedbackAblationReport(
-        ablation_id="lir-proof-feedback-causal-ablation-" + _stable_hash(descriptor)[:24],
+        ablation_id=_CAUSAL_ABLATION_ID_PREFIX + _stable_hash(descriptor)[:24],
+        identity_descriptor=descriptor,
         holdout_id=holdout_id,
         primary_metric=primary_metric,
         baseline_state_sha256=baseline_state_sha256,
@@ -671,6 +678,74 @@ def _metric_improvement(
     before = _metric_value(baseline, metric)
     after = _metric_value(candidate, metric)
     return before - after if metric in _LOWER_IS_BETTER else after - before
+
+
+def _causal_training_input_digests(
+    report: ProofFeedbackAblationReport | Mapping[str, Any],
+) -> dict[str, str] | None:
+    """Recover the ordered input commitments used to issue this causal report."""
+    typed = isinstance(report, ProofFeedbackAblationReport)
+    get = (lambda name, default=None: getattr(report, name, default)) if typed else report.get
+    descriptor = get("identity_descriptor")
+    if not isinstance(descriptor, Mapping):
+        return None
+    # The runner uses int(config.repeat_count) before the report rounds metrics.
+    # Preserve the configured value in the ID and replay its execution count.
+    try:
+        repeat_count = int(descriptor.get("repeat_count"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    descriptor = _json_ready(descriptor)
+    exact_fields = (
+        "holdout_id", "minimum_improvement", "primary_metric", "training_sample_ids",
+        "heldout_sample_ids", "baseline_state_sha256",
+    )
+    if (
+        get("ablation_id") != _CAUSAL_ABLATION_ID_PREFIX + _stable_hash(descriptor)[:24]
+        or any(name not in descriptor or descriptor[name] != _json_ready(get(name))
+               for name in exact_fields)
+        or descriptor.get("arms") != list(PROOF_FEEDBACK_ABLATION_ARMS)
+        or descriptor.get("metric_tolerance", 0.0) != _json_ready(get("metric_tolerance", 0.0))
+        or type(get("repeat_control_margins")) not in (list, tuple)
+        or repeat_count != len(get("repeat_control_margins"))
+    ):
+        return None
+
+    source_hashes: list[set[str]] = []
+    input_digests: list[dict[str, str]] = []
+    for ids_key, sources_key, input_key in (
+        ("training_sample_ids", "training_sources", "training_input_digests"),
+        ("heldout_sample_ids", "holdout_sources", "heldout_input_digests"),
+    ):
+        ids, sources, digests = descriptor[ids_key], descriptor.get(sources_key), descriptor.get(input_key)
+        if (type(ids) is not list or type(sources) is not list or type(digests) is not list
+                or not ids or len(ids) != len(sources) or len(ids) != len(digests)):
+            return None
+        roster: dict[str, str] = {}
+        hashes: set[str] = set()
+        for row, digest in zip(sources, digests, strict=True):
+            if (type(row) is not list or len(row) != 2 or type(row[0]) is not str
+                    or not row[0] or row[0] in roster or not _is_input_sha256(digest)
+                    or type(row[1]) is not list or not row[1]):
+                return None
+            roster[row[0]] = digest
+            for source in row[1]:
+                if (type(source) is not list or len(source) != 2
+                        or source[0] not in ("normalized_text", "text", "source_text")
+                        or not _is_input_sha256(source[1])):
+                    return None
+                hashes.add(source[1])
+        if sorted(roster) != ids:
+            return None
+        source_hashes.append(hashes)
+        input_digests.append(roster)
+    if source_hashes[0] & source_hashes[1] or input_digests[0].keys() & input_digests[1].keys():
+        return None
+    return input_digests[0]
+
+
+def _is_input_sha256(value: Any) -> bool:
+    return type(value) is str and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
 
 
 def _causal_measurements_match(report: ProofFeedbackAblationReport | Mapping[str, Any]) -> bool:

@@ -625,10 +625,8 @@ def _build_validated_native(preparation, validated, *, replay,
             _need(_reviewed_realization_source_binding(manifest, source_bound=bound_physical)
                   == _reviewed_realization_source_binding(receipt_binding, source_bound=bound_physical),
                   "physical native receipt source history differs from preparation")
-            preparation_domain = (("legal-reviewed-source-bound-physical-definition-realization-preparation/v3",
-                "reviewed-source-bound-joint-source-use-whole-norm-physical-definition-realization/v1")
-                if bound_physical else ("legal-reviewed-physical-definition-realization-preparation/v2",
-                "reviewed-source-use-whole-norm-definition-physical-evidence-realization/v2"))
+            preparation_domain = _reviewed_physical_realization_preparation_domain(
+                bound_physical, definition_application_profile)
             (receipt_schema, receipt_profile), _, _ = _reviewed_physical_native_domains(bound_physical)
             reviewed_domains = {preparation_domain: (receipt_schema,
                 _reviewed_realization_domain(receipt_profile, instance_identity_profile, definition_application_profile))}
@@ -3324,12 +3322,14 @@ def _live_handle_entry(handle, *, reviewed_version=2, instance_identity_profile=
           "explicit closed live handle version required")
     _need(definition_application_profile is None or reviewed_version in (4, 5, 6, 7),
           "whole-norm application requires an explicit realization live handle")
-    if definition_application_profile == "modal-whole-norm-definition-expansion/v1":
-        _need(reviewed_version == 6 and instance_identity_profile == "reviewed-source-use/v1",
-              "modal application requires a nonphysical source-bound live handle with source-use identity")
+    modal = definition_application_profile == "modal-whole-norm-definition-expansion/v1"
+    if modal:
+        _need(reviewed_version in (6, 7) and instance_identity_profile == "reviewed-source-use/v1",
+              "modal application requires a nonphysical source-bound live handle or its signed physical counterpart with source-use identity")
     if reviewed_version in (5, 7):
         _need(instance_identity_profile == "reviewed-source-use/v1"
-              and definition_application_profile == "whole-norm-definition-expansion/v1",
+              and (definition_application_profile == "whole-norm-definition-expansion/v1"
+                   or (reviewed_version == 7 and modal)),
               "physical live handle requires fixed joint source-use whole-norm profiles")
     # This check intentionally precedes every owner import and preparation read.
     _need(type(handle) is _LIVE_HANDLE_CLASS
@@ -3755,7 +3755,7 @@ def _build_verified_reviewed_norm_preservation_native(preparation, graph, admiss
         packet = _live_read_persisted_packet(output_directory, checked, receipt, owners[1],
                                             reviewed_version=reviewed_version, **_reviewed_realization_kwargs(instance_identity_profile, definition_application_profile))
         receipt_hash = _sha(dict(packet)["build-receipt.json"])
-        packet_hash = packet_hasher(packet, **_reviewed_realization_kwargs(instance_identity_profile, definition_application_profile))
+        packet_hash = packet_hasher(packet, **receipt_options)
         old = retained_loader(packet, preparation, graph, admission, *args,
             expected_receipt_sha256=receipt_hash, expected_packet_sha256=packet_hash,
             expected_binary_sha256=receipt["binary_sha256"],
@@ -5288,6 +5288,16 @@ def _reviewed_physical_source_options(bound_component_inputs, expected_bound_com
             "expected_bound_component_inputs_sha256": expected_bound_component_inputs_sha256}
 
 
+def _reviewed_physical_realization_preparation_domain(source_bound, definition_application_profile):
+    if source_bound:
+        profile = ("reviewed-source-bound-joint-source-use-modal-whole-norm-physical-definition-realization/v1"
+            if definition_application_profile == "modal-whole-norm-definition-expansion/v1"
+            else "reviewed-source-bound-joint-source-use-whole-norm-physical-definition-realization/v1")
+        return "legal-reviewed-source-bound-physical-definition-realization-preparation/v3", profile
+    return ("legal-reviewed-physical-definition-realization-preparation/v2",
+            "reviewed-source-use-whole-norm-definition-physical-evidence-realization/v2")
+
+
 def _reviewed_physical_definition_realization_native_policy(shared=None, *, instance_identity_profile=None,
         definition_application_profile=None, source_bound=False):
     _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
@@ -5300,7 +5310,8 @@ def _reviewed_physical_definition_realization_native_policy(shared=None, *, inst
         "legal-reviewed-physical-definition-realization-live-success/v2", "current-reviewed-physical-definition-realization-live-native-owner-success/v2"),
         "closed realization native, retained and live profiles cannot alias another domain")
     _need(instance_identity_profile == "reviewed-source-use/v1"
-          and definition_application_profile == "whole-norm-definition-expansion/v1",
+          and (definition_application_profile == "whole-norm-definition-expansion/v1"
+               or (source_bound and definition_application_profile == "modal-whole-norm-definition-expansion/v1")),
           "physical realization requires fixed joint source-use whole-norm profiles")
     if shared is not None:
         _need((shared.REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2, shared.REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2,
@@ -5309,9 +5320,8 @@ def _reviewed_physical_definition_realization_native_policy(shared=None, *, inst
             "reviewed-source-use-whole-norm-definition-physical-evidence-realization/v2",
             "LegalReviewedDefinitionRealization"), "exact current physical realization source profile required")
         shared._reviewed_physical_realization_policy_v2()
-        shared._reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile)
-        shared._reviewed_definition_realization_policy(instance_identity_profile=instance_identity_profile,
-            definition_application_profile=definition_application_profile, source_bound=source_bound)
+        shared._reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile,
+            source_bound=source_bound)
 
 
 def _reviewed_physical_definition_realization_native_pins(owners, manifest, *, instance_identity_profile="reviewed-source-use/v1",
@@ -5352,8 +5362,7 @@ def _reviewed_physical_definition_realization_native_manifest(manifest, shared, 
     _reviewed_source_use_manifest(manifest, instance_identity_profile)
     _need(instance_identity_profile is not None or "instance_identity_profile" not in manifest,
           "legacy realization cannot acquire source-use identity")
-    schema, profile = ((shared.REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA, shared.REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE)
-        if source_bound else (shared.REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2, shared.REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2))
+    schema, profile = _reviewed_physical_realization_preparation_domain(source_bound, definition_application_profile)
     _need(manifest.get("schema") == schema and manifest.get("profile") == profile,
           "exact reviewed definition realization preparation required")
     source_binding = _reviewed_realization_source_binding(manifest, source_bound=source_bound)
@@ -5391,8 +5400,10 @@ def _reviewed_physical_definition_realization_native_manifest(manifest, shared, 
             definition_application_profile=definition_application_profile)
         identity_payload["definition_applications"] = application["definition_applications"]
     context = manifest.get("physical_context")
+    modal = definition_application_profile == "modal-whole-norm-definition-expansion/v1"
     context_schema, context_profile = (("legal-reviewed-source-bound-physical-realization-context/v3",
-        "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1") if source_bound else
+        ("source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1" if modal
+         else "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1")) if source_bound else
         ("legal-reviewed-physical-realization-context/v2", "source-use-whole-norm-physical-crosswalk-evidence-only/v1"))
     _need(type(context) is dict and context.get("schema") == context_schema and context.get("profile") == context_profile
           and _reviewed_realization_source_binding(context, source_bound=source_bound) == source_binding
@@ -5444,6 +5455,13 @@ def _reviewed_physical_definition_realization_native_manifest(manifest, shared, 
     _need((all(support.get(key) is True for key in application_support) if application
            else not application_support.intersection(support)),
           "exact conditional application support scope required")
+    if modal:
+        crosses_modal = any("/extension/children/0" in path
+                            for row in application["definition_applications"] for path in row["target_typed_paths"])
+        _need(support.get("head_occurrences_under_modalities_supported") is True
+              and support.get("source_definition_premise_all_times") is crosses_modal
+              and support.get("pointwise_modal_congruence_premise_required") is crosses_modal,
+              "exact physical modal application premise scope required")
     _need(support["cross_unit_definition_application_proved"] is False
           and support["implicit_namespace_coercion"] is False and support["opaque_modal_rewrite"] is False
           and support["single_binder_quantifier_nodes_only"] is True
@@ -5523,7 +5541,7 @@ def _reviewed_physical_definition_realization_native_operation(preparation, pres
     callbacks = tuple((name, _live_callable_state(globals()[name])) for name in (
         "_reviewed_physical_definition_realization_native_policy", "_reviewed_mixed_native_policy",
         "_reviewed_physical_definition_realization_native_manifest", "_reviewed_physical_definition_realization_native_operation",
-        "_reviewed_preservation_native_document", "_reviewed_physical_definition_realization_native_pins",
+        "_reviewed_physical_realization_preparation_domain", "_reviewed_preservation_native_document", "_reviewed_physical_definition_realization_native_pins",
         "_reviewed_physical_definition_realization_receipt_binding", "_reviewed_source_use_kwargs",
         "_reviewed_source_use_domain", "_reviewed_source_use_manifest",
         "_reviewed_definition_application_kwargs", "_reviewed_realization_kwargs",
@@ -5664,12 +5682,23 @@ def reviewed_physical_definition_realization_receipt_bytes_v2(receipt, *, instan
     return _wire(receipt, MAX_RECEIPT_BYTES)
 
 
-def reviewed_physical_definition_realization_packet_sha256_v2(packet_files, *, instance_identity_profile="reviewed-source-use/v1", definition_application_profile="whole-norm-definition-expansion/v1"):
+def reviewed_physical_definition_realization_packet_sha256_v2(packet_files, *,
+        instance_identity_profile="reviewed-source-use/v1",
+        definition_application_profile="whole-norm-definition-expansion/v1", source_bound=False):
     _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
-    _need(definition_application_profile not in (
-        "nested-whole-norm-definition-expansion/v1", "modal-whole-norm-definition-expansion/v1"),
-          "selected packet identity requires the nonphysical source-bound realization domain")
+    _need(type(source_bound) is bool, "explicit physical packet domain required")
+    modal = definition_application_profile == "modal-whole-norm-definition-expansion/v1"
+    _need(definition_application_profile != "nested-whole-norm-definition-expansion/v1" and (not modal or source_bound),
+          "selected packet identity requires its explicit source-bound realization domain")
     contents, inventory = _reviewed_physical_retained_packet_v2(packet_files)
+    if modal:
+        raw = contents.get("build-receipt.json")
+        _need(type(raw) is bytes, "original complete modal physical native receipt required")
+        receipt = _parse(raw, MAX_RECEIPT_BYTES)
+        _need(reviewed_physical_definition_realization_receipt_bytes_v2(receipt,
+            instance_identity_profile=instance_identity_profile,
+            definition_application_profile=definition_application_profile, source_bound=True) == raw,
+              "canonical modal physical native receipt required")
     return _sha(_wire(inventory, MAX_RECORD_BYTES))
 
 
@@ -5713,14 +5742,19 @@ def validate_reviewed_physical_definition_realization_native_receipt_v2(receipt_
         instance_identity_profile=instance_identity_profile, definition_application_profile=definition_application_profile)
 
 
-def load_reviewed_physical_definition_realization_native_v2(packet_files, preparation, preservation, graph, admission, *args, physical_request_raw, expected_physical_request_sha256, instance_identity_profile, definition_application_profile, **kwargs):
-    _reviewed_physical_definition_realization_native_policy(instance_identity_profile=instance_identity_profile, definition_application_profile=definition_application_profile)
+def load_reviewed_physical_definition_realization_native_v2(packet_files, preparation, preservation, graph, admission, *args,
+        physical_request_raw, expected_physical_request_sha256, instance_identity_profile, definition_application_profile,
+        bound_component_inputs=None, expected_bound_component_inputs_sha256=None, **kwargs):
+    source_options = _reviewed_physical_source_options(bound_component_inputs, expected_bound_component_inputs_sha256)
+    _reviewed_physical_definition_realization_native_policy(instance_identity_profile=instance_identity_profile,
+        definition_application_profile=definition_application_profile, source_bound=bool(source_options))
     contents, _ = _reviewed_physical_retained_packet_v2(packet_files)
     _need("build-receipt.json" in contents, "original complete realization native receipt required")
     return validate_reviewed_physical_definition_realization_native_receipt_v2(contents["build-receipt.json"],
         preparation, preservation, graph, admission, *args, packet_files=packet_files,
-        physical_request_raw=physical_request_raw, expected_physical_request_sha256=expected_physical_request_sha256, **kwargs,
-        instance_identity_profile=instance_identity_profile, definition_application_profile=definition_application_profile)
+        physical_request_raw=physical_request_raw, expected_physical_request_sha256=expected_physical_request_sha256,
+        instance_identity_profile=instance_identity_profile, definition_application_profile=definition_application_profile,
+        **source_options, **kwargs)
 
 __all__ += ['_reviewed_physical_definition_realization_native_policy', '_reviewed_physical_definition_realization_native_pins', '_reviewed_physical_definition_realization_native_manifest', '_reviewed_physical_definition_realization_receipt_binding', '_reviewed_physical_definition_realization_native_operation', 'validate_reviewed_physical_definition_realization_native_v2', 'build_reviewed_physical_definition_realization_native_v2', 'reviewed_physical_definition_realization_receipt_bytes_v2', 'reviewed_physical_definition_realization_packet_sha256_v2', '_reviewed_physical_definition_realization_validate_adapter', '_reviewed_physical_definition_realization_load_adapter', 'validate_reviewed_physical_definition_realization_native_receipt_v2', 'load_reviewed_physical_definition_realization_native_v2', 'build_verified_reviewed_physical_definition_realization_native_v2', 'load_verified_reviewed_physical_definition_realization_native_v2']
 
@@ -6222,6 +6256,9 @@ def _bind_live_success_independent_guard_v1():
             """Issue this explicit reviewed domain through the shared original live engine."""
             _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
             reviewed_version = (5 if bound_component_inputs is expected_bound_component_inputs_sha256 is None else 7)
+            _need(definition_application_profile != "modal-whole-norm-definition-expansion/v1"
+                  or planned_request is expected_planned_request_sha256 is None,
+                  "physical modal realization requires a whole-project observation without a planned request")
             _need(type(timeout_seconds) in (int, float) and math.isfinite(timeout_seconds)
                   and 0 < timeout_seconds <= 60, "finite compiler timeout in (0,60] required")
             if (entry_guard.__code__ is not entry_code
@@ -6298,6 +6335,9 @@ def _bind_live_success_independent_guard_v1():
             """Join this explicit domain's original live issuance without new execution."""
             _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
             reviewed_version = (5 if bound_component_inputs is expected_bound_component_inputs_sha256 is None else 7)
+            _need(definition_application_profile != "modal-whole-norm-definition-expansion/v1"
+                  or planned_request is expected_planned_request_sha256 is None,
+                  "physical modal realization requires a whole-project observation without a planned request")
             if (globals().get("_live_handle_entry") is not original_handle_entry
                     or original_handle_entry.__code__ is not handle_code
                     or original_handle_entry.__defaults__ is not handle_defaults

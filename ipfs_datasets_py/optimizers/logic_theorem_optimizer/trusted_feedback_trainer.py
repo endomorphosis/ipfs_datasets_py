@@ -250,7 +250,9 @@ class TrustedFeedbackTrainer:
         step = self.config.learning_rate if learning_rate is None else float(learning_rate)
         if not math.isfinite(step) or step < 0.0 or step > self.config.maximum_learning_rate:
             raise ValueError("learning_rate is outside the trusted-feedback bound")
-        ablation, holdout_ids, ablation_train_ids = _ablation_gate(ablation_evidence)
+        from .proof_feedback_ablation import _cohort_input_digests
+
+        ablation, holdout_ids, ablation_train_ids, ablation_input_digests = _ablation_gate(ablation_evidence)
         checked_state = ablation.get("baseline_state_sha256") if self.config.require_ablation else None
         counts = {
             "applied_count": 0,
@@ -404,6 +406,14 @@ class TrustedFeedbackTrainer:
                             target.selected_sample_is_current() and target.selected_proof_is_current()
                         ):
                             block("guardrail_blocked_count", "proof_feedback_current_target_mismatch")
+                            continue
+                    if self.config.require_ablation and ablation_input_digests is not None:
+                        if proof_record is None:
+                            sample = deepcopy(sample)
+                        expected_input_digest = ablation_input_digests.get(sample_id)
+                        if (expected_input_digest is None
+                                or _cohort_input_digests((sample,))[0] != expected_input_digest):
+                            block("guardrail_blocked_count", "ablation_sample_identity_mismatch")
                             continue
                     updated = _apply_bounded_sample_update(
                         self.autoencoder,
@@ -1020,12 +1030,15 @@ def _holdout_labels_agree(payload: Mapping[str, Any]) -> bool:
 
 def _ablation_gate(
     evidence: TrustedFeedbackAblationEvidence | Mapping[str, Any] | None,
-) -> tuple[dict[str, Any], frozenset[str] | None, frozenset[str] | None]:
-    """Return the retained evidence, forbidden holdout IDs and approved TRAIN IDs."""
+) -> tuple[dict[str, Any], frozenset[str] | None, frozenset[str] | None, dict[str, str] | None]:
+    """Return the retained evidence, split IDs and measured TRAIN input digests."""
     if evidence is None:
-        return {}, frozenset(), None
+        return {}, frozenset(), None, None
     # The experiment owner imports this trainer for its isolated control arms.
-    from .proof_feedback_ablation import ProofFeedbackAblationReport, _causal_measurements_match
+    from .proof_feedback_ablation import (
+        _CAUSAL_ABLATION_ID_PREFIX, ProofFeedbackAblationReport,
+        _causal_measurements_match, _causal_training_input_digests,
+    )
 
     payload = (
         evidence.to_dict()
@@ -1035,33 +1048,38 @@ def _ablation_gate(
     heldout_ids = _trusted_feedback_sample_ids(payload.get("heldout_sample_ids", ()))
     training_ids = _trusted_feedback_sample_ids(payload.get("training_sample_ids", ()))
     retained = _json_ready(payload)
+    blocked = retained, heldout_ids, None, None
     if (
         payload.get("schema_version") != TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION
         or not (_holdout_labels_agree(payload) and heldout_ids and training_ids)
         or not training_ids.isdisjoint(heldout_ids)
     ):
-        return retained, heldout_ids, None
+        return blocked
     if not _measured_feedback_guards(
         payload.get("ablation_id"), payload.get("holdout_id"), payload.get("primary_metric"),
         payload.get("metric_deltas"), payload.get("metric_tolerance", 0.0),
         payload.get("block_reasons"),
     ):
-        return retained, heldout_ids, None
+        return blocked
     if not _measured_feedback_benefit(
         payload.get("primary_metric"), payload.get("baseline_primary_value"),
         payload.get("candidate_primary_value"), payload.get("heldout_improvement"),
         payload.get("minimum_improvement"), payload.get("metric_deltas", {}),
     ):
-        return retained, heldout_ids, None
+        return blocked
     # Replay any offered trial measurements instead of reducing a damaged
     # causal report to a standalone aggregate.
-    if any(name in payload for name in (
+    ablation_id = payload.get("ablation_id")
+    causal = isinstance(ablation_id, str) and ablation_id.startswith(_CAUSAL_ABLATION_ID_PREFIX)
+    training_input_digests = None
+    if causal or any(name in payload for name in (
         "report_schema_version", "arm_results", "arms", "repeat_control_margins",
-        "baseline_state_sha256", "per_family_deltas",
+        "baseline_state_sha256", "per_family_deltas", "identity_descriptor",
     )):
+        training_input_digests = _causal_training_input_digests(retained)
         if ("trusted_feedback_ablation_evidence" not in retained
-                or not _causal_measurements_match(retained)):
-            return retained, heldout_ids, None
+                or training_input_digests is None or not _causal_measurements_match(retained)):
+            return blocked
     # Rich causal reports also carry the legacy evidence projection.
     if "trusted_feedback_ablation_evidence" in payload:
         nested = payload["trusted_feedback_ablation_evidence"]
@@ -1072,7 +1090,7 @@ def _ablation_gate(
             or _trusted_feedback_sample_ids(nested.get("training_sample_ids")) != training_ids
             or _trusted_feedback_sample_ids(nested.get("heldout_sample_ids")) != heldout_ids
         ):
-            return retained, heldout_ids, None
+            return blocked
         fields = (
             "ablation_id", "schema_version", "primary_metric", "baseline_primary_value",
             "candidate_primary_value", "heldout_improvement", "minimum_improvement",
@@ -1083,12 +1101,12 @@ def _ablation_gate(
         if "metric_tolerance" in payload or "metric_tolerance" in nested:
             fields += ("metric_tolerance",)
         if not all(key in nested and key in payload for key in fields):
-            return retained, heldout_ids, None
+            return blocked
         projected = retained["trusted_feedback_ablation_evidence"]
         if proof_feedback_content_digest({key: retained[key] for key in fields}) != (
             proof_feedback_content_digest({key: projected[key] for key in fields})
         ):
-            return retained, heldout_ids, None
+            return blocked
     recomputed = (
         payload.get("fixed_sample_set") is True
         and payload.get("holdout_isolated") is True
@@ -1102,7 +1120,7 @@ def _ablation_gate(
         and payload.get("status", "passed") == "passed"
     )
     # Never trust a serialized convenience boolean without recomputing the gate.
-    return retained, heldout_ids, training_ids if recomputed else None
+    return (retained, heldout_ids, training_ids, training_input_digests) if recomputed else blocked
 
 
 def _json_ready(value: Any) -> Any:
