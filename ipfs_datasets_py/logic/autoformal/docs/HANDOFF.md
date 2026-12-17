@@ -5805,6 +5805,20 @@ equal or follow the retained observation time. The attached claim
 preserves its historical compilation evidence. The current closure retains its own qualification,
 including pending proof and zero training and evaluation masks.
 
+To prepare a theorem request after that closure, supply
+`--kernel-request-bounds PATH` and `--kernel-request-bounds-sha256 SHA256`.
+The file contains the four finite `ExecutionBounds` values
+`timeout_ms`, `max_steps`, `max_memory_bytes`, and `max_output_bytes`.
+The request uses the replayed elaborated
+kernel claim and its exact obligation. It preserves the source-definition
+and modal-congruence hypotheses within the proposition and commits to
+the selected closure attachment. The original source request remains
+in its provenance. The response includes the planned request and its
+digest. It carries the existing unqualified kernel JSON profile with
+execution and dispatch qualification set to false. A qualified
+executor and independently measured proof evidence remain prerequisites
+for an affirmative result.
+
 The managed route has software controls with authored Lake results.
 A genuine augmented Lake capture still requires current operator
 admission. A successful type capture leaves proof, legal and training
