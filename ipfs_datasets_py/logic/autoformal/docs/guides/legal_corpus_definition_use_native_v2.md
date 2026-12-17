@@ -54,6 +54,24 @@ premises. It confers no live process identity, fresh execution, proof receipt,
 legal approval or training eligibility. Preserve the log origins separately.
 An ordinary whole-project build alone cannot supply the type probe output.
 
+## Project a conditional modal kernel statement
+
+Use `prepare_retained_source_bound_modal_kernel_claim_v2` with those same
+independent inputs. The selected project determines whether the source norm
+uses first-order logic or mixed temporal deontic logic. The projection
+binds the original instance modules, ordered roles, interpreted definition,
+expanded norm and source occurrences to the type captured for that declaration.
+
+The kernel statement quantifies the definition at all times and pointwise
+congruence of the selected modal operator. These hypotheses occur inside
+the statement. Changing their order, scope, interpretation or bound arguments
+changes the claim. The projection has no separate external assumptions.
+
+For replay, pass the complete projection, its independently selected digest
+and the original inputs to `validate_retained_source_bound_modal_kernel_claim_v2`.
+Validation regenerates the claim. The proof remains pending. Older physical
+claims keep their own profiles and single source-definition premise.
+
 ## CLI4 physical-R controls preserve native and corpus gates — 2026-11-15
 
 The explicit CLI4 profile uses exactly 15 physical-R bodies, one real backends namespace metadata record, original Source42 mapping and the unchanged source-exact importer. Guarded real-parent imports, memory-only pregrant evidence, strict actual child frames and request/plan/profile/guard/PID-birth health joins retain legacy refusals and resource authority.

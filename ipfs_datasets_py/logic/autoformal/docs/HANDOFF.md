@@ -159,6 +159,15 @@ recovered the original component in a fresh process after fixture cleanup.
 The 20 obligations in that retained packet remain uncompiled. The fixture
 has no authority for training, corpus admission or publication.
 
+### Check both premises before preparing a conditional proof
+
+LIR-14 and LIR-21. The [modal kernel projection](guides/legal_corpus_definition_use_native_v2.md#project-a-conditional-modal-kernel-statement)
+now checks both quantified hypotheses in first-order and mixed temporal
+claims. The owning suite passed 133 local cases, including substitutions
+of bound arguments, selected source modules and the expanded norm.
+The test inputs are fictional. No proof receipt, live Lean recheck or
+statutory permission follows from this projection.
+
 ### Read the selected declaration from retained modal evidence
 
 LIR-14 and LIR-21. The [retained type reader](guides/legal_corpus_definition_use_native_v2.md#compare-retained-modal-type-logs-with-the-issued-observation)
