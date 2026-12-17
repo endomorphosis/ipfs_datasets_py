@@ -14,6 +14,7 @@ import os
 import stat
 import sys as _sys
 import types as _types
+from collections import Counter
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from uuid import uuid4
@@ -408,6 +409,8 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
     error = "HF corpus rows differ from the reviewed source"
     selected_ids = {legal_id for legal_id, _ in reviewed_sources}
     remaining = set(reviewed_sources)
+    selected_entry_cids = set()
+    entry_counts = Counter()
     for path in manifest["wire_metadata"]["data_files"][0]["path"]:
         artifact = artifacts[path]
         if artifact["family"] != "corpus":
@@ -425,6 +428,11 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
                     # disposition must agree with the admitted-only family.
                     _need(body.get("admission_status", AdmissionStatus.ADMITTED.value) == AdmissionStatus.ADMITTED.value,
                           "HF default corpus row has a nonadmitted disposition")
+                    entry_cid = row["entry_cid"]
+                    # The corpus inventory counts advertised keys across shards,
+                    # including rows outside this reviewed source selection.
+                    if entry_cid:
+                        entry_counts[entry_cid] += 1
                     payload_id = body.get("legal_id")
                     # A row claiming a reviewed source in either view must
                     # satisfy the complete selected-row binding.
@@ -434,7 +442,8 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
                         continue
                     _need(row["family"] == body.get("family") == "corpus"
                           and hashlib.sha256(raw).hexdigest() == row["record_sha256"]
-                          and body.get("entry_cid") == row["entry_cid"]
+                          and type(entry_cid) is str and bool(entry_cid)
+                          and body.get("entry_cid") == entry_cid
                           and payload_id == row["legal_id"]
                           and type(body.get("source_cid")) is str, error)
                     key = (row["legal_id"], body["source_cid"])
@@ -442,7 +451,10 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
                     _need(body.get("release_point") == manifest["release_point"],
                           error + ": release point differs from the selected manifest")
                     remaining.remove(key)
+                    selected_entry_cids.add(entry_cid)
     _need(not remaining, error)
+    _need(all(entry_counts[entry_cid] == 1 for entry_cid in selected_entry_cids),
+          error + ": duplicate entry CID")
 
 
 def _validate_retained_paired_join_v4(report, inputs, kwargs, *,

@@ -1193,8 +1193,16 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         del corpus_rows[0]
     elif packaged_corpus_variant == "duplicate-reviewed-source":
         corpus_rows.append(dict(corpus_rows[0], entry_cid=cid("duplicate-fictional-viewer-entry")))
-    elif packaged_corpus_variant in ("unselected-addition", "unselected-admitted", "unselected-quarantined"):
-        corpus_rows.append(dict(entry_cid=cid("extra-fictional-viewer-row"),
+    elif packaged_corpus_variant in (
+        "unselected-addition", "unselected-admitted", "unselected-quarantined",
+        "unselected-duplicate-entry-cid",
+    ):
+        extra_entry_cid = (
+            corpus_rows[0]["entry_cid"]
+            if packaged_corpus_variant == "unselected-duplicate-entry-cid"
+            else cid("extra-fictional-viewer-row")
+        )
+        corpus_rows.append(dict(entry_cid=extra_entry_cid,
             legal_id="fixture:extra-provision", text="An unselected fictional provision.",
             source_cid=cid("extra-fictional-viewer-source"), release_point=hf.DEFAULT_APPROVED_RELEASE_POINT))
         if packaged_corpus_variant == "unselected-admitted":
@@ -4752,6 +4760,29 @@ def test_physical_v4_viewer_corpus_may_include_unselected_sources(physical_closu
     context = control["preparation"].to_dict()["physical_context"]
     assert context["physical_source_bindings"]["counts"]["reviewed_units"] == 3
     assert context["native_execution_performed"] is context["release_ready"] is False
+
+
+@pytest.mark.parametrize("variant", [
+    "unselected-addition",
+    "unselected-duplicate-entry-cid",
+])
+def test_physical_v4_requires_unambiguous_selected_viewer_entry_cid(
+    physical_closure_material_v3, variant,
+):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    request = reviewed_physical_whole_norm_control_v2(
+        physical_closure_material_v3, packaged_corpus_variant=variant, derive_realization=False,
+    )
+    raw, pin = request["physical_request_raw"], request["physical_request_sha256"]
+    if variant == "unselected-duplicate-entry-cid":
+        with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ.*duplicate entry CID"):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+        return
+
+    report = release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+    assert report["local_replay_complete"] is True
+    assert report["release_ready"] is report["admitted"] is False
 
 
 @pytest.mark.parametrize("mismatch", [False, True], ids=["extra-source", "hidden-reviewed-source"])
