@@ -1,5 +1,27 @@
 # Current handoff
 
+## Isolate sources in proof-feedback ablation and replay
+
+The causal ablation validates its fixed training and holdout assignments
+with the existing grouped split guard. It checks source text aliases,
+canonical U.S. Code citations, physical spans, near duplicates and declared
+dependencies. The opt-in `unicode-citation/v2` policy groups canonical
+section IDs with display citations and reads document identity from
+explicit source fields. An unknown span range stays grouped with its
+explicit document. Its Title 10 audit refused crossed 2024 and
+119-102 versions of both §§7213 and 7214 under their original custody pins.
+
+The v2 ablation receipt binds the grouped manifest and each measured
+training sample, including its parsed target and feature inputs. The
+trainer verifies the selected sample before committing an update.
+Serialized receipts retain the caller's measured split commitment.
+Partitioned feedback replay
+also checks for contradictory group assignments before filtering. Use a
+selected `partition_policy` when reading one policy from a mixed store.
+Unfiltered archive reads keep the original records and IDs.
+
+[Qualification and Title 10 split audit](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/proof-feedback-grouped-ablation-ZiYp6AaY/CLOSED-grouped-proof-feedback-and-ablation.json)
+
 ## Deliver pending Title 10 source review packets
 
 The existing source-census command now replays pinned XML review exports

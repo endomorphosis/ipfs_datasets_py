@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final, Optional
 
 from ...logic.integration.reasoning.legal_ir_learned_guidance import (
-    TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION,
+    GROUPED_TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION,
     TrustedFeedbackAblationEvidence,
 )
 from ...logic.integration.reasoning.legal_ir_proof_feedback import (
@@ -25,7 +25,14 @@ from ...logic.integration.reasoning.legal_ir_proof_feedback import (
     ProofFeedbackVersions,
     carries_typed_proof_feedback,
 )
-from .legal_ir_eval_splits import _content_hash as _split_source_hash, _get as _split_field
+from .legal_ir_eval_splits import (
+    HOLDOUT_SPLIT,
+    TRAIN_SPLIT,
+    UNICODE_CITATION_GROUPING_POLICY_V2,
+    LegalIREvalSplitConfig,
+    LegalIRSplitManifest,
+    validate_legal_ir_eval_splits,
+)
 from .modal_autoencoder import (
     AdaptiveModalAutoencoder,
     AutoencoderEvaluation,
@@ -36,6 +43,8 @@ from .modal_autoencoder import (
 from .trusted_feedback_trainer import (
     TrustedFeedbackTrainer,
     TrustedFeedbackTrainerConfig,
+    _AblationSourceIdentity,
+    _ablation_source_identity,
 )
 
 
@@ -192,7 +201,10 @@ class ProofFeedbackAblationReport(_SerializableMapping):
     block_reasons: tuple[str, ...] = ()
     metric_deltas: Mapping[str, float] = field(default_factory=dict)
     report_schema_version: str = PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION
-    schema_version: str = TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION
+    schema_version: str = GROUPED_TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION
+    grouped_split_manifest_digest: str = ""
+    grouped_split_violation_kinds: tuple[str, ...] = ()
+    training_source_binding_digests: tuple[tuple[str, str], ...] = ()
 
     @property
     def heldout_benefit(self) -> bool:
@@ -211,6 +223,7 @@ class ProofFeedbackAblationReport(_SerializableMapping):
             and self.source_copy_guard_passed
             and self.symbolic_validity_guard_passed
             and self.metric_guardrails_passed
+            and bool(self.grouped_split_manifest_digest and self.training_source_binding_digests)
             and not self.block_reasons
         )
 
@@ -240,6 +253,9 @@ class ProofFeedbackAblationReport(_SerializableMapping):
             metric_guardrails_passed=self.metric_guardrails_passed,
             block_reasons=self.block_reasons,
             metric_deltas=self.metric_deltas,
+            schema_version=self.schema_version,
+            grouped_split_manifest_digest=self.grouped_split_manifest_digest,
+            training_source_binding_digests=self.training_source_binding_digests,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -251,6 +267,8 @@ class ProofFeedbackAblationReport(_SerializableMapping):
             "block_reasons": list(self.block_reasons),
             "candidate_primary_value": round(self.candidate_primary_value, 12),
             "fixed_sample_set": self.fixed_sample_set,
+            "grouped_split_manifest_digest": self.grouped_split_manifest_digest,
+            "grouped_split_violation_kinds": list(self.grouped_split_violation_kinds),
             "heldout_benefit": self.heldout_benefit,
             "heldout_improvement": round(self.heldout_improvement, 12),
             "heldout_sample_ids": list(self.heldout_sample_ids),
@@ -273,6 +291,7 @@ class ProofFeedbackAblationReport(_SerializableMapping):
             "status": self.status,
             "symbolic_validity_guard_passed": self.symbolic_validity_guard_passed,
             "training_sample_ids": list(self.training_sample_ids),
+            "training_source_binding_digests": dict(self.training_source_binding_digests),
             "trusted_feedback_ablation_evidence": (
                 self.to_trusted_feedback_ablation_evidence().to_dict()
             ),
@@ -297,8 +316,9 @@ def run_proof_feedback_ablation(
     The caller's ``autoencoder`` is never mutated.  All arms start from the same
     generalizable state, train only on ``train_samples``, and are evaluated with
     sample memory disabled by the default evaluator.
-    Isolation checks sample IDs and the split policy's normalized hashes for
-    every declared source text field. The report binds those fields across arms.
+    Isolation checks every declared source text field, then validates both
+    fixed assignments with the existing grouped split guard. The report
+    binds the split inputs across arms and into later training writes.
     """
 
     cohorts = tuple(_feedback_items(value) for value in (
@@ -313,13 +333,36 @@ def run_proof_feedback_ablation(
     holdout_sources = _cohort_source_identity(holdout)
     train_ids = tuple(sorted({sample_id for sample_id, _ in train_sources if sample_id}))
     holdout_ids = tuple(sorted({sample_id for sample_id, _ in holdout_sources if sample_id}))
-    holdout_id = str(cfg.holdout_id or _stable_hash({"holdout_sources": holdout_sources})[:24])
-    fixed_sample_set = bool(holdout_id and holdout_ids) and all(
-        sample_id and fields for sample_id, fields in (*train_sources, *holdout_sources)
+    train_bindings = tuple(sorted((sample_id, binding.digest)
+                                  for sample_id, binding in train_sources))
+    holdout_bindings = tuple(sorted((sample_id, binding.digest)
+                                    for sample_id, binding in holdout_sources))
+    holdout_id = str(cfg.holdout_id or _stable_hash({"holdout_sources": holdout_bindings})[:24])
+    fixed_sample_set = (
+        bool(holdout_id and train_ids and holdout_ids)
+        and len(train_ids) == len(train_sources) and len(holdout_ids) == len(holdout_sources)
+        and all(binding.source_views for _, binding in (*train_sources, *holdout_sources))
     )
-    train_hashes = {digest for _, fields in train_sources for _, digest in fields}
-    holdout_hashes = {digest for _, fields in holdout_sources for _, digest in fields}
+    train_hashes = {digest for _, binding in train_sources for _, digest, _ in binding.source_views}
+    holdout_hashes = {digest for _, binding in holdout_sources for _, digest, _ in binding.source_views}
     holdout_overlap = bool(set(train_ids).intersection(holdout_ids) or train_hashes & holdout_hashes)
+    manifest_digest = ""
+    violation_kinds = ()
+    if fixed_sample_set and not holdout_overlap:
+        split_config = LegalIREvalSplitConfig(citation_grouping_policy=UNICODE_CITATION_GROUPING_POLICY_V2)
+        split_manifest = LegalIRSplitManifest(
+            examples=tuple(binding.example for _, binding in (*train_sources, *holdout_sources)),
+            assignments=dict.fromkeys(train_ids, TRAIN_SPLIT) | dict.fromkeys(holdout_ids, HOLDOUT_SPLIT),
+            config_digest=split_config.digest,
+            metadata={
+                "citation_grouping_policy": split_config.citation_grouping_policy,
+                "near_duplicate_jaccard_threshold": split_config.near_duplicate_jaccard_threshold,
+            },
+        )
+        manifest_digest = split_manifest.digest
+        split_guard = validate_legal_ir_eval_splits(split_manifest)
+        violation_kinds = tuple(sorted({violation.kind for violation in split_guard.violations}))
+        holdout_overlap = not split_guard.passed
     holdout_isolated = fixed_sample_set and not holdout_overlap
 
     def require_fixed_sources():
@@ -359,7 +402,7 @@ def run_proof_feedback_ablation(
             clone = _clone_autoencoder(autoencoder)
             training_report: Mapping[str, Any] = {}
             feedback_for_arm = arm_feedback[arm]
-            if feedback_for_arm:
+            if feedback_for_arm and holdout_isolated:
                 trainer = TrustedFeedbackTrainer(
                     clone,
                     expected_versions=expected,
@@ -485,8 +528,9 @@ def run_proof_feedback_ablation(
         "repeat_count": cfg.repeat_count,
         "training_sample_ids": train_ids,
         "heldout_sample_ids": holdout_ids,
-        "training_sources": train_sources,
-        "holdout_sources": holdout_sources,
+        "grouped_split_manifest_digest": manifest_digest,
+        "training_sources": train_bindings,
+        "holdout_sources": holdout_bindings,
     }
     lower = primary_metric in _LOWER_IS_BETTER
     evidence_candidate = (
@@ -497,7 +541,7 @@ def run_proof_feedback_ablation(
     if math.isfinite(candidate_mean):
         evidence_candidate = candidate_mean
     return ProofFeedbackAblationReport(
-        ablation_id="lir-proof-feedback-causal-ablation-" + _stable_hash(descriptor)[:24],
+        ablation_id="lir-proof-feedback-grouped-ablation-" + _stable_hash(descriptor)[:24],
         holdout_id=holdout_id,
         primary_metric=primary_metric,
         baseline_primary_value=baseline_mean,
@@ -522,6 +566,9 @@ def run_proof_feedback_ablation(
         repeat_control_margins=tuple(repeat_margins),
         block_reasons=tuple(reasons),
         metric_deltas=metric_deltas,
+        grouped_split_manifest_digest=manifest_digest,
+        grouped_split_violation_kinds=violation_kinds,
+        training_source_binding_digests=train_bindings,
     )
 
 
@@ -1032,19 +1079,8 @@ def _sample_id(sample: Any) -> str:
     return str(getattr(sample, "sample_id", "") or getattr(sample, "id", "") or "").strip()
 
 
-def _cohort_source_identity(
-    samples: Sequence[Any],
-) -> tuple[tuple[str, tuple[tuple[str, str], ...]], ...]:
-    rows = []
-    for sample in samples:
-        # The feature trainer and evaluation bridge can use different aliases.
-        hashes = []
-        for field in ("normalized_text", "text", "source_text"):
-            text = _split_field(sample, field)
-            if type(text) is str and text.strip():
-                hashes.append((field, _split_source_hash(text)))
-        rows.append((_sample_id(sample), tuple(hashes)))
-    return tuple(rows)
+def _cohort_source_identity(samples: Sequence[Any]) -> tuple[tuple[str, _AblationSourceIdentity], ...]:
+    return tuple((_sample_id(sample), _ablation_source_identity(sample)) for sample in samples)
 
 
 def _family_metric_mean(

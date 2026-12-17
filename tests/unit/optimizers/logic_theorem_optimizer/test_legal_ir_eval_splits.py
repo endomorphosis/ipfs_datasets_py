@@ -30,6 +30,7 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_eval_splits im
     LegalIRSplitLeakageError,
     LegalIRSplitManifest,
     LegalIRSplitPolicyError,
+    authorize_legal_ir_split_use,
     build_ir_campaign_splits,
     build_legal_ir_eval_splits,
     campaign_samples_from_corpus_root,
@@ -925,6 +926,202 @@ def test_unicode_citation_grouping_keeps_us_section_and_ascii_aliases() -> None:
         citation_grouping_policy=config.citation_grouping_policy,
     )
     assert example.citation_clusters == ("text:model:procedure:act:art:7",)
+
+
+def test_unicode_citation_v2_keeps_canonical_source_alias_out_of_training() -> None:
+    samples = [
+        {"sample_id": "train-edition", "citation": "10 U.S.C. § 7213",
+         "text": "Merchant records stay within municipal storage.", "source_document_id": "fictional-prior"},
+        {"sample_id": "holdout-edition", "citation": "usc:us:10:7213",
+         "text": "Officials approve naval services during deployment.", "source_document_id": "fictional-later"},
+    ]
+
+    def build(policy):
+        config = LegalIREvalSplitConfig(
+            seed="alias-6", train_ratio=0.5, validation_ratio=0.0, canary_ratio=0.0, holdout_ratio=0.5,
+            statute_family_ratio=0.0, jurisdiction_ratio=0.0, temporal_ratio=0.0, citation_grouping_policy=policy,
+        )
+        return build_ir_campaign_splits(samples, config, split_profile="unicode-campaign-split/v1")
+
+    historical = build("unicode-citation/v1")
+    assert historical.digest == "3bf5937132e70ab6346daffbbe211027fa264fc6eaa982bd2785600e9e3126e3"
+    assert historical.assignments == {"train-edition": TRAIN_SPLIT, "holdout-edition": HOLDOUT_SPLIT}
+    assert require_training_split(historical, samples[:1]).passed
+
+    manifest = build("unicode-citation/v2")
+    assert manifest.assignments == dict.fromkeys(historical.assignments, HOLDOUT_SPLIT)
+    assert all(example.citation_clusters == ("usc:10:7213",) for example in manifest.examples)
+    restored = LegalIRSplitManifest.from_mapping(manifest.to_dict())
+    assert restored.digest == manifest.digest
+    assert authorize_legal_ir_split_use(
+        restored, operation=HELDOUT_EVALUATION_OPERATION, items=samples,
+    ).passed
+    for citation in ("usc:us:10:7213", "10 U.S.C. § 7213(a)"):
+        with pytest.raises(LegalIRSplitPolicyError):
+            require_training_split(restored, [{"citation": citation}])
+
+    crossed = {**manifest.to_dict(), "assignments": historical.assignments}
+    with pytest.raises(LegalIRSplitLeakageError):
+        require_training_split(crossed, samples[:1])
+
+
+@pytest.mark.parametrize("identity", [
+    "usc:us:10:7213(a)",
+    "usc:us:10:7213;edition=2024;kind=subsection;subsection=a",
+])
+def test_unicode_citation_v2_groups_canonical_subsections_and_editions(identity) -> None:
+    example = LegalIRSplitExample.from_sample(
+        {"id": "alias", "citations": [identity, "10 USC 7213(b)", "かか\u3099み条例第十条"]},
+        citation_grouping_policy="unicode-citation/v2",
+    )
+    assert example.citation_clusters == ("usc:10:7213", "text:かがみ条例第十条")
+
+
+@pytest.mark.parametrize("identity,expected", [
+    ("usc:us:10:7214", "usc:10:7214"),
+    ("usc:us:10:7213-7214", "usc:10:7213-7214"),
+    ("usc:us:10:7213a", "usc:10:7213a"),
+    ("usc:us:10:7213;note=a", "text:usc:us:10:7213:note:a"),
+    ("usc:us:10:7213;appendix=a", "text:usc:us:10:7213:appendix:a"),
+    ("usc:us:10:7213;granule=x", "text:usc:us:10:7213:granule:x"),
+    ("usc:us:10:7213;schedule=a", "text:usc:us:10:7213:schedule:a"),
+    ("usc:ca:10:7213", "text:usc:ca:10:7213"),
+    ("usc:us:10:7213;edition=2024;edition=2025", "text:usc:us:10:7213:edition:2024:edition:2025"),
+])
+def test_unicode_citation_v2_keeps_other_legal_identities_distinct(identity, expected) -> None:
+    example = LegalIRSplitExample.from_sample(
+        {"id": "alias", "citations": [identity, "10 U.S.C. § 7213"]},
+        citation_grouping_policy="unicode-citation/v2",
+    )
+    assert example.citation_clusters == (expected, "usc:10:7213")
+
+
+def _v2_two_way_config(seed):
+    return LegalIREvalSplitConfig(
+        seed=seed, train_ratio=0.5, validation_ratio=0.0, canary_ratio=0.0, holdout_ratio=0.5,
+        statute_family_ratio=0.0, jurisdiction_ratio=0.0, temporal_ratio=0.0,
+        citation_grouping_policy="unicode-citation/v2",
+    )
+
+
+def test_unicode_citation_v2_does_not_treat_typed_sample_category_as_document() -> None:
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
+
+    train = build_us_code_sample(title="50", section="12", text="The sailors shall deliver maps.")
+    holdout = build_us_code_sample(title="49", section="92", text="The reviewer may announce an award.")
+    assert train.source == holdout.source == "us_code"
+    manifest = build_ir_campaign_splits(
+        [train, holdout], _v2_two_way_config("source-category-12"), split_profile="unicode-campaign-split/v1",
+    )
+    assert all(example.source_span_key == "" and example.source_label == "us_code" for example in manifest.examples)
+    assert manifest.assignments == {train.sample_id: TRAIN_SPLIT, holdout.sample_id: HOLDOUT_SPLIT}
+    assert require_training_split(manifest, [train]).passed
+    assert authorize_legal_ir_split_use(manifest, operation=HELDOUT_EVALUATION_OPERATION, items=[holdout]).passed
+
+
+@pytest.mark.parametrize("locators", [
+    {"source": "us_code"},
+    {"source": "us_code", "span_start": 0, "span_end": 20},
+    {"span_start": 0, "span_end": 20},
+])
+def test_unicode_citation_v2_does_not_group_anonymous_dict_locators(locators) -> None:
+    samples = [
+        {"sample_id": "train-edition", "citation": "10 U.S.C. § 7213",
+         "text": "Merchant records stay within municipal storage.", **locators},
+        {"sample_id": "holdout-edition", "citation": "10 U.S.C. § 7214",
+         "text": "Officials approve naval services during deployment.", **locators},
+    ]
+    manifest = build_legal_ir_eval_splits(samples, _v2_two_way_config("alias-6"))
+    assert all(example.source_span_key == "" for example in manifest.examples)
+    assert manifest.assignments == {"train-edition": TRAIN_SPLIT, "holdout-edition": HOLDOUT_SPLIT}
+    assert require_training_split(manifest, samples[:1]).passed
+    with pytest.raises(LegalIRSplitPolicyError, match="blocks training"):
+        require_training_split(manifest, [locators])
+    legacy = LegalIRSplitExample.from_sample(samples[0], citation_grouping_policy="unicode-citation/v1")
+    if "span_start" in locators:
+        assert legacy.source_span_key == f"{locators.get('source', '')}:0:20"
+    else:
+        assert legacy.source_span_key == locators["source"]
+
+
+def test_unicode_citation_v2_groups_and_authorizes_explicit_physical_spans() -> None:
+    samples = [
+        {"sample_id": "train-edition", "text": "Merchant records stay within municipal storage.",
+         "source_document_id": "fictional-doc", "span_start": 0, "span_end": 20},
+        {"sample_id": "holdout-edition", "text": "Officials approve naval services during deployment.",
+         "source_document_id": "fictional-doc", "span_start": 10, "span_end": 30},
+    ]
+    config = _citation_split_config(citation_grouping_policy="unicode-citation/v2")
+    manifest = build_legal_ir_eval_splits(samples, config)
+    assert manifest.assignments == dict.fromkeys(("train-edition", "holdout-edition"), TRAIN_SPLIT)
+    assert require_training_split(manifest, [{
+        "source": "us_code", "source_document_id": "fictional-doc", "span_start": 0, "span_end": 20,
+    }]).passed
+    with pytest.raises(LegalIRSplitPolicyError, match="blocks training"):
+        require_training_split(manifest, [{"source": "fictional-doc", "span_start": 0, "span_end": 20}])
+    crossed = {**manifest.to_dict(), "assignments": {"train-edition": TRAIN_SPLIT, "holdout-edition": HOLDOUT_SPLIT}}
+    violations = validate_legal_ir_eval_splits(crossed).violations
+    overlap, = violations
+    assert overlap.kind == "source_span" and overlap.key.endswith(":10:20")
+
+    sample = {"sample_id": "explicit-span", "text": "A separate documentary fragment.",
+              "source": "us_code", "source_span_id": "span:q0", "span_start": 0, "span_end": 20}
+    isolated = build_legal_ir_eval_splits([sample], config)
+    assert isolated.examples[0].source_span_key
+    assert require_training_split(isolated, [{"span": {"span_id": "span:q0"}}]).passed
+
+    # Numeric suffixes in opaque, coordinate-free document IDs are not spans.
+    docs = [{"sample_id": row["sample_id"], "text": row["text"],
+             "source_document_id": f"usc:us:10:{7213 + i}"}
+            for i, row in enumerate(samples)]
+    disjoint = build_legal_ir_eval_splits(docs, _v2_two_way_config("alias-6"))
+    assert disjoint.assignments == {"train-edition": TRAIN_SPLIT, "holdout-edition": HOLDOUT_SPLIT}
+    assert disjoint.guard_result().passed
+
+
+@pytest.mark.parametrize("profile", ["generic", "lineage"])
+@pytest.mark.parametrize("locator", [{}, {"source_span_id": "unknown-span"}, {"span_start": 5},
+                                     {"span_start": 8, "span_end": 5}])
+def test_unicode_citation_v2_unknown_range_conflicts_with_explicit_document_spans(profile, locator) -> None:
+    rows = [
+        {"sample_id": "train-edition", "lineage_group_id": "lineage-one",
+         "text": "Merchant records stay within municipal storage.", "source_document_id": "fictional-doc", **locator},
+        {"sample_id": "holdout-edition", "lineage_group_id": "lineage-two",
+         "text": "Officials approve naval services during deployment.", "source_document_id": "fictional-doc",
+         "span_start": 10, "span_end": 30},
+    ]
+    config = _v2_two_way_config("alias-6")
+    manifest = (build_legal_ir_eval_splits(rows, config) if profile == "generic"
+                else build_ir_campaign_splits(rows, config))
+
+    crossed = {**manifest.to_dict(), "assignments": {"train-edition": TRAIN_SPLIT, "holdout-edition": HOLDOUT_SPLIT}}
+    violation, = validate_legal_ir_eval_splits(crossed).violations
+    assert violation.kind == "source_span"
+    assert violation.sample_ids_by_split == {HOLDOUT_SPLIT: ("holdout-edition",), TRAIN_SPLIT: ("train-edition",)}
+    assert manifest.assignments == dict.fromkeys(crossed["assignments"], HOLDOUT_SPLIT)
+    assert manifest.guard_result().passed
+    if "source_span_id" in locator:
+        dependency = {"source_document_id": "fictional-doc", **locator}
+        assert authorize_legal_ir_split_use(
+            manifest, operation=HELDOUT_EVALUATION_OPERATION, items=[dependency],
+        ).passed
+        with pytest.raises(LegalIRSplitPolicyError):
+            authorize_legal_ir_split_use(
+                manifest, operation=HELDOUT_EVALUATION_OPERATION,
+                items=[{**dependency, "source_span_id": "another-span"}],
+            )
+
+
+def test_unicode_citation_v2_preserves_known_disjoint_ranges_in_the_same_document() -> None:
+    rows = [
+        {"sample_id": "train-edition", "text": "Merchant records stay within municipal storage.",
+         "source_document_id": "fictional-doc", "span_start": 0, "span_end": 10},
+        {"sample_id": "holdout-edition", "text": "Officials approve naval services during deployment.",
+         "source_document_id": "fictional-doc", "span_start": 10, "span_end": 30},
+    ]
+    manifest = build_legal_ir_eval_splits(rows, _v2_two_way_config("alias-6"))
+    assert manifest.assignments == {"train-edition": TRAIN_SPLIT, "holdout-edition": HOLDOUT_SPLIT}
+    assert manifest.guard_result().passed
 
 
 @pytest.mark.parametrize("policy", [None, "us-code-section/v2"], ids=["default", "us-code-v2"])

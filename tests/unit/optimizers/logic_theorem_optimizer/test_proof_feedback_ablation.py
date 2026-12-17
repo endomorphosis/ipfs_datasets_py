@@ -160,7 +160,10 @@ def test_ablation_runs_all_matched_arms_and_gates_trainer_writes() -> None:
 
     payload = report.to_dict()
     assert report.report_schema_version == PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION
-    assert payload["schema_version"] == "legal-ir-trusted-feedback-ablation-v1"
+    assert payload["schema_version"] == "legal-ir-trusted-feedback-ablation-v2"
+    evidence = payload["trusted_feedback_ablation_evidence"]
+    assert evidence["grouped_split_manifest_digest"] == report.grouped_split_manifest_digest
+    assert set(evidence["training_source_binding_digests"]) == {train.sample_id}
     assert payload["arms"] == list(PROOF_FEEDBACK_ABLATION_ARMS)
     assert report.production_weight_writes_allowed is True
     assert report.heldout_improvement > 0.02
@@ -276,6 +279,113 @@ def test_ablation_blocks_equal_raw_source_under_distinct_normalized_text():
     assert "train_holdout_overlap" in report.block_reasons
 
 
+@pytest.mark.parametrize("relationship", ["citation_alias", "dependency", "near_duplicate"])
+def test_ablation_blocks_related_sources_with_different_ids_and_text(relationship):
+    first, second = _samples()
+    train, holdout = first.to_dict(), second.to_dict()
+    if relationship == "citation_alias":
+        train["citation"] = "10 U.S.C. § 7213(a)"
+        holdout["citation"] = "usc:us:10:7213"
+    elif relationship == "dependency":
+        train["parent_record_ids"] = holdout["parent_record_ids"] = ["norm:shared-governing-definition"]
+    else:
+        for sample, verb in ((train, "retain"), (holdout, "publish")):
+            wording = (
+                f"The reviewed fictional agency shall {verb} its inventory of all notices, "
+                "records, reports, requests and appeals annually."
+            )
+            sample["text"] = sample["normalized_text"] = wording
+    assert train["sample_id"] != holdout["sample_id"]
+    assert train["text"] != holdout["text"]
+
+    versions = _versions()
+    report = run_proof_feedback_ablation(
+        AdaptiveModalAutoencoder(), [train], [holdout],
+        hammer_feedback=[_hammer(train["sample_id"], versions)],
+        expected_versions=versions, metric_evaluator=_evaluator,
+    )
+
+    kind = {"citation_alias": "citation_cluster", "dependency": "lineage_group",
+            "near_duplicate": "near_duplicate"}[relationship]
+    assert report.fixed_sample_set
+    assert not report.holdout_isolated and not report.production_weight_writes_allowed
+    assert "train_holdout_overlap" in report.block_reasons
+    assert kind in report.grouped_split_violation_kinds
+    assert all(not result.training_report for result in report.arm_results)
+
+
+def test_ablation_detects_group_metadata_mutation_with_fixed_source_text():
+    train, holdout = _samples()
+    training = train.to_dict()
+    training["lineage_group"] = "fixture-training-lineage"
+    protected = holdout.to_dict()
+
+    def change_group(autoencoder, samples, arm, repeat_index):
+        samples[0]["lineage_group"] = training["lineage_group"]
+        return _evaluator(autoencoder, samples, arm, repeat_index)
+
+    with pytest.raises(ValueError, match="ablation source population changed"):
+        run_proof_feedback_ablation(
+            AdaptiveModalAutoencoder(), [training], [protected], metric_evaluator=change_group,
+        )
+
+
+@pytest.mark.parametrize("wire", [False, True], ids=["report", "evidence-wire"])
+def test_ablation_cannot_authorize_updates_on_a_different_source_with_the_same_id(wire):
+    train, holdout = _samples()
+    versions = _versions()
+    report = run_proof_feedback_ablation(
+        AdaptiveModalAutoencoder(), [train], [holdout],
+        hammer_feedback=[_hammer(train.sample_id, versions)],
+        leanstral_feedback=[_leanstral(train.sample_id, versions)],
+        expected_versions=versions, metric_evaluator=_evaluator,
+    )
+    assert report.production_weight_writes_allowed
+    evidence = report.to_trusted_feedback_ablation_evidence().to_dict() if wire else report
+    relabelled = replace(holdout, sample_id=train.sample_id)
+    trainer = TrustedFeedbackTrainer(
+        AdaptiveModalAutoencoder(), expected_versions=versions,
+        config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+    )
+    unchanged = trainer.autoencoder.state.to_dict()
+    refused = trainer.train(
+        [_hammer(train.sample_id, versions)], {train.sample_id: relabelled}, ablation_evidence=evidence,
+    )
+    assert refused.block_reasons == {"ablation_training_source_mismatch": 1}
+    assert refused.applied_count == 0 and trainer.autoencoder.state.to_dict() == unchanged
+    revised_ir = replace(
+        train.modal_ir, formulas=[replace(formula, exceptions=[]) for formula in train.modal_ir.formulas],
+    )
+    assert revised_ir.canonical_hash() != train.modal_ir.canonical_hash()
+    revised_target = replace(train, modal_ir=revised_ir)
+    refused_target = trainer.train(
+        [_hammer(train.sample_id, versions)], {train.sample_id: revised_target}, ablation_evidence=evidence,
+    )
+    assert revised_target.text == train.text
+    assert refused_target.block_reasons == {"ablation_training_source_mismatch": 1}
+    assert trainer.autoencoder.state.to_dict() == unchanged
+    revised_section = replace(train, section="999-different")
+    assert revised_section.citation == train.citation
+    assert revised_section.text == train.text
+    refused_section = trainer.train(
+        [_hammer(train.sample_id, versions)], {train.sample_id: revised_section}, ablation_evidence=evidence,
+    )
+    assert refused_section.block_reasons == {"ablation_training_source_mismatch": 1}
+    assert trainer.autoencoder.state.to_dict() == unchanged
+    downgraded = report.to_trusted_feedback_ablation_evidence().to_dict()
+    downgraded["schema_version"] = "legal-ir-trusted-feedback-ablation-v1"
+    del downgraded["grouped_split_manifest_digest"], downgraded["training_source_binding_digests"]
+    refused_downgrade = trainer.train(
+        [_hammer(train.sample_id, versions)], {train.sample_id: train}, ablation_evidence=downgraded,
+    )
+    assert refused_downgrade.block_reasons == {"heldout_ablation_not_passed": 1}
+    assert trainer.autoencoder.state.to_dict() == unchanged
+    permitted = trainer.train(
+        [_hammer(train.sample_id, versions)], {train.sample_id: train}, ablation_evidence=evidence,
+    )
+    assert permitted.applied_count == 1
+
+
 @pytest.mark.parametrize("holdout_id", ["", "explicit-holdout-id"], ids=["derived", "declared"])
 def test_ablation_identity_binds_heldout_source_content(holdout_id):
     train, holdout = _samples()
@@ -333,6 +443,24 @@ def test_ablation_detects_raw_text_mutation_under_fixed_normalized_text():
     with pytest.raises(ValueError, match="ablation source population changed"):
         run_proof_feedback_ablation(
             AdaptiveModalAutoencoder(), [train], [mutable], metric_evaluator=change_raw_text,
+        )
+    assert observed_arms == [NO_FEEDBACK_ARM]
+
+
+def test_ablation_detects_heldout_embedding_mutation_under_fixed_text_and_target():
+    train, holdout = _samples()
+    mutable = holdout.to_dict()
+    observed_arms = []
+
+    def change_embedding(autoencoder, samples, arm, repeat_index):
+        observed_arms.append(arm)
+        scores = _evaluator(autoencoder, samples, arm, repeat_index)
+        samples[0]["embedding_vector"][0] += 1.0
+        return scores
+
+    with pytest.raises(ValueError, match="ablation source population changed"):
+        run_proof_feedback_ablation(
+            AdaptiveModalAutoencoder(), [train], [mutable], metric_evaluator=change_embedding,
         )
     assert observed_arms == [NO_FEEDBACK_ARM]
 

@@ -34,6 +34,7 @@ LEGAL_IR_LEARNED_GUIDANCE_PROMOTION_SCHEMA_VERSION: Final = "legal-ir-learned-gu
 LEGAL_IR_LEARNED_GUIDANCE_CANARY_SCHEMA_VERSION: Final = "legal-ir-learned-guidance-fixed-canary-v1"
 LEGAL_IR_LEARNED_GUIDANCE_ROLLBACK_SCHEMA_VERSION: Final = "legal-ir-learned-guidance-rollback-v1"
 TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION: Final = "legal-ir-trusted-feedback-ablation-v1"
+GROUPED_TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION: Final = "legal-ir-trusted-feedback-ablation-v2"
 
 _LOWER_IS_BETTER_METRICS = frozenset(
     {
@@ -290,6 +291,8 @@ class TrustedFeedbackAblationEvidence(_SerializableMapping):
     block_reasons: tuple[str, ...] = ()
     metric_deltas: Mapping[str, float] = field(default_factory=dict)
     schema_version: str = TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION
+    grouped_split_manifest_digest: str = ""
+    training_source_binding_digests: tuple[tuple[str, str], ...] = ()
 
     @property
     def heldout_benefit(self) -> bool:
@@ -308,6 +311,8 @@ class TrustedFeedbackAblationEvidence(_SerializableMapping):
             and self.source_copy_guard_passed
             and self.symbolic_validity_guard_passed
             and self.metric_guardrails_passed
+            and (self.schema_version != GROUPED_TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION
+                 or bool(self.grouped_split_manifest_digest and self.training_source_binding_digests))
             and not self.block_reasons
         )
 
@@ -316,7 +321,7 @@ class TrustedFeedbackAblationEvidence(_SerializableMapping):
         return "passed" if self.production_writes_allowed else "blocked"
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "ablation_id": self.ablation_id,
             "baseline_primary_value": round(self.baseline_primary_value, 12),
             "block_reasons": list(self.block_reasons),
@@ -341,6 +346,12 @@ class TrustedFeedbackAblationEvidence(_SerializableMapping):
             "symbolic_validity_guard_passed": (self.symbolic_validity_guard_passed),
             "training_sample_ids": list(self.training_sample_ids),
         }
+        if self.schema_version == GROUPED_TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION:
+            payload.update(
+                grouped_split_manifest_digest=self.grouped_split_manifest_digest,
+                training_source_binding_digests=dict(self.training_source_binding_digests),
+            )
+        return payload
 
 
 _TRUSTED_FEEDBACK_LOWER_IS_BETTER = frozenset(

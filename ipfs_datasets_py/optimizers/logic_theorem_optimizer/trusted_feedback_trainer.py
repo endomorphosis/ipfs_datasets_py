@@ -17,14 +17,16 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import threading
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from enum import Enum
 from typing import Any, Final, Optional
 
 from ...logic.integration.reasoning.legal_ir_learned_guidance import (
+    GROUPED_TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION,
     TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION,
     TrustedFeedbackAblationEvidence,
 )
@@ -39,6 +41,13 @@ from ...logic.integration.reasoning.legal_ir_proof_feedback import (
     proof_feedback_content_digest,
     proof_feedback_sample_digest,
 )
+from .legal_ir_eval_splits import (
+    UNICODE_CITATION_GROUPING_POLICY_V2,
+    LegalIRSplitExample,
+    _content_hash as _split_source_hash,
+    _get as _split_field,
+)
+from .legal_samples import LegalSample
 from .modal_autoencoder import (
     AdaptiveModalAutoencoder,
     build_trusted_hammer_leanstral_feature_bus,
@@ -252,6 +261,7 @@ class TrustedFeedbackTrainer:
         ablation_train_ids = {
             str(value) for value in ablation.get("training_sample_ids", ()) if str(value)
         }
+        source_bindings = ablation.get("training_source_binding_digests", {})
         counts = {
             "applied_count": 0,
             "duplicate_count": 0,
@@ -372,6 +382,13 @@ class TrustedFeedbackTrainer:
                         continue
                     snapshot = self.autoencoder.state.copy()
                     sample = samples_by_id[sample_id]
+                    if self.config.require_ablation and source_bindings:
+                        # Train on the same detached source projection checked
+                        # below, even when an asynchronous caller owns the input.
+                        sample = deepcopy(sample)
+                        if _ablation_source_identity(sample).digest != source_bindings.get(sample_id):
+                            block("guardrail_blocked_count", "ablation_training_source_mismatch")
+                            continue
                     if proof_record is not None:
                         bound_sample_id = (target.sample_id if type(target) is ProofFeedbackTrainingTarget
                                            else proof_record.obligation_id)
@@ -989,6 +1006,47 @@ def _atom(value: Any) -> str:
     return "_".join(str(value or "").strip().lower().replace("-", "_").split())
 
 
+@dataclass(frozen=True)
+class _AblationSourceIdentity:
+    example: LegalIRSplitExample
+    source_views: tuple[tuple[str, str, str], ...]
+    sample_payload_digest: str
+
+    @property
+    def digest(self) -> str:
+        return proof_feedback_content_digest({
+            "split_example": self.example.to_dict(), "source_views": self.source_views,
+            "sample_payload_digest": self.sample_payload_digest,
+        })
+
+
+def _ablation_source_identity(sample: Any) -> _AblationSourceIdentity:
+    projection = LegalIRSplitExample.from_sample(
+        sample, citation_grouping_policy=UNICODE_CITATION_GROUPING_POLICY_V2,
+    )
+    # Training and evaluation can consume different source fields.
+    views = tuple(
+        (name, _split_source_hash(text), hashlib.sha256(text.encode("utf-8")).hexdigest())
+        for name in ("normalized_text", "text", "source_text")
+        if type(text := _split_field(sample, name)) is str and text.strip()
+    )
+    if type(sample) is LegalSample:
+        payload = sample.to_dict()
+    elif isinstance(sample, Mapping):
+        payload = dict(sample)
+    else:
+        payload = {
+            definition.name: _split_field(sample, definition.name)
+            for definition in fields(LegalSample)
+        }
+        payload.update({name: _split_field(sample, name) for name in ("legal_ir", "canonical_ir")})
+    # Mapped and ordinary vectors carry the same float values after detachment.
+    vector = payload.get("embedding_vector")
+    if vector is not None and type(vector) not in (list, tuple):
+        payload["embedding_vector"] = list(vector)
+    return _AblationSourceIdentity(projection, views, proof_feedback_content_digest(payload))
+
+
 def _ablation_gate(
     evidence: TrustedFeedbackAblationEvidence | Mapping[str, Any] | None,
 ) -> tuple[dict[str, Any], bool]:
@@ -999,7 +1057,8 @@ def _ablation_gate(
         if isinstance(evidence, TrustedFeedbackAblationEvidence)
         else dict(evidence)
     )
-    if str(payload.get("schema_version") or "") != TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION:
+    schema = payload.get("schema_version")
+    if schema not in (TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION, GROUPED_TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION):
         return _json_ready(payload), False
     try:
         improvement = float(payload.get("heldout_improvement"))
@@ -1008,6 +1067,18 @@ def _ablation_gate(
         return _json_ready(payload), False
     heldout_ids = {str(value) for value in payload.get("heldout_sample_ids", ()) if str(value)}
     training_ids = {str(value) for value in payload.get("training_sample_ids", ()) if str(value)}
+    manifest = payload.get("grouped_split_manifest_digest")
+    bindings = payload.get("training_source_binding_digests")
+    if schema == GROUPED_TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION:
+        if (type(manifest) is not str or re.fullmatch(r"[0-9a-f]{64}", manifest) is None
+                or not isinstance(bindings, Mapping) or not training_ids or set(bindings) != training_ids
+                or any(type(digest) is not str or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+                       for digest in bindings.values())):
+            return _json_ready(payload), False
+    elif manifest is not None or bindings is not None or str(payload.get("ablation_id", "")).startswith(
+        "lir-proof-feedback-grouped-ablation-"
+    ):
+        return _json_ready(payload), False
     recomputed = (
         bool(payload.get("holdout_id"))
         and bool(heldout_ids)

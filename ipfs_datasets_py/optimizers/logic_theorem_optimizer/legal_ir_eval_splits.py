@@ -47,6 +47,7 @@ IR_SPLIT_MANIFEST_SCHEMA: Final = "IRSplitManifest@1"
 DEDUPLICATED_CAMPAIGN_SPLIT_PROFILE: Final = "dependency-grouped-campaign-split/v1"
 UNICODE_CAMPAIGN_SPLIT_PROFILE: Final = "unicode-campaign-split/v1"
 UNICODE_CITATION_GROUPING_POLICY: Final = "unicode-citation/v1"
+UNICODE_CITATION_GROUPING_POLICY_V2: Final = "unicode-citation/v2"
 US_CODE_SECTION_CITATION_GROUPING_POLICY: Final = "us-code-section/v2"
 _LEGACY_USC_TITLE_CLUSTER: Final = re.compile(r"usc:\d+:")
 
@@ -286,8 +287,30 @@ def _usc_section_cluster(value: str) -> str:
     return f"usc:{title}:{section.lower()}"
 
 
+def _usc_legal_id_section_cluster(value: str) -> str:
+    """Group strict canonical section IDs with their display citations."""
+    if not value.startswith("usc:us:"):
+        return ""
+    from ...processors.legal_data.uscode_identity import NodeKind, parse_legal_id
+
+    try:
+        identity = parse_legal_id(value, strict_qualifiers=True)
+    except ValueError:
+        return ""
+    if (
+        identity.legal_id != value
+        or identity.kind not in (NodeKind.SECTION.value, NodeKind.SUBSECTION.value)
+        or any((identity.appendix, identity.note, identity.granule, identity.schedule))
+    ):
+        return ""
+    # Use the existing section grouping rule for subparts and versions. The
+    # grouping does not change any legal ID or assert edition equivalence.
+    return _usc_section_cluster(f"{identity.title} USC {identity.section}")
+
+
 def _validate_citation_grouping_policy(policy: str | None) -> None:
-    if policy not in (None, US_CODE_SECTION_CITATION_GROUPING_POLICY, UNICODE_CITATION_GROUPING_POLICY):
+    if policy not in (None, US_CODE_SECTION_CITATION_GROUPING_POLICY,
+                      UNICODE_CITATION_GROUPING_POLICY, UNICODE_CITATION_GROUPING_POLICY_V2):
         raise ValueError(f"unknown LegalIR citation grouping policy: {policy!r}")
 
 
@@ -297,11 +320,14 @@ def _citation_grouping_metadata(policy: str | None) -> dict[str, str]:
 
 def _citation_cluster(value: str, *, policy: str | None = None) -> str:
     text = str(value or "").lower()
-    if policy in (US_CODE_SECTION_CITATION_GROUPING_POLICY, UNICODE_CITATION_GROUPING_POLICY):
+    unicode_policies = (UNICODE_CITATION_GROUPING_POLICY, UNICODE_CITATION_GROUPING_POLICY_V2)
+    if policy in (US_CODE_SECTION_CITATION_GROUPING_POLICY, *unicode_policies):
         section = _usc_section_cluster(value)
+        if not section and policy == UNICODE_CITATION_GROUPING_POLICY_V2:
+            section = _usc_legal_id_section_cluster(value)
         if section:
             return section
-        if policy == UNICODE_CITATION_GROUPING_POLICY:
+        if policy in unicode_policies:
             label = unicodedata.normalize("NFC", value.strip())
             if not label.isascii():
                 # Keep opaque non-ASCII labels in their original script, with marks.
@@ -337,7 +363,7 @@ def _date_value(value: Any) -> date | None:
     return None
 
 
-def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
+def _source_span(sample: Any, *, explicit_identity: bool = False) -> tuple[str, int | None, int | None, str]:
     raw_span = _get(sample, "source_span", "span", default=None)
     start: Any = _get(sample, "span_start", "source_start", "char_start", "start", default=None)
     end: Any = _get(sample, "span_end", "source_end", "char_end", "end", default=None)
@@ -348,19 +374,12 @@ def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
         span_id = _string(raw_span.get("span_id") or raw_span.get("id"))
     elif raw_span is not None:
         span_id = _string(raw_span)
-    source_id = _string(
-        _get(
-            sample,
-            "source_document_id",
-            "source_doc_id",
-            "document_id",
-            "source_id",
-            "source_path",
-            "url",
-            "source",
-            default="",
-        )
-    )
+    document_fields = ("source_document_id", "source_doc_id", "document_id", "source_id", "source_path", "url")
+    if explicit_identity:
+        source_id = next((value for name in document_fields if (value := _string(_get(sample, name)))), "")
+        span_id = span_id or _string(_get(sample, "source_span_id")) or _string(_get(sample, "span_id"))
+    else:
+        source_id = _string(_get(sample, *document_fields, "source", default=""))
     try:
         resolved_start = int(start) if start is not None and start != "" else None
         resolved_end = int(end) if end is not None and end != "" else None
@@ -370,8 +389,18 @@ def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
     return source_id, resolved_start, resolved_end, span_id
 
 
-def _source_span_key(sample: Any) -> str:
-    source_id, start, end, span_id = _source_span(sample)
+def _source_span_key(sample: Any, *, citation_grouping_policy: str | None = None) -> str:
+    explicit_identity = citation_grouping_policy == UNICODE_CITATION_GROUPING_POLICY_V2
+    source_id, start, end, span_id = _source_span(sample, explicit_identity=explicit_identity)
+    if explicit_identity:
+        document_key = f"document:{_digest(source_id)}" if source_id else ""
+        if document_key and start is not None and end is not None and 0 <= start < end:
+            return f"{document_key}:{start}:{end}"
+        if document_key and span_id:
+            return f"{document_key}:span:{_digest(span_id)}"
+        if span_id:
+            return f"span:{_digest((source_id, span_id))}"
+        return document_key
     if start is not None and end is not None:
         return f"{source_id}:{start}:{end}"
     if span_id:
@@ -501,7 +530,7 @@ class LegalIRSplitExample:
         clusters = tuple(filter(None, dict.fromkeys(
             _citation_cluster(item, policy=citation_grouping_policy) for item in citations
         )))
-        source_span_key = _source_span_key(sample)
+        source_span_key = _source_span_key(sample, citation_grouping_policy=citation_grouping_policy)
         raw_amendment = _string(
             _get(
                 sample,
@@ -823,7 +852,10 @@ def build_legal_ir_eval_splits(
 
     Opt in with US_CODE_SECTION_CITATION_GROUPING_POLICY for canonical U.S. Code
     section keys, or UNICODE_CITATION_GROUPING_POLICY to also retain NFC opaque
-    citation labels in their original script. The default reproduces legacy manifests.
+    citation labels in their original script. UNICODE_CITATION_GROUPING_POLICY_V2
+    also joins strict canonical U.S. Code section IDs to display citations
+    and requires an explicit document or span identity for source overlap.
+    The default reproduces legacy manifests.
     """
 
     cfg = config or LegalIREvalSplitConfig()
@@ -863,6 +895,8 @@ def _build_eval_splits(
     _union_sibling_groups(uf, examples)
     _union_citation_clusters(uf, examples)
     _union_overlapping_source_spans(uf, examples)
+    if cfg.citation_grouping_policy == UNICODE_CITATION_GROUPING_POLICY_V2:
+        _union_unlocated_documents(uf, examples)
 
     groups: dict[str, list[LegalIRSplitExample]] = defaultdict(list)
     for item in examples:
@@ -998,6 +1032,30 @@ def _union_overlapping_source_spans(
                 break
             if right_end > left_start:
                 uf.union(left_id, right_id)
+
+
+def _unlocated_document_groups(examples: Sequence[LegalIRSplitExample]) -> dict[str, list[str]]:
+    """Collect explicit documents with a member whose range may overlap any other member."""
+    grouped: dict[str, list[str]] = defaultdict(list)
+    unlocated = set()
+    for example in examples:
+        match = re.fullmatch(
+            r"(document:[0-9a-f]{64})(?::(?:([0-9]+):([0-9]+)|span:[0-9a-f]{64}))?",
+            example.source_span_key,
+        )
+        if match is None:
+            continue
+        document, start, end = match.groups()
+        grouped[document].append(example.sample_id)
+        if start is None or int(start) >= int(end):
+            unlocated.add(document)
+    return {document: members for document, members in grouped.items() if document in unlocated}
+
+
+def _union_unlocated_documents(uf: _UnionFind, examples: Sequence[LegalIRSplitExample]) -> None:
+    for first, *others in _unlocated_document_groups(examples).values():
+        for other in others:
+            uf.union(first, other)
 
 
 def _group_split(
@@ -1154,6 +1212,9 @@ def validate_legal_ir_eval_splits(
     for sibling, members in _sibling_groups(examples).items():
         role = sibling.partition(":")[0]
         add_map[(sibling_kinds.get(role, "lineage_group"), sibling)].extend(members)
+    if metadata.get("citation_grouping_policy") == UNICODE_CITATION_GROUPING_POLICY_V2:
+        for document, members in _unlocated_document_groups(examples).items():
+            add_map[("source_span", document)] = members
     for (kind, key), sample_ids in sorted(add_map.items()):
         add(kind, key, sample_ids)
     for violation in _source_overlap_violations(examples, assignments, protected):
@@ -1305,7 +1366,7 @@ def authorize_legal_ir_split_use(
                         })
                         continue
         if not sample_ids:
-            source_key = _source_span_key(item)
+            source_key = _source_span_key(item, citation_grouping_policy=citation_policy)
             sample_ids = tuple(
                 example.sample_id
                 for example in resolved.examples
@@ -1588,6 +1649,8 @@ def _build_lineage_campaign_splits(
         _union_sibling_groups(uf, examples)
         if cfg.citation_grouping_policy is not None:
             _union_citation_clusters(uf, examples)
+        if cfg.citation_grouping_policy == UNICODE_CITATION_GROUPING_POLICY_V2:
+            _union_unlocated_documents(uf, examples)
         groups: dict[str, list[LegalIRSplitExample]] = defaultdict(list)
         for item in examples:
             groups[uf.find(item.sample_id)].append(item)
@@ -1763,6 +1826,7 @@ __all__ = [
     "DEDUPLICATED_CAMPAIGN_SPLIT_PROFILE",
     "UNICODE_CAMPAIGN_SPLIT_PROFILE",
     "UNICODE_CITATION_GROUPING_POLICY",
+    "UNICODE_CITATION_GROUPING_POLICY_V2",
     "US_CODE_SECTION_CITATION_GROUPING_POLICY",
     "DOMAIN_SPLIT",
     "EXCEPTION_SPLIT",
