@@ -1,6 +1,7 @@
 """Joint activity, alternative proofs and typed/native countermodels."""
 from copy import deepcopy
 from pathlib import Path
+import json
 
 import pytest
 from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
@@ -59,3 +60,73 @@ def test_declared_alternatives_in_both_legacy_profiles():
         with pytest.raises(ValueError):
             c.compare_alternatives(bad, models, **inputs)
     assert not expected
+
+
+def test_classification_alternatives_have_separate_proof_paths():
+    request = json.loads((Path(__file__).parent/"fixtures/uslm_classification.json").read_text())
+    report, source = c.prepare_classification_checks(request)
+    assert source.count("#print axioms") == len(report["claims"]) == len(set(report["targets"]))
+    assert not report["independent_review_required"] and not report["retractions_applied"]
+    cases = report["contexts"]
+    assert len(cases["botanical"]["positive_arguments"]) == 2
+    assert cases["culinary"]["joint_consequence"] == "entailed"
+    assert cases["shared-nonexclusive"]["witness"]["Vegetable"]
+    assert cases["shared-nonexclusive"]["witness"]["Fruit"]
+    exclusive = cases["forced-exclusive"]
+    assert exclusive["support"] == "both" and exclusive["joint_models"] == 0
+    assert len(exclusive["minimal_conflicts"]) == 2
+    assert len(exclusive["minimal_retractions"]) == 5
+    assert all("single_bin_rule" in cause for cause in exclusive["minimal_conflicts"])
+    assert cases["missing-label"]["support"] == "neither"
+    assert cases["missing-label"]["witness"] and cases["missing-label"]["counterexample"]
+    assert cases["single-bin-culinary"]["support"] == "negative_only"
+    assert cases["unrelated-conflict"]["support"] == "neither"
+    assert cases["unrelated-conflict"]["joint_consequence"] == "inconsistent_premises"
+
+
+def predict(facts, query="ClassAssertion(Fruit, thisOne)"):
+    request = {"subject": "thisOne", "cases": [{"context": "custom", "premises": facts, "query": query}]}
+    return c.compare_classifications(request)["contexts"]["custom"]
+
+
+def test_closed_ontology_does_not_default_missing_predicates_to_false():
+    facts = {"definition": "EquivalentClasses(Fruit, and(Plant, not(Root)))",
+             "observed": "ClassAssertion(Plant, thisOne)"}
+    assert predict(facts)["joint_consequence"] == "undetermined"
+    assert predict(dict(facts, known="ClassAssertion(not(Root), thisOne)"))["joint_consequence"] == "entailed"
+    assert predict(dict(facts, known="ClassAssertion(Root, thisOne)"))["joint_consequence"] == "refuted"
+    facts.update(unrelated="ClassAssertion(Blue, thisOne)", conflict="ClassAssertion(not(Blue), thisOne)")
+    assert predict(facts)["support"] == "neither"
+    assert predict(facts)["minimal_conflicts"] == [["conflict", "unrelated"]]
+    assert predict(facts)["positive_arguments"] == []
+
+
+@pytest.mark.parametrize("invalid", [
+    "ClassAssertion(Fruit, someoneElse)", "SubClassOf(Fruit, some(role, Apple))",
+    "SubClassOf(A, B); ClassAssertion(Fruit, thisOne)", "unparseable[",
+])
+def test_scopes_and_role_requirements_do_not_disappear(invalid):
+    with pytest.raises(ValueError):
+        predict({"bad": invalid})
+
+
+def test_single_premise_identity_and_budgets():
+    with pytest.raises(ValueError):
+        predict({"a": "ClassAssertion(Fruit, thisOne)", "b": "ClassAssertion( Fruit, thisOne )"})
+    with pytest.raises(ValueError):
+        predict({"a": "ClassAssertion(Fruit, thisOne)"}, "SubClassOf(A, B)")
+    with pytest.raises(ValueError):
+        predict({f"p{i}": f"SubClassOf(A{i}, Fruit)" for i in range(12)})
+    with pytest.raises(ValueError):
+        predict({f"p{i}": "SubClassOf(A, Fruit)" for i in range(13)})
+
+
+def test_compact_truth_sets_match_brute_force_for_every_three_atom_input():
+    from itertools import product
+    tables, universe = c._table(["A", "B", "C"])
+    a, b, d = (("atom", name) for name in tables)
+    tree = ("iff", ("implies", a, b), ("not", ("or", b, d)))
+    result = c._evaluate_bits(tree, tables, universe)
+    for av, bv, cv in product((False, True), repeat=3):
+        expected = (not av or bv) == (not (bv or cv))
+        assert bool(result & (1 << (av + 2*bv + 4*cv))) == expected

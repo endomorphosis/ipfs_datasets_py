@@ -1,5 +1,153 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "classification": {
+    "directory": "classification-02",
+    "source": "illustrative synthetic assumptions",
+    "independent_review_required": false,
+    "fixture": "tests/unit/logic/autoformal/fixtures/uslm_classification.json",
+    "fixture_sha256": "1d3dc09c2860645096bf0fc02019788d0247ea12e9375a162c65cb631cbfae2f",
+    "producer": "2771995cd3a6300b4d0ed6b640c204611fe658aae9e09750fceb0a5510011c48",
+    "dl_parser": "1f113b467e294f0e01b2b8e9bea30cf9a46639ef2f0d3f2b75c5fbde4b28807b",
+    "artifact_sha256": {
+      "Contrast.olean": "fc6aa6af8d19ddf7b9dc93a468fc36743a32184034fd130dbe853a0cb2a56aef",
+      "evidence.json": "3b96f2da0f92646c6e9817e3cdad17d75097fe9871a3e139b56dcc95169d20ae",
+      "Contrast.lean": "de3dfd7bf7a8c9de9831a4a4eefd4093c082484bc26ce9e65e89f27a3c954a72",
+      "process.json": "67a2c65b9bed2a8aa2b8172953d9c6e4de20aa3a3a55a6837e8405daabb1e288",
+      "lakefile.toml": "8c805a0dbe391cf5bbe3bb0cf654f0e6107fc8445630a5d51bb78a072062b4f9",
+      "receipt.json": "0a75c1bbf2ecb7505840cf1d2fb410806ae9de70c31bcfc831f82a7687ee88b8",
+      "lean-toolchain": "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b"
+    },
+    "dependencies_empty": true,
+    "claims": 84,
+    "contexts": {
+      "botanical": {
+        "joint_consequence": "entailed",
+        "positive_arguments": [
+          [
+            "fruit_label"
+          ],
+          [
+            "botanical_evidence",
+            "grower_reading"
+          ]
+        ],
+        "negative_arguments": [],
+        "minimal_conflicts": [],
+        "support": "positive_only",
+        "joint_models": 1,
+        "minimal_retractions": 0
+      },
+      "culinary": {
+        "joint_consequence": "entailed",
+        "positive_arguments": [
+          [
+            "culinary_evidence",
+            "kitchen_reading"
+          ]
+        ],
+        "negative_arguments": [],
+        "minimal_conflicts": [],
+        "support": "positive_only",
+        "joint_models": 1,
+        "minimal_retractions": 0
+      },
+      "forced-exclusive": {
+        "joint_consequence": "inconsistent_premises",
+        "positive_arguments": [
+          [
+            "fruit_label"
+          ],
+          [
+            "botanical_evidence",
+            "grower_reading"
+          ]
+        ],
+        "negative_arguments": [
+          [
+            "culinary_evidence",
+            "kitchen_reading",
+            "single_bin_rule"
+          ]
+        ],
+        "minimal_conflicts": [
+          [
+            "culinary_evidence",
+            "fruit_label",
+            "kitchen_reading",
+            "single_bin_rule"
+          ],
+          [
+            "botanical_evidence",
+            "culinary_evidence",
+            "grower_reading",
+            "kitchen_reading",
+            "single_bin_rule"
+          ]
+        ],
+        "support": "both",
+        "joint_models": 0,
+        "minimal_retractions": 5
+      },
+      "missing-label": {
+        "joint_consequence": "undetermined",
+        "positive_arguments": [],
+        "negative_arguments": [],
+        "minimal_conflicts": [],
+        "support": "neither",
+        "joint_models": 2,
+        "minimal_retractions": 0
+      },
+      "shared-nonexclusive": {
+        "joint_consequence": "entailed",
+        "positive_arguments": [
+          [
+            "fruit_label"
+          ],
+          [
+            "botanical_evidence",
+            "grower_reading"
+          ]
+        ],
+        "negative_arguments": [],
+        "minimal_conflicts": [],
+        "support": "positive_only",
+        "joint_models": 1,
+        "minimal_retractions": 0
+      },
+      "single-bin-culinary": {
+        "joint_consequence": "refuted",
+        "positive_arguments": [],
+        "negative_arguments": [
+          [
+            "culinary_evidence",
+            "kitchen_reading",
+            "single_bin_rule"
+          ]
+        ],
+        "minimal_conflicts": [],
+        "support": "negative_only",
+        "joint_models": 1,
+        "minimal_retractions": 0
+      },
+      "unrelated-conflict": {
+        "joint_consequence": "inconsistent_premises",
+        "positive_arguments": [],
+        "negative_arguments": [],
+        "minimal_conflicts": [
+          [
+            "botanical_evidence",
+            "culinary_evidence",
+            "grower_reading",
+            "kitchen_reading",
+            "single_bin_rule"
+          ]
+        ],
+        "support": "neither",
+        "joint_models": 0,
+        "minimal_retractions": 5
+      }
+    }
+  },
   "directory": "uscode-lean-119-102-20261216",
   "baseline_commit": "e9fe19d5374037d9623bb5f622741dbc1b7ea491",
   "pins": {

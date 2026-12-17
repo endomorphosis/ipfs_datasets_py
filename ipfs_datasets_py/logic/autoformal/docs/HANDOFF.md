@@ -2,6 +2,11 @@
 
 ## USLM 119-102
 
+Use the [open-world example](guides/uscode_source_coordinates.md#open-world-classification-checks)
+for conflicting definitions. The standalone classification path needs only
+local hypotheses and Lean. All 84 Boolean checks passed on the seven-case
+fixture, including the case where unrelated premises conflict.
+
 The working entrypoint is the [release CLI](guides/uscode_source_coordinates.md#whole-us-code-release-and-self-supervised-experiments).
 No reviewer, model service or approval file is needed for hypothesis generation,
 self-supervised training, finite comparisons, proof checking or proof reuse.

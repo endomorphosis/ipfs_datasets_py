@@ -424,6 +424,8 @@
       "status": "focused_tests_qualified",
       "apis": [
         "compare_truths",
+        "compare_classifications",
+        "build_classification_checks",
         "compare_alternatives",
         "prepare_retained_contrasts",
         "build_retained_contrasts"

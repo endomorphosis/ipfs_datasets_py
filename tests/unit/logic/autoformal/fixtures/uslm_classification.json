@@ -1,0 +1,72 @@
+{
+  "subject": "tomato",
+  "cases": [
+    {
+      "context": "botanical",
+      "premises": {
+        "botanical_evidence": "ClassAssertion(Seeded, tomato)",
+        "grower_reading": "SubClassOf(Seeded, Fruit)",
+        "fruit_label": "ClassAssertion(Fruit, tomato)"
+      },
+      "query": "ClassAssertion(Fruit, tomato)"
+    },
+    {
+      "context": "culinary",
+      "premises": {
+        "culinary_evidence": "ClassAssertion(Savory, tomato)",
+        "kitchen_reading": "SubClassOf(Savory, Vegetable)"
+      },
+      "query": "ClassAssertion(Vegetable, tomato)"
+    },
+    {
+      "context": "shared-nonexclusive",
+      "premises": {
+        "botanical_evidence": "ClassAssertion(Seeded, tomato)",
+        "grower_reading": "SubClassOf(Seeded, Fruit)",
+        "fruit_label": "ClassAssertion(Fruit, tomato)",
+        "culinary_evidence": "ClassAssertion(Savory, tomato)",
+        "kitchen_reading": "SubClassOf(Savory, Vegetable)"
+      },
+      "query": "ClassAssertion(Fruit, tomato)"
+    },
+    {
+      "context": "forced-exclusive",
+      "premises": {
+        "botanical_evidence": "ClassAssertion(Seeded, tomato)",
+        "grower_reading": "SubClassOf(Seeded, Fruit)",
+        "fruit_label": "ClassAssertion(Fruit, tomato)",
+        "culinary_evidence": "ClassAssertion(Savory, tomato)",
+        "kitchen_reading": "SubClassOf(Savory, Vegetable)",
+        "single_bin_rule": "DisjointClasses(Fruit, Vegetable)"
+      },
+      "query": "ClassAssertion(Fruit, tomato)"
+    },
+    {
+      "context": "single-bin-culinary",
+      "premises": {
+        "culinary_evidence": "ClassAssertion(Savory, tomato)",
+        "kitchen_reading": "SubClassOf(Savory, Vegetable)",
+        "single_bin_rule": "DisjointClasses(Fruit, Vegetable)"
+      },
+      "query": "ClassAssertion(Fruit, tomato)"
+    },
+    {
+      "context": "missing-label",
+      "premises": {
+        "botanical_evidence": "ClassAssertion(Seeded, tomato)"
+      },
+      "query": "ClassAssertion(Fruit, tomato)"
+    },
+    {
+      "context": "unrelated-conflict",
+      "premises": {
+        "botanical_evidence": "ClassAssertion(Seeded, tomato)",
+        "grower_reading": "SubClassOf(Seeded, Fruit)",
+        "culinary_evidence": "ClassAssertion(Savory, tomato)",
+        "kitchen_reading": "SubClassOf(Savory, Vegetable)",
+        "single_bin_rule": "DisjointClasses(Fruit, Vegetable)"
+      },
+      "query": "ClassAssertion(Purple, tomato)"
+    }
+  ]
+}

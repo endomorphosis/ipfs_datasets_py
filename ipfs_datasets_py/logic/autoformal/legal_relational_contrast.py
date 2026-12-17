@@ -570,12 +570,15 @@ def prepare_retained_contrasts(repository, directory, crosswalk, *, inventory_sh
 def build_retained_contrasts(repository, directory, crosswalk, *, inventory_sha256, crosswalk_sha256,
                              lake_executable, toolchain, out):
     """Check the exact regenerated conjunctions, including negative examples."""
+    evidence, text = prepare_retained_contrasts(repository, directory, crosswalk,
+            inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256)
+    return _build_contrast(evidence, text, lake_executable, toolchain, out)
+
+
+def _build_contrast(evidence, text, lake_executable, toolchain, out):
     from . import legal_corpus_lake as corpus
     from . import legal_pilot_lake as pilot
     from ..backends import process
-
-    evidence, text = prepare_retained_contrasts(repository, directory, crosswalk,
-            inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256)
     require(not pilot._REFUSED.search(text), "unexpected placeholder in generated witness")
     executable, binaries, versions = pilot._installed_toolchain(lake_executable, toolchain)
     files = {"Contrast.lean": text, "lean-toolchain": toolchain + "\n", "lakefile.toml":
@@ -607,9 +610,271 @@ def build_retained_contrasts(repository, directory, crosswalk, *, inventory_sha2
                   and not result.workspace_limit_exceeded and identical and artifact
                   and result.output_files.get("Contrast.lean") == text.encode()
                   and all(file_sha(out/n) == sha(v.encode()) for n, v in files.items()))
-    receipt = {"schema": SCHEMA, "passed": passed, "binaries": binaries, "binary_match": identical,
+    receipt = {"schema": evidence["schema"], "passed": passed, "binaries": binaries, "binary_match": identical,
                "versions": versions, "dependencies": deps, "diagnostics": problems, "toolchain": toolchain,
                "files": {p.name: file_sha(p) for p in out.iterdir()}, "source_semantics_verified": False,
                "selected_interpretation": None, "formalized": False}
     (out/"receipt.json").write_bytes(wire(receipt))
     return receipt
+
+
+def _concept(node):
+    """Use the actual DL expression tree. A connective name is not a concept ID."""
+    from ..parsers import description_logic as dl
+    ext = node.extension
+    if ext.payload_schema == dl.DL_CONCEPT_ATOMIC_SCHEMA:
+        require(not ext.children, "atomic class arity")
+        return ("atom", ext.payload["concept_id"])
+    operations = {dl.DL_CONCEPT_NOT_SCHEMA: ("not", 1), dl.DL_CONCEPT_AND_SCHEMA: ("and", 2),
+                  dl.DL_CONCEPT_OR_SCHEMA: ("or", 2)}
+    require(ext.payload_schema in operations, "expected Boolean class with no roles or cardinalities")
+    op, arity = operations[ext.payload_schema]
+    require(len(ext.children) == arity, "expected unary negation or binary connective")
+    return (op, *(_concept(value) for value in ext.children))
+
+
+def _class_formula(text, subject):
+    """A single named individual, no roles, temporal operators or imports."""
+    from ..parsers import description_logic as dl
+    require(type(text) is str and 0 < len(text.encode()) <= 4096 and text.count("(") <= 48,
+            "single bounded classification premise required")
+    original, _, equivalent = dl.parse_print_parse(text, dl.profile_legal_ontology())
+    require(equivalent and original.ok, "failed description logic round trip")
+    ext = original.root.extension
+    require(ext.payload.get("world_assumption") == "open_world" and len(ext.children) == 2,
+            "one binary axiom or class assertion required")
+    a, b = ext.children
+    if ext.payload_schema == dl.DL_AXIOM_CLASS_ASSERT_SCHEMA:
+        require(b.extension.payload_schema == dl.DL_INDIVIDUAL_SCHEMA
+                and b.extension.payload["individual_id"] == subject, "foreign classification subject")
+        expr = _concept(a)
+    else:
+        left, right = _concept(a), _concept(b)
+        if ext.payload_schema == dl.DL_AXIOM_SUBCLASS_SCHEMA:
+            expr = ("implies", left, right)
+        elif ext.payload_schema == dl.DL_AXIOM_EQUIV_SCHEMA:
+            expr = ("iff", left, right)
+        else:
+            require(ext.payload_schema == dl.DL_AXIOM_DISJOINT_SCHEMA, "unsupported kind of axiom")
+            expr = ("not", ("and", left, right))
+    return expr, dl.print_description_logic(original.root)
+
+
+def _atoms(expr):
+    if expr[0] == "atom":
+        return {expr[1]}
+    return set().union(*(_atoms(arg) for arg in expr[1:]))
+
+
+def _evaluate_bits(expr, truth, universe):
+    if expr[0] == "atom":
+        return truth[expr[1]]
+    left = _evaluate_bits(expr[1], truth, universe)
+    if expr[0] == "not":
+        return universe ^ left
+    right = _evaluate_bits(expr[2], truth, universe)
+    return {"and": left & right, "or": left | right, "implies": (universe ^ left) | right,
+            "iff": universe ^ (left ^ right)}[expr[0]]
+
+
+def _table(names):
+    """Store one bit per valuation, so compatible alternatives can overlap."""
+    require(1 <= len(names) <= 12 and len(set(names)) == len(names), "1..12 distinct atomic classes")
+    universe = (1 << (1 << len(names))) - 1
+    truth = {}
+    for i, name in enumerate(names):
+        # Alternating runs of 2^i zeroes and ones from least significant bit.
+        run = 1 << i
+        truth[name] = (universe // ((1 << run) + 1)) << run
+    return truth, universe
+
+
+def _witness(worlds, names):
+    if not worlds:
+        return None
+    index = (worlds & -worlds).bit_length() - 1
+    return {name: bool(index & (1 << i)) for i, name in enumerate(names)}
+
+
+def _supports(premises, query):
+    """All subset-minimal nonvacuous arguments and all minimal conflicts."""
+    names = sorted(set().union(*(_atoms(e) for e in [*premises.values(), query])))
+    truth, universe = _table(names)
+    target = _evaluate_bits(query, truth, universe)
+    labels = list(premises)
+    require(0 < len(labels) <= 12, "1..12 named local premises")
+    tables = [_evaluate_bits(premises[label], truth, universe) for label in labels]
+    subsets = [universe]
+    positive, negative, conflicts, repairs = [], [], [], []
+
+    def ids(mask):
+        return [key for i, key in enumerate(labels) if mask & (1 << i)]
+
+    def parents(mask):
+        return (subsets[mask ^ (1 << i)] for i in range(len(labels)) if mask & (1 << i))
+
+    for k in range(1, 1 << len(labels)):
+        bit = k & -k
+        subsets.append(subsets[k ^ bit] & tables[bit.bit_length() - 1])
+    for mask, worlds in enumerate(subsets):
+        if not worlds:
+            if all(parents(mask)):
+                conflicts.append(ids(mask))
+        elif not worlds & (universe ^ target):
+            if all(bits & (universe ^ target) for bits in parents(mask)):
+                positive.append(ids(mask))
+        elif not worlds & target:
+            if all(bits & target for bits in parents(mask)):
+                negative.append(ids(mask))
+    joint = subsets[-1]
+    if not joint:
+        full = len(subsets)-1
+        for remove in range(1, full+1):
+            kept = full ^ remove
+            if subsets[kept] and not any(subsets[kept | (1 << i)] for i in range(len(labels)) if remove & (1 << i)):
+                repairs.append({"without": ids(remove), "witness": _witness(subsets[kept], names)})
+    result = ("both" if positive and negative else "positive_only" if positive
+              else "negative_only" if negative else "neither")
+    return {"classes": names, "assignment_count": universe.bit_count(), "joint_models": joint.bit_count(),
+            "support": result, "positive_arguments": positive, "negative_arguments": negative,
+            "minimal_conflicts": conflicts, "minimal_retractions": repairs,
+            "witness": _witness(joint & target, names), "counterexample": _witness(joint & ~target, names),
+            "joint_consequence": ("inconsistent_premises" if not joint else
+                  "undetermined" if joint & target and joint & ~target else
+                  "entailed" if joint & target else "refuted")}
+
+
+def compare_classifications(request):
+    """Compare rivals in supplied frames without importing facts between them.
+
+    Premises are axiom strings under the existing legal ontology profile.
+    An open-world decision for one subject in the role-free Boolean fragment
+    needs only its unary memberships. Other individuals can be omitted. No
+    absent membership is assumed false and inconsistent premises do not
+    supply arguments by explosion. All retractions are diagnostics only.
+    """
+    from ..parsers import description_logic as dl
+    require(type(request) is dict and set(request) == {"subject", "cases"}, "closed classification request")
+    subject, cases = request["subject"], request["cases"]
+    require(type(subject) is str and 0 < len(subject) <= 120 and type(cases) is list and 1 <= len(cases) <= 32,
+            "one named subject and 1..32 contexts")
+    records = {}
+    for case in cases:
+        require(type(case) is dict and set(case) == {"context", "premises", "query"},
+                "local context, premises and query required")
+        name, facts = case["context"], case["premises"]
+        require(type(name) is str and 0 < len(name.strip()) <= 256 and name not in records,
+                "distinct contexts required")
+        require(type(facts) is dict and 1 <= len(facts) <= 12 and
+                all(type(k) is str and 0 < len(k.strip()) <= 256 for k in facts), "named premise limit")
+        facts = dict(sorted(facts.items()))
+        checked = {k: _class_formula(expr, subject) for k, expr in facts.items()}
+        canonical = [c for _, c in checked.values()]
+        require(len(set(canonical)) == len(canonical), "duplicate evidence is not a second argument")
+        query, printed = _class_formula(case["query"], subject)
+        require(printed.startswith("ClassAssertion("), "query must concern the selected individual")
+        formulas = {k: v[0] for k, v in checked.items()}
+        result = _supports(formulas, query)
+        records[name] = {"premises": dict(zip(facts, canonical, strict=True)), "query": printed,
+                         "expressions": formulas, "target": query, **result}
+    return {"schema": "legal-unary-classification-contrast/v1", "request_sha256": sha(wire(request)),
+            "subject": subject, "contexts": records, "profile": dl.profile_legal_ontology().to_dict(),
+            "producer": file_sha(Path(__file__)), "parser": file_sha(Path(dl.__file__)),
+            "scope": "Open-world single individual, Boolean unary axioms in each explicit context.",
+            "independent_review_required": False, "meaning_selected": False, "retractions_applied": False,
+            "semantic_gold": False, "formalized": False}
+
+
+def _class_lean(expr, variables):
+    if expr[0] == "atom":
+        return variables[expr[1]]
+    left = _class_lean(expr[1], variables)
+    if expr[0] == "not":
+        return "(!" + left + ")"
+    right = _class_lean(expr[2], variables)
+    if expr[0] == "implies":
+        return f"((!{left}) || {right})"
+    return "(" + left + {"and": " && ", "or": " || ", "iff": " == "}[expr[0]] + right + ")"
+
+
+def _conjunction(parts):
+    return "(" + " && ".join(parts) + ")" if parts else "true"
+
+
+def prepare_classification_checks(request):
+    """Reconstruct selected arguments, minimality and consistency witnesses.
+
+    Lean decides only closed Boolean propositions over the enumerated
+    variables. Identifiers and statements never come from unchecked text.
+    """
+    report = compare_classifications(request)
+    targets, lines, claims = [], ["namespace Contrast"], []
+    for index, (context, result) in enumerate(report["contexts"].items()):
+        forms, target = result["expressions"], result["target"]
+        names = result["classes"]
+        require(len(names) <= 7, "split larger classifications before a native check")
+        variables = {key: f"x{i}" for i, key in enumerate(names)}
+        binder = "∀ " + " ".join(variables.values()) + " : Bool, "
+
+        def emit(kind, keys, statement, witness=None):
+            require(len(targets) < 256, "classification proof budget")
+            label = "case" + str(index) + "claim" + str(len(targets))
+            targets.append("Contrast." + label)
+            claims.append({"target": targets[-1], "context": context, "kind": kind, "premise_ids": keys,
+                           "witness": witness, "statement": statement})
+            lines.append("theorem " + label + " : " + statement + " := by decide")
+            lines.append("#print axioms " + label)
+
+        def model(kind, keys, witness, conclusion=None):
+            require(witness is not None, "missing nonvacuity witness")
+            literals = {key: str(val).lower() for key, val in witness.items()}
+            parts = [_class_lean(forms[k], literals) for k in keys]
+            if conclusion is not None:
+                parts.append(_class_lean(conclusion, literals))
+            emit(kind, keys, _conjunction(parts) + " = true", witness)
+
+        truth, universe = _table(names)
+        for kind, key in (("positive", "positive_arguments"), ("negative", "negative_arguments"),
+                          ("conflict", "minimal_conflicts")):
+            for keys in result[key]:
+                premise = _conjunction([_class_lean(forms[k], variables) for k in keys])
+                if kind == "conflict":
+                    emit(kind, keys, binder + premise + " = false")
+                else:
+                    actual = target if kind == "positive" else ("not", target)
+                    emit(kind, keys, binder + premise + " = true → " + _class_lean(actual, variables) + " = true")
+                    valid = universe
+                    for k in keys:
+                        valid &= _evaluate_bits(forms[k], truth, universe)
+                    model(kind+"-applicable", keys, _witness(valid, names), actual)
+                for omitted in keys:
+                    remaining = [k for k in keys if k != omitted]
+                    valid = universe
+                    for k in remaining:
+                        valid &= _evaluate_bits(forms[k], truth, universe)
+                    test = None if kind == "conflict" else (("not", target) if kind == "positive" else target)
+                    if test is not None:
+                        valid &= _evaluate_bits(test, truth, universe)
+                    model("minimal-"+kind, remaining, _witness(valid, names), test)
+        if result["joint_consequence"] in ("entailed", "refuted"):
+            proven = target if result["joint_consequence"] == "entailed" else ("not", target)
+            all_facts = _conjunction([_class_lean(form, variables) for form in forms.values()])
+            emit("joint", list(forms), binder + all_facts + " = true → " + _class_lean(proven, variables) + " = true")
+        for key, prop in (("witness", target), ("counterexample", ("not", target))):
+            if result[key] is not None:
+                model(key, list(forms), result[key], prop)
+        for repair in result["minimal_retractions"]:
+            retained = [k for k in forms if k not in repair["without"]]
+            model("drop-test", retained, repair["witness"])
+            for restored in repair["without"]:
+                keys = [*retained, restored]
+                parts = [_class_lean(forms[k], variables) for k in keys]
+                emit("restoring-one-conflicts", keys, binder + _conjunction(parts) + " = false")
+    require(targets, "no checkable classification")
+    text = "\n".join(lines + ["end Contrast", ""])
+    return {**report, "claims": claims, "targets": targets, "lean_sha256": sha(text.encode())}, text
+
+
+def build_classification_checks(request, *, lake_executable, toolchain, out):
+    evidence, text = prepare_classification_checks(request)
+    return _build_contrast(evidence, text, lake_executable, toolchain, out)

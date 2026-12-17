@@ -1,5 +1,40 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Open-world classification checks
+
+Run the small illustrative case directly from the repository.
+
+```bash
+python -B scripts/ops/legal_ir/run_uscode_formal_logic.py release classify \
+  --request tests/unit/logic/autoformal/fixtures/uslm_classification.json \
+  --sha256 1d3dc09c2860645096bf0fc02019788d0247ea12e9375a162c65cb631cbfae2f \
+  --lake "$BIN/lake" --toolchain leanprover/lean4:v4.34.1 --out "$OUT/classification"
+```
+
+Use the same JSON structure for your own examples. Each case names one
+context, local assumptions and a query about one individual. No premise
+passes between contexts. The existing legal description-logic parser
+checks class assertions, equivalence, disjointness and inclusion. The
+comparison accepts atomic classes, negation, binary intersection and union.
+It enumerates at most 12 premises and 12 classes per context. The separate
+Lean check is limited to seven classes and 256 claims per request.
+
+Positive and negative arguments must each use a consistent subset. The
+report lists every inclusion-minimal supporting subset in this fragment.
+Both kinds of argument can exist while the complete premises are
+inconsistent. An unrelated inconsistency cannot supply a conclusion.
+Missing evidence leaves the result open. Minimal retractions are
+hypothetical changes and are never applied.
+
+The example is invented. Its two supports for the fruit label, one support
+for the vegetable label and five possible ways to restore consistency under
+a one-bin rule illustrate how assumptions matter. No botanical or legal
+classification is asserted. In seven contexts Lean checked 84 closed Boolean
+claims, including nonvacuity witnesses, minimal conflicts, consequences and
+reinstating each removed premise separately. All reported empty axiom
+dependencies. Lean checks the generated Boolean fragment. It does not
+certify the natural-language mapping or completeness of the generator.
+
 ## Whole U.S. Code release and self-supervised experiments
 
 The command below uses the same repository checkout, source lease, resource

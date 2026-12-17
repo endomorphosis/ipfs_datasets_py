@@ -354,6 +354,12 @@ def release_main(argv: list[str]) -> int:
         command.add_argument("--inventory", type=Path, required=True)
         command.add_argument("--inventory-sha256", required=True)
         command.add_argument("--out", type=Path, required=True)
+    classify = commands.add_parser("classify", help="argue both sides using open-world scoped premises")
+    classify.add_argument("--request", type=Path, required=True)
+    classify.add_argument("--sha256", required=True)
+    classify.add_argument("--lake", type=Path, required=True)
+    classify.add_argument("--toolchain", required=True)
+    classify.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -475,6 +481,18 @@ def release_main(argv: list[str]) -> int:
                                                    evidence_sha256=args.evidence_sha256)
                     print(json.dumps({k: result[k] for k in ("updates", "observations", "before", "after")}))
                 return 0
+        if args.command == "classify":
+            from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+            from ipfs_datasets_py.logic.autoformal import corpus_contracts
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=3072,
+                                        child_process_slots=4, timeout=180):
+                request = corpus_contracts.load_json_bytes(args.request.read_bytes(), expected_sha256=args.sha256)
+                result = contrast.build_classification_checks(request, lake_executable=args.lake,
+                                                              toolchain=args.toolchain, out=args.out)
+                print(json.dumps({"receipt_sha256": uslm.file_sha(args.out/"receipt.json"),
+                                  "theorems": len(result["dependencies"]), "passed": result["passed"],
+                                  "errors": result["diagnostics"][:3]}))
+                return 0 if result["passed"] else 1
     raise ValueError("unknown release command")
 
 
