@@ -1768,3 +1768,53 @@ def test_stored_similarity_pinned_helper_and_local_cli_preserve_source_coordinat
     assert len(saved["results"]) == 2 and saved["origin"]["entry_cid"] == origin
     assert "queries" not in saved and saved["query_embeddings_computed"] == 0
     assert all(uscode_ingest.normalize_uscode_hit(h)["text"] == h["text"] for h in saved["results"])
+
+
+def test_published_similarity_combines_explicit_terms_and_stored_vectors_without_alias_self_matches(tmp_path):
+    from ipfs_datasets_py.logic.autoformal.uscode_ingest import normalize_uscode_hit
+
+    root = tmp_path / "data"
+    pin = _published_export(root, graph=True, vectors=True)
+    client = _published_client(root, tmp_path / "cache", embedder=lambda *args: pytest.fail("encoded"))
+    a, b, c = [f"sha256:{n:064x}" for n in range(1, 4)]
+    control = client.published_bm25_search("record", manifest=pin)
+    ranked = client.published_similarity_many([c, a, b], manifest=pin,
+        context_queries=["Record record", "record", "unlisted"], top_k=1, candidate_k=1, with_graph=True)
+    assert ranked["query_embeddings_computed"] == 0 and ranked["fusion"]["method"] == "rrf"
+    assert ranked["scoring"] == "stored_vector_rrf" and ranked["document_frequencies"] == {"record": 3, "unlisted": 0}
+    assert ranked["same_legal_id_excluded"] and not ranked["vector_input_binding_verified"]
+    assert ranked["fetch_trace"]["file_count"] == 15
+    x, y, z = ranked["queries"]
+    assert x["terms"] == ["record"] and x["context_query"] == "Record record"
+    # The top lexical result in the unfiltered control is the origin. Dropping
+    # it after a cutoff of 1 would incorrectly return no lexical evidence.
+    assert [h["entry_cid"] for h in control["results"]] == [c, b, a]
+    assert x["candidates"]["bm25"] == [{"entry_cid": b, "score": control["results"][1]["score"]}]
+    assert x["candidates"]["cosine"] == [{"entry_cid": b, "score": 0.0}]
+    assert x["results"][0]["entry_cid"] == b and x["results"][0]["score"] == pytest.approx(1/61)
+    assert y["origin"]["legal_id"] == z["origin"]["legal_id"] and y["results"][0]["entry_cid"] == c
+    assert y["results"][0]["vector_score"] == -1.0 and y["results"][0]["bm25_rank"] == 1
+    assert not z["candidates"]["bm25"] and z["results"][0]["sources"] == ["vector"]
+    assert z["results"][0]["score"] == pytest.approx(0.5/61)
+    assert normalize_uscode_hit(x["results"][0])["retrieval_method"] == "stored_vector_rrf"
+    limited = client.published_similarity_many([a], manifest=pin, context_queries=["record"],
+        top_k=2, candidate_k=2, eligible_entry_cids=[a, b])
+    assert limited["queries"][0]["candidates"] == {"bm25": [], "cosine": []}
+    assert not limited["queries"][0]["results"] and limited["document_frequencies"] == {"record": 2}
+
+
+@pytest.mark.parametrize("options", [
+    {"context_queries": "x"}, {"context_queries": []}, {"context_queries": ["a", "b"]},
+    {"context_queries": [""]}, {"context_queries": ["..."]}, {"context_queries": [None]},
+    {"context_queries": ["record"], "candidate_k": 1}, {"context_queries": ["record"], "candidate_k": 1001},
+    {"context_queries": ["record"], "candidate_k": True},
+])
+def test_published_similarity_validates_keywords_and_candidate_depth(tmp_path, options):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True)
+    with pytest.raises(UscodeQueryInputError):
+        _published_client(root, tmp_path / "cache").published_similarity_many(
+            [f"sha256:{1:064x}"], manifest=pin, top_k=2, **options,
+        )

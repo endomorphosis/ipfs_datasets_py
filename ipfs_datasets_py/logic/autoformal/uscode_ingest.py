@@ -117,7 +117,8 @@ def normalize_uscode_hit(hit: Any) -> dict[str, Any]:
                 or not isinstance(raw.get("shard"), str) or not raw["shard"]
                 or not isinstance(raw.get("release_id"), str) or not raw["release_id"].strip()
                 or method not in ("exact_legal_id", "declared_citation", "hybrid_rrf",
-                                  "stored_vector_origin", "stored_vector_cosine", RETRIEVAL_METHOD)
+                                  "stored_vector_origin", "stored_vector_cosine", "stored_vector_rrf",
+                                  RETRIEVAL_METHOD)
                 or type(multiplicity) is not int or multiplicity < 1):
             raise ValueError("invalid published U.S. Code occurrence")
         hit.update(text=exact, legal_id_occurrences=multiplicity, ambiguous_legal_id=multiplicity > 1,
@@ -252,9 +253,9 @@ def retrieve_uscode_sections(
 def retrieve_related_uscode_sections(
     entry_cid: str, *, repo_id: str, revision: str, top_k: int = 10,
     release_root: Any | None = None, cache_dir: Any | None = None, with_graph: bool = False,
-    train_partitions: Any | None = None,
+    train_partitions: Any | None = None, context_query: str | None = None,
 ) -> dict[str, Any]:
-    """Rank other sections using the chosen occurrence's stored vector only."""
+    """Rank other sections using a stored vector and optional lexical context."""
     from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
     from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryLimits
 
@@ -268,8 +269,11 @@ def retrieve_related_uscode_sections(
     limits = QueryLimits(max_bytes=448 * 1024**2, max_rows=1500000, max_shards=256,
                          max_nodes=150000, max_edges=225000, max_depth=1, max_time_ms=300000)
     client = UscodeQueryClient(_uscode_resolver(repo_id, revision, release_root, cache_dir), limits=limits)
-    page = client.published_similarity_many([entry_cid], manifest=manifest, top_k=top_k,
-                                            with_graph=with_graph, eligible_entry_cids=entries)
+    page = client.published_similarity_many(
+        [entry_cid], manifest=manifest, top_k=top_k, with_graph=with_graph, eligible_entry_cids=entries,
+        context_queries=None if context_query is None else [context_query],
+        candidate_k=max(100, top_k) if type(top_k) is int else 100,
+    )
     if page["release_id"] != release_id:
         raise ValueError("stored-vector lookup release changed")
     if selection is not None:

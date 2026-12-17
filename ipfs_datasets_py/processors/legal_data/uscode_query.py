@@ -1333,6 +1333,20 @@ class _PublishedUscodeRows:
             group["idf"] = math.log1p((len(self.population) - df + 0.5) / (df + 0.5)) if df else 0.0
         return groups
 
+    def score_lexical(self, groups, terms, count, *, exclude=None):
+        aligned = {}
+        for term in terms:
+            group = groups[term]
+            if exclude is not None:
+                # Retain the full-population IDF, but drop every posting
+                # belonging to this section before ranking the other IDs.
+                keep = [i for i, cid in enumerate(group["entry_cids"]) if self.by_cid[cid][2] != exclude]
+                group = {k: v if k == "idf" else [v[i] for i in keep] for k, v in group.items()}
+            aligned[term] = [group]
+        hits = self.engine.score_bm25_postings(aligned, top_k=count, bm25_config=self.config)
+        self.engine.usage.check(self.engine.limits)
+        return hits
+
     def reference_context(self, legal_ids):
         """Observe one hop in the published graph, without inferring any edges.
 
@@ -1798,15 +1812,22 @@ class UscodeQueryClient:
     def published_similarity_many(
         self, entry_cids: Sequence[str], *, manifest: ArtifactDescriptor, top_k: int = DEFAULT_TOP_K,
         with_graph: bool = False, eligible_entry_cids: Sequence[str] | None = None,
+        context_queries: Sequence[str] | None = None, candidate_k: int = 100,
     ) -> dict[str, Any]:
         """Use 1–64 published occurrences as queries, without an encoder.
 
         Rank other sections by exhaustive cosine over the same verified
-        population. The origin and its exact vector row are unranked
-        evidence. The graph, if requested, covers origins and hits only
-        one hop deep. Similarity implies neither a citation nor authority.
+        population. Optional context_queries supply one lexical query per
+        origin for equal-weight rank fusion with BM25. Both rankings omit
+        the origin's entire section before cutting the candidate lists.
+        Preserve the population's IDF and length statistics.
+
+        The origin and its vector row remain unranked evidence. An optional
+        graph covers origins and hits only one hop deep. Similarity implies
+        neither a citation nor authority.
         """
         import re
+        from .uscode_tokenizer import tokenize_terms
 
         if (not isinstance(entry_cids, (list, tuple)) or not 1 <= len(entry_cids) <= 64
                 or any(type(cid) is not str or not re.fullmatch(r"sha256:[0-9a-f]{64}", cid) for cid in entry_cids)
@@ -1815,29 +1836,56 @@ class UscodeQueryClient:
         if _require_positive_int(top_k, "top_k") > MAX_TOP_K or type(with_graph) is not bool:
             raise UscodeQueryInputError(f"top_k must be <= {MAX_TOP_K} and with_graph must be boolean")
         origins = tuple(entry_cids)
+        lexical = context_queries is not None
+        if lexical:
+            if not isinstance(context_queries, (list, tuple)) or len(context_queries) != len(origins):
+                raise UscodeQueryInputError("supply one lexical query per similarity origin")
+            if not top_k <= _require_positive_int(candidate_k, "candidate_k") <= MAX_TOP_K:
+                raise UscodeQueryInputError(f"candidate_k must be in [top_k, {MAX_TOP_K}]")
+            context_queries = tuple(context_queries)
+            terms = [sorted(set(tokenize_terms(_require_non_empty_str(q, "context_query")))) for q in context_queries]
+            if not all(terms):
+                raise UscodeQueryInputError("each similarity context needs a lexical term")
         self.reset_session(keep_manifest=False)
-        wire = _PublishedUscodeRows(self.engine, manifest, vectors=True, graph=with_graph, lexical=False)
+        wire = _PublishedUscodeRows(self.engine, manifest, vectors=True, graph=with_graph, lexical=lexical)
         wire.documents(eligible_entry_cids)
-        rankings, sources, space = wire.stored_rankings(origins, top_k)
-        selected = set(origins) | {hit["entry_cid"] for hits in rankings for hit in hits}
+        rankings, sources, space = wire.stored_rankings(origins, candidate_k if lexical else top_k)
+        options = {}
+        if lexical:
+            groups = wire.postings(sorted(set().union(*terms)))
+            fusion = FusionConfig(method="rrf")
+            options = {"fusion": fusion.to_dict(), "bm25_config": wire.config,
+                       "candidate_k": candidate_k, "publisher_tokenizer_id": wire.manifest["tokenizer_id"],
+                       "document_frequencies": {k: len(g["entry_cids"]) for k, g in groups.items()}}
+        scoring = "stored_vector_rrf" if lexical else "stored_vector_cosine"
+        panels = []
+        for i, (cid, vectors) in enumerate(zip(origins, rankings, strict=True)):
+            panel = {"vector_source": sources[cid]}
+            if lexical:
+                hits = wire.score_lexical(groups, terms[i], candidate_k, exclude=wire.by_cid[cid][2])
+                panel.update(context_query=context_queries[i], terms=terms[i], candidates={
+                    "bm25": [{"entry_cid": h["entry_cid"], "score": h["score"]} for h in hits],
+                    "cosine": vectors,
+                })
+                panel["results"] = fuse_hybrid_results(hits, vectors, config=fusion, top_k=top_k)
+            else:
+                panel["results"] = vectors
+            panels.append(panel)
+        selected = set(origins) | {hit["entry_cid"] for panel in panels for hit in panel["results"]}
         context = wire.reference_context(sorted({wire.by_cid[c][2] for c in selected})) if with_graph else None
         rows, cited = wire.hydrate_with_references(selected, context)
-        panels = []
-        for cid, hits in zip(origins, rankings, strict=True):
-            for hit in hits:
+        for cid, panel in zip(origins, panels, strict=True):
+            panel["origin"] = dict(rows[cid], retrieval_method="stored_vector_origin")
+            for hit in panel["results"]:
                 hit.update(rows[hit["entry_cid"]])
-                hit["retrieval_method"] = "stored_vector_cosine"
-            panels.append({
-                "origin": dict(rows[cid], retrieval_method="stored_vector_origin"),
-                "vector_source": sources[cid], "results": hits,
-            })
+                hit["retrieval_method"] = scoring
         self.engine.usage.check(self.engine.limits)
         return {
-            **wire.population_evidence(),
+            **wire.population_evidence(), **options,
             **({"graph": context, "cited_documents": cited} if with_graph else {}),
             "schema": "uscode-published-similarity/v1", "release_id": wire.release_id,
             "release_point": wire.manifest["release_point"], "manifest_sha256": manifest.sha256,
-            "model_space": space.to_dict(), "scoring": "stored_vector_cosine", "same_legal_id_excluded": True,
+            "model_space": space.to_dict(), "scoring": scoring, "same_legal_id_excluded": True,
             "document_count": len(wire.population), "vector_rows_scored_per_query": len(wire.population),
             "query_embeddings_computed": 0, "vector_input_binding_verified": False,
             "queries": panels, "fetch_trace": self.engine.fetch_trace(),
@@ -1893,11 +1941,7 @@ class UscodeQueryClient:
         groups = wire.postings(sorted(set().union(*terms)))
         panels = []
         for query, tokens in zip(queries, terms):
-            hits = self.engine.score_bm25_postings(
-                {t: [groups[t]] for t in tokens}, top_k=candidate_k if dense else top_k,
-                bm25_config=wire.config,
-            )
-            self.engine.usage.check(self.engine.limits)
+            hits = wire.score_lexical(groups, tokens, candidate_k if dense else top_k)
             panel = {"query": query, "terms": tokens, "results": hits}
             if dense:
                 vectors = rankings[len(panels)]

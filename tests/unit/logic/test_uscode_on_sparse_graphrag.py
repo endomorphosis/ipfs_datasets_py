@@ -1028,3 +1028,32 @@ def test_cli_stored_vectors_reject_every_other_query_and_dispatch_mode(tmp_path,
     with pytest.raises(SystemExit):
         script.main(args, searcher=lambda *_: pytest.fail("injected search"))
     assert not out.exists()
+
+
+def test_cli_keywords_only_extend_one_explicit_stored_vector_query(tmp_path, monkeypatch):
+    import json
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+
+    script = _module()
+    cid = "sha256:" + "4"*64
+    target = tmp_path / "out.json"
+    called = []
+
+    def stored(origin, **kwargs):
+        called.append((origin, kwargs["context_query"], kwargs["top_k"]))
+        return {"origin": {"entry_cid": origin}, "results": [], "scoring": "stored_vector_rrf"}
+
+    monkeypatch.setattr(uscode_ingest, "retrieve_related_uscode_sections", stored)
+    rev = "91ca1838853ac82d7a12dd4ab47d9686f47667f9"
+    base = ["--graphrag-revision", rev, "--retrieve-only", str(target), "--context-query", "folder"]
+    for extra in (["--query", "x"], ["--legal-id", "usc:us:5:552"], [],
+                  ["--similar-to-entry", cid, "--context-query", "more"]):
+        with pytest.raises(SystemExit):
+            script.main(base+extra)
+    with pytest.raises(SystemExit):
+        script.main([*base[:-1], " ", "--similar-to-entry", cid])
+    assert not target.exists() and not called
+    assert script.main(base+["--similar-to-entry", cid, "--top-k", "2"]) == 0
+    assert called == [(cid, "folder", 2)]
+    assert json.loads(target.read_text())["scoring"] == "stored_vector_rrf"

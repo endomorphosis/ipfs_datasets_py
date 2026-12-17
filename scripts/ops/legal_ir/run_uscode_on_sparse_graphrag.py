@@ -274,6 +274,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--legal-id", action="append", help="Literal usc:us:<title>:<section> ID; repeatable.")
     parser.add_argument("--similar-to-entry", action="append", metavar="CID",
                         help="Use one stored occurrence vector to rank other sections without an encoder.")
+    parser.add_argument("--context-query", action="append", metavar="TEXT",
+                        help="Fuse lexical BM25 ranks with --similar-to-entry. No encoding is performed.")
     parser.add_argument("--with-graph", action="store_true",
                         help="Include one-hop graph evidence and separately hydrate declared citations.")
     parser.add_argument("--compare-uslm", type=Path, metavar="ZIP",
@@ -319,6 +321,10 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if args.context_query and (
+        not args.similar_to_entry or len(args.context_query) != 1 or not args.context_query[0].strip()
+    ):
+        parser.error("--context-query needs --similar-to-entry and one nonempty lexical query")
     if args.similar_to_entry:
         import re
         from ipfs_datasets_py.logic.autoformal.uscode_ingest import published_uscode_manifest
@@ -369,6 +375,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
         if args.legal_id:
             result = retrieve_uscode_sections(args.legal_id, with_graph=args.with_graph, **source)
         elif args.similar_to_entry:
+            if args.context_query:
+                source["context_query"] = args.context_query[0]
             if args.train_split:
                 source["train_partitions"] = _load_train_split(args.train_split)
             result = retrieve_related_uscode_sections(
