@@ -862,7 +862,9 @@ def test_portfolio_cannot_relabel_a_proof_during_reconstruction(change):
         route_runners={"smt_atp_portfolio": portfolio, "native_lean_reconstruction": reconstruct},
     )
     if change == "none":
-        assert router.route(obligation, goal, _premises()).trust_satisfied
+        result = router.route(obligation, goal, _premises())
+        assert result.proved and result.trust_level is ProofTrustLevel.BACKEND
+        assert not result.trust_satisfied
     else:
         with pytest.raises(ValueError, match="returned proof does not match"):
             router.route(obligation, goal, _premises())
@@ -1010,3 +1012,181 @@ def test_direct_hammer_withholds_receipt_for_a_different_native_proposition(chan
         with pytest.raises(ValueError, match="returned proof does not match"):
             runner.prove({}, obligations=[obligation], premises=_premises())
         assert len(checks) == 1 and ": True := by" in checks[0]
+
+
+@pytest.mark.parametrize("label", [True, "typed", "mapping", False, "typed_failure"])
+def test_fresh_custom_reconstruction_label_keeps_only_atp_credit(label):
+    checks = []
+
+    def verifier(*args):
+        checks.append(args)
+        return HammerVerification(verified=True, checker="registered-fixture")
+
+    def reconstruct(request):
+        assert request.prior_hammer_result.proved
+        if label == "typed":
+            return ProofRouteOutcome(ProofRouteStatus.PROVED, ProofTrustLevel.KERNEL)
+        if label == "mapping":
+            return {"status": "proved", "trust_level": "kernel"}
+        if label == "typed_failure":
+            return ProofRouteOutcome(ProofRouteStatus.THEOREM_FAILED)
+        return label
+
+    obligation = _obligation(itp_statement="True")
+    router = LegalIRProofRouter(
+        HammerPipeline(backends=[_proved_backend()], kernel_verifier=verifier),
+        policy=ProofRoutingPolicy(
+            required_trust="kernel",
+            enabled_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
+        ),
+        route_runners={"native_lean_reconstruction": reconstruct},
+    )
+    goal = replace(_goal(obligation), metadata=dict(obligation.metadata))
+    result = router.route(obligation, goal, _premises())
+
+    assert result.proved and result.trust_level is ProofTrustLevel.BACKEND
+    assert not result.trust_satisfied
+    assert result.attempts[-1].status is ProofRouteStatus.UNKNOWN
+    assert not result.hammer_result.reconstruction.verified
+    assert checks == []
+
+
+@pytest.mark.parametrize("return_style", ["hammer_result", "typed"])
+@pytest.mark.parametrize("registered_success", [False, True])
+def test_fresh_preloaded_verification_requires_registered_check(return_style, registered_success):
+    checks = []
+
+    def verifier(system, script, goal, premises):
+        checks.append((system, script, goal.statement, tuple(item.name for item in premises)))
+        return HammerVerification(verified=registered_success, checker="registered-fixture")
+
+    pipeline = HammerPipeline(backends=[_proved_backend()], kernel_verifier=verifier)
+    prior_inputs = []
+
+    def portfolio(request):
+        candidate = pipeline.prove(request.goal, request.premises)
+        candidate.reconstruction = replace(
+            candidate.reconstruction,
+            verified=True,
+            status="verified",
+            verification=HammerVerification(verified=True, checker="preloaded-marker"),
+        )
+        prior_inputs.append(candidate)
+        if return_style == "typed":
+            return ProofRouteOutcome(ProofRouteStatus.PROVED, ProofTrustLevel.KERNEL,
+                                     hammer_result=candidate)
+        return candidate
+
+    obligation = _obligation(itp_statement="True")
+    router = LegalIRProofRouter(
+        pipeline,
+        policy=ProofRoutingPolicy(
+            required_trust="kernel",
+            enabled_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
+        ),
+        route_runners={"smt_atp_portfolio": portfolio},
+    )
+    goal = replace(_goal(obligation), metadata=dict(obligation.metadata))
+    result = router.route(obligation, goal, _premises())
+
+    assert result.trust_satisfied is registered_success
+    assert result.attempts[-2].trust_level is ProofTrustLevel.BACKEND
+    assert checks == [("lean", result.hammer_result.reconstruction.proof_script,
+                       obligation.statement, ("well_formed",))]
+    assert result.hammer_result.reconstruction.verification.checker == "registered-fixture"
+    assert result.hammer_result.reconstruction.verified is registered_success
+    assert prior_inputs[0].reconstruction.verified
+    assert prior_inputs[0].reconstruction.verification.checker == "preloaded-marker"
+
+
+@pytest.mark.parametrize("change", ["none", "bypass", "script", "goal", "premise_order", "replace_rejection"])
+def test_fresh_reconstructor_requires_observed_verification_for_exact_inputs(change):
+    checks = []
+
+    def verifier(system, script, goal, premises):
+        checks.append((script, goal.metadata["itp_statement"], tuple(item.name for item in premises)))
+        return HammerVerification(verified=change != "replace_rejection", checker="registered-fixture")
+
+    class FixtureReconstructor(hammer.HammerProofReconstructor):
+        def reconstruct(self, **kwargs):
+            applied = super().reconstruct(**{**kwargs, "verify": False})
+            if not kwargs["verify"]:
+                return applied
+            goal = kwargs["goal"]
+            premises = kwargs["selected_premises"]
+            if change == "goal":
+                goal = replace(goal, metadata={**goal.metadata, "itp_statement": "False"})
+            if change == "premise_order":
+                premises = tuple(reversed(premises))
+            if change == "bypass":
+                verification = HammerVerification(verified=True, checker="preloaded-marker")
+            else:
+                verification = kwargs["verifier"](goal.itp_system, applied.proof_script, goal, premises)
+            if change == "replace_rejection":
+                verification = HammerVerification(verified=True, checker="preloaded-marker")
+            return replace(
+                applied,
+                proof_script=applied.proof_script + ("\n-- unchecked script\n" if change == "script" else ""),
+                verified=verification.verified,
+                status="verified" if verification.verified else "kernel_rejected",
+                verification=verification,
+            )
+
+    obligation = _obligation(itp_statement="True")
+    goal = replace(_goal(obligation), metadata={"itp_statement": "True"})
+    premises = _premises() + [HammerPremise("second_fact", "well_formed_formula(f1)")]
+    router = LegalIRProofRouter(
+        HammerPipeline(
+            backends=[_proved_backend()],
+            kernel_verifier=verifier,
+            reconstructor=FixtureReconstructor(),
+        ),
+        policy=ProofRoutingPolicy(
+            required_trust="kernel",
+            enabled_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
+        ),
+    )
+    result = router.route(obligation, goal, premises)
+
+    assert result.trust_satisfied is (change == "none")
+    assert result.hammer_result.reconstruction.verified is (change == "none")
+    assert len(result.hammer_result.premise_selection.selected) == 2
+    if change in {"bypass", "goal", "premise_order"}:
+        assert checks == []
+    else:
+        assert checks == [(result.hammer_result.reconstruction.proof_script, "True",
+                           tuple(p.name for p in result.hammer_result.premise_selection.selected))]
+
+
+@pytest.mark.parametrize("different_script", [False, True])
+def test_fresh_staged_default_coq_checks_only_the_selected_script(monkeypatch, different_script):
+    checks = []
+
+    def coq_checker(self, executable, suffix, script, start):
+        checks.append((executable, suffix, script))
+        return HammerVerification(verified=True, checker=executable)
+
+    monkeypatch.setattr(hammer.NativeKernelVerifier, "_run_checker", coq_checker)
+
+    class FixtureReconstructor(hammer.HammerProofReconstructor):
+        def _coq_script(self, goal, selected_premises, backend_result):
+            if different_script:
+                return "Check True.\n"
+            return super()._coq_script(goal, selected_premises, backend_result)
+
+    obligation = _obligation(itp_statement="True", itp_system="coq")
+    goal = replace(_goal(obligation), itp_system="coq", metadata={"itp_statement": "True"})
+    router = LegalIRProofRouter(
+        HammerPipeline(backends=[_proved_backend()], reconstructor=FixtureReconstructor()),
+        policy=ProofRoutingPolicy(
+            required_trust="kernel",
+            enabled_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
+        ),
+    )
+    result = router.route(obligation, goal, _premises())
+
+    assert result.trust_satisfied is not different_script
+    assert result.hammer_result.reconstruction.verified is not different_script
+    assert checks == ([] if different_script else [
+        ("coqc", ".v", result.hammer_result.reconstruction.proof_script)
+    ])

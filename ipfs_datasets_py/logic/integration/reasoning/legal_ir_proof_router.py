@@ -17,6 +17,7 @@ import math
 import re
 import threading
 import time
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from enum import Enum, IntEnum
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence
@@ -31,7 +32,11 @@ from .hammer import (
     HammerProofReconstructor,
     HammerResult,
     HammerStatus,
+    HammerVerification,
+    KernelVerifier,
+    NativeKernelVerifier,
     PremiseSelection,
+    _LEAN_KERNEL_UNAVAILABLE,
     _declared_itp_statement,
     _lean_reconstruction_imports,
 )
@@ -418,6 +423,7 @@ class LegalIRProofRouter:
         stop_reason = "routes_exhausted"
         terminal_status: Optional[ProofRouteStatus] = None
         stage_deadlines: Dict[ProofRouteStage, float] = {}
+        kernel_verifier = getattr(self.pipeline, "kernel_verifier", None)
 
         for index, (stage, route) in enumerate(_ROUTES):
             now = self._clock()
@@ -472,23 +478,27 @@ class LegalIRProofRouter:
                 deadline_monotonic=stage_deadline,
                 total_deadline_monotonic=total_deadline,
                 cancellation_event=cancellation_event,
-                prior_hammer_result=portfolio_result,
+                prior_hammer_result=deepcopy(portfolio_result),
             )
             route_started = self._clock()
             try:
-                raw = self._runner(route)(request)
-                outcome = self._normalize_outcome(raw, route)
+                if route == "native_lean_reconstruction" and not self.route_runners.get(route):
+                    outcome = self._lean_reconstruction(request, kernel_verifier)
+                else:
+                    raw = self._runner(route)(request)
+                    outcome = self._without_unobserved_kernel_credit(
+                        self._normalize_outcome(raw, route), route
+                    )
             except Exception as exc:  # a route failure must not erase later options
                 outcome = ProofRouteOutcome(
                     status=ProofRouteStatus.ERROR,
                     reason=f"{type(exc).__name__}: {exc}",
                 )
             _require_graph_document_hashes(graph_document_hashes, sample_or_document)
-            # A successful reconstruction can be a bare Boolean. Check its
-            # input as well as any returned proof before recording success.
+            # Check callback inputs as well as any returned proof.
             check_goal(request.goal)
-            if portfolio_result is not None:
-                check_goal(portfolio_result.goal)
+            if request.prior_hammer_result is not None:
+                check_goal(request.prior_hammer_result.goal)
             if outcome.hammer_result is not None:
                 check_goal(outcome.hammer_result.goal)
             route_finished = self._clock()
@@ -601,7 +611,6 @@ class LegalIRProofRouter:
                 "native_cec": self._native_logic,
                 "native_flogic": self._native_flogic,
                 "smt_atp_portfolio": self._smt_atp,
-                "native_lean_reconstruction": self._lean_reconstruction,
             }[route]
         )
 
@@ -1174,35 +1183,94 @@ class LegalIRProofRouter:
             timeout_seconds=max(0.001, request.timeout_seconds),
             parallel_workers=request.pipeline.parallel_workers,
             verify_reconstruction=False,
-            kernel_verifier=request.pipeline.kernel_verifier,
         )
         result = pipeline.prove(request.goal, request.premises)
         return self._from_hammer_result(result)
 
-    def _lean_reconstruction(self, request: ProofRouteRequest) -> ProofRouteOutcome:
+    def _lean_reconstruction(
+        self, request: ProofRouteRequest, verifier: Optional[KernelVerifier]
+    ) -> ProofRouteOutcome:
         result = request.prior_hammer_result
         if result is None:
             return ProofRouteOutcome(ProofRouteStatus.UNKNOWN, reason="no_backend_candidate")
-        if result.reconstruction is not None and result.reconstruction.verified:
-            return ProofRouteOutcome(
-                ProofRouteStatus.PROVED,
-                ProofTrustLevel.KERNEL,
-                reason="existing_native_reconstruction_verified",
-                hammer_result=result,
-            )
         winner = next((item for item in result.backend_results if item.proved), None)
         if winner is None:
             return ProofRouteOutcome(
                 ProofRouteStatus.UNKNOWN, reason="no_backend_candidate", hammer_result=result
             )
+        selected_premises = result.premise_selection.selected
+        expected_goal = deepcopy(result.goal)
+        expected_premises = deepcopy(tuple(selected_premises))
+        expected_premise_names = tuple(premise.name for premise in expected_premises)
+        check = verifier if verifier is not None else NativeKernelVerifier().verify
+        default_coq_script = None
+        if verifier is None and expected_goal.itp_system.strip().lower() == "coq":
+            # The default Coq checker receives the script as its only theorem input.
+            default_coq_script = HammerProofReconstructor()._proof_script(
+                expected_goal, expected_premises, winner
+            )
+        checked_script: Optional[str] = None
+        checked_verification: Optional[HammerVerification] = None
+        invalid_dispatch = False
+
+        def verify_bound(
+            system: str, script: str, goal: HammerGoal, premises: Sequence[HammerPremise]
+        ) -> HammerVerification:
+            nonlocal checked_script, checked_verification, invalid_dispatch
+            if (
+                invalid_dispatch
+                or checked_script is not None
+                or system != expected_goal.itp_system
+                or type(script) is not str
+                or (default_coq_script is not None and script != default_coq_script)
+                or goal != expected_goal
+                or tuple(premises) != expected_premises
+            ):
+                invalid_dispatch = True
+                raise ValueError("kernel verification input differs from the selected reconstruction")
+            checked_script = script
+            verification = check(system, script, goal, premises)
+            checked_verification = replace(verification)
+            return verification
+
         reconstruction = request.pipeline.reconstructor.reconstruct(
             goal=result.goal,
-            selected_premises=result.premise_selection.selected,
+            selected_premises=selected_premises,
             backend_result=winner,
             verify=True,
-            verifier=request.pipeline.kernel_verifier,
+            verifier=verify_bound,
         )
-        if reconstruction.status == "kernel_unavailable":
+        if (
+            invalid_dispatch
+            or checked_script is None
+            or checked_verification is None
+            or reconstruction.proof_script != checked_script
+            or reconstruction.itp_system != expected_goal.itp_system
+            or tuple(reconstruction.used_premises) != expected_premise_names
+            or result.goal != expected_goal
+            or tuple(result.premise_selection.selected) != expected_premises
+        ):
+            return ProofRouteOutcome(
+                ProofRouteStatus.UNKNOWN,
+                reason="kernel_verification_not_observed_for_reconstruction",
+                hammer_result=result,
+            )
+        verified = checked_verification.verified
+        unavailable = not verified and checked_verification.error == _LEAN_KERNEL_UNAVAILABLE
+        reconstruction_status = "verified" if verified else "kernel_rejected"
+        if unavailable:
+            reconstruction_status = "kernel_unavailable"
+        reconstruction = replace(
+            reconstruction,
+            proof_script=checked_script,
+            itp_system=expected_goal.itp_system,
+            used_premises=list(expected_premise_names),
+            verification=checked_verification,
+            verified=verified,
+            status=reconstruction_status,
+            error=checked_verification.error,
+        )
+        if unavailable:
             return ProofRouteOutcome(
                 ProofRouteStatus.UNKNOWN,
                 reason=reconstruction.error,
@@ -1232,6 +1300,35 @@ class LegalIRProofRouter:
             hammer_result=rebuilt,
             metadata={"checker": str(getattr(reconstruction.verification, "checker", "") or "")},
         )
+
+    def _without_unobserved_kernel_credit(
+        self, outcome: ProofRouteOutcome, route: str
+    ) -> ProofRouteOutcome:
+        """Detach fresh route results and withhold unobserved kernel evidence."""
+        result = deepcopy(outcome.hammer_result)
+        if result is not None and result.reconstruction is not None:
+            reconstruction = result.reconstruction
+            if (
+                reconstruction.verified
+                or reconstruction.verification is not None
+                or reconstruction.status == "verified"
+            ):
+                result.reconstruction = replace(
+                    reconstruction, verified=False, verification=None, status="script_generated", error=""
+                )
+        outcome = replace(outcome, hammer_result=result)
+        if route == "native_lean_reconstruction" and outcome.status in (
+            ProofRouteStatus.PROVED, ProofRouteStatus.THEOREM_FAILED
+        ):
+            return replace(
+                outcome,
+                status=ProofRouteStatus.UNKNOWN,
+                trust_level=ProofTrustLevel.NONE,
+                reason="kernel_verification_not_observed_for_reconstruction",
+            )
+        if outcome.trust_level >= ProofTrustLevel.KERNEL:
+            return replace(outcome, trust_level=self._default_trust(route))
+        return outcome
 
     def _normalize_outcome(self, raw: Any, route: str) -> ProofRouteOutcome:
         if isinstance(raw, ProofRouteOutcome):
@@ -1311,11 +1408,10 @@ class LegalIRProofRouter:
                 metadata=diagnostics,
             )
         if result.status == HammerStatus.PROVED:
-            verified = bool(result.reconstruction and result.reconstruction.verified)
             return ProofRouteOutcome(
                 ProofRouteStatus.PROVED,
-                ProofTrustLevel.KERNEL if verified else ProofTrustLevel.BACKEND,
-                reason="native_reconstruction_verified" if verified else "backend_proof_candidate",
+                ProofTrustLevel.BACKEND,
+                reason="backend_proof_candidate",
                 hammer_result=result,
                 metadata=diagnostics,
             )
@@ -1355,7 +1451,7 @@ class LegalIRProofRouter:
         if route.startswith("native_") and route != "native_lean_reconstruction":
             return ProofTrustLevel.NATIVE
         if route == "native_lean_reconstruction":
-            return ProofTrustLevel.KERNEL
+            return ProofTrustLevel.NONE
         return ProofTrustLevel.BACKEND
 
     def _selection(self, goal: HammerGoal, premises: Sequence[Any]) -> PremiseSelection:
