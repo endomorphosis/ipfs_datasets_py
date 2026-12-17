@@ -246,6 +246,13 @@ and router compatibility measures alone provide no kernel evidence.
 
 ## Proof and review input integrity
 
+For LIR-14 and LIR-22, the [Hammer proof router](../../integration/reasoning/legal_ir_proof_router.py)
+keeps the selected prover, declaration, effective native proposition and Lean
+imports bound across the portfolio and reconstruction callbacks. The
+[reconstructor](../../integration/reasoning/hammer.py) uses the same
+proposition and import resolution. A returned proof for an altered native
+goal cannot enter another route or supply a reconstruction receipt.
+
 The [claim](../../ir_core/claims.py) and [backend](../../ir_core/protocols.py)
 readers validate ordered evidence before constructing immutable tuples.
 Treating a mapping as a list could otherwise preserve only its keys and

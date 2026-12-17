@@ -901,3 +901,112 @@ def test_graph_route_retains_selected_document_across_callbacks(change):
     assert selected.metadata == pins
     assert result.hammer_result.goal.metadata["document_hash"] == pins["document_hash"]
     assert result.hammer_result.goal.metadata["triple_index"] == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["none", "equivalent-alias", "extra-metadata", "statement", "alias-override", "declaration", "system", "imports"],
+)
+def test_portfolio_keeps_selected_native_claim_before_reconstruction(change):
+    obligation = _obligation(lean_statement="True ∧ True", lean_imports="import Mathlib")
+    goal = replace(_goal(obligation), metadata={**_goal(obligation).metadata, **obligation.metadata})
+    checks = []
+
+    def verifier(system, script, selected, premises):
+        checks.append((system, script, selected.name))
+        return HammerVerification(verified=True, checker="fictional-test-checker")
+
+    pipeline = HammerPipeline(backends=[_proved_backend()], kernel_verifier=verifier)
+
+    def portfolio(request):
+        candidate = replace(request.goal, metadata=dict(request.goal.metadata))
+        if change == "equivalent-alias":
+            candidate.metadata["itp_statement"] = candidate.metadata.pop("lean_statement")
+        elif change == "extra-metadata":
+            candidate.metadata["solver_diagnostic_id"] = "fictional-solver-report"
+        elif change == "statement":
+            candidate.metadata["lean_statement"] = "True"
+        elif change == "alias-override":
+            candidate.metadata["itp_statement"] = "True"
+        elif change == "declaration":
+            candidate.name = "another-declaration"
+        elif change == "system":
+            candidate.itp_system = "coq"
+        elif change == "imports":
+            candidate.metadata["lean_imports"] = "import Fictional.OtherScope"
+        return pipeline.prove(candidate, request.premises)
+
+    router = LegalIRProofRouter(
+        pipeline,
+        policy=ProofRoutingPolicy(
+            required_trust="kernel",
+            enabled_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
+        ),
+        route_runners={"smt_atp_portfolio": portfolio},
+    )
+
+    if change in {"none", "equivalent-alias", "extra-metadata"}:
+        result = router.route(obligation, goal, _premises())
+        assert result.trust_satisfied and len(checks) == 1
+        system, script, declaration = checks[0]
+        assert system == "lean" and declaration == goal.name
+        assert script.startswith("import Mathlib\n") and ": True ∧ True := by" in script
+    else:
+        with pytest.raises(ValueError, match="returned proof does not match"):
+            router.route(obligation, goal, _premises())
+        assert checks == []
+
+
+def test_router_requires_the_declared_native_proposition_before_dispatch():
+    obligation = _obligation(lean_statement="True ∧ True")
+    goal = replace(_goal(obligation), metadata={"itp_statement": "True"})
+    calls = []
+
+    def portfolio(request):
+        calls.append(request.goal)
+        return True
+
+    router = LegalIRProofRouter(
+        object(),
+        policy=ProofRoutingPolicy(enabled_routes=("smt_atp_portfolio",)),
+        route_runners={"smt_atp_portfolio": portfolio},
+    )
+
+    with pytest.raises(ValueError, match="returned proof does not match"):
+        router.route(obligation, goal, _premises())
+    assert calls == []
+
+
+@pytest.mark.parametrize("change", ["none", "statement"])
+def test_direct_hammer_withholds_receipt_for_a_different_native_proposition(change):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer import LegalIRHammerRunner
+
+    obligation = _obligation(itp_statement="True ∧ True")
+    checks = []
+
+    def verifier(system, script, selected, premises):
+        checks.append(script)
+        return HammerVerification(verified=True, checker="fictional-test-checker")
+
+    class FixturePipeline(HammerPipeline):
+        def prove(self, goal, premises):
+            if change == "statement":
+                goal.metadata["itp_statement"] = "True"
+            return super().prove(goal, premises)
+
+    runner = LegalIRHammerRunner(
+        config=LegalIRHammerConfig(staged_routing=False, trusted_requires_reconstruction=True),
+        pipeline=FixturePipeline(
+            backends=[_proved_backend()], verify_reconstruction=True, kernel_verifier=verifier,
+        ),
+    )
+
+    if change == "none":
+        report = runner.prove({}, obligations=[obligation], premises=_premises())
+        assert report.trusted_count == 1
+        assert report.reconstruction_receipts[0].native_reconstruction_verified
+        assert len(checks) == 1 and ": True ∧ True := by" in checks[0]
+    else:
+        with pytest.raises(ValueError, match="returned proof does not match"):
+            runner.prove({}, obligations=[obligation], premises=_premises())
+        assert len(checks) == 1 and ": True := by" in checks[0]

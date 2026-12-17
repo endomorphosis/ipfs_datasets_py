@@ -111,6 +111,17 @@ class HammerGoal:
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
+def _declared_itp_statement(metadata: Mapping[str, Any]) -> Optional[str]:
+    for key in ("itp_statement", "lean_statement", "coq_statement", "isabelle_statement"):
+        if metadata.get(key):
+            return str(metadata[key])
+    return None
+
+
+def _lean_reconstruction_imports(metadata: Mapping[str, Any]) -> str:
+    return str(metadata.get("lean_imports") or "import Mathlib")
+
+
 @dataclass(slots=True)
 class PremiseSelection:
     """Premise selector output."""
@@ -803,12 +814,10 @@ class HammerProofReconstructor:
             return self._isabelle_script(goal, selected_premises, backend_result)
         return self._generic_script(goal, selected_premises, backend_result)
 
-    def _itp_statement(self, goal: HammerGoal) -> str:
-        metadata = goal.metadata or {}
-        for key in ("itp_statement", "lean_statement", "coq_statement", "isabelle_statement"):
-            if metadata.get(key):
-                return str(metadata[key])
-        return str(goal.statement)
+    @staticmethod
+    def _itp_statement(goal: HammerGoal) -> str:
+        statement = _declared_itp_statement(goal.metadata or {})
+        return str(goal.statement) if statement is None else statement
 
     def _lean_script(
         self,
@@ -820,7 +829,7 @@ class HammerProofReconstructor:
             f"-- {premise.name}: {premise.statement[:180].replace(chr(10), ' ')}"
             for premise in selected_premises
         )
-        imports = str(goal.metadata.get("lean_imports") or "import Mathlib")
+        imports = _lean_reconstruction_imports(goal.metadata)
         tactic = str(goal.metadata.get("lean_hammer_tactic") or "aesop")
         return (
             f"{imports}\n\n"

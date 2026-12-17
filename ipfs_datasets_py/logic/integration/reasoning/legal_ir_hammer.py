@@ -46,6 +46,7 @@ from .legal_ir_proof_router import (
     ProofRouteStage,
     ProofRoutingPolicy,
     ProofTrustLevel,
+    _native_goal_identity,
     _require_matching_goal,
 )
 
@@ -229,6 +230,7 @@ class LegalIRHammerRunner:
                     **dict(obligation.metadata),
                 },
             )
+            expected_native_goal = _native_goal_identity(goal)
             route_result = None
             if check_producer_source:
                 _require_graph_document_hashes(graph_document_hashes, sample_or_document)
@@ -247,7 +249,13 @@ class LegalIRHammerRunner:
 
             # The producer can be injected. Check the result before any
             # adapter stamps it with the selected obligation's identifiers.
-            _require_matching_goal(obligation, result.goal)
+            has_reconstruction = result.reconstruction is not None or (
+                route_result is not None and route_result.trust_level == ProofTrustLevel.KERNEL
+            )
+            _require_matching_goal(
+                obligation, result.goal,
+                expected_native_goal=expected_native_goal if has_reconstruction else None,
+            )
             if route_result is not None:
                 if (
                     route_result.obligation_id != obligation.obligation_id
