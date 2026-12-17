@@ -2057,6 +2057,43 @@ def test_bound_mixed_norm_component_replays_current_source_and_exact_v3_preparat
     assert reviewed["training_mask"] == reviewed["evaluation_gold_mask"] == 0
 
 
+def test_bound_mixed_norm_component_rechecks_parent_bytes_after_preparation(owner, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+
+    case = _lir02_complete_case(tmp_path, owner, mixed=True)
+    arguments = _lir02_arguments(case)
+    parent = tmp_path / "laws.parquet"
+    original_bytes = parent.read_bytes()
+    original_stat = parent.stat()
+    changed_bytes = original_bytes[:-1] + bytes((original_bytes[-1] ^ 1,))
+    prepare_norm = admission.prepare_reviewed_norm_admission_v3
+    prepared = []
+
+    def change_parent_after_preparation(**values):
+        report = prepare_norm(**values)
+        parent.write_bytes(changed_bytes)
+        after = parent.stat()
+        assert (after.st_ino, after.st_size) == (original_stat.st_ino, original_stat.st_size)
+        prepared.append(report)
+        return report
+
+    monkeypatch.setattr(admission, "prepare_reviewed_norm_admission_v3", change_parent_after_preparation)
+    try:
+        with pytest.raises(contracts.CorpusContractError) as refusal:
+            _lir02_prepare_mixed(owner, arguments)
+    finally:
+        parent.write_bytes(original_bytes)
+
+    assert prepared == [case["case"]["preparation"]]
+    causes = []
+    error = refusal.value
+    while error is not None:
+        causes.append(str(error))
+        error = error.__cause__
+    assert "independent complete parent SHA256 differs" in causes
+    assert parent.read_bytes() == original_bytes
+
+
 @pytest.mark.parametrize("damage", ("source_root", "trust", "norm_profile", "report"))
 def test_bound_mixed_norm_component_refuses_stale_or_mismatched_sources_and_proposals(
         owner, lir02_complete_mixed_handoff_case, damage):
