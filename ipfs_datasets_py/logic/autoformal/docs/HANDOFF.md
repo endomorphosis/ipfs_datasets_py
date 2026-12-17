@@ -8179,3 +8179,14 @@ obligations or malformed inputs treated as corrected. All 191 owning
 cases and 171 related proof feedback and router cases passed after
 the fix. The cases exercise software custody and proof feedback
 contracts with controlled inputs.
+
+### Replay saved decoder tokens before comparison scoring
+
+The offline decoder comparison replays every decoded row through the
+codec from that arm's verified checkpoint. The tokens must include a
+valid ending and decode to the saved canonical rule. Abstentions
+remain in the denominator with their original status. A saved authored
+fixture produced the same report bytes after the change. Seven
+regressions reproduced acceptance of missing or inconsistent tokens
+before the fix. The composed local run across the decoder comparison,
+historical proof replay, feedback and router passed 432 cases.

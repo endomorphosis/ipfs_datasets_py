@@ -25,6 +25,10 @@ def _read(path):
     return json.loads(path.read_bytes())
 
 
+def _license_rule(target):
+    return {"rules": [{**target["rules"][0], "object": "license"}]}
+
+
 @pytest.fixture
 def saved_comparison(tmp_path):
     target = {"rules": [{"modality": "O", "actor": "clerk", "action": "file", "object": "permit",
@@ -32,6 +36,11 @@ def saved_comparison(tmp_path):
     text = "The clerk must file the permit."
     training = {"id": "authored-training", "source_text": text, "canonical_ir": target}
     codec = legal_formula_codec.fit_codec([training])
+    extended_codec = legal_formula_codec.fit_codec([training, {
+        "id": "authored-training-license", "source_text": "The clerk must file the license.",
+        "canonical_ir": _license_rule(target),
+    }])
+    assert legal_formula_codec.encode_target(codec, target) != legal_formula_codec.encode_target(extended_codec, target)
     source = {"id": "authored-challenge", "source_text": text,
               "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
               "canonical_target_sha256": comparison.digest(target),
@@ -60,13 +69,14 @@ def saved_comparison(tmp_path):
     }})
     target_file = _write(prepared / "sealed-evaluation-targets.json", {"targets": references})
     source_checkpoint = {"schema": "authored-source-checkpoint", "codec": codec}
-    latent_checkpoint = {"schema": "authored-latent-checkpoint", "codec": codec}
+    latent_checkpoint = {"schema": "authored-latent-checkpoint", "codec": extended_codec}
     source_ref = _write(tmp_path / "source-checkpoint.json", source_checkpoint)
     latent_ref = _write(tmp_path / "latent-package.json", {"formula_checkpoint": latent_checkpoint})
     model_pins = {"existing_source": comparison.digest(source_checkpoint),
                   "existing_latent": comparison.digest(latent_checkpoint)}
     assert model_pins["existing_latent"] != latent_ref["sha256"]
 
+    model_codecs = {"existing_source": codec, "existing_latent": extended_codec}
     run = tmp_path / "run"
     plan = _write(run / "plan.json", {
         "seeds": [13], "new_steps_per_arm": 4, "corpus_sha256": corpus["sha256"],
@@ -78,8 +88,10 @@ def saved_comparison(tmp_path):
     for arm in comparison.ARMS:
         name = f"{arm}-13"
         enabled, loss = producer.ARMS[arm]
+        model_codecs[name] = extended_codec if enabled else codec
         pin = _write(run / name / "checkpoint.json", {
             "schema": legal_hybrid_formula.SCHEMA,
+            "codec": model_codecs[name],
             "config": {"seed": 13, "latent_enabled": enabled, "loss_mode": loss},
             "progress": {"epochs_completed": 4, "row_cursor": 0, "optimizer_steps": 4},
         }, canonical=True)
@@ -90,7 +102,11 @@ def saved_comparison(tmp_path):
     frozen = _write(run / "frozen-heads.json", heads)
     entries.extend([{"name": "existing_source", "kind": "source"},
                     {"name": "existing_latent", "kind": "latent"}])
-    def generation(rows, checkpoint_pin, control, *, arm=None, vectors=None):
+    def generation(rows, checkpoint_pin, control, *, checkpoint_codec, arm=None, vectors=None):
+        rows = [
+            {**row, "generated_token_ids": legal_formula_codec.encode_target(checkpoint_codec, row["canonical_ir"])}
+            if row["status"] == "decoded" else row for row in rows
+        ]
         batch = {"checkpoint_sha256": checkpoint_pin, "teacher_forcing": False, "target_access": False}
         if arm is not None:
             disabled = control == "disabled_latent"
@@ -107,6 +123,7 @@ def saved_comparison(tmp_path):
     arms = {entry["name"]: entry.get("arm") for entry in entries}
     for name, checkpoint_pin in model_pins.items():
         arm = arms[name]
+        checkpoint_codec = model_codecs[name]
         exact = name != "source_ce-13"
         prediction = {"source_sha256": source["source_sha256"],
                       "status": "decoded" if exact else "abstained",
@@ -115,7 +132,8 @@ def saved_comparison(tmp_path):
         predictions = [prediction, {**prediction, "source_sha256": challenge[1]["source_sha256"],
                                     "status": "abstained", "canonical_ir": None}]
         standard = projected if arm is not None else unprojected if name == "existing_latent" else None
-        report = {"generation": generation(predictions, checkpoint_pin, "normal", arm=arm, vectors=standard),
+        report = {"generation": generation(predictions, checkpoint_pin, "normal",
+                                            checkpoint_codec=checkpoint_codec, arm=arm, vectors=standard),
                   "metrics": producer.score(predictions, challenge, references)}
         _write(run / name / "challenge.json", report)
         controls = (comparison.CONTROLS if name.startswith("hybrid_") else
@@ -128,11 +146,12 @@ def saved_comparison(tmp_path):
                 "unprojected_latent": unprojected,
                 "raw_embedding": [row["embedding"] for row in challenge],
             }[control]
-            report["generation"] = generation(predictions, checkpoint_pin, control, arm=arm, vectors=vectors)
+            report["generation"] = generation(
+                predictions, checkpoint_pin, control, checkpoint_codec=checkpoint_codec, arm=arm, vectors=vectors)
             _write(run / name / f"challenge-{control}.json", report)
         _write(run / name / "dataset-transfer.json", {
             "generation": generation([{**prediction, "source_sha256": oov["source_sha256"]}],
-                                    checkpoint_pin, "normal", arm=arm),
+                                    checkpoint_pin, "normal", checkpoint_codec=checkpoint_codec, arm=arm),
             "metrics": {"decoded": int(exact), "abstained": int(not exact)},
         })
         scores[name] = {}
@@ -141,7 +160,7 @@ def saved_comparison(tmp_path):
             predictions[1].update(status="abstained", canonical_ir=None, reason="generation_length_limit")
             metrics = producer.score(predictions, rows, rows)
             _write(run / name / f"{panel}.json", {
-                "generation": generation(predictions, checkpoint_pin, "normal", arm=arm), "metrics": metrics,
+                "generation": generation(predictions, checkpoint_pin, "normal", checkpoint_codec=checkpoint_codec, arm=arm), "metrics": metrics,
             })
             scores[name][panel] = {key: value for key, value in metrics.items() if key != "rows"}
     _write(run / "summary.json", {
@@ -417,3 +436,49 @@ def test_replay_does_not_decode_one_plan_and_verify_another(saved_comparison, mo
     monkeypatch.setattr(comparison, "_read_artifact", replace_plan_after_observation)
     with pytest.raises(ValueError, match="plan digest differs|artifact bytes differ"):
         comparison.summarize(saved_comparison)
+
+
+@pytest.mark.parametrize(("name", "panel", "change"), [
+    ("source_facets-13", "challenge", "missing-eos"),
+    ("existing_source", "challenge", "missing-eos"),
+    ("hybrid_ce-13", "challenge", "different-valid-rule"),
+    ("hybrid_facets-13", "challenge-disabled_latent", "different-valid-rule"),
+    ("hybrid_ce-13", "heldout", "different-valid-rule"),
+    ("existing_latent", "dataset-transfer", "missing-eos"),
+    ("existing_latent", "regression", "missing-tokens"),
+])
+def test_comparison_rejects_invalid_decoded_evidence(saved_comparison, name, panel, change):
+    path = saved_comparison / name / f"{panel}.json"
+    report = _read(path)
+    for row in (report["generation"]["rows"][0], report["generation"]["reports"][0]["rows"][0]):
+        assert row["status"] == "decoded"
+        if change == "different-valid-rule":
+            codec = _read(saved_comparison / name / "checkpoint.json")["codec"]
+            alternate = _license_rule(row["canonical_ir"])
+            row["generated_token_ids"] = legal_formula_codec.encode_target(codec, alternate)
+            assert legal_formula_codec.decode_target(codec, row["generated_token_ids"]) == alternate
+        elif change == "missing-eos":
+            assert row["generated_token_ids"].pop() == legal_formula_codec.TARGET_EOS
+        else:
+            del row["generated_token_ids"]
+    _write(path, report)
+    message = "decoded token sequence disagrees" if change == "different-valid-rule" else "decoded token sequence is invalid"
+    with pytest.raises(ValueError, match=message):
+        comparison.summarize(saved_comparison)
+
+
+def test_comparison_retains_partial_abstention_and_arm_codecs_in_cli(saved_comparison):
+    path = saved_comparison / "hybrid_ce-13" / "challenge.json"
+    report = _read(path)
+    rows = report["generation"]["rows"]
+    assert rows[1]["status"] == "abstained" and rows[1]["canonical_ir"] is None
+    for row in (rows[1], report["generation"]["reports"][0]["rows"][1]):
+        row["generated_token_ids"] = rows[0]["generated_token_ids"][:-1]
+    _write(path, report)
+    output = saved_comparison.parent / "comparison-replay.json"
+    assert comparison.main([str(saved_comparison), "--output", str(output)]) == 0
+    replay = _read(output)
+    assert replay["schema"] == "legal-decoder-comparison-summary/v1"
+    for name in ("existing_source", "existing_latent", "hybrid_ce-13", "source_facets-13"):
+        entry = replay["models"][name]
+        assert (entry["count"], entry["decoded"], entry["abstained"], entry["exact"]) == (2, 1, 1, 1)

@@ -4,6 +4,9 @@
 References are opened only after verifying the completed comparison and every
 frozen checkpoint. Counts describe authored compositions, without statistical
 independence or statutory semantic qualification claims.
+
+Decoded rows are replayed with their checkpoint codec before scoring. Abstentions
+remain in the panel denominator.
 """
 from __future__ import annotations
 
@@ -89,6 +92,7 @@ def frozen_run(directory):
     require(len(frozen) == len(expected) and {(r["arm"], r["seed"]) for r in frozen} == expected,
             "frozen branch coverage differs")
     by_name = {f"{row['arm']}-{row['seed']}": row for row in frozen}
+    codecs = {}
     for name, row in by_name.items():
         checkpoint, _ = _read_artifact(directory / name / "checkpoint.json",
                                        expected_sha256=row["checkpoint"]["sha256"])
@@ -105,6 +109,7 @@ def frozen_run(directory):
                 and type(row["seed"]) is int and config["seed"] == row["seed"]
                 and config.get("latent_enabled") is enabled and config.get("loss_mode") == loss,
                 "frozen checkpoint branch configuration differs: " + name)
+        codecs[name] = checkpoint.get("codec")
     expected_kinds = {**dict.fromkeys(by_name, "hybrid"), **{name: kind for name, (kind, _) in BASELINES.items()}}
     require({row["name"]: row["kind"] for row in summary["runs"]} == expected_kinds
             and len(summary["runs"]) == len(expected_kinds),
@@ -115,7 +120,7 @@ def frozen_run(directory):
             require(type(row.get("optimizer_steps")) is int and all(
                 row.get(field) == by_name[name][field] for field in ("arm", "seed", "checkpoint", "optimizer_steps")),
                     "completed evaluation entry differs from frozen checkpoint: " + name)
-    return summary, plan, frozen, {"summary": summary_ref, "plan": plan_ref, "frozen_heads": frozen_ref}
+    return summary, plan, frozen, {"summary": summary_ref, "plan": plan_ref, "frozen_heads": frozen_ref}, codecs
 
 
 def validate_ir(value):
@@ -149,7 +154,9 @@ def summarize_rows(rows):
                 {field: dict(counts) for field, counts in qualifiers.items()}}
 
 
-def _generation_rows(report, checkpoint_sha256, control, *, latent_enabled):
+def _generation_rows(report, checkpoint_sha256, control, *, latent_enabled, codec):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_formula_codec import CodecError, decode_target
+
     generation = report["generation"]
     require(generation.get("control") == control
             and generation.get("generation_inputs_contained_references") is False,
@@ -176,16 +183,24 @@ def _generation_rows(report, checkpoint_sha256, control, *, latent_enabled):
         emitted.extend(batch["rows"])
     require(len(rows) == len(emitted) and all(digest(row) == digest(item) for row, item in zip(rows, emitted)),
             "saved generation rows differ from batch receipts")
+    for row in rows:
+        if row.get("status") == "decoded":
+            try:
+                replayed = decode_target(codec, row.get("generated_token_ids"))
+            except CodecError as error:
+                raise ValueError("saved decoded token sequence is invalid") from error
+            require(replayed == row.get("canonical_ir"),
+                    "saved decoded token sequence disagrees with canonical IR")
     return rows
 
 
-def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recorded_metrics, *, latent_enabled):
+def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recorded_metrics, *, latent_enabled, codec):
     from scripts.ops.legal_ir.compare_legal_decoder_architectures import score
 
     label = name + "/" + panel
     require(type(rows) is list and bool(rows), "complete nonempty frozen panel required: " + label)
     report = read(directory / name / (panel + ".json"))
-    predictions = _generation_rows(report, checkpoint_sha256, "normal", latent_enabled=latent_enabled)
+    predictions = _generation_rows(report, checkpoint_sha256, "normal", latent_enabled=latent_enabled, codec=codec)
     replay = score(predictions, rows, rows)
     require(digest(report["metrics"]) == digest(replay), "saved panel measurements differ from replay: " + label)
     metrics = {key: value for key, value in replay.items() if key != "rows"}
@@ -193,11 +208,11 @@ def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recor
     return metrics
 
 
-def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpoint_sha256, control="normal",
-                       latent_enabled=None, expected_latent_digests=None):
+def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpoint_sha256, codec,
+                       control="normal", latent_enabled=None, expected_latent_digests=None):
     path = directory / name / filename
     report, artifact = _read_artifact(path)
-    predictions = _generation_rows(report, checkpoint_sha256, control, latent_enabled=latent_enabled)
+    predictions = _generation_rows(report, checkpoint_sha256, control, latent_enabled=latent_enabled, codec=codec)
     recorded = report["metrics"]["rows"]
     require(len(predictions) == len(recorded) == len(challenge), "prediction coverage differs: " + name)
     latent_digests = [] if latent_enabled is not None or name == "existing_latent" else None
@@ -268,10 +283,10 @@ def paired(left, right):
         "groups": groups, "independent_rows_assumed": False, "significance_test_performed": False}
 
 
-def dataset_transfer(directory, name, sources, *, checkpoint_sha256, latent_enabled=None):
+def dataset_transfer(directory, name, sources, *, checkpoint_sha256, codec, latent_enabled=None):
     path = directory / name / "dataset-transfer.json"
     report, artifact = _read_artifact(path)
-    rows = _generation_rows(report, checkpoint_sha256, "normal", latent_enabled=latent_enabled)
+    rows = _generation_rows(report, checkpoint_sha256, "normal", latent_enabled=latent_enabled, codec=codec)
     require(len(rows) == len(sources), "dataset transfer source coverage differs")
     statuses, reasons = Counter(), Counter()
     for source, prediction in zip(sources, rows):
@@ -345,17 +360,18 @@ def representability(plan, corpus, challenge_targets):
             "source_vocabulary_size": len(codec["source_vocabulary"]),
             "target_vocabulary_size": len(codec["target_vocabulary"]),
             "source_token_codec_used_in_inference": name == "existing_source", "panels": panels}
-    return {"models": results, "training_executed": False,
+    audit = {"models": results, "training_executed": False,
         "scope": "exact saved codec and length limits; representability is necessary but insufficient for faithful generation",
         "baseline_comparison_controlled_for_training_data_or_capacity": False,
         "baseline_interpretation": "saved source and latent baselines differ in training data, capacity and vocabulary; their raw scores do not isolate architecture"}
+    return audit, {name: parent["codec"] for name, parent in parents.items()}
 
 
 def summarize(directory, *, corpus_path=None, target_path=None):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import _latent
 
     directory = Path(directory).resolve()
-    summary, plan, frozen, frozen_inputs = frozen_run(directory)
+    summary, plan, frozen, frozen_inputs, checkpoint_codecs = frozen_run(directory)
     contract = plan.get("latent_contract")
     require(type(contract) is dict and type(contract.get("dimension")) is int
             and contract["dimension"] == 384, "comparison latent width must be 384")
@@ -381,7 +397,8 @@ def summarize(directory, *, corpus_path=None, target_path=None):
         require(source["canonical_target_sha256"] == ref["canonical_target_sha256"]
                 == digest(ref["canonical_ir"]), "reference canonical hash differs")
     targets = {key: row["canonical_ir"] for key, row in refs.items()}
-    codec_audit = representability(plan, corpus, targets)
+    codec_audit, baseline_codecs = representability(plan, corpus, targets)
+    checkpoint_codecs.update(baseline_codecs)
     checkpoint_pins = {f"{row['arm']}-{row['seed']}": row["checkpoint"]["sha256"] for row in frozen}
     checkpoint_pins.update({name: result["checkpoint_sha256"] for name, result in codec_audit["models"].items()})
     latent_enabled = {
@@ -392,18 +409,19 @@ def summarize(directory, *, corpus_path=None, target_path=None):
     for name in latent_enabled:
         models[name], normal_vectors[name] = _challenge_metrics(
             directory, name, "challenge.json", challenge, targets,
-            checkpoint_sha256=checkpoint_pins[name], latent_enabled=latent_enabled[name])
+            checkpoint_sha256=checkpoint_pins[name], codec=checkpoint_codecs[name],
+            latent_enabled=latent_enabled[name])
     other_panels = {}
     for entry in summary["runs"]:
         name = entry["name"]
         other_panels[name] = {
             panel: _replay_visible_panel(directory, name, panel, corpus["splits"][panel],
                                          checkpoint_pins[name], entry["scores"][panel],
-                                         latent_enabled=latent_enabled[name])
+                                         latent_enabled=latent_enabled[name], codec=checkpoint_codecs[name])
             for panel in ("heldout", "regression", "tuning")
         }
     transfer = {name: dataset_transfer(directory, name, corpus["splits"]["oov"],
-                                       checkpoint_sha256=checkpoint_pins[name],
+                                       checkpoint_sha256=checkpoint_pins[name], codec=checkpoint_codecs[name],
                                        latent_enabled=latent_enabled[name]) for name in models}
     by_arm, comparisons, sensitivity = {}, {}, {}
     for arm in ARMS:
@@ -439,7 +457,8 @@ def summarize(directory, *, corpus_path=None, target_path=None):
         for control in CONTROLS if enabled else ("zero_latent", "rotated_latent"):
             controlled, _ = _challenge_metrics(
                 directory, name, "challenge-" + control + ".json", challenge, targets,
-                checkpoint_sha256=checkpoint_pins[name], control=control, latent_enabled=enabled,
+                checkpoint_sha256=checkpoint_pins[name], codec=checkpoint_codecs[name],
+                control=control, latent_enabled=enabled,
                 expected_latent_digests=expected_vectors[control])
             sensitivity[name][control] = {
                 "control_metrics": {k: v for k, v in controlled.items() if k != "rows"},
