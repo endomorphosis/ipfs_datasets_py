@@ -276,15 +276,18 @@ def test_modal_candidates_and_unresolved_subject_counts(tmp_path):
     source = u.sha(b"Any trader may not sell.")
     candidate = dict(article="Any", definition="id", frame="frame", readings=["a", "b"])
     refused = dict(candidate, article="No", definition="refused")
-    other = (2, 2, 2, 25, 25, 0, 0, "s", "No trader ", "shall", " sell.", "O")
+    other = (2, 2, 2, 25, 25, 0, 0, "s", "No trader ", "shall", " sell.", "NShall")
     key = tmp_path/"records"
     wanted, tally = d._modal_ledger([("usc01.xml", phrase, source, [candidate]),
                        ("usc01.xml", other, u.sha(b"No trader shall sell."), [refused])], key)
-    assert wanted == {"id": {"a", "b"}}
-    assert tally["cue"] == 2 and tally["alternatives"] == 4 and tally["conditional_mentions"] == 1
+    assert wanted == {"id": {"a", "b"}, "refused": {"a", "b"}}
+    assert tally["cue"] == 2 and tally["alternatives"] == 6 and tally["conditional_mentions"] == 2
     first, second = map(json.loads, key.read_bytes().splitlines())
     assert first["ranges"] == [[0, 11], [11, 18], [18, 24]] and not first["meaning_selected"]
-    assert second["nominations"][0]["status"] == "negated_subject_unresolved"
+    assert second["nominations"][0]["status"] == "conditional_only"
+    assert "required" not in second["readings"] and "noDuty" in second["readings"]
+    with pytest.raises(ValueError, match="polarity"):
+        d._modal_ledger([("usc01.xml", (*other[:-1], "O"), source, [refused])], tmp_path/"bad")
     line, = list(d._replay_ledger(key, u.file_sha(key)))[:1]
     assert line == b"usc01.xml:1:0\t1\t1\t0\t0\t32\t11\t18\t24\tforbidden,noPermission,allowedOmission\n"
     first["ranges"][0][-1] = 7

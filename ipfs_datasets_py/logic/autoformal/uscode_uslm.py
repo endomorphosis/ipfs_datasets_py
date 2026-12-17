@@ -822,7 +822,7 @@ def routed_contexts(directory: Path, crosswalk: Path, routes: Path, *,
 
 # Lean keeps the entire source view, including empty occurrences and open obligations.
 # Tab fields never hold XML or executable Lean. Only our fixed templates run.
-BODY_SCHEMA = "legal-uslm-lean-bodies/v1"
+BODY_SCHEMA = "legal-uslm-lean-bodies/v2"
 _BODY_KINDS = {"raw_whitespace_gap": "g", "lexical_sentence_boundary_candidate": "s",
                "unresolved_fragment": "f", "blank": "b"}
 _BODY_FLAGS = ("surrounding_list_or_qualification", "structured_fragment", "markup_or_references",
@@ -831,6 +831,31 @@ _BODY_FLAGS = ("surrounding_list_or_qualification", "structured_fragment", "mark
 _MODES = {"shall": "O", "must": "O", "is required to": "O",
           "may": "P", "is permitted to": "P", "is allowed to": "P",
           "shall not": "ON", "must not": "ON", "may not": "PN"}
+
+
+
+# Keep comparisons, anaphors and embedded clauses out of this short subject grammar.
+_NEG_FIRST = ("no", "neither", "none", "nothing", "nobody")
+_NEG_SKIP = tuple(("a an the more later less fewer earlier sooner longer greater smaller shorter "
+                  "higher lower closer further both who which other until before after where below "
+                  "during that upon not in without never such by since or and for as than on with to "
+                  "over except under equal if unless one only no any there another amounting between "
+                  "when than despite notwithstanding either neither nor whom at").split())
+_NEG_MODES = {"shall": "NShall", "must": "NMust", "is required to": "NRequired",
+              "may": "NMay", "is allowed to": "NAllowed", "is permitted to": "NPermitted"}
+
+
+def cue_mode(left, cue):
+    """Resolve a surface tag only. A blocked leading negative keeps its complete source."""
+    words = left.rstrip(" ").split(" ")
+    if words[0].lower() not in _NEG_FIRST:
+        return _MODES[cue]
+    rest = [w.lower() for w in words[1:]]
+    if (words[0] == "No" and 1 <= len(rest) <= 7 and rest[0] != "of" and rest[-1] != "of"
+            and rest.count("of") <= 1
+            and all(w.isascii() and w.isalpha() and w not in _NEG_SKIP for w in rest)):
+        return _NEG_MODES.get(cue, "open")
+    return "open"
 
 
 def _body_parts(ctx, routing):
@@ -879,7 +904,7 @@ def _body_parts(ctx, routing):
                         flags.add("uncertain_literal")
                     elif (left.endswith(" ") and left.strip() and right.startswith(" ")
                           and right[:-1].strip() and cue in _MODES):
-                        fields = (left, cue, right, _MODES[cue])
+                        fields = (left, cue, right, cue_mode(left, cue))
         mask = sum(1 << _BODY_FLAGS.index(f) for f in flags)
         coords = (row["block"], row["node"], row["owner"] or 0, row["char"] + lo, utf8, lo)
         require(all(type(v) is int and v >= 0 for v in coords) and row["node"], "invalid coordinates")
@@ -912,16 +937,18 @@ def _encode_body(items, entry):
     return data.getvalue(), totals
 
 
-_STRUCTURE_CHECKS = ["reconstruct","blank_closed","fragment_closed","mayNot_alternatives"]
+_STRUCTURE_CHECKS = ["reconstruct","blank_closed","fragment_closed","mayNot_alternatives",
+                     "negated_no_positive", "negative_required", "unresolved_closed"]
 _BOOK = r'''set_option autoImplicit false
 namespace USCodeBody
 
 inductive Mode where
   | obligation | permission | negObligationCue | negPermissionCue
+  | negativeMay | negativeShall | negativeMust | negativeRequired | unresolved
   deriving DecidableEq, Repr
 
 inductive Reading where
-  | required | allowed | forbidden | requiredOmission | noPermission | allowedOmission
+  | required | allowed | forbidden | requiredOmission | noPermission | allowedOmission | noDuty
   deriving DecidableEq, Repr
 
 def alternatives : Mode → List Reading
@@ -929,6 +956,11 @@ def alternatives : Mode → List Reading
   | .permission => [.allowed]
   | .negObligationCue => [.forbidden, .requiredOmission]
   | .negPermissionCue => [.forbidden, .noPermission, .allowedOmission]
+  | .negativeMay => [.forbidden, .noPermission]
+  | .negativeShall => [.forbidden, .requiredOmission, .noDuty]
+  | .negativeMust => [.requiredOmission, .noDuty]
+  | .negativeRequired => [.noDuty]
+  | .unresolved => []
 
 inductive Shape (α : Type) where
   | blank
@@ -974,7 +1006,25 @@ structure Book where
   parts : Nat
   candidates : Nat
 
-def decodeMode (m : String) : Option (Mode × String) :=
+def decodeMode (a m : String) : Option (Mode × String) := do
+  let words := a.trimAscii.toString.splitOn " "
+  let head := words.headD ""
+  if @NEG_FIRST@.contains head.toLower then
+    let rest := words.drop 1
+    let fits := head == "No" && !rest.isEmpty && rest.length ≤ 7 &&
+      (rest.headD "").toLower != "of" && (rest.getLast?.getD "").toLower != "of" &&
+      (rest.filter (fun w => w.toLower == "of")).length ≤ 1 &&
+      rest.all (fun w => !w.isEmpty && w.toList.all Char.isAlpha && !@NEG_SKIP@.contains w.toLower)
+    if fits then
+      match m with
+      | "shall" => return (.negativeShall, "NShall")
+      | "must" => return (.negativeMust, "NMust")
+      | "may" => return (.negativeMay, "NMay")
+      | "is required to" => return (.negativeRequired, "NRequired")
+      | "is permitted to" => return (.negativeMay, "NPermitted")
+      | "is allowed to" => return (.negativeMay, "NAllowed")
+      | _ => pure ()
+    return (.unresolved, "open")
   match m with
   | "shall" | "must" | "is required to" => some (.obligation, "O")
   | "may" | "is permitted to" | "is allowed to" => some (.permission, "P")
@@ -995,7 +1045,7 @@ def decodeForm (flags : Nat) (fs : List String) : Option Form := do
     guard (!s.trimAscii.isEmpty)
     return .sentence s
   | ["s", a, c, b, tag] =>
-    let (m, k) ← decodeMode c
+    let (m, k) ← decodeMode a c
     guard (tag == k && flags % 32 == 0 && flags < 128 && a.endsWith " " &&
            !a.trimAscii.isEmpty && b.startsWith " " && b.endsWith "." &&
            !(b.dropEnd 1).trimAscii.isEmpty)
@@ -1027,6 +1077,21 @@ theorem mayNot_alternatives {α : Type} (a c b : α) :
     (Shape.candidate a c b .negPermissionCue).choices =
       [.forbidden, .noPermission, .allowedOmission] := rfl
 
+theorem negated_no_positive : Reading.required ∉ alternatives .negativeShall := by
+  intro h
+  cases h with
+  | tail _ h =>
+    cases h with
+    | tail _ h =>
+      cases h with
+      | tail _ h => cases h
+
+theorem negative_required : alternatives .negativeRequired = [.noDuty] := rfl
+
+theorem unresolved_closed (r : Reading) : r ∉ alternatives .unresolved := by
+  intro h
+  cases h
+
 structure Cursor where
   block : Nat := 0
   node : Nat := 0
@@ -1049,7 +1114,7 @@ def step (s : Cursor) (p : Part) : Option (Cursor × Bool) := do
     guard (p.block == s.block && p.node == s.node && p.owner == s.owner &&
            p.offset == s.offset && !s.blank && !txt.isEmpty)
   return (⟨p.block, p.node, p.owner, p.charPos + txt.length, p.bytePos + txt.utf8ByteSize,
-           p.offset + txt.length, s.count + 1, s.candidates + (if p.form.choices.isEmpty then 0 else 1),
+           p.offset + txt.length, s.count + 1, s.candidates + (match p.form with | .candidate .. => 1 | _ => 0),
            txt.isEmpty⟩, lf == 1)
 
 def Book.foldM {α : Type} (book : Book) (init : α)
@@ -1078,7 +1143,7 @@ def Book.reconstruct (book : Book) (out : IO.FS.Handle) : IO Unit := do
   if book.blocks > 0 then out.putStr "\n"
 
 end USCodeBody
-'''
+'''.replace("@NEG_FIRST@", json.dumps(_NEG_FIRST)).replace("@NEG_SKIP@", json.dumps(_NEG_SKIP))
 
 def _book_files(items, members, toolchain):
     from itertools import islice
@@ -1263,7 +1328,9 @@ def body_blocks(directory, report):
     """Read the checked interchange by occurrence and verify each title's denormalization."""
     from itertools import groupby
 
-    require(report["schema"] == BODY_SCHEMA and report["passed"] is True, "verified body export required")
+    require(report["schema"] in (BODY_SCHEMA, "legal-uslm-lean-bodies/v1") and
+            report["passed"] is True, "verified body export required")
+    mode = cue_mode if report["schema"] == BODY_SCHEMA else lambda _left, verb: _MODES[verb]
     for e in report["members"]:
         name = e["member"]
         require(name in member_names(), "invalid book name")
@@ -1273,7 +1340,7 @@ def body_blocks(directory, report):
         def decode(line):
             fields = line.decode().removesuffix("\n").split("\t")
             require(line.endswith(b"\n") and len(fields) in (9, 12)
-                    and (len(fields) == 9 or (fields[7] == "s" and _MODES[fields[9]] == fields[11])),
+                    and (len(fields) == 9 or (fields[7] == "s" and mode(fields[8], fields[9]) == fields[11])),
                     "bad interchange record")
             return tuple(map(int, fields[:7]))+tuple(fields[7:])
 

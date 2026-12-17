@@ -91,7 +91,7 @@ also report cases where increasing reward reduced exact reconstruction.
 
 The release command `modal-corpus` consumes the **local** body library,
 definition library, navigation, graphs and argument proofs. It produces
-`USCodeUnified.olean` with a closure of 210 imported objects. Supply each
+`USCodeUnified.olean` with a closure of 211 imported objects. Supply each
 compiled directory as a separate element of `LEAN_PATH`, plus the output
 directories containing `USCodeArguments.olean` and `USCodeUnified.olean`.
 `Replay.lean` is an example consumer. It walks every book to reconstruct
@@ -113,9 +113,28 @@ explicit interpretation. `Routed` requires membership among the proposed
 choices, a caller's mapping hypothesis and a rule hypothesis. Applying it
 also requires an instance and applicability. No reviewer token is needed.
 
+A leading “No” now uses a bounded negative-subject grammar. For a
+hypothesized class C and an applicable rule, “No C may act” can deny
+permission or prohibit acting. “No C shall act” preserves prohibition,
+obligation to omit and absence of duty as competing readings. “No C is
+required to act” supplies only the last reading. The new `noDuty` template
+represents ¬O(p), separate from O(¬p). Lean proves absence of a required or
+permitted instance under the corresponding guarded assumptions. Shared
+outcomes distinguish prohibition from absence of duty in two of twelve
+active models. Leading negatives with a complex subject or a comparison
+such as “no later than” remain open. A passive clause still requires role
+interpretation. A subject might be the object of an act.
+
+Body v2 and the joined corpus v3 supersede the first cue-only projection.
+They preserve the earlier readback of all 58 views. Of 121,548 proposed
+cue boundaries, 1,386 have negative-subject options, 4,246 have no reading,
+and 14,524 have more than one reading. The complete ledger contains
+137,385 readings. These are overlapping categories. The earlier result
+of 139,357 readings is retained as a separate version.
+
 Use the following artifacts together.
 
-* `formulas.json` binds six typed templates to native syntax. Lean checked
+* `formulas.json` binds seven typed templates to native syntax. Lean checked
   five preservation theorems for each. These are reusable templates.
 * `contrasts.json` records 134 independent-table and 48 shared-outcome
   cases. Each case has one bearer. The first family varies all O/P/F
@@ -123,17 +142,17 @@ Use the following artifacts together.
   controls. The second varies both guards, two conduct bits and all three
   nonempty ideal subsets of two points. There O means all ideal points,
   P some, F none. The counts below describe the enumerations only.
-* `links.json` keeps 5,958 use links for 4,795 exact category mentions.
+* `links.json` keeps 6,032 use links for 4,859 exact category mentions.
   It preserves each alternative frame and head definition separately.
-  The 64 negated subjects with projected candidates are unresolved in
-  this version. A binding hypothesis connects a category in a given
+  All 64 earlier unresolved negated subjects have conditional options.
+  A binding hypothesis connects a category in a given
   interpretation with a scoped symbol at one bearer and time. Exclusion
-  proves nonmembership only. The 348 negative cached supports have the
-  same restriction. For the other 272 cached supports, deriving a norm's
+  proves nonmembership only. The 362 negative cached supports have the
+  same restriction. For the other 283 cached supports, deriving a norm's
   content still requires the mapped rule and applicability.
 * `USCodeUnified.lean` checks 182 case conjunctions against the projected
-  formulas, nine general results and 1,558 uses of definition, argument
-  and category rules. All 1,749 had empty axiom reports. Its assumptions
+  formulas, twelve general results and 1,619 uses of definition, argument
+  and category rules. All 1,813 had empty axiom reports. Its assumptions
   do not establish that a proposed category is the right one.
 
 | Compared formulas | Independent tables, different / active | Shared outcomes, different / active |
@@ -171,8 +190,9 @@ positions, local offset, the mode of a split cue and the final row counts.
 The bounded runner reads the compiled objects and reconstructs one LF per
 block, even for blank occurrences. Compare every resulting SHA-256 to
 the original inventory. The digest check is an executed observation.
-The four theorems about pieces, unavailable fragment/blank readings and
-alternatives for negative permission have separate empty axiom reports.
+The seven theorems about pieces, unavailable fragment or blank readings,
+negative subjects and alternatives for negative permission have separate
+empty axiom reports.
 
 The representation contains 426,884 sentence candidates, 345,024 fragments,
 80,118 whitespace gaps and 872 blank blocks. All 147,187,673 bytes including

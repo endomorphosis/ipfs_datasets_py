@@ -1,5 +1,435 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "negative_subjects": {
+    "admitted": false,
+    "applicability_verified": false,
+    "archive": "55c8d19543c4a972a33e33532b592ac3984c83fdcb04de9f5a64ef1f8483d300",
+    "arguments_sha256": "56ecb775ef3a877a7bcc6ce353c33f65ba1e855025f454a08040e2c0a840901c",
+    "axiom_reports": 1813,
+    "binaries": {
+      "lake": "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
+      "lean": "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085"
+    },
+    "binary_match": true,
+    "bodies_sha256": "135c94ff0459b6d4ef344cadcc956f99df0fc0fe6f51f286913a44f64bfc3779",
+    "compiled": {
+      "USCodeUnified.olean": "8e952fe66128e0f8ceaad634373f57eed7af29150de99de551cdb600b7fa9bc6"
+    },
+    "counts": {
+      "alternatives": 137385,
+      "article:A": 604,
+      "article:An": 232,
+      "article:Any": 58,
+      "article:Each": 219,
+      "article:Every": 3,
+      "article:No": 151,
+      "article:The": 7681,
+      "conditional_mentions": 4859,
+      "conditional_with_flags": 2615,
+      "cue": 121548,
+      "definition_reading_links": 6032,
+      "guarded": 77671,
+      "leading_negative": 1386,
+      "mode:NMay": 493,
+      "mode:NRequired": 2,
+      "mode:NShall": 891,
+      "mode:O": 75472,
+      "mode:ON": 8472,
+      "mode:P": 27304,
+      "mode:PN": 4668,
+      "mode:open": 4246,
+      "multiple_frames": 208,
+      "multiple_projected": 113,
+      "multiple_readings": 14524,
+      "no_modal_reading": 4246,
+      "nominated": 8566,
+      "projected_mention": 4859,
+      "unflagged": 43877
+    },
+    "diagnostics": [],
+    "dispatch": {
+      "expected": 121548,
+      "expected_sha256": "0f4ea52643adf8aff50c9100769686a0e490ea8abbb970ed8198f9a4adf64031",
+      "match": true,
+      "observed_sha256": "0f4ea52643adf8aff50c9100769686a0e490ea8abbb970ed8198f9a4adf64031",
+      "passed": true,
+      "process_sha256": "c27ac98dba89eeaa97036a9d2354da08f92a27f02d7e332c893bd5e7dfe3a40c",
+      "rows": 121548,
+      "seconds": 44.448327734018676,
+      "source_sha256": "be39986556c7ff26db9afea8b56229b8cebd38097b5080b8292a10a47f4b5798"
+    },
+    "expected": 1813,
+    "files": {
+      "contrasts.json": "5dfb84fea8a482976ed8e7e817636ab756ac39fefc3070a4197d47a6d9a00bf9",
+      "formulas.json": "76fd13e1c4de01ba95a635a0975e46d1615e323f80e0d0271f52256e13fbb859",
+      "links.json": "68b7bfaedfdb55a89e4282269b37cc6139319cd927a1dba04cd73c986e72086a",
+      "readings.jsonl": "91df1db595e6954870c657191ff8fdfc1e26c3cfed50476f048235e88341d9f0",
+      "templates/receipt.json": "7c7564d4395aeeb2696f9cb58fdbaf213227b6190c0cfec9e71603a5d38b05be"
+    },
+    "formalized": false,
+    "governing_scope_selected": false,
+    "graphs_sha256": "14f934a4fa07c64f0f54686c0960c607ce76d5f921881de5decdac2fa3916242",
+    "human_review_required": false,
+    "import_passed": true,
+    "imported_objects": 211,
+    "inventory_sha256": "e786a10ef792bad054034603a21234744a3163382877c6c41a2de2d7c274e3eb",
+    "library_sha256": "7c2839f779f8b8f8c1624b9e86f6253c89aecfefc908cf1c8bd2e6da79282dba",
+    "meaning": "Conditional guarded schemas under stated mappings. The cue is not an admitted norm. No binding, bearer, external applicability, or factual predicate is asserted.",
+    "meaning_selected": false,
+    "module": "USCodeUnified",
+    "native_seconds": 17.723568338085897,
+    "navigation_sha256": "cab125b450d0317bd277c88b0169ec4a1ca49a21054263bb4e47ee399c66d292",
+    "passed": true,
+    "process_sha256": "51681da995c5b3bff21ef1d56d5892dd4be94329c122c86a99e3abf22139ac44",
+    "producer_sha256": "7248fe4dabd3d1455db13c95219df90166f6e0806813fe18d303254d82dc9d6f",
+    "producers": {
+      "ipfs_datasets_py.logic.autoformal.corpus_index": "65e89b531694efb042ebc52dcff548ca4af3d188fa8f6206ae7f2f9809da0964",
+      "ipfs_datasets_py.logic.autoformal.legal_relational_contrast": "ed35a4948428c8c42f0ec1d832e1d1e3075be77bb4c7b48f75436848f1b93989",
+      "ipfs_datasets_py.logic.autoformal.uscode_uslm": "d5ac8b16fbbc25e54f787aa4f6930f72becd2d855ad092b22be31d4d5e931ecf"
+    },
+    "schema": "legal-uslm-conditional-modal-corpus/v3",
+    "semantic_gold": false,
+    "source_match": true,
+    "source_semantics_verified": false,
+    "source_sha256": "b26722bd08f14dd9ceea375d6c89cf04f7ede3bb6c14eef7d9a1a675d01a3e0c",
+    "template_checks": 35,
+    "templates_passed": true,
+    "theorems_sha256": "3f4daa20e0b4de1668af4fbad28803f08e6803027b5df703a66d18b57257c413",
+    "toolchain": "leanprover/lean4:v4.34.1",
+    "training_qualified": false,
+    "uses": {
+      "definitions": 844,
+      "equivalence": 936,
+      "exclusion": 8,
+      "inclusion": 30,
+      "instances": 974,
+      "negative_supports": 362,
+      "positive_supports": 283,
+      "uses": 1619,
+      "with_supports": 260
+    },
+    "receipt_sha256": "c9f912c7631017276aa155df178706c043d1840c1ea3f0bc51b2ec05e3e4cc1b",
+    "previous": "3bceb0d29a960bb10202f0c0f48321fa4e7547204c9fce83dde666e638cf5fff",
+    "body_result": {
+      "source_sha256": "d5ac8b16fbbc25e54f787aa4f6930f72becd2d855ad092b22be31d4d5e931ecf",
+      "schema": "legal-uslm-lean-bodies/v2",
+      "build": "1a16f88160ccca3580500ea40c968a16c218c9eb08201f1dc61cbeb7c7eafc5c",
+      "reconstruction": "b0f379ad2c737de3b13d026078cf571a86f225f76d6fba2c48d4bc5400bd9361",
+      "views": 58,
+      "members_sha256": "977f85de99d6bccaa1d02fac56d6e79f66ca2400a494a26b0a4896d333e9848b",
+      "axiom_reports": 7,
+      "object_inventory": "6cc57531a45486eecdd64574eb55fe57383b2fea8fe6c85ccc7f4ae918ef6715",
+      "replay_seconds": 44.511316296993755,
+      "lake_seconds": 13.399627239094116
+    },
+    "templates_seconds": 2.8800461729988456,
+    "comparisons": {
+      "independent": {
+        "assumptions": "One bearer, one point. O/P/F vary independently over every truth table when the bearer and applicability guards hold. Six inactive controls.",
+        "models": 134,
+        "observations": [
+          {
+            "activation_differs": false,
+            "all_equivalent_proved": false,
+            "alternatives": [
+              "required",
+              "noDuty"
+            ],
+            "both_active_separation_witnessed": true,
+            "coexistence_witnessed": false,
+            "counts": {
+              "both_inactive": 6,
+              "left_only": 64,
+              "right_only": 64
+            },
+            "disagreement": {
+              "denominator": 128,
+              "numerator": 128,
+              "rate": 1
+            },
+            "first_witness": {
+              "both_inactive": "v000000",
+              "left_only": "v110100",
+              "right_only": "v110000"
+            },
+            "jointly_active": 128,
+            "unconditional_contradiction_proved": false
+          },
+          {
+            "activation_differs": false,
+            "all_equivalent_proved": false,
+            "alternatives": [
+              "forbidden",
+              "noPermission"
+            ],
+            "both_active_separation_witnessed": true,
+            "coexistence_witnessed": true,
+            "counts": {
+              "both_false": 32,
+              "both_inactive": 6,
+              "both_true": 32,
+              "left_only": 32,
+              "right_only": 32
+            },
+            "disagreement": {
+              "denominator": 128,
+              "numerator": 64,
+              "rate": 0.5
+            },
+            "first_witness": {
+              "both_false": "v110010",
+              "both_inactive": "v000000",
+              "both_true": "v110001",
+              "left_only": "v110011",
+              "right_only": "v110000"
+            },
+            "jointly_active": 128,
+            "unconditional_contradiction_proved": false
+          },
+          {
+            "activation_differs": false,
+            "all_equivalent_proved": false,
+            "alternatives": [
+              "forbidden",
+              "allowedOmission"
+            ],
+            "both_active_separation_witnessed": true,
+            "coexistence_witnessed": true,
+            "counts": {
+              "both_false": 32,
+              "both_inactive": 6,
+              "both_true": 32,
+              "left_only": 32,
+              "right_only": 32
+            },
+            "disagreement": {
+              "denominator": 128,
+              "numerator": 64,
+              "rate": 0.5
+            },
+            "first_witness": {
+              "both_false": "v110000",
+              "both_inactive": "v000000",
+              "both_true": "v110021",
+              "left_only": "v110001",
+              "right_only": "v110020"
+            },
+            "jointly_active": 128,
+            "unconditional_contradiction_proved": false
+          },
+          {
+            "activation_differs": false,
+            "all_equivalent_proved": false,
+            "alternatives": [
+              "forbidden",
+              "noDuty"
+            ],
+            "both_active_separation_witnessed": true,
+            "coexistence_witnessed": true,
+            "counts": {
+              "both_false": 32,
+              "both_inactive": 6,
+              "both_true": 32,
+              "left_only": 32,
+              "right_only": 32
+            },
+            "disagreement": {
+              "denominator": 128,
+              "numerator": 64,
+              "rate": 0.5
+            },
+            "first_witness": {
+              "both_false": "v110100",
+              "both_inactive": "v000000",
+              "both_true": "v110001",
+              "left_only": "v110101",
+              "right_only": "v110000"
+            },
+            "jointly_active": 128,
+            "unconditional_contradiction_proved": false
+          },
+          {
+            "activation_differs": false,
+            "all_equivalent_proved": false,
+            "alternatives": [
+              "requiredOmission",
+              "noDuty"
+            ],
+            "both_active_separation_witnessed": true,
+            "coexistence_witnessed": true,
+            "counts": {
+              "both_false": 32,
+              "both_inactive": 6,
+              "both_true": 32,
+              "left_only": 32,
+              "right_only": 32
+            },
+            "disagreement": {
+              "denominator": 128,
+              "numerator": 64,
+              "rate": 0.5
+            },
+            "first_witness": {
+              "both_false": "v110100",
+              "both_inactive": "v000000",
+              "both_true": "v110200",
+              "left_only": "v110300",
+              "right_only": "v110000"
+            },
+            "jointly_active": 128,
+            "unconditional_contradiction_proved": false
+          }
+        ]
+      },
+      "shared": {
+        "assumptions": "One bearer, two points. Shared nonempty ideal subset. O all, P some, F none. Vary membership and applicability at point 0 and the conduct extension at both points.",
+        "models": 48,
+        "observations": [
+          {
+            "activation_differs": false,
+            "all_equivalent_proved": false,
+            "alternatives": [
+              "required",
+              "noDuty"
+            ],
+            "both_active_separation_witnessed": true,
+            "coexistence_witnessed": false,
+            "counts": {
+              "both_inactive": 36,
+              "left_only": 5,
+              "right_only": 7
+            },
+            "disagreement": {
+              "denominator": 12,
+              "numerator": 12,
+              "rate": 1
+            },
+            "first_witness": {
+              "both_inactive": "s0001",
+              "left_only": "s1111",
+              "right_only": "s1101"
+            },
+            "jointly_active": 12,
+            "unconditional_contradiction_proved": false
+          },
+          {
+            "activation_differs": false,
+            "all_equivalent_proved": false,
+            "alternatives": [
+              "forbidden",
+              "noPermission"
+            ],
+            "both_active_separation_witnessed": false,
+            "coexistence_witnessed": true,
+            "counts": {
+              "both_false": 7,
+              "both_inactive": 36,
+              "both_true": 5
+            },
+            "disagreement": {
+              "denominator": 12,
+              "numerator": 0,
+              "rate": 0
+            },
+            "first_witness": {
+              "both_false": "s1111",
+              "both_inactive": "s0001",
+              "both_true": "s1101"
+            },
+            "jointly_active": 12,
+            "unconditional_contradiction_proved": false
+          },
+          {
+            "activation_differs": false,
+            "all_equivalent_proved": false,
+            "alternatives": [
+              "forbidden",
+              "allowedOmission"
+            ],
+            "both_active_separation_witnessed": true,
+            "coexistence_witnessed": true,
+            "counts": {
+              "both_false": 5,
+              "both_inactive": 36,
+              "both_true": 5,
+              "right_only": 2
+            },
+            "disagreement": {
+              "denominator": 12,
+              "numerator": 2,
+              "rate": 0.16666666666666666
+            },
+            "first_witness": {
+              "both_false": "s1111",
+              "both_inactive": "s0001",
+              "both_true": "s1101",
+              "right_only": "s1113"
+            },
+            "jointly_active": 12,
+            "unconditional_contradiction_proved": false
+          },
+          {
+            "activation_differs": false,
+            "all_equivalent_proved": false,
+            "alternatives": [
+              "forbidden",
+              "noDuty"
+            ],
+            "both_active_separation_witnessed": true,
+            "coexistence_witnessed": true,
+            "counts": {
+              "both_false": 5,
+              "both_inactive": 36,
+              "both_true": 5,
+              "right_only": 2
+            },
+            "disagreement": {
+              "denominator": 12,
+              "numerator": 2,
+              "rate": 0.16666666666666666
+            },
+            "first_witness": {
+              "both_false": "s1111",
+              "both_inactive": "s0001",
+              "both_true": "s1101",
+              "right_only": "s1113"
+            },
+            "jointly_active": 12,
+            "unconditional_contradiction_proved": false
+          },
+          {
+            "activation_differs": false,
+            "all_equivalent_proved": false,
+            "alternatives": [
+              "requiredOmission",
+              "noDuty"
+            ],
+            "both_active_separation_witnessed": true,
+            "coexistence_witnessed": true,
+            "counts": {
+              "both_false": 5,
+              "both_inactive": 36,
+              "both_true": 5,
+              "right_only": 2
+            },
+            "disagreement": {
+              "denominator": 12,
+              "numerator": 2,
+              "rate": 0.16666666666666666
+            },
+            "first_witness": {
+              "both_false": "s1111",
+              "both_inactive": "s0001",
+              "both_true": "s1101",
+              "right_only": "s1113"
+            },
+            "jointly_active": 12,
+            "unconditional_contradiction_proved": false
+          }
+        ]
+      }
+    }
+  },
   "conditional_modal_corpus": {
     "admitted": false,
     "applicability_verified": false,

@@ -148,6 +148,8 @@ def test_modal_readings_preserve_denial_omission_and_nonvacuity():
         "both_true": 5, "both_false": 7, "both_inactive": 36}
     assert outcomes("shared", "noPermission", "allowedOmission")["counts"]["right_only"] == 2
     assert outcomes("shared", "noPermission", "allowedOmission")["jointly_active"] == 12
+    assert outcomes("shared", "forbidden", "noDuty")["counts"]["right_only"] == 2
+    assert not outcomes("shared", "required", "noDuty")["coexistence_witnessed"]
     for k in ("independent", "shared"):
         assert not outcomes(k, "allowed", "noPermission")["coexistence_witnessed"]
     assert outcomes("independent", "required", "forbidden")["coexistence_witnessed"]
@@ -156,14 +158,14 @@ def test_modal_readings_preserve_denial_omission_and_nonvacuity():
 
 def test_ground_rules_use_native_relational_owners_and_reject_substitutions():
     files, targets, formulas = c._modal_templates("leanprover/lean4:v4.34.1")
-    assert len(files) == 11 and len(targets) == 30 and len(formulas) == 6
+    assert len(files) == 12 and len(targets) == 35 and len(formulas) == 7
     for v in formulas.values():
         assert v["deontic_fol"]["native_ast"] == v["tdfol"]["native_ast"]
         assert v["deontic_fol"]["exact_native_ast_roundtrip"]
         assert "AppliesMarker(x)" in v["tdfol"]["printed"]
     comparison = c.modal_contrasts()
     src, paths = c.modal_proof_source(formulas, comparison, module="USCodeUnified")
-    assert len(paths) == 191 and "directConflict" in src and "native_decide" not in src
+    assert len(paths) == 194 and "directConflict" in src and "native_decide" not in src
     broken = deepcopy(comparison)
     broken["contexts"]["independent"]["comparison"]["observations"][0]["active"][0] = False
     with pytest.raises(ValueError, match="discrepancy"):

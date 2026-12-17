@@ -1283,7 +1283,10 @@ def _modal_ledger(rows, out):
     with out.open("xb") as writer:
         for member, p, digest, answers in rows:
             block, node, owner, char, byte, start, flags, _, lead, cue, tail, mode = p
+            require(mode == u.cue_mode(lead, cue), "inconsistent polarity tag")
             choices = contrast._CUE_READINGS[mode]
+            counts["no_modal_reading"] += int(not choices)
+            counts["leading_negative"] += int(mode.startswith("N"))
             lo = start + len(lead)
             hi = lo + len(cue)
             counts.update(("cue", "mode:"+mode, "guarded" if flags else "unflagged"))
@@ -1298,9 +1301,11 @@ def _modal_ledger(rows, out):
                 counts["article:"+a["article"]] += 1
                 if not a["readings"]:
                     a["status"] = "definition_unavailable"
-                elif a["article"] == "No":
+                elif not choices:
                     a["status"] = "negated_subject_unresolved"
                     counts["negated_left"] += 1
+                elif a["article"] == "No" and not mode.startswith("N"):
+                    raise ValueError("unsafe positive reading of a negative subject")
                 else:
                     a["status"] = "conditional_only"
                     demand[a["definition"]].update(a["readings"])
@@ -1471,7 +1476,7 @@ def build_modal_corpus(bodies, graphs, library, navigation, arguments, *,
     dispatch = (_compiled_readings(inputs, receipt=join, expected_digest=checksums["readings.jsonl"],
                                     out=out, executable=executable) if join["passed"] else {"passed": False})
     require(all(file_sha(out/k) == v for k, v in checksums.items()), "modal evidence changed")
-    result = {"schema": "legal-uslm-conditional-modal-corpus/v2", **pins, "graphs_sha256": graphs_sha256,
+    result = {"schema": "legal-uslm-conditional-modal-corpus/v3", **pins, "graphs_sha256": graphs_sha256,
               "arguments_sha256": arguments_sha256, "bodies_sha256": bodies_sha256, "toolchain": toolchain,
               "inventory_sha256": receipt["inventory_sha256"], "archive": body["archive_sha256"],
               "producers": {m.__name__: file_sha(Path(m.__file__)) for m in (u, lookup, contrast)},
@@ -1494,6 +1499,7 @@ def readingName : Reading → String
   | .forbidden => "forbidden"
   | .requiredOmission => "requiredOmission"
   | .noPermission => "noPermission"
+  | .noDuty => "noDuty"
   | .allowedOmission => "allowedOmission"
 
 def main : IO Unit := do
@@ -1501,8 +1507,7 @@ def main : IO Unit := do
     for book in books do
       book.foldM () fun _ piece _ => do
         let names := piece.form.choices.map readingName
-        unless names.isEmpty do
-          let .candidate left _ right _ := piece.form | throw (IO.userError "non-cue dispatched")
+        if let .candidate left _ right _ := piece.form then
           let lo := piece.offset + left.length
           let endAt := piece.offset + piece.form.source.length
           let hi := endAt - right.length

@@ -885,10 +885,15 @@ _MODAL_FORMS = {
     "required": ("O", False, False), "allowed": ("P", False, False),
     "forbidden": ("F", False, False), "requiredOmission": ("O", True, False),
     "noPermission": ("P", False, True), "allowedOmission": ("P", True, False),
+    "noDuty": ("O", False, True),
 }
 _CUE_READINGS = {"O": ("required",), "P": ("allowed",),
                  "ON": ("forbidden", "requiredOmission"),
-                 "PN": ("forbidden", "noPermission", "allowedOmission")}
+                 "PN": ("forbidden", "noPermission", "allowedOmission"),
+                 "NShall": ("forbidden", "requiredOmission", "noDuty"),
+                 "NMust": ("requiredOmission", "noDuty"), "NRequired": ("noDuty",),
+                 "NMay": ("forbidden", "noPermission"), "NAllowed": ("forbidden", "noPermission"),
+                 "NPermitted": ("forbidden", "noPermission"), "open": ()}
 
 
 def _modal_request(reading):
@@ -965,7 +970,7 @@ def modal_contrasts():
             if not live:
                 require(all(row["values"]), "inactive rule leaked a conclusion")
         contexts[label] = record
-    return {"schema": "legal-guarded-modal-contrasts/v1", "cue_readings": _CUE_READINGS,
+    return {"schema": "legal-guarded-modal-contrasts/v2", "cue_readings": _CUE_READINGS,
             "contexts": contexts, "subject": "guarded template set", "subject_sha256": digest,
             "scope": "structural models only", "independent_review_required": False,
             "source_semantics_verified": False, "meaning_selected": False, "formalized": False}
@@ -1135,6 +1140,7 @@ def content (c : Context E) (x : E) (t : Nat) : Reading → Prop
   | .forbidden => c.prohibition (c.conduct x) t
   | .requiredOmission => c.obligation (fun u => ¬ c.conduct x u) t
   | .noPermission => ¬ c.permission (c.conduct x) t
+  | .noDuty => ¬ c.obligation (c.conduct x) t
   | .allowedOmission => c.permission (fun u => ¬ c.conduct x u) t
 
 def projected (r : Reading) (c : Context E) (e : E) (t : Nat) : Prop :=
@@ -1173,6 +1179,32 @@ theorem directConflict {c : Context E} {e : E} {t : Nat} (x : E)
     (yes : projected .allowed c e t) (no : projected .noPermission c e t) : False :=
   (projection .noPermission c e t).mp no x ⟨cat, ap⟩
     ((projection .allowed c e t).mp yes x ⟨cat, ap⟩)
+
+theorem dutyConflict {c : Context E} {e : E} {t : Nat} (x : E)
+    (cat : c.category x t) (ap : c.applies x t)
+    (yes : projected .required c e t) (no : projected .noDuty c e t) : False :=
+  (projection .noDuty c e t).mp no x ⟨cat, ap⟩
+    ((projection .required c e t).mp yes x ⟨cat, ap⟩)
+
+theorem deniesExistence (c : Context E) (e : E) (t : Nat) :
+    projected .noDuty c e t ↔
+    ¬ ∃ x, (c.category x t ∧ c.applies x t) ∧ c.obligation (c.conduct x) t := by
+  constructor
+  · intro h hex
+    obtain ⟨x, hx, q⟩ := hex
+    exact h x hx q
+  · intro h x hx q
+    exact h ⟨x, hx, q⟩
+
+theorem deniesPermission (c : Context E) (e : E) (t : Nat) :
+    projected .noPermission c e t ↔
+    ¬ ∃ x, (c.category x t ∧ c.applies x t) ∧ c.permission (c.conduct x) t := by
+  constructor
+  · intro h hex
+    obtain ⟨x, hx, q⟩ := hex
+    exact h x hx q
+  · intro h x hx q
+    exact h ⟨x, hx, q⟩
 
 def shared (c : Context E) (ideal : Nat → Nat → Prop) : Context E where
   category := c.category
@@ -1214,11 +1246,11 @@ end USCodeModal
 def modal_proof_source(records, comparison, *, module):
     """Generate native Lean consequences and one proposition per finite interpretation."""
     import re
-    from .uscode_uslm import _MODES
+    from .uscode_uslm import _MODES, _NEG_MODES
 
     require(re.fullmatch("USCode[A-Za-z0-9]+", module) and set(records) == set(_MODAL_FORMS),
             "missing template or unexpected module")
-    require(set(_CUE_READINGS) == set(_MODES.values()) and
+    require(set(_CUE_READINGS) == set(_MODES.values()) | set(_NEG_MODES.values()) | {"open"} and
             set(comparison["contexts"]) == {"shared", "independent"}, "modal context mismatch")
     body = []
     for key, item in records.items():
@@ -1234,6 +1266,6 @@ def modal_proof_source(records, comparison, *, module):
             lines.append(_model_proof(row, m, label == "shared"))
     text = "\n".join(lines+["end USCodeModal", ""])
     names = re.findall(r"^theorem ([A-Za-z0-9]+) ", text, re.M)
-    require(len(names) == len(set(names)) == 191, "incomplete witness or theorem inventory")
+    require(len(names) == len(set(names)) == 194, "incomplete witness or theorem inventory")
     targets = {"USCodeModal."+name: module+".lean" for name in names}
     return text+"".join(f"#print axioms {name}\n" for name in targets), targets

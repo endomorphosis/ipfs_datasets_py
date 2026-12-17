@@ -151,3 +151,19 @@ def test_body_books_hash_bindings_and_native_reconstruction(tmp_path):
     (tmp_path/"compiled/USCodeCorpus.olean").write_bytes(b"changed")
     with pytest.raises(ValueError, match="changed"):
         u._reconstruct_books(tmp_path, result, books, lake)
+
+
+@pytest.mark.parametrize("lead,cue,mode", [
+    ("No person ", "shall", "NShall"), ("No person ", "may", "NMay"),
+    ("No suspension of benefits ", "shall", "NShall"),
+    ("No item ", "is required to", "NRequired"), ("No person ", "must", "NMust"),
+    ("No person ", "may not", "open"), ("No earlier than Monday the department ", "may", "open"),
+    ("Nothing in this section ", "shall", "open"), ("None of the rules ", "may", "open"),
+    ("Neither officer ", "shall", "open"), ("No person who votes ", "may", "open"),
+    ("No more than five products ", "shall", "open"), ("No later than Monday A ", "shall", "open"),
+    ("The officer ", "shall not", "ON"), ("The officer ", "may not", "PN")])
+def test_negative_quantifier_is_not_normal_duty(lead, cue, mode):
+    assert u.cue_mode(lead, cue) == mode
+    ctx, _, routing = body_row(lead+cue+" act.")
+    phrase, = u._body_parts(ctx, routing)
+    assert phrase[-1] == mode and "".join(phrase[8:11]) == ctx.row["text"]
