@@ -438,6 +438,24 @@ def test_review_materializer_keeps_operative_and_note_slices_in_one_exact_docume
     )
 
 
+@pytest.mark.parametrize("nonoperative", ["notes", "note", "quotedContent"])
+def test_operative_materializer_refuses_nonoperative_descendants(tmp_path, nonoperative):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        UscodeReleaseCatalogError,
+        materialize_official_xml_review_sources,
+    )
+
+    source = (f'<section identifier="{SECTION_ID}"><num>§ 1.</num><content>Keep the log.'
+              f"<{nonoperative}>Keep the log.</{nonoperative}></content></section>")
+    _, inputs, member, provision = _review_fixture(tmp_path, source)
+    selected = [_review_selector(member, provision, ("content", None))]
+    documentary = materialize_official_xml_review_sources(**inputs, selectors=selected)
+    document, = documentary["documents"]
+    assert document["text"].count("Keep the log.") == 2
+    with pytest.raises(UscodeReleaseCatalogError, match="operative USLM selection contains notes or quotation"):
+        materialize_official_xml_review_sources(**inputs, selectors=selected, require_operative=True)
+
+
 def test_review_materializer_keeps_exact_self_closing_lexical_end(tmp_path):
     empty_id = SECTION_ID + "/empty"
     empty = f'<u:content identifier="{empty_id}" data-test=">" />'

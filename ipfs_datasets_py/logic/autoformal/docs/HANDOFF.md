@@ -60,13 +60,25 @@ source-context slots and 35 deferred questions. The saved packet remains a
 documentary review input. Independent review and governing-source adoption
 are pending.
 
-The physical release validator currently accepts identity text and official
-HTML dual views. The pinned USLM pilot needs an XML crosswalk that replays
-archive membership and the original child selector before binding the view
-to a release. Existing signed source and occurrence identities carry
-through that step.
-
 [Source review packet and qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-xml-source-review-packets-BoLE0J09/CLOSED-actual-title10-review-packets.json)
+
+## Replay signed OLRC XML sources in physical V4
+
+The physical V4 validator accepts the signed crosswalk profile
+`olrc-uslm-complete-reviewed-graph/v1`. It streams the separately pinned
+ZIP and replays each exact member, main section and operative child. The
+retained law rows carry the canonical title and section, raw XML digest
+and complete extracted text. Original USLM source and occurrence IDs
+remain in the signed graph. The crosswalk report records both the
+decompressed member byte ranges and the original text coordinates.
+
+The signed fictional fixture exercises review, graph, physical replay
+and retained Parquet replay. Reusing a quotation from a note or another
+member is refused. The original pinned Title 10 archive also reproduced
+four operative selections across three exact source versions. Its
+independent review, released graph and Lean acceptance remain pending.
+
+[USLM source and release replay qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-physical-source-replay-gMSQ8sv3/CLOSED-olrc-physical-replay.json)
 
 ## Apply the same UTF-8 limit to every Leanstral proof body
 

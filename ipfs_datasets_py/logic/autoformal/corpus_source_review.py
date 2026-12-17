@@ -927,6 +927,34 @@ def olrc_xml_selection_sha256(selectors):
     return _sha(_olrc_xml_selection_bytes(selectors, DEFAULT_LIMITS))
 
 
+def _olrc_xml_source_document(document, release, archive_sha256, *, historical_aliases=None):
+    """Derive the canonical source identity from one replayed USLM range."""
+    from . import corpus_source
+
+    raw, view, provision = document["raw_bytes"], document["text"], document["provision"]
+    xml_start, xml_end = document["xml_start_byte"], document["xml_end_byte"]
+    if not 0 <= xml_start < xml_end or xml_end - xml_start != len(raw):
+        _fail("OLRC XML document does not bind its exact raw materialized interval")
+    physical = {
+        "archive_sha256": archive_sha256, "member": document["member"],
+        "member_sha256": document["member_sha256"], "occurrence_id": provision["occurrence_id"],
+        "xml_start_byte": xml_start, "xml_end_byte": xml_end,
+    }
+    source_id = "olrc-uslm:sha256:" + _digest(physical)
+    raw_sha, view_sha = _sha(raw), _sha(view.encode("utf-8"))
+    version = corpus_source.build_source_version(
+        source_id=source_id, release_id="olrc:" + release, edition="OLRC release point " + release,
+        provision_id=provision["identifier"] or source_id,
+        raw_bytes=raw, expected_raw_sha256=raw_sha, extracted_text=view,
+        expected_extracted_sha256=view_sha, extraction_profile="olrc-uslm-character-data/v1",
+        normalization_profile="identity/v1", media_type="application/xml", historical_aliases=historical_aliases,
+    )
+    return {
+        "source_version": version, "raw_bytes": raw, "extracted_text": view,
+        "expected_raw_sha256": raw_sha, "expected_extracted_sha256": view_sha,
+    }
+
+
 def prepare_olrc_xml_source_review_requests(*, release_point, xml_archive,
         expected_archive_sha256, selectors, expected_selection_sha256, limits=None):
     """Prepare pending source review from selected literal USLM occurrences.
@@ -956,28 +984,12 @@ def prepare_olrc_xml_source_review_requests(*, release_point, xml_archive,
         _fail("complete bounded official document population required")
     documents, document_custody = [], []
     for document in current["documents"]:
-        raw, view, provision = document["raw_bytes"], document["text"], document["provision"]
+        source = _olrc_xml_source_document(document, release, current["archive"]["sha256"])
+        documents.append(source)
+        raw, provision = source["raw_bytes"], document["provision"]
+        version = source["source_version"]
         xml_start, xml_end = document["xml_start_byte"], document["xml_end_byte"]
-        if not 0 <= xml_start < xml_end or xml_end - xml_start != len(raw):
-            _fail("OLRC XML document does not bind its exact raw materialized interval")
-        physical = {
-            "archive_sha256": current["archive"]["sha256"], "member": document["member"],
-            "member_sha256": document["member_sha256"], "occurrence_id": provision["occurrence_id"],
-            "xml_start_byte": xml_start, "xml_end_byte": xml_end,
-        }
-        source_id = "olrc-uslm:sha256:" + _digest(physical)
-        raw_sha, view_sha = _sha(raw), _sha(view.encode("utf-8"))
-        version = corpus_source.build_source_version(
-            source_id=source_id, release_id="olrc:" + release, edition="OLRC release point " + release,
-            provision_id=provision["identifier"] or source_id,
-            raw_bytes=raw, expected_raw_sha256=raw_sha, extracted_text=view,
-            expected_extracted_sha256=view_sha, extraction_profile="olrc-uslm-character-data/v1",
-            normalization_profile="identity/v1", media_type="application/xml",
-        )
-        documents.append({
-            "source_version": version, "raw_bytes": raw, "extracted_text": view,
-            "expected_raw_sha256": raw_sha, "expected_extracted_sha256": view_sha,
-        })
+        raw_sha, view_sha = source["expected_raw_sha256"], source["expected_extracted_sha256"]
         document_custody.append({
             "member": document["member"], "member_sha256": document["member_sha256"], "provision": provision,
             "xml_start_byte": xml_start, "xml_end_byte": xml_end, "raw_sha256": raw_sha,

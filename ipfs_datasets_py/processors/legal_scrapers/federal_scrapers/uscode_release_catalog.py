@@ -2013,7 +2013,10 @@ def _pinned_catalog_input(path, expected_sha256, byte_limit):
         return (result.st_dev, result.st_ino, result.st_mode, result.st_size,
                 result.st_mtime_ns, result.st_ctime_ns)
 
-    with path.open("rb") as stream:
+    def open_input(path, flags):
+        return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+    with open(path, "rb", opener=open_input) as stream:
         def check_identity():
             if signature(os.fstat(stream.fileno())) != signature(initial) or signature(path.lstat()) != signature(initial):
                 raise UscodeReleaseCatalogError("catalog input changed during inventory")
@@ -2257,8 +2260,12 @@ class _XmlReviewDocument:
     utf8_bytes: int = 0
 
 
+_USLM_NONOPERATIVE = frozenset(_USLM + tag for tag in ("notes", "note", "quotedContent"))
+
+
 class _XmlReviewSelection:
-    def __init__(self, selectors, text_bound):
+    def __init__(self, selectors, text_bound, *, require_operative=False):
+        self.require_operative = require_operative
         self.selectors = selectors
         self.text_remaining = text_bound
         self.nodes = []
@@ -2270,6 +2277,9 @@ class _XmlReviewSelection:
         self.nodes.append((name, identifier))
         for base, doc in self.active.items():
             path = tuple(self.nodes[base + 1:])
+            if self.require_operative and name in _USLM_NONOPERATIVE:
+                if any(path[:len(selected)] == selected for selected in doc.paths):
+                    raise UscodeReleaseCatalogError("operative USLM selection contains notes or quotation")
             if path in doc.paths:
                 if path in doc.parts:
                     raise UscodeReleaseCatalogError("ambiguous USLM child path within selected provision")
@@ -2344,7 +2354,7 @@ def _read_xml_review_member(archive, entry, *, selection, member_sha256, raw_bou
 
 
 def materialize_official_xml_review_sources(*, release_point, xml_archive,
-                                           expected_archive_sha256, selectors):
+                                           expected_archive_sha256, selectors, require_operative=False):
     """Read selected USLM provisions and map sub-elements to their documentary text.
 
     A selector addresses a physical inventory occurrence and walks direct USLM
@@ -2357,6 +2367,12 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
     if release_point != canonical:
         raise UscodeReleaseCatalogError("exact canonical release point required")
     by_member, order = _xml_review_selectors(selectors)
+    if type(require_operative) is not bool:
+        raise UscodeReleaseCatalogError("explicit XML operative selector flag required")
+    if require_operative and any(
+        not path or any(name in _USLM_NONOPERATIVE for name, _ in path) for _, _, path in order
+    ):
+        raise UscodeReleaseCatalogError("operative USLM selection requires a child outside notes or quotation")
     documents, coordinates = {}, {}
     raw_bound, text_bound = _MAX_REVIEW_RAW_BYTES, _MAX_REVIEW_TEXT_BYTES
     try:
@@ -2367,7 +2383,7 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
                     if member not in entries:
                         raise UscodeReleaseCatalogError("selected XML review member absent from archive")
                     entry, code = entries[member]
-                    selection = _XmlReviewSelection(anchors, text_bound)
+                    selection = _XmlReviewSelection(anchors, text_bound, require_operative=require_operative)
                     with archive.open(entry) as xml:
                         report = _xml_provisions(xml, entry, archive_sha256=expected_archive_sha256, title_code=code,
                             version=f"{congress}-{release}", remaining_provisions=_MAX_PROVISIONS, selection=selection)

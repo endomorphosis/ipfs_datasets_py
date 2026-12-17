@@ -470,7 +470,7 @@ def main(argv=None):
                         "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
                     }
                 if args.replay_retained_artifacts:
-                    result["physical_input_replay"] = "embedded-reviewed-artifacts"
+                    result["physical_input_replay"] = closure.get("physical_input_replay", "embedded-reviewed-artifacts")
                 if args.paired_cache_archive is not None:
                     result["paired_cache_replay"] = {
                         "archive_sha256": args.paired_cache_archive_sha256,
