@@ -8849,6 +8849,12 @@ The Title 10 scraper now uses the [official OLRC catalog](https://uscode.house.g
 
 The typed evaluation cache now requires its compiler projection to match the embedded compilation node. The original loader and cache accepted changed outer modal text beside an unchanged graph. The corrected cache refuses such a write and treats a contradictory disk record as a miss. It also handles a malformed duration as a corrupt record and allows the existing recomputation path. All 24 focused cache and graph tests passed. The Title 10 review and the existing statutory admission requirements remain open.
 
+### Check the complete expanded role table in Lean
+
+The mixed-sort whole-norm definition expansion theorem now checks the complete emitted role table against the selected application ledger. This includes roles for predicates that disappear from the expanded formula. The theorem retains its existing identity, and semantic equivalence still uses its original explicit premises.
+
+The fictional modal fixture supplied a fresh project for the before-and-after check. Before the change, a single altered role for the removed CoveredOfficer predicate compiled with all 30 obligations reporting no axioms. After the change, the unchanged project compiled and the same one-row alteration failed at the new equality proof. The installed Lean 4.34.1 case and two offline modal and retained-packet cases passed. The fictional checks preserve the pending Title 10 legal and formal review requirements.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against
