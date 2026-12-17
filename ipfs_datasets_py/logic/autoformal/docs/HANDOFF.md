@@ -8357,3 +8357,34 @@ preservation of the supplied formal hypotheses. Statutory meaning
 review and measured legal-text reconstruction loss remain open.
 
 [Continuation, local proof evaluation, and pilot evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-grouped-member-replay-W6oBcUPW/CLOSED-remaining-resume512-and-pilot-progress.json)
+
+## Extend the official review census and bind the six Title 10 packets
+
+The pinned `us/pl/119/102` continuation advanced from batch 512 to
+1,024 of 4,993. Independent readback verified the original 512
+completion pins, all 512 newly reopened bundles, and the disjoint
+source anchors. The new batches add 4,410 documents, 31,368 paired
+spans, and 14,566 review requests. The cumulative distinct totals
+across the retained stages are 15,583 documents, 124,177 paired spans,
+and 55,431 requests. These are documentary preparation counts.
+
+For the separate 2024 GovInfo pilot, the current reviewer handoff
+brings together six pending packets for §101's scope, §101(b)(1)–(3),
+and the distinct §7213 and §7214 operative uses. The four newly
+materialized packets preserve the original request records and
+question IDs. Their current subjects carry refreshed dependency
+bindings. The index supplies the exact ordered record, subject and
+preparation hashes for the 54 active source and context questions.
+Forty-two substantive questions remain deferred and no signed
+decisions were supplied.
+
+Installed Lean 4.34.1 also checked the §7213 approval-scope controlled
+prose inverses. Nine modules returned 25 theorem observations with
+empty axiom dependencies. Two theorems establish each formal original's
+role-aware equivalence to its own reconstruction. The inverse modules
+also retain both checked timing counterexamples and agreement under
+the explicit same-time premise. The original statutory prose was
+withheld from reconstruction. The interpretation and legal admission
+decisions remain pending.
+
+[Corpus readback, reviewer handoff, and Lean evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-grouped-member-replay-W6oBcUPW/CLOSED-remaining-resume1024-pilot-and-checked-router.json)

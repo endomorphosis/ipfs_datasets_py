@@ -1,12 +1,50 @@
 # Training and experiment history
 
 
+## Compare bounded proof routing with native feedback and length cost
+
+Lean 4.34.1 completed the fixed matrix of 19 recipes on ten declared
+fictional TRAIN goals. It checked 171 previously unobserved pairs and
+revalidated 19 exact retained observations for the same obligation
+and body. Forty-one of the 190 entries passed. The first setup
+attempt used the expanded evidence digest for a roster derived from
+the earlier eight-goal prefix. The next stopped on an unset Lean
+executable input. Both stopped before native calls. The successful
+run bound the earlier and expanded evidence separately and verified
+the exact installed executable.
+
+A five-strategy router compared an unchanged table, three bounded
+weight edits, an explicit rule, 64 conventional supervised updates,
+and ten offline expected-reward updates through the existing policy
+update. The latter gave kernel-rejected proofs zero reward and
+discounted accepted proofs by their submitted UTF-8 byte length.
+The weight edits, explicit rule, supervised fit and checked-feedback
+fit each selected ten accepted TRAIN proofs at a mean of 81.8 bytes.
+The unchanged constructive router selected ten at 113 bytes.
+The weight edits reproduced the explicit rule exactly.
+
+A separately authored twelve-goal HOLDOUT used one submitted candidate
+per arm. All twelve checker-only controls passed. All twelve goals
+fell into the router's generic bucket. The unchanged, programmed,
+supervised, checked-feedback, and explicit structural routes chose
+the same constructive candidate in every case. Each accepted three
+goals at 113 mean bytes. The explicit elementary and shortest arms
+accepted two and zero, respectively. This panel measured the shared
+fallback. The edited branches require held-out coverage before any
+claim of length reduction beyond the TRAIN population. The
+experiment used supplied Lean goals and left statutory review,
+source-conditioned decoding and end-to-end reconstruction unmeasured.
+
+[Exact matrix, frozen router runs, and independent Lean checks](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-grouped-member-replay-W6oBcUPW/CLOSED-remaining-resume1024-pilot-and-checked-router.json)
+
+
 ## Check the expanded fits on a new blind Lean proof panel
 
 Four frozen 21,432-parameter checkpoints ranked the same bank of 19
-recipes on twelve new fictional goals. The two earlier 640-update
-checkpoints and the two expanded-bank 160-update checkpoints each
-used one submission per goal. All four rankers, the shortest-first
+recipes on twelve new fictional goals. The two cache-augmentation
+checkpoints and the two expanded-bank checkpoints each used one
+submission per goal. The four exact checkpoint manifests record 160
+updates per arm for this comparison. All four rankers, the shortest-first
 baseline, and the fixed elementary baseline accepted zero goals.
 The fixed constructive baseline accepted six, each with a submitted
 proof length of 113 UTF-8 bytes. All twelve checker-only witnesses
