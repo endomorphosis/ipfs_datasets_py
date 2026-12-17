@@ -1,5 +1,30 @@
 # Current handoff
 
+## Inventory the selected official U.S. Code release
+
+The existing source-census command now inventories the pinned OLRC bulk XML
+archive and reconciles its member list with the pinned release index. The
+119-102 archive contains 58 physical XML members and covers all 53 baseline
+numbered titles. The landing page lists reserved Title 53, whose package
+returned HTTP 404. The archive carries a Title 50 appendix member without
+an individual XML link on that page.
+
+The inventory retains 65,709 section elements and 544 court-rule elements
+by physical member and exact XML start byte. It reports quotation and
+appendix ancestry separately. Exact Title 10 archive locations for
+§§101, 7213 and 7214 are linked in the evidence. The retained 2024
+GovInfo pilot and the 119-102 XML archive have separate source identities.
+The pilot's applicability and independent interpretation reviews remain
+pending.
+
+The legacy Parquet census also keeps citation fallbacks separate from
+normalized source text and reconciles a saved terminal cursor against
+the pinned physical footer. Tests reproduce false completion with a
+metadata row still unscanned and verify valid terminal and empty reopens.
+
+[Source census usage](../../../../docs/autoencoders/uscode_source_census.md)
+[Pinned official inventory and legacy regression results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uscode-119-102-source-gHvTIM4g/CLOSED-official-xml-inventory-and-legacy-census-controls.json)
+
 ## Check compiled countermodels and measure typed facets
 
 Calendar readback checks complete native dependency reports on both output

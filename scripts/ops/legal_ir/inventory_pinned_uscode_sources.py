@@ -4,6 +4,8 @@
 Run inside the existing resource-controlled operation wrapper. This command
 denies network access, writes a new output directory, and never changes a
 registry head, split assignment, corpus admission, or proof status.
+Use --reuse-inventory with exact artifact pins and selected entry CIDs to
+recheck just the requested source shards from an existing inventory.
 """
 from __future__ import annotations
 
@@ -13,6 +15,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -54,7 +57,22 @@ def main(argv=None):
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--select-entry-cid", action="append", default=[])
+    parser.add_argument("--reuse-inventory", type=Path, help="path to a saved source inventory")
+    parser.add_argument("--inventory-sha256", help="expected SHA-256 of the saved inventory")
+    parser.add_argument("--inventory-bytes", type=int, help="expected byte length of the saved inventory")
     args = parser.parse_args(argv)
+    retained_options = (args.reuse_inventory, args.inventory_sha256, args.inventory_bytes)
+    if any(option is not None for option in retained_options):
+        if any(option is None for option in retained_options):
+            parser.error("inventory reuse requires its path, SHA-256 and byte length")
+        if not re.fullmatch(r"[0-9a-f]{64}", args.inventory_sha256):
+            parser.error("inventory reuse requires a lowercase SHA-256")
+        # Match InventoryLimits and MAX_RECORDS before loading the offline worker.
+        if not 1 <= args.inventory_bytes <= 64 * 1024**2:
+            parser.error("inventory byte length must be between 1 and 64 MiB")
+        entries = args.select_entry_cid
+        if not 1 <= len(entries) <= 256 or len(set(entries)) != len(entries):
+            parser.error("inventory reuse requires 1 to 256 unique --select-entry-cid values")
     sys.path.insert(0, str(ROOT))
     sys.dont_write_bytecode = True
     for key, value in {
@@ -77,7 +95,7 @@ def main(argv=None):
     from ipfs_datasets_py.logic.autoformal.tree_pin import require_workspace_logic_tree
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_uscode_import import load_uscode_release
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_uscode_inventory import (
-        build_uscode_source_inventory, materialize_uscode_inventory_inputs,
+        build_uscode_source_inventory, load_uscode_source_inventory, materialize_uscode_inventory_inputs,
     )
 
     pin = require_workspace_logic_tree()
@@ -110,8 +128,17 @@ def main(argv=None):
     started = time.perf_counter()
     _write(output / "sources-before.json", before)
     try:
-        inventory = build_uscode_source_inventory(release, resolver=resolver)
-        report["inventory"] = inventory.save(output / "inventory.json")
+        if args.reuse_inventory is None:
+            inventory = build_uscode_source_inventory(release, resolver=resolver)
+            report["inventory"] = inventory.save(output / "inventory.json")
+        else:
+            inventory = load_uscode_source_inventory(
+                args.reuse_inventory, expected_sha256=args.inventory_sha256,
+                expected_size_bytes=args.inventory_bytes)
+            report["inventory"] = {"path": str(args.reuse_inventory.absolute()),
+                                   "sha256": args.inventory_sha256, "bytes": args.inventory_bytes}
+            report["retained_inventory_reused"] = True
+            report["source_inventory_rebuilt"] = False
         report["summary"] = inventory.summary()
         report["source_inventory_seconds"] = time.perf_counter() - started
         if args.select_entry_cid:

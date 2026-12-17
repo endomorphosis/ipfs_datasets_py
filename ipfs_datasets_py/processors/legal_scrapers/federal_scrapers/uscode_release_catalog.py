@@ -20,13 +20,22 @@ Design invariants
 
 from __future__ import annotations
 
+from collections import Counter
+from contextlib import contextmanager
+import hashlib
+from html.parser import HTMLParser
 import json
 import os
+import re
+import stat
 import tempfile
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence, Union
+from urllib.parse import unquote, urljoin, urlsplit
+from xml.parsers import expat
+from zipfile import BadZipFile, ZipFile
 
 from ipfs_datasets_py.processors.legal_data.uscode_source_policy import (
     CANONICAL_USCODE_TITLES,
@@ -1975,6 +1984,217 @@ class UscodeReleaseCatalog:
                     )
 
 
+_USLM = "http://xml.house.gov/schemas/uslm/1.0 "
+_XML_MEMBER = re.compile(r"usc([0-9]{2}[a-z]?)\.xml", re.IGNORECASE)
+_XML_LINK = re.compile(r"xml_usc(All|[0-9]{2}[a-z]?)@([^/]+)\.zip", re.IGNORECASE)
+_MAX_INDEX_BYTES = 2 * 1024**2
+_MAX_ARCHIVE_BYTES = 512 * 1024**2
+_MAX_XML_BYTES = 1024**3
+_MAX_PROVISIONS = 250_000
+_MAX_XML_DEPTH = 192
+
+
+@contextmanager
+def _pinned_catalog_input(path, expected_sha256, byte_limit):
+    if type(expected_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+        raise UscodeReleaseCatalogError("an independently selected SHA-256 is required")
+    path = Path(path)
+    initial = path.lstat()
+    if not stat.S_ISREG(initial.st_mode) or not 0 < initial.st_size <= byte_limit:
+        raise UscodeReleaseCatalogError("catalog input must be a bounded ordinary file")
+
+    def signature(result):
+        return (result.st_dev, result.st_ino, result.st_mode, result.st_size,
+                result.st_mtime_ns, result.st_ctime_ns)
+
+    with path.open("rb") as stream:
+        def check_identity():
+            if signature(os.fstat(stream.fileno())) != signature(initial) or signature(path.lstat()) != signature(initial):
+                raise UscodeReleaseCatalogError("catalog input changed during inventory")
+
+        check_identity()
+        if hashlib.file_digest(stream, "sha256").hexdigest() != expected_sha256:
+            raise UscodeReleaseCatalogError("catalog input SHA-256 differs")
+        check_identity()
+        stream.seek(0)
+        yield stream, {"sha256": expected_sha256, "bytes": initial.st_size}
+        check_identity()
+
+
+class _ReleaseIndexLinks(HTMLParser):
+    def __init__(self, canonical_release, version):
+        super().__init__()
+        self.directory = f"/download/releasepoints/{canonical_release}/"
+        self.origin = "https://uscode.house.gov" + self.directory
+        self.version = version
+        self.titles = set()
+        self.aggregate = False
+
+    def handle_starttag(self, tag, attributes):
+        if tag != "a":
+            return
+        href = dict(attributes).get("href")
+        if not href:
+            return
+        url = urlsplit(urljoin(self.origin, href))
+        if (url.scheme, url.netloc) != ("https", "uscode.house.gov") or url.query or url.fragment:
+            return
+        path = unquote(url.path)
+        if not path.startswith(self.directory):
+            return
+        match = _XML_LINK.fullmatch(path[len(self.directory):])
+        if match is None or match[2] != self.version:
+            return
+        code = match[1].lower()
+        if code == "all":
+            self.aggregate = True
+        else:
+            self.titles.add(code)
+
+
+def _xml_provisions(stream, info, *, archive_sha256, title_code, version, remaining_provisions):
+    parser = expat.ParserCreate(namespace_separator=" ")
+    stack, sections, court_rules, publication = [], [], [], []
+    document_identifier = None
+    meta_publication = [_USLM + tag for tag in ("uscDoc", "meta", "docPublicationName")]
+    publication_count = 0
+
+    def refuse_document_type(*_):
+        raise UscodeReleaseCatalogError("USLM document types and external entities are unsupported")
+
+    def start(name, attributes):
+        nonlocal document_identifier, publication_count
+        if len(stack) >= _MAX_XML_DEPTH:
+            raise UscodeReleaseCatalogError("USLM nesting exceeds the inventory bound")
+        if not stack:
+            if name != _USLM + "uscDoc":
+                raise UscodeReleaseCatalogError("expected a USLM uscDoc root")
+            document_identifier = attributes.get("identifier")
+            expected = "/us/usc/t" + str(int(title_code[:2])) + title_code[2:]
+            if document_identifier is not None and document_identifier.lower() != expected:
+                raise UscodeReleaseCatalogError("USLM document identifier differs from archive title code")
+        if stack == meta_publication:
+            raise UscodeReleaseCatalogError("USLM publication name must be plain metadata")
+        if name in (_USLM + "section", _USLM + "courtRule"):
+            if len(sections) + len(court_rules) >= remaining_provisions:
+                raise UscodeReleaseCatalogError("USLM provision population exceeds the inventory bound")
+            if _USLM + "quotedContent" in stack:
+                context = "quoted"
+            elif _USLM + "notes" in stack or _USLM + "note" in stack:
+                context = "notes"
+            elif _USLM + "appendix" in stack:
+                context = "appendix"
+            elif _USLM + "main" in stack:
+                context = "main"
+            else:
+                context = "outside_main"
+            start_byte = parser.CurrentByteIndex
+            rows, coordinate = ((sections, "section_start_byte") if name == _USLM + "section"
+                                else (court_rules, "court_rule_start_byte"))
+            binding = {"archive_sha256": archive_sha256, "member": info.filename,
+                       coordinate: start_byte}
+            rows.append({"occurrence_id": digest_mapping(binding), coordinate: start_byte,
+                         "identifier": attributes.get("identifier"), "id": attributes.get("id"),
+                         "context": context,
+                         "ancestors": [node.removeprefix(_USLM) for node in stack]})
+        stack.append(name)
+        if stack == meta_publication:
+            publication_count += 1
+
+    def data(text):
+        if stack == meta_publication:
+            publication.append(text)
+            if sum(map(len, publication)) > 256:
+                raise UscodeReleaseCatalogError("USLM publication name exceeds the metadata bound")
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = lambda name: stack.pop()
+    parser.CharacterDataHandler = data
+    parser.StartDoctypeDeclHandler = refuse_document_type
+    parser.ExternalEntityRefHandler = refuse_document_type
+    digest = hashlib.sha256()
+    size = 0
+    while chunk := stream.read(256 * 1024):
+        size += len(chunk)
+        if size > info.file_size:
+            raise UscodeReleaseCatalogError("USLM member exceeds its declared size")
+        digest.update(chunk)
+        parser.Parse(chunk, False)
+    parser.Parse(b"", True)
+    publication_name = "".join(publication).strip()
+    if publication_count != 1 or publication_name != "Online@" + version:
+        raise UscodeReleaseCatalogError("USLM publication name differs from the selected release point")
+    if size != info.file_size:
+        raise UscodeReleaseCatalogError("USLM member size differs from archive metadata")
+    return {"member": info.filename, "title_code": title_code, "xml_bytes": size,
+            "xml_sha256": digest.hexdigest(), "document_identifier": document_identifier,
+            "publication_name": publication_name, "section_count": len(sections), "sections": sections,
+            "court_rule_count": len(court_rules), "court_rules": court_rules}
+
+
+def inventory_official_xml_archive(*, release_point, release_index, expected_index_sha256,
+                                   xml_archive, expected_archive_sha256):
+    """Inventory a pinned OLRC bulk XML ZIP and compare physical and listed membership.
+
+    Locations are byte starts in the original decompressed XML member. Context
+    records XML ancestry, and repeated identifiers keep separate physical
+    occurrences. Section and court-rule elements have separate populations.
+    The output conveys documentary coverage only.
+    """
+    canonical, congress, release = parse_release_point_id(release_point)
+    if release_point != canonical:
+        raise UscodeReleaseCatalogError("exact canonical release point required")
+    version = f"{congress}-{release}"
+    links = _ReleaseIndexLinks(canonical, version)
+    with _pinned_catalog_input(release_index, expected_index_sha256, _MAX_INDEX_BYTES) as (stream, index_ref):
+        links.feed(stream.read().decode("utf-8"))
+        links.close()
+    if not links.aggregate or not links.titles:
+        raise UscodeReleaseCatalogError("release index lacks selected official XML archive links")
+
+    members, codes, section_counts, rule_counts = [], set(), Counter(), Counter()
+    try:
+        with _pinned_catalog_input(xml_archive, expected_archive_sha256, _MAX_ARCHIVE_BYTES) as (stream, archive_ref):
+            with ZipFile(stream) as archive:
+                entries = archive.infolist()
+                if (not 1 <= len(entries) <= 256
+                        or sum(entry.file_size for entry in entries) > _MAX_XML_BYTES):
+                    raise UscodeReleaseCatalogError("USLM archive population or expanded bytes exceed the bound")
+                for entry in entries:
+                    match = _XML_MEMBER.fullmatch(entry.filename)
+                    file_type = stat.S_IFMT(entry.external_attr >> 16)
+                    if (match is None or entry.orig_filename != entry.filename
+                            or file_type not in (0, stat.S_IFREG) or entry.flag_bits & 1):
+                        raise UscodeReleaseCatalogError("unexpected non-title XML archive member")
+                    title_code = match[1].lower()
+                    if title_code in codes:
+                        raise UscodeReleaseCatalogError("duplicate XML title code in archive")
+                    codes.add(title_code)
+                    with archive.open(entry) as xml:
+                        report = _xml_provisions(xml, entry, archive_sha256=expected_archive_sha256,
+                            title_code=title_code, version=version, remaining_provisions=(
+                                _MAX_PROVISIONS - sum(section_counts.values()) - sum(rule_counts.values())))
+                    section_counts.update(row["context"] for row in report["sections"])
+                    rule_counts.update(row["context"] for row in report["court_rules"])
+                    members.append(report)
+    except (BadZipFile, expat.ExpatError) as error:
+        raise UscodeReleaseCatalogError("invalid USLM archive or XML member") from error
+
+    return {"schema": "uscode-official-xml-archive-inventory/v1", "release_point": canonical,
+            "release_index": index_ref, "archive": archive_ref,
+            "archive_population_enumerated": True, "archive_matches_index": codes == links.titles,
+            "landing_title_codes": sorted(links.titles), "archive_title_codes": sorted(codes),
+            "listed_without_archive_member": sorted(links.titles - codes),
+            "archive_members_without_individual_link": sorted(codes - links.titles),
+            "baseline_numbered_titles_missing": sorted(
+                {ushouse_title_code(title) for title in CANONICAL_USCODE_TITLES} - codes),
+            "member_inventory": members, "section_elements": sum(section_counts.values()),
+            "section_elements_by_context": dict(section_counts),
+            "court_rule_elements": sum(rule_counts.values()), "court_rule_elements_by_context": dict(rule_counts),
+            "legal_admission": False,
+            "governing_edition_selected_for_a_provision": False}
+
+
 __all__ = [
     "CANONICAL_USCODE_TITLES",
     "CURRENTNESS_DISCLAIMER",
@@ -2010,6 +2230,7 @@ __all__ = [
     "digest_mapping",
     "expand_catalog_fixture",
     "expected_title_package_sha256",
+    "inventory_official_xml_archive",
     "load_catalog_fixture",
     "load_catalog_fixture_payload",
     "normalize_title",

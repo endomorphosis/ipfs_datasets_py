@@ -8,10 +8,37 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0,str(ROOT))
-from ipfs_datasets_py.optimizers.logic_theorem_optimizer.uscode_source_census import run_source_census
+from ipfs_datasets_py.optimizers.logic_theorem_optimizer.uscode_source_census import _durable_json, run_source_census
 
 
-def main():
+def _official_xml(argv):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        inventory_official_xml_archive,
+    )
+
+    parser = argparse.ArgumentParser(description="Inventory a pinned OLRC release index and local bulk USLM ZIP.")
+    for name in ("release-point", "release-index", "expected-index-sha256",
+                 "xml-archive", "expected-archive-sha256"):
+        parser.add_argument("--" + name, required=True)
+    parser.add_argument("--output-directory", type=Path, required=True)
+    args = vars(parser.parse_args(argv))
+    output = args.pop("output_directory")
+    report = inventory_official_xml_archive(**args)
+    output.mkdir(exist_ok=False)
+    _durable_json(output / "inventory.json", report)
+    print(json.dumps({key: report[key] for key in (
+        "schema", "release_point", "archive_matches_index", "section_elements",
+        "section_elements_by_context", "court_rule_elements", "court_rule_elements_by_context",
+        "listed_without_archive_member",
+        "archive_members_without_individual_link", "legal_admission",
+    )}, sort_keys=True))
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["official-xml"]:
+        _official_xml(argv[1:])
+        return
     p = argparse.ArgumentParser(description=__doc__)
     for name in ["progress-parquet","progress-sha256","progress-revision","source-parquet","source-sha256","output-directory"]:
         p.add_argument("--"+name,required=True)
@@ -25,7 +52,7 @@ def main():
     p.add_argument("--export-full-parquet",action="store_true",help="Duplicate full inventory exports; requires separately admitted storage")
     for name in ["tokenizer-json","tokenizer-sha256","tokenizer-id","tokenizer-revision"]:
         p.add_argument("--"+name)
-    report = run_source_census(**vars(p.parse_args()))
+    report = run_source_census(**vars(p.parse_args(argv)))
     print(json.dumps({"schema":report["schema"],"complete_source_scan":report["complete_source_scan"],
                       "statistics":report["statistics"],"inference_executed":False,"training_executed":False},sort_keys=True))
 

@@ -190,6 +190,16 @@ def _storage(directory: Path, limit: int) -> int:
 
 
 def _report(connection, directory, manifest, completed, *, storage_max_bytes, export_full_parquet):
+    next_section = int(connection.execute("SELECT value FROM census_state WHERE key='next_section'").fetchone()[0])
+    occurrence_count = connection.execute("SELECT count(*) FROM source_occurrences").fetchone()[0]
+    intake_counts = json.loads(connection.execute("SELECT value FROM census_state WHERE key='intake_counts'").fetchone()[0])
+    text_origins = ("normalized_source_text", "legacy_citation_fallback")
+    occurrence_origins = {origin: intake_counts.get(origin + "_occurrence_count", 0) for origin in text_origins}
+    section_dispositions = {origin: intake_counts.get(origin + "_section_count", 0) for origin in (
+        *text_origins, "excluded_without_cid", "excluded_without_text",
+    )}
+    if sum(occurrence_origins.values()) != occurrence_count or sum(section_dispositions.values()) != next_section:
+        raise intake.SpanIntakeError("durable source origin accounting differs from the committed census")
     unmatched = "unresolved_source" if completed else "pending_source_scan"
     connection.execute("CREATE OR REPLACE TEMP VIEW ledger_dispositions AS SELECT r.*, CASE "
         "WHEN r.record_kind IS DISTINCT FROM 'span' THEN 'excluded_nonspan' "
@@ -226,20 +236,22 @@ def _report(connection, directory, manifest, completed, *, storage_max_bytes, ex
         "distinct_nonempty_ledger_span_id_count":connection.execute("SELECT count(*) FROM ledger_identities WHERE source_span_id IS NOT NULL AND source_span_id<>''").fetchone()[0],
         "ledger_conflicting_id_count":connection.execute("SELECT count(*) FROM ledger_identities WHERE conflict").fetchone()[0],
         "ledger_invalid_record_count":connection.execute("SELECT count(*) FROM ledger_rows WHERE record_kind='span' AND NOT coalesce(("+VALID+"),FALSE)").fetchone()[0],
-        "source_occurrence_count":connection.execute("SELECT count(*) FROM source_occurrences").fetchone()[0],
+        "source_occurrence_count": occurrence_count,
+        "source_text_origins": occurrence_origins,
+        "source_section_disposition_counts": section_dispositions,
         "distinct_source_section_offset_count":connection.execute("SELECT count(DISTINCT source_section_offset) FROM source_occurrences").fetchone()[0],
         "distinct_regenerated_span_id_count":connection.execute("SELECT count(DISTINCT source_span_id) FROM source_occurrences").fetchone()[0],
         "ledger_disposition_counts":counts("ledger_dispositions", "disposition"),
         "source_disposition_counts":counts("source_occurrences", "source_join_disposition"),
         "byte_cohorts":counts("source_occurrences", "byte_cohort"),
         "token_cohorts":counts("source_occurrences", "token_cohort") if manifest["tokenizer"] else None,
-        "next_section":int(connection.execute("SELECT value FROM census_state WHERE key='next_section'").fetchone()[0])}
+        "next_section": next_section}
     length_row = connection.execute("SELECT coalesce(sum(utf8_bytes),0),coalesce(max(utf8_bytes),0),"
         "coalesce(sum(unicode_characters),0),coalesce(max(unicode_characters),0),"
         "count(*) FILTER (WHERE unicode_characters>32768),count(*) FILTER (WHERE utf8_bytes>1048576) FROM source_occurrences").fetchone()
     stats["source_lengths"] = dict(zip(("total_utf8_bytes","max_utf8_bytes","total_unicode_characters",
         "max_unicode_characters","above_historical_32768_characters","above_new_1048576_utf8_bytes"),length_row))
-    stats["intake_control_counts"] = json.loads(connection.execute("SELECT value FROM census_state WHERE key='intake_counts'").fetchone()[0])
+    stats["intake_control_counts"] = intake_counts
     largest = connection.execute("SELECT source_span_id,source_sha256,source_section_offset,legal_id,"
         "utf8_bytes,unicode_characters,token_count FROM source_occurrences ORDER BY utf8_bytes DESC,source_span_id LIMIT 10").fetchall()
     stats["largest_occurrences"] = [dict(zip(("source_span_id","source_sha256","source_section_offset","legal_id",
@@ -251,7 +263,7 @@ def _report(connection, directory, manifest, completed, *, storage_max_bytes, ex
         "full_parquet_exported":export_full_parquet,
         "durable_inventory":"census.duckdb/source_occurrences; ledger indexes are TEMP and rebuilt from the pinned queue",
         "source_text_storage":"No copied source text; occurrence hashes and physical source-row references bind the pinned original artifact",
-        "extraction_text_scope":"Exact historical normalized sentence bytes; original section bytes remain in the pinned source artifact",
+        "extraction_text_scope":"Historical normalized sentences and citation fallbacks are counted separately",
         "output_bytes_before_report":_storage(directory, storage_max_bytes)}
     _durable_json(directory / "report.json", report)
     _storage(directory, storage_max_bytes)
@@ -272,6 +284,8 @@ def run_source_census(*, progress_parquet: str, progress_sha256: str, progress_r
 
     ``max_batches`` deliberately stops after committed source batches. Changing
     output batch size is safe; changing source/code/tokenizer pins is refused.
+    Completion requires the physical Parquet row count, including excluded
+    rows. An empty source with the required schema completes at cursor zero.
     ``_before_commit`` is an interruption-test hook, never a CLI option.
     """
     for revision in (progress_revision, source_revision):
@@ -325,6 +339,14 @@ def run_source_census(*, progress_parquet: str, progress_sha256: str, progress_r
             _storage(directory,storage_max_bytes)
             cursor = int(connection.execute("SELECT value FROM census_state WHERE key='next_section'").fetchone()[0])
             completed = connection.execute("SELECT value FROM census_state WHERE key='done'").fetchone()[0] == "true"
+            with intake._parquet(source["path"], max_rows=2_000_000,
+                                 max_row_group_bytes=max_row_group_bytes) as parquet:
+                source_row_count = parquet.metadata.num_rows
+            intake._unchanged(source)
+            if not 0 <= cursor <= source_row_count:
+                raise intake.SpanIntakeError("census cursor is outside the pinned source row count")
+            if completed and cursor != source_row_count:
+                raise intake.SpanIntakeError("completed census cursor differs from the pinned source row count")
             batches = 0
             if not completed:
                 iterator = intake.iter_joined_section_batches(index,source["path"],expected_laws_sha256=source_sha256,

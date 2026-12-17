@@ -1,5 +1,50 @@
 # Local US Code source-occurrence census
 
+## Official XML release inventory
+
+`census_uscode_sources.py official-xml` inventories a local bulk OLRC XML
+archive against a separately pinned release index. It checks both hashes,
+the selected publication name inside each XML member, and ZIP member
+identity. The report retains numbered titles, appendices, discrepancies
+between the index and the archive, and separate section and court-rule
+occurrences. Each occurrence binds its archive hash, member, and start
+byte in the original decompressed XML. XML ancestry distinguishes main
+text, appendix, notes, and quotations.
+
+```bash
+python scripts/ops/legal_ir/census_uscode_sources.py official-xml \
+  --release-point us/pl/119/102 \
+  --release-index /LOCAL/release-point.html \
+  --expected-index-sha256 25b79cfe36a972e31230e553e53a04fde129085144deace13cc9824ef6ee1ae1 \
+  --xml-archive /LOCAL/official-xml.zip \
+  --expected-archive-sha256 55c8d19543c4a972a33e33532b592ac3984c83fdcb04de9f5a64ef1f8483d300 \
+  --output-directory /OWNED/official-xml-inventory
+```
+
+The retained 119-102 archive has 58 XML members covering the 53 baseline
+numbered titles and five appendix members. It contains 60,444 main,
+46 appendix and 5,219 quoted section elements, plus 544 appendix
+court-rule elements. The index lists reserved Title 53 and that package
+returned HTTP 404. The archive includes an appendix member for Title 50
+whose individual link is absent from the index. The report preserves both
+discrepancies. An independent parser verified all 66,253 locations against
+the original XML bytes. These counts measure source structure. Legal
+review and formalization coverage require separate records.
+
+[OLRC release point 119-102](https://uscode.house.gov/download/releasepoints/us/pl/119/102/usc-rp%40119-102.htm)
+[Acquisition, source inventory, and qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uscode-119-102-source-gHvTIM4g/CLOSED-official-xml-inventory-and-legacy-census-controls.json)
+
+## Resume selected inputs from a pinned shard inventory
+
+Supply `--reuse-inventory`, `--inventory-sha256`, and `--inventory-bytes` to
+`inventory_pinned_uscode_sources.py` with the original pinned release
+arguments and one to 256 distinct `--select-entry-cid` values. The command
+loads the saved inventory, binds it to the selected release, and checks the
+selected shards before materializing entries in request order. The selection
+receipt records that unselected shards were outside the recheck.
+
+## Legacy source and progress ledger census
+
 `scripts/ops/legal_ir/census_uscode_sources.py` inventories the original immutable
 progress Parquet and source Parquet without downloading, running a model,
 training, importing completion authority, or opening any existing live catalog.
@@ -20,6 +65,9 @@ It saves the canonical manifest digest in `census_state` in the same
 transaction that creates the occurrence table and initial cursor. Resume
 rehashes inputs, checks revisions, code and tokenizer pins, and verifies the
 database's own manifest digest before reading its cursor or exporting counts.
+It checks the committed cursor against the pinned source Parquet footer
+before reporting completion. Origin counts distinguish normalized source
+text, citation-only fallbacks and excluded no-CID physical rows.
 The exact marker can initialize a missing or empty database after an interrupted
 start. A database with an older unbound format or a conflicting generation
 needs a fresh census output directory. Preserve the original database and
