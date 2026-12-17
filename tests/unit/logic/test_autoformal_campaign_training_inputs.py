@@ -1104,6 +1104,64 @@ def test_cycle_reaches_dispatch_with_owner_staged_contract_without_executing_it(
     assert not (tmp_path / "never-opened-queue.duckdb").exists()
 
 
+def test_cycle_reuses_base_version_by_checkpoint_within_same_campaign(tmp_path, monkeypatch, runner):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_coordinator
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder import ModalAutoencoderTrainingState
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder_sparse_checkpoint import (
+        resolve_checkpoint, write_checkpoint,
+    )
+
+    original = _spec(tmp_path / "input")
+    alternate = write_checkpoint(
+        ModalAutoencoderTrainingState(feature_embedding_weights={"existing": [0.5, -0.5]}),
+        tmp_path / "other-base.state.json",
+    )
+    changed = replace(original, base_checkpoint=worker.CheckpointArtifact.from_dict(alternate))
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    database = tmp_path / "never-opened-queue.duckdb"
+    with AutoencoderRegistry(runtime / "training.duckdb", runtime / "artifacts") as registry:
+        payload, variant = inputs.stage_cycle_job_inputs(registry, original)
+        variant_id = "autoformal-" + hashlib.sha256(json.dumps(variant, sort_keys=True).encode()).hexdigest()[:20]
+        registry.register_variant("variant-" + variant_id, variant_id, variant)
+        historical = registry.register_version("base-" + variant_id, variant_id, runner.descriptor(payload["base_checkpoint"]))
+
+    seen = []
+
+    class StopBeforeTraining(Exception):
+        pass
+
+    def stop(registry, specs, **kwargs):
+        spec, = specs
+        assert registry.get_run(spec.run_id)["status"] == "queued"
+        version = registry.get_version(spec.base_version_id)
+        assert version["variant_id"] == variant_id
+        assert resolve_checkpoint(version["artifact"], resolver=registry.artifact_path).materialized_checkpoint == version["artifact"]
+        seen.append(version)
+        raise StopBeforeTraining
+
+    monkeypatch.setattr(autoencoder_training_coordinator, "run_training_jobs", stop)
+    job = tmp_path / "job.json"
+    for spec in (original, original, changed, changed):
+        raw = json.dumps(spec.to_dict()).encode()
+        job.write_bytes(raw)
+        with pytest.raises(StopBeforeTraining):
+            runner.main(["--accelerate-root", str(tmp_path), "--job-template", str(job),
+                "--expected-job-template-sha256", hashlib.sha256(raw).hexdigest(),
+                "--database", str(database), "--runtime-root", str(runtime)])
+
+    assert seen[0] == seen[1] and seen[0]["version_id"] == historical["version_id"]
+    assert seen[2] == seen[3] and seen[2]["version_id"] != historical["version_id"]
+    assert seen[2]["artifact"] == runner.descriptor(alternate)
+    with AutoencoderRegistry(runtime / "training.duckdb", runtime / "artifacts") as registry:
+        events = [event for event in registry.pending_outbox("ducklake") if event["kind"] == "version_registered"]
+    assert sorted(event["payload"]["version_id"] for event in events) == sorted([
+        historical["version_id"], historical["version_id"], seen[2]["version_id"],
+    ])
+    assert historical["event_id"] in {event["event_id"] for event in events}
+    assert not database.exists()
+
+
 def test_cycle_refuses_template_changed_after_selection_before_admission(tmp_path, monkeypatch, runner):
     job = tmp_path / "job.json"
     offered = b'{"source":"superseded-reviewed-fixture"}'

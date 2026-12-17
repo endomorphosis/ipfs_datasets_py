@@ -7703,6 +7703,12 @@ the child's existing variant check still governs explicit overrides.
 Unchanged legacy jobs remain idle. Two old stale-base failures reproduced,
 and 63 local feedback and input-contract cases passed without training.
 
+The registration operation now binds the staged checkpoint digest as
+well as the corpus/model variant. The existing version ID remains
+stable for a legacy checkpoint, and a different verified checkpoint
+can start the same variant. The registry regression checks both bases
+and their retries before worker dispatch.
+
 ### Reconcile the saved Qwen output population before parent completion
 
 The original v9 and v10 evaluation parent now joins the saved callback

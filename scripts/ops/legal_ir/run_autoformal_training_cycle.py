@@ -157,7 +157,8 @@ def main(argv=None) -> int:
         variant_id = "autoformal-" + hashlib.sha256(json.dumps(variant, sort_keys=True).encode()).hexdigest()[:20]
         registry.register_variant("variant-" + variant_id, variant_id, variant)
         base = descriptor(payload["base_checkpoint"])
-        version = registry.register_version("base-" + variant_id, variant_id, base)["version_id"]
+        base_operation = f"base-{variant_id}-{base['sha256']}"
+        version = registry.register_version(base_operation, variant_id, base)["version_id"]
         if args.base_version:
             previous = registry.get_version(args.base_version)
             if previous["variant_id"] != variant_id:
