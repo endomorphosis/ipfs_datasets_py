@@ -1894,6 +1894,60 @@ def test_local_coordinator_does_not_confirm_a_replaced_publication(tmp_path, mon
     assert not list(path.parent.glob(".release-*"))
 
 
+@pytest.mark.parametrize("operation", ("artifact", "receipt"))
+@pytest.mark.parametrize("boundary", ("link", "published-sync"))
+def test_local_coordinator_refuses_changed_bytes_on_the_same_inode(
+        tmp_path, monkeypatch, operation, boundary):
+    release, path, publish = _local_coordinator_publication(tmp_path, operation)
+    original_link = os.link
+    original_fsync = os.fsync
+    changed = False
+
+    def change_bytes(name, *, directory=None):
+        nonlocal changed
+        fd = os.open(name, os.O_RDWR, dir_fd=directory)
+        try:
+            identity = os.fstat(fd)
+            before = os.pread(fd, 1, 0)
+            assert before
+            altered = bytes([before[0] ^ 1])
+            assert os.pwrite(fd, altered, 0) == len(altered)
+            os.utime(fd, ns=(identity.st_atime_ns, identity.st_mtime_ns))
+            after = os.fstat(fd)
+            assert os.path.samestat(after, identity)
+            assert (after.st_size, after.st_mtime_ns) == (identity.st_size, identity.st_mtime_ns)
+            changed = True
+        finally:
+            os.close(fd)
+
+    def mutate_then_link(source, destination, *args, **kwargs):
+        change_bytes(source, directory=kwargs["src_dir_fd"])
+        return original_link(source, destination, *args, **kwargs)
+
+    def sync_then_mutate(descriptor):
+        original_fsync(descriptor)
+        if not changed and path.is_file() and os.path.samestat(os.fstat(descriptor), path.parent.stat()):
+            change_bytes(path)
+
+    with monkeypatch.context() as patch:
+        if boundary == "link":
+            patch.setattr(os, "link", mutate_then_link)
+        else:
+            patch.setattr(os, "fsync", sync_then_mutate)
+        with pytest.raises(release.ReleaseCoordinatorError, match="publication bytes differ"):
+            publish()
+
+    assert changed
+    assert not path.exists()
+    assert not list(path.parent.glob(".release-*"))
+    result = publish()
+    if operation == "artifact":
+        assert path.read_bytes() == b"payload"
+        assert result["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    else:
+        assert json.loads(path.read_bytes()) == result
+
+
 @pytest.mark.parametrize("change", ("root", "ancestor"))
 @pytest.mark.parametrize("boundary", ("stage-sync", "published-sync"))
 def test_local_coordinator_refuses_publication_in_a_displaced_directory(
