@@ -1201,3 +1201,37 @@ def test_offline_training_rank_windows_opt_in_and_limit_override(tmp_path, monke
     assert actual["rerank_windows"] is True
     assert actual["limits"].max_rows == 48_000_000 and actual["limits"].max_depth == 1
     assert actual["limits"].max_bytes == 1200 * 1024**2 and actual["limits"].max_time_ms == 900_000
+
+
+def test_locate_windows_cli_bound_to_existing_local_search_without_dispatch(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+    from tests.unit.processors.legal_data.test_uscode_query import _published_export, REPO_ID, PINNED_REVISION
+
+    root = tmp_path / "release"
+    marker = _published_export(root)
+    dest = tmp_path / "observed.json"
+    cmd = _module()
+    monkeypatch.setattr(cmd, "run_uscode_autoformal", lambda **kw: pytest.fail("unexpected dispatch"))
+    monkeypatch.setattr(uscode_ingest, "published_uscode_manifest",
+                        lambda repo, revision: marker if (repo, revision) == (REPO_ID, PINNED_REVISION) else None)
+    options = ["--graphrag-root", str(root), "--graphrag-repo-id", REPO_ID, "--graphrag-revision", PINNED_REVISION]
+    query = ["--query", "record 0"]
+    read = ["--retrieve-only", str(dest)]
+    flag = ["--locate-windows"]
+    for broken in (options + query, query + read, options + read + ["--legal-id", "usc:us:5:1"],
+                   options + read + query + ["--top-k", "21"],
+                   options + read + query + ["--rank-batch", "some.json"],
+                   options + read + query + ["--graphrag-revision", "a"*40]):
+        with pytest.raises(SystemExit):
+            cmd.main(broken + flag)
+    assert not dest.exists()
+    assert cmd.main(options + query + read + flag + ["--top-k", "3"]) == 0
+    page = json.loads(dest.read_bytes())
+    assert [x["entry_cid"] for x in page["results"]] == [f"sha256:{i:064x}" for i in (3, 2, 1)]
+    windows = page["window_passages"]
+    assert [x["prior_rank"] for x in windows] == [3, 1, 2]
+    assert windows[0]["entry_cid"] == page["results"][2]["entry_cid"]
+    assert windows[0]["selector"]["entry_cid"] == windows[0]["entry_cid"]
+    assert windows[0]["window"]["distinct_terms"] == 2
+    assert all(not x["training_qualified"] for x in windows)

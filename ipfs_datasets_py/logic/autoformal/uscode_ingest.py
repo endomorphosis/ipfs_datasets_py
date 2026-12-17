@@ -908,6 +908,60 @@ def uscode_occurrence_span_selectors(hit: dict[str, Any]) -> tuple[dict, list[di
         document, release_id=normalized["release_id"], shard_sha256=normalized["shard_sha256"])
 
 
+def locate_uscode_window(hit: dict[str, Any], *, query: str) -> dict[str, Any]:
+    """Locate a lexical window in one physical occurrence, without changing its span IDs.
+
+    Window offsets refer to the publisher's normalized text. Reconstruct
+    that entire view from the original spans and every intervening gap
+    before accepting a containing sentence. Never treat normalized offsets
+    as positions in the raw document. Exact source offsets are those of
+    the enclosing sentence, not a claim about the matched substring.
+
+    The hit is supplied evidence. Revalidate any selected training span
+    with materialize_uscode_train_spans against its frozen physical row.
+    """
+    from ipfs_datasets_py.processors.legal_data.uscode_query import published_term_window
+    from ipfs_datasets_py.processors.legal_data.uscode_tokenizer import normalize_legal_text
+
+    report, selectors = uscode_occurrence_span_selectors(hit)
+    text = hit["text"]
+    detail = published_term_window(text, query)
+    window = detail["window"]
+    result = dict(
+        detail, schema="uscode-passage-location/v1", entry_cid=hit["entry_cid"],
+        release_id=hit["release_id"], legal_id=hit["legal_id"], record_sha256=hit["record_sha256"],
+        source_text_sha256=hit["text_sha256"], query_sha256=hashlib.sha256(query.encode()).hexdigest(),
+        status="no_term_match", selector=None, source_span=None, normalized_excerpt=None,
+        legal_authority=False, proof_authority=False, training_qualified=False,
+    )
+    if not window["distinct_terms"]:
+        return result
+    left, right = window["normalized_start"], window["normalized_end"]
+    cursor = position = 0
+    pieces, matches = [], []
+    for span, selector in zip(report["spans"], selectors, strict=True):
+        gap = normalize_legal_text(text[cursor:span["source_char_start"]])
+        surface = normalize_legal_text(span["source_text"])
+        pieces.extend((gap, surface))
+        position += len(gap)
+        if position <= left and right <= position + len(surface):
+            matches.append((span, selector))
+        position += len(surface)
+        cursor = span["source_char_end"]
+    pieces.append(normalize_legal_text(text[cursor:]))
+    view = "".join(pieces)
+    if len(view) != detail["normalized_characters"] or hashlib.sha256(view.encode()).hexdigest() != detail["normalized_sha256"]:
+        result["status"] = "normalization_boundary_unresolved"
+        return result
+    result["normalized_excerpt"] = view[left:right]
+    if len(matches) != 1:
+        result["status"] = "crosses_source_spans"
+        return result
+    span, selector = matches[0]
+    result.update(status="single_source_span", source_span=span, selector=selector)
+    return result
+
+
 def materialize_uscode_train_spans(
     selectors: Sequence[dict[str, str]], *, partitions: Any, release: Any,
     resolver: Callable, output_directory: Any,

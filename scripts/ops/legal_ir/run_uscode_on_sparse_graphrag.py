@@ -346,6 +346,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
                         help="Combine BM25 with a saved GTE-small diagnostic query. No model is run.")
     parser.add_argument("--rank-batch", type=Path, metavar="JSON",
                         help="Local order and scores for queries over --train-split or its fit_entry_cids subset.")
+    parser.add_argument("--locate-windows", action="store_true",
+                        help="Locate term windows in up to 20 hydrated local --query hits. No compilation.")
     parser.add_argument("--rank-windows", action="store_true",
                         help="Also rank up to 20 hits per channel by term proximity in verified local text.")
     parser.add_argument("--rank-max-rows", type=int, metavar="N",
@@ -388,6 +390,14 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if args.locate_windows:
+        from ipfs_datasets_py.logic.autoformal.uscode_ingest import published_uscode_manifest
+
+        if (not args.graphrag_root or not args.retrieve_only or not args.query.strip()
+                or args.rank_batch is not None or searcher is not None or args.graphrag_cache
+                or not published_uscode_manifest(args.graphrag_repo_id, args.graphrag_revision)
+                or len(args.query) > 512 or (args.top_k is not None and not 1 <= args.top_k <= 20)):
+            parser.error("--locate-windows needs a pinned local --query, --retrieve-only and at most 20 hits")
     if args.rank_batch is None and (
         args.rank_receipt or args.rank_sources or args.rank_windows or args.rank_max_rows is not None
     ):
@@ -504,6 +514,16 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
             result = searcher(args.query, **({"top_k": args.top_k} if args.top_k is not None else {}))
         if hasattr(result, "to_dict"):
             result = result.to_dict()
+        if args.locate_windows:
+            from ipfs_datasets_py.logic.autoformal.uscode_ingest import locate_uscode_window
+
+            try:
+                observed = [dict(locate_uscode_window(hit, query=args.query), prior_rank=i)
+                            for i, hit in enumerate(result["results"], 1)]
+                result["window_passages"] = sorted(observed, key=lambda item: (
+                    -item["window"]["distinct_terms"], item["window"]["normalized_width"]))
+            except ValueError as exc:
+                parser.error(str(exc))
         if args.query_receipt:
             result["query_receipt_sha256"] = args.query_receipt[1]
         if args.compare_uslm is not None:

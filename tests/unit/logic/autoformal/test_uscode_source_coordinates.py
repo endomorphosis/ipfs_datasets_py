@@ -875,3 +875,78 @@ def test_training_ranks_window_reranking_retains_frozen_population(tmp_path, mon
     for value in (0, True, 1., -3, 48_000_001):
         with pytest.raises(ValueError, match="max_rows"):
             ingest.training_rank_limits(max_rows=value)
+
+
+def test_locate_uscode_window_exact_cross_encoding_and_repeated_occurrence(tmp_path):
+    (first, _), options = _selected_sections(tmp_path)
+    report, selectors = ingest.uscode_occurrence_span_selectors(first)
+    before = deepcopy(first)
+    observation = ingest.locate_uscode_window(first, query="agency record")
+    assert first == before
+    assert observation["status"] == "single_source_span"
+    assert observation["selector"] == selectors[1] and observation["selector"] != selectors[2]
+    assert observation["source_span"] == report["spans"][1]
+    span = observation["source_span"]
+    assert span["source_text"] == "The agency  shall record café 𝄞."
+    assert span["source_text"] == first["text"][span["source_char_start"]:span["source_char_end"]]
+    assert span["source_text"].encode() == first["text"].encode()[
+        span["source_utf8_byte_start"]:span["source_utf8_byte_end"]]
+    assert span["source_utf8_byte_start"] != span["source_char_start"]
+    assert observation["window"]["distinct_terms"] == 2
+    assert observation["normalized_excerpt"] == "agency shall record"
+    assert not any(observation[k] for k in ("training_qualified", "legal_authority", "proof_authority"))
+    assert ingest.locate_uscode_window(dict(first, score=-1), query="agency record") == observation
+    _, bound, selected = ingest.materialize_uscode_train_spans([observation["selector"]], **options)
+    assert len(bound) == 1 and bound[0].text == span["source_text"]
+    assert selected["rows"][0]["selector"] == observation["selector"]
+
+
+def test_locate_uscode_window_nfkc_dash_and_whitespace_preserve_raw_geometry(tmp_path):
+    import hashlib
+    from ipfs_datasets_py.processors.legal_data.uscode_tokenizer import normalize_legal_text
+
+    (first, _), _ = _selected_sections(tmp_path)
+    pieces = ("A ﬁrst  preface.\r\n", "The ﬁeld–office\tshall log A\u0301ccents.", " Other text.")
+    raw = "".join(pieces)
+    hit = dict(first, text=raw, text_sha256=hashlib.sha256(raw.encode()).hexdigest())
+    observed = ingest.locate_uscode_window(hit, query="field-office log")
+    span = observed["source_span"]
+    assert observed["status"] == "single_source_span"
+    assert observed["normalized_excerpt"] == "field-office shall log"
+    assert span["source_text"] == pieces[1]
+    assert span["source_char_start"] == len(pieces[0])
+    assert span["source_utf8_byte_start"] == len(pieces[0].encode())
+    assert observed["normalized_sha256"] == hashlib.sha256(normalize_legal_text(raw).encode()).hexdigest()
+    assert observed["source_text_sha256"] == hit["text_sha256"]
+    with pytest.raises(ValueError):
+        ingest.locate_uscode_window(dict(hit, text=raw + "Changed."), query="log")
+
+
+def test_locate_uscode_window_declines_no_match_or_multiple_sentences(tmp_path):
+    import hashlib
+    (first, _), _ = _selected_sections(tmp_path)
+    raw = "The agency shall file. Each clerk shall record."
+    hit = dict(first, text=raw, text_sha256=hashlib.sha256(raw.encode()).hexdigest())
+    for q, status in (("agency clerk", "crosses_source_spans"), ("alien", "no_term_match")):
+        obs = ingest.locate_uscode_window(hit, query=q)
+        assert obs["status"] == status
+        assert obs["selector"] is obs["source_span"] is None
+        assert obs["window"]["distinct_terms"] == (2 if q == "agency clerk" else 0)
+    with pytest.raises(ValueError):
+        ingest.locate_uscode_window(document(), query="agency")
+    for q in ("", "and the", None, "a"*513, "\udfff"):
+        with pytest.raises(ValueError):
+            ingest.locate_uscode_window(hit, query=q)
+
+
+def test_locate_uscode_window_refuses_non_compositional_unicode_boundary(tmp_path):
+    import hashlib
+
+    (first, _), _ = _selected_sections(tmp_path)
+    # NFKC expands the spacing diaeresis to a space and a combining mark.
+    # Its leading space combines with the previous gap in the whole field.
+    text = "The first sentence. \u00a8Last field."
+    hit = dict(first, text=text, text_sha256=hashlib.sha256(text.encode()).hexdigest())
+    observed = ingest.locate_uscode_window(hit, query="field")
+    assert observed["status"] == "normalization_boundary_unresolved"
+    assert observed["selector"] is observed["source_span"] is observed["normalized_excerpt"] is None

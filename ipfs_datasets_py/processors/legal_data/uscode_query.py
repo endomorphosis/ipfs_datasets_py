@@ -1137,6 +1137,14 @@ def _wire_key(key: str, family: str) -> tuple[str, str]:
     return pair
 
 
+def _window_positions(body, terms):
+    positions = defaultdict(list)
+    for token in body.tokens:
+        if token.is_indexable and token.term in terms:
+            positions[token.term].append((token.char_start, token.char_end, token.term))
+    return positions
+
+
 def _best_term_window(occurrences, terms, *, max_chars=512):
     """Maximize distinct query terms, then minimize normalized width and start.
 
@@ -1164,6 +1172,33 @@ def _best_term_window(occurrences, terms, *, max_chars=512):
             start, end, score = first, right, candidate
     return {"distinct_terms": score[0], "normalized_width": -score[1],
             "normalized_start": start, "normalized_end": end}
+
+
+def published_term_window(text: str, query: str) -> dict[str, Any]:
+    """Recompute the normalized window for a single hydrated candidate.
+
+    Returns normalized character coordinates and a digest. The raw text
+    and the query are supplied by the caller. This function makes no
+    representation about occurrence identity or source coordinates.
+    """
+    from .uscode_tokenizer import tokenize_legal_text, tokenize_terms
+
+    if (type(text) is not str or not text.strip() or len(text) > 1024**2
+            or type(query) is not str or not query.strip() or len(query) > 512):
+        raise ValueError("a bounded text field and a 1 to 512 character query are required")
+    if len(text.encode("utf-8")) > 1024**2:
+        raise ValueError("candidate exceeds 1 MiB")
+    query.encode("utf-8")
+    keys = set(tokenize_terms(query))
+    if not keys:
+        raise ValueError("query needs at least one lexical term")
+    body = tokenize_legal_text(text, drop_stopwords=True)
+    if body.truncated:
+        raise ValueError("truncated U.S. Code candidate tokenization")
+    window = _best_term_window(_window_positions(body, keys), keys)
+    return {"window": window, "normalized_sha256": content_sha256(body.normalized_text),
+            "normalized_characters": len(body.normalized_text),
+            "coordinates": "normalized_codepoints_half_open"}
 
 
 class _PublishedUscodeRows:
@@ -1619,10 +1654,7 @@ class _PublishedUscodeRows:
             used.check(limits, extra_rows=len(body.tokens))
             used.charge(rows=len(body.tokens))
             tokens += len(body.tokens)
-            positions = defaultdict(list)
-            for token in body.tokens:
-                if token.is_indexable and token.term in terms:
-                    positions[token.term].append((token.char_start, token.char_end, token.term))
+            positions = _window_positions(body, terms)
             for i in sorted(selected):
                 keys = panels[i]["terms"]
                 count = sum(len(positions.get(term, ())) for term in keys)
@@ -3350,6 +3382,7 @@ def write_uscode_query_expected_fixture(
 
 
 __all__ = [
+    "published_term_window",
     "AUTHORITY_LEGAL",
     "AUTHORITY_NON_AUTHORITATIVE",
     "DEFAULT_BEAM_WIDTH",
