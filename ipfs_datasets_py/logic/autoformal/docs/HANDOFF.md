@@ -7167,6 +7167,17 @@ use `build_cycle_throughput_baseline(..., strict=False)` and check
 Strict mode rejects incomplete evidence. Both modes require positive
 elapsed time for each cycle to compute throughput.
 
+Each repeat also needs its own required resource readings, state
+measurements, lane counters and family guardrails. Partial aggregates
+keep the observed values and identify the missing repeat. Byte and
+operation counters require nonnegative whole numbers, including zero.
+An explicit service-reuse observation supplies a minimum of one reuse
+for that repeat. The reducer sums counts after filling missing
+validation outcomes from each repeat's scalar counters. It uses the
+lowest effective semantic score across repeats. These checks apply
+when building a current baseline from the source summaries. Archived
+baseline identities retain their original scope.
+
 The original code failed 34 of the first 54 tests. Additional cases exposed
 missing phase evidence hidden by another summary, invalid fallback timings
 and division by zero. The final local proof, cache and storage step passed
