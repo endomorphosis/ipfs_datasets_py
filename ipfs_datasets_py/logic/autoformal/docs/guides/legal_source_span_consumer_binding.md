@@ -163,6 +163,28 @@ digest must match. Decoder preparation checks both the saved stage's
 lineage and the fresh trust replay. A component without an archived trust
 package keeps its existing path.
 
+## Direct official-source histories
+
+`assess_source_bindings` routes a replayed official-source history to the
+`signed-candidate-structured-official-source-binding-declarations/v2` profile.
+Each declaration uses the full source version, occurrence and context
+references from the same signed request. The direct profile takes the
+document bytes and coordinate view from the pinned official document
+population. The original comparison-backed profile still verifies its
+parent, comparison and document observation.
+
+When the original context reports required evidence as unavailable, callers
+supply the complete explicit context and current binding declaration for
+each unit. `prepare_bound_norm_component_v2` checks those inputs against
+the exact complete mixed-sort preparation. A reviewed candidate graph
+also requires the independent meaning assessment and replay of the
+selected source bindings at its assessment time. Expired reviewer
+claims or a revocation in the supplied current trust selection stop the
+handoff. The source preparation itself grants zero training and
+evaluation masks and records no legal decision.
+A source binding declaration can accompany meaning review. It cannot
+serve as the independent process record required for that review.
+
 ## Held-out evaluation with reviewed TRAIN examples
 
 The reviewed retrieval profiles have a separate contract from the

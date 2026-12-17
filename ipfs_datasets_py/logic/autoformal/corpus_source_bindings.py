@@ -29,6 +29,8 @@ _SELF_PIN = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 
 PROFILE = 'signed-candidate-structured-source-binding-declarations/v1'
 DECLARATION_SCHEMA = 'legal-corpus-source-binding-declaration/v1'
+OFFICIAL_PROFILE = 'signed-candidate-structured-official-source-binding-declarations/v2'
+OFFICIAL_DECLARATION_SCHEMA = 'legal-corpus-official-source-binding-declaration/v2'
 CLAIM_SCHEMA = 'legal-corpus-source-binding-signed-claim/v1'
 ACTION = 'record_candidate_structured_source_binding/v1'
 AUDIENCE = 'legal-autoformalization-candidate-source-bindings/v1'
@@ -48,8 +50,9 @@ COMMON_FIELDS = {'view', *FALSE_FLAGS, *base.UNSELECTED}
 REPLAY_REQUIRED = {'genesis_report', 'genesis_inputs', 'revision_steps', 'genesis_epoch_id',
     'current_epoch_id', 'at_time_utc', 'expected_genesis_manifest_sha256', 'expected_revision_step_pins'}
 REPLAY_OPTIONAL = {'limits'}
-CHOICE_FIELDS = {'parent_ref', 'comparison_ref', 'document_observation_ref', 'source_version_ref',
-    'source_occurrence_ref', 'context_ref', 'declared_region_role', 'applicability'}
+OFFICIAL_CHOICE_FIELDS = {'source_version_ref', 'source_occurrence_ref', 'context_ref',
+    'declared_region_role', 'applicability'}
+CHOICE_FIELDS = OFFICIAL_CHOICE_FIELDS | {'parent_ref', 'comparison_ref', 'document_observation_ref'}
 APPLICABILITY_FIELDS = {'scope_id', 'jurisdiction_id', 'instrument_id',
     'legal_as_of_civil_date', 'evidence_occurrence_refs'}
 REGION_ROLES = ('operative_body', 'editorial_note', 'source_credit', 'unknown')
@@ -94,12 +97,23 @@ def _seal(schema, **values):
     return contracts.seal_record(payload)
 
 
-def _pins():
+def _pins(*, official=False):
     if _sha(_SELF_PATH.read_bytes()) != _SELF_PIN:
         _fail('source binding producer changed since import')
-    result = history._pins()
+    result = history._pins(official=True) if official else history._pins()
     result[str(_SELF_PATH)] = _SELF_PIN
     return result
+
+
+def _report_pins(report):
+    manifest = report.get('manifest') if type(report) is dict else None
+    if type(manifest) is dict and manifest.get('profile') == OFFICIAL_PROFILE:
+        return _pins(official=True)
+    return _pins()
+
+
+def _official_request(request):
+    return type(request) is dict and request.get('schema') == source.OFFICIAL_REQUEST_SCHEMA
 
 
 def _limits(value):
@@ -123,14 +137,25 @@ def _reference(value, schema, label):
 
 def _choice(value, request, bounds):
     value = base._load(base._plain(value, bounds['max_declaration_bytes']), bounds['max_declaration_bytes'])
-    contracts.require_keys(value, CHOICE_FIELDS, 'closed explicit candidate source tuple')
-    for key, schema in (('parent_ref', base.PARENT_SCHEMA), ('comparison_ref', alignment.OBSERVATION_SCHEMA),
-            ('document_observation_ref', alignment.OBSERVATION_SCHEMA), ('source_version_ref', source_records.SOURCE_VERSION_SCHEMA),
-            ('source_occurrence_ref', source_records.SOURCE_OCCURRENCE_SCHEMA), ('context_ref', source_records.CONTEXT_DECLARATION_SCHEMA)):
+    official = _official_request(request)
+    contracts.require_keys(value, OFFICIAL_CHOICE_FIELDS if official else CHOICE_FIELDS,
+        'closed explicit candidate source tuple')
+    for key, schema in (('source_version_ref', source_records.SOURCE_VERSION_SCHEMA),
+            ('source_occurrence_ref', source_records.SOURCE_OCCURRENCE_SCHEMA),
+            ('context_ref', source_records.CONTEXT_DECLARATION_SCHEMA)):
         _reference(value[key], schema, key)
-    if (value['parent_ref']['record_cid'] != request['parent_record_cid']
-            or value['comparison_ref']['record_cid'] not in request['comparison_record_cids']):
-        _fail('binding must preserve the original parent and considered comparison')
+    if official:
+        if (value['source_version_ref'] != _ref(request['source_version'])
+                or value['source_occurrence_ref'] != _ref(request['source_occurrence'])
+                or value['context_ref'] != _ref(request['context_declaration'])):
+            _fail('binding must preserve the exact official request version occurrence and context')
+    else:
+        for key, schema in (('parent_ref', base.PARENT_SCHEMA), ('comparison_ref', alignment.OBSERVATION_SCHEMA),
+                ('document_observation_ref', alignment.OBSERVATION_SCHEMA)):
+            _reference(value[key], schema, key)
+        if (value['parent_ref']['record_cid'] != request['parent_record_cid']
+                or value['comparison_ref']['record_cid'] not in request['comparison_record_cids']):
+            _fail('binding must preserve the original parent and considered comparison')
     if value['declared_region_role'] not in REGION_ROLES:
         _fail('explicit declared source region role required')
     applicability = value['applicability']
@@ -158,10 +183,12 @@ def _choice(value, request, bounds):
 
 
 def _unit(request, subject, current, epoch_id):
+    official = _official_request(request)
     request = contracts.validate_record(base._load(base._plain(request, contracts.MAX_RECORD_BYTES), contracts.MAX_RECORD_BYTES),
-        schema=source.REQUEST_SCHEMA, fields=source.REQUEST_FIELDS)
+        schema=source.OFFICIAL_REQUEST_SCHEMA if official else source.REQUEST_SCHEMA,
+        fields=source.OFFICIAL_REQUEST_FIELDS if official else source.REQUEST_FIELDS)
     subject = contracts.validate_record(base._load(base._plain(subject, contracts.MAX_RECORD_BYTES), contracts.MAX_RECORD_BYTES),
-        schema=source.SUBJECT_SCHEMA, fields=source.SUBJECT_FIELDS)
+        schema=source.OFFICIAL_SUBJECT_SCHEMA if official else source.SUBJECT_SCHEMA, fields=source.SUBJECT_FIELDS)
     current = contracts.validate_record(base._load(base._plain(current, contracts.MAX_RECORD_BYTES), contracts.MAX_RECORD_BYTES),
         schema=history.GROUP_SCHEMA, fields=history.GROUP_FIELDS)
     if (current['epoch_id'] != epoch_id or current['request_cid'] != request['record_cid']
@@ -197,7 +224,9 @@ def record_source_binding_declaration(request, subject, current_history_group, c
     responses._refs(evidence_refs)
     if not evidence_refs:
         _fail('explicit exact binding evidence references required')
-    record = _seal(DECLARATION_SCHEMA, profile=PROFILE, binding_effect=EFFECT,
+    official = _official_request(request)
+    record = _seal(OFFICIAL_DECLARATION_SCHEMA if official else DECLARATION_SCHEMA,
+        profile=OFFICIAL_PROFILE if official else PROFILE, binding_effect=EFFECT,
         request_ref=_ref(request), subject_ref=_ref(subject), current_history_group_ref=_ref(current),
         preparation_manifest_sha256=expected_preparation_manifest_sha256,
         history_manifest_sha256=expected_history_manifest_sha256, current_epoch_id=current_epoch_id,
@@ -210,9 +239,9 @@ def record_source_binding_declaration(request, subject, current_history_group, c
 
 def validate_source_binding_declaration(record, *args, **kwargs):
     bounds = _limits(kwargs.get('limits'))
-    checked = contracts.validate_record(base._load(base._plain(record, bounds['max_declaration_bytes']), bounds['max_declaration_bytes']),
-        schema=DECLARATION_SCHEMA, fields=DECLARATION_FIELDS)
     expected = record_source_binding_declaration(*args, **kwargs)
+    checked = contracts.validate_record(base._load(base._plain(record, bounds['max_declaration_bytes']), bounds['max_declaration_bytes']),
+        schema=expected['schema'], fields=DECLARATION_FIELDS)
     if canonical_dag_json_bytes(checked) != canonical_dag_json_bytes(expected):
         _fail('source binding declaration differs from exact declared inputs')
     return checked
@@ -311,6 +340,21 @@ def _history_output_budget(report, bounds):
 
 def _catalog(replay):
     """Decode already fully regenerated current source inputs; no original replay."""
+    if replay['preparation']['manifest']['schema'] == source.OFFICIAL_MANIFEST_SCHEMA:
+        records = {}
+        for request in replay['preparation']['requests']:
+            for field in ('source_version', 'source_occurrence', 'context_declaration'):
+                record = request[field]
+                if records.setdefault(record['record_cid'], record) != record:
+                    _fail('conflicting original official source record identity')
+        versions = {}
+        for item in replay['document_inputs']:
+            version = item['source_version']
+            versions[(version['record_cid'], None)] = {'text': item['extracted_text'],
+                'raw_bytes': item['raw_bytes'], 'raw_sha256': item['expected_raw_sha256'],
+                'extracted_sha256': item['expected_extracted_sha256'], 'document_cid': None}
+        return {'records': records, 'versions': versions}
+
     original = replay['alignment_replay_inputs']
     records = [*source._jsonl(original['base_corpus_bytes']['records'], base.DEFAULT_LIMITS['max_records']),
         *source._jsonl(replay['alignment_corpus_bytes']['records'], alignment.DEFAULT_LIMITS['max_records'])]
@@ -351,19 +395,25 @@ def _selected(ref, catalog, label):
     return value
 
 
+def _source_view(choice, catalog):
+    document_cid = choice.get('document_observation_ref', {}).get('record_cid')
+    return catalog['versions'].get((choice['source_version_ref']['record_cid'], document_cid))
+
+
 def _geometry(choice, request, catalog):
-    parent = _selected(choice['parent_ref'], catalog, 'parent')
-    comparison = _selected(choice['comparison_ref'], catalog, 'comparison')
-    document = _selected(choice['document_observation_ref'], catalog, 'document observation')
-    if (parent['record_cid'] != request['parent_record_cid'] or comparison['kind'] != 'comparison'
-            or document['kind'] != 'document' or comparison['parent_index'] != request['parent_index']
-            or comparison['document_index'] != document['document_index']
-            or comparison['related_records']['parent_record_cid'] != parent['record_cid']
-            or comparison['related_records']['document_record_cid'] != document['record_cid']):
-        _fail('binding comparison document or parent membership differs')
-    version = _selected(choice['source_version_ref'], catalog, 'comparison source version')
-    info = catalog['versions'].get((version['record_cid'], document['record_cid']))
-    if info is None or info['document_cid'] != document['record_cid'] or info['raw_bytes'] is None:
+    if not _official_request(request):
+        parent = _selected(choice['parent_ref'], catalog, 'parent')
+        comparison = _selected(choice['comparison_ref'], catalog, 'comparison')
+        document = _selected(choice['document_observation_ref'], catalog, 'document observation')
+        if (parent['record_cid'] != request['parent_record_cid'] or comparison['kind'] != 'comparison'
+                or document['kind'] != 'document' or comparison['parent_index'] != request['parent_index']
+                or comparison['document_index'] != document['document_index']
+                or comparison['related_records']['parent_record_cid'] != parent['record_cid']
+                or comparison['related_records']['document_record_cid'] != document['record_cid']):
+            _fail('binding comparison document or parent membership differs')
+    version = _selected(choice['source_version_ref'], catalog, 'selected source version')
+    info = _source_view(choice, catalog)
+    if info is None or info['raw_bytes'] is None:
         _fail('existing official normalized or rendered version with original bytes required')
     arguments = {'source_version': version, 'expected_raw_sha256': info['raw_sha256'],
         'extracted_text': info['text'], 'expected_extracted_sha256': info['extracted_sha256']}
@@ -383,7 +433,9 @@ def _content(group, request, subject, current, variants, catalog, preparation_sh
         return None, []
     try:
         raw = group['evidence_artifacts'][identity]
-        record = contracts.validate_record(base._load(raw, bounds['max_declaration_bytes']), schema=DECLARATION_SCHEMA, fields=DECLARATION_FIELDS)
+        schema = OFFICIAL_DECLARATION_SCHEMA if _official_request(request) else DECLARATION_SCHEMA
+        record = contracts.validate_record(base._load(raw, bounds['max_declaration_bytes']),
+            schema=schema, fields=DECLARATION_FIELDS)
         expected = record_source_binding_declaration(request, subject, current, record['choice'],
             expected_request_sha256=_digest(request), expected_subject_sha256=_digest(subject),
             expected_current_history_group_sha256=_digest(current), expected_preparation_manifest_sha256=preparation_sha,
@@ -440,8 +492,10 @@ def _assess_binding_reviews(subject, dependency, group, registry, policy, *,
         expected_registry_sha256, expected_policy_sha256, expected_reviews_sha256, at_time_utc):
     from . import legal_graph_review as auth
 
-    domain = auth._ReviewDomain(source.SUBJECT_SCHEMA, CLAIM_SCHEMA, ACTION, AUDIENCE,
-        ASSESSMENT_SCHEMA, source._subject, source.ACTIVE_SLOT_COUNT)
+    official = subject.get('schema') == source.OFFICIAL_SUBJECT_SCHEMA
+    domain = auth._ReviewDomain(source.OFFICIAL_SUBJECT_SCHEMA if official else source.SUBJECT_SCHEMA,
+        CLAIM_SCHEMA, ACTION, AUDIENCE, ASSESSMENT_SCHEMA,
+        source._official_subject if official else source._subject, source.ACTIVE_SLOT_COUNT)
     return auth._assess_reviews(subject, registry, policy, group['reviews'], dependency, domain=domain,
         expected_subject_sha256=_digest(subject), expected_registry_sha256=expected_registry_sha256,
         expected_policy_sha256=expected_policy_sha256, expected_reviews_sha256=expected_reviews_sha256,
@@ -467,10 +521,11 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
     auth._trust(registry, policy, expected_binding_registry_sha256, expected_binding_policy_sha256, action=ACTION, audience=AUDIENCE)
     if _digest(offered['manifest']) != expected_history_manifest_sha256:
         _fail('independently selected complete candidate history root differs')
-    producers = _pins()
-    checked = history.validate_source_history(offered, **replay)
     current_inputs = _current_inputs(replay)
     original = current_inputs['adjudication_replay_inputs']
+    official = application._replay_profile(original)
+    producers = _pins(official=True) if official else _pins()
+    checked = history.validate_source_history(offered, **replay)
     preparation = original['preparation']
     preparation_sha = original['expected_preparation_manifest_sha256']
     current_groups = [row for row in checked['records'] if row['epoch_id'] == replay['current_epoch_id']]
@@ -523,7 +578,9 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
             binding_declaration_record=record, binding_content_status='absent' if identity is None else 'valid_declared_content' if record is not None else 'rejected',
             content_blockers=content_blockers, authority_assessment=assessment, binding_blockers=blockers,
             structured_source_binding_declared_under_selected_profile=eligible, declared_binding_refs=[_ref(record)] if eligible else [],
-            deferred_review_slot_ids=request['deferred_review_slot_ids'], original_contexts_remain_required_unavailable=True)
+            deferred_review_slot_ids=request['deferred_review_slot_ids'],
+            original_contexts_remain_required_unavailable=(
+                current['snapshot_group_record']['original_contexts_remain_required_unavailable']))
         retained += len(base._plain(result, min(contracts.MAX_RECORD_BYTES, bounds['max_collection_bytes'] - retained))) + 1
         records.append(result)
         entries.append({'ordinal': ordinal, 'request_cid': request['record_cid'], 'group_record_ref': _ref(result)})
@@ -531,7 +588,8 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
         bodies += int(identity is not None)
         authenticated += assessment['authenticated_evidence_count']
     pages, page_refs = _pages(entries, bounds)
-    manifest = _seal(MANIFEST_SCHEMA, profile=PROFILE, binding_effect=EFFECT, limits=bounds,
+    manifest = _seal(MANIFEST_SCHEMA, profile=OFFICIAL_PROFILE if official else PROFILE,
+        binding_effect=EFFECT, limits=bounds,
         history_manifest_ref=_ref(checked['manifest']), history_counts=checked['manifest']['counts'],
         current_epoch_id=replay['current_epoch_id'], preparation_manifest_sha256=preparation_sha,
         binding_registry_sha256=expected_binding_registry_sha256, binding_policy_sha256=expected_binding_policy_sha256,
@@ -545,7 +603,7 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
             'source_decisions_applied': 0, 'physical_governing_bindings_applied': 0}, population_complete=True)
     report = {'manifest': manifest, 'pages': pages, 'records': records,
         **{target: checked[key] for key, target in HISTORY_COMPONENTS.items()}}
-    if source._aggregate_size(report) > bounds['max_collection_bytes'] or _pins() != producers:
+    if source._aggregate_size(report) > bounds['max_collection_bytes'] or _report_pins(report) != producers:
         _fail('complete source binding output exceeds bound or producer pins changed')
     return report
 
@@ -591,7 +649,7 @@ def validate_source_bindings(report, *args, **kwargs):
         right = [expected[key]] if key.endswith('manifest') else expected[key]
         if len(left) != len(right) or any(canonical_dag_json_bytes(a) != canonical_dag_json_bytes(b) for a, b in zip(left, right, strict=True)):
             _fail('source binding report differs from complete independent regeneration')
-    if _pins() != expected['manifest']['producer_pins']:
+    if _report_pins(expected) != expected['manifest']['producer_pins']:
         _fail('source binding producers changed during validation')
     return checked
 
@@ -683,7 +741,7 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
     if (norm._snapshot(detached['unit_bindings'])[1] != expected_unit_bindings_sha256
             or norm._snapshot(detached['norm_preparation_inputs'])[1] != expected_norm_preparation_inputs_sha256):
         _fail('independent complete handoff input commitment differs')
-    pins = _pins()
+    pins = _report_pins(binding_report)
     checked = validate_source_bindings(binding_report, **binding_replay_inputs)
     if _digest(checked['manifest']) != expected_binding_manifest_sha256:
         _fail('current source binding manifest differs from independently selected root')
@@ -697,12 +755,14 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
     if (type(links) is not list or len(links) != len(units)
             or [row.get('unit_id') for row in links if type(row) is dict] != [row['unit_id'] for row in units]):
         _fail('complete ordered independent source binding per norm component unit required')
+    declaration_schema = (OFFICIAL_DECLARATION_SCHEMA
+        if checked['manifest']['profile'] == OFFICIAL_PROFILE else DECLARATION_SCHEMA)
     for link in links:
         contracts.require_keys(link, {'unit_id', 'request_cid', 'binding_declaration_ref',
             'context_declaration', 'governing_context', 'legal_as_of_civil_date'},
             'explicit bound norm component unit')
         contracts.require_cid(link['request_cid'], 'bound request CID', codecs=('dag-json',))
-        _reference(link['binding_declaration_ref'], DECLARATION_SCHEMA, 'current binding declaration')
+        _reference(link['binding_declaration_ref'], declaration_schema, 'current binding declaration')
     requests = [row['request_cid'] for row in links]
     if len(set(requests)) != len(requests):
         _fail('one current binding request cannot manufacture distinct component uses')
@@ -732,8 +792,7 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         if (choice['source_version_ref'] != _ref(unit['source_version'])
                 or choice['source_occurrence_ref'] != _ref(unit['occurrence'])):
             _fail('complete norm unit differs from exact current bound source version or occurrence')
-        info = catalog['versions'].get((unit['source_version']['record_cid'],
-                                       choice['document_observation_ref']['record_cid']))
+        info = _source_view(choice, catalog)
         source_input = inputs['source_inputs'][unit['unit_id']]
         if (info is None or source_input['raw_bytes'] != info['raw_bytes']
                 or source_input['extracted_text'] != info['text']):
@@ -778,7 +837,7 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
     if (_digest(closing['manifest']) != expected_binding_manifest_sha256
             or norm._snapshot(original)[1] != commitment
             or norm._snapshot(detached)[1] != commitment
-            or _pins() != pins or norm_pins() != prepared['producer_pins']):
+            or _report_pins(closing) != pins or norm_pins() != prepared['producer_pins']):
         _fail('bound component source, current trust, explicit inputs or preparation owners changed')
     result = {'schema': schema, 'profile': profile,
         'binding_manifest_sha256': expected_binding_manifest_sha256,
@@ -797,7 +856,7 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
     returned = json.loads(norm._wire(result))
     if (not norm._same(returned, result)
             or admission.norm_content_adjudication_sha256(returned['norm_preparation']) != result['norm_preparation_sha256']
-            or norm._snapshot(original)[1] != commitment or _pins() != pins):
+            or norm._snapshot(original)[1] != commitment or _report_pins(closing) != pins):
         _fail('complete bound component serialization or explicit inputs changed')
     return returned
 
@@ -915,7 +974,9 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     else:
         from . import legal_reviewed_norm_admission_v3 as admission
         validate = validate_bound_norm_component_v2
-    pins = _pins()
+    bound_inputs = detached['preparation_inputs']
+    binding_report = bound_inputs.get('binding_report') if type(bound_inputs) is dict else None
+    pins = _report_pins(binding_report)
     try:
         checked = validate(detached['report'], expected_report_sha256=report_sha,
                            **detached['preparation_inputs'])
@@ -938,7 +999,7 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         _fail('admission preparation inputs changed during bound component validation')
     if snapshot(current_source_binding_trust)[1] != trust_commitment:
         _fail('current source binding trust changed during validation')
-    if checked['producer_pins'] != pins or _pins() != pins:
+    if checked['producer_pins'] != pins or _report_pins(binding_report) != pins:
         _fail('source binding producers changed during bound component validation')
 
     identity = {key: checked[key] for key in ('schema', 'profile', 'binding_manifest_sha256',

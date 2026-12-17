@@ -8314,3 +8314,29 @@ in the evaluation denominator. Canonical reconstruction withholds a
 sentence when an opaque action or object would recompile as a separate
 typed exception. Explicit typed exceptions and ordinary words such as
 `excepted` still round-trip in the local tests.
+
+### Carry direct official-source history into the reviewed candidate graph
+
+The source-binding owner accepts the exact signed official request's
+version, occurrence and context references through its current history.
+It reuses the existing explicit context migration into mixed-sort
+norm preparation. The comparison-backed path still checks its original
+parent and document membership. Both paths carry the replayed context
+availability through the binding report.
+
+A fictional definition and two distinct operative uses reached the V4
+candidate graph through independent signed meaning review and current
+source trust. A changed source tuple, expired claim or revoked reviewer
+stopped the handoff. The review owner also recognizes source binding
+declarations from both profiles as candidate attachments. Signed
+meaning reviews still need independent process evidence for each
+obligation.
+
+The Title 10 pilot still needs actual independent legal and formal
+reviews of the selected statutory sources, governing definition and
+interpretation. The candidate graph retains zero training and
+evaluation masks.
+
+The isolated source and review tests passed 102 selected cases. The
+integration owner has a separate implementation with a signed
+context-resolution reference. This local evidence is historical.
