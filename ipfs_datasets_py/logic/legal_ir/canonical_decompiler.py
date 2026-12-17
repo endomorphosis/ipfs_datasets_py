@@ -221,6 +221,19 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
             "temporal", "opaque_minimum_duration",
             message="opaque minimum duration requires a separate typed temporal facet",
         )
+    # Match only the parser's complete numeric comparators. Their clause
+    # boundary also keeps a label like "no later than 10 days guidance" opaque.
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _TEMPORAL_PATTERNS
+
+    if any(
+        kind in {"no_later_than", "not_later_than"}
+        and re.search(pattern, rendered_prior, flags=re.IGNORECASE)
+        for _, kind, pattern in _TEMPORAL_PATTERNS
+    ):
+        raise _UnsupportedQualifierSurface(
+            "temporal", "opaque_later_than_deadline",
+            message="opaque comparative deadline requires a separate typed temporal facet",
+        )
     return rule.temporal
 
 

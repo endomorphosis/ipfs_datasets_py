@@ -763,6 +763,52 @@ def test_opposite_boolean_connector_in_opaque_qualifier_abstains(facet, atom, de
     assert result.component_trace == ()
 
 
+@pytest.mark.parametrize("comparator", ["no", "not"])
+@pytest.mark.parametrize("location", ["action", "object", "action-object-boundary"])
+def test_opaque_later_than_deadline_cannot_replace_the_typed_temporal_facet(comparator, location):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    deadline = comparator + "_later_than_10_business_days"
+    explicit = CanonicalRule("O", "company_a", "submit", "backup_report",
+                             exceptions=("emergency",), temporal=(deadline,))
+    action, object_atom = {
+        "action": ("submit_backup_report_" + deadline, ""),
+        "object": ("submit", "backup_report_" + deadline),
+        "action-object-boundary": ("submit_backup_report_" + comparator, "later_than_10_business_days"),
+    }[location]
+    opaque = CanonicalRule("O", "company_a", action, object_atom, exceptions=("emergency",))
+    assert opaque.rule_cid != explicit.rule_cid
+    owner = SourceWithheldCanonicalDecompiler()
+    accepted, receipt = owner.decompile_with_receipt(_request(explicit))
+    assert accepted.status is OperationStatus.SUCCESS
+    text = f"Company a must submit backup report {comparator} later than 10 business days unless emergency."
+    assert accepted.text == text and accepted.text_cid == cid_for_bytes(text.encode("utf-8"))
+    assert receipt is not None
+    vocabulary = CanonicalAtomVocabulary(actors=("company_a",), actions=("submit",),
+        objects=("backup_report",), qualifiers=(deadline, "emergency"))
+    replay = TypedDeonticCanonicalCompiler().compile(CompilerRequest(text, "typed-deadline", vocabulary))
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.canonical_ir.rules == (explicit,)
+
+    request = _request(opaque)
+    refused, refused_receipt = owner.decompile_with_receipt(request)
+    if refused.status is OperationStatus.SUCCESS:
+        assert refused.text == accepted.text
+    assert refused.status is OperationStatus.ABSTAINED
+    assert refused.request_cid == request.request_cid
+    assert refused.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert refused.error.details == {"facet": "temporal", "delimiter": "opaque_later_than_deadline"}
+    assert refused.text is None and refused.text_cid is None
+    assert refused.component_trace == () and refused_receipt is None
+
+
+def test_nondeadline_later_than_words_preserve_the_ordinary_surface():
+    rule = CanonicalRule("O", "agency", "archive", "the_no_later_than_10_days_guidance")
+    result = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == "Agency must archive the no later than 10 days guidance."
+
+
 @pytest.mark.parametrize(
     ("facet", "atoms", "expected_text"),
     [

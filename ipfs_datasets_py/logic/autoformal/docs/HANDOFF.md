@@ -7776,3 +7776,13 @@ occurrences and explicit sample IDs retain their existing lookup
 roles. Seven new controls reproduced incorrect keys or matches.
 After restoring the pinned corpus manifest to the sparse checkout,
 all 387 split and benchmark checks passed.
+
+### Preserve explicit comparative deadlines in round trips
+
+The canonical decompiler now refuses an opaque action or object that
+already contains a comparative numeric deadline when the typed norm
+also supplies a deadline. Otherwise the opaque text can hide a change
+to the structured deadline in a decompile/reparse round trip.
+Structured deadlines and exceptions still round-trip through the
+existing compiler. The local compiler and decompiler suites passed
+336 checks after restoring the pinned sparse benchmark constructor.
