@@ -7281,3 +7281,23 @@ The original archived partial census at cursor 128 still has 18,342
 occurrences on its own source epoch. Start a new generation to use the current
 writer. Corpus completeness and statutory interpretation still require
 independent evidence.
+
+## LIR-06 authenticates common choices for parent candidates
+
+The existing adjudication owner accepts replayed signed Object and mixed
+parent answers through separate signing domains. A common choice binds
+the exact candidate, ordered questions, authenticated answer variants,
+and independent supporting evidence. The current replay uses an explicit
+response-evidence observation so missing support cannot be recovered from
+the historical report. Original unavailable context and governing
+definition applicability stay unresolved.
+
+Re-encoded copies of typed intake could previously satisfy common-choice
+support. A typed assessment or an unapplied common declaration could also
+serve as the sole process attachment in reviewed V2 and V3 admission.
+Seven cases reproduced those false prerequisites. The fixed checks
+preserve the supplemental-evidence controls and reject those substitutions.
+Five fictional parent-choice cases verify both signing domains, current
+evidence removal, foreign signatures, and support aliases. The existing
+[adjudication guide](guides/legal_norm_content_adjudication_v1.md) describes
+the exact historical and current input boundaries.

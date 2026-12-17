@@ -25,6 +25,17 @@ ACTION = "record_norm_content_adjudication_declaration/v1"
 AUDIENCE = "legal-autoformalization-norm-content-adjudication/v1"
 AUTHORITY_SCHEMA = "legal-norm-content-adjudication-authority-assessment/v1"
 ASSESSMENT_SCHEMA = "legal-norm-content-adjudication-assessment/v1"
+PARENT_PROFILE = "unapplied-common-parent-norm-answer-adjudication/v1"
+PARENT_DECLARATION_SCHEMA = "legal-parent-norm-content-adjudication-declaration/v1"
+PARENT_TEMPLATE_SCHEMA = "legal-parent-norm-content-adjudication-template/v1"
+PARENT_CLAIM_SCHEMA = "legal-parent-norm-content-adjudication-signed-claim/v1"
+PARENT_ACTION = "record_parent_norm_content_adjudication_declaration/v1"
+PARENT_AUDIENCE = "legal-autoformalization-parent-norm-content-adjudication/v1"
+MIXED_PARENT_CLAIM_SCHEMA = "legal-mixed-parent-norm-content-adjudication-signed-claim/v1"
+MIXED_PARENT_ACTION = "record_mixed_parent_norm_content_adjudication_declaration/v1"
+MIXED_PARENT_AUDIENCE = "legal-autoformalization-mixed-parent-norm-content-adjudication/v1"
+PARENT_AUTHORITY_SCHEMA = "legal-parent-norm-content-adjudication-authority-assessment/v1"
+PARENT_ASSESSMENT_SCHEMA = "legal-parent-norm-content-adjudication-assessment/v1"
 MAX_REPORT_BYTES = norm.MAX_BYTES
 MAX_OBLIGATIONS = norm.MAX_OBLIGATIONS
 MAX_UNRESOLVED = 32  # Unchanged shared signing-engine unresolved-list bound.
@@ -57,11 +68,15 @@ def _domain():
                                AUTHORITY_SCHEMA, norm._subject, MAX_OBLIGATIONS)
 
 
-def _pins():
+def _check_owner_pins():
     _need(hashlib.sha256(Path(__file__).read_bytes()).hexdigest() == _SELF_PIN,
           "norm adjudication producer changed since import")
     _need({path: hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in _DIRECT_PINS} == _DIRECT_PINS,
           "direct norm adjudication producer changed since import")
+
+
+def _pins():
+    _check_owner_pins()
     pins = dict(content._pins())
     pins[str(Path(__file__).resolve())] = _SELF_PIN
     return pins
@@ -82,6 +97,16 @@ def _seal(schema, **values):
         "selected_interpretation": None, "accepted_interpretation": None,
         "governing_definition_use": None, "semantic_mask": 0, "consumer_mask": 0,
         "training_mask": 0, "evaluation_gold_mask": 0}
+
+
+def _parent_choices(typed):
+    return typed["schema"] == content.SIGNED_PARENT_ASSESSMENT_SCHEMA
+
+
+def _seal_choice(typed, schema, parent_schema, **values):
+    if _parent_choices(typed):
+        return _seal(parent_schema, profile=PARENT_PROFILE, **values)
+    return _seal(schema, **values)
 
 
 def _source_args(typed_assessment, subject, registry, policy, reviews, manifest,
@@ -150,6 +175,9 @@ def _declaration(typed, subject, source_reviews, decisions, declared_at_utc):
         if obligation.get("question") == "definition_applicability":
             _need(choice["decision"] == "unresolved" and choice["selected_variant_ref"] is None,
                   "definition applicability must remain explicitly unresolved")
+        if obligation["kind"] == "original_parent_context":
+            _need(choice["decision"] == "unresolved" and choice["selected_variant_ref"] is None,
+                  "original unavailable parent context must remain explicitly unresolved")
         if choice["decision"] == "unresolved":
             _need(choice["selected_variant_ref"] is None, "unresolved choice cannot select a variant")
         else:
@@ -157,7 +185,7 @@ def _declaration(typed, subject, source_reviews, decisions, declared_at_utc):
             _variant(typed, index, choice["selected_variant_ref"])
     _need(sum(row["decision"] == "unresolved" for row in decisions) <= MAX_UNRESOLVED,
           "shared unresolved obligation bound exceeded")
-    record = _seal(DECLARATION_SCHEMA, subject_sha256=auth.digest(subject),
+    record = _seal_choice(typed, DECLARATION_SCHEMA, PARENT_DECLARATION_SCHEMA, subject_sha256=auth.digest(subject),
         typed_assessment_sha256=norm_content_adjudication_sha256(typed),
         preparation_sha256=typed["preparation_sha256"],
         dependency_manifest_sha256=subject["dependency_manifest_sha256"],
@@ -257,11 +285,11 @@ def _content(identity, expected_raw_sha256, expected_canonical_sha256, evidence,
 
 
 def _authority_inputs(registry, policy, reviews, identity, raw_pin, canonical_pin,
-                      registry_pin, policy_pin, reviews_pin, evidence):
+                      registry_pin, policy_pin, reviews_pin, evidence, *, action=ACTION, audience=AUDIENCE):
     auth = _auth()
     for pin in (registry_pin, policy_pin, reviews_pin):
         _sha(pin, "independent adjudication trust/review population")
-    auth._trust(registry, policy, registry_pin, policy_pin, action=ACTION, audience=AUDIENCE)
+    auth._trust(registry, policy, registry_pin, policy_pin, action=action, audience=audience)
     _need(type(reviews) is list and len(reviews) <= auth.MAX_REVIEWS and auth.digest(reviews) == reviews_pin,
           "independently pinned complete adjudication review population differs")
     _need(type(evidence) is dict and len(evidence) <= auth.MAX_EVIDENCE
@@ -285,19 +313,20 @@ def _assess_prepared(typed, current_typed, subject, source_registry, source_poli
         manifest, adjudication_registry, adjudication_policy, adjudication_reviews, *, declaration_artifact_id,
         expected_declaration_raw_sha256, expected_declaration_sha256, expected_adjudication_registry_sha256,
         expected_adjudication_policy_sha256, expected_adjudication_reviews_sha256, at_time_utc,
-        observed_artifact_sha256s, observed_pins, evidence_artifacts):
+        observed_artifact_sha256s, observed_pins, evidence_artifacts, domain=None):
     """Downstream unit seam; public intake first fully replays both typed reports."""
     auth = _auth()
+    domain = _domain() if domain is None else domain
     _authority_inputs(adjudication_registry, adjudication_policy, adjudication_reviews,
         declaration_artifact_id, expected_declaration_raw_sha256, expected_declaration_sha256,
         expected_adjudication_registry_sha256, expected_adjudication_policy_sha256,
-        expected_adjudication_reviews_sha256, evidence_artifacts)
+        expected_adjudication_reviews_sha256, evidence_artifacts, action=domain.action, audience=domain.audience)
     _need(current_typed["raw_norm_assessment"]["evaluation_time_utc"] == at_time_utc,
           "current typed source assessment uses another explicit clock")
     _need(norm._same(typed["subject"], subject) and norm._same(current_typed["subject"], subject),
           "original/current typed assessments name another exact subject")
     authority = auth._assess_reviews(subject, adjudication_registry, adjudication_policy, adjudication_reviews,
-        manifest, domain=_domain(), expected_subject_sha256=auth.digest(subject),
+        manifest, domain=domain, expected_subject_sha256=auth.digest(subject),
         expected_registry_sha256=expected_adjudication_registry_sha256,
         expected_policy_sha256=expected_adjudication_policy_sha256,
         expected_reviews_sha256=expected_adjudication_reviews_sha256,
@@ -361,7 +390,10 @@ def _assess_prepared(typed, current_typed, subject, source_registry, source_poli
         blockers.append("adjudication_dependency_closure_not_current")
     custody_ready = body_authenticated and source_ready and not blockers
     selected = 0 if record is None else sum(row["decision"] == "select_existing_variant" for row in record["decisions"])
-    return _seal(ASSESSMENT_SCHEMA, subject=subject,
+    closed_context_blockers = ["definition_applicability_required_unresolved", "no_semantic_admission_or_decision_application"]
+    if _parent_choices(typed):
+        closed_context_blockers.append("original_parent_context_required_unavailable")
+    return _seal_choice(typed, ASSESSMENT_SCHEMA, PARENT_ASSESSMENT_SCHEMA, subject=subject,
         expected_typed_assessment_sha256=norm_content_adjudication_sha256(typed),
         original_typed_assessment=typed, current_typed_assessment=current_typed,
         raw_adjudication_authority_assessment=authority,
@@ -377,7 +409,7 @@ def _assess_prepared(typed, current_typed, subject, source_registry, source_poli
         adjudication_prerequisites_satisfied_under_selected_trust=bool(custody_ready),
         prerequisite_scope="partial common-declaration custody only; shared open-context readiness is unchanged",
         closed_context_prerequisites_satisfied=False,
-        closed_context_blockers=["definition_applicability_required_unresolved", "no_semantic_admission_or_decision_application"],
+        closed_context_blockers=closed_context_blockers,
         pending_slots=[{"slot_id": row["slot_id"], "kind": row["kind"], "decision_applied": False,
             "declared_decision": None if record is None else record["decisions"][index]["decision"],
             "status": "pending_unapplied_norm_content_choice"} for index, row in enumerate(typed["original_obligations"])],
@@ -388,6 +420,17 @@ def _assess_prepared(typed, current_typed, subject, source_registry, source_poli
         evidence_scope="Opaque referenced response attachments remain bytes; no bridge, declaration-author or nested-evidence verification.")
 
 
+def _choice_template(typed, subject, pins):
+    return _seal_choice(typed, TEMPLATE_SCHEMA, PARENT_TEMPLATE_SCHEMA, subject_sha256=_auth().digest(subject),
+        typed_assessment_sha256=norm_content_adjudication_sha256(typed),
+        original_obligations=typed["original_obligations"], answer_variants=typed["answer_variants"],
+        pending_questions=typed["pending_questions"], candidate_proposals=typed["candidate_proposals"],
+        declaration={"declared_at_utc": None, "decisions": [{"slot_id": row["slot_id"], "kind": row["kind"],
+            "obligation_sha256": norm.norm_review_sha256(row), "decision": None,
+            "selected_variant_ref": None, "rationale": None, "evidence_refs": []} for row in typed["original_obligations"]]},
+        status="blank_unsubmitted_common_norm_adjudication_template", producer_pins=pins)
+
+
 def build_norm_content_adjudication_template_v1(typed_assessment, subject, source_registry,
         source_policy, source_reviews, manifest, *, expected_typed_assessment_sha256, response_inputs):
     original = _source_args(typed_assessment, subject, source_registry, source_policy, source_reviews,
@@ -396,14 +439,7 @@ def build_norm_content_adjudication_template_v1(typed_assessment, subject, sourc
     _keys(detached["response_inputs"], RESPONSE_FIELDS, "complete original norm response replay inputs")
     pins = _pins()
     typed = _context(detached)
-    report = _seal(TEMPLATE_SCHEMA, subject_sha256=_auth().digest(detached["subject"]),
-        typed_assessment_sha256=expected_typed_assessment_sha256,
-        original_obligations=typed["original_obligations"], answer_variants=typed["answer_variants"],
-        pending_questions=typed["pending_questions"], candidate_proposals=typed["candidate_proposals"],
-        declaration={"declared_at_utc": None, "decisions": [{"slot_id": row["slot_id"], "kind": row["kind"],
-            "obligation_sha256": norm.norm_review_sha256(row), "decision": None,
-            "selected_variant_ref": None, "rationale": None, "evidence_refs": []} for row in typed["original_obligations"]]},
-        status="blank_unsubmitted_common_norm_adjudication_template", producer_pins=pins)
+    report = _choice_template(typed, detached["subject"], pins)
     return _finish(original, detached, commitment, pins, report)
 
 
@@ -472,6 +508,240 @@ def validate_norm_content_adjudication_v1(report, *args, expected_report_sha256,
 
 __all__ = ["build_norm_content_adjudication_template_v1", "build_norm_content_adjudication_declaration_v1",
     "assess_norm_content_adjudication_v1", "validate_norm_content_adjudication_v1", "norm_content_adjudication_sha256"]
+
+
+_PARENT_RESPONSE_FIELDS = RESPONSE_FIELDS - {"context_inputs"}
+_PARENT_AUTHORITY_FIELDS = {"declaration_artifact_id", "expected_declaration_raw_sha256",
+    "expected_declaration_sha256", "expected_adjudication_registry_sha256",
+    "expected_adjudication_policy_sha256", "expected_adjudication_reviews_sha256",
+    "at_time_utc", "observed_artifact_sha256s", "observed_pins", "evidence_artifacts",
+    "current_response_evidence_artifacts"}
+
+
+def _parent_choice_domain(subject, manifest, *, mixed):
+    auth = _auth()
+    if mixed:
+        schema, claim, action, audience = (norm.MIXED_PARENT_CANDIDATE_SUBJECT_SCHEMA,
+            MIXED_PARENT_CLAIM_SCHEMA, MIXED_PARENT_ACTION, MIXED_PARENT_AUDIENCE)
+    else:
+        schema, claim, action, audience = (norm.PARENT_CANDIDATE_SUBJECT_SCHEMA,
+            PARENT_CLAIM_SCHEMA, PARENT_ACTION, PARENT_AUDIENCE)
+    _need(type(subject) is dict and subject.get("schema") == schema, "selected parent candidate domain differs")
+    subject_wire = norm._parent_review_pure_wire(subject)
+    manifest_wire = norm._parent_review_pure_wire(manifest)
+
+    def exact_subject(offered, current_manifest):
+        _need(norm._parent_review_pure_wire(offered) == subject_wire
+              and norm._parent_review_pure_wire(current_manifest) == manifest_wire,
+              "parent adjudication verifier received another exact candidate or dependency manifest")
+
+    return auth._ReviewDomain(schema, claim, action, audience, PARENT_AUTHORITY_SCHEMA, exact_subject, MAX_OBLIGATIONS)
+
+
+def _parent_choice_operation(typed_assessment, subject, source_registry, source_policy,
+        source_reviews, manifest, *, expected_typed_assessment_sha256, response_inputs,
+        mixed, choice=None, authority=None, offer=None):
+    _keys(response_inputs, _PARENT_RESPONSE_FIELDS, "complete original signed parent response replay inputs")
+    original = dict(_source_args(typed_assessment, subject, source_registry, source_policy, source_reviews, manifest,
+        expected_typed_assessment_sha256, response_inputs), choice=choice, authority=authority, offer=offer)
+    detached, commitment = norm._snapshot(original)
+    inputs = detached["response_inputs"]
+    subject, manifest = detached["subject"], detached["manifest"]
+    choice, authority, offer = detached["choice"], detached["authority"], detached["offer"]
+    source = norm._parent_review_owners()[2]
+    graph = source._parent_owners()[0]
+    scope_replay = inputs["correspondence_inputs"]["scope_replay_inputs"]
+    auth = _auth()
+    domain = _parent_choice_domain(subject, manifest, mixed=mixed)
+
+    def response_owners():
+        if mixed:
+            return (content.validate_signed_mixed_parent_norm_content_assessment_v1,
+                    content.assess_signed_mixed_parent_norm_content_responses_v1)
+        return (content.validate_signed_parent_norm_content_assessment_v1,
+                content.assess_signed_parent_norm_content_responses_v1)
+
+    def read_pins():
+        _check_owner_pins()
+        pins = source._with_documentary_pins(content._parent_content_pins(mixed=mixed), scope_replay)
+        for path, digest in norm._parent_candidate_signing_pins(auth).items():
+            _need(pins.get(path, digest) == digest, "parent choice and signature producer identities differ")
+            pins[path] = digest
+        pins[str(Path(__file__).resolve())] = _SELF_PIN
+        return pins
+
+    validators = response_owners()
+    owner_codes = tuple(validator.__code__ for validator in validators)
+    validate_responses, assess_responses = validators
+    pins = read_pins()
+    if offer is not None:
+        _sha(offer["sha256"], "complete parent choice assessment")
+        offered_wire = norm._parent_review_pure_wire(offer["report"])
+        _need(hashlib.sha256(offered_wire).hexdigest() == offer["sha256"],
+              "independently pinned parent choice assessment differs")
+    else:
+        offered_wire = None
+    original_typed = current_typed = report = None
+    original_wire = current_wire = report_wire = None
+
+    def fence():
+        live = response_owners()
+        _need(all(now is initial and now.__code__ is code
+                  for now, initial, code in zip(live, validators, owner_codes, strict=True))
+              and read_pins() == pins, "parent choice producers changed during operation")
+        _need(norm._parent_review_fingerprint(original) == commitment
+              and norm._parent_review_fingerprint(detached) == commitment,
+              "parent choice inputs changed during operation")
+
+    def close_source():
+        if original_wire is not None:
+            current = source._parent_binding(graph, scope_replay)
+            expected = inputs["preparation"]["correspondence"]["source_scope"]["parent_source_binding"]
+            _need(norm._parent_review_pure_wire(current) == norm._parent_review_pure_wire(expected),
+                  "parent choice closing physical source differs")
+
+    def close_returned():
+        for value, raw in ((original_typed, original_wire), (current_typed, current_wire), (report, report_wire)):
+            if raw is not None:
+                _need(norm._parent_review_pure_wire(value) == raw, "parent choice evidence or output changed after encoding")
+
+    source_args = (subject, detached["source_registry"], detached["source_policy"], detached["source_reviews"], manifest)
+    primary = None
+    try:
+        if authority is not None:
+            details = authority["inputs"]
+            _keys(details, _PARENT_AUTHORITY_FIELDS, "complete parent choice authority and current evidence inputs")
+            _authority_inputs(authority["registry"], authority["policy"], authority["reviews"],
+                details["declaration_artifact_id"], details["expected_declaration_raw_sha256"],
+                details["expected_declaration_sha256"], details["expected_adjudication_registry_sha256"],
+                details["expected_adjudication_policy_sha256"], details["expected_adjudication_reviews_sha256"],
+                details["evidence_artifacts"], action=domain.action, audience=domain.audience)
+            evidence = details["current_response_evidence_artifacts"]
+            _need(type(evidence) is dict and len(evidence) <= auth.MAX_EVIDENCE
+                  and all(type(key) is str and type(value) is bytes for key, value in evidence.items())
+                  and sum(map(len, evidence.values())) <= auth.MAX_BYTES,
+                  "complete bounded current parent response evidence mapping required")
+        original_typed = validate_responses(detached["typed_assessment"], *source_args,
+            expected_report_sha256=detached["expected_typed_assessment_sha256"], **inputs)
+        original_wire = norm._parent_review_pure_wire(original_typed)
+        typed = json.loads(original_wire)
+        if authority is not None:
+            current_inputs = dict(inputs, at_time_utc=details["at_time_utc"],
+                observed_artifact_sha256s=details["observed_artifact_sha256s"], observed_pins=details["observed_pins"],
+                evidence_artifacts=evidence)
+            current_typed = assess_responses(*source_args, **current_inputs)
+            current_wire = norm._parent_review_pure_wire(current_typed)
+            authority_inputs = {key: value for key, value in details.items() if key != "current_response_evidence_artifacts"}
+            report = _assess_prepared(typed, json.loads(current_wire), *source_args,
+                authority["registry"], authority["policy"], authority["reviews"], **authority_inputs, domain=domain)
+            report["producer_pins"] = pins
+            report["assessment_sha256"] = norm_content_adjudication_sha256(report)
+        elif choice is not None:
+            report = _declaration(typed, subject, source_args[3], choice["decisions"], choice["declared_at_utc"])
+        else:
+            report = _choice_template(typed, subject, pins)
+        report_wire = norm._parent_review_pure_wire(report)
+        _need(norm._wire(report) == report_wire, "parent choice output changed during encoding")
+        _need(offered_wire is None or offered_wire == report_wire,
+              "parent choice assessment differs from complete replay")
+        return json.loads(report_wire)
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        source._parent_finish((fence, close_source, fence, close_returned), primary)
+
+
+def build_parent_norm_content_adjudication_template_v1(typed_assessment, subject, source_registry,
+        source_policy, source_reviews, manifest, *, expected_typed_assessment_sha256, response_inputs):
+    """Rebuild a blank common-choice worksheet from one pinned Object candidate."""
+    return _parent_choice_operation(typed_assessment, subject, source_registry, source_policy, source_reviews, manifest,
+        expected_typed_assessment_sha256=expected_typed_assessment_sha256,
+        response_inputs=response_inputs, mixed=False)
+
+
+def build_parent_norm_content_adjudication_declaration_v1(typed_assessment, subject, source_registry,
+        source_policy, source_reviews, manifest, decisions, *, declared_at_utc, expected_typed_assessment_sha256,
+        response_inputs):
+    """Bind proposed choices to authenticated Object answers without applying them."""
+    return _parent_choice_operation(typed_assessment, subject, source_registry, source_policy, source_reviews, manifest,
+        expected_typed_assessment_sha256=expected_typed_assessment_sha256,
+        response_inputs=response_inputs, mixed=False,
+        choice=dict(decisions=decisions, declared_at_utc=declared_at_utc))
+
+
+def build_mixed_parent_norm_content_adjudication_template_v1(typed_assessment, subject, source_registry,
+        source_policy, source_reviews, manifest, *, expected_typed_assessment_sha256, response_inputs):
+    """Rebuild a blank common-choice worksheet from one pinned mixed candidate."""
+    return _parent_choice_operation(typed_assessment, subject, source_registry, source_policy, source_reviews, manifest,
+        expected_typed_assessment_sha256=expected_typed_assessment_sha256,
+        response_inputs=response_inputs, mixed=True)
+
+
+def build_mixed_parent_norm_content_adjudication_declaration_v1(typed_assessment, subject, source_registry,
+        source_policy, source_reviews, manifest, decisions, *, declared_at_utc, expected_typed_assessment_sha256,
+        response_inputs):
+    """Bind proposed choices to authenticated mixed answers without applying them."""
+    return _parent_choice_operation(typed_assessment, subject, source_registry, source_policy, source_reviews, manifest,
+        expected_typed_assessment_sha256=expected_typed_assessment_sha256,
+        response_inputs=response_inputs, mixed=True,
+        choice=dict(decisions=decisions, declared_at_utc=declared_at_utc))
+
+
+def _assess_parent_choice(typed_assessment, subject, source_registry, source_policy, source_reviews, manifest,
+        adjudication_registry, adjudication_policy, adjudication_reviews, *, expected_typed_assessment_sha256,
+        response_inputs, mixed, authority_inputs, offer=None):
+    authority = dict(registry=adjudication_registry, policy=adjudication_policy, reviews=adjudication_reviews,
+                     inputs=authority_inputs)
+    return _parent_choice_operation(typed_assessment, subject, source_registry, source_policy, source_reviews, manifest,
+        expected_typed_assessment_sha256=expected_typed_assessment_sha256,
+        response_inputs=response_inputs, mixed=mixed, authority=authority, offer=offer)
+
+
+def assess_parent_norm_content_adjudication_v1(typed_assessment, subject, source_registry, source_policy,
+        source_reviews, manifest, adjudication_registry, adjudication_policy, adjudication_reviews, *,
+        expected_typed_assessment_sha256, response_inputs, **authority_inputs):
+    """Replay Object answers and authenticate independent common-choice custody."""
+    return _assess_parent_choice(typed_assessment, subject, source_registry, source_policy, source_reviews, manifest,
+        adjudication_registry, adjudication_policy, adjudication_reviews, expected_typed_assessment_sha256=expected_typed_assessment_sha256,
+        response_inputs=response_inputs, mixed=False, authority_inputs=authority_inputs)
+
+
+def validate_parent_norm_content_adjudication_v1(report, typed_assessment, subject, source_registry,
+        source_policy, source_reviews, manifest, adjudication_registry, adjudication_policy, adjudication_reviews, *,
+        expected_report_sha256, expected_typed_assessment_sha256, response_inputs, **authority_inputs):
+    """Regenerate the full independently pinned Object choice assessment."""
+    return _assess_parent_choice(typed_assessment, subject, source_registry, source_policy, source_reviews, manifest,
+        adjudication_registry, adjudication_policy, adjudication_reviews, expected_typed_assessment_sha256=expected_typed_assessment_sha256,
+        response_inputs=response_inputs, mixed=False, authority_inputs=authority_inputs,
+        offer=dict(report=report, sha256=expected_report_sha256))
+
+
+def assess_mixed_parent_norm_content_adjudication_v1(typed_assessment, subject, source_registry, source_policy,
+        source_reviews, manifest, adjudication_registry, adjudication_policy, adjudication_reviews, *,
+        expected_typed_assessment_sha256, response_inputs, **authority_inputs):
+    """Replay mixed answers and authenticate independent common-choice custody."""
+    return _assess_parent_choice(typed_assessment, subject, source_registry, source_policy, source_reviews, manifest,
+        adjudication_registry, adjudication_policy, adjudication_reviews, expected_typed_assessment_sha256=expected_typed_assessment_sha256,
+        response_inputs=response_inputs, mixed=True, authority_inputs=authority_inputs)
+
+
+def validate_mixed_parent_norm_content_adjudication_v1(report, typed_assessment, subject, source_registry,
+        source_policy, source_reviews, manifest, adjudication_registry, adjudication_policy, adjudication_reviews, *,
+        expected_report_sha256, expected_typed_assessment_sha256, response_inputs, **authority_inputs):
+    """Regenerate the full independently pinned mixed choice assessment."""
+    return _assess_parent_choice(typed_assessment, subject, source_registry, source_policy, source_reviews, manifest,
+        adjudication_registry, adjudication_policy, adjudication_reviews, expected_typed_assessment_sha256=expected_typed_assessment_sha256,
+        response_inputs=response_inputs, mixed=True, authority_inputs=authority_inputs,
+        offer=dict(report=report, sha256=expected_report_sha256))
+
+__all__ += [
+    "build_parent_norm_content_adjudication_template_v1", "build_parent_norm_content_adjudication_declaration_v1",
+    "assess_parent_norm_content_adjudication_v1", "validate_parent_norm_content_adjudication_v1",
+    "build_mixed_parent_norm_content_adjudication_template_v1",
+    "build_mixed_parent_norm_content_adjudication_declaration_v1",
+    "assess_mixed_parent_norm_content_adjudication_v1", "validate_mixed_parent_norm_content_adjudication_v1",
+]
 
 
 # A separate signing domain is necessary: V1 signs unapplied proposals and can
@@ -548,6 +818,12 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
     DECLARATION_SCHEMA,
     AUTHORITY_SCHEMA,
     ASSESSMENT_SCHEMA,
+    PARENT_TEMPLATE_SCHEMA,
+    PARENT_DECLARATION_SCHEMA,
+    PARENT_CLAIM_SCHEMA,
+    MIXED_PARENT_CLAIM_SCHEMA,
+    PARENT_AUTHORITY_SCHEMA,
+    PARENT_ASSESSMENT_SCHEMA,
     "legal-norm-definition-applicability-template/v1",
     REVIEWED_DECLARATION_SCHEMA,
     "legal-reviewed-mixed-sort-norm-declaration/v3",

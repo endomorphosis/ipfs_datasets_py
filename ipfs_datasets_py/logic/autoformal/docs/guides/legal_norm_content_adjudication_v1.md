@@ -155,3 +155,48 @@ No actual statutory adjudication or supplied human review is created by publicat
 ## Exact raw-artifact coordinate views
 
 Within one preparation, identical raw_artifact.sha256 requires one extracted_view.sha256 across caller source identities. A different view requires an explicit physical coordinate alignment contract, which this profile does not support; disjoint occurrences in the same view remain supported even under different source_id values, and equal wording does not merge different raw artifacts. The [focused software evidence](../../../../../docs/autoformalization/evidence/legal-ir-reviewed-source-raw-view-identity-20261115.json) records the exact 24-case scope and separate failures; fictional signed review mechanics grant no human/statutory, native proof, training or corpus authority.
+
+## Common choices over signed parent answers
+
+A signed Object parent or mixed parent answer assessment can now produce a
+blank choice worksheet and a common declaration through the existing
+adjudication owner. Call the `build_parent_norm_content_adjudication_template_v1`
+or `build_mixed_parent_norm_content_adjudication_template_v1` function with
+the exact retained typed assessment, candidate subject, original source
+trust snapshots, original signed reviews and dependency manifest. Supply
+the independent complete assessment digest as
+`expected_typed_assessment_sha256` and the original arguments as
+`response_inputs`.
+
+Fill a separate copy of every ordered decision. A selected answer must name
+an authenticated, non-unresolved variant of that same question and cite
+independent supporting evidence. Keep unavailable parent-context and
+governing-definition questions unresolved. Use the corresponding
+`build_parent_norm_content_adjudication_declaration_v1` or
+`build_mixed_parent_norm_content_adjudication_declaration_v1` function to
+produce the body for independent adjudicators to sign.
+
+Use the corresponding parent authority claim schema, action and audience.
+The two profiles require separate claims for different subjects, even
+when the alternatives cover the same passage. Each signed obligation
+refers to the entire exact declaration body. The adjudicator cohort is
+checked against the original response cohort by registered key material,
+principal and signing DID.
+
+For `assess_parent_norm_content_adjudication_v1` and
+`assess_mixed_parent_norm_content_adjudication_v1`, retain the original
+response evidence in `response_inputs`. Supply a complete separate
+`current_response_evidence_artifacts` mapping for the current replay.
+Omitted bodies remain missing in that replay even when the historical
+assessment or adjudication evidence still contains those bytes. Use the
+current dependency observations and the selected evaluation time. To
+regenerate an assessment, pass the saved report first to the matching
+`validate_parent_norm_content_adjudication_v1` or
+`validate_mixed_parent_norm_content_adjudication_v1` with the independent
+`expected_report_sha256` and original inputs.
+
+Typed responses, machine reports and their re-encoded projections cannot
+supply independent evidence for a common choice. V2/V3 admission also
+requires an independent process record. Common choices preserve dissent
+and record custody while interpretation, applicability, proof and training
+decisions remain pending.

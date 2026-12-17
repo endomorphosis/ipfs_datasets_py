@@ -2328,3 +2328,164 @@ def test_current_choice_cannot_count_reencoded_source_intake_as_independent_evid
     assert report["adjudication_prerequisites_satisfied_under_selected_trust"] is False
     assert report["common_body_content_status"] == "rejected"
     assert_unapplied(report)
+
+
+@pytest.fixture(scope="module")
+def parent_common_choice_sources(fixtures, tmp_path_factory):
+    answers, original = fixtures["content"], fixtures["norm"]
+    originals = answers.signed_parent_content_originals.__wrapped__(
+        content, original, tmp_path_factory)
+    sources = {}
+    for profile in ("parent", "mixed_parent"):
+        data = answers._signed_parent_content_inputs(content, original, originals, profile)
+        # Fictional authored keys exercise the existing selected-trust branch.
+        data["registry"]["mode"] = data["policy"]["mode"] = "external_pinned_trust"
+        original.refresh(data)
+        args, inputs = answers._signed_parent_content_arguments(original, data)
+        assess = getattr(content, f"assess_signed_{profile}_norm_content_responses_v1")
+        data["typed_assessment"] = assess(*args, **inputs)
+        assert data["typed_assessment"]["counts"]["authenticated_typed_responses"] == 2
+        data["response_inputs"] = inputs
+        sources[profile] = data
+    return sources
+
+
+def parent_common_choice_domain(owner, profile):
+    from types import SimpleNamespace
+
+    prefix = profile.upper() + "_"
+    return SimpleNamespace(**{field: getattr(owner, prefix + field)
+                              for field in ("CLAIM_SCHEMA", "ACTION", "AUDIENCE")})
+
+
+def parent_common_choice_declaration(owner, profile, source, offered_choices=None):
+    build = getattr(owner, f"build_{profile}_norm_content_adjudication_declaration_v1")
+    if offered_choices is None:
+        offered_choices = choices(source)
+    result = build(*source_arguments(source), offered_choices, declared_at_utc=DECLARED,
+                   **declaration_arguments(source))
+    assert result["schema"] == owner.PARENT_DECLARATION_SCHEMA
+    return result
+
+
+def parent_common_choice_assessment_inputs(case, **overrides):
+    args = (*source_arguments(case), *authority_arguments(case))
+    kwargs = {**declaration_arguments(case), **adjudication_arguments(case),
+              "current_response_evidence_artifacts": deepcopy(case["evidence_artifacts"]),
+              **overrides}
+    return args, kwargs
+
+
+@pytest.mark.parametrize("profile", ["parent", "mixed_parent"])
+def test_parent_common_choice_replays_signed_answers_and_preserves_open_context(
+        owner, parent_common_choice_sources, profile):
+    source = parent_common_choice_sources[profile]
+    args = source_arguments(source)
+    template_owner = getattr(owner, f"build_{profile}_norm_content_adjudication_template_v1")
+    template = template_owner(*args, **declaration_arguments(source))
+    assert template["schema"] == owner.PARENT_TEMPLATE_SCHEMA
+    typed = source["typed_assessment"]
+    assert template["pending_questions"] == typed["pending_questions"]
+    assert template["candidate_proposals"] == typed["candidate_proposals"]
+    assert template["answer_variants"] == typed["answer_variants"]
+    assert all(row["decision"] is None for row in template["declaration"]["decisions"])
+
+    record = parent_common_choice_declaration(owner, profile, source)
+    case = signed_case(parent_common_choice_domain(owner, profile), source, record=record)
+    args, kwargs = parent_common_choice_assessment_inputs(case)
+    assess = getattr(owner, f"assess_{profile}_norm_content_adjudication_v1")
+    report = assess(*args, **kwargs)
+    assert report["schema"] == owner.PARENT_ASSESSMENT_SCHEMA
+    assert report["subject"] == source["subject"]
+    assert report["original_typed_assessment"] == typed
+    assert report["current_typed_assessment"]["raw_norm_assessment"]["evaluation_time_utc"] == EVALUATED
+    assert report["current_typed_assessment"]["answer_variants"] == typed["answer_variants"]
+    assert report["current_typed_assessment"]["candidate_proposals"] == typed["candidate_proposals"]
+    assert report["raw_adjudication_authority_assessment"]["authenticated_evidence_count"] == 2
+    assert report["common_body_authenticated_under_selected_trust"] is True
+    assert report["current_source_prerequisites_satisfied"] is True
+    assert report["adjudication_prerequisites_satisfied_under_selected_trust"] is True
+    assert report["counts"]["declared_selected_slots"] > 0
+    slots = {row["slot_id"]: row for row in report["pending_slots"]}
+    obligations = typed["original_obligations"]
+    assert list(slots) == [row["slot_id"] for row in obligations]
+    open_context = [row for row in obligations if row["kind"] == "original_parent_context"]
+    assert len(open_context) == 6
+    assert all(slots[row["slot_id"]]["declared_decision"] == "unresolved"
+               for row in open_context + [row for row in obligations
+                                          if row.get("question") == "definition_applicability"])
+    assert any("parent_context" in reason for reason in report["closed_context_blockers"])
+    assert_unapplied(report)
+    if profile == "parent":
+        validate = owner.validate_parent_norm_content_adjudication_v1
+        assert validate(report, *args, expected_report_sha256=owner.norm_content_adjudication_sha256(report),
+                        **kwargs) == report
+
+
+def test_parent_common_choice_omitted_current_support_does_not_refresh_history(
+        owner, parent_common_choice_sources):
+    profile = "parent"
+    source = parent_common_choice_sources[profile]
+    record = parent_common_choice_declaration(owner, profile, source)
+    case = signed_case(parent_common_choice_domain(owner, profile), source, record=record)
+    current = deepcopy(source["evidence_artifacts"])
+    support_id = "fixture:parent-response-evidence"
+    del current[support_id]
+    # Old source evidence is still in both historical and common-body inputs.
+    assert support_id in case["response_inputs"]["evidence_artifacts"]
+    assert support_id in case["adjudication"]["evidence_artifacts"]
+    args, kwargs = parent_common_choice_assessment_inputs(
+        case, current_response_evidence_artifacts=current)
+    result = owner.assess_parent_norm_content_adjudication_v1(*args, **kwargs)
+    assert result["original_typed_assessment"] == source["typed_assessment"]
+    assert result["original_typed_assessment"]["counts"]["authenticated_typed_responses"] == 2
+    assert result["current_typed_assessment"]["counts"]["authenticated_typed_responses"] == 0
+    assert result["raw_adjudication_authority_assessment"]["authenticated_evidence_count"] == 2
+    assert result["common_body_authenticated_under_selected_trust"] is True
+    assert result["current_source_prerequisites_satisfied"] is False
+    assert result["adjudication_prerequisites_satisfied_under_selected_trust"] is False
+    assert_unapplied(result)
+
+
+def test_parent_common_choice_refuses_legacy_and_mixed_authority_domains(
+        owner, parent_common_choice_sources):
+    profile = "parent"
+    source = parent_common_choice_sources[profile]
+    record = parent_common_choice_declaration(owner, profile, source)
+    for foreign_domain in (owner, parent_common_choice_domain(owner, "mixed_parent")):
+        case = signed_case(foreign_domain, source, record=record)
+        args, kwargs = parent_common_choice_assessment_inputs(case)
+        with pytest.raises(ValueError):
+            owner.assess_parent_norm_content_adjudication_v1(*args, **kwargs)
+    with pytest.raises(ValueError):
+        owner.build_norm_content_adjudication_template_v1(
+            *source_arguments(source), **declaration_arguments(source))
+    with pytest.raises(ValueError):
+        owner.build_mixed_parent_norm_content_adjudication_template_v1(
+            *source_arguments(source), **declaration_arguments(source))
+
+
+def test_parent_common_choice_refuses_reencoded_source_answer_as_independent_support(
+        owner, parent_common_choice_sources):
+    profile = "parent"
+    source = parent_common_choice_sources[profile]
+    offered = choices(source)
+    exact_id = source["response_bindings"][0]["artifact_id"]
+    exact_raw = source["evidence_artifacts"][exact_id]
+    alias_raw = json.dumps(json.loads(exact_raw), ensure_ascii=False, indent=2).encode()
+    assert sha(alias_raw) != sha(exact_raw)
+    alias_id = "fixture:reencoded-signed-parent-source-answer"
+    selected = next(row for row in offered if row["decision"] == "select_existing_variant")
+    selected["evidence_refs"] = [{"artifact_id": alias_id, "sha256": sha(alias_raw)}]
+    record = parent_common_choice_declaration(owner, profile, source, offered)
+    case = signed_case(parent_common_choice_domain(owner, profile), source, record=record)
+    case["adjudication"]["evidence_artifacts"][alias_id] = alias_raw
+    args, kwargs = parent_common_choice_assessment_inputs(case)
+    report = owner.assess_parent_norm_content_adjudication_v1(*args, **kwargs)
+    assert report["raw_adjudication_authority_assessment"]["authenticated_evidence_count"] == 2
+    assert report["current_source_prerequisites_satisfied"] is True
+    assert report["common_body_content_status"] == "rejected"
+    assert report["common_body_authenticated_under_selected_trust"] is False
+    assert report["adjudication_prerequisites_satisfied_under_selected_trust"] is False
+    assert report["content_blockers"]
+    assert_unapplied(report)
