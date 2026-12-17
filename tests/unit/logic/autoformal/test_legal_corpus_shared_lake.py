@@ -3832,6 +3832,21 @@ def test_reviewed_source_bound_modal_whole_norm_preserves_exact_conditional_scop
     source = files[module]
     assert "(hSourceDefinition : ∀ u : Nat," in source
     assert "(hModalCongruence :" in source and 'hModalCongruence "deontic:P"' in source
+    # The removed head no longer occurs in the expanded formula. Its
+    # ordered roles must still be witnessed in the source-exact theorem.
+    entry, = (entry for entry in manifest["theorem_bindings"]
+              if entry["binding"]["kind"] == "whole_norm_expansion_source_exact"
+              and entry["binding"]["unit_id"] == second["unit_id"])
+    mixed_unit = next(unit for unit in manifest["units"] if unit["unit_id"] == second["unit_id"])
+    declaration = entry["declaration"]
+    assert declaration + " := by" in source
+    table = f'mixedRoleRowsValue expandedNormRoles_{mixed_unit["ordinal"]} = '
+    assert table in declaration
+    literal = declaration.split(table, 1)[1]
+    assert '("roles", (.array [(.string "officer")]))' in literal
+    assert '("symbol", (.string "CoveredOfficer"))' in literal
+    for row in second["expanded_argument_roles"]:
+        assert literal.count(f'("symbol", (.string "{row["symbol"]}"))') == 1
     assert "hSourceDefinition modalTime" in source
     assert "example : ∀" in source
     assert "propext" not in source and "funext" not in source

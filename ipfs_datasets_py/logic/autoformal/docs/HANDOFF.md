@@ -169,6 +169,18 @@ passed 24 cases and five additional closure and help checks, including
 refusal of changed graph, unit and output pins. V4 remains the default.
 These fictional fixtures confer no proof, statutory approval or model use.
 
+### Preserve roles when the definition replaces a predicate
+
+LIR-14. The [mixed expansion check](guides/legal_corpus_definition_use_native_v2.md#check-every-role-after-expanding-a-mixed-norm)
+now compares the full role table with the application record. Our
+fictional example removes `CoveredOfficer` from the expanded formula.
+An earlier build could change its role from officer to recipient without
+affecting the denotation. The independent Lean 4.34.1 fixture on the
+original development branch checked all 30 obligations without reported
+axiom dependencies and refused that one-row change after the fix.
+The integrated software check covers the emitted statement and retained
+premises. Statutory correspondence and review remain pending.
+
 ### Check both premises before preparing a conditional proof
 
 LIR-14 and LIR-21. The [modal kernel projection](guides/legal_corpus_definition_use_native_v2.md#project-a-conditional-modal-kernel-statement)

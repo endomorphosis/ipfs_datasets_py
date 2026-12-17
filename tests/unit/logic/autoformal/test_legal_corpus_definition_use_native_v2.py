@@ -8186,6 +8186,63 @@ def test_modal_source_bound_retained_packet_requires_explicit_profile_and_preser
         native.load_reviewed_source_bound_definition_realization_native_v2(packet, *operands, **without_selection)
 
 
+def test_modal_source_bound_installed_lean_checks_unused_expanded_role(
+        bound_norm_installed_lake, tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
+    from tests.unit.logic.autoformal.test_legal_corpus_shared_lake import _reviewed_source_bound_modal_case
+
+    executable, binary_pins = bound_norm_installed_lake
+    fixture = _reviewed_source_bound_modal_case(tmp_path, source_owner)
+    operands, options = _prepare_source_bound_realization(
+        fixture, nested=False,
+        definition_application_profile="modal-whole-norm-definition-expansion/v1")
+    realization, _, _, admission, *_ = operands
+    manifest = realization.to_dict()
+    assert admission["fixture_only"] is True
+    receipt = native.build_reviewed_source_bound_definition_realization_native_v2(
+        *operands, **options, lake_executable=str(executable),
+        output_directory=tmp_path / "actual-modal-baseline", timeout_seconds=60)
+    assert receipt["build_passed"] and receipt["binary_sha256"] == binary_pins
+    assert receipt["conditional_theorems"] == manifest["preservation_obligations"]
+    assert len(receipt["theorem_axiom_dependencies"]) == 30
+    assert all(not row for row in receipt["theorem_axiom_dependencies"].values())
+
+    application = manifest["definition_applications"][1]
+    unit = next(unit for unit in manifest["units"] if unit["unit_id"] == application["unit_id"])
+    assert unit["child_family"] == "tdfol" and "/extension/children/0" in application["target_typed_paths"][0]
+    assert {"symbol": "CoveredOfficer", "roles": ["officer"]} in application["expanded_argument_roles"]
+    files = dict(realization.files)
+    module = manifest["expected_modules"][-2].replace(".", "/") + ".lean"
+    source = files[module]
+    table = f'def expandedNormRoles_{unit["ordinal"]} '
+    role_row = next(line for line in source.splitlines() if line.startswith(table))
+    old_role = '⟨"CoveredOfficer", ["officer"]⟩'
+    assert role_row.count(old_role) == 1
+    changed_row = role_row.replace(old_role, '⟨"CoveredOfficer", ["recipient"]⟩')
+    files[module] = source.replace(role_row, changed_row, 1)
+
+    # Replay the successful invocation envelope with the one mutated source
+    # line. The diagnostic is not submitted as validated review evidence.
+    invocation = receipt["reviewed_execution_evidence"]["invocation"]
+    refusal = process.BoundedToolRunner().run(process.ToolRunRequest(
+        argv=tuple(invocation["argv"]), input_files=files,
+        environment=invocation["environment"],
+        output_paths=tuple(invocation["output_paths"]),
+        limits=process.ToolRunLimits(**invocation["limits"]),
+        owned_process_observation=invocation["owned_process_observation"],
+    ))
+    (tmp_path / "mutated-role-stdout.txt").write_text(refusal.stdout)
+    (tmp_path / "mutated-role-stderr.txt").write_text(refusal.stderr)
+    assert native._binary_recheck(binary_pins)
+    assert refusal.returncode == 1 and refusal.workspace_cleaned and not refusal.timed_out
+    assert native._observed_process_scope(refusal.native_lifecycle, refusal.pid, process)
+    assert refusal.output_files[module] == files[module].encode()
+    proof_line = next(index + 2 for index, line in enumerate(source.splitlines())
+                      if line.startswith(f'theorem unit_{unit["ordinal"]}_expansion_source_exact '))
+    diagnostics = refusal.stdout + "\n" + refusal.stderr
+    assert f"{module}:{proof_line}:" in diagnostics and "rfl" in diagnostics
+
+
 def test_source_bound_nested_receipt_refuses_resigned_governing_correction(
         tmp_path, synthetic_compiler, monkeypatch):
     """A fully pinned old packet cannot certify the corrected definition or its two uses."""

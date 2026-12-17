@@ -36,6 +36,19 @@ The local fixture uses synthetic process output and genuine signed
 fictional source inputs. It establishes no installed Lean result,
 legal interpretation, admission or training label.
 
+## Check every role after expanding a mixed norm
+
+A governing predicate can disappear from a norm when the compiler
+substitutes its definition. Its argument roles still belong to the
+reviewed record. For a mixed norm, the generated
+`unit_<n>_expansion_source_exact` theorem now checks both the substituted
+syntax and the complete ordered role table against the application record.
+This includes roles on predicates absent from the resulting formula.
+
+The separate semantic equivalence proof still needs the source definition
+and, for uses inside a modality, pointwise congruence. Rebuild the changed
+project and keep earlier projects with their original source and hashes.
+
 ## Compare retained modal type logs with the issued observation
 
 Use `read_retained_source_bound_modal_type_capture_v2` with the original
