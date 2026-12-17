@@ -6,6 +6,9 @@ Use the [pinned ipfs_uscode release](docs/guides/uscode_source_coordinates.md#qu
 for exact sections, lexical or hybrid ranking and one-hop citation evidence.
 Keep each returned occurrence until its source and scope have been reviewed.
 
+[Check a definition in the same section](docs/guides/uscode_source_coordinates.md#check-a-definition-in-the-same-section)
+using exact selectors, even when the definition follows the rule.
+
 [Look up a definition by its quoted term](docs/guides/uscode_source_coordinates.md#look-up-a-definition-by-its-quoted-term)
 and inspect the quantifier scope before using a deontic rule.
 

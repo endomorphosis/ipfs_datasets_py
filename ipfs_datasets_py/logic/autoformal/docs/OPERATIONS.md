@@ -10,6 +10,12 @@ and per-job logs in the existing workspace outside the release. Preserve
 every `entry_cid` when a section number resolves to several texts.
 The search result has no review, proof or training authority.
 
+For [section-local definitions](guides/uscode_source_coordinates.md#check-a-definition-in-the-same-section),
+keep the physical occurrence and two exact selectors. Rebuild the
+three generated expressions and scoped symbol dictionary. Verify
+all five obligations separately. Preserve the distinct interpretation
+assumptions and any unresolved qualifiers.
+
 For [definition candidates](guides/uscode_source_coordinates.md#look-up-a-definition-by-its-quoted-term),
 freeze the ranks and verify physical coordinates before any
 comparison to a separate archive. Leave each proposed reference

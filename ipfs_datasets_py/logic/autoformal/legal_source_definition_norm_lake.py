@@ -113,3 +113,107 @@ def build(requests, *, toolchain, lake_executable, output_directory, timeout_sec
         path.write_text(body)
     (output / "receipt.json").write_text(shared._json(receipt) + "\n")
     return receipt
+
+
+_INDEXED_MODEL = """def roleModel (present : String) : Interpretation Unit Unit where
+  agent := fun _ => ()
+  cognitive := fun _ _ _ _ => False
+  constant := fun _ => ()
+  function := fun _ _ => ()
+  atom := fun name _ _ => (name == present) = true
+  modal := fun _ _ _ _ _ => False
+  frame := fun _ _ _ => False
+  frameScalar := fun _ _ => ()
+  member := fun _ _ => False
+  subclass := fun _ _ => False"""
+
+# Only already-generated formula bodies, digest names and the fixed
+# modality vocabulary enter this source. No legal text is interpolated.
+_INDEXED_PROOFS = """theorem substitute {E A : Type} (i : Interpretation E A) (t : Nat)
+    (definition : Definition.formula_0 i t) :
+    Term.formula_0 i t ↔ Expansion.formula_0 i t :=
+  ⟨fun h x hx => h x ((definition x).mpr hx),
+   fun h x hx => h x ((definition x).mp hx)⟩
+
+theorem namedHolder {E A : Type} (i : Interpretation E A) (t : Nat) (who : E)
+    (identity : ∀ x : E, i.atom "HEAD" [x] t ↔ x = who) :
+    Term.formula_0 i t ↔ i.modal "deontic:MODE" [] none (fun u => i.atom "PHRASE" [who] u) t :=
+  ⟨fun h => h who ((identity who).mpr rfl), fun h x hx => by
+    have eq : x = who := (identity x).mp hx
+    subst x
+    exact h⟩
+
+def bodyOnly := roleModel "BODY"
+
+theorem missingConverse :
+    (∀ x : Unit, bodyOnly.atom "HEAD" [x] 0 → bodyOnly.atom "BODY" [x] 0) ∧
+    Term.formula_0 bodyOnly 0 ∧ ¬ Expansion.formula_0 bodyOnly 0 :=
+  ⟨fun _ _ => rfl, fun _ hx => Bool.noConfusion hx, fun h => h () rfl⟩
+
+def headOnly := roleModel "HEAD"
+
+theorem missingForward :
+    (∀ x : Unit, headOnly.atom "BODY" [x] 0 → headOnly.atom "HEAD" [x] 0) ∧
+    Expansion.formula_0 headOnly 0 ∧ ¬ Term.formula_0 headOnly 0 :=
+  ⟨fun _ _ => rfl, fun _ hx => Bool.noConfusion hx, fun h => h () rfl⟩
+
+def absent := roleModel ""
+
+theorem noHolder :
+    Definition.formula_0 absent 0 ∧ Term.formula_0 absent 0 ∧
+    ¬ (∃ x : Unit, absent.atom "HEAD" [x] 0) :=
+  ⟨fun _ => Iff.rfl, fun _ hx => Bool.noConfusion hx,
+   fun ⟨_, hx⟩ => Bool.noConfusion hx⟩"""
+
+
+def prepare_indexed_role_comparison(request, *, toolchain):
+    """Expose both missing implications and the extra definite-holder premise."""
+    bridge.require(type(toolchain) is str and shared._TOOLCHAIN.fullmatch(toolchain),
+                   "version-pinned Lean toolchain required")
+    bridge.require(pins() == _PINS, "definition gate changed since import")
+    bridge.closed(request, ("hit", "definition_selector", "norm_selector"), "indexed role request")
+    raw = bridge.wire(request)
+    inputs = json.loads(raw)
+    reading = bridge.prepare_indexed_definition_norm(**inputs)
+    bridge.validate_indexed_definition_norm(reading, **inputs)
+    bodies = {key: item["lean_body"] for key, item in reading["readings"].items()}
+    recovered = bridge.recover_indexed_definition_words(bodies, symbols=reading["symbols"])
+    literal = reading["literals"]
+    bridge.require(recovered["term"] == literal["head"]["text"]
+                   and recovered["description"] == literal["body"]["text"]
+                   and recovered["cue"] == literal["modal"]["text"]
+                   and recovered["phrase"] == literal["phrase"]["text"], "term readback differs")
+
+    key = shared._sha(raw)
+    namespace = "LegalDefinitionNorm.Indexed.Role_" + key
+    sections = ["namespace LegalDefinitionNorm", emitters.PRELUDE, _INDEXED_MODEL,
+                "end LegalDefinitionNorm", "namespace " + namespace]
+    for name in ("Definition", "Term", "Expansion"):
+        sections.append(f"namespace {name}\n{bodies[name]}\nend {name}")
+    proofs = _INDEXED_PROOFS
+    for role, symbol in reading["roles"].items():
+        bridge.require(re.fullmatch(r"[DV][0-9a-f]{64}", symbol), "invalid role symbol")
+        proofs = proofs.replace(role.upper(), symbol)
+    sections.extend([proofs.replace("MODE", reading["modality"]), "end " + namespace])
+    goals = [namespace + "." + theorem for theorem in
+             ("substitute", "namedHolder", "missingConverse", "missingForward", "noHolder")]
+    sections.extend("#print axioms " + name for name in goals)
+    source = "\n\n".join(sections) + "\n"
+    bridge.require(len(source.encode()) <= LIMIT and not shared._REFUSED.search(source),
+                   "unsafe or oversized indexed role comparison")
+    owners = dict(_PINS)
+    for path, checksum in reading["producer_pins"].items():
+        bridge.require(owners.setdefault(path, checksum) == checksum, "inconsistent producer identities")
+    bridge.require(all(shared._sha(Path(k).read_bytes()) == v for k, v in owners.items()),
+                   "indexed comparison changed since preparation")
+    return {"schema": "uscode-indexed-role-comparison/v1", "toolchain": toolchain,
+            "request_sha256": key, "producer_pins": owners, "reading": reading, "goals": goals,
+            "recovered_sha256": bridge.digest(recovered), "lean_source": source, "lean_sha256": shared._sha(source),
+            "formalized": False, "legal_authority": False, **bridge.FALSE_FLAGS}
+
+
+def validate_indexed_role_comparison(report, request, *, toolchain):
+    """Rebuild all declarations and obligations before relying on a comparison."""
+    expected = prepare_indexed_role_comparison(request, toolchain=toolchain)
+    bridge.require(bridge.wire(report) == bridge.wire(expected), "indexed role comparison differs")
+    return True

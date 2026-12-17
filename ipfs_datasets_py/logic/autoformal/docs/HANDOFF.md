@@ -1,5 +1,14 @@
 # Current handoff
 
+## Check local terms before borrowing definitions
+
+Use [the two-selector example](guides/uscode_source_coordinates.md#check-a-definition-in-the-same-section).
+Keep both refusal cases, all 42 wrong-section substitutions and the
+three invalid Lean variants. The nine accepted comparisons in two
+physical entries overlap prior layout observations. None supplies an
+approved semantic target. Evidence `ipfs-uscode-section-role-20261217`
+records source binding, conditional conclusions, wording and test overlap.
+
 ## Inspect definition candidates and quantified subjects
 
 Use the [definition guide](guides/uscode_source_coordinates.md#look-up-a-definition-by-its-quoted-term)

@@ -84,6 +84,74 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Check a definition in the same section
+
+The defined term can appear before its definition. Use two exact
+selectors in one physical entry. Check the document CID, split and
+revision at retrieval. Keep the complete retrieval result. Pass
+`train_partitions` with the already verified split for model work.
+The example uses the physical record and zero-based span numbers in
+the pinned release. Changing editions requires new selectors.
+
+```python
+import os
+from ipfs_datasets_py.logic.autoformal import (
+    uscode_ingest as ingest,
+    legal_source_definition_norm_bridge as roles,
+    legal_source_definition_norm_lake as comparison,
+)
+
+page = ingest.retrieve_uscode_sections(
+    ["usc:us:42:1320b-19"], repo_id="justicedao/ipfs_uscode",
+    revision="91ca1838853ac82d7a12dd4ab47d9686f47667f9",
+    release_root=os.environ["USCODE_ROOT"], with_graph=True,
+)
+hit, = page["results"]
+assert hit["entry_cid"] == "sha256:861b43a765ef76d1d27d97c0840c5ecc3c15b27c4d4c2f1ecb36ab73faa1e93e"
+coordinates, selectors = ingest.uscode_occurrence_span_selectors(hit)
+request = dict(hit=hit, definition_selector=selectors[85], norm_selector=selectors[10])
+version = "leanprover/lean4:v4.34.1"
+result = comparison.prepare_indexed_role_comparison(request, toolchain=version)
+comparison.validate_indexed_role_comparison(result, request, toolchain=version)
+reading = result["reading"]
+words = roles.recover_indexed_definition_words(
+    {k: v["lean_body"] for k, v in reading["readings"].items()},
+    symbols=reading["symbols"],
+)
+assert words["norm"] == coordinates["spans"][10]["source_text"]
+```
+
+This prepares a Lean file. It never executes Lean. Preserve the complete
+input, the regenerated declaration bytes and every theorem name for
+separate native checking. Direct callers of
+`prepare_indexed_definition_norm` can examine the scoped source literals
+and both character and UTF-8 intervals without preparing a Lean file.
+These callers must independently replay the published row and graph.
+A self-consistent supplied document cannot establish authenticity.
+
+The profile proposes a unary class for the term and another for the
+description. It reads a literal `means` as a biconditional in FOL and
+TDFOL. Each of two deontic FOL and TDFOL readings uses a universal guard
+at the evaluation time and an opaque unary predicate for the entire
+verb phrase. The guard stays outside the modal operator. An exception,
+timing condition or reference inside the phrase remains unresolved.
+
+The first theorem assumes the biconditional. The second needs a
+separate premise identifying the unique office holder. Two
+counterexamples show why each single implication is insufficient.
+Another permits an empty role. None of these results determines
+governing scope, legal effect, identity, or even existence of a holder.
+
+The training study checked 46 physical sections with candidate definitions.
+Among 552 earlier exact layouts in these entries, 11 had an exact literal
+subject. In ten, the definition came later. Nine proposals in two entries
+yielded 45 named empty-axiom observations. All 42 wrong-section substitutions
+were rejected, including nine with the same wording. Two negated passages
+were withheld. The dictionary inverse recovered the nine rule sentences
+while normalizing definition headings. Counting refusals in full charged
+350 of 2,159 rule characters. Reuse the original selectors to recover
+headings and other source context.
+
 ## Look up a definition by its quoted term
 
 Keep the physical entry CID of the passage needing interpretation. Look
