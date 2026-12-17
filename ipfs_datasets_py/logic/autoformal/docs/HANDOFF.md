@@ -8643,6 +8643,36 @@ matched end-to-end latency, and legal correctness remain unmeasured
 by this arm. The native report SHA-256 is
 `5408374e85a322d645a3c3a1d664cfe19220cb14e6632417611ca7832c6524de`.
 
+### Compare exact Llama cache policies on saved generation
+
+The evaluation owner now exposes `compare_reviewed_llama_cache_profiles`
+for the ordinary dynamic-cache and shared-prefix profiles. Pin each
+complete evaluation with `stable_digest(artifact.to_dict())`. The
+comparison verifies the same ordered population, source and context
+commitments, exact checkpoint pair, compiler, tokenizer receipts and
+generation limits. Only the prescribed cache profile and the resulting
+outputs vary. It records emitted-token overlap, the first differing
+token and each stop reason. Missing traces and BOS-only traces leave
+overlap unmeasured while retaining every reference row. The comparison
+does not score legal meaning or grant proof authority.
+
+Eleven focused cases and 81 related cases passed in the current
+environment. The older frozen-tokenizer integration refused setup on
+tokenizers 0.23.3, including on the unchanged prior Source. It passed locally with
+Transformers 4.52.1 and tokenizers 0.21.4.
+
+A separate ordinary-cache Native run used the same `39152b7e` code,
+model and optimizer pair, signed inputs, 243 Source roles, budgets and
+three fictional rows as the shared-prefix run. The three observed
+prefill forwards totaled 122.16 seconds with ordinary caching and
+58.76 seconds with shared-prefix caching. These timings exclude model
+and cache checks outside the forward. The ordinary-cache run returned
+all three full prefills and reached its 180-second deadline before
+evaluation export. Both runs closed their Source and Native
+lifecycles. The matched-prefill report leaves token parity and
+end-to-end latency unmeasured. Its SHA-256 is
+`d02d5e919810568f05dbf8a761d36e1f6b64b8fb3921f6658c387447b59ae5e3`.
+
 ### Bound Lean executable hashing before compiler admission
 
 The existing kernel hashes exactly the executable size observed at
