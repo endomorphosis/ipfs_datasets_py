@@ -8578,6 +8578,37 @@ greedy-token parity, and end-to-end latency still require qualification.
 The observation SHA-256 is
 `8a8b2d804ad6193622fc7b907d31842609c847be08a32e9991a21ab94dfe60d6`.
 
+### Compare exact prefix reuse on the second fictional rich row
+
+Two independently admitted direct Native calls used the same `f06cd307`
+Source, current zero-step vendor import and refreshed signed fixture.
+The refresh preserved all 44 signed byte leaves and reconstructed the
+four historical receipt and context digests from the verified prior
+adapter identity. The unchanged canonical loader validated the fresh
+fixture at the original Source path. A relocated checkout had refused
+the path-bound relational report.
+
+The baseline fed all 4,190 tokens of the second row in one eager
+prefill. The reuse arm prefetched the exact 4,179-token first row,
+detached an independent copy of the common 4,066-token K/V prefix, and
+fed the remaining 124 tokens with the complete mask and absolute
+positions. It verified that reuse left the donor cache intact. The
+50.23-second full second-row prefill compared with 1.13 seconds for
+cloning and running the suffix. The separately charged donor prefill
+took 47.53 seconds. Including that donor, measured prefill work was
+97.76 seconds for the two full frames versus 48.66 seconds with reuse.
+
+All four output logit vectors and the target K/V fingerprints matched
+byte-for-byte through three identical fixed continuation inputs. Both
+arms verified the same checkpoint after inference and closed their
+Source and Native lifecycles. The earlier combined run returned both
+prefills but reached its 180-second deadline before saving parity.
+The scheduler declined overlapping reservations for the separate
+arms, so these measurements were sequential. This covers one frame
+and fixed continuation, with complete generation and production cache
+reuse still unqualified. The verified join SHA-256 is
+`a82a1640745ec66c73ee66d669987aa395a92a004076b44464e26846eaa7d533`.
+
 ### Bound Lean executable hashing before compiler admission
 
 The existing kernel hashes exactly the executable size observed at
