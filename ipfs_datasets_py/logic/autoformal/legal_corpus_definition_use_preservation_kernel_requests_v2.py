@@ -498,7 +498,12 @@ def prepare_reviewed_physical_whole_norm_kernel_request_v2(
     module_path = module.replace('.', '/') + '.lean'
     files = dict(verified.files)
     source = files[module_path]
-    abi = shared._reviewed_definition_application_abi_example(unit, definition['instance_module'])
+    modal = binding.get('pointwise_modal_congruence_premise_required', False)
+    _need(type(modal) is bool and binding.get('source_definition_premise_all_times', False) is modal
+          and (not modal or manifest.get('definition_application_profile')
+               == shared.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE),
+          'exact selected whole-norm premise profile required')
+    abi = shared._reviewed_definition_application_abi_example(unit, definition['instance_module'], modal=modal)
     prefix, suffix = 'example : ', ' := @' + theorem + '\n'
     _need(module in manifest['expected_modules'] and source.startswith('import ')
           and source.count('\nnamespace ' + module + '\n') == 1
@@ -591,3 +596,75 @@ def prepare_reviewed_physical_whole_norm_kernel_request_v2(
 
 
 __all__ += ['prepare_reviewed_physical_whole_norm_kernel_request_v2']
+
+
+def prepare_source_bound_nested_fol_kernel_request_v2(
+        project, *, projection, stdout_raw, stderr_raw, expected_projection_sha256,
+        expected_realization_sha256, expected_stdout_sha256, expected_stderr_sha256,
+        theorem, expected_unit_id, expected_definition_unit_ids, bounds):
+    """Plan the complete conditional FOL proposition from a pinned nested capture.
+
+    The caller selects the norm and its two definition units in dependency
+    order. A retained type observation supplies a target for a future check.
+    It cannot supply a successful backend result or observed resource usage.
+    """
+    from . import legal_corpus_definition_use_preservation_kernel_claims_v2 as owner
+    from . import legal_corpus_shared_lake as shared
+    from ..ir_core import protocols
+
+    proposed = _bounds_snapshot(bounds)
+    _need(type(expected_unit_id) is str and bool(expected_unit_id)
+          and type(expected_definition_unit_ids) is tuple and len(expected_definition_unit_ids) == 2
+          and all(type(key) is str and key for key in expected_definition_unit_ids)
+          and len({expected_unit_id, *expected_definition_unit_ids}) == 3,
+          'distinct norm, dependent definition and governing definition required')
+    checked = owner.validate_source_bound_nested_fol_kernel_claim_v2(
+        projection, project, stdout_raw, stderr_raw, theorem=theorem,
+        expected_projection_sha256=expected_projection_sha256,
+        expected_realization_sha256=expected_realization_sha256,
+        expected_stdout_sha256=expected_stdout_sha256, expected_stderr_sha256=expected_stderr_sha256)
+    # Bind the exact document consumed here as well as the frozen storage.
+    # A changed conversion method must not relabel either open binder.
+    wire = _wire(checked.to_dict())
+    _need(_sha(wire) == expected_projection_sha256, 'nested projection document differs from verified bytes')
+    doc = _parse(wire)
+    claim, = checked.claims
+    obligation, = claim.obligations
+    context = doc['kernel_context']
+    units = (doc['norm'], doc['source_definition'], doc['governing_definition'])
+    _need(tuple(row['unit_id'] for row in units) == (expected_unit_id, *expected_definition_unit_ids)
+          and tuple(row['source_occurrence_cid'] for row in units) == claim.source_refs
+          and claim.declaration_id == theorem and not claim.assumptions and not obligation.assumption_ids
+          and len(context['quantified_source_definition_premises']) == 2,
+          'selected nested theorem or ordered definition sources differ')
+    # The projection also commits to the capture provenance. Two byte-distinct
+    # captures can describe the same claim and obligation.
+    payload = {
+        'schema': 'legal-corpus-source-bound-nested-fol-kernel-request/v1',
+        'encoding': ENCODING, 'theorem_name': theorem,
+        'kernel_proposition_json': claim.statement,
+        'kernel_statement_sha256': context['kernel_statement_sha256'],
+        'kernel_context': context, 'kernel_context_sha256': doc['kernel_context_sha256'],
+        'kernel_projection_sha256': expected_projection_sha256,
+        'norm_unit_id': expected_unit_id, 'source_definition_unit_ids': list(expected_definition_unit_ids),
+        'source_refs': list(claim.source_refs), 'fixture_only': doc['fixture_only'],
+        'retained_capture_provenance': doc['retained_capture_provenance'],
+        'external_assumption_count': 0, 'premises_remain_quantified': True,
+        'resource_policy': RESOURCE_POLICY, 'dispatch_qualified': False,
+        'execution_profile_qualified': False, 'authority': AUTHORITY,
+        'training_mask': 0, 'evaluation_gold_mask': 0,
+    }
+    identity = _sha(_wire({'payload': payload, 'claim': claim.digest,
+                           'obligation': obligation.digest, 'bounds': proposed}))
+    request = protocols.BackendRequest.for_claim(
+        claim, obligation.obligation_id, request_id='planned_nested_fol:' + identity,
+        query_kind=protocols.QueryKind.THEOREM_PROOF, bounds=protocols.ExecutionBounds(**proposed),
+        requested_backend_id=BACKEND_ID, payload=payload)
+    _need(owner.projection_sha256(projection) == owner.projection_sha256(checked) == expected_projection_sha256
+          and shared.reviewed_preservation_corpus_sha256(project) == expected_realization_sha256
+          and _bounds_snapshot(bounds) == proposed,
+          'nested theorem inputs changed during request preparation')
+    return request
+
+
+__all__ += ['prepare_source_bound_nested_fol_kernel_request_v2']

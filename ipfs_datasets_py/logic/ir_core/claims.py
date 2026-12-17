@@ -119,7 +119,7 @@ def stable_digest(value: Mapping[str, Any]) -> str:
 
 
 def _unique_text_tuple(values: Sequence[str], field_name: str) -> tuple[str, ...]:
-    if isinstance(values, (str, bytes, bytearray)):
+    if not isinstance(values, Sequence) or isinstance(values, (str, bytes, bytearray, Mapping)):
         raise ClaimValidationError(f"{field_name} must be a sequence of strings")
     normalized = tuple(_require_text(value, field_name) for value in values)
     if len(normalized) != len(set(normalized)):
@@ -196,7 +196,7 @@ class Assumption:
         return cls(
             assumption_id=value.get("assumption_id", ""),
             statement=value.get("statement", ""),
-            source_refs=tuple(value.get("source_refs", ())),
+            source_refs=value.get("source_refs", ()),
             metadata=FrozenMap(value.get("metadata", {})),
             schema_version=value.get("schema_version", IR_ASSUMPTION_SCHEMA_VERSION),
         )
@@ -275,9 +275,9 @@ class ProofObligation:
         return cls(
             obligation_id=value.get("obligation_id", ""),
             statement=value.get("statement", ""),
-            assumption_ids=tuple(value.get("assumption_ids", ())),
+            assumption_ids=value.get("assumption_ids", ()),
             logic_family=value.get("logic_family", "unspecified"),
-            source_refs=tuple(value.get("source_refs", ())),
+            source_refs=value.get("source_refs", ()),
             metadata=FrozenMap(value.get("metadata", {})),
             schema_version=value.get("schema_version", IR_OBLIGATION_SCHEMA_VERSION),
         )
@@ -403,7 +403,7 @@ class IRClaim:
             obligations=tuple(ProofObligation.from_dict(item) for item in obligations),
             domain=value.get("domain", "shared"),
             declaration_id=value.get("declaration_id", ""),
-            source_refs=tuple(value.get("source_refs", ())),
+            source_refs=value.get("source_refs", ()),
             metadata=FrozenMap(value.get("metadata", {})),
             schema_version=value.get("schema_version", IR_CLAIM_SCHEMA_VERSION),
         )

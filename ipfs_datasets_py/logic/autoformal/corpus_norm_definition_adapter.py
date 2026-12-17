@@ -732,7 +732,7 @@ def _reviewed_graph_pins(owner):
 
 
 def _reviewed_graph_schedule(*, component_id, interpretation_id, units, definition_uses,
-                             cross_reference_unit_ids):
+                             cross_reference_unit_ids, nested_definition_uses):
     """Schedule stable addresses and the companion records that support them."""
     nodes, edges = [], []
 
@@ -781,6 +781,14 @@ def _reviewed_graph_schedule(*, component_id, interpretation_id, units, definiti
         edge(assertions[use["use_unit_id"]], assertions[definition],
              "USES_DEFINITION", use_key, admission_key, ordinal=ordinal)
 
+    # A definition body can depend on another selected definition. Its
+    # typed occurrences are recorded on both ASTs, not in the signed list
+    # of direct norm uses. Keep their ordinals and process evidence separate.
+    for use in nested_definition_uses:
+        source, target = use["use_unit_id"], use["definition_unit_id"]
+        edge(assertions[source], assertions[target], "USES_DEFINITION",
+             ("ast", source), ("ast", target), admission_key)
+
     for ordinal, origin in enumerate(cross_reference_unit_ids):
         cross_key = ("cross_reference", ordinal)
         target = node("expression", component_id + ":cross-reference:" + str(ordinal),
@@ -794,13 +802,17 @@ def _reviewed_graph_schedule(*, component_id, interpretation_id, units, definiti
 
 
 def prepare_reviewed_norm_graph_entity_selectors_v1(*, component_id, interpretation_id, units,
-                                                      definition_uses, cross_reference_unit_ids):
+                                                      definition_uses, cross_reference_unit_ids,
+                                                      nested_definition_uses=None):
     """Prepare unsigned entity selectors from a caller's proposed graph structure.
 
     Node indices address the returned node list. The scope singleton uses a
     null stable ID until admission supplies its record identity. Citations
     retain their declared origin order without needing the future signed
-    crosswalk digest. The result carries no source, review or admission record.
+    crosswalk digest. Optional nested uses name the same three fields as
+    direct uses, with a dependent definition and a selected parent. Parents
+    alone imply no typed match. Only complete signed replay can establish
+    the actual applications. These selectors carry no admission record.
     """
     from . import legal_graph_dependencies as dependencies
     from . import legal_graph_review as review
@@ -814,7 +826,8 @@ def prepare_reviewed_norm_graph_entity_selectors_v1(*, component_id, interpretat
 
     _check_pure()
     proposal = contracts.clone_json({"component_id": component_id, "interpretation_id": interpretation_id,
-        "units": units, "definition_uses": definition_uses, "cross_reference_unit_ids": cross_reference_unit_ids})
+        "units": units, "definition_uses": definition_uses, "cross_reference_unit_ids": cross_reference_unit_ids,
+        "nested_definition_uses": [] if nested_definition_uses is None else nested_definition_uses})
     units, definition_uses = proposal["units"], proposal["definition_uses"]
     cross_reference_unit_ids = proposal["cross_reference_unit_ids"]
     _need(type(units) is list and 3 <= len(units) <= 16, "bounded proposed unit population required")
@@ -872,6 +885,23 @@ def prepare_reviewed_norm_graph_entity_selectors_v1(*, component_id, interpretat
     _need(len(norms) >= 2 and definitions == {definition for definition, _ in applied}
           and norms == {target for _, target in applied},
           "complete proposed definition and distinct normative uses required")
+    # Nested uses refine existing parent links. They can neither introduce
+    # new dependencies nor satisfy the direct normative use requirement.
+    parents = {unit["unit_id"]: unit["parent_unit_ids"] for unit in units}
+    nested = proposal["nested_definition_uses"]
+    _need(type(nested) is list and len(nested) <= sum(map(len, parents.values())),
+          "bounded proposed nested definition uses required")
+    for use in nested:
+        contracts.require_keys(use, {"definition_unit_id", "defined_predicate", "use_unit_id"},
+                               "proposed nested definition use")
+        definition = identity(use["definition_unit_id"], "definition_unit_id")
+        target = identity(use["use_unit_id"], "use_unit_id")
+        symbol = contracts.require_text(use["defined_predicate"], "defined_predicate")
+        _need(target in definitions and definition in parents[target]
+              and definition_symbols.get(definition) == symbol,
+              "nested use requires a definition and its declared parent with the same predicate")
+        _need((target, symbol) not in governed, "duplicate or competing nested definition use")
+        governed.add((target, symbol))
     _need(not dependencies._cycles(by_id, dependency_edges), "cyclic proposed governing dependency")
     _need(all(type(origin) is str and origin in by_id for origin in cross_reference_unit_ids),
           "proposed cross reference names another source unit")
@@ -931,11 +961,15 @@ def _reviewed_graph_project(admission, assessment_inputs, admission_sha256, pins
     admitted_units = {row["unit_id"]: row for row in admission["units"]}
     records = {("admission", None): admission_record, ("scope", None): scope,
                ("interpretation", None): interpretation}
-    units = []
+    units, nested_uses = [], []
     for unit in declaration["units"]:
         identity, version, occurrence = unit["unit_id"], unit["source_version"], unit["occurrence"]
         current = admitted_units[identity]
         ir = current["canonical_ir"]
+        if current["kind"] == "definition":
+            # Admission mirrors each link. Only its dependent emits an edge,
+            # even when the defined predicate occurs at several typed paths.
+            nested_uses.extend(use for use in ir["definition_uses"] if use["use_unit_id"] == identity)
         # Rich typed ASTs remain in their existing canonical JSON companion
         # pattern: no nesting-limit increase or unary/flat-rule conversion.
         ast_raw = cid_utils.canonical_dag_json_bytes(ir)
@@ -987,7 +1021,7 @@ def _reviewed_graph_project(admission, assessment_inputs, admission_sha256, pins
         records["cross_reference", ordinal] = record
     node_schedule, edge_schedule = _reviewed_graph_schedule(
         component_id=declaration["component_id"], interpretation_id=declaration["interpretation_id"],
-        units=units, definition_uses=declaration["definition_uses"],
+        units=units, definition_uses=declaration["definition_uses"], nested_definition_uses=nested_uses,
         cross_reference_unit_ids=[ref["from_unit_id"] for ref in declaration["cross_references"]])
     nodes = [
         graphs.build_node(node_type=kind,

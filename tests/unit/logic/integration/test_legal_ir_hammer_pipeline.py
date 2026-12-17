@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+
 from ipfs_datasets_py.logic.integration.reasoning.hammer import (
     CallableHammerBackendRunner,
     HammerBackendResult,
     HammerBackendStatus,
+    HammerGoal,
+    HammerPipeline,
     HammerVerification,
 )
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer import (
     LEGAL_IR_HAMMER_REPORT_SCHEMA_VERSION,
     LegalIRHammerConfig,
+    LegalIRHammerRunner,
     run_legal_ir_hammer,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_ir import (
@@ -112,6 +120,81 @@ def test_legal_ir_hammer_runner_emits_trusted_guidance_for_obligations() -> None
     ]
 
 
+@pytest.mark.parametrize("delivery", ["router", "pipeline"])
+@pytest.mark.parametrize("change", ["matching", "legacy-metadata", "statement", "obligation", "formula"])
+def test_hammer_guidance_requires_the_returned_proof_to_match_the_selected_obligation(delivery, change):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import generate_legal_ir_proof_obligations
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import LegalIRProofRouter, ProofRoutingPolicy
+
+    document = _document()
+    checked = next(obligation for obligation in generate_legal_ir_proof_obligations(document)
+                   if obligation.kind == "knowledge_graph_edge_typing")
+    selected = checked
+    if change == "statement":
+        selected = replace(selected, statement=checked.statement.replace("object:agency", "object:court"))
+        assert selected.statement != checked.statement
+    elif change == "obligation":
+        selected = replace(selected, obligation_id="another-reviewed-obligation")
+    elif change == "formula":
+        selected = replace(selected, formula_id="another-reviewed-formula")
+
+    metadata = {} if change == "legacy-metadata" else {
+        "obligation_id": checked.obligation_id,
+        "input_formula_id": checked.formula_id,
+    }
+    pipeline = HammerPipeline(backends=[])
+    proof = LegalIRProofRouter(pipeline, policy=ProofRoutingPolicy(
+        required_trust="deterministic", enabled_routes=("deterministic_graph",),
+    )).route(checked, HammerGoal(checked.statement, metadata=metadata), (), sample_or_document=document)
+    assert proof.trust_satisfied
+
+    if delivery == "router":
+        options = {"proof_router": SimpleNamespace(pipeline=pipeline, route=lambda *args, **kwargs: proof)}
+    else:
+        options = {"pipeline": SimpleNamespace(backends=[], prove=lambda *args: proof.hammer_result)}
+    runner = LegalIRHammerRunner(config=LegalIRHammerConfig(staged_routing=False), **options)
+    try:
+        report = runner.prove(document, obligations=[selected], premises=[])
+    except ValueError as error:
+        if selected == checked:
+            raise
+        assert str(error) == "returned proof does not match the selected obligation"
+    else:
+        assert selected == checked, {
+            "proved": report.proved_count,
+            "trusted": report.trusted_count,
+            "receipt_obligation": report.reconstruction_receipts[0].obligation_id,
+            "receipt_formula": report.reconstruction_receipts[0].input_formula_id,
+        }
+        assert report.proved_count == report.trusted_count == 1
+        receipt, = report.reconstruction_receipts
+        assert receipt.obligation_id == checked.obligation_id
+        assert receipt.input_formula_id == checked.formula_id
+
+
+@pytest.mark.parametrize("conflicting", [False, True], ids=["annotation", "foreign-proof-ids"])
+def test_hammer_guidance_keeps_the_selected_identity_when_candidate_metadata_is_added(conflicting):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import generate_legal_ir_proof_obligations
+
+    document = _document()
+    selected = next(obligation for obligation in generate_legal_ir_proof_obligations(document)
+                    if obligation.kind == "knowledge_graph_edge_typing")
+    extra = {"case_label": "local graph fixture"}
+    if conflicting:
+        extra.update(obligation_id="another-reviewed-obligation",
+                     proof_obligation_ids=["another-reviewed-obligation"])
+    runner = LegalIRHammerRunner(config=LegalIRHammerConfig(
+        required_trust_level="deterministic", enabled_proof_routes=("deterministic_graph",),
+    ), backends=[])
+    report = runner.prove(document, obligations=[selected], premises=[], extra_candidate_metadata=extra)
+    guidance, = report.artifacts
+    receipt, = report.reconstruction_receipts
+    assert guidance.trusted
+    assert guidance.obligation_id == receipt.obligation_id == selected.obligation_id
+    assert guidance.proof_obligation_ids == [selected.obligation_id]
+    assert guidance.metadata["case_label"] == extra["case_label"]
+
+
 def test_legal_ir_hammer_runner_can_require_kernel_verified_reconstruction() -> None:
     calls = []
 
@@ -142,3 +225,44 @@ def test_legal_ir_hammer_runner_can_require_kernel_verified_reconstruction() -> 
     assert len(calls) == 2
     assert all(artifact.proof_checked for artifact in report.artifacts)
     assert all(artifact.reconstruction_status == "verified" for artifact in report.artifacts)
+
+
+@pytest.mark.parametrize("delivery", ["router", "pipeline"])
+@pytest.mark.parametrize("different_document", [False, True])
+def test_returned_proof_cannot_cross_documents_with_an_identical_edge(delivery, different_document):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import generate_legal_ir_proof_obligations
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import LegalIRProofRouter, ProofRoutingPolicy
+
+    edge = {"subject": "f1", "predicate": "actor", "object": "agency"}
+    original = {
+        "document_id": "shared", "frame_logic": {"triples": [edge]},
+        "formulas": [{"formula_id": "f1", "operator": {"family": "deontic", "symbol": "shall"},
+                      "predicate": {"name": "notify", "arguments": ["agency"]}}],
+    }
+    other = {**original, "frame_logic": {"triples": [edge, dict(edge)]}}
+
+    def first(document):
+        return next(item for item in generate_legal_ir_proof_obligations(document)
+                    if item.kind == "knowledge_graph_edge_typing")
+
+    checked = first(original)
+    current = other if different_document else original
+    selected = first(current)
+    assert selected.obligation_id == checked.obligation_id and selected.statement == checked.statement
+    assert (checked.metadata["document_hash"] != selected.metadata["document_hash"]) == different_document
+    pipeline = HammerPipeline(backends=[])
+    proof = LegalIRProofRouter(pipeline, policy=ProofRoutingPolicy(
+        required_trust="deterministic", enabled_routes=("deterministic_graph",),
+    )).route(checked, HammerGoal(checked.statement, metadata=dict(checked.metadata)), (),
+             sample_or_document=original)
+    assert proof.trust_satisfied
+    if delivery == "router":
+        options = {"proof_router": SimpleNamespace(pipeline=pipeline, route=lambda *args, **kwargs: proof)}
+    else:
+        options = {"pipeline": SimpleNamespace(backends=[], prove=lambda *args: proof.hammer_result)}
+    runner = LegalIRHammerRunner(config=LegalIRHammerConfig(staged_routing=False), **options)
+    if different_document:
+        with pytest.raises(ValueError, match="returned proof does not match"):
+            runner.prove(current, obligations=[selected], premises=[])
+    else:
+        assert runner.prove(current, obligations=[selected], premises=[]).proved_count == 1

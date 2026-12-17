@@ -9075,3 +9075,70 @@ def test_source_bound_physical_modal_live_domain_requires_original_handle_and_no
             load(object(), (), None, None, None, None, **request, **planned,
                  expected_receipt_sha256="0" * 64, expected_packet_sha256="0" * 64, expected_binary_sha256={})
     assert not output.exists()
+
+
+def test_source_bound_physical_modal_plans_quantified_request_without_native_dispatch(
+        source_bound_physical_modal_native_case, tmp_path):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_preservation_kernel_requests_v2 as planner,
+    )
+    from ipfs_datasets_py.logic.ir_core import claims, protocols
+
+    operands, options = source_bound_physical_modal_native_case
+    preparation = operands[0]
+    manifest = preparation.to_dict()
+    entry, = [row for row in manifest["theorem_bindings"]
+              if row["binding"].get("pointwise_modal_congruence_premise_required") is True]
+    binding = entry["binding"]
+    assert binding["source_definition_premise_all_times"] is True
+    assert binding["desired_equivalence_hypothesis"] is False
+    theorem = entry["theorem"]
+    unit = next(row for row in manifest["units"] if row["unit_id"] == binding["unit_id"])
+    definition = next(row for row in manifest["units"]
+                      if row["unit_id"] == manifest["selection"]["definition_unit_id"])
+    bounds = protocols.ExecutionBounds()
+
+    claim, request = planner.prepare_reviewed_physical_whole_norm_kernel_request_v2(
+        *operands, expected_theorem=theorem, expected_unit_id=unit["unit_id"], bounds=bounds, **options)
+
+    assert type(claim) is claims.IRClaim
+    assert type(request) is protocols.BackendRequest
+    obligation, = claim.obligations
+    payload = request.to_dict()["payload"]
+    context = payload["context"]
+    proposition = payload["proposition_source"]
+    assert request.query_kind is protocols.QueryKind.THEOREM_PROOF and request.bounds == bounds
+    assert request.claim_digest == claim.digest and request.obligation_digest == obligation.digest
+    assert request.declaration_id == claim.declaration_id == context["theorem"] == theorem
+    assert claim.statement == obligation.statement == proposition
+    assert claim.assumptions == obligation.assumption_ids == request.assumption_ids == ()
+    assert claim.source_refs == (unit["source_occurrence_cid"], definition["source_occurrence_cid"])
+    assert context["theorem_binding"] == binding
+    assert context["unit"]["complete_ir_sha256"] == unit["complete_ir_sha256"]
+    assert context["source_definition"]["complete_ir_sha256"] == definition["complete_ir_sha256"]
+    assert context["physical_request_sha256"] == options["expected_physical_request_sha256"]
+    assert context["physical_context_sha256"] == manifest["physical_context_sha256"]
+    assert context["graph_sha256"] == options["expected_graph_sha256"]
+    assert context["admission_sha256"] == options["expected_admission_sha256"]
+    assert context["realization_sha256"] == options["expected_realization_sha256"]
+    assert context["proposition_utf8_sha256"] == sha(proposition.encode("utf-8"))
+    assert "(∀ u : Nat," in proposition
+    assert definition["instance_module"] + ".typedSourceAst LegalRelationalAstPreservation.emptyEnvironment u) →" in proposition
+    assert "∀ (key : String) (left right : Nat → Prop) (u : Nat)" in proposition
+    assert "(∀ v : Nat, left v ↔ right v) → (" in proposition
+    assert payload["premise_remains_quantified"] is True
+    assert payload["elaborated_type_verified"] is payload["dispatch_qualified"] is payload["execution_profile_qualified"] is False
+    assert payload["resource_policy"]["requested_bounds_are_measurements"] is False
+    assert payload["authority"] and all(value is False for value in payload["authority"].values())
+    assert payload["training_mask"] == payload["evaluation_gold_mask"] == 0
+
+    planned = dict(planned_request=request, expected_planned_request_sha256=request.digest)
+    output = tmp_path / "must-not-dispatch"
+    with pytest.raises(ValueError, match="whole-project observation without a planned request"):
+        native.build_verified_reviewed_physical_definition_realization_native_v2(
+            *operands, lake_executable="/not-dispatched/lake", output_directory=output, **options, **planned)
+    with pytest.raises(ValueError, match="whole-project observation without a planned request"):
+        native.load_verified_reviewed_physical_definition_realization_native_v2(
+            object(), (), *operands, expected_receipt_sha256="0" * 64, expected_packet_sha256="0" * 64,
+            expected_binary_sha256={}, **options, **planned)
+    assert not output.exists()
