@@ -68,6 +68,30 @@ def predicted_span(text, literal, diagnostic):
     return {"start_char": start, "end_char": end, "source_text": literal, "canonical_value": literal}
 
 
+def _calendar_may(source, start, end):
+    """Exclude date spellings at one known cue interval. No modal is inferred."""
+    if source[start:end].lower() != "may":
+        return False
+    return bool(not multiview._contextual_modal_cue_count(_CUE_PATTERN, source)
+                or re.match(r"\s+(?:of\s+)?\d{4}\b", source[end:], re.IGNORECASE)
+                or re.search(r"\b(?:on|by|after|before|until|from|as of|through|to)\s+(?:the\s+)?"
+                             r"\d{1,2}(?:st|nd|rd|th)?(?:\s+day)?(?:\s+of)?\s+\Z",
+                             source[:start], re.IGNORECASE))
+
+
+def _validate_literal_cue(source, start, end, modality):
+    """Apply identical surface exclusions to decoded and reconstructed strings."""
+    text = source[start:end]
+    _require(text.lower() in CUES and CUES[text.lower()] == modality, "unsupported_or_inconsistent_modality_cue")
+    if modality != "F":
+        _require(re.match(r"\s+(?:not|never)\b", source[end:], re.IGNORECASE) is None,
+                 "cue_has_unmodeled_negation")
+    # Do not choose just one cue from several possible rules.
+    matches = list(_CUE_PATTERN.finditer(source))
+    _require(len(matches) == 1 and matches[0].span() == (start, end), "ambiguous_or_partial_modality_cue")
+    _require(not _calendar_may(source, start, end), "calendar_month_not_modal_permission")
+
+
 def _trigger(source, prediction, modality):
     diagnostics = prediction.get("grounding_diagnostics")
     _require(type(diagnostics) is dict and diagnostics.get("trigger_residual_enabled") is True,
@@ -80,22 +104,7 @@ def _trigger(source, prediction, modality):
     text = source[start:end]
     _require(text == trigger.get("text") and diagnostics.get("trigger_span") == [start, end]
              and diagnostics.get("trigger_text") == text, "trigger_diagnostic_span_disagreement")
-    _require(text.lower() in CUES and CUES[text.lower()] == modality, "unsupported_or_inconsistent_modality_cue")
-    if modality != "F":
-        _require(re.match(r"\s+(?:not|never)\b", source[end:], re.IGNORECASE) is None,
-                 "cue_has_unmodeled_negation")
-    # A saved pointer cannot authorize choosing one of several statutory norms.
-    matches = list(_CUE_PATTERN.finditer(source))
-    _require(len(matches) == 1 and matches[0].span() == (start, end), "ambiguous_or_partial_modality_cue")
-    if text.lower() == "may":
-        # Keep the shared bridge's month/day exclusion. Cover month/year and
-        # explicit day-first dates too. Never search for a replacement modal.
-        calendar = (not multiview._contextual_modal_cue_count(_CUE_PATTERN, source)
-                    or re.match(r"\s+(?:of\s+)?\d{4}\b", source[end:], re.IGNORECASE)
-                    or re.search(r"\b(?:on|by|after|before|until|from|as of|through|to)\s+(?:the\s+)?"
-                                 r"\d{1,2}(?:st|nd|rd|th)?(?:\s+day)?(?:\s+of)?\s+\Z",
-                                 source[:start], re.IGNORECASE))
-        _require(not calendar, "calendar_month_not_modal_permission")
+    _validate_literal_cue(source, start, end, modality)
     return {"start_char": start, "end_char": end, "source_text": text, "canonical_value": modality}
 
 
@@ -421,8 +430,13 @@ def ground_wording_options(terms):
     actor, action, obj = (first[k] for k in ("actor", "action", "object"))
     _require(all(v and v == v.strip() for v in (actor, action, obj))
              and not any(c.isspace() for c in action), "expected_contiguous_ground_profile")
-    options = [" ".join((actor, cue, action, obj)) + "."
-               for cue, modality in CUES.items() if modality == first["modality"]]
+    options = []
+    start = len(actor) + 1
+    for cue, modality in CUES.items():
+        if modality == first["modality"]:
+            option = " ".join((actor, cue, action, obj)) + "."
+            _validate_literal_cue(option, start, start + len(cue), modality)
+            options.append(option)
     _require(bool(options), "unsupported_ground_modality")
     return options
 

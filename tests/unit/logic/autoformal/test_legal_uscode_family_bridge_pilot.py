@@ -781,3 +781,35 @@ def test_recovery_enabled_only_on_explicit_flag(tmp_path, monkeypatch, option):
     assert pilot.main(args) == 0
     assert pilot.main(args + ["--recover-wording"]) == 0
     assert flags == [False, True]
+
+
+@pytest.mark.parametrize("operation,object_,reason", [
+    ("never", "retain records", "negation"),
+    ("not", "retain records", "negation"),
+    ("1,", "1934 records", "calendar"),
+    ("retain", "records when it must act", "ambiguous"),
+])
+def test_external_ground_terms_cannot_bypass_reviewer_cue_checks(operation, object_, reason):
+    # The generic family emitter permits arbitrary content-addressed
+    # constants. The inverse index profile is deliberately narrower.
+    src, ans = example(text="The agency may retain records.", cue="may", modality="P")
+    candidate = pilot.indexed_request_for_prediction(src, ans, "c"*64)
+    src_text = "The agency may " + operation + " " + object_ + "."
+    candidate["candidate"].update(source_text=src_text, source_sha256=hashlib.sha256(src_text.encode()).hexdigest())
+    rule = candidate["candidate"]["canonical_ir"]["rules"][0]
+    rule.update(action=operation, object=object_)
+    interpretation = pilot.bridge.interpretation_skeleton(candidate["candidate"])
+    interpretation.update(activation_scope=pilot.bridge.ACTIVATION_SCOPE, exception_scope=pilot.bridge.EXCEPTION_SCOPE)
+    candidate["interpretation"] = interpretation
+    binding = candidate["occurrence_bindings"][0]
+    binding.update(source_text=src_text, end_char=len(src_text))
+    start = len("The agency may ")
+    for name, value in (("action", operation), ("object", object_)):
+        binding["facets"][name].update(start_char=start, end_char=start+len(value), source_text=value, canonical_value=value)
+        start += len(value) + 1
+    terms = []
+    for family in pilot.FAMILIES:
+        report = pilot.bridge.prepare_source_family(**candidate, family=family)
+        terms.append({k: report[k] for k in ("family", "lean_body", "symbol_table")})
+    with pytest.raises(ValueError, match=reason):
+        pilot.ground_wording_options(terms)
