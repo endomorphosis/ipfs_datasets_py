@@ -1,5 +1,31 @@
 # Current handoff
 
+## Check compiled countermodels and measure typed facets
+
+Calendar readback checks complete native dependency reports on both output
+streams. A matching empty-axiom report cannot establish equivalence when
+another report conflicts with it. This uses the same dependency parser as
+the corpus and typed-preservation verifiers.
+
+The native flat scenario fixture tests only pinned compiled modules after
+removing the generated source project. Six axiom-free witnesses
+distinguish modal labels, an obligation from the observed action, actor
+and object order, two guards sharing a predicate name, an active waiver,
+and a response at a deadline boundary. A separate Lean run rejects the
+authored false claim that a response two ticks later lies in a one-tick
+window. The witnesses establish these distinctions under their explicit
+fixture interpretations.
+
+Call `score_flat_compiled_reference_batch` with
+`measure_typed_facets=True` to compare all seven typed fields in rule
+declaration order and count missing or added qualifier occurrences by
+rule. Unavailable and non-preserving readbacks receive zero facet credit
+within the built roster. For a full source population, retain sources
+without a built selection in the outer denominator. The retained census
+reports both denominators and the frozen method selections.
+
+[Native witnesses, conflicting-report regression, and facet census](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/flat-compiled-countermodels-fEWvfbTb/CLOSED-flat-countermodels-and-facet-scoring.json)
+
 ## Reparse controlled prose recovered from compiled Lean
 
 Select `compiled-flat-deontic-prose-replay/v1` on

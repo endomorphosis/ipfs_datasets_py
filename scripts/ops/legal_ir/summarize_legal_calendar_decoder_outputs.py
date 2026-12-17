@@ -14,7 +14,7 @@ import unicodedata
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from scripts.ops.legal_ir.summarize_legal_qualified_decoder_outputs import (
-    read, read_ref, sha, digest, require, compare_ir)
+    FACETS, QUALIFIERS, read, read_ref, sha, digest, require, compare_ir)
 from scripts.ops.legal_ir.compare_legal_decoder_architectures import write
 
 POLICY = "synthetic-activation-waiver-gregorian-calendar/v1"
@@ -200,13 +200,18 @@ def normalized_prose_token_loss(predicted, reference):
     return previous[-1] / max(1, len(output))
 
 
-def _render_flat_ir(ir, *, allow_unavailable=False):
+def _flat_rules(ir):
     from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRule
-    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
 
     require(type(ir) is dict and set(ir) == {"rules"} and type(ir["rules"]) is list
             and 1 <= len(ir["rules"]) <= 64, "canonical flat prose rule inventory required")
-    rules = tuple(CanonicalRule.from_dict(rule) for rule in ir["rules"])
+    return tuple(CanonicalRule.from_dict(rule) for rule in ir["rules"])
+
+
+def _render_flat_ir(ir, *, allow_unavailable=False):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
+
+    rules = _flat_rules(ir)
     try:
         return "\n".join(map(decompile_rule, rules))
     except ValueError:
@@ -215,7 +220,8 @@ def _render_flat_ir(ir, *, allow_unavailable=False):
         return None
 
 
-def score_flat_compiled_reference_batch(build_ref, readback_ref, target_ref, *, measure_normalized_prose=False):
+def score_flat_compiled_reference_batch(
+        build_ref, readback_ref, target_ref, *, measure_normalized_prose=False, measure_typed_facets=False):
     """Join three independently pinned reports for authored-reference evaluation.
 
     The trusted runner's build and readback references must be selected before
@@ -225,10 +231,13 @@ def score_flat_compiled_reference_batch(build_ref, readback_ref, target_ref, *, 
     carries no statutory or training authority. Optional normalized prose
     loss compares deterministic renderings and includes every built row.
     Failed or non-preserving readback and unavailable plain renderings in
-    the controlled profile receive unit loss. Missing candidates outside the
-    build roster are the caller's responsibility.
+    the controlled profile receive unit loss. Optional typed-facet scoring
+    compares exact field values in declaration order on every built row.
+    Failed or non-preserving readback receives no facet credit. Missing
+    candidates outside the build roster are the caller's responsibility.
     """
     require(type(measure_normalized_prose) is bool, "normalized prose measurement requires a Boolean")
+    require(type(measure_typed_facets) is bool, "typed facet measurement requires a Boolean")
     build, readback = read_ref(build_ref), read_ref(readback_ref)
     candidates, recovered_rows = _completed_flat_readback(build, readback)
     controlled = readback["profile"] == _FLAT_REPLAY_PROFILE
@@ -255,6 +264,15 @@ def score_flat_compiled_reference_batch(build_ref, readback_ref, target_ref, *, 
         row = {"id": identity, "module": built["module"], "source_sha256": built["source_sha256"],
                "readback_status": recovered["status"], "emitted_ir_preserved": preserves,
                "exact_authored_reference_match": exact}
+        if measure_typed_facets:
+            require([rule.to_dict() for rule in _flat_rules(expected)] == expected["rules"],
+                    "typed facet reference rules must already be canonical")
+            if preserves:
+                require([rule.to_dict() for rule in _flat_rules(ir)] == ir["rules"],
+                        "typed facet recovered rules must already be canonical")
+            comparison = compare_ir(ir if preserves else None, expected)
+            del comparison["exact_authored_reference_match"]
+            row.update(comparison)
         if measure_normalized_prose:
             target_prose = _render_flat_ir(expected, allow_unavailable=controlled)
             observed_prose = recovered.get("normalized_prose")
@@ -273,6 +291,13 @@ def score_flat_compiled_reference_batch(build_ref, readback_ref, target_ref, *, 
               "readback": readback_ref, "target_reference": target_ref,
               "references_opened_after_readback_verification": True,
               "source_semantics_verified": False, "admitted": False, "proof_authority": False}
+    if measure_typed_facets:
+        report["typed_facets"] = {
+            "rows": len(results),
+            "facet_exact_counts": {field: sum(row["facet_matches"][field] for row in results) for field in FACETS},
+            **{name: {field: sum(row[name][field] for row in results) for field in QUALIFIERS}
+               for name in ("omitted_reference_qualifiers", "additional_predicted_qualifiers")},
+        }
     if measure_normalized_prose:
         report["normalized_prose"] = {"rows": len(results), "failed_readback_loss": 1.,
             "mean_token_loss": fsum(row["normalized_prose_token_loss"] for row in results) / len(results)}

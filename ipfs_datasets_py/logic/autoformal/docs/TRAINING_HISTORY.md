@@ -1,5 +1,32 @@
 # Training and experiment history
 
+## Verify scenario distinctions and score typed fields
+
+The retained 236 compiled flat entries passed controlled-prose replay
+again under the stricter dependency parser. Their authored-reference
+exact results, facet counts, and qualifier occurrence counts matched the
+earlier compiled readbacks. Every compiled candidate in these two
+fictional object-presence panels matched the authored modality, condition,
+exception and temporal fields. The references in these panels have no
+temporal clauses. The native deadline witnesses use a separate fixture.
+
+On the 32 fresh fictional sources, object matches increased from 15 to 24
+and action matches from 14 to 22 between the fixed frozen ranker and the
+alternate refit. Both condition and exception exact counts increased from
+19 to 28, with abstentions decreasing from 13 to four. All authored
+qualifier omissions in these selected results came from abstentions. The
+genuine swapped-qualifier control places checked conditions, exceptions,
+and deadlines on the wrong rule and receives no exact credit for those
+fields.
+
+Six axiom-free Lean witnesses cover factual scenario distinctions on
+11 separately built fictional flat rules. One intentionally false
+shorter-deadline claim was rejected by the kernel. These finite
+interpretations make the fixture expectations explicit. The experiments
+made no weight updates or reviewed statutory adjudications.
+
+[Compiled replay, full-denominator facet counts and separate proof checks](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/flat-compiled-countermodels-fEWvfbTb/CLOSED-flat-countermodels-and-facet-scoring.json)
+
 ## Replay compiled flat rules through source-withheld controlled prose
 
 Replayed the two retained fictional object-presence cohorts from the

@@ -836,7 +836,7 @@ def test_calendar_readback_refuses_unbound_or_noncompiled_artifacts_before_launc
                                         lake_executable="/unused/lake", toolchain="leanprover/lean4:v4.34.1")
 
 
-def test_real_lake_roundtrips_flat_norms_with_only_compiled_artifacts(tmp_path):
+def test_real_lake_roundtrips_flat_norms_with_only_compiled_artifacts(tmp_path, monkeypatch):
     lake = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
     if not lake:
         pytest.skip("set explicit installed Lake executable")
@@ -928,6 +928,125 @@ def test_real_lake_roundtrips_flat_norms_with_only_compiled_artifacts(tmp_path):
     assert 'Norm: "archivist" may "inspect" "".' in replay["rows"][0]["controlled_prose"]
     assert 'Temporal: "within 10 days".' in replay["rows"][1]["controlled_prose"]
     assert 'Temporal: "for at least 2 hours".' in replay["rows"][2]["controlled_prose"]
+
+    from ipfs_datasets_py.logic.autoformal import _legal_calendar_readback as owner
+
+    run = owner._run
+    for stream in ("stdout", "stderr"):
+        def conflicting_report(*args, **kwargs):
+            completed = run(*args, **kwargs)
+            if args[1] == "CheckCalendar.lean":
+                line = "'calendarReadback0000_00' depends on axioms: [sorryAx]\n"
+                return replace(completed, **{stream: getattr(completed, stream) + "\n" + line})
+            return completed
+
+        with monkeypatch.context() as patch:
+            patch.setattr(owner, "_run", conflicting_report)
+            with pytest.raises(RuntimeError, match="lacks exact axiom-free kernel checks"):
+                gate.readback_compiled_calendar(
+                    artifacts, expected_artifact_sha256=receipt["artifact_sha256"], lake_executable=lake,
+                    toolchain=toolchain, profile="compiled-flat-deontic-prose-replay/v1",
+                )
+
+
+def test_compiled_flat_countermodels_preserve_modal_arguments_guards_and_window(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import _legal_calendar_readback as reader
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_lake, legal_pilot_lake
+    from ipfs_datasets_py.logic.backends.process import ToolRunLimits, ToolRunRequest
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    lake = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
+    if not lake:
+        pytest.skip("set explicit installed Lake executable")
+    toolchain = "leanprover/lean4:v4.34.1"
+    entries = []
+    # This order is shared with the independently written Lean witnesses.
+    for label, fields, guards in (
+        ("obligation", {}, {}),
+        ("permission", {"modality": "P"}, {}),
+        ("prohibition", {"modality": "F"}, {}),
+        ("different-actor", {"actor": "board"}, {}),
+        ("swapped-arguments", {"actor": "record", "object": "agency"}, {}),
+        ("request", {}, {"conditions": ("request is approved",)}),
+        ("clearance", {}, {"conditions": ("clearance is approved",)}),
+        ("waiver", {}, {"exceptions": ("facility is closed",)}),
+        ("within-two", {"temporal": ["within 2 days"]}, {}),
+        ("minimum-two", {"temporal": ["for at least 2 days"]}, {}),
+        ("within-one", {"temporal": ["within 1 day"]}, {}),
+    ):
+        row = candidate("", identifier="flat-countermodel:" + label, **guards)
+        row["canonical_ir"]["rules"][0].update(fields)
+        declaration = interpreted(row)
+        formula, = declaration["formulas"]
+        for binding in formula["conditions"] + formula["exceptions"]:
+            binding["expression"]["predicate"]["name"] = "declared_qualifier"
+        if formula["temporal"]:
+            formula["temporal"].update(
+                temporal_kind="minimum_duration" if label == "minimum-two" else "within_duration",
+                quantity=1 if label == "within-one" else 2, unit="day",
+            )
+        entries.append({"candidate": row, "interpretation": declaration})
+
+    build = tmp_path / "build"
+    receipt = gate.build_qualified_legal(
+        entries, toolchain=toolchain, lake_executable=lake, output_directory=build,
+        retain_compiled_modules=True,
+    ).to_dict()
+    assert receipt["build_passed"] and receipt["manifest_coverage_passed"]
+    assert [row["candidate_id"] for row in receipt["candidates"]] == [
+        entry["candidate"]["candidate_id"] for entry in entries]
+    compiled = build / "compiled"
+    artifacts = {path.relative_to(compiled).as_posix(): path.read_bytes()
+                 for path in compiled.rglob("*.olean")}
+    _, staged, pins = reader._compiled_inputs(artifacts, receipt["artifact_sha256"])
+    rmtree(build)
+    fixture = Path(__file__).resolve().parents[3] / "fixtures" / "logic" / "FlatScenarioAudit.lean"
+    checker = fixture.read_text(encoding="utf-8")
+    false_endpoint = """
+namespace FlatScenarioAudit
+theorem falseWithinOneAtOnlyResponse :
+    Candidate0010.qualifiedLegalFormula_0 responseTrace 3 := by
+  exact ⟨rfl, rfl, 5, by decide, by decide, rfl, rfl, rfl⟩
+end FlatScenarioAudit
+"""
+    names = ["FlatScenarioAudit." + name for name in (
+        "modalitySeparation", "obligationWithoutAction", "actorAndArgumentOrder",
+        "guardLiteralSeparation", "originWaiverSeparation", "closedWithinVsShorterAndMinimum",
+    )]
+    executable, binaries, versions = legal_pilot_lake._installed_toolchain(lake, toolchain)
+    assert binaries == receipt["binary_sha256"]
+    runner = ResourceAdmittedToolRunner(cpu_slots=1, child_process_slots=1, workspace_root=tmp_path / "worker")
+    terminal = {}
+    for label, source in (("positive", checker), ("false_endpoint", checker + false_endpoint)):
+        result = runner.run(ToolRunRequest(
+            argv=(str(executable.with_name("lean")), "{workspace}/FlatScenarioAudit.lean"),
+            input_files=staged | {"FlatScenarioAudit.lean": source}, output_paths=(),
+            environment={"LEAN_PATH": ".", "LEAN_NUM_THREADS": "1"},
+            limits=ToolRunLimits(timeout_seconds=30, cpu_seconds=25, resident_memory_bytes=2 * 1024**3,
+                max_input_bytes=reader._MAX_ARTIFACT_BYTES + 64 * 1024,
+                max_output_bytes=256 * 1024, max_workspace_bytes=64 * 1024**2),
+            owned_process_observation=True,
+        ))
+        terminal[label] = result.to_dict() | {"checker_sha256": hashlib.sha256(source.encode()).hexdigest()}
+        life = result.native_lifecycle
+        assert not result.output_truncated and not result.timed_out and result.workspace_cleaned
+        assert life.leader_reaped and life.cleanup_confirmed
+        assert not life.remaining_group_members and not life.remaining_tracked_descendants
+        if label == "false_endpoint":
+            assert result.returncode == 1
+            diagnostic = result.stdout + result.stderr
+            assert "decide" in diagnostic and "5 ≤ 3 + 1" in diagnostic
+        else:
+            assert result.ok, result.stdout + result.stderr
+            observations, errors, valid = legal_corpus_lake._empty_axiom_observations(
+                result.stdout, result.stderr, names, source_overrides=dict.fromkeys(names, fixture.name))
+            assert valid and list(observations) == names, errors
+    assert all(hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest for path, digest in binaries.items())
+    evidence = {"build": receipt, "artifact_sha256": pins, "version_probes": versions,
+                "axiom_free_theorems": names, "runs": terminal, "original_source_staged": False,
+                "statutory_semantics_verified": False, "admitted": False, "proof_authority": False}
+    (tmp_path / "flat-scenario-terminal.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n",
+                                                        encoding="utf-8")
 
 
 @pytest.mark.parametrize(("source", "modality"), [

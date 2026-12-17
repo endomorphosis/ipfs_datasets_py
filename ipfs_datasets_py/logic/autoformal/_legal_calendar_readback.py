@@ -25,6 +25,7 @@ from ..legal_ir.extended_contracts import EffectiveFrom, ExtendedEffectiveDateLe
 from ..legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE, decompile_extended
 from ..TDFOL import compiler_repairs
 from ..TDFOL.compiler_repairs import TemporalDeadline
+from . import legal_corpus_lake
 
 
 INTERPRETATION = 'LegalCalendar.Interpretation'
@@ -364,7 +365,7 @@ _FLAT_PROFILES = (_FLAT_PROFILE, _FLAT_REPLAY_PROFILE)
 
 def _producer_pins(profile=_PROFILE):
     modules = (pilot, elaboration, process, resource_admission, emitters,
-               extended_compiler, extended_contracts, extended_decompiler, compiler_repairs)
+               extended_compiler, extended_contracts, extended_decompiler, compiler_repairs, legal_corpus_lake)
     if profile in _FLAT_PROFILES:
         modules += (canonical_contracts, canonical_decompiler, qualified)
     paths = [Path(__file__).resolve(), *(Path(module.__file__).resolve() for module in modules)]
@@ -606,12 +607,15 @@ def readback_compiled_calendar(
     if checks:
         checker = _check_source(modules, checks)
         checked = _run(lean, "CheckCalendar.lean", checker, staged, (), deadline, runner)
-        axioms = re.findall(r"^'([^']+)' does not depend on any axioms\s*$", checked.stdout, re.MULTILINE)
-        if axioms != [name for name, _, _ in checks]:
+        expected = [name for name, _, _ in checks]
+        observations, _, valid = legal_corpus_lake._empty_axiom_observations(
+            checked.stdout, checked.stderr, expected,
+            source_overrides=dict.fromkeys(expected, "CheckCalendar.lean"))
+        if not valid or list(observations) != expected:
             raise RuntimeError("compiled calendar readback lacks exact axiom-free kernel checks")
         execution["equivalence"] = {"source_sha256": pilot._sha(checker),
             "lifecycle": checked.native_lifecycle.to_dict(), "returncode": checked.returncode,
-            "axiom_free_theorems": axioms}
+            "axiom_free_theorems": expected}
     if any(pilot._sha(Path(path).read_bytes()) != sha for path, sha in binaries.items()):
         raise RuntimeError("calendar readback binaries changed during execution")
     if _producer_pins(profile) != producer_pins:

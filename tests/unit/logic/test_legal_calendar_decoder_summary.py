@@ -92,6 +92,7 @@ def test_compiled_equality_alone_does_not_earn_authored_reference_credit(tmp_pat
     assert [row["exact_authored_reference_match"] for row in scored["rows"]] == [True, False]
     assert scored["source_semantics_verified"] is scored["admitted"] is scored["proof_authority"] is False
     assert "normalized_prose" not in scored
+    assert "typed_facets" not in scored and all("facet_matches" not in row for row in scored["rows"])
     measured = summary.score_flat_compiled_reference_batch(
         build_ref, readback_ref, target_ref, measure_normalized_prose=True)
     assert measured["totals"] == scored["totals"]
@@ -107,9 +108,15 @@ def test_compiled_equality_alone_does_not_earn_authored_reference_credit(tmp_pat
     substituted = deepcopy(readback)
     substituted["rows"][1]["typed_ir"] = correct["canonical_ir"]
     rejected = summary.score_flat_compiled_reference_batch(
-        build_ref, changed_readback("changed-candidate.json", substituted), target_ref)
+        build_ref, changed_readback("changed-candidate.json", substituted), target_ref, measure_typed_facets=True)
     assert rejected["totals"]["readback_differs_from_emitted"] == 1
     assert rejected["rows"][1]["exact_authored_reference_match"] is False
+    assert rejected["typed_facets"]["rows"] == 2
+    assert rejected["typed_facets"]["facet_exact_counts"] == dict.fromkeys(correct["canonical_ir"]["rules"][0], 1)
+    rejected_row = rejected["rows"][1]
+    assert rejected_row["facet_matches"] == dict.fromkeys(correct["canonical_ir"]["rules"][0], False)
+    assert rejected_row["omitted_reference_qualifiers"] == {"conditions": 0, "exceptions": 0, "temporal": 1}
+    assert rejected_row["additional_predicted_qualifiers"] == {"conditions": 0, "exceptions": 0, "temporal": 0}
 
     substituted_prose = deepcopy(readback)
     substituted_prose["rows"][1]["normalized_prose"] = readback["rows"][0]["normalized_prose"]
@@ -163,10 +170,16 @@ def test_failed_compiled_reconstruction_counts_in_normalized_prose_loss(tmp_path
     build_path = build / "qualified-receipt.json"
     measured = summary.score_flat_compiled_reference_batch(
         *({"path": str(path), "sha256": summary.sha(path)} for path in (build_path, readback_path, target_path)),
-        measure_normalized_prose=True)
+        measure_normalized_prose=True, measure_typed_facets=True)
     assert [row["normalized_prose_token_loss"] for row in measured["rows"]] == [0., 1.]
     assert measured["normalized_prose"]["mean_token_loss"] == .5
     assert measured["normalized_prose"]["rows"] == 2
+    assert measured["typed_facets"]["rows"] == 2
+    assert measured["typed_facets"]["facet_exact_counts"] == dict.fromkeys(correct["canonical_ir"]["rules"][0], 1)
+    assert measured["rows"][1]["facet_matches"] == dict.fromkeys(correct["canonical_ir"]["rules"][0], False)
+    assert measured["typed_facets"]["omitted_reference_qualifiers"] == {
+        "conditions": 0, "exceptions": 0, "temporal": 1,
+    }
 
     replay = gate.readback_compiled_calendar({path: (build / "compiled" / path).read_bytes() for path in pins},
         expected_artifact_sha256=pins, lake_executable=lake, toolchain=toolchain,
@@ -197,6 +210,69 @@ def test_failed_compiled_reconstruction_counts_in_normalized_prose_loss(tmp_path
     replay_path.write_text(json.dumps(replay), encoding="utf-8")
     with pytest.raises(ValueError, match="controlled prose differs from reconstructed typed IR"):
         summary.score_flat_compiled_reference_batch(*refs()[:2], {"path": "/unopened"})
+
+
+def test_compiled_facet_scoring_identifies_qualifiers_swapped_between_rules(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_calendar_lake as gate
+
+    lake = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
+    if not lake:
+        pytest.skip("set explicit installed Lake executable")
+    toolchain = "leanprover/lean4:v4.34.1"
+    source = (
+        "Agency shall retain records within 1 day if the file is valid unless the office is closed.\n"
+        "Board shall file notices within 2 days if the notice is sealed unless the chamber is closed."
+    )
+    reference = {"rules": [
+        {"modality": "O", "actor": "Agency", "action": "retain", "object": "records",
+         "conditions": ["the file is valid"], "exceptions": ["the office is closed"], "temporal": ["within 1 day"]},
+        {"modality": "O", "actor": "Board", "action": "file", "object": "notices",
+         "conditions": ["the notice is sealed"], "exceptions": ["the chamber is closed"], "temporal": ["within 2 days"]},
+    ]}
+    swapped = deepcopy(reference)
+    qualifiers = ("conditions", "exceptions", "temporal")
+    left, right = swapped["rules"]
+    for field in qualifiers:
+        left[field], right[field] = right[field], left[field]
+    candidate = {"candidate_id": "qualifier-swap", "source_text": source,
+                 "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(), "canonical_ir": swapped}
+    build = tmp_path / "build"
+    receipt = gate.build_qualified_legal(
+        [{"candidate": candidate, "interpretation": summary.expected_interpretation(candidate)}],
+        toolchain=toolchain, lake_executable=lake, output_directory=build, retain_compiled_modules=True,
+    ).to_dict()
+    assert receipt["build_passed"]
+    pins = receipt["artifact_sha256"]
+    readback = gate.readback_compiled_calendar(
+        {path: (build / "compiled" / path).read_bytes() for path in pins},
+        expected_artifact_sha256=pins, lake_executable=lake, toolchain=toolchain,
+        profile="compiled-flat-deontic-prose-replay/v1")
+    assert readback["status"] == "passed"
+    assert readback["rows"][0]["typed_ir"] == swapped
+    assert readback["execution"]["equivalence"]["axiom_free_theorems"] == [
+        "calendarReadback0000_00", "calendarReadback0000_01",
+    ]
+    readback_path, target_path = tmp_path / "readback.json", tmp_path / "targets.json"
+    readback_path.write_text(json.dumps(readback), encoding="utf-8")
+    target_path.write_text(json.dumps({"targets": [
+        {"id": candidate["candidate_id"], "source_sha256": candidate["source_sha256"], "canonical_ir": reference,
+         "canonical_target_sha256": summary.digest(reference, ascii=True)},
+    ]}), encoding="utf-8")
+    report = summary.score_flat_compiled_reference_batch(
+        *({"path": str(path), "sha256": summary.sha(path)}
+          for path in (build / "qualified-receipt.json", readback_path, target_path)), measure_typed_facets=True)
+
+    assert report["totals"]["emitted_ir_preserved"] == report["totals"]["preserved_but_wrong"] == 1
+    assert report["totals"]["exact_reference"] == 0
+    assert report["source_semantics_verified"] is report["admitted"] is report["proof_authority"] is False
+    row, = report["rows"]
+    assert row["facet_matches"] == {field: field not in qualifiers for field in left}
+    assert row["omitted_reference_qualifiers"] == row["additional_predicted_qualifiers"] == dict.fromkeys(qualifiers, 2)
+    assert report["typed_facets"] == {
+        "rows": 1, "facet_exact_counts": {field: int(field not in qualifiers) for field in left},
+        "omitted_reference_qualifiers": dict.fromkeys(qualifiers, 2),
+        "additional_predicted_qualifiers": dict.fromkeys(qualifiers, 2),
+    }
 
 
 def test_normalized_prose_loss_uses_casefolded_unicode_tokens_and_counts_edits():
