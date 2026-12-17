@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import stat
 import subprocess
 import tempfile
 from dataclasses import asdict, dataclass, field, replace
@@ -38,6 +39,7 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder impor
 )
 from .leanstral_theorems import (
     LEGAL_IR_THEOREM_LEAN_KERNEL,
+    REGISTRY_AUDIT_PROOF,
     LeanstralTheoremRegistry,
     _BoundLeanKernelRun,
     _kernel_request,
@@ -998,8 +1000,9 @@ class LeanstralShadowRunner:
             from ipfs_datasets_py import llm_router
 
             generate = llm_router.generate_text
+        prompt = _leanstral_prompt(task)
         raw_response = generate(
-            _leanstral_prompt(task),
+            prompt,
             provider=self.config.provider,
             model_name=self.config.model,
             allow_local_fallback=False,
@@ -1026,6 +1029,7 @@ class LeanstralShadowRunner:
             validation,
         )
         artifact_path = self._write_artifact(
+            prompt=prompt,
             task=task,
             proposal=proposal,
             validation=validation,
@@ -1045,6 +1049,7 @@ class LeanstralShadowRunner:
     def _write_artifact(
         self,
         *,
+        prompt: str,
         task: LegalIRLeanTask,
         proposal: Optional[LeanstralProposal],
         validation: LeanstralProofValidation,
@@ -1055,27 +1060,81 @@ class LeanstralShadowRunner:
             return None
         directory = Path(self.config.artifact_dir).expanduser()
         directory.mkdir(parents=True, exist_ok=True)
-        path = directory / f"{task.task_id}.json"
+        latest = directory / f"{task.task_id}.json"
         payload = {
             "guidance": guidance.to_dict() if guidance else None,
+            "prompt": prompt,
             "proposal": proposal.to_dict() if proposal else None,
             "raw_response": raw_response,
             "task": task.to_dict(),
             "validation": validation.to_dict(),
         }
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=directory,
-            prefix=f".{task.task_id}.",
-            suffix=".tmp",
-            delete=False,
-        ) as handle:
-            json.dump(payload, handle, ensure_ascii=True, indent=2, sort_keys=True)
-            handle.write("\n")
-            temporary_path = Path(handle.name)
-        os.replace(temporary_path, path)
-        return str(path)
+        encoded = (json.dumps(payload, ensure_ascii=True, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        try:
+            previous = _read_shadow_artifact(latest)
+        except FileNotFoundError:
+            pass
+        else:
+            # Existing unversioned artifacts must survive the first retry.
+            _retain_shadow_artifact(latest, previous)
+        retained = _retain_shadow_artifact(latest, encoded)
+        # Keep the latest JSON path for existing directory readers. Its inode
+        # is separate from the exact result returned to this caller.
+        _publish_shadow_bytes(latest, encoded, replace_latest=True)
+        if hasattr(os, "O_DIRECTORY"):
+            descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+        return str(retained)
+
+
+def _read_shadow_artifact(path: Path) -> bytes:
+    def open_regular(name, flags):
+        return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+    with open(path, "rb", opener=open_regular) as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ValueError(f"Leanstral artifact must be a regular file: {path}")
+        return handle.read()
+
+
+def _retain_shadow_artifact(latest: Path, encoded: bytes) -> Path:
+    digest = hashlib.sha256(encoded).hexdigest()
+    retained = latest.with_name(f"{latest.stem}-{digest}.json.DATA")
+    try:
+        existing = _read_shadow_artifact(retained)
+    except FileNotFoundError:
+        _publish_shadow_bytes(retained, encoded, replace_latest=False)
+    else:
+        if existing != encoded:
+            raise ValueError(f"Leanstral observation differs from its content address: {retained}")
+    return retained
+
+
+def _publish_shadow_bytes(path: Path, encoded: bytes, *, replace_latest: bool) -> None:
+    # Use a completed private file. A competing writer can only install the
+    # same digest-addressed body, and cannot leave a partially written record.
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, prefix=".leanstral-", suffix=".tmp",
+                                         delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if replace_latest:
+            os.replace(temporary, path)
+        else:
+            try:
+                os.link(temporary, path, follow_symlinks=False)
+            except FileExistsError:
+                if _read_shadow_artifact(path) != encoded:
+                    raise ValueError(f"Leanstral observation differs from its content address: {path}")
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def validate_leanstral_proposal(
@@ -3343,8 +3402,10 @@ def _leanstral_prompt(task: LegalIRLeanTask) -> str:
         "instructions": [
             "Return strict JSON only.",
             "Return a Lean proof body beginning with by for the fixed theorem.",
-            "For these concrete UTF-8 nonemptiness and equality goals, use by decide.",
+            "For the concrete UTF-8 nonemptiness and equality goals in the main proof, use by decide.",
             "Optional theorem_proofs may map verifier theorem IDs to Lean proof bodies only.",
+            "For a registry goal beginning with LegalIR.theoremEvidenceBound, use registry_proof_example "
+            "to prove literal digest equalities with rfl and decide the remaining goals.",
             "Do not return theorem statements, Lean source files, imports, namespaces, or theorem declarations.",
             "Do not change the theorem, introduce axioms, imports, sorry, admit, or executable tactics.",
             "Rule hints are review-only and must be grounded in the supplied modal IR and source span.",
@@ -3377,6 +3438,7 @@ def _leanstral_prompt(task: LegalIRLeanTask) -> str:
             ),
         },
         "proposal_schema_version": LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
+        "registry_proof_example": REGISTRY_AUDIT_PROOF,
         "python_patch_shape": {
             "compiler_change_spec_id": "task.compiler_change_spec.spec_id",
             "summary": "short description",

@@ -871,14 +871,18 @@ def test_lean_native_registry_target_matches_only_its_generated_proposition(tmp_
     assert any("type mismatch" in message.lower() for message in refused.receipt.diagnostics)
 
 
+_NATIVE_MODAL_EVIDENCE_PROOF = "by exact ⟨⟨rfl, rfl, rfl, by decide⟩, by decide⟩"
+
+
 @pytest.mark.skipif(
     os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
     reason="explicit native Lean resource authorization required",
 )
 def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
+    from types import SimpleNamespace
     from ipfs_datasets_py.logic.modal.leanstral import (
         LEANSTRAL_PROPOSAL_SCHEMA_VERSION, LegalIRLeanTask, LeanstralProposal,
-        validate_leanstral_proposal,
+        LeanstralConfig, LeanstralShadowRunner, validate_leanstral_proposal,
     )
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
 
@@ -888,15 +892,18 @@ def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
     theorem = next(row for row in task.theorem_registry["theorems"]
                    if row["template_id"] == "modal_operator_preserved")
 
-    def validate(supplement, *, main_proof="by decide"):
-        proposal = LeanstralProposal.from_mapping({
+    def proposal_wire(supplement, main_proof):
+        return {
             "schema_version": LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
             "task_id": task.task_id,
             "target_modal_ir_hash": task.modal_ir_hash,
             "compiler_change_spec_id": task.compiler_change_spec["spec_id"],
             "proof": main_proof,
             "theorem_proofs": {theorem["theorem_id"]: supplement} if supplement is not None else {},
-        })
+        }
+
+    def validate(supplement, *, main_proof="by decide"):
+        proposal = LeanstralProposal.from_mapping(proposal_wire(supplement, main_proof))
         return validate_leanstral_proposal(
             task, proposal, proof_sample=sample,
             lean_kernel_backend=backend, lean_kernel_bounds=bounds,
@@ -905,8 +912,23 @@ def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
     main_only = validate(None)
     assert main_only.accepted, main_only.reasons
     assert len(main_only.kernel_receipts) == 1
-    checked = validate("by decide")
+    def respond_to_prompt(raw_prompt, **kwargs):
+        prompt = json.loads(raw_prompt)
+        assert prompt["task"]["task_id"] == task.task_id
+        assert prompt["registry_proof_example"] == _NATIVE_MODAL_EVIDENCE_PROOF
+        return json.dumps(proposal_wire(prompt["registry_proof_example"], "by decide"))
+
+    runner = LeanstralShadowRunner(
+        LeanstralConfig(enabled=True, artifact_dir=str(tmp_path / "shadow")),
+        llm_generate=respond_to_prompt, lean_kernel_backend=backend, lean_kernel_bounds=bounds,
+    )
+    shadow = runner.run(sample, autoencoder=SimpleNamespace(compiler_guidance_for_sample=lambda sample: {}))
+    assert shadow.proposal.theorem_proofs == {theorem["theorem_id"]: _NATIVE_MODAL_EVIDENCE_PROOF}
+    checked = shadow.validation
     assert checked.accepted, checked.reasons
+    retained = json.loads(Path(shadow.artifact_path).read_bytes())
+    assert retained["raw_response"] == shadow.raw_response
+    assert retained["validation"]["kernel_receipts"] == list(checked.kernel_receipts)
     main, extra = checked.kernel_receipts
     assert main["theorem_name"] == f"LegalIR.{task.theorem_name}"
     assert extra["theorem_name"] == f"LegalIR.{theorem['theorem_name']}"
@@ -915,13 +937,15 @@ def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
     assert main["request_digest"] != extra["request_digest"]
 
     verbose_proof = "by\n  -- Longer proof of the same generated goal.\n  decide"
-    verbose = validate("by decide", main_proof=verbose_proof)
+    verbose = validate(_NATIVE_MODAL_EVIDENCE_PROOF, main_proof=verbose_proof)
     assert verbose.accepted, verbose.reasons
     short_reward = checked.to_dict()["proof_reward"]
     long_reward = verbose.to_dict()["proof_reward"]
     assert short_reward["comparison_sha256"] == long_reward["comparison_sha256"]
     assert main_only.to_dict()["proof_reward"]["comparison_sha256"] != short_reward["comparison_sha256"]
-    assert long_reward["proof_utf8_bytes"] == len(verbose_proof.encode("utf-8")) + len(b"by decide")
+    assert long_reward["proof_utf8_bytes"] == (
+        len(verbose_proof.encode("utf-8")) + len(_NATIVE_MODAL_EVIDENCE_PROOF.encode("utf-8"))
+    )
     assert long_reward["reward"] < short_reward["reward"]
 
     rejected = validate("by exact Nat.zero")
@@ -966,7 +990,7 @@ def test_lean_native_proof_policy_learns_on_a_separate_source(tmp_path):
                 "target_modal_ir_hash": task.modal_ir_hash,
                 "compiler_change_spec_id": task.compiler_change_spec["spec_id"],
                 "proof": proof,
-                "theorem_proofs": {theorem_id: "by decide"},
+                "theorem_proofs": {theorem_id: _NATIVE_MODAL_EVIDENCE_PROOF},
             })
             for strategy, proof in recipes.items()
         }

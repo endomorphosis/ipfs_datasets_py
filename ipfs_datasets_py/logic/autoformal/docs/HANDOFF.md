@@ -8234,3 +8234,28 @@ leave the prediction in the denominator without awarding round-trip
 credit. Four regressions exposed false acceptance and two controls
 preserved full-score behavior. The benchmark and promotion suites
 passed 285 local cases, also included in the composed software run.
+### Guide and retain resource-bounded Leanstral submissions
+
+The existing authoring prompt distinguishes the main proof from
+supplemental registry proofs. It offers the same reflexivity-based
+body used by the registry audit for the literal template and digest
+equalities. The verifier still checks the exact submitted source and
+each expected declaration. It never adds an omitted proof or replaces
+a submitted proof.
+
+A shadow run now keeps its exact prompt, response and validation at a
+content-addressed path. The latest task JSON remains available for
+existing directory readers. Archive files have a separate suffix so
+those readers do not reinterpret historical observations as current
+guidance. An exact retry reuses its observation. Distinct responses
+for the same task and the earlier task JSON are retained separately.
+
+All 983 selected software cases and nine installed Lean 4.34.1 cases
+passed separately. The Native proposal case supplied the prompt's
+example through a scripted response, checked both declarations and
+refused the ill-typed supplemental control. The two previous
+512 MiB failures used a different, full-decision supplemental proof.
+The revised proposal and policy cases peaked at 509,689,856 bytes
+with the same cap. The original resource refusals remain separate.
+The scripted response and fictional proof-policy comparison establish
+no pretrained model result or statutory admission.
