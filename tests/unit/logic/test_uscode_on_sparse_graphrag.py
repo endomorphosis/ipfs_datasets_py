@@ -879,3 +879,59 @@ def test_saved_query_and_split_cli_binds_receipt_and_uses_existing_partitions(tm
     assert script.main(opts) == 0 and len(calls) == 1
     data = json.loads(output.read_text())
     assert data["query"] == item.text and data["query_receipt_sha256"] == ref["sha256"]
+
+
+
+def test_uslm_comparison_is_only_for_unfiltered_published_retrieval(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+
+    script = _module()
+    out = tmp_path / "hits.json"
+    archive = tmp_path / "house.zip"
+    archive.write_bytes(b"example")
+    monkeypatch.setattr(uscode_ingest, "pinned_sparse_graphrag_searcher", lambda **kw: pytest.fail("retrieved"))
+    args = ["--graphrag-revision", "91ca1838853ac82d7a12dd4ab47d9686f47667f9",
+            "--query", "mail", "--compare-uslm", str(archive)]
+    with pytest.raises(SystemExit):
+        script.main(args)
+    args += ["--retrieve-only", str(out)]
+    with pytest.raises(SystemExit):
+        script.main(args, searcher=lambda _: pytest.fail("injected"))
+    for extra in (["--train-split", "s", "i", "p", "q"], ["--graphrag-repo-id", "other/name"],
+                  ["--graphrag-revision", "a" * 40], ["--database", str(tmp_path / "store")]):
+        with pytest.raises(SystemExit):
+            script.main(args + extra)
+    assert not out.exists()
+
+
+def test_uslm_cli_comparison_preserves_both_ranked_and_cited_occurrences(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from tests.unit.logic.autoformal.test_uscode_source_coordinates import _section, _view_archive, _view_row
+
+    script = _module()
+    archive = tmp_path / "house.zip"
+    archive.write_bytes(_view_archive(monkeypatch, _section('See <ref href="id">law</ref>.')))
+    top, related = _view_row("See ."), _view_row("A second.", "b", section="7")
+    payload = {"results": [top], "release_id": top["release_id"],
+               "cited_documents": {top["legal_id"]: [dict(top, retrieval_method="declared_citation")],
+                                   related["legal_id"]: [dict(related, retrieval_method="declared_citation")]}}
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", lambda *a, **kw: dict(payload))
+    monkeypatch.setattr(ingest, "pinned_sparse_graphrag_searcher", lambda **kw: lambda text: dict(payload))
+    args = ["--graphrag-revision", "91ca1838853ac82d7a12dd4ab47d9686f47667f9",
+            "--compare-uslm", str(archive), "--with-graph"]
+    for option, text in (("--query", "mail"), ("--legal-id", top["legal_id"])):
+        out = tmp_path / (option + ".json")
+        assert script.main(args + [option, text, "--retrieve-only", str(out)]) == 0
+        result = json.loads(out.read_bytes())
+        check = result.pop("source_comparison")
+        assert result == payload
+        assert [r["comparison"] for r in check["rows"]] == ["matches_after_omitting_references", "no_section_in_view"]
+        assert check["rows"][0]["gaps"][0]["value"] == "law"
+        assert not check["source_text_replaced"] and not check["training_qualified"]
+    archive.write_bytes(b"wrong")
+    failed = tmp_path / "should-not-exist.json"
+    with pytest.raises(SystemExit):
+        script.main(args + ["--query", "mail", "--retrieve-only", str(failed)])
+    assert not failed.exists()

@@ -706,3 +706,218 @@ _JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_g
     class_names=('USCodeSourceCoordinatesError',),
     imported_function_names=('_sentences',),
     alias_names=('Any', 'Callable', 'Iterable', 'Mapping', 'Sequence', '__builtins__', '__loader__', '__spec__', '_joined_owner_contracts_v1', '_sentences', 'census_ledger', 'hashlib', 'json', 're', 'tag_facets'))
+
+
+# A separate, fixed comparison source. The House publication explicitly
+# excludes PL 119-101. Its label must never be inferred from the Hub label.
+_HOUSE_COMPARISON_ARCHIVE = (
+    108462634, "e03a4a5ed875a259e5fe759afa0b3c7be0ac9c447a3f93f84bed4fa0b0f502c4",
+)
+_HOUSE_PUBLICATION = "Online@119-102not101"
+_USLM = "{http://xml.house.gov/schemas/uslm/1.0}"
+
+
+def _house_section_observations(xml: bytes, selected: set[str]):
+    """Observe top-level sections with an explicit, canonicalizable identifier."""
+    import io
+    from collections import Counter
+    from xml.etree import ElementTree
+
+    from ipfs_datasets_py.processors.legal_data.uscode_identity import build_legal_id
+
+    if b"<!DOCTYPE" in xml or b"<!ENTITY" in xml:
+        raise ValueError("unsupported declarations in House comparison")
+    publications = []
+    occurrences = Counter()
+    depth = 0
+    for event, node in ElementTree.iterparse(io.BytesIO(xml), events=("start", "end")):
+        section = node.tag == _USLM + "section"
+        if event == "start":
+            depth += int(section)
+            continue
+        if node.tag == _USLM + "docPublicationName":
+            publications.append(node.text)
+        if section:
+            depth -= 1
+            if not depth:
+                key = node.get("identifier", "")
+                match = re.fullmatch(r"/us/usc/t([0-9]+[a-zA-Z]?)/s([0-9][A-Za-z0-9.–—-]*)", key)
+                if match:
+                    try:
+                        legal_id = build_legal_id(title=match[1], section=match[2])
+                    except ValueError:
+                        legal_id = None
+                    if legal_id in selected:
+                        occurrences[key] += 1
+                        yield legal_id, key, occurrences[key], node
+        if not depth:
+            node.clear()
+    if publications != [_HOUSE_PUBLICATION]:
+        raise ValueError("wrong House comparison publication")
+
+
+def _reference_views(section):
+    """Render two views, with and without visible ref bodies, using the same layout.
+
+    A path names zero-based XML children under the selected section. The
+    stripped view counts nonspace code points so gaps can be localized in
+    the *unaltered indexed text* even when the two layouts differ.
+    """
+    body, elided, labels = [], [], []
+    characters = 0
+
+    def append(s):
+        nonlocal characters
+        if s:
+            body.append(s)
+            elided.append(s)
+            characters += sum(not c.isspace() for c in s)
+
+    def visit(node, path):
+        if node.tag == _USLM + "ref":
+            value = "".join(node.itertext())
+            body.append(value)
+            if value.strip():
+                labels.append((characters, {
+                    "xml_child_path": path, "href": node.get("href"), "value": value,
+                }))
+            return
+        append(node.text)
+        for i, child in enumerate(node):
+            if node is section and child.tag in {_USLM + "sourceCredit", _USLM + "notes"}:
+                if (child.tail or "").strip():
+                    raise ValueError("unaccounted text after House editorial material")
+                continue
+            if child.tag != _USLM + "ref":
+                append(" ")
+            visit(child, path + [i])
+            append(child.tail)
+
+    visit(section, [])
+    return _clean("".join(body)), _clean("".join(elided)), labels
+
+
+def _reference_gaps(text, labels):
+    # A zero-length interval is possible. Several XML references can
+    # correspond to the same whitespace run. Never deduplicate them.
+    index = char = byte = count = 0
+    for match in re.finditer(r"\S", text):
+        if index == len(labels):
+            return
+        end = match.start()
+        byte_end = byte + len(text[char:end].encode())
+        while index < len(labels) and labels[index][0] == count:
+            yield dict(labels[index][1], char_start=char, char_end=end, byte_start=byte, byte_end=byte_end)
+            index += 1
+        count += 1
+        char = match.end()
+        byte = byte_end + len(match.group().encode())
+    for offset, label in labels[index:]:
+        if offset != count:
+            raise ValueError("reference boundary outside supplied text")
+        yield dict(label, char_start=char, char_end=len(text), byte_start=byte, byte_end=len(text.encode()))
+
+
+def _compare_reference_body(text, views):
+    full, elided, labels = views
+    observed = _clean(text)
+    for suffix in ("", "_nonspace_only"):
+        if suffix:
+            observed, full, elided = (s.replace(" ", "") for s in (observed, full, elided))
+        if observed == full:
+            label = "matches_with_references" if labels else "matches_no_references"
+            return label + suffix, []
+        if labels and observed == elided:
+            return "matches_after_omitting_references" + suffix, list(_reference_gaps(text, labels))
+    return "different_text", []
+
+
+def compare_uscode_reference_views(
+    hits: Sequence[Mapping[str, Any]], *, release_id: str, house_archive: bytes,
+) -> dict[str, Any]:
+    """Compare supplied publisher occurrences to a separately pinned USLM view.
+
+    The caller supplies hits directly from the pinned GraphRAG reader. This
+    check verifies their text digests and declared identities. It does not
+    independently attest the caller's Parquet reads or infer legal effect.
+    Coordinates are half-open on the indexed text. No XML label is inserted,
+    no target is followed and no published graph edge is inferred.
+    """
+    import io
+    from collections import Counter, defaultdict
+    from zipfile import ZipFile
+
+    from ipfs_datasets_py.processors.legal_data.uscode_identity import parse_legal_id
+
+    name = "justicedao/ipfs_uscode"
+    match = re.fullmatch(r"hf:justicedao/ipfs_uscode@([0-9a-f]{40})#manifest-sha256:([0-9a-f]{64})",
+                         release_id if type(release_id) is str else "")
+    pin = published_uscode_manifest(name, match[1]) if match else None
+    if not pin or pin.sha256 != match[2]:
+        raise ValueError("unrecognized ipfs_uscode release")
+    size, expected = _HOUSE_COMPARISON_ARCHIVE
+    if (type(house_archive) is not bytes or len(house_archive) != size
+            or hashlib.sha256(house_archive).hexdigest() != expected):
+        raise ValueError("House comparison archive differs from the fixed historical observation")
+    if not isinstance(hits, (list, tuple)) or len(hits) > 10000:
+        raise ValueError("expected a bounded list of published occurrences")
+    by_title = defaultdict(set)
+    seen = set()
+    sources = []
+    total = 0
+    for raw in hits:
+        if not isinstance(raw, Mapping) or raw.get("retrieval_profile") != "uscode-direct-root/v1":
+            raise ValueError("expected a published U.S. Code occurrence")
+        row = normalize_uscode_hit(raw)
+        parsed = parse_legal_id(row["legal_id"])
+        total += len(row["text"].encode())
+        if (total > 48 * 1024**2 or row["release_id"] != release_id
+                or raw.get("release_point") != "us/pl/119/102" or parsed.jurisdiction != "us"
+                or (raw.get("title"), raw.get("section"), raw.get("legal_id"))
+                   != (parsed.title, parsed.section, parsed.legal_id)
+                or row["entry_cid"] != raw.get("entry_cid") or row["entry_cid"] in seen):
+            raise ValueError("inconsistent, duplicate or oversized occurrence in House comparison")
+        seen.add(row["entry_cid"])
+        sources.append(row)
+        by_title[parsed.title].add(parsed.legal_id)
+
+    sections = defaultdict(list)
+    members = {}
+    with ZipFile(io.BytesIO(house_archive)) as archive:
+        for entry in archive.infolist():
+            member = re.fullmatch(r"usc([0-9]{2}[Aa]?)\.xml", entry.filename)
+            if not member:
+                raise ValueError("unexpected archive member")
+            title = member[1].lstrip("0").lower()
+            if title not in by_title:
+                continue
+            data = archive.read(entry)
+            members[entry.filename] = hashlib.sha256(data).hexdigest()
+            for key, xml_id, number, element in _house_section_observations(data, by_title[title]):
+                views = _reference_views(element)
+                sections[key].append(({
+                    "member": entry.filename, "identifier": xml_id, "occurrence": number,
+                    "status_attribute": element.get("status"), "visible_references": len(views[2]),
+                    "full_view_sha256": hashlib.sha256(views[0].encode()).hexdigest(),
+                    "elided_view_sha256": hashlib.sha256(views[1].encode()).hexdigest(),
+                }, views))
+
+    rows = []
+    for source in sources:
+        records = sections.get(source["legal_id"], [])
+        if len(records) == 1:
+            comparison, gaps = _compare_reference_body(source["text"], records[0][1])
+        else:
+            comparison = "multiple_sections_in_view" if records else "no_section_in_view"
+            gaps = []
+        row = {k: source[k] for k in ("entry_cid", "legal_id", "legal_id_occurrences", "shard",
+                                      "shard_sha256", "row_index", "record_sha256", "text_sha256")}
+        rows.append(dict(row, comparison=comparison, gaps=gaps, sections=[dict(s) for s, _ in records]))
+    return {
+        "schema": "uscode-indexed-reference-comparison/v1", "release_id": release_id,
+        "house_publication": _HOUSE_PUBLICATION, "house_archive_sha256": expected, "members": members,
+        "coordinate_system": "indexed-text-half-open-codepoints-and-utf8-bytes",
+        "counts": dict(Counter(row["comparison"] for row in rows)), "rows": rows,
+        "requires_review": True, "edition_equivalence_verified": False, "source_text_replaced": False,
+        "training_qualified": False, "proof_authority": False, "admitted": False, "formalized": False,
+    }

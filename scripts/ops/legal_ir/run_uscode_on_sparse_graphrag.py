@@ -247,6 +247,26 @@ def _load_train_split(paths):
     return load_source_partitions(Path(frozen), expected_sha256=frozen_pin, inventory=inventory)
 
 
+def _compare_uslm(result: dict, archive: Path) -> dict:
+    from ipfs_datasets_py.logic.autoformal.uscode_ingest import (
+        _HOUSE_COMPARISON_ARCHIVE, compare_uscode_reference_views,
+    )
+
+    # Coalesce a hit that is also a cited document by occurrence, never by
+    # legal ID. Retrieval rank and graph context remain separate in result.
+    rows = {}
+    for group in (result["results"], *result.get("cited_documents", {}).values()):
+        for hit in group:
+            previous = rows.setdefault(hit["entry_cid"], hit)
+            if any(previous[k] != hit[k] for k in ("record_sha256", "text_sha256", "legal_id", "text")):
+                raise ValueError("inconsistent copies of a retrieved occurrence")
+    if not archive.is_file():
+        raise ValueError("supply a local House comparison archive")
+    with archive.open("rb") as f:
+        data = f.read(_HOUSE_COMPARISON_ARCHIVE[0] + 1)
+    return compare_uscode_reference_views(list(rows.values()), house_archive=data, release_id=result["release_id"])
+
+
 def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hits", type=Path, help="Sparse GraphRAG hit JSON (offline).")
@@ -258,6 +278,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--legal-id", action="append", help="Literal usc:us:<title>:<section> ID; repeatable.")
     parser.add_argument("--with-graph", action="store_true",
                         help="Include one-hop graph evidence and separately hydrate declared citations.")
+    parser.add_argument("--compare-uslm", type=Path, metavar="ZIP",
+                        help="Compare hits and citations against the pinned historical House XML without editing them.")
     parser.add_argument("--retrieve-only", type=Path,
                         help="Write hydrated retrieval JSON to a new file and stop before compilation or queueing.")
     parser.add_argument("--top-k", type=int, help="Number of results for --retrieve-only.")
@@ -297,6 +319,12 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if args.compare_uslm is not None:
+        from ipfs_datasets_py.logic.autoformal.uscode_ingest import published_uscode_manifest
+
+        if (args.retrieve_only is None or args.train_split or searcher is not None
+                or not published_uscode_manifest(args.graphrag_repo_id, args.graphrag_revision)):
+            parser.error("--compare-uslm needs unfiltered --retrieve-only from a recognized ipfs_uscode release")
     if (args.train_split or args.query_receipt) and (
         args.retrieve_only is None or not args.query or args.legal_id or searcher is not None
     ):
@@ -350,6 +378,11 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
             result = result.to_dict()
         if args.query_receipt:
             result["query_receipt_sha256"] = args.query_receipt[1]
+        if args.compare_uslm is not None:
+            try:
+                result["source_comparison"] = _compare_uslm(result, args.compare_uslm)
+            except (OSError, ValueError) as exc:
+                parser.error(str(exc))
         data = json.dumps(result, ensure_ascii=False, sort_keys=True, allow_nan=False)
         with args.retrieve_only.open("x", encoding="utf-8") as output:
             output.write(data + "\n")

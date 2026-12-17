@@ -251,3 +251,128 @@ def test_span_limit_refuses_before_legacy_span_materialization(monkeypatch):
     with pytest.raises(ingest.USCodeSourceCoordinatesError):
         ingest.inventory_uscode_source_coordinates([document("May act. " * 20)], limits={"max_spans": 1})
     assert calls == []
+
+
+
+def _view_archive(monkeypatch, content, *, label="Online@119-102not101"):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    raw = BytesIO()
+    with ZipFile(raw, "w") as z:
+        z.writestr(
+            "usc39.xml", '<uscDoc xmlns="http://xml.house.gov/schemas/uslm/1.0" identifier="/us/usc/t39">'
+            f"<meta><docPublicationName>{label}</docPublicationName></meta><main>{content}</main></uscDoc>",
+        )
+    data = raw.getvalue()
+    monkeypatch.setattr(ingest, "_HOUSE_COMPARISON_ARCHIVE", (len(data), hashlib.sha256(data).hexdigest()))
+    return data
+
+
+def _view_row(text, cid="a", section="5005"):
+    manifest = ingest.published_uscode_manifest("justicedao/ipfs_uscode", "91ca1838853ac82d7a12dd4ab47d9686f47667f9")
+    return {
+        "entry_cid": "sha256:" + cid * 64, "text": text, "text_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "title": "39", "section": section, "legal_id": f"usc:us:39:{section}",
+        "retrieval_profile": "uscode-direct-root/v1", "retrieval_method": "exact_legal_id",
+        "record_sha256": "f" * 64, "shard": "data/corpus/part-000000.parquet", "shard_sha256": "c" * 64,
+        "row_index": ord(cid), "legal_id_occurrences": 1, "release_point": "us/pl/119/102",
+        "release_id": "hf:justicedao/ipfs_uscode@91ca1838853ac82d7a12dd4ab47d9686f47667f9#manifest-sha256:" + manifest.sha256,
+    }
+
+
+def _section(markup):
+    return f'<section identifier="/us/usc/t39/s5005"><content>{markup}</content></section>'
+
+
+def test_indexed_reference_gaps_preserve_unicode_aliases_and_authority(monkeypatch):
+    markup = '§ Café 𐐀 as defined in <ref href="/us/usc/t49/s40102/a">section <b>40102(a)</b></ref>).'
+    z = _view_archive(monkeypatch, _section(markup))
+    text = "§ Café 𐐀 as defined in\t \n)."
+    hits = [dict(_view_row(text), legal_id_occurrences=2),
+            dict(_view_row("Other.", "b"), legal_id_occurrences=2), _view_row("Absent.", "c", section="7")]
+    before = deepcopy(hits)
+    out = ingest.compare_uscode_reference_views(hits, house_archive=z, release_id=hits[0]["release_id"])
+    assert hits == before
+    assert [r["entry_cid"] for r in out["rows"]] == [r["entry_cid"] for r in hits]
+    first, second, third = out["rows"]
+    assert first["comparison"] == "matches_after_omitting_references"
+    assert first["legal_id_occurrences"] == 2
+    assert second["comparison"] == "different_text" and not second["gaps"]
+    assert third["comparison"] == "no_section_in_view" and not third["gaps"]
+    gap, = first["gaps"]
+    lo, hi = text.index("\t"), text.index(")")
+    assert gap["value"] == "section 40102(a)" and gap["href"] == "/us/usc/t49/s40102/a"
+    assert gap["xml_child_path"] == [0, 0]
+    assert [gap["char_start"], gap["char_end"]] == [lo, hi]
+    assert [gap["byte_start"], gap["byte_end"]] == [len(text[:lo].encode()), len(text[:hi].encode())]
+    assert first["sections"][0]["identifier"] == "/us/usc/t39/s5005"
+    assert first["sections"][0]["visible_references"] == 1
+    assert out["house_archive_sha256"] == hashlib.sha256(z).hexdigest()
+    assert out["release_id"] == hits[0]["release_id"]
+    assert out["house_publication"] == "Online@119-102not101"
+    assert out["requires_review"]
+    assert not any(out[k] for k in ("admitted", "formalized", "training_qualified", "proof_authority",
+                                     "edition_equivalence_verified", "source_text_replaced"))
+
+
+@pytest.mark.parametrize("text,label", [
+    ("See section 1.", "matches_with_references"),
+    ("Seesection1.", "matches_with_references_nonspace_only"),
+    ("See .", "matches_after_omitting_references"),
+    ("See.", "matches_after_omitting_references_nonspace_only"),
+    ("See ?", "different_text"),
+])
+def test_reference_comparison_distinguishes_spacing_and_stops_on_different_text(monkeypatch, text, label):
+    z = _view_archive(monkeypatch, _section('See <ref href="/us/usc/t1/s1">section 1</ref>.'))
+    row = _view_row(text)
+    out = ingest.compare_uscode_reference_views([row], house_archive=z, release_id=row["release_id"])
+    evidence, = out["rows"]
+    assert evidence["comparison"] == label
+    assert len(evidence["gaps"]) == int("omitting" in label)
+    assert out["counts"] == {label: 1}
+    assert evidence["record_sha256"] == row["record_sha256"]
+    assert evidence["text_sha256"] == row["text_sha256"]
+
+
+def test_reference_comparison_keeps_adjacent_references_and_ignores_editorial_tail(monkeypatch):
+    xml = _section('<ref href="one">first</ref><ref href="two">second</ref>東京<ref>last</ref>')
+    z = _view_archive(monkeypatch, xml.replace("</section>",
+        "<sourceCredit>history</sourceCredit><notes><ref>note</ref></notes></section>"))
+    row = _view_row("東京")
+    result = ingest.compare_uscode_reference_views([row], house_archive=z, release_id=row["release_id"])["rows"][0]
+    assert [g["value"] for g in result["gaps"]] == ["first", "second", "last"]
+    assert [(g["byte_start"], g["byte_end"]) for g in result["gaps"]] == [(0, 0), (0, 0), (6, 6)]
+    assert [g["xml_child_path"] for g in result["gaps"]] == [[0, 0], [0, 1], [0, 2]]
+
+
+def test_reference_comparison_never_chooses_an_ambiguous_xml_section(monkeypatch):
+    row = _view_row("Text")
+    z = _view_archive(monkeypatch, _section("Text") + _section('Text<ref href="id">other</ref>'))
+    observed = ingest.compare_uscode_reference_views([row], house_archive=z, release_id=row["release_id"])["rows"][0]
+    assert observed["comparison"] == "multiple_sections_in_view" and not observed["gaps"]
+    assert [s["occurrence"] for s in observed["sections"]] == [1, 2]
+
+
+def test_reference_comparison_pins_publication_content_and_occurrence_identity(monkeypatch):
+    row = _view_row("Text")
+    z = _view_archive(monkeypatch, _section("Text"), label="Online@119-154")
+    with pytest.raises(ValueError, match="publication"):
+        ingest.compare_uscode_reference_views([row], house_archive=z, release_id=row["release_id"])
+    z = _view_archive(monkeypatch, _section("Text"))
+    with pytest.raises(ValueError, match="archive"):
+        ingest.compare_uscode_reference_views([row], house_archive=z[:-1] + b"X", release_id=row["release_id"])
+    with pytest.raises(ValueError, match="archive"):
+        ingest.compare_uscode_reference_views([row], house_archive=z[:-1], release_id=row["release_id"])
+    with pytest.raises(ValueError, match="release"):
+        ingest.compare_uscode_reference_views([dict(row, release_id="other")], house_archive=z, release_id="other")
+    for changed in ({"text": "x"}, {"title": "2"}, {"section": "bad"}, {"legal_id": "usc:us:39:2"},
+                    {"entry_cid": " " + row["entry_cid"]}, {"release_point": "us/pl/119/154"},
+                    {"retrieval_profile": None}, {"release_id": "wrong"}, {"shard_sha256": "short"}):
+        with pytest.raises(ValueError):
+            ingest.compare_uscode_reference_views([dict(row, **changed)], house_archive=z, release_id=row["release_id"])
+    with pytest.raises(ValueError):
+        ingest.compare_uscode_reference_views([row, row], house_archive=z, release_id=row["release_id"])
+    observed = ingest.compare_uscode_reference_views([row], house_archive=z, release_id=row["release_id"])["rows"][0]
+    assert observed["comparison"] == "matches_no_references"
+    assert not observed["gaps"] and observed["sections"][0]["visible_references"] == 0
