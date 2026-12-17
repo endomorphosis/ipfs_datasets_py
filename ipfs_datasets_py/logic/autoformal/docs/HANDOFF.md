@@ -8207,3 +8207,30 @@ The other two require 9,244 and 9,255 positions with the reserved
 output budget, beyond the model's 8,192 positions. This was a
 local tokenization and preparation assay. Learned generation and
 substantive statutory review remain pending.
+### Bound Lean executable hashing before compiler admission
+
+The existing kernel hashes exactly the executable size observed at
+open, then probes one byte for growth. Early EOF, growth, or a change
+in the descriptor or path identity refuses the snapshot. The raw
+executable digest and existing proof receipt format remain compatible.
+An authored control that initially exposed four bytes previously read
+1,204 bytes before refusal. The corrected check reads five.
+
+The composed local suites passed 1,186 software cases. The focused
+installed Lean 4.34.1 run passed six cases with the expected goal and
+dependency checks, cache reopen, and proof strategy replay from saved
+proofs. Two broader proposal cases exceeded their existing 512 MiB
+compiler limit on both the unchanged and corrected code. The broader
+registry case passed separately on the corrected code and remains
+separate from the six-case managed qualification. The failed runs
+and their per-command resource observations remain in local evidence.
+
+### Require an explicit successful round trip in the external benchmark
+
+The existing expert benchmark gives required round-trip credit only
+for explicit success or a complete preservation score of one.
+Partial preservation, malformed records, and conflicting aliases
+leave the prediction in the denominator without awarding round-trip
+credit. Four regressions exposed false acceptance and two controls
+preserved full-score behavior. The benchmark and promotion suites
+passed 285 local cases, also included in the composed software run.

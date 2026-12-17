@@ -391,6 +391,38 @@ def test_required_round_trip_needs_observation() -> None:
     assert evaluate_external_legal_expert_benchmark([packet], [prediction]).accepted is True
 
 
+@pytest.mark.parametrize(("observations", "block"), [
+    pytest.param({"decompiler_round_trip_preservation": 0.25},
+                 "decompiler_round_trip_failed", id="partial-preservation"),
+    pytest.param({"round_trip_success": {"passed": False}},
+                 "decompiler_round_trip_failed", id="structured-failure-is-not-success"),
+    pytest.param({"round_trip_success": 2},
+                 "decompiler_round_trip_failed", id="out-of-range-success"),
+    pytest.param({"round_trip_success": True, "decompiler_round_trip_preservation": 0.25},
+                 "conflicting_decompiler_round_trip_observation", id="partial-score-conflicts-with-success"),
+    pytest.param({"round_trip_success": 1}, None, id="explicit-numeric-success"),
+    pytest.param({"decompiler_round_trip_preservation": 1.0}, None, id="complete-preservation"),
+])
+def test_external_benchmark_requires_explicit_success_for_required_round_trip(observations, block):
+    packet, control = _packets()
+    assert packet.decompiler_expectations.round_trip_required
+    prediction = _prediction(packet)
+    del prediction["round_trip_success"]
+    prediction.update(observations)
+
+    report = evaluate_external_legal_expert_benchmark([packet, control], [prediction, _prediction(control)])
+    selected, retained = report.packet_results
+    external = report.to_dict()["external_validity"]
+
+    assert retained.accepted
+    assert external["packet_count"] == 2
+    assert selected.detail["decompiler_expectations"]["round_trip_ok"] is (block is None)
+    assert selected.accepted is (block is None)
+    assert selected.scores["decompiler_expectations"] == pytest.approx(1.0 if block is None else 2 / 3)
+    assert selected.block_reasons == (() if block is None else (block,))
+    assert report.external_validity_score == (1.0 if block is None else 0.5)
+
+
 @pytest.mark.parametrize("alias", ["decompiler_output", "round_trip_text"])
 def test_external_benchmark_blocks_conflicting_decompiler_outputs(alias):
     packet, other = _packets()

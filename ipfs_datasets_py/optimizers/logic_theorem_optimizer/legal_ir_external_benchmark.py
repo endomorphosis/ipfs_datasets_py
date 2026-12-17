@@ -1096,10 +1096,18 @@ def _decompiler_score(
     reading_matches = None
     if not expected.required_terms and not expected.forbidden_terms:
         reading_matches = bool(text) and text == term_key(expected.expected_reading.strip())
+
+    def reports_round_trip_success(observation: Any) -> bool:
+        if type(observation) in (bool, int, float):
+            # Preservation is also reported as a numeric score. Partial
+            # preservation cannot establish a successful required round trip.
+            return observation == 1
+        return type(observation) is str and _bool(observation)
+
     round_trip_observations = set()
     if expected.round_trip_required:
         round_trip_observations = {
-            _bool(observation)
+            reports_round_trip_success(observation)
             for field in ("round_trip_success", "decompiler_round_trip_preservation")
             if (observation := prediction.get(field)) is not None
         }
