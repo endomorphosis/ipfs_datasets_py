@@ -498,6 +498,7 @@
     },
     {
       "apis": [
+        "compare_uscode_reference_views",
         "inventory_uscode_documents",
         "inventory_uscode_source_coordinates",
         "pinned_sparse_graphrag_searcher",
@@ -511,7 +512,8 @@
         "selected-coordinate-paired-transport-20261020-01",
         "selected-coordinate-context-intake-20261020-01",
         "selected-coordinate-three-cache-join-20261020-01",
-        "ipfs-uscode-release-reuse-20261217"
+        "ipfs-uscode-release-reuse-20261217",
+        "ipfs-uscode-reference-review-20261217"
       ],
       "id": "source-coordinates",
       "notes": "Supplied-text coordinate and explicit cache/worker transport owners are implemented; see uscode-source-coordinates for distinct qualification scopes and portable report bytes. Raw physical-row capture/default corpus integration and automatic publication remain open. Newer opt-in raw/paired/context/join transport is separately qualified and committed on431c9c7; see selected_git_delivery. Legacy historical transport flags retain their original observation scope; default adoption/publication and semantic/crosswalk gates remain separate.",
@@ -11217,7 +11219,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-17T03:36:07+00:00",
+  "last_updated_at_utc": "2026-12-17T04:02:09+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41026,6 +41028,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Pinned ipfs_uscode direct-release query replay, occurrence and split checks, ground structural roundtrips and conditional Lean controls only. Zero approved legal meanings.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 692,
+      "id": "ipfs-uscode-reference-review-20261217",
+      "observed_bytes": 6813,
+      "observed_sha256": "87bc59f3ce94fa5b987069dae4bf5e6e9db90971978f7e736fd81717874481d5",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/reference-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Replayed all 62,931 indexed occurrences against a separate archived USLM reference view and checked the local retrieval CLI. Software and text comparison only. No edition equivalence, text repair, review or proof credit.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

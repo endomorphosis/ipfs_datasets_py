@@ -1,5 +1,19 @@
 # Current handoff
 
+## Reference discrepancies in the indexed source
+
+Use the [House comparison](guides/uscode_source_coordinates.md#check-for-missing-references-in-the-indexed-text)
+when selecting review candidates from `ipfs_uscode`. The optional
+`--compare-uslm` flag preserves the original text and stores a separate
+diagnostic. The complete observed index contained 9,868 occurrences that
+matched the separate House body after omitting reference labels and
+normalizing whitespace. Another 11,654 matched only when all whitespace
+was removed too. There were 60,084 reference positions across those two
+classes. Sixty-seven pilot spans had affected parent sections. None of
+the observed positions fell directly in or at the boundary of those 145
+sentences. The two release labels differ, so keep editorial and edition
+review open. See `ipfs-uscode-reference-review-20261217`.
+
 ## Pinned U.S. Code retrieval
 
 The [local retrieval path](guides/uscode_source_coordinates.md#query-the-published-index)

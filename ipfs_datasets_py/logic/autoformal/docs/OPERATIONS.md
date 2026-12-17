@@ -10,6 +10,11 @@ and per-job logs in the existing workspace outside the release. Preserve
 every `entry_cid` when a section number resolves to several texts.
 The search result has no review, proof or training authority.
 
+For source review add [`--compare-uslm`](guides/uscode_source_coordinates.md#check-for-missing-references-in-the-indexed-text)
+with the exact local historical XML archive. Retain the separation between
+the indexed text and the comparison. Never use external reference labels
+as hidden inputs to the train-only search.
+
 ## Unattended provider policy-stop handling
 
 Use the existing `agent-turn-recovery --inputs frontier.json --observation owner-turn.json --output checkpoint.json` command as the saved-turn failure hook of the existing supervisor. Copy the original structured error without dropping `codexErrorInfo`. The exact value `"cyberPolicy"` establishes a review hold even when the message is absent, null or localized; legacy policy selectors and the known refusal message remain supported.

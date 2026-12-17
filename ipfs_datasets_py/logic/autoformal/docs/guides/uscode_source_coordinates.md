@@ -84,6 +84,64 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Check for missing references in the indexed text
+
+For human review, compare the retrieved text to a second, immutable
+observation. The [House archive](https://uscode.house.gov/download/119-102not101.html)
+identifies itself as `Online@119-102not101`. The House release excludes
+Public Law 119-101. The Hub label `us/pl/119/102` alone cannot establish
+that the editions are equivalent.
+
+Set `HOUSE_ZIP` to the downloaded, unmodified
+[all-title XML archive](https://uscode.house.gov/download/releasepoints/us/pl/119/102not101/xml_uscAll@119-102not101.zip).
+The comparison requires exactly 108,462,634 bytes with SHA-256
+`e03a4a5ed875a259e5fe759afa0b3c7be0ac9c447a3f93f84bed4fa0b0f502c4`.
+
+```bash
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --legal-id usc:us:39:5005 --with-graph --compare-uslm "$HOUSE_ZIP" \
+  --retrieve-only "$OUT/section-review.json"
+```
+
+`--compare-uslm` also works on unfiltered text search. The command only
+reads a local archive. It does not follow links, change scores or texts,
+insert graph edges, or infer a missing rule. This option is unavailable
+with `--train-split` because the separate XML could expose dependencies
+outside that population.
+
+Read `source_comparison.rows` by `entry_cid`. Each distinct hit or cited
+occurrence has its own row. The underlying
+`uscode_ingest.compare_uscode_reference_views` API takes the original
+occurrences, their release ID and the pinned archive bytes. It checks the
+declared identities and text hashes. Retain the GraphRAG reader receipt
+for independent provenance.
+
+1. The comparison considers top-level USLM sections in the matching title
+   whose identifiers the section identity parser can represent. A missing
+   or ambiguous section stays unresolved. An unmatched appendix, note or
+   quoted section is not evidence of a repeal.
+2. For a unique match, two diagnostic body views omit top-level source
+   credits and editorial notes. The first retains reference text. The
+   second omits it. Both collapse whitespace. Labels ending in
+   `_nonspace_only` mean the strings agree only after deleting whitespace,
+   a weaker observation.
+3. When the second view alone matches, `gaps` preserves each XML label,
+   href and zero-based child path from the section. Character and UTF-8
+   byte boundaries locate a half-open interval of whitespace in the
+   indexed string. Intervals can be empty or shared. They are comparison
+   anchors, never a directive to splice text into the source.
+4. For example, the indexed 39 U.S.C. § 5005 has an interval at
+   characters [1483, 1484) and UTF-8 bytes [1486, 1487). The comparison
+   source has a reference to `/us/usc/t49/s40102/a`. Retain both artifacts,
+   check the edition, status and scope, then review the subsection before
+   using it in an interpretation.
+
+The comparison covers only the described text views. A clean result
+cannot establish completeness, legal fidelity, currentness or training
+eligibility. The release control file check found one mismatch in the
+Hub README. The checked Parquet files and six small JSON control files
+matched the manifest. Verbose lineage was outside this check.
+
 ## Validate exact source coordinates
 
 `logic.autoformal.uscode_ingest` owns the new, explicitly selected coordinate inventory and its replay validator. Historical `inventory_uscode_documents` output and span identity recipes stay unchanged. This is a source mapping contract; it does not change sentence boundaries or qualify an interpretation.
