@@ -8673,6 +8673,43 @@ lifecycles. The matched-prefill report leaves token parity and
 end-to-end latency unmeasured. Its SHA-256 is
 `d02d5e919810568f05dbf8a761d36e1f6b64b8fb3921f6658c387447b59ae5e3`.
 
+### Score effective dates and civil deadlines in one reconstruction
+
+The controlled effective-date profile already preserves typed civil
+deadlines on the same norm. The existing effective-date scorer now
+accepts `anchor_dates` and an optional `workday_calendar` to score both
+from one reconstruction. The parser receives the candidate prose and
+the fixed profile. The reference, original text, civil as-of date,
+event dates and workday calendar stay on the scoring side. Existing
+date-only callers keep the previous report shape.
+
+Effective bounds and due dates attach to the same ordered normative
+statement through independent checks. Changing calendar days to
+business days can change the due date while leaving the effective
+window exact. A changed actor, modality, or deadline attachment can
+invalidate agreement even if the civil date stays equal. The report
+distinguishes missing or extra deadlines from unevaluable dates and
+keeps both separate from exact typed structure, normalized prose and
+original UTF-8. All results here concern controlled software fixtures.
+
+The previous scorer refused the explicit deadline context in nine
+combined cases. The legacy control passed. The current round-trip
+and extended-decompiler suites passed 488 distinct cases, including
+13 combined controls. The final JUnit SHA-256 is
+`1adcbf3bd12295ef6e4ced489c3020e2c7edc9a9ddac54afd023fcb9837a69fc`.
+
+### Keep canonical recompile request IDs within the existing bound
+
+The source-withheld canonical round trip retains the ordinary
+`<request-id>:l2` identifier when it fits. For a longer valid original
+identifier, it uses `l2:<full-original-request-CID>`. Live execution
+and saved-result validation use the same derivation. The prior path
+raised after realization for 4,094- and 4,096-character request IDs.
+The 66-case local qualification includes those boundaries, the
+unchanged short form, separate request identities for identical
+realized text, and saved-wire replay. The JUnit SHA-256 is
+`b306915550d5df6510e065afba1c3d220d2a12cedfb74daed54b57f71e47204b`.
+
 ### Bound Lean executable hashing before compiler admission
 
 The existing kernel hashes exactly the executable size observed at
