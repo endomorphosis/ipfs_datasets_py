@@ -1473,19 +1473,24 @@ class _PublishedUscodeRows:
         self.population = self.by_cid.keys()
         self.selected_sections = None
         if eligible_entry_cids is not None:
-            items = eligible_entry_cids
-            if (type(items) not in (list, tuple) or not 1 <= len(items) <= count
-                    or any(type(cid) is not str or cid not in self.by_cid for cid in items)
-                    or len(set(items)) != len(items)):
-                raise UscodeQueryInputError("invalid published document population")
-            self.population = frozenset(items)
-            selected = Counter(self.by_cid[cid][2] for cid in items)
-            if any(self.counts[k] != v for k, v in selected.items()):
-                raise UscodeQueryInputError("population splits an ambiguous legal ID")
-            self.selected_sections = frozenset(selected)
+            self.population = self._complete_pool(eligible_entry_cids)
+            self.selected_sections = frozenset(self.by_cid[cid][2] for cid in self.population)
         total = sum(self.by_cid[cid][1] for cid in self.population)
         self.config = {"k1": k1, "b": b, "body_weight": 1.0,
                        "average_document_length": total / len(self.population)}
+
+    def _complete_pool(self, items):
+        """The retrieval population and any ranking subset each keep entire legal IDs."""
+        from collections import Counter
+
+        if (type(items) not in (list, tuple) or not 1 <= len(items) <= len(self.population)
+                or any(type(cid) is not str or cid not in self.population for cid in items)
+                or len(set(items)) != len(items)):
+            raise UscodeQueryInputError("invalid published document population")
+        selected = Counter(self.by_cid[cid][2] for cid in items)
+        if any(self.counts[k] != v for k, v in selected.items()):
+            raise UscodeQueryInputError("population splits an ambiguous legal ID")
+        return frozenset(items)
 
     def postings(self, terms):
         # A frequent term can start in one shard, span entire shards and end
@@ -1511,14 +1516,16 @@ class _PublishedUscodeRows:
             group["idf"] = math.log1p((len(self.population) - df + 0.5) / (df + 0.5)) if df else 0.0
         return groups
 
-    def score_lexical(self, groups, terms, count, *, exclude=None):
+    def score_lexical(self, groups, terms, count, *, exclude=None, candidates=None):
         aligned = {}
         for term in terms:
             group = groups[term]
-            if exclude is not None:
-                # Retain the full-population IDF, but drop every posting
-                # belonging to this section before ranking the other IDs.
-                keep = [i for i, cid in enumerate(group["entry_cids"]) if self.by_cid[cid][2] != exclude]
+            if exclude is not None or candidates is not None:
+                # Preserve the original IDF and average length. Restrict before
+                # the cutoff so a higher-scoring noncandidate cannot displace a hit.
+                keep = [i for i, cid in enumerate(group["entry_cids"])
+                        if (exclude is None or self.by_cid[cid][2] != exclude)
+                        and (candidates is None or cid in candidates)]
                 group = {k: v if k == "idf" else [v[i] for i in keep] for k, v in group.items()}
             aligned[term] = [group]
         hits = self.engine.score_bm25_postings(aligned, top_k=count, bm25_config=self.config)
@@ -1650,7 +1657,7 @@ class _PublishedUscodeRows:
             yield keys, matrix / norms
         _wire_check(seen == self.by_cid.keys(), "incomplete published vector coverage")
 
-    def _cosine_rankings(self, blocks, q, count, *, exclude_sections=None):
+    def _cosine_rankings(self, blocks, q, count, *, exclude_sections=None, candidates=None):
         import numpy as np
 
         best = [[] for _ in q]
@@ -1669,6 +1676,8 @@ class _PublishedUscodeRows:
                     positions = np.argsort(-scores[:, j - start], kind="stable")
                     added = 0
                     for i in positions:
+                        if candidates is not None and keys[i] not in candidates:
+                            continue
                         if exclude_sections is not None and self.by_cid[keys[i]][2] == exclude_sections[j]:
                             continue
                         ranked.append({"entry_cid": keys[i], "score": float(scores[i, j - start])})
@@ -1701,7 +1710,7 @@ class _PublishedUscodeRows:
         q /= norms
         return self._cosine_rankings(self._vector_blocks(space), q, count)
 
-    def stored_rankings(self, entry_cids, count):
+    def stored_rankings(self, entry_cids, count, *, candidates=None):
         """Resolve origins and candidates together without a second scan or an on-disk index."""
         import numpy as np
 
@@ -1719,7 +1728,8 @@ class _PublishedUscodeRows:
         _wire_check(vectors.keys() == origins.keys() and all(origins.values()), "missing published query vector")
         q = np.stack([vectors[cid] for cid in entry_cids])
         excluded = [self.by_cid[cid][2] for cid in entry_cids]
-        return self._cosine_rankings(blocks, q, count, exclude_sections=excluded), origins, space
+        ranked = self._cosine_rankings(blocks, q, count, exclude_sections=excluded, candidates=candidates)
+        return ranked, origins, space
 
     def population_evidence(self):
         if self.selected_sections is None:
@@ -2220,6 +2230,7 @@ class UscodeQueryClient:
         self, entry_cids: Sequence[str], *, manifest: ArtifactDescriptor, top_k: int = DEFAULT_TOP_K,
         with_graph: bool = False, eligible_entry_cids: Sequence[str] | None = None,
         context_queries: Sequence[str] | None = None, candidate_k: int = 100,
+        candidate_entry_cids: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         """Use 1–64 published occurrences as queries, without an encoder.
 
@@ -2228,6 +2239,14 @@ class UscodeQueryClient:
         origin for equal-weight rank fusion with BM25. Both rankings omit
         the origin's entire section before cutting the candidate lists.
         Preserve the population's IDF and length statistics.
+
+        Optionally rank only candidate_entry_cids, such as sections having
+        prior proof recipes. This nonempty subset of the selected population
+        must preserve every alias of each included section. Origins need
+        only belong to the population. Apply the subset before either
+        cutoff and before fusion. The optional one-hop graph still covers
+        the population and may mention sections outside the ranked subset.
+        Candidate membership conveys no authority or proof eligibility.
 
         The origin and its vector row remain unranked evidence. An optional
         graph covers origins and hits only one hop deep. Similarity implies
@@ -2256,20 +2275,36 @@ class UscodeQueryClient:
         self.reset_session(keep_manifest=False)
         wire = _PublishedUscodeRows(self.engine, manifest, vectors=True, graph=with_graph, lexical=lexical)
         wire.documents(eligible_entry_cids)
-        rankings, sources, space = wire.stored_rankings(origins, candidate_k if lexical else top_k)
         options = {}
+        pool = None
+        if candidate_entry_cids is not None:
+            pool = wire._complete_pool(candidate_entry_cids)
+            options["candidate_pool"] = {
+                "entry_count": len(pool),
+                "entry_cids_sha256": content_sha256(canonical_json_dumps(sorted(pool))),
+                "scope": "ranked_hits_only",
+                "before_cutoff": True,
+                "complete_section_groups": True,
+                "training_qualified": False,
+                "proof_authority": False,
+            }
+        rankings, sources, space = wire.stored_rankings(
+            origins, candidate_k if lexical else top_k, candidates=pool,
+        )
         if lexical:
             groups = wire.postings(sorted(set().union(*terms)))
             fusion = FusionConfig(method="rrf")
-            options = {"fusion": fusion.to_dict(), "bm25_config": wire.config,
-                       "candidate_k": candidate_k, "publisher_tokenizer_id": wire.manifest["tokenizer_id"],
-                       "document_frequencies": {k: len(g["entry_cids"]) for k, g in groups.items()}}
+            options.update({"fusion": fusion.to_dict(), "bm25_config": wire.config,
+                            "candidate_k": candidate_k, "publisher_tokenizer_id": wire.manifest["tokenizer_id"],
+                            "document_frequencies": {k: len(g["entry_cids"]) for k, g in groups.items()}})
         scoring = "stored_vector_rrf" if lexical else "stored_vector_cosine"
         panels = []
         for i, (cid, vectors) in enumerate(zip(origins, rankings, strict=True)):
             panel = {"vector_source": sources[cid]}
             if lexical:
-                hits = wire.score_lexical(groups, terms[i], candidate_k, exclude=wire.by_cid[cid][2])
+                hits = wire.score_lexical(
+                    groups, terms[i], candidate_k, exclude=wire.by_cid[cid][2], candidates=pool,
+                )
                 panel.update(context_query=context_queries[i], terms=terms[i], candidates={
                     "bm25": [{"entry_cid": h["entry_cid"], "score": h["score"]} for h in hits],
                     "cosine": vectors,

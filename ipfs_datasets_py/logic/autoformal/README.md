@@ -6,6 +6,10 @@ Use the [pinned ipfs_uscode release](docs/guides/uscode_source_coordinates.md#qu
 for exact sections, lexical or hybrid ranking and one-hop citation evidence.
 Keep each returned occurrence until its source and scope have been reviewed.
 
+[Rank sections with prior proof examples](docs/guides/uscode_source_coordinates.md#rank-sections-with-prior-proof-examples)
+in the existing U.S. Code GraphRAG index. Reuse the recipe and check
+the declarations again for the new section.
+
 [Separate the action from its legal force](docs/guides/uscode_source_coordinates.md#separate-the-action-from-its-legal-force)
 on a pinned section or quotation. Check three complete expressions
 and two projections of the action under the original operator.

@@ -336,6 +336,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
                              "phrase. Repeat for up to 8 alternatives and up to 32 local quotes.")
     parser.add_argument("--similar-to-entry", action="append", metavar="CID",
                         help="Use one stored occurrence vector to rank other sections without an encoder.")
+    parser.add_argument("--candidate-entry", action="append", metavar="CID",
+                        help="Restrict ranked --similar-to-entry hits to these whole sections. Repeat per CID.")
     parser.add_argument("--context-query", action="append", metavar="TEXT",
                         help="Fuse lexical BM25 ranks with --similar-to-entry. No encoding is performed.")
     parser.add_argument("--with-graph", action="store_true",
@@ -397,6 +399,13 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if args.candidate_entry is not None:
+        import re
+
+        pool = args.candidate_entry
+        if (not args.similar_to_entry or len(set(pool)) != len(pool)
+                or any(not re.fullmatch(r"sha256:[0-9a-f]{64}", cid) for cid in pool)):
+            parser.error("--candidate-entry requires --similar-to-entry and distinct entry CIDs")
     if args.inspect_training_shard is not None:
         from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
@@ -531,6 +540,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
             else:
                 result = retrieve_uscode_quotes(args.quote, with_graph=args.with_graph, **source)
         elif args.similar_to_entry:
+            if args.candidate_entry:
+                source["candidate_entry_cids"] = args.candidate_entry
             if args.context_query:
                 source["context_query"] = args.context_query[0]
             if args.train_split:

@@ -1182,7 +1182,7 @@ def test_fixture_cases_drive_acceptance(tmp_path: Path) -> None:
     assert classified["proof_authority"] is case["expected_proof_authority"]
 
 
-def _published_export(root, *, defect=None, vectors=False, graph=False, split_vectors=False):
+def _published_export(root, *, defect=None, vectors=False, graph=False, split_vectors=False, distinct=False):
     """Use the production five-column encoder, including split single-term shards."""
     from ipfs_datasets_py.processors.legal_data import uscode_hf_release as publisher
     from ipfs_datasets_py.processors.legal_data.uscode_bm25 import FIELD_ORDER
@@ -1197,6 +1197,8 @@ def _published_export(root, *, defect=None, vectors=False, graph=False, split_ve
     schema = "uscode-sparse-graphrag-release-schema-v2"
     for i, cid in enumerate(cids):
         lid = "usc:us:5:552" if i < 2 else "usc:us:5:553"
+        if distinct and i == 0:
+            lid = "usc:us:5:551"
         sec = lid.rsplit(":", 1)[1]
         corpus.append(dict(seed, schema_version=schema, entry_cid=cid, legal_id=lid,
                            document_index=i, section=sec, text=f"§ {sec}\r\n  Café  record {i}.  "))
@@ -2546,3 +2548,136 @@ def test_shared_quote_scan_checks_hidden_rows_and_does_not_truncate(tmp_path, de
         with pytest.raises(QueryIntegrityError):
             client.published_quotes([" no such thing "], manifest=pin, shared_scan=True,
                                     eligible_entry_cids=[f"sha256:{n:064x}" for n in (1, 2)])
+
+
+@pytest.mark.parametrize("lexical", [False, True])
+@pytest.mark.parametrize("split", [False, True])
+def test_candidate_pool_applies_before_cutoff_and_preserves_full_population_statistics(tmp_path, lexical, split):
+    import hashlib
+    import json
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, distinct=True, split_vectors=split)
+    a, b, c = [f"sha256:{n:064x}" for n in range(1, 4)]
+    client = _published_client(root, tmp_path / "cache", embedder=lambda *_: pytest.fail("new encoding"))
+    options = {"manifest": pin, "top_k": 1, "candidate_k": 1, "eligible_entry_cids": [a, b, c]}
+    if lexical:
+        options.update(context_queries=["record", "record"])
+    full = client.published_similarity_many([c, a], **options)
+    assert "candidate_pool" not in full
+    # The first ranked hit is deliberately missing from the available set.
+    # With a tie across shards the lower CID wins before restriction.
+    selected = b if split else a
+    assert full["queries"][0]["results"][0]["entry_cid"] != selected
+    page = client.published_similarity_many([c, a], **options, candidate_entry_cids=[selected])
+    pool = page["candidate_pool"]
+    assert pool == {
+        "entry_count": 1, "entry_cids_sha256": hashlib.sha256(json.dumps([selected]).encode()).hexdigest(),
+        "scope": "ranked_hits_only", "before_cutoff": True, "complete_section_groups": True,
+        "training_qualified": False, "proof_authority": False,
+    }
+    assert full["population"] == page["population"]
+    assert page["document_count"] == page["vector_rows_scored_per_query"] == 3
+    assert page["query_embeddings_computed"] == 0
+    assert not any(page[k] for k in ("legal_authority", "training_qualified", "proof_authority"))
+    first, second = page["queries"]
+    assert first["origin"] == full["queries"][0]["origin"]
+    assert [r["entry_cid"] for r in first["results"]] == [selected]
+    assert [r["entry_cid"] for r in second["results"]] == ([b] if split else [])
+    if lexical:
+        assert first["candidates"]["cosine"] == [{"entry_cid": selected, "score": 0.0 if split else -1.0}]
+        assert first["results"][0]["score"] == pytest.approx(1 / 61)
+        assert page["bm25_config"] == full["bm25_config"]
+        assert page["document_frequencies"] == full["document_frequencies"] == {"record": 3}
+        bm = client.published_bm25_search("record", manifest=pin)
+        original = next(r for r in bm["results"] if r["entry_cid"] == selected)
+        assert first["candidates"]["bm25"] == [{"entry_cid": selected, "score": original["score"]}]
+    else:
+        assert first["results"][0]["score"] == (0.0 if split else -1.0)
+    again = client.published_similarity_many([c, a], **options)
+    assert again["queries"] == full["queries"] and "candidate_pool" not in again
+
+
+def test_candidate_pool_preserves_complete_aliases_exclusions_ties_and_separate_graph(tmp_path):
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, split_vectors=True, graph=True)
+    client = _published_client(root, tmp_path / "cache")
+    a, b, c = [f"sha256:{n:064x}" for n in range(1, 4)]
+    options = dict(manifest=pin, top_k=3, eligible_entry_cids=[a, b, c], with_graph=True)
+    first = client.published_similarity_many([c, a], **options, candidate_entry_cids=(b, a))
+    second = client.published_similarity_many([c, a], **options, candidate_entry_cids=[a, b])
+    assert first["candidate_pool"] == second["candidate_pool"]
+    assert first["queries"] == second["queries"]
+    left, right = first["queries"]
+    assert [h["entry_cid"] for h in left["results"]] == [a, b]
+    assert all(h["ambiguous_legal_id"] for h in left["results"])
+    assert right["origin"]["entry_cid"] == a and not right["results"]
+    x = client.published_similarity_many([a], **options, candidate_entry_cids=[a, b])
+    assert not x["queries"][0]["results"]
+    assert x["cited_documents"]["usc:us:5:553"][0]["entry_cid"] == c
+    assert x["candidate_pool"]["scope"] == "ranked_hits_only"
+    restricted = client.published_similarity_many(
+        [a], manifest=pin, eligible_entry_cids=[a, b], candidate_entry_cids=[a, b], with_graph=True,
+    )
+    assert not restricted["cited_documents"] and not restricted["graph"]["edges"]
+
+
+@pytest.mark.parametrize("pool", [[], "", [False], ["bad"], [{}], [None], [0], ["sha256:" + "e"*64],
+                                  [f"sha256:{1:064x}"], [f"sha256:{3:064x}"] * 2, {"x": 0}, set()])
+def test_candidate_pool_refuses_partial_unknown_or_invalid_entry_sets(tmp_path, pool):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True)
+    client = _published_client(root, tmp_path / "cache")
+    with pytest.raises(UscodeQueryInputError):
+        client.published_similarity_many([f"sha256:{3:064x}"], manifest=pin, candidate_entry_cids=pool)
+
+
+def test_candidate_pool_cannot_expand_population_or_use_unselected_origins(tmp_path):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True)
+    client = _published_client(root, tmp_path / "cache")
+    a, b, c = [f"sha256:{n:064x}" for n in range(1, 4)]
+    with pytest.raises(UscodeQueryInputError, match="population"):
+        client.published_similarity_many([a], manifest=pin, eligible_entry_cids=[a, b], candidate_entry_cids=[c])
+    with pytest.raises(UscodeQueryInputError, match="origin"):
+        client.published_similarity_many([c], manifest=pin, eligible_entry_cids=[a, b], candidate_entry_cids=[a, b])
+
+
+@pytest.mark.parametrize("defect", ["wrong_model", "wrong_chunk", "missing_vector", "wrong_norm"])
+def test_candidate_pool_still_checks_all_original_vector_rows(tmp_path, defect):
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, defect=defect, distinct=True)
+    a = f"sha256:{1:064x}"
+    with pytest.raises(QueryIntegrityError):
+        _published_client(root, tmp_path / "cache").published_similarity_many([a], manifest=pin, candidate_entry_cids=[a])
+
+
+def test_candidate_pool_ingest_and_local_command_agree_with_pinned_source(tmp_path, monkeypatch):
+    import json
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+    from scripts.ops.legal_ir.run_uscode_on_sparse_graphrag import main
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, distinct=True)
+    a, b, c = [f"sha256:{n:064x}" for n in range(1, 4)]
+    monkeypatch.setattr(uscode_ingest, "published_uscode_manifest", lambda repo_id, revision: pin)
+    opts = dict(repo_id=REPO_ID, revision=PINNED_REVISION, release_root=root, top_k=1)
+    listing = set(root.rglob("*"))
+    page = uscode_ingest.retrieve_related_uscode_sections(c, **opts, candidate_entry_cids=[a], context_query="record")
+    target = tmp_path / "result.json"
+    assert main(["--similar-to-entry", c, "--candidate-entry", a, "--context-query", "record", "--top-k", "1",
+                 "--retrieve-only", str(target), "--graphrag-root", str(root), "--graphrag-repo-id", REPO_ID,
+                 "--graphrag-revision", PINNED_REVISION]) == 0
+    result = json.loads(target.read_bytes())
+    assert [x["entry_cid"] for x in result["results"]] == [a]
+    assert result["document_count"] == 3 and result["document_frequencies"] == {"record": 3}
+    assert set(root.rglob("*")) == listing and result["query_embeddings_computed"] == 0
+    assert "queries" not in result
+    for k in ("candidate_pool", "results", "origin", "candidates", "vector_source", "model_space", "bm25_config"):
+        assert result[k] == page[k]

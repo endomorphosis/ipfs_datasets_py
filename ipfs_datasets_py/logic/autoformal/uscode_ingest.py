@@ -430,8 +430,13 @@ def retrieve_related_uscode_sections(
     entry_cid: str, *, repo_id: str, revision: str, top_k: int = 10,
     release_root: Any | None = None, cache_dir: Any | None = None, with_graph: bool = False,
     train_partitions: Any | None = None, context_query: str | None = None,
+    candidate_entry_cids: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Rank other sections using a stored vector and optional lexical context."""
+    """Rank other sections using a stored vector and optional lexical context.
+
+    Candidate entry CIDs narrow ranked hits inside the selected population.
+    Preserve complete section groups. Graph neighbors are a separate field.
+    """
     from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
     from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryLimits
 
@@ -449,6 +454,7 @@ def retrieve_related_uscode_sections(
         [entry_cid], manifest=manifest, top_k=top_k, with_graph=with_graph, eligible_entry_cids=entries,
         context_queries=None if context_query is None else [context_query],
         candidate_k=max(100, top_k) if type(top_k) is int else 100,
+        **({"candidate_entry_cids": candidate_entry_cids} if candidate_entry_cids is not None else {}),
     )
     if page["release_id"] != release_id:
         raise ValueError("stored-vector lookup release changed")

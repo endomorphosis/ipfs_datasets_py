@@ -10,6 +10,11 @@ and per-job logs in the existing workspace outside the release. Preserve
 every `entry_cid` when a section number resolves to several texts.
 The search result has no review, proof or training authority.
 
+For [proof example retrieval](guides/uscode_source_coordinates.md#rank-sections-with-prior-proof-examples)
+repeat `--candidate-entry` with `--similar-to-entry`. Keep whole
+section groups and verify the recorded pool digest. Restriction applies
+to ranked hits alone. Review graph neighbors separately.
+
 For [ground action comparisons](guides/uscode_source_coordinates.md#separate-the-action-from-its-legal-force)
 pass `--compare-content` on an unguarded request. Independently
 regenerate each report before checking the exact Lean file. A theorem

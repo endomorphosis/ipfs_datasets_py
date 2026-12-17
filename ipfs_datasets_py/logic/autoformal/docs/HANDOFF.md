@@ -1,5 +1,12 @@
 # Current handoff
 
+## Retrieve an earlier proof example
+
+[Rank only sections with prior examples](guides/uscode_source_coordinates.md#rank-sections-with-prior-proof-examples).
+Evidence `ipfs-uscode-ranked-proof-examples-20261217` records 11
+rankings, both original depth failures and a later tactic comparison.
+Recheck every new submission. Keep the cache entry as a proposal.
+
 ## Review the action and the operator together
 
 [Compare five representations of a passage](guides/uscode_source_coordinates.md#separate-the-action-from-its-legal-force)

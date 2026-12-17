@@ -1332,3 +1332,35 @@ def test_inspect_training_shard_uses_pinned_local_view_only(tmp_path, monkeypatc
     with pytest.raises(SystemExit):
         run.main(base)
     assert calls == [source]
+
+
+def test_cli_candidate_pool_restricts_only_ranked_hits_and_keeps_the_training_split(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+
+    script = _module()
+    seen = []
+    a, b, c = [f"sha256:{n:064x}" for n in range(1, 4)]
+    record = tmp_path / "result.json"
+    rev = "91ca1838853ac82d7a12dd4ab47d9686f47667f9"
+
+    def retrieve(cid, **opts):
+        seen.append((cid, opts["candidate_entry_cids"], opts["train_partitions"], opts["context_query"]))
+        return {"results": []}
+
+    token = object()
+    monkeypatch.setattr(uscode_ingest, "retrieve_related_uscode_sections", retrieve)
+    monkeypatch.setattr(script, "_load_train_split", lambda args: token)
+    base = ["--graphrag-revision", rev, "--retrieve-only", str(record)]
+    pool = ["--candidate-entry", a, "--candidate-entry", b]
+    query = ["--similar-to-entry", c]
+    for extra in ([], ["--query", "record"], ["--legal-id", "usc:us:5:552"],
+                  [*query, "--candidate-entry", a], [*query, "--candidate-entry", "bad"],
+                  [*query, "--candidate-entry", ""], [*query, "--schedule-queue", "new"]):
+        with pytest.raises(SystemExit) as err:
+            script.main(base + pool + extra)
+        assert err.value.code == 2
+    assert not seen and not record.exists()
+    assert script.main(base + pool + query + ["--train-split", "inv", "0"*64, "split", "1"*64,
+                                              "--context-query", "record"]) == 0
+    assert seen == [(c, [a, b], token, "record")]

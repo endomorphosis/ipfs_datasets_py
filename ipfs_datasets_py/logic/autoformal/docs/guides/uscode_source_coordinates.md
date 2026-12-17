@@ -84,6 +84,63 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Rank sections with prior proof examples
+
+Use the published `justicedao/ipfs_uscode` index and its stored
+section vectors. Suppose eight sections have earlier proof examples.
+Filtering the first eight hits of a general search can return zero
+examples. Instead, restrict the candidates **before ranking**. The
+origin and the corpus statistics still come from the selected population.
+
+The following Bash example reproduces a local search in the training
+partition at `91ca1838853ac82d7a12dd4ab47d9686f47667f9`. Supply the
+matching inventory and partition files with independently recorded
+hashes and an unused output path.
+
+```bash
+python -B scripts/ops/legal_ir/run_uscode_on_sparse_graphrag.py \
+  --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --train-split "$INVENTORY" "$INVENTORY_SHA256" "$PARTITIONS" "$PARTITIONS_SHA256" \
+  --similar-to-entry sha256:6731560324f2ac77a17da7a81f0eec820f8b1141d9bbd2cb8b695b7c082e8ddf \
+  --context-query 'Seven members of the Commission shall constitute a quorum.' \
+  --top-k 3 --retrieve-only "$OUT/related-examples.json" \
+  --candidate-entry sha256:cd9ea2338dda42efb804623b6834b654b736464037eda13fa3818f273369a3bc \
+  --candidate-entry sha256:a1135f3ff189c0976584a7b0ca296aaeac9b68de22673697148f6181190c45a4 \
+  --candidate-entry sha256:8a60ce098c54cc91ee6b0e391c9f9101d80dd9c073ab80035a2bf4a32a7d7382 \
+  --candidate-entry sha256:0ad216a5bceb8ce118edc61aaeb1b39d0092de0ac00a4287bedbe177bd76fa40 \
+  --candidate-entry sha256:1a0ded3243abe2cbbb0b7d738ec190b5ff0e31156765d0549753f44c8766f394 \
+  --candidate-entry sha256:9df9bd78dadbed01f89e2ed1b5937598a44cf2aa862d22a62d6a7de668cbc22a \
+  --candidate-entry sha256:1526e12e12b43f91ca79d4f0a7e436070c4fbd1ca83678ed6cb6fc3722e4e769 \
+  --candidate-entry sha256:e248b3ba2e7c4508456d8dfc87e439e338b5b8a1f3b1ca2aabd80e26859f05fd
+```
+
+Pass one `--candidate-entry` per physical occurrence. Include **all**
+CIDs for each selected legal ID, even when multiple entries share
+that ID. Supply distinct in-scope entries. The origin section and all
+its aliases are excluded from the results. Omitting the option keeps
+the previous search. The optional graph can reach neighbors outside
+the ranking pool. Its edges indicate references, with no proof credit.
+
+With the Python API, pass `candidate_entry_cids` alongside the origin
+CIDs. Compare `candidate_pool.entry_cids_sha256`, `entry_count` and the
+partition hash before using results. Candidate membership grants no
+right to train or import a proof.
+
+For a retrieved recipe, reconstruct the task for the **new** passage.
+Bind the exact theorem IDs, statement and source again and check every
+proof body in Lean. Use the full UTF-8 byte count in the length penalty.
+Never reward an unverified submission. Retain the original failure when
+trying a different tactic.
+
+In `ipfs-uscode-ranked-proof-examples-20261217` all 11 training-split
+lookups returned eight eligible examples. Filtering after the cutoff
+returned none. Rotating the first two examples left both candidate
+proofs unchanged. The two-logit experiment measured a length preference,
+with no evidence that the order improved proof quality. Both original
+recipes failed on two of four transfer passages. A later `decide +kernel`
+diagnostic checked the same statements in all 11 cases. These statements
+check form and operator metadata. They do not establish statutory meaning.
+
 ## Separate the action from its legal force
 
 A sentence can describe an action, require it, permit it or forbid it.
