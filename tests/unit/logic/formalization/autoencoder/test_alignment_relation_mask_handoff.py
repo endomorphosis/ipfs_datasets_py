@@ -1333,3 +1333,70 @@ def test_reviewed_v4_historical_endpoint_report_map_remains_excluded_with_curren
         assert not any(map(any, report["objective_permitted_negative_mask"]))
         assert "every_pair_review_obligation_needs_whole_ledger_and_independent_process_evidence" in report["objective_blockers"]
         assert "reviewed_relationship_independent_process_evidence_missing_or_changed" in report["objective_blockers"]
+
+
+def _reviewed_alias_polarity_inputs(version, damage):
+    factory = getattr(fixtures, "reviewed_pair_fixture_" + version)
+    case = factory()
+    body = case["preparation_inputs"]["body"]
+    formal = body["formal_endpoints"]
+    source = body["source_endpoints"]
+    identity_fields = ("admission_id", "unit_id", "formal_view_sha256", "context_sha256")
+    assert formal[0]["id"] != formal[1]["id"]
+    assert all(formal[0][key] == formal[1][key] for key in identity_fields)
+    assert all(source[0][key] == formal[0][key] for key in identity_fields)
+    assert source[1]["unit_id"] != formal[0]["unit_id"]
+    if damage == "intact":
+        return case
+    n = len(formal)
+    pairs = body["pairs"]
+    evidence = pairs[0]["evidence_refs"]
+    if damage == "self":
+        labels = ((1, "incompatible"), (n + 1, "corresponding"))
+    elif damage == "positive-first":
+        labels = ((n, "corresponding"), (n + 1, "incompatible"))
+    else:
+        assert damage == "negative-first"
+        labels = ((n, "incompatible"), (n + 1, "equivalent"))
+    for index, relation in labels:
+        pairs[index]["relation"] = relation
+        pairs[index]["evidence_refs"] = deepcopy(evidence)
+    return case
+
+
+@pytest.mark.parametrize("version", ["v2", "v3", "v4"])
+@pytest.mark.parametrize("damage", ["self", "positive-first", "negative-first"])
+def test_reviewed_pair_rejects_conflicting_alias_polarity_before_signing(version, damage):
+    case = _reviewed_alias_polarity_inputs(version, damage)
+    message = ("cannot be incompatible with itself" if damage == "self"
+               else "conflicting reviewed pair polarity for the same admitted endpoint aliases")
+    with pytest.raises(ValueError, match=message):
+        _refresh_reviewed_pair_ledger(case, version)
+
+    # Refresh already resealed the authored body/manifest before preparation.
+    # The saved-preparation path must apply the same guard on original inputs.
+    prior = case["preparation"]
+    validate = getattr(subject.relations, "validate_reviewed_relation_declaration_" + version)
+    with pytest.raises(ValueError, match=message):
+        validate(prior, expected_preparation_sha256=subject._digest(prior), **case["preparation_inputs"])
+
+
+@pytest.mark.parametrize("version", ["v2", "v3", "v4"])
+def test_reviewed_pair_keeps_aliased_positives_and_unlabeled_pairs_distinct(version):
+    case = _reviewed_alias_polarity_inputs(version, "intact")
+    args, inputs = reviewed_mask_arguments_v2(case)
+    compile_masks = getattr(subject, "compile_reviewed_train_relation_masks_" + version)
+    result = compile_masks(*args, **inputs)
+    assert result["reviewed_pair_labels_authenticated"] is result["reviewed_objective_mask_ready"] is True
+    assert result["objective_positive_mask"][0][:2] == [True, True]
+    assert result["objective_permitted_negative_mask"][0][:2] == [False, False]
+    assert result["objective_positive_mask"][1][:2] == [False, False]
+    assert result["objective_permitted_negative_mask"][1][:2] == [False, False]
+    assert result["unknown_pair_count"] >= 1 and result["analogy_retrieval_only_pair_count"] >= 1
+    assert result["objective_permitted_negative_pair_count"] >= 1
+    assert {pair["relation"] for pair in result["pair_rows"]} == set(subject.relations.REVIEWED_RELATIONS)
+    assert result["fixture_only"] is True
+    assert result["actual_fit_authorized"] is result["training_executed"] is False
+    if version == "v4":
+        assert len(result["context_set"]) == 2
+        assert result["legal_applicability_verified"] is result["controlling_authority"] is False

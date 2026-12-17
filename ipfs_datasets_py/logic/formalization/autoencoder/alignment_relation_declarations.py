@@ -454,15 +454,28 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
     _require(used_admissions == set(validated), "unused endpoint admission rows cannot be silently ignored")
     left, right, pairs = value["source_endpoints"], value["formal_endpoints"], value["pairs"]
     _require(type(pairs) is list and len(pairs) == len(left) * len(right), "complete rectangular directed pair ledger required")
+    # Representation aliases can carry different row IDs for the same verified unit.
+    admitted_units = {
+        side: [(row["admission_sha256"], row["unit_id"]) for row in endpoint_results[side]]
+        for side in ("source", "formal")
+    }
+    objective_polarity = {}
     for index, pair in enumerate(pairs):
         _closed(pair, {"left_id", "right_id", "relation", "reason", "evidence_refs"}, "directed reviewed pair declaration")
-        _require(pair["left_id"] == left[index // len(right)]["id"] and pair["right_id"] == right[index % len(right)]["id"],
+        source_index, formal_index = divmod(index, len(right))
+        _require(pair["left_id"] == left[source_index]["id"] and pair["right_id"] == right[formal_index]["id"],
                  "directed pair order or endpoint identities differ")
         _require(pair["relation"] in REVIEWED_RELATIONS, "explicit reviewed relationship kind required")
         _text(pair["reason"], "pair relationship reason", maximum=4096)
         _require(type(pair["evidence_refs"]) is list, "explicit pair evidence inventory required")
         if pair["relation"] in ("corresponding", "equivalent", "incompatible"):
             admission._reviewed_refs(pair["evidence_refs"])
+            alias_pair = (admitted_units["source"][source_index], admitted_units["formal"][formal_index])
+            positive = pair["relation"] != "incompatible"
+            _require(positive or alias_pair[0] != alias_pair[1],
+                     "a reviewed unit cannot be incompatible with itself")
+            _require(objective_polarity.setdefault(alias_pair, positive) == positive,
+                     "conflicting reviewed pair polarity for the same admitted endpoint aliases")
         else:
             _require(len(pair["evidence_refs"]) <= 8, "bounded unknown or analogy references required")
             for ref in pair["evidence_refs"]:
