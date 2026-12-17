@@ -8450,6 +8450,38 @@ The interval between rich prefill hooks includes review and runtime
 work. A complete paired quality measurement and original V7/V8 CLI
 execution remain open.
 
+### Release row-local Llama caches before the next prefill
+
+A weak-reference control on the existing native Llama fixture reproduced
+the previous row's cache surviving into the next prefill. The generation
+loop now releases the forward result after extracting logits and checking
+cache identity. The current row still owns its cache through its local
+variable. Twenty-two focused tests passed, including the lifetime
+regression, full-prefix token parity, and execution guard controls.
+
+The existing historical terminal inverse retains its exact input hashes.
+The live-source tests still refused the newer source before and after the
+change. The separately recovered historical pair replayed the original
+projection and refused altered glue with a candidate-computed hash.
+The historical verification receipt SHA-256 is
+`f49a25da365db41316c24b5f8b7205b88e680317237d3490c5e9f217746fad74`.
+
+A fresh zero-step import on `40ee7e2c` verified all 134,515,008 BF16
+parameters against the original vendor file. Both direct Native arms
+restored that exact new pair and replayed the same fixed signed fictional
+inputs. The scheduler refused the first rich lease before dispatch.
+The source-only arm finished in 83.84 seconds, with 162 forwards, two
+incomplete results and one invalid norm JSON result. The independently
+admitted rich arm then reached all three prefills at 4,179, 4,190, and
+3,099 tokens. Its peak sampled resident memory was 3,194,728,448 bytes
+under the same 3 GiB limit. The original 180-second deadline stopped
+the process before it saved a generation result. Both Source and
+Native lifecycles closed. The verified matched-attempt receipt SHA-256 is
+`423ac93c1c165befb598933f88e6103a301af0a0c0e0672ea2044113ba11bc6c`.
+The changed execution order and checkpoint epoch limit direct
+performance comparisons. Complete paired generation and physical
+V7/V8 CLI qualification remain open.
+
 ### Bound Lean executable hashing before compiler admission
 
 The existing kernel hashes exactly the executable size observed at
