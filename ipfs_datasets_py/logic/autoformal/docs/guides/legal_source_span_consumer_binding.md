@@ -111,6 +111,11 @@ callback, the closing replay rejects the result and clears eligibility masks
 on the refusal receipt. The preparation receipt remains historical, and the
 caller remains responsible for callback side effects.
 
+For a bound-source handoff, the source binding claims must also be current
+under the pinned source registry and policy at the downstream review time.
+Replaying the historical source snapshot keeps its original evaluation time
+and the binding's separate civil legal-as-of date.
+
 When a reviewed training cycle's direct parent is an explicit withdrawal, each
 successor assessment must be at or after the parent record's declared UTC
 withdrawal time. Staging checks that time before it writes a successor, and

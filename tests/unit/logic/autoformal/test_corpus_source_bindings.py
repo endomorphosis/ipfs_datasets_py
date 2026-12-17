@@ -32,6 +32,7 @@ from ipfs_datasets_py.logic.profile_g import Ed25519Signer
 from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
 
 DECLARED = "2026-10-14T09:00:00Z"
+BOUND_REVIEW_EXPIRES = "2026-10-15T14:00:00Z"
 EVIDENCE_ID = "fixture:governing-source-binding-reason"
 EVIDENCE_BYTES = b"Synthetic source selection rationale; no actual governing law."
 
@@ -236,7 +237,7 @@ def authority(owner, data, *, mode="external_pinned_trust"):
     return registry, policy, data["application_signers"][:]
 
 
-def sign_group(owner, data, body, ordinal=0, *, issued=DECLARED):
+def sign_group(owner, data, body, ordinal=0, *, issued=DECLARED, expires=None):
     request, subject = (
         data["preparation"]["requests"][ordinal],
         data["preparation"]["subjects"][ordinal],
@@ -267,7 +268,7 @@ def sign_group(owner, data, body, ordinal=0, *, issued=DECLARED):
                 "registry_sha256": sha(canonical(data["binding_registry"])),
                 "policy_sha256": sha(canonical(data["binding_policy"])),
                 "issued_at_utc": issued,
-                "expires_at_utc": source_helper.EXPIRES,
+                "expires_at_utc": source_helper.EXPIRES if expires is None else expires,
                 "subject": deepcopy(subject),
                 "interpretation": {
                     "decision": "support",
@@ -1579,6 +1580,9 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False):
         occurrences.append(matches[0])
     assert len({row["record_cid"] for row in occurrences}) == len(texts) == (4 if nested else 3)
     data = signed_case(owner, data, history_report)
+    # A bound handoff uses its own signed reviews. Keep those current for
+    # the later meaning assessment while preserving the original history.
+    data["binding_policy"]["max_review_age_seconds"] = 2 * 86400
     # Select actual request/document memberships, not contiguous ordinals:
     # the complete request population can interleave different document views.
     document_cid = first_choice["document_observation_ref"]["record_cid"]
@@ -1596,7 +1600,8 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False):
                                         legal_as_of_civil_date="2026-10-15")
         choices.append(selected)
         declaration = author(owner, data, history_report, ordinal, selected=selected)
-        data["binding_groups"][ordinal] = sign_group(owner, data, declaration, ordinal)
+        data["binding_groups"][ordinal] = sign_group(
+            owner, data, declaration, ordinal, expires=BOUND_REVIEW_EXPIRES)
     binding_report = assess(owner, data, history_report, steps)
     original = data["data"]["arguments"]["alignment_replay_inputs"]
     alignment_report = json.loads(original["alignment_report_bytes"])
@@ -1765,6 +1770,44 @@ def test_bound_norm_component_fictional_positive_reaches_existing_consumer_witho
     assert binding.receipt()["bound_component_identity"]["current_epoch_id"] == report["current_epoch_id"]
     assert all(len(row["canonical_ir"]) == 9 for row in received[0])
     assert binding.receipt()["training_mask"] == binding.receipt()["evaluation_gold_mask"] == 0
+
+
+@pytest.mark.parametrize("cross_at", ["prepare", "callback_exit"])
+def test_bound_norm_component_refuses_at_its_signed_review_expiry(
+        owner, lir02_complete_handoff_case, cross_at):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
+
+    case = lir02_complete_handoff_case
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare(owner, arguments)
+    consumer, rows, manifest, replay, exposure, options, bound_inputs = _lir02_consumer_inputs(
+        case, arguments, report)
+    seen = []
+
+    def advance_clock():
+        replay["at_time_utc"] = BOUND_REVIEW_EXPIRES
+        assert admission.assess_reviewed_norm_admission_v2(**replay)["semantic_use_eligible"]
+
+    def callback(batch):
+        seen.append(batch)
+        advance_clock()
+        return "stale bound-source result"
+
+    if cross_at == "prepare":
+        advance_clock()
+        options["expected_admission_inputs_sha256"] = consumer.reviewed_admission_inputs_sha256(replay)
+        with pytest.raises(consumer.SourceSpanConsumerBindingError, match="source binding reviews are not current"):
+            consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+        assert seen == []
+    else:
+        binding = consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+        assert binding.receipt()["status"] == "ready"
+        with pytest.raises(consumer.SourceSpanConsumerBindingError, match="source binding reviews are not current"):
+            consumer.consume_reviewed_source_span_binding_v2(
+                binding, rows, split_manifest=manifest, admission_inputs=replay,
+                exposure_records=exposure, bound_component_inputs=bound_inputs, consumer=callback)
+        assert seen == [rows]
+    assert _lir02_prepare(owner, arguments) == report
 
 
 @pytest.mark.parametrize("damage", [

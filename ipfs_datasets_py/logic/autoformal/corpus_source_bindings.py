@@ -436,6 +436,20 @@ def _pages(entries, bounds):
     return pages, refs
 
 
+def _assess_binding_reviews(subject, dependency, group, registry, policy, *,
+        expected_registry_sha256, expected_policy_sha256, expected_reviews_sha256, at_time_utc):
+    from . import legal_graph_review as auth
+
+    domain = auth._ReviewDomain(source.SUBJECT_SCHEMA, CLAIM_SCHEMA, ACTION, AUDIENCE,
+        ASSESSMENT_SCHEMA, source._subject, source.ACTIVE_SLOT_COUNT)
+    return auth._assess_reviews(subject, registry, policy, group['reviews'], dependency, domain=domain,
+        expected_subject_sha256=_digest(subject), expected_registry_sha256=expected_registry_sha256,
+        expected_policy_sha256=expected_policy_sha256, expected_reviews_sha256=expected_reviews_sha256,
+        expected_manifest_sha256=dependency['manifest_sha256'], at_time_utc=at_time_utc,
+        observed_artifact_sha256s=group['observed_artifact_sha256s'], observed_pins=group['observed_pins'],
+        evidence_artifacts=group['evidence_artifacts'])
+
+
 def assess_source_bindings(history_report, history_replay_inputs, binding_registry, binding_policy, binding_groups, *,
         expected_history_manifest_sha256, expected_binding_registry_sha256, expected_binding_policy_sha256,
         expected_binding_group_pins, limits=None):
@@ -467,17 +481,15 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
     variants = {row['record_cid']: row for row in original['typed_response_report']['answer_variants']}
     principals, dids, public = history._original_actors([replay['genesis_inputs'], *replay['revision_steps']])
     keys = {row['key_id']: row for row in registry['keys']}
-    domain = auth._ReviewDomain(source.SUBJECT_SCHEMA, CLAIM_SCHEMA, ACTION, AUDIENCE, ASSESSMENT_SCHEMA, source._subject, source.ACTIVE_SLOT_COUNT)
     records, entries, retained, active, bodies, authenticated = [], [], 0, 0, 0, 0
     for ordinal, (request, subject, dependency, current, group, pin) in enumerate(zip(preparation['requests'],
             preparation['subjects'], preparation['dependency_manifests'], current_groups, groups, projected[1], strict=True)):
         record, content_blockers = _content(group, request, subject, current, variants, catalog,
             preparation_sha, expected_history_manifest_sha256, replay['current_epoch_id'], bounds)
-        assessment = auth._assess_reviews(subject, registry, policy, group['reviews'], dependency, domain=domain,
-            expected_subject_sha256=_digest(subject), expected_registry_sha256=expected_binding_registry_sha256,
+        assessment = _assess_binding_reviews(subject, dependency, group, registry, policy,
+            expected_registry_sha256=expected_binding_registry_sha256,
             expected_policy_sha256=expected_binding_policy_sha256, expected_reviews_sha256=pin['reviews_sha256'],
-            expected_manifest_sha256=dependency['manifest_sha256'], at_time_utc=replay['at_time_utc'],
-            observed_artifact_sha256s=group['observed_artifact_sha256s'], observed_pins=group['observed_pins'], evidence_artifacts=group['evidence_artifacts'])
+            at_time_utc=replay['at_time_utc'])
         blockers = []
         if not current['current_candidate_refs_eligible_under_selected_history_profile']:
             blockers.append('current_history_candidate_prerequisites_unavailable')
@@ -813,6 +825,30 @@ def _validate_bound_norm_component(prepare, report, *args, expected_report_sha25
     return expected
 
 
+def _require_current_binding_reviews(checked, preparation_inputs, at_time_utc):
+    from . import legal_graph_review as auth
+
+    replay = preparation_inputs['binding_replay_inputs']
+    history_replay = replay['history_replay_inputs']
+    if auth._time(at_time_utc) == auth._time(history_replay['at_time_utc']):
+        return  # The exact historical replay already checked this instant.
+
+    # The selected history retains its own time. Reassess only the source
+    # binding claims used by this component, under the same pinned trust.
+    current = _current_inputs(history_replay)['adjudication_replay_inputs']['preparation']
+    ordinals = {row['request_cid']: row['queue_ordinal'] for row in preparation_inputs['binding_report']['records']}
+    for context in checked['context_bindings']:
+        ordinal = ordinals[context['request_cid']]
+        assessment = _assess_binding_reviews(current['subjects'][ordinal], current['dependency_manifests'][ordinal],
+            replay['binding_groups'][ordinal], replay['binding_registry'], replay['binding_policy'],
+            expected_registry_sha256=replay['expected_binding_registry_sha256'],
+            expected_policy_sha256=replay['expected_binding_policy_sha256'],
+            expected_reviews_sha256=replay['expected_binding_group_pins'][ordinal]['reviews_sha256'],
+            at_time_utc=at_time_utc)
+        if not assessment['review_prerequisites_satisfied_under_selected_trust']:
+            _fail('source binding reviews are not current at downstream admission time')
+
+
 def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admission_inputs, *, admission_version):
     """Replay explicit source custody against the exact norm preparation for admission."""
     from . import legal_norm_interpretation_review_v1 as norm
@@ -833,7 +869,7 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
 
     def preparation_subject():
         return {key: admission_inputs.get(key)
-                for key in ('preparation', 'expected_preparation_sha256', 'preparation_inputs')}
+                for key in ('preparation', 'expected_preparation_sha256', 'preparation_inputs', 'at_time_utc')}
 
     detached, commitment = snapshot(bound_component_inputs)
     report_sha = detached['expected_report_sha256']
@@ -864,6 +900,7 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         _fail('bound component norm preparation commitment differs from admission replay')
     if checked['norm_preparation_inputs_sha256'] != snapshot(preparation['preparation_inputs'])[1]:
         _fail('bound component original norm preparation inputs differ from admission replay')
+    _require_current_binding_reviews(checked, detached['preparation_inputs'], preparation['at_time_utc'])
     if snapshot(bound_component_inputs)[1] != commitment or snapshot(detached)[1] != commitment:
         _fail('bound component replay inputs changed during validation')
     if (snapshot(preparation_subject())[1] != preparation_commitment
