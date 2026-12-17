@@ -142,6 +142,77 @@ eligibility. The release control file check found one mismatch in the
 Hub README. The checked Parquet files and six small JSON control files
 matched the manifest. Verbose lineage was outside this check.
 
+## Locate one cited section or passage for review
+
+When the comparison exposes a literal internal USLM locator, use it
+to request the corresponding section from the **same pinned index**.
+Keep the original graph and these additional observations separate.
+
+```bash
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --legal-id usc:us:38:7361 --compare-uslm "$HOUSE_ZIP" --lookup-uslm-targets \
+  --retrieve-only "$OUT/section-links.json"
+```
+
+The Python API is `uscode_ingest.review_uscode_retrieval(page,
+house_archive=archive_bytes, lookup_targets=True, release_root=root)`.
+Use the unfiltered pinned result as `page`. The API only follows locators
+from primary results with a single occurrence, a single comparison
+section without a status attribute, and a match after eliding reference
+labels and normalizing whitespace. It accepts at most 128 distinct
+section keys. Split larger requests. It never follows arbitrary URLs,
+chases another hop or changes the ranked hits.
+
+Read `uslm_target_lookup.references` using `source_entry_cid` and
+`gap_index`. Each request explains the observed status. The `documents`
+mapping preserves all publisher occurrences for a requested legal ID.
+Keep multiple matches, missing targets and unrecognized locators open.
+
+For a link below section level, an exact structural match can provide
+`passage`. Require one publisher occurrence, one top-level House section,
+the full body matching after whitespace normalization without visible
+references, and a unique child identifier on a supported structural
+path without status attributes. The half-open offsets select the original
+indexed passage, including internal layout. They exclude surrounding
+whitespace. Validate both coordinate systems and the digest.
+
+```python
+import hashlib
+import json
+import sys
+
+page = json.load(open(sys.argv[1], encoding="utf-8"))
+review = page["uslm_target_lookup"]
+for link in review["references"]:
+    if link.get("passage_status") != "located_in_matched_body":
+        continue
+    point = link["passage"]
+    record, = review["documents"][link["legal_id"]]
+    assert record["entry_cid"] == point["target_entry_cid"]
+    text = record["text"]
+    excerpt = text[point["char_start"]:point["char_end"]]
+    raw = text.encode("utf-8")[point["byte_start"]:point["byte_end"]]
+    assert excerpt.encode("utf-8") == raw
+    assert hashlib.sha256(raw).hexdigest() == point["text_sha256"]
+    print(link["href"], excerpt)
+```
+
+On the recorded release the example locates `/us/usc/t38/s7363/a/1/A/i`
+at characters [258, 384) and UTF-8 bytes [263, 389). The 39 U.S.C.
+§ 5005 example finds one target section but returns
+`different_target_body` for its paragraph request. In both cases
+`subsection_resolved` stays false. Establishing applicability also
+requires the governing provisions, qualifications, definitions, dates
+and editorial context.
+
+The complete diagnostic compared 60,084 positions. Of 21,317 positions
+with one matching index record, 7,331 crossed frozen partitions.
+Among 7,753 below-section requests with a single target, 625 had
+mechanically verified intervals, covering 430 different passages.
+Keep the comparison out of training. Exact lookup with a supplied
+identifier measures retrieval plumbing. It cannot measure whether a
+model independently recovered the missing reference.
+
 ## Validate exact source coordinates
 
 `logic.autoformal.uscode_ingest` owns the new, explicitly selected coordinate inventory and its replay validator. Historical `inventory_uscode_documents` output and span identity recipes stay unchanged. This is a source mapping contract; it does not change sentence boundaries or qualify an interpretation.

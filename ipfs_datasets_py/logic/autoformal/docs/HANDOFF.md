@@ -1,5 +1,18 @@
 # Current handoff
 
+## Follow literal locators separately from retrieval predictions
+
+Use [one-hop review](guides/uscode_source_coordinates.md#locate-one-cited-section-or-passage-for-review)
+when a source comparison has a literal internal reference. The
+`ipfs-uscode-lookup-20261217` evidence includes two distinct checks.
+A 64-case diagnostic on training records found the known target among
+the first ten hybrid results 12 times with opening terms and 24 times
+with words near a supplied gap position. Explicit locator lookup found
+all 64 with the answer ID supplied. Across the index, independent reading
+of the Parquet rows and XML children confirmed 625 links to 430 distinct
+text intervals. Preserve all unresolved links. Never infer statutory scope
+or optimization eligibility from these mechanical matches.
+
 ## Reference discrepancies in the indexed source
 
 Use the [House comparison](guides/uscode_source_coordinates.md#check-for-missing-references-in-the-indexed-text)
