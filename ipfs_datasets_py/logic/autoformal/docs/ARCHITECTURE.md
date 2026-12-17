@@ -277,6 +277,15 @@ equivalence, executable provenance, or successful reconstruction.
 
 ## From proof eligibility to dispatch
 
+For LIR-14 and LIR-22, the [result and receipt owner](../../ir_core/protocols.py)
+checks both the original request and the returned payload. If either
+carries `dispatch_qualified` or `execution_profile_qualified`, a proved
+or disproved result requires that field to be the Boolean `true`. A
+positive flag alone supplies no authority. Requests that predate these
+flags retain their original checks. A refused execution can still
+record an unknown result or an error. Receipt issuance checks the
+request again when a detached result is supplied.
+
 For LIR-07, LIR-14 and LIR-23, the export manifest counts emitted proof
 candidates and repair rows. A parser flag alone cannot produce a candidate.
 A denial from the typed exporter also clears copied legacy candidate

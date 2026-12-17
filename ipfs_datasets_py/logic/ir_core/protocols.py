@@ -149,6 +149,15 @@ def _digest(value: Any, field_name: str) -> str:
     return normalized
 
 
+def _require_qualified_theorem_verdict(status: ResultStatus, payload: FrozenMap) -> None:
+    """An explicit qualification flag can withhold a verdict, never grant one."""
+    if status not in (ResultStatus.PROVED, ResultStatus.DISPROVED):
+        return
+    for field in ("dispatch_qualified", "execution_profile_qualified"):
+        if field in payload and payload[field] is not True:
+            raise AuthorityMismatchError(f"{field} does not permit a theorem verdict")
+
+
 def _sequence(values: Any, field_name: str) -> Sequence[Any]:
     # Iterating a mapping before validation would silently discard the values
     # and could reproduce the digest of an unrelated list of premise IDs.
@@ -754,6 +763,7 @@ class BoundedResult:
             "payload",
             self.payload if isinstance(self.payload, FrozenMap) else FrozenMap(self.payload),
         )
+        _require_qualified_theorem_verdict(self.status, self.payload)
         payload_size = len(
             json.dumps(
                 self.payload.to_dict(),
@@ -799,11 +809,13 @@ class BoundedResult:
             raise AuthorityMismatchError(
                 f"request asks for {request.query_kind.value}, not {authority.kind.value}"
             )
-        if attempt.status is not AttemptStatus.SUCCEEDED and ResultStatus(status) not in {
+        status = _enum(status, ResultStatus, "status")
+        if attempt.status is not AttemptStatus.SUCCEEDED and status not in {
             ResultStatus.UNKNOWN,
             ResultStatus.ERROR,
         }:
             raise ProtocolValidationError("a non-successful attempt can produce only unknown/error")
+        _require_qualified_theorem_verdict(status, request.payload)
         frozen_payload = payload if isinstance(payload, FrozenMap) else FrozenMap(payload)
         effective_output_digest = output_digest or attempt.output_digest
         if not effective_output_digest:
@@ -1031,6 +1043,9 @@ def _verify_result_bindings(
         raise ProtocolValidationError(
             "claim, request, attempt, and result bindings are inconsistent"
         )
+    # Deserialization need not pass through for_attempt. Both receipt
+    # families rejoin the independently supplied request here.
+    _require_qualified_theorem_verdict(result.status, request.payload)
 
 
 @dataclass(frozen=True, slots=True)

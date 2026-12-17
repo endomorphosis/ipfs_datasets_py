@@ -209,6 +209,12 @@ premises. Statutory correspondence and review remain pending.
 
 ### Check both premises before preparing a conditional proof
 
+A planned request remains ineligible for a theorem verdict when
+dispatch or the execution profile is explicitly unqualified. This
+applies to result construction and to either receipt path after reading
+a saved result. The [dispatch rules](ARCHITECTURE.md#from-proof-eligibility-to-dispatch)
+retain diagnostic results. Software checks use fictional requests.
+
 LIR-14 and LIR-21. The [modal kernel projection](guides/legal_corpus_definition_use_native_v2.md#project-a-conditional-modal-kernel-statement)
 now checks both quantified hypotheses in first-order and mixed temporal
 claims. The owning suite passed 133 local cases, including substitutions
