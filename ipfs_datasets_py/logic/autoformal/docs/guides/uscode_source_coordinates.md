@@ -1443,6 +1443,64 @@ attachment counts once. No independent review or selection of a governing
 meaning is required. Neither the assignment nor the language parser has
 been certified as a correct interpretation of a law.
 
+## Testing modals inside statements
+
+Run this audit after the statement capture. It checks previous modal
+attachments, including those in blocks already counted. It adds no
+coverage and makes no change to the earlier observations.
+
+```bash
+stated=("${attrib[@]}" "${status[@]}" --statements "$OUT/statements"
+        --statements-sha256 "$(file_pin "$OUT/statements/receipt.json")")
+"${usc[@]}" reported-modals "${stated[@]}" --out "$OUT/reported"
+```
+
+The search looked at 121,548 initial cues, 68,650 supplemental
+sentence mappings, 29,609 flat list introductions and 7,352 extended
+list introductions. It used the previously checked sentence and list
+boundaries. A report in the middle of a clause, a quotation inside
+a list item, a fragment or an unrecognized speaker may escape it.
+
+| Disposition of 362 matching openings | Count |
+|---|---:|
+| Missing link between origin and content | 185 |
+| Other boundary gaps | 37 |
+| Suspended after the negative subject came into view | 2 |
+| Compared under stated assumptions | 138 |
+
+At `usc15.xml:27817:0` and `usc42.xml:97037:0`, removing the report
+prefix exposes a leading negative. The earlier surface code was O.
+The new records have `unwrapped = ["open"]` and no selected case.
+These remain unresolved. In `inventory.jsonl` inspect both the
+original mode and the content slots, including the tentative bearer.
+An unchanged surface mode still needs a correct argument mapping.
+
+The other 138 sites use 23 comparison keys across 212 formula uses.
+For each site, locate its `case_key` in `cases.json`. A quote alone
+allows a model in which the claim holds and a model in which it fails
+when the template admits both. The truth bridge would rule out the
+second. The denial bridge would rule out the first. Asserting both
+about the same reported content contradicts the report. The same
+conclusion has two proofs, one through a content lemma and one using
+the original speaker and item. Reports with distinct interpretations
+can coexist. The conclusion assumes that the reported content is
+exactly the specified guarded judgment. A false judgment on an
+assignment is a counterexample to a proposed implication with that
+assignment, never a finding about the validity of a law.
+
+Every compared site has active witnesses in both directions for
+each formula in at least one profile. For 111 this holds across all
+profiles. In the other 27 the item-position probe does not vary
+enough to show both answers for every alternative. Inactive guards
+are excluded from both sides. Cases are shared symbolic assignments,
+so their counts do not estimate frequencies in the world.
+
+Lean 4.34.1 checked 10 theorems with empty axiom lists. Its reader
+recovered 8,871 rows including 8,412 model assignments, 140 source
+and 140 operator records, 28 list selectors and 151 list pieces.
+The goal here is to detect sensitivity and preserve scope uncertainty.
+No human assessment, legal endorsement or training label follows.
+
 ## Training on status and participant readings
 
 Use the arrays above through `attrib` and the pinned partition inputs.

@@ -2327,3 +2327,28 @@ def statement_segment(text, *, grouped):
     return {"status":"hypothesis","kind":kind,"form":form,"positions":positions,
             "link":link,"grouped":grouped,"shared_prefix":bool(grouped and payload),
             "implicit_speaker":form!="direct","assertion_inferred":False,"duty_inferred":False}
+
+
+def reported_scope(text, *, grouped, cues, modes):
+    """Check a previous modal split again inside the complement, without changing its result."""
+    value=statement_segment(text,grouped=grouped)
+    if not value or value["status"]=="open":
+        return value
+    require(1<=len(cues)==len(modes)<=2,"wrong number of reported cues")
+    pos=value["positions"]
+    if "content" not in pos or pos["content"][0]>=cues[0][0]:
+        return dict(status="open",gap="modal_without_subject")
+    first,end=pos["content"]
+    stop=cues[0][0]
+    require(text[stop-1]==" " and first<stop-1,"bad reporting boundary")
+    # Paired operators share the same candidate bearer, even if their actions differ.
+    new=[]
+    previous=0
+    for (a,b),old in zip(cues,modes,strict=True):
+        word=text[a:b]
+        require(previous<a<b<=end and word in _MODES and cue_mode(text[:stop],word)==old,
+                "changed outer modal")
+        new.append(cue_mode(text[first:stop],word))
+        previous=b
+    return dict(value,unwrapped=new,scope_gap=("polarity_unresolved" if "open" in new else
+                "polarity_shift" if list(modes)!=new else None),bearer=[first,stop-1])

@@ -4692,3 +4692,99 @@ theorem off :
   ⟨view ⟨false,false,false,false,false,false⟩,fun h => Bool.noConfusion h,
     fun _ _ h => False.elim (Bool.noConfusion h),fun _ _ h => False.elim (Bool.noConfusion h)⟩
 '''
+
+
+def reported_contrasts(rows, names):
+    """Only count live assignments. A quotation can be consistent with either truth value."""
+    require(names and len(set(names))==len(names),"missing or repeated content reading")
+    result=[dict(program=name,support=[],counterexamples=[]) for name in names]
+    seen=set()
+    inactive=0
+    for r in rows:
+        k=r["case"]
+        on,values=r["active"],r["values"]
+        require(k and k not in seen and len(on)==len(values)==len(names)
+                and all(type(v) is bool for v in on+values) and len(set(on))==1,
+                "unmatched reporting frame")
+        seen.add(k)
+        if not on[0]:
+            inactive+=1
+            continue
+        for entry,v in zip(result,values,strict=True):
+            entry["support" if v else "counterexamples"].append(k)
+    live=len(seen)-inactive
+    require(live>0,"no active report test")
+    for val in result:
+        y,n=map(len,(val["support"],val["counterexamples"]))
+        val.update(quote_only=live,truth_bridge_agrees=y,truth_bridge_conflicts=n,
+                   denial_bridge_agrees=n,denial_bridge_conflicts=y,
+                   joint_bridges_conflict=live,separated=y>0 and n>0)
+    return dict(active=live,inactive=inactive,alternatives=result,selected=None)
+
+
+def reported_proofs():
+    """Relate attribution to *holding* a guarded judgment, including compound judgments."""
+    import re
+    body=r'''import USCode
+import USCodeStatements
+namespace USCodeReported
+open USCodeStatements USCodeBody USCodeModal USCodeLists USCodeAlternatives USCodeConjunctions
+open LegalRelationalAstPreservation
+set_option autoImplicit false
+def data : String := include_str "reported.tsv"
+
+-- Conditional on a correspondence. No parser supplies an unconditional bridge.
+variable {E A : Type} (i : Interpretation E A) (t : Nat) (p : Prop)
+
+theorem positive (h : reported i t) (aligned : contentNow i t ↔ p)
+    (yes : asTruth i t) : p :=
+  aligned.mp (toTruth i t yes h)
+
+theorem negative (h : reported i t) (aligned : contentNow i t ↔ p)
+    (no : asDenial i t) : ¬ p :=
+  fun hp => toNegative i t no h (aligned.mpr hp)
+
+theorem opposite (h : reported i t) (aligned : contentNow i t ↔ p)
+    (yes : asTruth i t) (no : asDenial i t) : False :=
+  negative i t p h aligned no (positive i t p h aligned yes)
+
+theorem countermodel {v : Bool} (r : p ↔ v = true) :
+    ∃ s : Interpretation Unit Unit, reported s 0 ∧ (contentNow s 0 ↔ p) ∧
+    (asTruth s 0 ↔ p) ∧ (asDenial s 0 ↔ ¬ p) ∧ ¬ obligatory s 0 := by
+  let q : Probe := ⟨true,v,false,false,false,false⟩
+  have no : (!v) = true ↔ ¬ v = true := by cases v <;> decide
+  exact ⟨view q,rfl,(claimValue q).trans r.symm,(truthValue q).trans r.symm,
+    (denialValue q).trans (no.trans (not_congr r.symm)),fun h => Bool.noConfusion h.2⟩
+
+theorem simple (f : Frame) (r : Reading) :
+    ∃ s : Interpretation Unit Unit, reported s 0 ∧ (contentNow s 0 ↔ projected r f.context () 0) ∧
+      (asTruth s 0 ↔ projected r f.context () 0) ∧ (asDenial s 0 ↔ ¬ projected r f.context () 0) ∧
+      ¬ obligatory s 0 :=
+  countermodel _ (reflectedSingle f r)
+
+theorem compound (f : Facts) (x : RelationalFOL) (hx : supported x) :
+    ∃ s : Interpretation Unit Unit, reported s 0 ∧ (contentNow s 0 ↔ holds f x) ∧
+      (asTruth s 0 ↔ holds f x) ∧ (asDenial s 0 ↔ ¬ holds f x) ∧ ¬ obligatory s 0 :=
+  countermodel _ (sound f x hx 0)
+
+theorem rejectFalse {v : Bool} (r : p ↔ v = true) (h : reported i t)
+    (aligned : contentNow i t ↔ p) (yes : asTruth i t) (fails : v = false) : False :=
+  Bool.noConfusion (fails.symm.trans (r.mp (positive i t p h aligned yes)))
+
+theorem rejectFalseByOrigin {v : Bool} (r : p ↔ v = true) (h : reported i t)
+    (aligned : contentNow i t ↔ p) (yes : asTruth i t) (fails : v = false) : False :=
+  Bool.noConfusion (fails.symm.trans (r.mp (aligned.mp
+    (yes (i.function "Origin" []) (i.function "Item" []) h))))
+
+theorem rejectDenial {v : Bool} (r : p ↔ v = true) (h : reported i t)
+    (aligned : contentNow i t ↔ p) (no : asDenial i t) (passes : v = true) : False :=
+  negative i t p h aligned no (r.mpr passes)
+
+theorem differentReports (x y : Bool) :
+    ∃ a b : Interpretation Unit Unit, reported a 0 ∧ reported b 0 ∧
+     (contentNow a 0 ↔ x = true) ∧ (contentNow b 0 ↔ y = true) :=
+  ⟨view ⟨true,x,false,false,false,false⟩,view ⟨true,y,false,false,false,false⟩,rfl,rfl,Iff.rfl,Iff.rfl⟩
+end USCodeReported
+'''
+    targets={"USCodeReported."+n:"USCodeReported.lean" for n in re.findall(r"^theorem (\w+)",body,re.M)}
+    return body+"".join("#print axioms "+n+"\n" for n in targets),targets

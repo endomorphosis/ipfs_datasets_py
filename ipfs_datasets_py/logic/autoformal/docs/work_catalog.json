@@ -382,7 +382,9 @@
         "build_status_arguments",
         "local_status_arguments",
         "build_statements",
-        "local_statements"
+        "local_statements",
+        "build_reported_modals",
+        "local_reported_modals"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -474,7 +476,8 @@
         "modal_segment",
         "enumeration_boundaries",
         "construction_segment",
-        "statement_segment"
+        "statement_segment",
+        "reported_scope"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_uslm.py"
@@ -655,7 +658,9 @@
         "attribution_argument_proofs",
         "statement_models",
         "statement_comparisons",
-        "statement_proofs"
+        "statement_proofs",
+        "reported_contrasts",
+        "reported_proofs"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

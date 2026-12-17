@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Modals inside statements](docs/guides/uscode_source_coordinates.md#testing-modals-inside-statements)
+keep reported language separate from binding force. Inspect active
+support and counterexamples for each possible reading.
+
 [Findings and purposes](docs/guides/uscode_source_coordinates.md#findings-and-purposes)
 separate the text of a statement from its truth and effects. Compare
 two conditional clash proofs with compatible countermodels.

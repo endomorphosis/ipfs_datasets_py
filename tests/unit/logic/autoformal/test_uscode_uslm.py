@@ -432,3 +432,29 @@ def test_reported_shared_text_is_an_open_scope_obligation():
     r=u.statement_segment(src,grouped=True)
     assert r["grouped"] and r["shared_prefix"] and r["kind"]=="finding"
     assert src[slice(*r["positions"]["content"])]=="the government should"
+
+
+@pytest.mark.parametrize("argument,expected",[
+    ("a person","O"),("no loan guarantee","open"),("nothing in this title","open"),
+    ("No person","NShall")])
+def test_reporting_context_never_supplies_missing_polarity(argument,expected):
+    s=f"Congress finds that {argument} shall register."
+    start=s.index("shall")
+    r=u.reported_scope(s,grouped=False,cues=[[start,start+5]],modes=["O"])
+    assert s[slice(*r["bearer"])]==argument and r["unwrapped"]==[expected]
+    assert r["scope_gap"]=={"O":None,"open":"polarity_unresolved","NShall":"polarity_shift"}[expected]
+    assert not r["duty_inferred"]
+    with pytest.raises(ValueError,match="outer modal"):
+        u.reported_scope(s,grouped=False,cues=[[start,start+5]],modes=["P"])
+
+
+def test_reporting_preserves_second_order_cues_and_link_gaps():
+    s="The purpose of the board shall be"
+    assert u.reported_scope(s,grouped=True,cues=[[25,30]],modes=["O"])["gap"]=="missing_statement_link"
+    s="It is the sense of Congress that the clerk may receive and shall store."
+    a,b=s.index("may"),s.index("shall")
+    r=u.reported_scope(s,grouped=False,cues=[[a,a+3],[b,b+5]],modes=["P","O"])
+    assert r["kind"]=="sense" and r["unwrapped"]==["P","O"] and r["scope_gap"] is None
+    assert u.reported_scope("The clerk may receive.",grouped=False,cues=[[10,13]],modes=["P"]) is None
+    with pytest.raises(ValueError,match="outer modal"):
+        u.reported_scope(s,grouped=False,cues=[[a,a+3],[a,a+3]],modes=["P","P"])

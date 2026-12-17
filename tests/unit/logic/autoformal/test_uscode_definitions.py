@@ -978,3 +978,26 @@ def test_statement_retains_shared_prefix_and_never_counts_the_continuation(tmp_p
     link["indices"]=[1,0,2]
     with pytest.raises(ValueError,match="incorrect enumeration"):
         read()
+
+
+def test_reporting_line_must_not_leak_expected_mode_to_lean():
+    s="Congress finds that no loan guarantee shall include"
+    j=s.index("shall")
+    v=u.reported_scope(s,grouped=True,cues=[[j,j+5]],modes=["O"])
+    row=dict(id="a:1:0",member="a",block=1,node=2,owner=2,excerpt=d._span(s,0,len(s)),
+             operators=[d._span(s,j,j+5)],modes=["O"],**v)
+    row["slots"]={k:d._span(s,*q) for k,q in {**v["positions"],"bearer":v["bearer"]}.items()}
+    line,read=d._reported_line(row)
+    assert line.startswith(b"R\ta\t") and b"shall" not in line and b"open" not in line
+    assert read.count(b"\n")==2 and read.endswith(b"shall\tO\topen\t\n")
+    row["operators"][0]["char_end"]+=1
+    with pytest.raises(ValueError,match="displaced modal"):
+        d._reported_line(row)
+
+
+def test_reported_groups_distinguish_identity_and_truth():
+    r={"profiles":{"x":{"observations":[dict(case="a",values=[False],active=[True])],
+                        "hypotheses":["each"]}}}
+    cases=d._reported_cases("coordinated/g",None,None,None,{"coordinated":{"groups":{"g":r}}})
+    assert cases["x"]["alternatives"][0]["denial_bridge_conflicts"]==0
+    assert cases["x"]["alternatives"][0]["truth_bridge_conflicts"]==1

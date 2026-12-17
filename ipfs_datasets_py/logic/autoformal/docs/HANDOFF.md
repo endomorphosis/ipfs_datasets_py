@@ -2,13 +2,18 @@
 
 ## USLM 119-102
 
+[Reported modal checks](guides/uscode_source_coordinates.md#testing-modals-inside-statements)
+compare 138 earlier sites. The two changed polarity cases and 222
+boundary gaps remain open. Count these as revisits. Use the active
+profiles before drawing conclusions about a reported obligation.
+
 [Findings and purposes](guides/uscode_source_coordinates.md#findings-and-purposes)
 attach statements to 6,537 new blocks and leave 244,783 nonempty
 ones untouched. Trial assignments separate what is reported from
 truth now or later, belief, intention and duty. Review the explicit
-premises in the two clash proofs and the countermodels. Earlier
-conditional modal readings with a reporting prefix need a separate
-scope check. Leave shared text, deictic origins and continuations open.
+premises in the two clash proofs and the countermodels. See the
+modal overlap audit above. Leave shared text, deictic origins
+and continuations open.
 
 [Training on attributed status](TRAINING_HISTORY.md#status-and-participant-decoder)
 selected a width-64 grouped model from 16 candidates. Free holdout

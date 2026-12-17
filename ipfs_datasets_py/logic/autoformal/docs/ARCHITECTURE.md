@@ -2,6 +2,13 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_uslm.reported_scope` rechecks polarity after a report prefix.
+`build_reported_modals` binds the earlier modal and list inventories
+to the Lean books. `legal_relational_contrast.reported_proofs` uses
+the existing single and compound reflection theorems to relate the
+content to a judgment. `reported_contrasts` separates supporting and
+conflicting live assignments for each proposed bridge.
+
 `uscode_uslm.statement_segment` locates reported findings and purposes.
 `uscode_definitions.build_statements` consumes the checked list selectors,
 source roles and earlier block union. The occurrence frames use the

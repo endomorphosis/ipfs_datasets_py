@@ -7257,3 +7257,450 @@ def local_statements(*,statements,statements_sha256,**local):
             and counts["hypothesis"]==counts["grouped"]+counts["single"]
             and counts["block_uses"]==counts["uses"],"changed statement proof catalog")
     return record,objects,exe
+
+
+_REPORTED_MODALS="legal-uslm-reported-modals/v1"
+
+
+def _modal_sources(local):
+    """Read only committed observations. Keep identities for earlier positive and open cases."""
+    class Sources:
+        def __init__(self):
+            self.headers={}
+        def header(self,name):
+            if name not in self.headers:
+                file="manifest.json" if name in ("enumerations","additional") else "receipt.json"
+                self.headers[name]=_pinned_json(local[name]/file,local[name+"_sha256"])
+            return self.headers[name]
+        def lines(self,name,file):
+            digest=self.header(name)["files"][file]
+            with (local[name]/file).open("rb") as stream:
+                require(hashlib.file_digest(stream,"sha256").hexdigest()==digest,"changed source ledger")
+                stream.seek(0)
+                for raw in stream:
+                    yield json.loads(raw),sha(raw)
+        def json(self,name,file):
+            return _pinned_json(local[name]/file,self.header(name)["files"][file])
+    return Sources()
+
+
+def _reported_groups(local,source,counts):
+    """Only intro cues belong to the list head. Never attach continuation cues to that head."""
+    by_key={}
+    def insert(name,r,link):
+        p=r["program"]
+        if p["family"] not in ("modal","qualified") or r.get("mapping","intro")!="intro":
+            return
+        counts["scanned:"+name]+=1
+        lead=p["subject"]["text"]
+        if not (u._REPORTED.match(lead) or u._POSITION.match(lead)):
+            return
+        key=r["id"]
+        require(key not in by_key and link["record_sha256"]==sha(wire(r)),
+                "duplicate or shifted reported list")
+        by_key[key]=(name,r,link)
+    flat=source.json("coordinated","links.json")
+    for r in _list_records(local["lists"],local["lists_sha256"])[1]:
+        if r["status"]=="hypothesis":
+            insert("coordinated",r,flat.pop(r["id"]))
+    require(not flat,"unexpected prior flat list")
+    links=source.lines("enumerated","links.jsonl")
+    for r,digest in source.lines("enumerations","inventory.jsonl"):
+        if r["status"]=="open":
+            continue
+        link,_=next(links)
+        require(link["id"]==r["id"] and link["record_sha256"]==digest and
+                link["outer_hypothesis"]==(r["status"]=="hypothesis") and link["mapping"]==r["mapping"]
+                and link["meaning_selected"] is False,"wrong enumeration parent")
+        if link["outer_hypothesis"]:
+            insert("enumerated",r,link)
+    require(next(links,None) is None,"trailing enumeration")
+    return by_key
+
+
+def _reported_roster(local,source,profiles,counts):
+    from . import legal_relational_contrast as contrast
+
+    def supplement():
+        links=source.lines("extensions","links.jsonl")
+        for r,digest in source.lines("additional","inventory.jsonl"):
+            if r["status"]=="open":
+                continue
+            link,_=next(links)
+            require(link["source"]==r["id"] and link["candidate_sha256"]==digest
+                    and r["template_key"]==link["template_key"] and link["meaning_selected"] is False,
+                    "wrong supplemental modal parent")
+            counts["checked_extensions"]+=1
+            if r["kind"]=="s":
+                yield r,link
+        require(next(links,None) is None,"trailing supplemental modal")
+    groups=_reported_groups(local,source,counts)
+    old=source.lines("unified","readings.jsonl")
+    more=iter(supplement())
+    current=next(more,None)
+    inv=u.open_inventory(local["inventory"],manifest_sha256=local["inventory_sha256"])
+    cross=u.open_crosswalk(local["crosswalk"],inventory_sha256=local["inventory_sha256"],
+                           crosswalk_sha256=local["crosswalk_sha256"])
+    stream=u.body_blocks(local["bodies"],_pinned_json(local["bodies"]/"receipt.json",local["bodies_sha256"]))
+    for entry,ce in zip(inv["members"],cross["members"],strict=True):
+        member=entry["member"]
+        material={}
+        for ctx,anchor in u.joined_contexts(local["inventory"],entry,local["crosswalk"],ce):
+            m,n,text,parts=next(stream)
+            row=ctx.row
+            require((m,n,text)==(member,row["block"],row["text"]) and
+                    (row["node"],row["owner"] or 0,row["char"],row["utf8"])==parts[0][1:5],
+                    "wrong modal source")
+            material[n]=ctx,anchor,parts
+        for n,(ctx,anchor,parts) in material.items():
+            row=ctx.row
+            for part in parts:
+                if part[7]!="s":
+                    continue
+                offset=part[5]
+                key=ctx.key+":"+str(offset)
+                s="".join(part[8:11])
+                if len(part)==12:
+                    counts["scanned:unified"]+=1
+                    prev,digest=next(old)
+                    pos=len(part[8])
+                    cues=[[pos,pos+len(part[9])]]
+                    modes=[part[-1]]
+                    a,b=cues[0]
+                    require(prev["id"]==key and prev["node"]==row["node"] and prev["owner"]==part[2]
+                            and prev["flags"]==part[6] and prev["position"]==list(part[3:5])
+                            and prev["mode"]==modes[0] and prev["source_sha256"]==row["sha256"]
+                            and prev["ranges"]==[[offset,offset+a],[offset+a,offset+b],[offset+b,offset+len(s)]]
+                            and prev["readings"]==list(contrast._CUE_READINGS[modes[0]])
+                            and prev["meaning_selected"] is False,"different early cue")
+                    name,link="unified",dict(id=key,record_sha256=digest)
+                elif current and current[0]["id"]==key:
+                    counts["scanned:extensions"]+=1
+                    prev,link=current
+                    current=next(more,None)
+                    require(prev["part"]==[offset,offset+len(s)] and prev["part_sha256"]==sha(s.encode())
+                            and prev["block_sha256"]==row["sha256"] and prev["node"]==row["node"]
+                            and prev["owner"]==part[2],"different supplemental mapping")
+                    name,cues,modes="extensions",prev["cues"],prev["roles"]["modes"]
+                else:
+                    continue
+                selected=u.reported_scope(s,grouped=False,cues=cues,modes=modes)
+                if not selected:
+                    continue
+                if name=="extensions":
+                    line,answer=_extended_binding(prev,s,profiles)
+                    require(link["scan_sha256"]==sha(line) and link["expected_sha256"]==sha(answer)
+                            and prev["roles"]["bearer"]==[0,cues[0][0]-1],"different bearer or content")
+                yield selected,ctx,anchor,s,offset,name,prev,link,cues,modes,None
+            if ctx.key in groups:
+                name,prev,link=groups.pop(ctx.key)
+                s=row["text"][:prev["pieces"][0]["stop"][0]]
+                p=prev["program"]
+                cue=p["cue"]
+                cues=[[cue["char_start"],cue["char_end"]]]
+                modes=[p["mode"]]
+                require(p["subject"]==_span(s,0,cues[0][0]-1) and cue==_span(s,*cues[0])
+                        and prev["owner"]==row["owner"],"different modal list link")
+                selected=u.reported_scope(s,grouped=True,cues=cues,modes=modes)
+                build=_binding_rows if name=="coordinated" else _enumeration_line
+                line,answer=build(prev,material,link["group"],link["indices"])
+                require(selected and sha(line)==link["line_sha256"] and sha(answer)==link["readback_sha256"],
+                        "different modal grouping")
+                yield selected,ctx,anchor,s,0,name,prev,link,cues,modes,(line,answer)
+        material.clear()
+    require(not groups and next(stream,None) is None and next(old,None) is None and current is None
+            and counts["checked_extensions"]==source.header("extensions")["counts"]["occurrences"]
+            and counts["scanned:unified"]==source.header("unified")["counts"]["cue"],
+            "incomplete modal overlap census")
+
+
+def _reported_readback():
+    flat="def recoverRow"+_LIST_READBACK.split("def recoverRow")[1].split("def main")[0]
+    multiple="def inspectFrame"+_CONJUNCTION_READBACK.split("def inspectFrame")[1].split("def scopeLabel")[0]
+    single="def inspectStatus"+_CONSTRUCTION_READBACK.split("def inspectStatus")[1].split("def attributed")[0]
+    return (_statement_readback().split("def main")[0].replace("import USCodeStatements","import USCodeReported")
+        +flat+"\nopen USCodeAttribution USCodeConjunctions USCodeMeanings LegalRelationalAstPreservation\n"+multiple+single+r'''
+def scope (parts : Array Segment) (member : String) (fields : List String)
+    (prior : Option (Nat × Nat)) : Option String := do
+  let [a,b,c,d] ← (fields.take 4).mapM String.toNat? | none
+  let rest := fields.drop 4
+  let [block,start,stop,_,_,_,_,_,e,f] ← rest.mapM String.toNat? | none
+  let result ← statement parts member rest prior
+  let seg ← parts[block-1]?
+  let s := sliceRole seg.words start stop
+  guard (e > 0 && e+1 < a && a < b && b ≤ f && sliceRole s (a-1) a == " ")
+  let mut out := ["A",s!"{member}:{block}:{start}",sliceRole s e (a-1)]
+  let spans ← if c == 0 && d == 0 then some [(a,b)] else do
+    guard (b < c && c < d && d ≤ f)
+    some [(a,b),(c,d)]
+  for (x,y) in spans do
+    let cue := sliceRole s x y
+    let (_,outer) ← decodeMode (s.take a).toString cue
+    let (op,inner) ← decodeMode (sliceRole s e a) cue
+    let readings := String.intercalate "," ((alternatives op).map readingName)
+    out := out ++ (role s x y) ++ [outer,inner,readings]
+  return result ++ "\n" ++ String.intercalate "\t" out
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut groups : Std.HashMap String (Array (List String)) := {}
+    for line in USCodeReported.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      let row := line.toString.splitOn "\t"
+      match row with
+      | "F" :: fields =>
+        let some result := inspectStatus fields | throw (IO.userError "bad modal frame")
+        h.putStrLn result
+      | "J" :: fields =>
+        let some result := inspectFrame fields | throw (IO.userError "bad paired frame")
+        h.putStrLn result
+      | "C" :: _ =>
+        let some result := observeList row | throw (IO.userError "bad content group")
+        h.putStrLn result
+      | _ :: member :: _ => groups := groups.alter member (fun v => some ((v.getD #[]).push row))
+      | _ => throw (IO.userError "unknown attribution")
+    for book in books do
+      let rows := groups.getD book.member #[]
+      if !rows.isEmpty then
+        let parts ← book.foldM #[] appendPart
+        let mut pending := none
+        for row in rows do
+          match row with
+          | tag :: _ :: base :: _ :: _ :: sizes :: more =>
+            if tag == "L" then
+              unless pending.isNone do throw (IO.userError "stacked group")
+              let some b := base.toNat? | throw (IO.userError "bad group")
+              let some n := ((sizes.splitOn ",").headD "").toNat? | throw (IO.userError "missing size")
+              let some res := (if more.length == 6 then recoverRow parts row else recoverEnumeration parts row)
+                | throw (IO.userError "invalid modal group")
+              h.putStrLn res
+              pending := some (b,n)
+            else
+              unless tag == "R" do throw (IO.userError "unbound record")
+              let some res := scope parts book.member (row.drop 2) pending | throw (IO.userError "invalid scope")
+              h.putStrLn res
+              pending := none
+          | _ => throw (IO.userError "short statement")
+        unless pending.isNone do throw (IO.userError "lost report")
+        groups := groups.erase book.member
+      IO.println book.member
+    unless groups.isEmpty do throw (IO.userError "unknown report book")
+''')
+
+
+def _reported_frames(source):
+    """Reuse the pinned controls. No truth labels from the statement dictionary enter Lean."""
+    from . import legal_relational_contrast as contrast
+    tables=source.json("meanings","tables.json")
+    modal=source.json("unified","contrasts.json")
+    single=contrast._construction_frames(modal,tables)
+    paired=source.json("extensions","frames.json")
+    profiles=source.json("extensions","comparisons.json")
+    lists={name:source.json(name,"comparisons.json") for name in ("coordinated","enumerated")}
+    return single,paired,profiles,lists
+
+
+def _reported_frame_rows(single,paired,lists,used):
+    yield from _construction_fields(single)
+    for k,context in sorted(paired.items()):
+        for case,r in zip(context["models"],context["observations"],strict=True):
+            fields=_model_fields({**case,"atoms":{**case["atoms"],"ConductMarker":[],
+                                                     "HeadMarker":[],"GroupMarker":[]}},2)
+            bits="".join(str(int(v)) for v in r["values"])
+            sides="".join(str(int(v)) for pair in r["claims"] for v in pair)
+            require(r["case"]==case["case"],"wrong action assignment")
+            yield _tsv("J",k,case["case"],*fields[2:]),_tsv("C",k,r["case"],int(r["on"]),
+                                                              int(r["same"]),bits,sides)
+    for name,table in sorted(lists.items()):
+        groups={name+"/"+k:table["groups"][k] for k in used[name]}
+        yield from _observation_rows({"groups":groups,"models":table["models"]})
+
+
+def _reported_line(entry):
+    from . import legal_relational_contrast as contrast
+    line,expected=_statement_line(entry)
+    labels=line[:-1].decode().split("\t")
+    fields,answers=[],[entry["slots"]["bearer"]["text"]]
+    for cue,outer,inner in zip(entry["operators"],entry["modes"],entry["unwrapped"],strict=True):
+        a,b=cue["char_start"],cue["char_end"]
+        require(cue==_span(entry["excerpt"]["text"],a,b),"displaced modal cue")
+        fields.extend([a,b])
+        answers.extend([cue["utf8_start"],cue["utf8_end"],cue["text"],outer,inner,
+                         ",".join(contrast._CUE_READINGS[inner])])
+    require(len(fields) in (2,4),"unsupported reported content")
+    return (_tsv("R",labels[1],*fields,*([0]*(4-len(fields))),*labels[2:]),
+            expected+_tsv("A",entry["id"],*answers))
+
+
+def _reported_cases(key,single,paired,profiles,lists):
+    from . import legal_relational_contrast as contrast
+    def compare(rows,names):
+        return contrast.reported_contrasts(rows,names)
+    kind,name=key.split("/",1)
+    if kind=="single":
+        choices=contrast.modal_options(key)
+        return {k:compare([dict(case=q["case"],active=[q["category"] and q["live"]]*len(choices),
+                               values=[q["modals"][s] for s in choices]) for q in group["cases"]],choices)
+                for k,group in single.items()}
+    if kind=="pair":
+        indices=profiles[key]["indices"]
+        names=["/".join(v) for v in contrast.modal_options(key)]
+        return {k:compare([dict(case=q["case"],active=[q["on"]]*len(indices),
+                               values=[q["values"][i] for i in indices]) for q in group["observations"]],names)
+                for k,group in paired.items()}
+    return {k:compare(group["observations"],group["hypotheses"])
+            for k,group in lists[kind]["groups"][name]["profiles"].items()}
+
+
+def _reported_entry(ctx,anchor,s,offset,selected,name,prev,link,cues,modes):
+    from . import legal_relational_contrast as contrast
+    row=ctx.row
+    require(row["text"][offset:offset+len(s)]==s and ctx.key==f'{ctx.member}:{row["block"]}'
+            and selected==u.reported_scope(s,grouped=name in ("coordinated","enumerated"),
+                                            cues=cues,modes=modes),"changed reporting statement")
+    record=dict(id=ctx.key+":"+str(offset),member=ctx.member,block=row["block"],
+               node=row["node"],owner=row["owner"],source_sha256=row["sha256"],
+               excerpt=_span(row["text"],offset,offset+len(s)),path=[v["node"] for v in ctx.path],
+               parent=anchor,profile=name,prior=link,operators=[_span(s,*v) for v in cues],modes=modes,
+               **selected,**_LIMITS)
+    if selected["status"]=="open":
+        return record
+    require(row["owner"] in record["path"] and not row["status_in_path"],"unsupported report source")
+    slots={k:_span(s,*v) for k,v in {**selected["positions"],"bearer":selected["bearer"]}.items()}
+    identity=sha(wire([record["id"],slots,link]))
+    symbols=dict(content="q"+identity,context="c"+sha(wire([ctx.member,record["path"]])),
+                 form=selected["form"],kind=selected["kind"],origin="o"+sha(wire([ctx.key,slots["origin"]])),
+                 source="s"+row["sha256"])
+    frame,_=contrast._slot_frame("r"+identity,symbols)
+    if selected["grouped"]:
+        key=name+"/"+link["group"]
+        record.update(indices=link["indices"],pieces=prev["pieces"],program=prev["program"],
+                      connector=prev["connective"],continuation=prev.get("continuation"))
+    else:
+        key=prev["template_key"] if name=="extensions" else "single/"+modes[0]
+        if name=="extensions":
+            record.update(previous_roles=prev["roles"],qualifier=prev.get("qualifier"))
+        require(key.startswith(("single/","pair/")) and
+                (len(cues)==2)==key.startswith("pair/"),"unexpected reported template")
+    record.update(slots=slots,symbols=symbols,frame=frame,case_key=key if not record["scope_gap"] else None,
+                  prior_template=key,assumptions=["bearer_and_action_mapping","modal_content_mapping",
+                    "applicable_scope","if_assuming_truth_or_denial_add_bridge"],
+                  alternatives=[] if record["scope_gap"] else ["quotation","truth_bridge","denial_bridge"])
+    return record
+
+
+def _reported_sweep(local,out):
+    source=_modal_sources(local)
+    single,paired,profiles,lists=_reported_frames(source)
+    counts=Counter()
+    used=defaultdict(set)
+    found=set()
+    cases={}
+    table,expected=bytearray(),bytearray()
+    with (out/"inventory.jsonl").open("xb") as ledger:
+        for sel,ctx,anchor,s,i,name,prev,link,cues,modes,group in _reported_roster(local,source,profiles,counts):
+            entry=_reported_entry(ctx,anchor,s,i,sel,name,prev,link,cues,modes)
+            require(entry["id"] not in found,"repeated reporting site")
+            found.add(entry["id"])
+            counts["enrolled"]+=1
+            counts[entry["status"]]+=1
+            counts[name+":"+entry["status"]]+=1
+            if entry["status"]=="open":
+                counts["gap:"+entry["gap"]]+=1
+                ledger.write(wire(entry))
+                continue
+            counts["kind:"+entry["kind"]]+=1
+            counts["operators"]+=len(cues)
+            counts["pairs"]+=int(len(cues)==2)
+            if group:
+                table.extend(group[0])
+                expected.extend(group[1])
+                counts["pieces"]+=len(prev["pieces"])
+                counts["grouped"]+=1
+                counts["continuation"]+=bool(prev.get("continuation"))
+                used[name].add(link["group"])
+                require(all(p["indices"]==link["indices"]
+                        for p in lists[name]["groups"][link["group"]]["profiles"].values()),
+                        "wrong list interpretation")
+            line,answer=_reported_line(entry)
+            table.extend(line)
+            expected.extend(answer)
+            if entry["scope_gap"]:
+                counts["gap:"+entry["scope_gap"]]+=1
+                counts["suspended"]+=1
+            else:
+                key=entry["case_key"]
+                if key not in cases:
+                    cases[key]=_reported_cases(key,single,paired,profiles,lists)
+                evidence=cases[key]
+                labels=next(iter(evidence.values()))["alternatives"]
+                names=[r["program"] for r in labels]
+                require(all([r["program"] for r in v["alternatives"]]==names for v in evidence.values())
+                        and (not group or len(names)==len(link["indices"])),"shifted reporting controls")
+                entry.update(programs=names,cases_sha256=sha(wire(evidence)))
+                counts["tested"]+=1
+                counts["branches"]+=len(names)
+                counts["bridge_sensitive"]+=all(any(q["alternatives"][j]["separated"] for q in evidence.values())
+                                                for j in range(len(names)))
+                counts["all_profiles_sensitive"]+=all(x["separated"] for q in evidence.values()
+                                                       for x in q["alternatives"])
+            ledger.write(wire(entry))
+    top,answers=bytearray(),bytearray()
+    for line,answer in _reported_frame_rows(single,paired,lists,used):
+        top.extend(line)
+        answers.extend(answer)
+        counts["frames"]+=1
+    table,expected=bytes(top+table),bytes(answers+expected)
+    counts.update(templates=len(cases),observed_rows=expected.count(b"\n"))
+    require(counts["enrolled"]==counts["hypothesis"]+counts["open"] and counts["tested"]>0
+            and counts["hypothesis"]==counts["tested"]+counts["suspended"]
+            and table.count(b"\n")==counts["frames"]+counts["hypothesis"]+counts["grouped"]
+            and counts["observed_rows"]==table.count(b"\n")+counts["hypothesis"]+counts["pieces"],
+            "lost report comparison")
+    (out/"reported.tsv").write_bytes(table)
+    (out/"cases.json").write_bytes(wire(cases))
+    files={k:file_sha(out/k) for k in ("inventory.jsonl","reported.tsv","cases.json")}
+    return files,table,expected,counts
+
+
+def build_reported_modals(*,out,**local):
+    """Overlay previous modal sites with conditional readings of their attribution."""
+    from . import legal_relational_contrast as contrast
+    parent,objects,exe=local_statements(**local)
+    code,paths=contrast.reported_proofs()
+    out.mkdir(parents=True,exist_ok=False)
+    files,table,expected,counts=_reported_sweep(local,out)
+    imported=_import_local({**objects,"reported.tsv":table},code,paths,executable=exe,
+                           binaries=parent["binaries"],module="USCodeReported",out=out)
+    replay=(_compiled_replay(objects,receipt=imported,script_source=_reported_readback(),
+                expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_REPORTED_MODALS,**_tree_pins(local),**_LIMITS,**imported,
+        "counts":counts,"objects":len(objects),"files":files,"imports_include_data":True,
+        "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+        "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast)},
+        "scope":"Overlap audit on old full-sentence and intro readings. No added block coverage. "
+                "Content identity and applicability are hypotheses. A bridge can be tested in active frames "
+                "without accepting the contents, a speaker's authority or a legal conclusion. "
+                "Template observations may be shared by many occurrences.",
+        "import_passed":imported["passed"],"dispatch":replay,
+        "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_reported_modals(*,reported,reported_sha256,**local):
+    from . import legal_relational_contrast as contrast
+    parent,objects,exe=local_statements(**local)
+    record=_checked_capture(reported,reported_sha256,
+        parent={**_tree_pins(local),"source_archive":parent["source_archive"]},
+        schema=_REPORTED_MODALS,module="USCodeReported",binaries=parent["binaries"],inputs=objects)
+    code,paths=contrast.reported_proofs()
+    counts=record["counts"]
+    require(record["source_sha256"]==sha(code.encode()) and record["theorems_sha256"]==sha(wire(paths))
+            and record["dispatch"]["source_sha256"]==sha(_reported_readback().encode())
+            and counts["enrolled"]==counts["hypothesis"]+counts["open"]
+            and counts["tested"]+counts["suspended"]==counts["hypothesis"]
+            and counts["observed_rows"]==record["dispatch"]["rows"]==counts["frames"]+
+                2*counts["hypothesis"]+counts["pieces"]+counts["grouped"],"changed reporting scope")
+    return record,objects,exe

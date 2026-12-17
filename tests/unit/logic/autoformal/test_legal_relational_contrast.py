@@ -771,3 +771,27 @@ def test_silent_report_uses_previous_collective_or_and_answers_and_detects_chang
     entry["profiles"]["membership"]["observations"][0]["values"][0]=False
     with pytest.raises(ValueError,match="wrong statement head"):
         d._statement_contexts(options,entry)
+
+
+def test_only_live_content_assignments_count_as_reporting_counterexamples():
+    rows=[observation("a",True,False),observation("b",False,False),
+          observation("off",True,True,False,False)]
+    trial=c.reported_contrasts(rows,["whole","each"])
+    assert trial["selected"] is None and trial["active"]==2 and trial["inactive"]==1
+    a,b=trial["alternatives"]
+    assert a["counterexamples"]==["b"] and a["support"]==["a"] and a["separated"]
+    assert b["counterexamples"]==["a","b"] and not b["separated"]
+    assert b["truth_bridge_conflicts"]==b["denial_bridge_agrees"]==b["quote_only"]==2
+    assert b["joint_bridges_conflict"]==2 and a["joint_bridges_conflict"]==2
+    for malformed in ([rows[2]],rows+[rows[0]],[observation("off",True,False,False,True)],
+                      [observation("bad",1,True)]):
+        with pytest.raises(ValueError):
+            c.reported_contrasts(malformed,["whole","each"])
+
+
+def test_reporting_holds_the_actual_guarded_judgment_under_an_explicit_assumption():
+    lean,paths=c.reported_proofs()
+    assert "USCodeReported.rejectFalse" in paths and "USCodeReported.rejectFalseByOrigin" in paths
+    assert "reflectedSingle f r" in lean and "sound f x hx 0" in lean
+    assert "(aligned : contentNow i t ↔ p)" in lean and "¬ obligatory s 0" in lean
+    assert len(paths)==lean.count("#print axioms ") and "sorry" not in lean
