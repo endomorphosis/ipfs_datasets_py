@@ -1,5 +1,33 @@
 # Training and experiment history
 
+
+## Check the expanded fits on a new blind Lean proof panel
+
+Four frozen 21,432-parameter checkpoints ranked the same bank of 19
+recipes on twelve new fictional goals. The two earlier 640-update
+checkpoints and the two expanded-bank 160-update checkpoints each
+used one submission per goal. All four rankers, the shortest-first
+baseline, and the fixed elementary baseline accepted zero goals.
+The fixed constructive baseline accepted six, each with a submitted
+proof length of 113 UTF-8 bytes. All twelve checker-only witnesses
+passed. The checker reused native observations only for identical
+goal and proof bodies.
+
+Separately, all 48 free generations reached the fixed 96-token cap
+without an end marker. The verifier submitted none as a complete
+proof. Prediction finished before opening the checker witnesses and
+made zero model or optimizer updates. The verifier's first invocation
+supplied the wrong expected protocol digest and refused before any
+Lean calls. The corrected invocation reused the exact frozen
+predictions and closed all native workspaces.
+
+Improved training reward on the expanded bank did not translate into
+accepted proofs on this panel. This evaluation covers supplied Lean
+goals. It leaves legal-text reconstruction loss and statutory Lean
+coverage unmeasured.
+
+[Frozen protocol, model observations, and Lean receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/expanded-checkpoint-blind-proof-evaluation-Jmuai7Hv/CLOSED-expanded160-native-blind-proof-evaluation.json)
+
 ## Compare the frozen recipe rankers and fit an expanded candidate bank
 
 The two 640-step checkpoints ranked the same 19 proof recipes on ten
@@ -22,8 +50,8 @@ the checked-feedback fit reached 0.97286. The average probability given
 to the rejected short candidate was 0.10022 and 0.00111, respectively.
 Training proof-token cross-entropy was 3.49635 and 3.64505.
 
-Both new model and optimizer pairs restored exactly. These new pairs
-have no independent held-out results yet. The training inputs bind
+Both new model and optimizer pairs restored exactly. The fresh held-out
+results appear above. The training inputs bind
 supplied fictional Lean goals and checked proof bodies. Statutory reconstruction,
 meaning review, and corpus admission remain separate work.
 

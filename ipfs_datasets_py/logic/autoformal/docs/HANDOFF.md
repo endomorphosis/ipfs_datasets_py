@@ -8324,3 +8324,36 @@ artifact. An official-edition occurrence inventory, reviewed rules
 and Lean coverage remain open.
 
 [Census and resume evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/current-uscode-census-Yn66MJVF/verified-uscode-physical-denominator-and-resume.json)
+
+## Resume official OLRC review requests and verify typed pilot hypotheses
+
+The pinned OLRC release `us/pl/119/102` resumed the existing plan at
+batch 192 and completed 320 more batches. The readback checked the
+original 192 completion records byte for byte and reopened all 320 new
+paired bundles. It verified source coordinates and per-document row
+counts against the measured archive inventory. The new bundles add
+2,897 documents, 20,149 paired source spans, and 9,699 pending review
+requests. Across the earlier stages and this continuation, the distinct
+totals are 11,173 documents, 92,809 spans, and 40,865 requests. The
+continuation has completed 512 of its 4,993 batches. This run recorded
+82 archive member parses across its read groups. The continuation plan and archive pins
+are unchanged. All reopened statutory review and training authority
+fields remain false.
+
+The separately pinned 2024 GovInfo pilot now has two more pending
+review packets for §101(b)(2) and §101(b)(3). Independent replay of
+packet preparation reproduced the bytes. The new packets leave
+governing edition, applicability and independent review unresolved.
+
+The §7213 approval-scope experiment passed source-withheld typed
+reconstruction for each of its two unsigned hypotheses and
+distinguished the crossed comparisons. Lean 4.34.1 then checked the
+separate §7214 project containing two unsigned readings and their
+reconstructed forms. Its nine compiled modules reported 26 theorem
+observations with empty axiom dependencies. The two new theorems
+equate each reading with its own inverse for arbitrary objects,
+events, times and role-aware interpretations. These checks establish
+preservation of the supplied formal hypotheses. Statutory meaning
+review and measured legal-text reconstruction loss remain open.
+
+[Continuation, local proof evaluation, and pilot evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-grouped-member-replay-W6oBcUPW/CLOSED-remaining-resume512-and-pilot-progress.json)
