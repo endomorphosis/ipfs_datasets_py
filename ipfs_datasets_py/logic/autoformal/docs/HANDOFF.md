@@ -1,5 +1,33 @@
 # Current handoff
 
+## Read flat deontic rules back from compiled Lean
+
+Use the retained artifacts from [the existing calendar gate](#read-back-compiled-calendar-rules)
+with `readback_compiled_calendar(..., profile="compiled-flat-deontic-readback/v1")`.
+Supply the independently selected artifact digests. The inverse stages the
+compiled modules and reads each owned declaration in compiled order. It
+recovers obligation, permission, or prohibition, ordered action arguments,
+literal activation conditions and waivers, and immediate or inclusive day
+and hour durations. A one-argument action keeps its empty object field.
+Per-tick exemptions need an IR that can preserve their response-time scope.
+The flat profile reports those modules as unsupported, along with
+effective-date and event-clock declarations.
+
+Lean checks definitional equality against each recovered typed rule and
+reports its axiom dependencies. The canonical decompiler renders one line
+per declaration, so a rule beginning with an accented name keeps its own
+line. Normalized prose preserves those explicit boundaries. This profile
+establishes typed formula equality and leaves prose reparsing and original
+source restoration to their respective owners.
+
+The five retained compiled candidates from the local model experiment
+recovered all nine emitted rules and passed nine axiom-free comparisons
+through the maintained API. All 465 selected tests passed with installed
+Lean 4.34.1. The new fixture includes four recovered rules and refuses both
+an effective-event module and a per-tick exemption. The earlier private
+inverse and model scores remain separate evidence.
+[Code, tests, and retained compiled replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/compiled-flat-readback-qualification-x6k8f13I/CLOSED-maintained-flat-readback-code-and-Lean.json)
+
 ## Local grounded span model and compiled round trip
 
 Two CPU continuations started from the same checkpoint and each made

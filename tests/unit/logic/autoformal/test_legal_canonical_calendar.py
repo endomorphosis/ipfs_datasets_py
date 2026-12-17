@@ -836,6 +836,83 @@ def test_calendar_readback_refuses_unbound_or_noncompiled_artifacts_before_launc
                                         lake_executable="/unused/lake", toolchain="leanprover/lean4:v4.34.1")
 
 
+def test_real_lake_roundtrips_flat_norms_with_only_compiled_artifacts(tmp_path):
+    lake = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
+    if not lake:
+        pytest.skip("set explicit installed Lake executable")
+    toolchain = "leanprover/lean4:v4.34.1"
+    profile = "compiled-flat-deontic-readback/v1"
+
+    instant = candidate("", modality="P", identifier="flat:instant")
+    instant["canonical_ir"]["rules"][0].update(actor="archivist", action="inspect", object="")
+    instant["canonical_ir"]["rules"].append({
+        **instant["canonical_ir"]["rules"][0], "actor": "Élan Office", "action": "review", "object": "records",
+    })
+    within = candidate("within 10 days", conditions=("application is complete", "request is filed"),
+                       exceptions=("inspection is pending", "record is sealed"), identifier="flat:within")
+    within["canonical_ir"]["rules"][0]["object"] = "dépôt record"
+    minimum = candidate("for at least 2 hours", exceptions=("facility is closed",), modality="F",
+                        identifier="flat:minimum")
+    per_tick = candidate("for at least 2 hours", exceptions=("facility is closed",), modality="F",
+                         identifier="flat:per-tick")
+    event = effective_calendar_candidate(_COMPOSED_SOURCE)
+    entries = []
+    for row in (instant, within, minimum, per_tick):
+        declaration = interpreted(row)
+        for formula in declaration["formulas"]:
+            for binding in formula["conditions"] + formula["exceptions"]:
+                binding["expression"]["predicate"]["name"] = "declared_qualifier"
+            if row is minimum or row is per_tick:
+                formula["temporal"].update(temporal_kind="minimum_duration", quantity=2, unit="hour")
+            if row is per_tick:
+                formula["exception_scope"] = "per_tick_exemption"
+        entries.append({"candidate": row, "interpretation": declaration})
+    entries.append({"candidate": event, "interpretation": _composed_declaration(event)})
+
+    build = tmp_path / "build"
+    receipt = gate.build_qualified_legal(
+        entries, toolchain=toolchain, lake_executable=lake, output_directory=build,
+        retain_compiled_modules=True,
+    ).to_dict()
+    assert receipt["build_passed"] and receipt["manifest_coverage_passed"]
+    compiled = build / "compiled"
+    artifacts = {path.relative_to(compiled).as_posix(): path.read_bytes()
+                 for path in compiled.rglob("*.olean")}
+    assert {path: hashlib.sha256(raw).hexdigest() for path, raw in artifacts.items()} == receipt["artifact_sha256"]
+    rmtree(build)
+    result = gate.readback_compiled_calendar(
+        artifacts, expected_artifact_sha256=receipt["artifact_sha256"], lake_executable=lake,
+        toolchain=toolchain, profile=profile,
+    )
+
+    assert result["profile"] == profile and result["status"] == "partial"
+    assert result["source_text_staged"] is result["source_semantics_verified"] is False
+    assert result["proof_authority"] is result["admitted"] is False
+    reconstructed = result["rows"][:3]
+    expected_prose = (
+        "Archivist may inspect.\nÉlan Office may review records.",
+        "Agency must retain dépôt record within 10 days if application is complete and request is filed "
+        "unless inspection is pending or record is sealed.",
+        "Agency must not retain record for at least 2 hours unless facility is closed.",
+    )
+    for item, row, prose in zip(reconstructed, (instant, within, minimum), expected_prose, strict=True):
+        assert item["status"] == "reconstructed" and item["reason"] is None, item["reason"]
+        assert item["formula_count"] == len(row["canonical_ir"]["rules"])
+        assert item["typed_ir"] == row["canonical_ir"]
+        assert item["normalized_prose"] == prose
+    refused = result["rows"][3:]
+    assert len(refused) == 2
+    for item in refused:
+        assert item["status"] == "unsupported" and item["reason"]
+        assert item["formula_count"] == 0
+        assert item["typed_ir"] is item["normalized_prose"] is None
+    for stage in ("observation", "equivalence"):
+        operation = result["execution"][stage]
+        assert operation["returncode"] == 0
+        assert operation["lifecycle"]["leader_reaped"] and operation["lifecycle"]["cleanup_confirmed"]
+    assert len(set(result["execution"]["equivalence"]["axiom_free_theorems"])) == 4
+
+
 @pytest.mark.parametrize(("source", "modality"), [
     (_COMPOSED_SOURCE, "O"),
     (_COMPOSED_SOURCE.replace(" must ", " may ", 1), "P"),

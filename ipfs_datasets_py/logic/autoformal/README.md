@@ -26,11 +26,13 @@ for the limits of the earlier experiment.
 
 The [calendar build and readback API](docs/HANDOFF.md#read-back-compiled-calendar-rules)
 can retain checked Lean modules and reconstruct normalized clauses from their
-definitions alone. The supported profile covers deontic rules with an inclusive
-Gregorian effective date and a closed response window after a named event.
-Readback verifies every reconstructed formula in Lean and reports unsupported
-modules explicitly. Keep the original source record for exact wording and clause
-order.
+definitions alone. The default profile covers an inclusive Gregorian effective
+date and a closed response window after a named event. Select
+`profile="compiled-flat-deontic-readback/v1"` for flat deontic rules with
+literal activation qualifiers and an immediate or bounded day/hour response.
+Readback verifies every recovered formula in Lean and reports unsupported
+modules explicitly. Keep the original source record for exact wording and
+clause order.
 
 ## Authenticated checkpoint continuation — local software implementation
 

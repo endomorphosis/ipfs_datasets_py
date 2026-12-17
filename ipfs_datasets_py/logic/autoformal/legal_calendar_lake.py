@@ -247,18 +247,21 @@ def build_qualified_legal(
 
 
 def readback_compiled_calendar(
-    compiled_modules, *, expected_artifact_sha256, lake_executable, toolchain, timeout_seconds=60,
+    compiled_modules, *, expected_artifact_sha256, lake_executable, toolchain, timeout_seconds=60, profile=None,
 ):
     """Read normalized typed rules from the trusted Lean build artifact mapping.
 
     Mapping keys are the relative artifact paths in the successful build
     receipt's `artifact_sha256`, and values are the retained binary contents.
     Supply the independently selected receipt digests as `expected_artifact_sha256`.
+    Select `compiled-flat-deontic-readback/v1` for literal flat deontic
+    rules. The default reads effective-date rules with event deadlines.
     """
     from ._legal_calendar_readback import readback_compiled_calendar as readback
 
     return readback(compiled_modules, expected_artifact_sha256=expected_artifact_sha256,
-                    lake_executable=lake_executable, toolchain=toolchain, timeout_seconds=timeout_seconds)
+                    lake_executable=lake_executable, toolchain=toolchain, timeout_seconds=timeout_seconds,
+                    profile=profile)
 
 
 __all__ = ["prepare_qualified_legal", "validate_preparation", "build_qualified_legal", "readback_compiled_calendar",

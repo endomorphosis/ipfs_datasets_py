@@ -1,4 +1,4 @@
-"""Read back the closed effective-date/event-deadline profile from compiled Lean.
+"""Read back supported deontic rules from compiled Lean.
 
 The inputs contain elaborated legal semantics. Source spelling, qualifier
 labels replaced during lowering, and original surface order are unavailable.
@@ -17,6 +17,8 @@ from . import legal_corpus_definition_use_preservation_elaboration_v2 as elabora
 from ..backends import process, resource_admission
 from ..backends.resource_admission import ResourceAdmittedToolRunner
 from ..formalization.autoencoder import native_family_lean_emitters as emitters
+from ..formalization.autoencoder import native_legal_qualified_lean as qualified
+from ..legal_ir import canonical_contracts, canonical_decompiler
 from ..legal_ir import extended_compiler, extended_contracts, extended_decompiler
 from ..legal_ir.extended_compiler import compile_extended
 from ..legal_ir.extended_contracts import EffectiveFrom, ExtendedEffectiveDateLegalIR, NormV2
@@ -124,11 +126,11 @@ def list_terms(node, *, type_index, max_terms):
     return terms
 
 
-def predicate(node, *, receiver, tick, arity):
+def predicate(node, *, receiver, tick, arity, min_arity=None):
     symbol, arguments, time = projections(node, 'atom', 3, receiver)
     bound(time, tick)
     terms = list_terms(arguments, type_index=receiver+2, max_terms=arity)
-    require(len(terms) == arity, 'predicate argument arity')
+    require(len(terms) >= (arity if min_arity is None else min_arity), 'predicate argument arity')
     values = tuple(literal(projections(term, 'constant', 1, receiver)[0], 'strVal') for term in terms)
     return literal(symbol, 'strVal'), values
 
@@ -142,7 +144,14 @@ def clauses(node, join, limit):
     return (*result, node)
 
 
-def qualifier_names(guard, receiver, tick):
+def qualifier_names(guard, receiver, tick, *, literal_arguments=False):
+    def read_atom(atom):
+        symbol, args = predicate(atom, receiver=receiver, tick=tick, arity=1 if literal_arguments else 0)
+        if literal_arguments:
+            require(symbol == 'declared_qualifier', 'literal qualifier interpretation')
+            return args[0]
+        return symbol
+
     conjuncts = clauses(guard, 'And', 17)
     conditions, exceptions = [], []
     for index, item in enumerate(conjuncts):
@@ -150,9 +159,9 @@ def qualifier_names(guard, receiver, tick):
             require(index == len(conjuncts)-1, 'only an activation-time waiver is supported')
             disjunction, = application(item, 'Not', 1)
             for atom in clauses(disjunction, 'Or', 8):
-                exceptions.append(predicate(atom, receiver=receiver, tick=tick, arity=0)[0])
+                exceptions.append(read_atom(atom))
         else:
-            conditions.append(predicate(item, receiver=receiver, tick=tick, arity=0)[0])
+            conditions.append(read_atom(item))
     require(len(conditions) <= 16, 'condition limit')
     return tuple(conditions), tuple(exceptions)
 
@@ -164,6 +173,19 @@ def effective_day(node):
     ordinal, now = le(start)
     bound(now, 0)
     return date.fromordinal(natural(ordinal)).isoformat()
+
+
+def _window_offset(upper, *, tick, origin):
+    response, sum_expr = le(upper)
+    bound(response, tick)
+    *domains, instance, upper_origin, length = application(sum_expr, 'HAdd.hAdd', 6)
+    for domain in domains:
+        application(domain, 'Nat', 0)
+    add_domain, nat_add = application(instance, 'instHAdd', 2)
+    application(add_domain, 'Nat', 0)
+    application(nat_add, 'instAddNat', 0)
+    bound(upper_origin, origin)
+    return natural(length)
 
 
 def event_deadline(event, *, origin):
@@ -192,16 +214,7 @@ def event_deadline(event, *, origin):
     lower_trigger, lower_response = le(lower)
     bound(lower_trigger, 4)
     bound(lower_response, 0)
-    upper_response, sum_expr = le(upper)
-    bound(upper_response, 0)
-    *domains, instance, upper_trigger, quantity_expr = application(sum_expr, 'HAdd.hAdd', 6)
-    for domain in domains:
-        application(domain, 'Nat', 0)
-    add_domain, nat_add = application(instance, 'instHAdd', 2)
-    application(add_domain, 'Nat', 0)
-    application(nat_add, 'instAddNat', 0)
-    bound(upper_trigger, 4)
-    quantity = natural(quantity_expr)
+    quantity = _window_offset(upper, tick=0, origin=4)
     require(quantity > 0, 'positive window length')
     action, (actor, obj) = predicate(action_expr, receiver=origin+6, tick=0, arity=2)
     deadline = TemporalDeadline(anchor, 'event', True, quantity, 'after', 'calendar_days')
@@ -239,6 +252,104 @@ def _normalized_norm(record):
                   temporal=(start, deadline))
 
 
+_FLAT_MODALITIES = {'deontic:O': 'O', 'deontic:P': 'P', 'deontic:F': 'F'}
+_FLAT_CLOCKS = {'explicit-clock:instantaneous': None, 'explicit-clock:day': 'day', 'explicit-clock:hour': 'hour'}
+_TYPE_ZERO = {'kind': 'sort', 'level': {'kind': 'succ', 'of': {'kind': 'zero'}}}
+
+
+def _flat_binder(node, kind='forallE', domain=None, *, visibility='default'):
+    term_type, body = binder(node, kind, domain)
+    require(node['binder_info'] == visibility, 'flat binder visibility')
+    return term_type, body
+
+
+def _flat_response(response, receiver, unit):
+    _, body = _flat_binder(response, 'lam', 'Nat')
+    if unit is None:
+        symbol, terms = predicate(body, receiver=receiver+1, tick=0, arity=2, min_arity=1)
+        return symbol, terms, ()
+    if head(body) == 'Exists':
+        domain, witness = application(body, 'Exists', 2)
+        application(domain, 'Nat', 0)
+        _, window = _flat_binder(witness, 'lam', 'Nat')
+        lower, upper_and_action = application(window, 'And', 2)
+        upper, action = application(upper_and_action, 'And', 2)
+        offset = _window_offset(upper, tick=0, origin=1)
+        action_tick, action_receiver, lead = 0, receiver+2, 'within'
+    else:
+        # Each implication binder shifts references to the origin and tick.
+        _, window = _flat_binder(body, domain='Nat')
+        lower, window = _flat_binder(window)
+        upper, action = _flat_binder(window)
+        offset = _window_offset(upper, tick=1, origin=2)
+        action_tick, action_receiver, lead = 2, receiver+4, 'for at least'
+    start, witness_tick = le(lower)
+    bound(start, 1)
+    bound(witness_tick, 0)
+    require(1 <= offset <= 1_000_000, 'bounded positive flat duration')
+    symbol, terms = predicate(action, receiver=action_receiver, tick=action_tick, arity=2, min_arity=1)
+    unit_text = unit if offset == 1 else unit + 's'
+    return symbol, terms, (f'{lead} {offset} {unit_text}',)
+
+
+def _flat_rule(record):
+    require(set(record) == {'formula_name', 'formula'}, 'closed flat declaration observation')
+    entity, body = _flat_binder(record['formula'], 'lam', visibility='implicit')
+    agent, body = _flat_binder(body, 'lam', visibility='implicit')
+    require(entity == agent == _TYPE_ZERO, 'flat entity and agent types')
+    interpretation, body = _flat_binder(body, 'lam')
+    entity, agent = application(interpretation, INTERPRETATION, 2)
+    bound(entity, 1)
+    bound(agent, 0)
+    receiver, conditions, exceptions = 0, (), ()
+    if body['kind'] == 'lam':
+        _, implication = _flat_binder(body, 'lam', 'Nat')
+        guard, body = _flat_binder(implication)
+        conditions, exceptions = qualifier_names(guard, receiver=1, tick=0, literal_arguments=True)
+        receiver = 2
+        modal, arguments, clock, response, evaluation = projections(body, 'modal', 5, receiver)
+        bound(evaluation, 1)
+    else:
+        modal, arguments, clock, response = projections(body, 'modal', 4, receiver)
+    list_terms(arguments, type_index=receiver+2, max_terms=0)
+    string_type, annotation = application(clock, 'Option.some', 2)
+    application(string_type, 'String', 0)
+    clock, modal = literal(annotation, 'strVal'), literal(modal, 'strVal')
+    require(clock in _FLAT_CLOCKS and modal in _FLAT_MODALITIES, 'flat modality and clock')
+    action, terms, temporal = _flat_response(response, receiver, _FLAT_CLOCKS[clock])
+    rule = canonical_contracts.CanonicalRule(
+        _FLAT_MODALITIES[modal], terms[0], action, terms[1] if len(terms) == 2 else '',
+        conditions=conditions, exceptions=exceptions, temporal=temporal)
+    require(rule.conditions == conditions and rule.exceptions == exceptions, 'ordered distinct flat qualifiers')
+    return rule
+
+
+def _flat_proposition(rule):
+    string = emitters.string
+    terms = ', '.join(f'i.constant {string(term)}' for term in (rule.actor, rule.object) if term)
+    action = f'i.atom {string(rule.action)} [{terms}] u'
+    clock = 'instantaneous'
+    response = f'fun u => {action}'
+    if rule.temporal:
+        kind, offset, clock = qualified.parse_duration_literal(rule.temporal[0])
+        if kind == 'within_duration':
+            response = f'fun start => ∃ u, start ≤ u ∧ u ≤ start + {offset} ∧ {action}'
+        else:
+            response = f'fun start => ∀ u, start ≤ u → u ≤ start + {offset} → {action}'
+
+    def qualifier(text):
+        return f'i.atom "declared_qualifier" [i.constant {string(text)}] origin'
+
+    guards = [qualifier(text) for text in rule.conditions]
+    if rule.exceptions:
+        guards.append('¬ (' + ' ∨ '.join(map(qualifier, rule.exceptions)) + ')')
+    guard = '(' + ' ∧ '.join(guards) + ') → ' if guards else ''
+    return (
+        f'({guard}i.modal {string("deontic:" + rule.modality)} [] '
+        f'(some {string("explicit-clock:" + clock)}) ({response}) origin)'
+    )
+
+
 _COMPILED_PREFIX = ".lake/build/lib/lean/"
 _PRELUDE = "LegalCalendar/Prelude.olean"
 _ROOT = "LegalCalendar.olean"
@@ -246,16 +357,19 @@ _CANDIDATE_PATH = re.compile(r"LegalCalendar/Candidate[0-9]{4}\.olean")
 _MAX_ARTIFACT_BYTES = 8 * 1024**2
 _MAX_OBSERVATION_BYTES = 16 * 1024**2
 _PROFILE = "compiled-effective-date-event-deadline-readback/v1"
+_FLAT_PROFILE = "compiled-flat-deontic-readback/v1"
 
 
-def _producer_pins():
+def _producer_pins(profile=_PROFILE):
     modules = (pilot, elaboration, process, resource_admission, emitters,
                extended_compiler, extended_contracts, extended_decompiler, compiler_repairs)
+    if profile == _FLAT_PROFILE:
+        modules += (canonical_contracts, canonical_decompiler, qualified)
     paths = [Path(__file__).resolve(), *(Path(module.__file__).resolve() for module in modules)]
     return {str(path): pilot._sha(path.read_bytes()) for path in paths}
 
 
-_IMPORTED_PINS = _producer_pins()
+_IMPORTED_PINS = {profile: _producer_pins(profile) for profile in (_PROFILE, _FLAT_PROFILE)}
 _READ_VALUES = r'''
 private def closedValue (name : Name) : Elab.Term.TermElabM Expr := do
   let .defnInfo info ← getConstInfo name | throwError "expected a calendar definition"
@@ -270,25 +384,34 @@ def requireCalendarModules (expected : List Name) : Elab.Term.TermElabM Unit := 
   unless imports.filter (· != `Init) == expected do
     throwError "compiled calendar root imports differ from the selected inventory"
 
-def readCalendarModule (moduleName : Name) (path : String) : Elab.Term.TermElabM Unit := do
+def readCalendarModule (moduleName : Name) (path : String) (readActivation : Bool) :
+    Elab.Term.TermElabM Unit := do
   let record ← try
     let env ← getEnv
     let some owner := env.getModuleIdx? moduleName | throwError "expected compiled calendar module"
     let declarations := env.header.moduleData[owner.toNat]!.constNames
-    let qualified := declarations.filter fun name => match name with
-      | .str parentName leaf => parentName == moduleName && leaf.startsWith "qualifiedLegalFormula_"
+    let ownedWithPrefix := fun (stem : String) (name : Name) => match name with
+      | .str parentName leaf => parentName == moduleName && leaf.startsWith stem
       | _ => false
+    let qualified := declarations.filter (ownedWithPrefix "qualifiedLegalFormula_")
     if qualified.isEmpty || qualified.size > 64 then
       throwError "calendar module has no bounded complete formula inventory"
+    if !readActivation && declarations.any (ownedWithPrefix "effectiveFromActive_") then
+      throwError "flat readback requires declarations without an effective-date activation"
     let mut formulas := #[]
     for index in [:qualified.size] do
       let formula := Name.str moduleName ("qualifiedLegalFormula_" ++ toString index)
-      let active := Name.str moduleName ("effectiveFromActive_" ++ toString index)
-      unless env.getModuleIdxFor? formula == some owner && env.getModuleIdxFor? active == some owner do
+      unless env.getModuleIdxFor? formula == some owner do
         throwError "calendar declaration is missing from its original module"
-      formulas := formulas.push <| Json.mkObj [
-        ("formula_name", toJson formula.toString), ("activation_name", toJson active.toString),
-        ("formula", ← exprJson (← closedValue formula)), ("activation", ← exprJson (← closedValue active))]
+      let values ← if readActivation then do
+        let active := Name.str moduleName ("effectiveFromActive_" ++ toString index)
+        unless env.getModuleIdxFor? active == some owner do
+          throwError "calendar activation is missing from its original module"
+        pure [("activation_name", toJson active.toString), ("activation", ← exprJson (← closedValue active))]
+      else
+        pure []
+      formulas := formulas.push <| Json.mkObj ([
+        ("formula_name", toJson formula.toString), ("formula", ← exprJson (← closedValue formula))] ++ values)
     pure <| Json.mkObj [("formulas", toJson formulas)]
   catch _ => pure <| Json.mkObj [("unsupported", toJson true)]
   IO.FS.writeFile path (record.compress ++ "\n")
@@ -321,7 +444,7 @@ def _compiled_inputs(compiled_modules, expected_artifact_sha256):
     return modules, staged, pins
 
 
-def _read_source(modules):
+def _read_source(modules, profile):
     # Share the exact expression codec with the existing elaboration probe.
     # Its theorem-specific entrypoint is replaced by a definition observer.
     codec, boundary, _ = elaboration.LEAN_CHECKER.partition("\ndef check (")
@@ -329,8 +452,9 @@ def _read_source(modules):
         raise RuntimeError("calendar readback requires the existing closed Lean expression codec")
     files = [f"observed-{index:04d}.json" for index in range(len(modules))]
     names = ", ".join("`" + module for module in modules)
+    read_activation = "true" if profile == _PROFILE else "false"
     commands = [
-        f"run_elab CorpusPreservationElaboration.readCalendarModule `{module} \"{output}\""
+        f"run_elab CorpusPreservationElaboration.readCalendarModule `{module} \"{output}\" {read_activation}"
         for module, output in zip(modules, files, strict=True)
     ]
     return "\n".join(["import Lean", "import LegalCalendar", "", codec, _READ_VALUES,
@@ -380,7 +504,7 @@ def _run(lean, source_name, source, staged, outputs, deadline, runner):
     return result
 
 
-def _recover(logical, modules, output_paths):
+def _recover(logical, modules, output_paths, profile):
     rows, checks = [], []
     for index, (module, path) in enumerate(zip(modules, output_paths, strict=True)):
         record = json.loads(logical.output_files[path])
@@ -393,18 +517,27 @@ def _recover(logical, modules, output_paths):
             names = [f"{module}.qualifiedLegalFormula_{ordinal}" for ordinal in range(len(indexed))]
             if not names or [entry.get("formula_name") for entry in indexed] != names:
                 raise RuntimeError("compiled calendar readback returned a different declaration inventory")
-            ir = ExtendedEffectiveDateLegalIR(tuple(_normalized_norm(entry) for entry in indexed))
-            prose = decompile_extended(ir, profile=EFFECTIVE_DATE_PROSE_PROFILE)
-            recompiled = compile_extended(prose, profile=EFFECTIVE_DATE_PROSE_PROFILE)
-            if recompiled != ir:
-                raise RuntimeError("compiled calendar readback differs after normalized prose replay")
+            if profile == _FLAT_PROFILE:
+                rules = tuple(_flat_rule(entry) for entry in indexed)
+                typed = {"rules": [rule.to_dict() for rule in rules]}
+                # Declaration boundaries already determine the line breaks.
+                prose = "\n".join(map(canonical_decompiler.decompile_rule, rules))
+                propositions = tuple(map(_flat_proposition, rules))
+            else:
+                ir = ExtendedEffectiveDateLegalIR(tuple(_normalized_norm(entry) for entry in indexed))
+                typed = ir.to_dict()
+                prose = decompile_extended(ir, profile=EFFECTIVE_DATE_PROSE_PROFILE)
+                recompiled = compile_extended(prose, profile=EFFECTIVE_DATE_PROSE_PROFILE)
+                if recompiled != ir:
+                    raise RuntimeError("compiled calendar readback differs after normalized prose replay")
+                propositions = tuple(map(_proposition, recompiled.statements))
         except ValueError as error:
             row["reason"] = str(error)
         else:
-            row.update(status="reconstructed", typed_ir=ir.to_dict(), normalized_prose=prose,
+            row.update(status="reconstructed", typed_ir=typed, normalized_prose=prose,
                        formula_count=len(names))
-            checks.extend((f"calendarReadback{index:04d}_{ordinal:02d}", formula, _proposition(norm))
-                          for ordinal, (formula, norm) in enumerate(zip(names, recompiled.statements, strict=True)))
+            checks.extend((f"calendarReadback{index:04d}_{ordinal:02d}", formula, proposition)
+                          for ordinal, (formula, proposition) in enumerate(zip(names, propositions, strict=True)))
         rows.append(row)
     return rows, checks
 
@@ -418,30 +551,34 @@ def _check_source(modules, checks):
 
 
 def readback_compiled_calendar(
-    compiled_modules, *, expected_artifact_sha256, lake_executable, toolchain, timeout_seconds=60,
+    compiled_modules, *, expected_artifact_sha256, lake_executable, toolchain, timeout_seconds=60, profile=None,
 ):
     """Reconstruct normalized prose from trusted calendar build bytes.
 
     Supply the complete compiled artifact mapping from a successful qualified
-    calendar build and its independently selected digests. Only the supported
-    closed expression profile is realized. Each reconstructed formula is
-    checked again by Lean against the reparsed normalized prose.
+    calendar build and its independently selected digests. For the default
+    effective-date profile, Lean checks the formula from reparsed normalized
+    prose. For the flat profile, Lean checks the recovered typed rule and
+    the canonical decompiler renders normalized prose from that rule.
     """
+    profile = _PROFILE if profile is None else profile
+    if type(profile) is not str or profile not in _IMPORTED_PINS:
+        raise ValueError("unsupported compiled calendar readback profile")
     if type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= 60:
         raise ValueError("timeout_seconds must be in (0, 60]")
     if type(toolchain) is not str or not pilot._TOOLCHAIN.fullmatch(toolchain):
         raise ValueError("explicit version-pinned Lean toolchain required")
     modules, staged, pins = _compiled_inputs(compiled_modules, expected_artifact_sha256)
-    producer_pins = _producer_pins()
-    if producer_pins != _IMPORTED_PINS:
+    producer_pins = _producer_pins(profile)
+    if producer_pins != _IMPORTED_PINS[profile]:
         raise RuntimeError("compiled calendar readback producer changed since import")
     deadline = monotonic() + timeout_seconds
     lake, binaries, probes = pilot._installed_toolchain(lake_executable, toolchain)
     lean = lake.with_name("lean")
-    read_source, outputs = _read_source(modules)
+    read_source, outputs = _read_source(modules, profile)
     runner = ResourceAdmittedToolRunner(cpu_slots=1, child_process_slots=1)
     observed = _run(lean, "ReadCalendar.lean", read_source, staged, outputs, deadline, runner)
-    rows, checks = _recover(observed, modules, outputs)
+    rows, checks = _recover(observed, modules, outputs, profile)
     execution = {"observation": {"source_sha256": pilot._sha(read_source),
         "lifecycle": observed.native_lifecycle.to_dict(), "returncode": observed.returncode,
         "output_sha256": {path: pilot._sha(raw) for path, raw in observed.output_files.items()}}}
@@ -456,11 +593,11 @@ def readback_compiled_calendar(
             "axiom_free_theorems": axioms}
     if any(pilot._sha(Path(path).read_bytes()) != sha for path, sha in binaries.items()):
         raise RuntimeError("calendar readback binaries changed during execution")
-    if _producer_pins() != producer_pins:
+    if _producer_pins(profile) != producer_pins:
         raise RuntimeError("compiled calendar readback producer changed during execution")
     reconstructed = sum(row["status"] == "reconstructed" for row in rows)
     status = "passed" if reconstructed == len(rows) else ("partial" if reconstructed else "unsupported")
-    report = {"schema": "legal-calendar-compiled-readback/v1", "profile": _PROFILE, "status": status,
+    report = {"schema": "legal-calendar-compiled-readback/v1", "profile": profile, "status": status,
               "toolchain": toolchain, "artifact_sha256": pins, "producer_pins": producer_pins,
               "binary_sha256": binaries, "version_probe": probes,
               "rows": rows, "execution": execution, "source_text_staged": False,
