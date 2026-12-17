@@ -180,6 +180,38 @@ def test_unsupported_cannot_claim_any_fidelity() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("direction_id", "message"),
+    [
+        ("A4-TYPED-002", "catalogued unsupported direction"),
+        ("A4-TYPED-004", "catalogued structural review"),
+        ("PGIR-022-STRUCTURAL-REVIEW", "catalogued structural review"),
+    ],
+)
+def test_direction_cannot_be_relabeled_as_semantic_reconstruction(direction_id, message) -> None:
+    with pytest.raises(CanonicalContractError, match=message):
+        issue_translation_receipt(
+            direction_id=direction_id,
+            reconstruction_mode=ReconstructionMode.CONTROLLED_SEMANTIC,
+            preservation_class=TranslationPreservationClass.LOSSLESS,
+            fidelity_claim=FidelityClaim.SEMANTIC,
+            source_cid=_ir().ir_cid,
+            target_cid=_cid("different_typed_target"),
+            equality_criteria=(EqualityCriterion.EXACT_IR_CID, EqualityCriterion.SEMANTIC_RECOMPILE),
+            recompilation_cid=_cid("recompilation"),
+            semantic_comparison_cid=_cid("comparison"),
+        )
+
+
+def test_resealed_unsupported_receipt_cannot_claim_lossless_translation() -> None:
+    receipt = catalog_default_receipt("A4-TYPED-002", source_cid=_ir().ir_cid, target_cid=_cid("target"))
+    payload = receipt.identity_payload()
+    payload.update(preservation_class="lossless", equality_criteria=["ast_identity"])
+    resealed = receipt.to_dict() | payload | {"receipt_cid": cid_for_dag_json(payload)}
+    with pytest.raises(CanonicalContractError, match="catalogued unsupported direction"):
+        TranslationReceipt.from_dict(resealed)
+
+
 def test_over_and_under_approximations_require_declared_loss() -> None:
     over = issue_translation_receipt(
         direction_id="PGIR-022-IR-CYCLE",

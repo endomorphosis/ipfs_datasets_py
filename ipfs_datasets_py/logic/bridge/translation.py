@@ -629,9 +629,23 @@ class TranslationReceipt:
             _optional_dag_cid(self.proof_evidence_cid, "proof_evidence_cid"),
         )
         object.__setattr__(self, "details", _frozen_details(self.details))
-        self._reject_undeclared_authority()
+        self._reject_undeclared_authority(spec)
 
-    def _reject_undeclared_authority(self) -> None:
+    def _reject_undeclared_authority(self, spec: TranslationDirectionSpec) -> None:
+        if (
+            spec.default_preservation_class is TranslationPreservationClass.UNSUPPORTED
+            and self.preservation_class is not TranslationPreservationClass.UNSUPPORTED
+        ):
+            raise CanonicalContractError(
+                "a catalogued unsupported direction must remain unsupported"
+            )
+        if (
+            spec.reconstruction_mode is ReconstructionMode.STRUCTURAL_REVIEW
+            and self.reconstruction_mode is not ReconstructionMode.STRUCTURAL_REVIEW
+        ):
+            raise CanonicalContractError(
+                "a catalogued structural review direction cannot be relabeled as reconstruction"
+            )
         if not preservation_class_may_claim(self.preservation_class, self.fidelity_claim):
             raise CanonicalContractError(
                 f"{self.preservation_class.value} cannot carry {self.fidelity_claim.value} fidelity"
