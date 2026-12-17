@@ -2031,6 +2031,42 @@ def test_bound_cache_requires_checked_lean_translation_agreement(
 
     assert (translation_identity(kernel.translation) == translation_identity(normalized_translation)) is agrees
 
+    _check_translation_replay(
+        tmp_path, artifact, original_receipt, original, context, claim, request, kernel, agrees,
+    )
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("translation_id", None),
+    ("translation_digest", int("1" * 64)),
+    ("source_family", False),
+    ("target_family", ["lean4"]),
+    ("fidelity", {"level": "exact"}),
+])
+def test_bound_cache_rejects_stringified_translation_fields(tmp_path, field, value):
+    """Reissue all digests around the formerly accepted conversion to text."""
+    from ipfs_datasets_py.logic.backends.kernel.wasm import KernelTranslationBinding
+
+    artifact, original_receipt, original, context = _bound_fixture()
+    claim = IRClaim.from_dict(original["claim"])
+    request = BackendRequest.from_dict(original["request"])
+    translation = {
+        "translation_id": "translation:fictional", "translation_digest": "a" * 64,
+        "source_family": "software_verification", "target_family": "lean4", "fidelity": "exact",
+        field: value,
+    }
+    request = replace(request, payload={**request.payload.to_dict(), "translation": translation})
+    # The kernel receipt itself has a valid text field. The request does not.
+    recorded = KernelTranslationBinding(**{**translation, field: str(value)})
+    kernel = replace(_fictional_kernel_receipt(request), translation=recorded)
+    _check_translation_replay(
+        tmp_path, artifact, original_receipt, original, context, claim, request, kernel, agrees=False,
+    )
+
+
+def _check_translation_replay(
+    tmp_path, artifact, original_receipt, original, context, claim, request, kernel, agrees,
+):
     attempt = replace(BackendAttempt.from_dict(original["attempt"]),
         request_digest=request.digest,
         output_digest=stable_digest({"authored_kernel_fixture": kernel.to_dict()}))

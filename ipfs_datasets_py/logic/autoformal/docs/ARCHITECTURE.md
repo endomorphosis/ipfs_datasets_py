@@ -448,6 +448,14 @@ The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
 history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v6`. See [current acceptance rules](HANDOFF.md#one-lean-version-observation-per-proof) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
 
+The Lean request reader passes translation fields to
+`KernelTranslationBinding` with their original JSON types. When supplied,
+the translation ID, digest, source and target family, and fidelity must be
+text. Missing optional fields keep their defaults. Extension metadata keeps
+its nested JSON types. The backend checks this before probing a toolchain.
+The proof cache applies the same check to the recorded request before
+returning evidence, even when the receipt contains a plausible text value.
+
 ## Exact split IDs for supervised span consumers
 
 The original, V2 and V3 entry points in `legal_span_consumer_binding.py`

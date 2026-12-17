@@ -1541,12 +1541,14 @@ def _payload_source(request: BackendRequest) -> tuple[str, str, KernelTranslatio
     if raw_translation is not None and not isinstance(raw_translation, Mapping):
         raise LeanKernelError("Lean translation must be a mapping when supplied")
     if isinstance(raw_translation, Mapping):
+        # Let the binding validate the original JSON types. String conversion
+        # can turn even a 64-digit integer into an apparently valid digest.
         translation = KernelTranslationBinding(
-            translation_id=str(raw_translation.get("translation_id", "")),
-            translation_digest=str(raw_translation.get("translation_digest", "")),
-            source_family=str(raw_translation.get("source_family", "software_verification")),
-            target_family=str(raw_translation.get("target_family", "lean4")),
-            fidelity=str(raw_translation.get("fidelity", "exact")),
+            translation_id=raw_translation.get("translation_id", ""),
+            translation_digest=raw_translation.get("translation_digest", ""),
+            source_family=raw_translation.get("source_family", "software_verification"),
+            target_family=raw_translation.get("target_family", "lean4"),
+            fidelity=raw_translation.get("fidelity", "exact"),
             metadata=FrozenMap(
                 {
                     key: value

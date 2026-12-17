@@ -7240,6 +7240,22 @@ The combined local kernel, proof-cache and round-trip suites passed
 1,128 software tests. Nine installed-Lean tests remain outside this
 qualification and require an approved resource binding.
 
+## Lean translation metadata on submission and replay
+
+For LIR-14 and LIR-22, the Lean backend and proof cache now reject a
+non-text ID, digest, source family, target family or fidelity. Previously,
+converting an integer to text could turn it into a valid-looking 64-digit
+digest. That conversion also let an independently reissued receipt match a
+malformed request. Valid text, default values and nested metadata still
+round-trip. Keep the historical records unchanged.
+
+Ten regressions reproduced across submission and cache replay. All 34
+focused tests passed after the change. A separate cold read refused each of
+five previously accepted fixture records and preserved the stored bytes.
+The broader local run passed 990 software tests, including the focused
+cases. Nine installed Lean cases and one managed SQL case were excluded.
+These results cover authored responses and disk replay only.
+
 ## Proof cache rollback and retention scoring
 
 For a legacy disk cache, `LegalProofCache.put` establishes an explicit
