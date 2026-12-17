@@ -63,6 +63,15 @@ For archive-level replay, run the command with the original archive pin and
 the saved `selectors.json` into a fresh directory. Compare the original XML,
 custody record, review inputs and preparation before using the requests.
 
+Add `--prepare-physical-source` to prepare an unsigned V4 law projection
+and a source-only paired bundle. Select exact operative children of main
+sections and pin that selection separately. The command keeps each
+complete source document but clips cache spans to the selected character
+ranges. It refuses selections in notes or quotations. The separate
+`physical-source-inputs.json` records the archive, the Parquet and paired
+file pins, and the original source occurrence bindings. The paired bundle
+contains zero producer observations and zero queued work.
+
 Hand the saved export to the existing packet builder with
 `census_uscode_sources.py official-xml-review-packets`. Supply
 `--review-directory`, `--expected-review-inputs-sha256`,

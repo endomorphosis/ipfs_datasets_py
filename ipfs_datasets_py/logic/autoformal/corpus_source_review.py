@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -927,6 +928,17 @@ def olrc_xml_selection_sha256(selectors):
     return _sha(_olrc_xml_selection_bytes(selectors, DEFAULT_LIMITS))
 
 
+def _olrc_main_section(document):
+    """Return the literal title and section of a main USLM section anchor."""
+    provision = document["provision"]
+    match = re.fullmatch(r"/us/usc/t([1-9][0-9]?)/s([0-9][A-Za-z0-9-]*)", provision["identifier"] or "")
+    if (match is None or provision["context"] != "main"
+            or provision.get("section_start_byte") != document["xml_start_byte"]
+            or document["member"].lower() != f"usc{int(match[1]):02d}.xml"):
+        _fail("exact main USLM section and archive member identity required")
+    return match[1], match[2]
+
+
 def _olrc_xml_source_document(document, release, archive_sha256, *, historical_aliases=None):
     """Derive the canonical source identity from one replayed USLM range."""
     from . import corpus_source
@@ -955,8 +967,41 @@ def _olrc_xml_source_document(document, release, archive_sha256, *, historical_a
     }
 
 
+def _olrc_physical_source_inputs(current, documents, occurrences):
+    from . import uscode_ingest as coordinates
+
+    release_id = "olrc:" + current["release_point"]
+    rows = []
+    for physical, source in zip(current["documents"], documents, strict=True):
+        title, section = _olrc_main_section(physical)
+        rows.append({
+            "legal_id": f"usc:us:{title}:{section}", "title": title, "section": section,
+            "law_name": f"Title {title}, section {section}", "cohort_id": release_id,
+            "source_url": source["source_version"]["source_id"],
+            "raw_xml_sha256": source["expected_raw_sha256"], "text": source["extracted_text"],
+        })
+    if len({row["legal_id"] for row in rows}) != len(rows):
+        _fail("one exact main USLM source document per physical provision required")
+    bindings = []
+    for selected, entry in zip(current["selections"], occurrences, strict=True):
+        occurrence = entry["source_occurrence"]
+        bindings.append({
+            "input_document_ordinal": selected["document_index"],
+            "start_char": occurrence["start_char"], "end_char": occurrence["end_char"],
+            "source_occurrence_cid": occurrence["record_cid"],
+            "source_version_cid": occurrence["source_version_cid"],
+        })
+    regions = [{key: binding[key] for key in ("input_document_ordinal", "start_char", "end_char")}
+               for binding in bindings]
+    report = coordinates.inventory_uscode_source_coordinates(rows, release_id=release_id, source_regions=regions)
+    return {
+        "law_rows": rows, "bindings": bindings, "coordinate_report": report,
+        "coordinate_report_sha256": coordinates.uscode_source_coordinates_sha256(report),
+    }
+
+
 def prepare_olrc_xml_source_review_requests(*, release_point, xml_archive,
-        expected_archive_sha256, selectors, expected_selection_sha256, limits=None):
+        expected_archive_sha256, selectors, expected_selection_sha256, limits=None, prepare_physical_source=False):
     """Prepare pending source review from selected literal USLM occurrences.
 
     The catalog owner verifies the archive and physical XML selections. This
@@ -964,6 +1009,8 @@ def prepare_olrc_xml_source_review_requests(*, release_point, xml_archive,
     records and returns the exact replay inputs for the existing review owner.
     Raw XML and extracted-view coordinates have separate origins.
     """
+    if type(prepare_physical_source) is not bool:
+        _fail("explicit physical source preparation selection required")
     bounds = _limits(limits)
     contracts.require_sha256(expected_selection_sha256, "selected OLRC XML population SHA256")
     selection_bytes = _olrc_xml_selection_bytes(selectors, bounds)
@@ -978,6 +1025,7 @@ def prepare_olrc_xml_source_review_requests(*, release_point, xml_archive,
     current = materialize_official_xml_review_sources(
         release_point=release_point, xml_archive=xml_archive,
         expected_archive_sha256=expected_archive_sha256, selectors=json.loads(selection_bytes),
+        require_operative=prepare_physical_source,
     )
     release = current["release_point"]
     if not 1 <= len(current["documents"]) <= 10:
@@ -1052,7 +1100,7 @@ def prepare_olrc_xml_source_review_requests(*, release_point, xml_archive,
     if limits is not None:
         inputs["limits"] = bounds
     preparation = prepare_official_source_review_requests_v2(**inputs)
-    return {
+    result = {
         "custody": {
             "schema": "legal-olrc-uslm-source-review-custody/v1", "release_point": release,
             "archive": current["archive"], "selection_sha256": expected_selection_sha256,
@@ -1061,6 +1109,9 @@ def prepare_olrc_xml_source_review_requests(*, release_point, xml_archive,
         },
         "inputs": inputs, "preparation": preparation,
     }
+    if prepare_physical_source:
+        result["physical_source"] = _olrc_physical_source_inputs(current, documents, occurrences)
+    return result
 
 
 def _official_subject(subject, manifest):

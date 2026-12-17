@@ -2287,6 +2287,8 @@ class _XmlReviewSelection:
                 doc.parts[path] = selected
         if provision is not None and provision["occurrence_id"] in self.selectors:
             occurrence = provision["occurrence_id"]
+            if self.require_operative and provision["context"] in ("notes", "quoted"):
+                raise UscodeReleaseCatalogError("operative USLM provision is inside notes or quotation")
             if occurrence in self.documents:
                 raise UscodeReleaseCatalogError("ambiguous physical XML provision")
             span = _XmlReviewRange.start(parser, 0, 0)
@@ -2362,6 +2364,8 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
     Raw offsets address the decompressed member. Text offsets address the
     concatenation of XML character data for that provision, including whitespace
     and any notes. Select a specific child to isolate a smaller text region.
+    Operative selection excludes note and quotation ancestry at the provision
+    and any such elements in the selected child tree.
     """
     canonical, congress, release = parse_release_point_id(release_point)
     if release_point != canonical:

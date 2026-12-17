@@ -574,7 +574,7 @@ def _fictional_dual_view_document(quote, *, unit_id, section, release_id, nonope
         selector=selector, shifted=shifted)
 
 
-def _fictional_uslm_documents(directory, quotes, instrument):
+def _fictional_uslm_documents(directory, quotes, instrument, *, boundary_crossing=False):
     from xml.sax.saxutils import escape
 
     from ipfs_datasets_py.logic.autoformal import corpus_source_review
@@ -587,9 +587,10 @@ def _fictional_uslm_documents(directory, quotes, instrument):
         sections = []
         for section, quote in rows:
             note = f"\n<notes><note>{escape(quote)}</note></notes>" if section == 3 else ""
+            heading = "Fictional material: " if boundary_crossing and section == 3 else "Fictional material. "
             sections.append(
                 f'<section identifier="/us/usc/t{title}/s{section}">'
-                f'<heading>§ {section}. Fictional material. </heading>'
+                f'<heading>§ {section}. {heading}</heading>'
                 f'<content>{escape(quote)}</content>{note}</section>'
             )
         return _document("".join(sections), identifier=f"/us/usc/t{title}")
@@ -666,7 +667,8 @@ def _fictional_uslm_documents(directory, quotes, instrument):
 def _physical_source_material(directory, *, source_texts=None, shared_normative_row=False,
         with_foreign_dependency=False, provision_ids=None, source_release_ids=None,
         official_dual_view=False, nonoperative_text="", nested_case=None, entity_damage=None,
-        official_uslm=False, uslm_row_title=None):
+        official_uslm=False, uslm_row_title=None, uslm_boundary_crossing=False,
+        uslm_coordinate_regions="signed"):
     import shutil
     from copy import deepcopy
     import pyarrow as pa
@@ -717,7 +719,9 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     dual_documents = []
     physical_release = instrument
     if official_uslm:
-        xml_documents, xml_inputs = _fictional_uslm_documents(directory, law_texts, instrument)
+        xml_documents, xml_inputs = _fictional_uslm_documents(
+            directory, law_texts, instrument, boundary_crossing=uslm_boundary_crossing,
+        )
         physical_release = xml_documents[0]["unit"]["source_version"]["release_id"]
         if uslm_row_title is not None:
             xml_documents[-1]["law"]["title"] = uslm_row_title
@@ -814,8 +818,21 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             limit=len(laws), offset=0, release_id=instrument)
         physical_occurrences = [dict(char_start=unit["occurrence"]["start_char"],
                                      char_end=unit["occurrence"]["end_char"]) for unit in units]
+    coordinate_options = {}
+    if official_uslm and uslm_coordinate_regions != "legacy":
+        assert uslm_coordinate_regions in {"signed", "extra-whitespace"}
+        source_regions = [
+            {"input_document_ordinal": ordinal, "start_char": occurrence["char_start"],
+             "end_char": occurrence["char_end"]}
+            for ordinal, occurrence in enumerate(physical_occurrences)
+        ]
+        if uslm_coordinate_regions == "extra-whitespace":
+            end = source_regions[-1]["end_char"]
+            assert capture["documents"][-1]["text"][end] == "\n"
+            source_regions[-1]["end_char"] += 1
+        coordinate_options["source_regions"] = source_regions
     coordinates = ingest.inventory_uscode_source_coordinates(capture["documents"],
-        query="fictional-complete-physical-crosswalk", release_id=physical_release)
+        query="fictional-complete-physical-crosswalk", release_id=physical_release, **coordinate_options)
     coordinate_pin = ingest.uscode_source_coordinates_sha256(coordinates)
     _, spans = span_cache._coordinate_replay(coordinates, coordinate_pin)
     def overlapping_units(index):
@@ -1493,7 +1510,8 @@ def test_physical_closure_late_equal_byte_entity_replacement_cannot_change_held_
 # V3 successors use the same physical owners and independently signed fiction.
 # Authored compiler observations exercise contracts, never actual Lean/parent proof.
 def _mixed_physical_material(directory, *, provision_ids=None, source_release_ids=None,
-        official_dual_view=False, nonoperative_text="", official_uslm=False, uslm_row_title=None):
+        official_dual_view=False, nonoperative_text="", official_uslm=False, uslm_row_title=None,
+        uslm_boundary_crossing=False, uslm_coordinate_regions="signed"):
     texts = [
         "For this fictional Act, a covered officer means an officer appointed by the Board. Café.",
         "Every covered officer must file a report unless the Board expressly excuses that officer.",
@@ -1501,7 +1519,8 @@ def _mixed_physical_material(directory, *, provision_ids=None, source_release_id
     ]
     return _physical_source_material(directory, source_texts=texts, provision_ids=provision_ids,
         source_release_ids=source_release_ids, official_dual_view=official_dual_view,
-        nonoperative_text=nonoperative_text, official_uslm=official_uslm, uslm_row_title=uslm_row_title)
+        nonoperative_text=nonoperative_text, official_uslm=official_uslm, uslm_row_title=uslm_row_title,
+        uslm_boundary_crossing=uslm_boundary_crossing, uslm_coordinate_regions=uslm_coordinate_regions)
 
 
 @pytest.fixture(scope="module")
@@ -6225,7 +6244,7 @@ def test_official_dual_view_rejects_repeated_quotation_with_a_valid_selector():
 @pytest.mark.parametrize("damage", [None, "wrong-member", "note", "row-title"],
                          ids=["exact", "wrong-member", "note", "row-title"])
 def test_physical_v4_replays_independently_signed_olrc_uslm_source(tmp_path, damage):
-    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release, uscode_ingest
 
     material = _mixed_physical_material(
         tmp_path / "material", official_dual_view=True, official_uslm=True,
@@ -6233,6 +6252,13 @@ def test_physical_v4_replays_independently_signed_olrc_uslm_source(tmp_path, dam
     )
     xml_inputs = material["xml_inputs"]
     units = material["units"]
+    coordinates = material["coordinate_report"]
+    assert coordinates["schema"] == uscode_ingest.SOURCE_REGION_COORDINATE_SCHEMA
+    assert coordinates["source_regions"] == [
+        {"input_document_ordinal": ordinal, "start_char": unit["occurrence"]["start_char"],
+         "end_char": unit["occurrence"]["end_char"]}
+        for ordinal, unit in enumerate(units)
+    ]
     if damage in {"wrong-member", "note"}:
         # Both substitutes are valid catalog selections with the same quote.
         # Replace the selector before constructing the crosswalk signatures.
@@ -6296,6 +6322,71 @@ def test_physical_v4_replays_independently_signed_olrc_uslm_source(tmp_path, dam
     assert replay["physical_crosswalk"] == crosswalk
     assert replay["original_physical_custody_reestablished"] is False
     assert replay["physical_input_replay"] == "embedded-reviewed-parquet-and-pinned-olrc-archive"
+
+
+def test_physical_v4_refuses_signed_olrc_span_that_crosses_the_operative_boundary(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release, uscode_ingest
+
+    material = _mixed_physical_material(
+        tmp_path / "material", official_dual_view=True, official_uslm=True, uslm_boundary_crossing=True,
+        uslm_coordinate_regions="legacy",
+    )
+    third = material["units"][2]
+    occurrence = third["occurrence"]
+    coordinates = material["coordinate_report"]
+    assert coordinates["schema"] == uscode_ingest.SOURCE_COORDINATE_SCHEMA
+    candidate_spans = [coordinates["spans"][row["source_coordinate_span_index"]]
+                       for row in material["mapping"]["span_rows"] if third["unit_id"] in row["unit_ids"]]
+    assert any(span["source_char_start"] < occurrence["start_char"] < span["source_char_end"]
+               for span in candidate_spans)
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    body = control["physical_request"]
+    roles = {row["artifact_id"]: row["payload"] for row in body["artifacts"]}
+    admission = json.loads(roles[body["component"]["admission"]])
+    assert admission["fixture_only"] is admission["semantic_use_eligible"] is True
+    with pytest.raises(release.ReleaseCoordinatorError, match="OLRC cache span crosses an operative occurrence"):
+        release.validate_uscode_release_closure_v4(
+            control["physical_request_raw"], expected_request_sha256=control["physical_request_sha256"],
+        )
+
+
+def test_physical_v4_keeps_complete_contained_olrc_legacy_coordinate_rows(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release, uscode_ingest
+
+    material = _mixed_physical_material(
+        tmp_path / "material", official_dual_view=True, official_uslm=True, uslm_coordinate_regions="legacy",
+    )
+    assert material["coordinate_report"]["schema"] == uscode_ingest.SOURCE_COORDINATE_SCHEMA
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    report = release.validate_uscode_release_closure_v4(
+        control["physical_request_raw"], expected_request_sha256=control["physical_request_sha256"],
+    )
+    assert_release_v3_byte_authority_only(report)
+    assert report["local_source_cache_entity_bindings_verified"] is True
+    assert report["independent_reviewed_crosswalk_verified"] is True
+    assert all(row["source_coordinate_span_indices"] for row in report["physical_crosswalk"]["unit_bindings"])
+
+
+def test_physical_v4_refuses_olrc_region_wider_than_signed_range_even_with_contained_rows(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release, uscode_ingest
+
+    material = _mixed_physical_material(
+        tmp_path / "material", official_dual_view=True, official_uslm=True,
+        uslm_coordinate_regions="extra-whitespace",
+    )
+    coordinates = material["coordinate_report"]
+    assert coordinates["schema"] == uscode_ingest.SOURCE_REGION_COORDINATE_SCHEMA
+    occurrences = {unit["unit_id"]: unit["occurrence"] for unit in material["units"]}
+    for row in material["mapping"]["span_rows"]:
+        span = coordinates["spans"][row["source_coordinate_span_index"]]
+        for unit_id in row["unit_ids"]:
+            occurrence = occurrences[unit_id]
+            assert occurrence["start_char"] <= span["source_char_start"] < span["source_char_end"] <= occurrence["end_char"]
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    with pytest.raises(release.ReleaseCoordinatorError, match="source regions differ from the complete signed operative"):
+        release.validate_uscode_release_closure_v4(
+            control["physical_request_raw"], expected_request_sha256=control["physical_request_sha256"],
+        )
 
 
 def test_physical_v4_replays_large_complete_official_coordinate_report(tmp_path):

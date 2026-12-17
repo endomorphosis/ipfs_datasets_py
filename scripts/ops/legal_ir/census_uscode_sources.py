@@ -47,6 +47,8 @@ def _official_xml_review(argv):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--selectors-json", type=Path, required=True)
     parser.add_argument("--output-directory", type=Path, required=True)
+    parser.add_argument("--prepare-physical-source", action="store_true",
+                        help="Write candidate law rows and a source-only paired bundle for exact operative selections")
     args = vars(parser.parse_args(argv))
     output = args.pop("output_directory")
     with args.pop("selectors_json").open("rb") as stream:
@@ -76,9 +78,66 @@ def _official_xml_review(argv):
     _durable_json(output / "review-preparation.json",
                   {"schema": "legal-olrc-uslm-source-review-preparation/v1", "preparation": result["preparation"]})
     manifest = result["preparation"]["manifest"]
-    print(json.dumps({"source_review_requests": manifest["counts"]["requests"],
-                      "release_point": result["custody"]["release_point"],
-                      "preparation_manifest_cid": manifest["record_cid"]}, sort_keys=True))
+    summary = {"source_review_requests": manifest["counts"]["requests"],
+               "release_point": result["custody"]["release_point"],
+               "preparation_manifest_cid": manifest["record_cid"]}
+    if args["prepare_physical_source"]:
+        physical_manifest = _write_olrc_physical_source(output, result, args["xml_archive"])
+        summary["physical_source_manifest"] = str(physical_manifest)
+    print(json.dumps(summary, sort_keys=True))
+
+
+def _write_olrc_physical_source(output, result, archive):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as closure
+    from ipfs_datasets_py.logic.autoformal import paired_span_census as paired, span_cache
+
+    physical, custody = result["physical_source"], result["custody"]
+    report, pin = physical["coordinate_report"], physical["coordinate_report_sha256"]
+    rows = span_cache.prepare_source_coordinate_rows(report, expected_report_sha256=pin)
+    bundle = paired.build_paired_census(
+        rows, agent_id="olrc-source-only", code_identity="official-xml-review", model_identity="not-observed",
+        release_id=report["release_id"], source_only=True, source_coordinate_report=report,
+        expected_source_coordinate_report_sha256=pin,
+    )
+    sink = pa.BufferOutputStream()
+    pq.write_table(pa.Table.from_pylist(physical["law_rows"]), sink)
+    raw = sink.getvalue().to_pybytes()
+    if not 0 < len(raw) <= closure._MAX_ARTIFACT_BYTES:
+        raise ValueError("physical law projection exceeds the existing V4 artifact bound")
+    path = output / "source-documents.parquet"
+    with path.open("xb") as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+    if pq.read_table(path).to_pylist() != physical["law_rows"]:
+        raise ValueError("retained law Parquet differs from the exact USLM source rows")
+    written = paired.write_paired_census_bundle(bundle, output / "paired")
+    reopened = paired.load_paired_census_bundle(written["manifest"]["path"])
+    if len(reopened["paired_spans"]) != len(rows) or reopened["goals"]:
+        raise ValueError("retained source-only bundle population differs")
+    for name in (*paired.TABLE_NAMES, "manifest"):
+        with Path(written[name]["path"]).open("rb") as stream:
+            os.fsync(stream.fileno())
+    directory = os.open(output / "paired", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    manifest = output / "physical-source-inputs.json"
+    _durable_json(manifest, {
+        "schema": "legal-olrc-physical-source-inputs/v1",
+        "archive": {"release_point": custody["release_point"], **custody["archive"]},
+        "archive_path": str(Path(archive).resolve(strict=True)),
+        "selection_sha256": custody["selection_sha256"], "bindings": physical["bindings"],
+        "law": {"path": path.name, "bytes": len(raw), "sha256": sha256(raw).hexdigest(),
+                "expected_row_sha256s": [sha256(closure._canonical(row)).hexdigest()
+                                         for row in physical["law_rows"]]},
+        "coordinate_report_sha256": pin, "paired": written,
+        "legal_review_completed": False, "admitted": False, "formalized": False, "enqueued": False,
+    })
+    return manifest
 
 
 def _read_review_file(directory, name, byte_limit, expected_sha256=None):

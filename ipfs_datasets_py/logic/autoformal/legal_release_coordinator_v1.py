@@ -1204,22 +1204,19 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
 def _olrc_physical_selector(unit, source, law, replay, selected, identity_owner):
     """Join one signed source occurrence to its exact archived USLM child."""
     document = replay["documents"][selected["document_index"]]
-    provision = document["provision"]
     version, occurrence = unit["source_version"], unit["occurrence"]
-    identifier = provision["identifier"]
-    match = re.fullmatch(r"/us/usc/t([1-9][0-9]?)/s([0-9][A-Za-z0-9-]*)", identifier or "")
-    _need(match is not None and provision["context"] == "main"
-          and provision.get("section_start_byte") == document["xml_start_byte"]
-          and document["member"].lower() == f"usc{int(match[1]):02d}.xml",
-          "exact main USLM section and archive member identity required")
-    canonical_id = f"usc:us:{match[1]}:{match[2]}"
+    try:
+        title, section = _olrc_source_review._olrc_main_section(document)
+    except _joined_owner_contracts_v1.CorpusContractError as error:
+        raise ReleaseCoordinatorError("exact main USLM section and archive member identity required") from error
+    canonical_id = f"usc:us:{title}:{section}"
     try:
         reviewed_id = identity_owner.parse_legal_id(canonical_id, strict_qualifiers=True)
         physical_id = identity_owner.parse_legal_id(law["legal_id"], strict_qualifiers=True)
     except identity_owner.UscodeIdentityError as error:
         raise ReleaseCoordinatorError("invalid USLM section or physical law row identity") from error
     _need(reviewed_id == physical_id, "USLM section differs from the physical law row")
-    _need((law["title"], law["section"]) == (match[1], match[2]),
+    _need((law["title"], law["section"]) == (title, section),
           "USLM title or section metadata differs from the physical law row")
     expected = _olrc_source_review._olrc_xml_source_document(
         document, replay["release_point"], replay["archive"]["sha256"],
@@ -1853,6 +1850,17 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                     unit_bindings[-1]["olrc_xml_range"] = xml_range
             _need(document_use == set(range(len(captured["documents"]))),
                   "selected physical law row omitted from complete reviewed unit population")
+            if olrc_xml and coordinate_report["schema"] == coordinates.SOURCE_REGION_COORDINATE_SCHEMA:
+                signed_ranges = sorted(
+                    (ordinal, occurrence["start_char"], occurrence["end_char"])
+                    for ordinal, occurrence in unit_lookup.values()
+                )
+                expected_regions = [
+                    {"input_document_ordinal": ordinal, "start_char": start, "end_char": end}
+                    for ordinal, start, end in signed_ranges
+                ]
+                _need(same(coordinate_report["source_regions"], expected_regions),
+                      "OLRC source regions differ from the complete signed operative occurrence ranges")
             _require_hf_reviewed_corpus_v4(materials[component["hf_package"]], reviewed_corpus_sources)
             selected_spans, span_bindings = set(), []
             span_maps = crosswalk["span_rows"]
@@ -1878,6 +1886,11 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 expected_units = _coordinate_unit_ids(span, unit_lookup)
                 _need(expected_units and same(selected["unit_ids"], expected_units),
                       "paired-cache row must bind every exact overlapping reviewed occurrence")
+                if olrc_xml:
+                    _need(all(unit_lookup[unit_id][1]["start_char"] <= span["source_char_start"]
+                              and span["source_char_end"] <= unit_lookup[unit_id][1]["end_char"]
+                              for unit_id in expected_units),
+                          "OLRC cache span crosses an operative occurrence")
                 selected_spans.add(index)
                 span_bindings.append({**selected, "source_span_id": span["source_span_id"],
                     "physical_identity": physical["physical_identity"]})
@@ -3727,7 +3740,7 @@ def _olrc_xml_callbacks():
     _need(all(_sys.modules.get(module.__name__) is module for module in _OLRC_XML_OWNER_MODULES)
           and _olrc_catalog._MAX_ARCHIVE_BYTES == _OLRC_ARCHIVE_BYTE_LIMIT,
           "OLRC XML owner or archive bound changed")
-    return (_olrc_physical_selector, _olrc_corpus_source.build_source_version,
+    return (_olrc_physical_selector, _olrc_corpus_source.build_source_version, _olrc_source_review._olrc_main_section,
             _olrc_source_review._olrc_xml_source_document, _olrc_catalog.materialize_official_xml_review_sources,
             _olrc_catalog._pinned_catalog_input)
 

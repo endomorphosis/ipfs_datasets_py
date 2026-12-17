@@ -1,5 +1,26 @@
 # Current handoff
 
+## Prepare exact operative OLRC spans for the source cache
+
+Use `official-xml-review --prepare-physical-source` on an independently
+pinned XML archive and ordered operative selectors. It writes full law
+rows, original source occurrence bindings and a source-only paired
+bundle. V2 coordinate replay clips sentences at the selected bounds
+while keeping character and UTF-8 offsets in the full extracted view.
+Legacy V1 reports and their span IDs remain reproducible. Physical V4
+replay requires V2 regions to match the signed occurrence ranges and
+rejects overlapping cache rows that extend outside an operative range.
+The operative catalog also rejects nested sections in notes and quotes.
+
+The pinned OLRC 119-102 Title 10 replay retained three law rows and four
+operative spans across §§101, 7213 and 7214. All four reopened in both the
+paired bundle and an isolated DuckDB cache. The separate note was kept
+in the documentary record and excluded from the operative selection.
+The review requests remain pending. This bundle supplies source data
+with zero training goals.
+
+[Title 10 qualification and artifact readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/title10-operative-source-coordinates-MnF6wO7M/CLOSED-title10-operative-source-preparation.json)
+
 ## Compare typed proof feedback on matched cloned models
 
 Pass canonical `proof_feedback` and independently selected

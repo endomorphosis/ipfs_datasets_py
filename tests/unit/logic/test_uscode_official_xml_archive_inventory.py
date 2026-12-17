@@ -75,6 +75,37 @@ def test_review_cli_persists_original_bytes_and_replays_existing_requests(tmp_pa
         corpus_source_review.validate_official_source_review_requests_v2(preparation, **arguments)
 
 
+def test_review_cli_prepares_only_selected_operative_physical_source(tmp_path):
+    import pyarrow.parquet as pq
+    from ipfs_datasets_py.logic.autoformal import paired_span_census as paired
+
+    _, inputs, member, provision = _review_fixture(tmp_path, (
+        f'<section identifier="{SECTION_ID}"><heading>Fictional heading:</heading>'
+        "<content>Keep the café log. Allow access</content>"
+        "<notes><note>Fictional annotation.</note></notes></section>"
+    ))
+    selectors = [_review_selector(member, provision, ("content", None))]
+    selected_file = tmp_path / "selection.json"
+    selected_file.write_text(json.dumps(selectors), encoding="utf-8")
+    output = tmp_path / "physical-source"
+    cli = Path(__file__).resolve().parents[3] / "scripts/ops/legal_ir/census_uscode_sources.py"
+    main = runpy.run_path(str(cli))["main"]
+    main(["official-xml-review", "--release-point", RELEASE_POINT, "--prepare-physical-source",
+          "--xml-archive", str(inputs["xml_archive"]), "--expected-archive-sha256", inputs["expected_archive_sha256"],
+          "--selectors-json", str(selected_file), "--expected-selection-sha256",
+          corpus_source_review.olrc_xml_selection_sha256(selectors), "--output-directory", str(output)])
+    path = output / "physical-source-inputs.json"
+    manifest = json.loads(path.read_bytes())
+    law, = pq.read_table(output / manifest["law"]["path"]).to_pylist()
+    assert law["legal_id"] == "usc:us:1:1"
+    assert law["text"] == "Fictional heading:Keep the café log. Allow accessFictional annotation."
+    bundle = paired.load_paired_census_bundle(manifest["paired"]["manifest"]["path"])
+    assert [row["source"]["text"] for row in bundle["paired_spans"]] == ["Keep the café log.", "Allow access"]
+    assert bundle["goals"] == []
+    assert all(manifest[key] is False for key in ("legal_review_completed", "admitted", "formalized", "enqueued"))
+    assert legal_norm_content_adjudication_v1._nonprocess_document_ids({path.name: path.read_bytes()}, set(), set()) == {path.name}
+
+
 def test_review_refuses_unpinned_selection_and_empty_documentary_text(tmp_path):
     inputs = _write_inputs(tmp_path, [("usc01.xml", _document(
         f'<section identifier="{SECTION_ID}"><content/></section>'
@@ -454,6 +485,49 @@ def test_operative_materializer_refuses_nonoperative_descendants(tmp_path, nonop
     assert document["text"].count("Keep the log.") == 2
     with pytest.raises(UscodeReleaseCatalogError, match="operative USLM selection contains notes or quotation"):
         materialize_official_xml_review_sources(**inputs, selectors=selected, require_operative=True)
+
+
+@pytest.mark.parametrize(
+    ("ancestry", "context"),
+    [
+        ("<notes><note>{section}</note></notes>", "notes"),
+        ("<notes><note><quotedContent>{section}</quotedContent></note></notes>", "quoted"),
+    ],
+)
+def test_operative_materializer_refuses_a_repeated_section_under_nonoperative_ancestry(
+    tmp_path, ancestry, context,
+):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    section = f'<section identifier="{SECTION_ID}"><content>Keep the log.</content></section>'
+    title = _document(section + ancestry.format(section=section))
+    inputs = _write_inputs(tmp_path, [("usc01.xml", title)])
+    member, = inventory_official_xml_archive(**inputs)["member_inventory"]
+    main, repeated = member["sections"]
+    assert main["identifier"] == repeated["identifier"] == SECTION_ID
+    assert main["occurrence_id"] != repeated["occurrence_id"]
+    assert (main["context"], repeated["context"]) == ("main", context)
+    main_selector = _review_selector(member, main, ("content", None))
+    repeated_selector = _review_selector(member, repeated, ("content", None))
+    archive_inputs = {
+        key: inputs[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")
+    }
+    documentary = materialize_official_xml_review_sources(
+        **archive_inputs, selectors=[main_selector, repeated_selector],
+    )
+    assert [row["raw_bytes"] for row in documentary["documents"]] == [section.encode()] * 2
+    assert [row["provision"] for row in documentary["documents"]] == [main, repeated]
+    operative = materialize_official_xml_review_sources(
+        **archive_inputs, selectors=[main_selector], require_operative=True,
+    )
+    assert operative["documents"] == documentary["documents"][:1]
+    assert operative["selections"] == documentary["selections"][:1]
+    with pytest.raises(UscodeReleaseCatalogError, match="operative USLM provision is inside notes or quotation"):
+        materialize_official_xml_review_sources(
+            **archive_inputs, selectors=[main_selector, repeated_selector], require_operative=True,
+        )
 
 
 def test_review_materializer_keeps_exact_self_closing_lexical_end(tmp_path):
