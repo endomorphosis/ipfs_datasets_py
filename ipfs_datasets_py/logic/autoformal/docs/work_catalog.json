@@ -530,7 +530,8 @@
         "ipfs-uscode-context-20261217",
         "ipfs-uscode-lean-review-20261217",
         "ipfs-uscode-section-replay-20261217",
-        "ipfs-uscode-guarded-index-20261217"
+        "ipfs-uscode-guarded-index-20261217",
+        "ipfs-uscode-three-views-20261217"
       ],
       "id": "source-coordinates",
       "notes": "Supplied-text coordinate and explicit cache/worker transport owners are implemented; see uscode-source-coordinates for distinct qualification scopes and portable report bytes. Raw physical-row capture/default corpus integration and automatic publication remain open. Newer opt-in raw/paired/context/join transport is separately qualified and committed on431c9c7; see selected_git_delivery. Legacy historical transport flags retain their original observation scope; default adoption/publication and semantic/crosswalk gates remain separate.",
@@ -11236,7 +11237,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-17T10:47:16+00:00",
+  "last_updated_at_utc": "2026-12-17T11:37:58+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41144,6 +41145,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "1,248 training passages, 635 refusals and 613 conditional comparisons checked in Lean. Reverse lookup used the published index and literal arguments. No legal meaning or admission established.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 701,
+      "id": "ipfs-uscode-three-views-20261217",
+      "observed_bytes": 721507,
+      "observed_sha256": "127014564345d7ebbd9f0cbb44cabec19a60989e4c88801347ecb1f3e94e6ad9",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/triad-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "The same 613 conditional proposals checked across three declared views. All 635 refusals preserved. Graph and syntax checks supplied no model input. Includes one correction to the 74-file count and a retained CLI observation failure. No legal admission.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

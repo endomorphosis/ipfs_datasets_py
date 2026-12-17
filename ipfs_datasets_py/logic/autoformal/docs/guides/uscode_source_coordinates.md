@@ -233,7 +233,7 @@ A single token selected as the action can be a preposition or an
 auxiliary. Check actual syntax, cross-references, exceptions, parties
 and scope before interpreting these arguments.
 
-The pilot emits two views, deontic FOL and non-temporal TDFOL. It
+By default the pilot emits deontic FOL and non-temporal TDFOL. It
 prepares a statement of equality plus the two activation cases. Run
 the existing native checker separately for a Lean result. The reverse
 search sees both Lean bodies and their literal symbol tables. It
@@ -250,6 +250,64 @@ recovered all 613 exact passages. Fixed wording recovered 437. All 635
 withheld positions count against coverage. These figures include
 previously seen training examples and replace the wider comparison
 on the same panel. They supply no legal labels or proof rewards.
+
+## Compare three guarded representations
+
+Add `--guard-dcec` to [a trailing guard review](#review-one-trailing-condition-or-exception)
+to include the Deontic Cognitive Event Calculus (DCEC) ground rendering. The
+two-view path stays available by default. Both paths withhold the
+whole comparison if a mandatory check fails. Keep the model and the
+optional source archive pinned as above.
+
+```bash
+python -B scripts/ops/legal_ir/check_legal_uscode_family_bridge.py \
+  --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --train-split "$INVENTORY" "$INVENTORY_SHA256" "$PARTITIONS" "$PARTITIONS_SHA256" \
+  --grounded-checkpoint "$GUARD_CHECKPOINT" 20058044fbc1f34fff2a25e2c723c605be57e1334d77173e2967abe8bf7258d1 \
+  --legal-id usc:us:42:3028 --span-offset 13 --span-limit 1 \
+  --guard-dcec --trailing-guard --guard-uslm "$HOUSE_ZIP" --recover-wording \
+  --toolchain leanprover/lean4:v4.34.1 --output "$OUT/three-views"
+```
+
+This example asks for one physical interval in the published
+`justicedao/ipfs_uscode` index. The full section is available for an
+independent post-inference check. The successful path emits a
+`legal-uscode-local-guarded-triple-section-review/v1` summary.
+The quote alternative omits `--guard-uslm`, uses `--quote` in place
+of all three section arguments and reports a distinct scope. Keep
+the same split and local checkpoint. Both commands only prepare Lean.
+
+The first two bodies interpret the actor, object and condition or
+exception as constants. The DCEC body uses zero-argument functions.
+`adaptGround` maps precisely the named calls on the empty argument
+list. The Lean equality assumes this interpretation. It preserves the
+polarity of a single opaque predicate. It supplies neither time nor
+event semantics for the language in the predicate. To validate an
+emitted group, match it against its original requests with
+`validate_literal_guard_comparison(..., include_dcec=True)`. Check the
+resulting bytes separately in Lean and retain the named dependency
+reports. On the way back require `recover_guarded_wording(...,
+include_dcec=True)` to decode all three bodies and dictionaries to the
+same proposal before searching the stored text.
+
+Evidence `ipfs-uscode-three-views-20261217` uses the same 1,248 passages
+and model predictions as the two-family panel. The check preserved
+both prior bodies for each of 613 retained proposals. Lean 4.34.1
+checked the three-way declarations in 35 files, with empty axiom
+reports for all 613 names. Among seven deliberately altered copies,
+the independent regeneration check caught every edit. Lean caught
+six. Consistently switching permission to obligation in each rendering
+and the consequence still proved an equality. Do not reward such an
+edit or accept a legal interpretation from equality alone.
+
+A separate offline observation traced all 1,053 parent occurrences to
+the section, title, code, source package and release. The published
+graph has only 26 resolved citation edges. Thirteen connected two
+training sections. Do not append an unrestricted graph neighborhood
+to model inputs. A reference on the section need not apply to the
+selected interval. An English dependency parser also disagreed with
+209 of the 613 proposed action tokens. The parser is a review aid and
+can share an error with the decoder.
 
 ## Review an indexed passage in Lean
 

@@ -26,6 +26,13 @@ with `--quote` and the supplied `--insert-phrase` alternatives. Keep multiple
 alignments unresolved. `--locate-windows` supplies approximate lexical
 context and can cross a sentence boundary.
 
+For [three guarded views](guides/uscode_source_coordinates.md#compare-three-guarded-representations),
+preserve all three term dictionaries and recheck the ground conversion
+against the same source request. Recheck the producer under current
+paths after relocation. Never substitute an earlier producer hash.
+Report the split for every graph query. The complete graph is for
+diagnostic use only when the model is bound to the training split.
+
 For [conditional passages](guides/uscode_source_coordinates.md#review-one-trailing-condition-or-exception)
 retain the exact span and frozen prediction before any independent
 XML comparison. Record whether that review ran. Keep aliases and gaps

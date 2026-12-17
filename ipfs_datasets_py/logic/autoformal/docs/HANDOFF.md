@@ -1,5 +1,14 @@
 # Current handoff
 
+## Check three representations of one indexed proposal
+
+[Reproduce the comparison](guides/uscode_source_coordinates.md#compare-three-guarded-representations)
+from `ipfs-uscode-three-views-20261217`. The same 613 proposals now
+have checked DCEC views. All 635 refusals remain. Count the panel
+once. Inspect the original section before accepting any field.
+Both the model and an English parser can select a preposition as an
+action. A proof of consistent encoding can survive a wrong modality.
+
 ## Inspect conditional proposals from the index
 
 [Run a guarded section review](guides/uscode_source_coordinates.md#review-one-trailing-condition-or-exception)

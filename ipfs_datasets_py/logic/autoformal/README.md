@@ -15,6 +15,10 @@ Keep the original text, predicted fields and review decision together.
 The comparison checks a ground representation. Legal interpretation
 requires separate evidence.
 
+[Add a guarded DCEC comparison](docs/guides/uscode_source_coordinates.md#compare-three-guarded-representations)
+to compare the same proposal across three logic families. Verify the
+source and candidate independently before using proof feedback.
+
 [Review a literal condition or exception](docs/guides/uscode_source_coordinates.md#review-one-trailing-condition-or-exception)
 to see the exact intervals behind a proposed rule, both branches
 of its Lean comparison and the reasons a passage was withheld.
