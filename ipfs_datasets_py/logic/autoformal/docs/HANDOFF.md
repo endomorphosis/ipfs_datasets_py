@@ -8417,6 +8417,39 @@ request. An authenticated response for the wrong occurrence remains
 visible as rejected evidence and cannot satisfy the reviewer quorum.
 The actual Title 10 questions remain open.
 
+### Replay complete TRAIN context at each real callback boundary
+
+The V4 aggregate calculation takes a byte-aware snapshot and validates
+each complete TRAIN component once, including unselected components.
+Internal preparation and evaluator calls use this calculation directly.
+The public consumer checks the same original inputs and implementation
+again after its callback, including an exception path. Exact reviewed
+sources, exposure, definition closure, leakage checks and the byte
+limit still govern the result. The decoder worker and the prepared
+SmolLM pair identity remain byte-identical.
+
+Ninety-five focused local cases passed, including callback mutation,
+stored-row corruption, and physical V8 fixture replay. Three cases
+requiring the frozen tokenizer first refused the shared environment's
+tokenizers 0.23.3. The prior code reproduced that refusal before either
+changed module loaded. All three passed using the existing exact
+tokenizers 0.21.4 and Transformers 4.52.1 environment.
+
+Both successor direct Native arms used code `436861b3`, the original
+zero-step SmolLM pair, the same frozen signed fictional cases and the
+original independent limits. Source-only finished in 87.19 seconds
+with 147 forwards, two incomplete outputs and one invalid output.
+After restoring the same pair, aggregate rich reached prefill hooks
+at 4,179 and 4,190 input tokens. The original runner stopped it at
+137.14 seconds when sampled resident memory reached 3,225,726,976
+bytes against its 3 GiB allowance. It retained the loader receipt.
+Both Source and native lifecycles closed. The verified closeout
+SHA-256 is
+`97e57584d8d8008acd7f4152f0142abd73a7c1897c04ffb8baaa0f6852fdc574`.
+The interval between rich prefill hooks includes review and runtime
+work. A complete paired quality measurement and original V7/V8 CLI
+execution remain open.
+
 ### Bound Lean executable hashing before compiler admission
 
 The existing kernel hashes exactly the executable size observed at
