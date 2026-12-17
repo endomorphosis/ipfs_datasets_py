@@ -8006,3 +8006,12 @@ all replay the same four groups. There are 36 unanswered source and
 context slots and 28 deferred questions. With unavailable review trust,
 the replay yields zero authenticated answers, selections, or eligible
 bindings. Each stage and its replay inputs have a durable digest.
+
+### Recheck generated text before scoring saved complete outputs
+
+Held-out retention comparisons replay the full-wire producer's
+exact generated-text check against the saved candidate. Missing text,
+noncanonical text, and a different candidate now refuse scoring even
+when the rest of the saved envelope has been sealed consistently.
+The existing digest-omitted assembly route continues to replay its
+separate wire contract.

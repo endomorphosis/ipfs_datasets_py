@@ -39,6 +39,7 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cac
     LegalIREvaluationArtifact,
     LegalIREvaluationCache,
     LegalIREvaluationCacheKey,
+    _canonical_json,
     stable_digest,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_family_evaluator import (
@@ -1893,9 +1894,10 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     checkpoint identities. The normal source-producer route also replays its
     observed input commitments: only checkpoint artifacts and their derived
     profile ID may vary. Generic callbacks require the same literal profile.
-    Digest-omitted observations also replay strict saved-text assembly through
-    the pure input owner. This does not replay current admission, reopen assets
-    or load a model.
+    Completed full-wire observations must retain the candidate's exact
+    canonical generated text. Digest-omitted observations replay strict
+    saved-text assembly through the pure input owner. Both checks use the
+    stored artifacts and commitments.
     Rich TRAIN comparisons additionally freeze the complete saved examples and
     commitments to the original signed TRAIN inputs. The original review-input
     bundle is not stored here: equality does not reverify its signatures or
@@ -2406,6 +2408,14 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                             require(False, "normal retention digest-omitted complete raw wire refused strict assembly")
                         require(stable_digest(assembled) == stable_digest(output["candidate"]),
                                 "normal retention digest-omitted candidate differs from strict raw assembly")
+            else:
+                # The full-wire producer accepts complete rows only after an
+                # exact canonical-text round trip. Replay that text commitment.
+                require(all(item["outcome"] != "complete" or (
+                            type(item["generated_text"]) is str
+                            and item["generated_text"] == _canonical_json(item["candidate"]))
+                            for item in raw),
+                        "normal retention complete candidate differs from canonical generated text")
         else:
             require(call.get("completed") is False and type(call.get("exception_type")) is str
                     and call["exception_type"] == payload.get("producer_exception_type")

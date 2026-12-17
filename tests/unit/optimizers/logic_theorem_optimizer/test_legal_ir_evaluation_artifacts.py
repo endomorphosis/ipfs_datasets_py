@@ -2011,6 +2011,56 @@ def test_reviewed_retention_accepts_real_source_producer_checkpoint_change(revie
         assert left["input_receipt"] is None
 
 
+@pytest.mark.parametrize("raw_text", ("exact", "different-candidate", "missing", "noncanonical"))
+def test_reviewed_normal_retention_requires_complete_candidate_to_match_generated_text(
+        reviewed_normal_retention_artifacts, raw_text, monkeypatch):
+    from copy import deepcopy
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_training_worker import _json_bytes
+
+    before, after = reviewed_normal_retention_artifacts["complete"]
+    offered = after.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    call = offered["metadata"]["source_generation_observation"]["last_call"]
+    candidate = deepcopy(payload["reference_population"][0]["canonical_ir"])
+    output = {**payload["producer_outputs"][0], "outcome": "complete", "candidate": candidate}
+    payload["producer_outputs"][0] = output
+    call["producer_outputs"][0] = deepcopy(output)
+    # Control only the saved observation. The existing fixture produced abstentions.
+    text = _json_bytes(candidate).decode("utf-8")
+    if raw_text == "different-candidate":
+        text = _json_bytes({**candidate, "interpretation_id": "fixture:different"}).decode("utf-8")
+    elif raw_text == "missing":
+        text = None
+    elif raw_text == "noncanonical":
+        text = json.dumps(candidate, sort_keys=True)
+    call["raw_generation_outputs"][0].update(output, generated_text=text,
+        generated_token_ids=[257, 0, 258], reason=None)
+
+    evaluate = legal_ir_semantic_metrics.evaluate_complete_norm_payloads
+    scores = evaluate([dict(case_id=row["id"], reference=row["canonical_ir"],
+        candidate=output["candidate"], outcome=output["outcome"])
+        for row, output in zip(payload["reference_population"], payload["producer_outputs"], strict=True)])
+    payload["comparison"] = offered["metrics"]["complete_norm_payload"] = scores
+    changed = _reseal_reviewed_retention(after, offered)
+    if raw_text == "exact":
+        report = _compare_reviewed_retention(before, changed)
+        assert report["after_exact"] == report["counts"]["gained"] == 1
+        return
+
+    score_calls = []
+
+    def record_score(*args, **kwargs):
+        score_calls.append(True)
+        return evaluate(*args, **kwargs)
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", record_score)
+    with pytest.raises(ValueError, match="normal retention complete candidate differs from canonical generated text"):
+        _compare_reviewed_retention(before, changed)
+    assert score_calls == []
+
+
 def _recommit_normal_retention(artifact, offered):
     metadata = offered["metadata"]
     observed = metadata["source_generation_observation"]
