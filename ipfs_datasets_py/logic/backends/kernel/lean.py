@@ -121,7 +121,22 @@ _AXIOM_MESSAGE = re.compile(
     r"(?:(?P<empty>does not depend on any axioms)|depends on axioms:\s*\[(?P<deps>[^\[\]]*)\])\Z",
     re.DOTALL,
 )
-_UNUSED_VARIABLE_WARNING = re.compile(r"unused variable `[A-Za-z_][A-Za-z0-9_']*`")
+_LINTER_VARIABLE = r"[A-Za-z_][A-Za-z0-9_']*"
+_UNUSED_VARIABLE_NOTE = re.escape(
+    "\n\nNote: This linter can be disabled with `set_option linter.unusedVariables false`"
+)
+_UNUSED_VARIABLE_HINT = re.escape(
+    "\n\nHint: The binding can be removed (if unused) or named `_` (if used implicitly). "
+    "Alternatively, prefix the name with `_` to silence this warning:\n"
+    "  [apply] _"
+)
+# Older Lean emits a short message. The pinned compiler emits the named
+# variable, its exact replacement suggestion and the linter option note.
+_UNUSED_VARIABLE_WARNING = re.compile(
+    rf"unused variable `{_LINTER_VARIABLE}`(?:{_UNUSED_VARIABLE_NOTE})?"
+    rf"|Variable name `(?P<variable>{_LINTER_VARIABLE})` is not explicitly referenced\."
+    rf"{_UNUSED_VARIABLE_HINT}(?P=variable){_UNUSED_VARIABLE_NOTE}"
+)
 
 _GENERATED_PROOF = re.compile(
     r"(?ims)^\s*(?:theorem|lemma)\s+[A-Za-z_][A-Za-z0-9_'.]*[^=]*=\s*by\b"

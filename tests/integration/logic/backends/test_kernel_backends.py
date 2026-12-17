@@ -2747,12 +2747,26 @@ def test_lean_bound_well_shaped_extra_diagnostic_retains_proof_binding(stream, s
 
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
 @pytest.mark.parametrize("escaped", [False, True], ids=["literal", "escaped"])
-@pytest.mark.parametrize("kind", ["unused-variable", "extra-report", "malformed-summary"])
+@pytest.mark.parametrize("kind", [
+    "unused-variable", "legacy-linter", "pinned-linter", "pinned-linter-with-report",
+    "extra-report", "malformed-summary",
+])
 def test_lean_bound_axiom_word_warning_distinguishes_dependency_evidence(stream, escaped, kind):
     stdout, expected = _bound_clean_lean_dependency_fixture()
     declaration = expected["declaration"]
+    linter_note = "\n\nNote: This linter can be disabled with `set_option linter.unusedVariables false`"
+    pinned_warning = (
+        "Variable name `axioms` is not explicitly referenced.\n\n"
+        "Hint: The binding can be removed (if unused) or named `_` (if used implicitly). "
+        "Alternatively, prefix the name with `_` to silence this warning:\n"
+        "  [apply] _axioms"
+        + linter_note
+    )
     data = {
         "unused-variable": "unused variable `axioms`",
+        "legacy-linter": "unused variable `axioms`" + linter_note,
+        "pinned-linter": pinned_warning,
+        "pinned-linter-with-report": pinned_warning + f"\n'{declaration}' does not depend on any axioms",
         "extra-report": f"'{declaration}' does not depend on any axioms",
         "malformed-summary": f"'{declaration}' depends on axioms: Classical.choice",
     }[kind]
@@ -2764,7 +2778,7 @@ def test_lean_bound_axiom_word_warning_distinguishes_dependency_evidence(stream,
     process = _lean_output(stdout + (warning if stream == "stdout" else ""),
                            stderr=warning if stream == "stderr" else "")
     accepted, report, diagnostics = evaluate_lean_kernel_output(process, **expected)
-    if kind == "unused-variable":
+    if kind in ("unused-variable", "legacy-linter", "pinned-linter"):
         assert accepted and report is not None and diagnostics == ()
         assert report == evaluate_lean_kernel_output(_lean_output(stdout), **expected)[1]
     else:
