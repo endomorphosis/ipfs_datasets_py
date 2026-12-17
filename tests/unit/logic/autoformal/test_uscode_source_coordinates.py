@@ -950,3 +950,80 @@ def test_locate_uscode_window_refuses_non_compositional_unicode_boundary(tmp_pat
     observed = ingest.locate_uscode_window(hit, query="field")
     assert observed["status"] == "normalization_boundary_unresolved"
     assert observed["selector"] is observed["source_span"] is observed["normalized_excerpt"] is None
+
+
+@pytest.fixture
+def quote_release(tmp_path, monkeypatch):
+    from tests.unit.processors.legal_data.test_uscode_query import _published_export, REPO_ID, PINNED_REVISION
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="insertion_cases", graph=True)
+    monkeypatch.setattr(ingest, "published_uscode_manifest",
+                        lambda repo, rev: pin if (repo, rev) == (REPO_ID, PINNED_REVISION) else None)
+    return dict(release_root=root, repo_id=REPO_ID, revision=PINNED_REVISION)
+
+
+@pytest.mark.parametrize("queries,phrases,statuses,selected", [
+    (["A shall not test.", "A may test.", "shall not test.", "A test.", "A MAY test. A shall  not test."],
+     None, ["unique_span", "multiple_alignments", "not_whole_span", "no_match", "not_whole_span"], 0),
+    (["A test.", "X X X.", "ﬁle résumé.", "file résumé.", "A test"],
+     ["may", "shall not", "X", "café"],
+     ["multiple_alignments", "multiple_alignments", "unique_span", "no_match", "multiple_alignments"], 2),
+    (["A test.", "A test"], ["shall not"], ["unique_span", "not_whole_span"], 0),
+])
+def test_locate_quote_spans_exact_unicode_without_guessing(quote_release, queries, phrases, statuses, selected):
+    opts = dict(quote_release, insert_phrases=phrases, with_graph=True)
+    original = ingest.retrieve_uscode_quotes(queries, **opts)
+    assert "quote_locations" not in original
+    reply = ingest.retrieve_uscode_quotes(queries, locate_spans=True, **opts)
+    locations = reply.pop("quote_locations")
+    assert [r["status"] for r in locations] == statuses
+    assert [r["query_index"] for r in locations] == list(range(len(queries)))
+    assert sum(r["alignments"] for r in locations) == original["match_count"]
+    assert not any(reply[k] for k in ("training_qualified", "proof_authority", "legal_authority"))
+    assert reply.keys() == original.keys()
+    for k in original.keys() - {"fetch_trace"}:
+        assert reply[k] == original[k]
+    for i, obs in enumerate(locations):
+        if i != selected:
+            assert obs["selector"] is None and obs["source_span"] is None
+            continue
+        selector = obs["selector"]
+        hit, = [hit for hit in original["results"] if hit["entry_cid"] == selector["entry_cid"]]
+        report, selectors = ingest.uscode_occurrence_span_selectors(hit)
+        assert report["spans"][selectors.index(selector)] == obs["source_span"]
+        span = obs["source_span"]
+        assert span["source_text"] == ("ﬁle café résumé." if i == 2 else "A shall not test.")
+        assert span["source_text_sha256"] == selector["source_text_sha256"]
+        assert span["source_utf8_byte_end"] != span["source_char_end"]
+    if phrases and "X" in phrases:
+        assert locations[1]["alignments"] == 2
+        assert reply["queries"][1]["documents"] == 1
+
+
+@pytest.mark.parametrize("bad", [1, "False", None, []])
+def test_locate_quote_spans_boolean_required_before_lookup(bad):
+    with pytest.raises(ValueError, match="locate_spans"):
+        ingest.retrieve_uscode_quotes(["words"], repo_id="no", revision="no", locate_spans=bad)
+
+
+@pytest.mark.parametrize("field", ["char_start", "byte_end", "phrase_byte_start", "phrase_char_end",
+                                   "query_index", "space_index", "phrase_index", "match_count", "documents"])
+def test_locate_quote_spans_refuses_partial_or_misaligned_evidence(quote_release, monkeypatch, field):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
+
+    original = UscodeQueryClient.published_quotes
+
+    def corrupt(*args, **kwargs):
+        page = original(*args, **kwargs)
+        if field == "match_count":
+            page[field] += 1
+        elif field == "documents":
+            page["queries"][0][field] += 1
+        else:
+            page["results"][0]["insertion_matches"][0][field] += 1
+        return page
+
+    monkeypatch.setattr(UscodeQueryClient, "published_quotes", corrupt)
+    with pytest.raises(ingest.USCodeSourceCoordinatesError, match="quote"):
+        ingest.retrieve_uscode_quotes(["A test."], locate_spans=True, insert_phrases=["shall not"], **quote_release)

@@ -368,13 +368,20 @@ def retrieve_uscode_sections(
 def retrieve_uscode_quotes(
     quotes: Sequence[str], *, repo_id: str, revision: str, release_root: Any | None = None,
     cache_dir: Any | None = None, with_graph: bool = False, train_partitions: Any | None = None,
-    insert_phrases: Sequence[str] | None = None,
+    insert_phrases: Sequence[str] | None = None, locate_spans: bool = False,
 ) -> dict[str, Any]:
     """Locate unranked literal passages or all single-phrase insertions.
 
     Insertions are candidate reconstructions of incomplete text. An exact
     match locates an occurrence. It does not settle ambiguity or meaning.
+
+    With locate_spans, quote_locations parallels the inputs and contains a
+    selector only for a unique, whole source span in the searched population.
+    Re-read the physical row with materialize_uscode_train_spans before use
+    in a train-split diagnostic. Nothing here validates semantic fidelity.
     """
+    if type(locate_spans) is not bool:
+        raise ValueError("locate_spans must be boolean")
     from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
     from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryLimits
 
@@ -394,6 +401,8 @@ def retrieve_uscode_quotes(
         raise ValueError("quote lookup release changed")
     if selection is not None:
         page["population"].update(selection)
+    if locate_spans:
+        page["quote_locations"] = _quote_span_locations(page, quotes, insert_phrases)
     return page
 
 
@@ -911,6 +920,76 @@ def uscode_occurrence_span_selectors(hit: dict[str, Any]) -> tuple[dict, list[di
     document["row"] = normalized["row_index"]
     return _occurrence_span_selectors(
         document, release_id=normalized["release_id"], shard_sha256=normalized["shard_sha256"])
+
+
+def _quote_span_locations(page: dict, quotes: Sequence[str], phrases: Sequence[str] | None) -> list[dict]:
+    """Describe one whole, unambiguous sentence or return a refusal per query."""
+    def require(ok):
+        if not ok:
+            raise USCodeSourceCoordinatesError("inconsistent published quote alignment")
+
+    inserted = phrases is not None
+    field = "insertion_matches" if inserted else "quote_matches"
+    groups = [[] for _ in quotes]
+    require(len(page["queries"]) == len(groups) and page["normalization"] == "identity")
+    if inserted:
+        require(page["insert_phrases"] == list(phrases))
+    for row, hit in enumerate(page["results"]):
+        # Compute offsets incrementally, including when matches overlap.
+        text = hit["text"]
+        require(hit["release_id"] == page["release_id"] and hit[field])
+        previous = offset = 0
+        for item in hit[field]:
+            require(all(type(v) is int and v >= 0 for v in item.values()))
+            i, left = item["query_index"], item["char_start"]
+            require(i < len(groups) and previous <= left <= len(text))
+            offset += len(text[previous:left].encode())
+            previous = left
+            surface = quotes[i]
+            if inserted:
+                j, cut = item["phrase_index"], item["space_index"]
+                require(j < len(phrases) and 0 < cut < len(surface) - 1 and surface[cut] == " "
+                        and not surface[cut-1].isspace() and not surface[cut+1].isspace())
+                prefix, addition = surface[:cut+1], phrases[j]
+                char = left + len(prefix)
+                byte = offset + len(prefix.encode())
+                require(item["phrase_char_start"] == char and item["phrase_char_end"] == char + len(addition)
+                        and item["phrase_byte_start"] == byte
+                        and item["phrase_byte_end"] == byte + len(addition.encode()))
+                surface = prefix + addition + " " + surface[cut+1:]
+            require(text.startswith(surface, left) and item["char_end"] == left + len(surface)
+                    and item["byte_start"] == offset and item["byte_end"] == offset + len(surface.encode()))
+            groups[i].append((row, item))
+
+    require(sum(map(len, groups)) == page["match_count"])
+    result, wanted = [], {}
+    for i, group in enumerate(groups):
+        summary = page["queries"][i]
+        require(summary["incomplete_text" if inserted else "quote"] == quotes[i]
+                and summary["alignments" if inserted else "occurrences"] == len(group)
+                and summary["documents"] == len({row for row, _ in group}))
+        status = "no_match" if not group else "multiple_alignments"
+        if len(group) == 1:
+            status = "not_whole_span"
+            row, item = group[0]
+            wanted.setdefault(row, []).append((i, item))
+        result.append(dict(query_index=i, alignments=len(group), status=status, selector=None, source_span=None))
+
+    # Generate one coordinate report per selected physical row. Repeated
+    # alignments to the same interval are ambiguous even with one parent.
+    for row, requests in wanted.items():
+        report, selectors = uscode_occurrence_span_selectors(page["results"][row])
+        intervals = {(s["source_char_start"], s["source_char_end"]): (s, selector)
+                     for s, selector in zip(report["spans"], selectors, strict=True)}
+        require(len(intervals) == len(selectors))
+        for i, item in requests:
+            pair = intervals.get((item["char_start"], item["char_end"]))
+            if pair is not None:
+                span, selector = pair
+                require(span["source_utf8_byte_start"] == item["byte_start"]
+                        and span["source_utf8_byte_end"] == item["byte_end"])
+                result[i].update(status="unique_span", source_span=span, selector=selector)
+    return result
 
 
 def locate_uscode_window(hit: dict[str, Any], *, query: str) -> dict[str, Any]:

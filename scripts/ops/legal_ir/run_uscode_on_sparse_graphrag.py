@@ -327,6 +327,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--graphrag-revision", default="", help="Immutable 40-hex release revision.")
     parser.add_argument("--graphrag-cache", type=Path, default=None)
     parser.add_argument("--legal-id", action="append", help="Literal usc:us:<title>:<section> ID; repeatable.")
+    parser.add_argument("--locate-quote-spans", action="store_true",
+                        help="Return a source selector only for an unambiguous whole span per local --quote.")
     parser.add_argument("--quote", action="append", metavar="TEXT",
                         help="Find every literal occurrence in decoded indexed text. Repeat for up to 64 quotes.")
     parser.add_argument("--insert-phrase", action="append", metavar="WORDS",
@@ -393,6 +395,9 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if args.locate_quote_spans and (not args.quote or not args.graphrag_root or args.graphrag_cache
+                                     or args.retrieve_only is None):
+        parser.error("--locate-quote-spans requires local --quote with --graphrag-root and --retrieve-only")
     if args.insert_phrase and (not args.quote or not args.graphrag_root or args.graphrag_cache):
         parser.error("--insert-phrase requires local --quote with --graphrag-root")
     if args.locate_windows:
@@ -489,6 +494,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
         if args.legal_id:
             result = retrieve_uscode_sections(args.legal_id, with_graph=args.with_graph, **source)
         elif args.quote:
+            if args.locate_quote_spans:
+                source["locate_spans"] = True
             if args.train_split:
                 source["train_partitions"] = _load_train_split(args.train_split)
             if args.insert_phrase:
