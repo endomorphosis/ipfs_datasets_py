@@ -5955,6 +5955,11 @@ def test_source_bound_physical_native_replays_authored_packet_without_authority(
     altered = native.reviewed_physical_definition_realization_receipt_bytes_v2(
         contracts.seal_record(altered_fields), source_bound=True, **profiles)
     altered_packet = tuple(sorted({**dict(packet), "build-receipt.json": altered}.items()))
+
+    def forbidden_semantic_replay(*args, **kwargs):
+        pytest.fail("a retained receipt with a different history pin must stop before semantic replay")
+
+    monkeypatch.setattr(native, "_reviewed_physical_definition_realization_validate_adapter", forbidden_semantic_replay)
     with pytest.raises(ValueError, match="retained receipt differs from current whole reviewed semantics or producers"):
         native.load_reviewed_physical_definition_realization_native_v2(altered_packet, *operands, **dict(pins,
             expected_receipt_sha256=sha(altered),
@@ -6107,6 +6112,52 @@ def test_reviewed_physical_definition_realization_installed_native_uses_one_orig
     assert receipt["physical_context"] == c["preparation"].to_dict()["physical_context"]
     assert len(receipt["conditional_theorems"]) == len(c["preparation"].to_dict()["preservation_obligations"])
     reviewed_whole_norm_consumer_checks_v3(c)
+
+
+def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
+        bound_norm_installed_lake, source_bound_physical_native_case, tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    executable, binary_pins = bound_norm_installed_lake
+    operands, options = source_bound_physical_native_case
+    output = tmp_path / "actual-source-bound-physical-whole-norm"
+    handle = native.build_verified_reviewed_physical_definition_realization_native_v2(
+        *operands, **options, lake_executable=str(executable), output_directory=output,
+        timeout_seconds=60)
+    packet = reviewed_live_success_packet_v2(output)
+    files = dict(packet)
+    raw = files["build-receipt.json"]
+    receipt = json.loads(raw)
+    expected_artifact_pins = {name: sha(value) for name, value in packet if name.startswith("compiled/")}
+    receipt_options = dict(current_review=_source_bound_release_review_options(options),
+        expected_receipt_sha256=sha(raw),
+        expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(packet),
+        expected_binary_sha256=binary_pins, expected_compiled_artifact_sha256s=expected_artifact_pins)
+    source_only = {key: value for key, value in options.items()
+                   if key not in ("physical_request_raw", "expected_physical_request_sha256")}
+    with pytest.raises(ValueError, match="live success handle was not issued by this process and native thread"):
+        release.observe_reviewed_source_bound_native_component_v1(handle, packet, *operands,
+            **receipt_options, **source_only)
+    result = release.observe_reviewed_source_bound_native_component_v1(
+        handle, packet, *operands, **receipt_options, **options)
+
+    checked = result["checked_whole_project_observation"]
+    manifest = operands[0].to_dict()
+    assert receipt["binary_sha256"] == binary_pins
+    assert receipt["conditional_theorems"] == manifest["preservation_obligations"]
+    assert set(receipt["compiled_modules"]) == set(manifest["expected_modules"])
+    assert len(checked["obligations"]) == 30
+    assert {row["declaration"] for row in checked["obligations"]} == set(manifest["preservation_obligations"])
+    assert all(row["axiom_dependencies"] == [] for row in checked["obligations"])
+    assert checked["native_execution_authenticated"] is True
+    assert checked["physical_request_sha256"] == options["expected_physical_request_sha256"]
+    assert checked["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert checked["physical_context_sha256"] == manifest["physical_context_sha256"]
+    assert checked["proof_receipt_issued"] is checked["proof_authority"] is False
+    assert result["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    assert result["fixture_only"] is True
+    assert result["release_ready"] is result["admitted"] is result["Lean_admitted"] is False
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
 
 
 def test_physical_native_workspace_and_file_caps_keep_exact_declared_compiler_argv():
@@ -7763,10 +7814,45 @@ def _source_bound_release_review_options(options):
     }
 
 
+def test_source_bound_release_review_uses_selected_source_binding_time(tmp_path):
+    import inspect
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as reviews
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as fixture
+
+    case = fixture._lir02_complete_case(tmp_path, sources, mixed=True)
+    component = fixture._lir02_arguments(case)
+    report = sources.prepare_bound_norm_component_v2(**component)
+    inputs = dict(report=report, expected_report_sha256=reviews.norm.norm_review_sha256(report),
+                  preparation_inputs=component)
+    args, kwargs = case["norm_fixture"].reviewed_assessment_arguments_v2(reviews, case["case"])
+    admission = reviews.assess_reviewed_norm_admission_v3(*args, **kwargs)
+    assert admission["fixture_only"] is admission["semantic_use_eligible"] is True
+    original = inspect.signature(reviews.assess_reviewed_norm_admission_v3).bind(*args, **kwargs)
+    identity, pin = sources.validate_bound_norm_component_for_admission_v1(
+        inputs, dict(original.arguments), admission_version="v3")
+    source_options = dict(bound_component_inputs=inputs, expected_bound_component_inputs_sha256=pin,
+                          expected_bound_component_identity=identity)
+    selection = _source_bound_release_review_options(kwargs)
+    selection["at_time_utc"] = "2026-10-15T13:59:59Z"
+    assert release._assess_release_source_bound_current_review(
+        args, kwargs, admission, selection, **source_options)["at_time_utc"] == selection["at_time_utc"]
+
+    selection["at_time_utc"] = fixture.BOUND_REVIEW_EXPIRES
+    assert release._assess_release_current_review(
+        args, kwargs, admission, selection)["at_time_utc"] == fixture.BOUND_REVIEW_EXPIRES
+    with pytest.raises(ValueError, match="source binding reviews are not current at downstream admission time"):
+        release._assess_release_source_bound_current_review(args, kwargs, admission, selection, **source_options)
+
+
 @pytest.mark.parametrize(("refusal", "message"), [
     ("missing-current-review", "current review"),
     ("invalid-artifact-path", "compiled"),
     ("unissued-handle", "live success handle was not issued by this process and native thread"),
+    ("unissued-physical-handle", "live success handle was not issued by this process and native thread"),
+    ("missing-physical-pin", "physical request bytes and independent pin must be paired"),
     ("rebound-current-review", "loaded-owner implementation binding differs"),
 ])
 def test_source_bound_release_refuses_invalid_selections_before_project_replay(refusal, message, monkeypatch):
@@ -7787,6 +7873,11 @@ def test_source_bound_release_refuses_invalid_selections_before_project_replay(r
         compiled = {"project/Fictional.olean": compiled["compiled/Fictional.olean"]}
     elif refusal == "rebound-current-review":
         monkeypatch.setattr(release, "_assess_release_current_review", lambda *args: pytest.fail("replacement review called"))
+    physical_options = {}
+    if refusal in ("unissued-physical-handle", "missing-physical-pin"):
+        physical_options["physical_request_raw"] = b"unopened fictional physical request"
+    if refusal == "unissued-physical-handle":
+        physical_options["expected_physical_request_sha256"] = sha(physical_options["physical_request_raw"])
     handle = object.__new__(native.VerifiedReviewedPreservationNativeSuccess)
     # None of the project, packet or signed admission inputs can be opened.
     unavailable = object()
@@ -7802,6 +7893,7 @@ def test_source_bound_release_refuses_invalid_selections_before_project_replay(r
             expected_bound_component_inputs_sha256=independent_pin,
             instance_identity_profile="reviewed-source-use/v1",
             definition_application_profile="whole-norm-definition-expansion/v1",
+            **physical_options,
         )
 
 

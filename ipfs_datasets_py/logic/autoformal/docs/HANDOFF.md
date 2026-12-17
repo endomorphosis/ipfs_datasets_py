@@ -7533,3 +7533,26 @@ successor. The authored compiler fixture exercised all 30 conditional
 obligations and refused a packet whose alternate history, nested context,
 and outer pins had all been resealed. Installed Lean qualification and
 statutory admission for this profile remain pending.
+
+### Current source binding during physical Native observation
+
+The source-bound observer rechecks the separately signed source-binding
+reviews when the selected observation time advances beyond the original
+admission. In the fictional regression, the norm review stayed valid at
+the instant the source-binding review expired. The observer now refuses
+that combination.
+
+For a joined build, supply the physical request bytes and their
+independent SHA-256 alongside the signed history. The observer reopens
+the original issued handle and records the physical request and crosswalk
+context digests. Checked obligations remain conditional on the original
+formal hypotheses, and the qualification's proof dimension stays pending.
+Nine local software checks passed. The opt-in installed-Lean test
+collected, and the owned runner reported missing binding configuration
+before admission.
+
+A retained joined receipt that names a different signed-history digest
+now refuses after canonical receipt and packet checks, before semantic
+replay. The four archived-packet controls cover matching history,
+resealed alternate history, a mismatched packet pin, and noncanonical
+receipt bytes.

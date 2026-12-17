@@ -4305,6 +4305,10 @@ def _validate_reviewed_native_retained_domain(
         _need(type(admission) is dict and admission.get("fixture_only") is True
               and admission.get("provenance_kind") == "fictional_fixture",
               "fictional interface requires unchanged explicit fictional admission")
+    if reviewed_version == 7:
+        _pin(expected_bound_component_inputs_sha256, "complete original bound component inputs")
+        _need(receipt["bound_component_inputs_sha256"] == expected_bound_component_inputs_sha256,
+              "retained receipt differs from current whole reviewed semantics or producers")
     # The existing source/admission/graph/project owner retains all current
     # review, revocation and source replay; no saved eligibility flag replaces it.
     checked = validator(preparation, graph, admission, *args,

@@ -3205,22 +3205,44 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     return report
 
 
+def _assess_release_source_bound_current_review(args, kwargs, admission, selection, *,
+        bound_component_inputs, expected_bound_component_inputs_sha256, expected_bound_component_identity):
+    from inspect import signature
+
+    from . import corpus_source_bindings as sources, legal_reviewed_norm_admission_v3 as admissions
+
+    assessed = _assess_release_current_review(args, kwargs, admission, selection)
+    # The original Native replay independently validates the source at the
+    # original admission time. A new observation time must also satisfy the
+    # separately signed source-binding reviews.
+    if assessed["at_time_utc"] != kwargs["at_time_utc"]:
+        current = signature(admissions.assess_reviewed_norm_admission_v3).bind(*args, **kwargs)
+        current.arguments["at_time_utc"] = assessed["at_time_utc"]
+        identity, digest = sources.validate_bound_norm_component_for_admission_v1(
+            bound_component_inputs, dict(current.arguments), admission_version="v3")
+        _need(digest == expected_bound_component_inputs_sha256 and identity == expected_bound_component_identity,
+              "current source binding differs from the independently pinned component")
+    return assessed
+
+
 def observe_reviewed_source_bound_native_component_v1(
         handle, packet_files, realization, preservation, graph, admission, *args,
         current_review, expected_compiled_artifact_sha256s, expected_receipt_sha256,
         expected_packet_sha256, expected_binary_sha256, expected_realization_sha256,
         expected_preservation_sha256, expected_graph_sha256, expected_admission_sha256,
         toolchain, bound_component_inputs, expected_bound_component_inputs_sha256,
-        instance_identity_profile=None, definition_application_profile=None, **kwargs):
+        instance_identity_profile=None, definition_application_profile=None,
+        physical_request_raw=None, expected_physical_request_sha256=None, **kwargs):
     """Join a complete source-bound component to its original conditional Lean check.
 
     Current review observations, source-history and output pins are supplied
-    independently. The original Native owner verifies the issued same-process
+    independently. The combined physical route also requires the original
+    request bytes and their independent pin. The Native owner verifies the issued same-process
     handle and replays the source, review, graph and project. The result reports
     checked conditional declarations and declared views without granting
     statutory, proof, training, corpus or release authority.
     """
-    from . import corpus_contracts as contracts, corpus_qualification as qualification
+    from . import corpus_contracts as contracts, corpus_qualification as qualification, corpus_source_bindings as sources
     from . import legal_corpus_definition_use_native_v2 as native
 
     _joined_release_guard()
@@ -3236,14 +3258,21 @@ def observe_reviewed_source_bound_native_component_v1(
         contracts.require_sha256(digest, "independent compiled artifact")
     profiles = dict(instance_identity_profile=instance_identity_profile,
                     definition_application_profile=definition_application_profile)
-    native._live_entry_guard(6)
-    entry = native._live_handle_entry(handle, reviewed_version=6, **profiles)
+    _need((physical_request_raw is None) == (expected_physical_request_sha256 is None),
+          "physical request bytes and independent pin must be paired")
+    physical = physical_request_raw is not None
+    reviewed_version = 7 if physical else 6
+    physical_options = (dict(physical_request_raw=physical_request_raw,
+        expected_physical_request_sha256=expected_physical_request_sha256) if physical else {})
+    native._live_entry_guard(reviewed_version)
+    entry = native._live_handle_entry(handle, reviewed_version=reviewed_version, **profiles)
     _need(instance_identity_profile == "reviewed-source-use/v1"
           and definition_application_profile in (
               "whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1"),
           "source-bound component requires the joint source-use whole-norm profile")
     binary_pins = contracts.clone_json(expected_binary_sha256)
-    contents, inventory = native._reviewed_retained_packet(packet_files)
+    packet_reader = native._reviewed_physical_retained_packet_v2 if physical else native._reviewed_retained_packet
+    contents, inventory = packet_reader(packet_files)
     offered_artifacts = {row["path"]: row["sha256"] for row in inventory if row["path"].startswith("compiled/")}
     _need(artifact_pins == offered_artifacts, "whole-project compiled artifacts differ from the independent pins")
     packet = tuple(contents.items())
@@ -3252,11 +3281,14 @@ def observe_reviewed_source_bound_native_component_v1(
         return native._live_original_inputs(realization, graph, selected_admission, args, kwargs,
             realization_preservation=preservation, expected_upstream_preservation_sha256=expected_preservation_sha256,
             definition_application_profile=definition_application_profile, bound_component_inputs=bound_component_inputs,
-            expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
+            expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256, **physical_options)
 
     def callbacks():
-        return (native.load_verified_reviewed_source_bound_definition_realization_native_v2,
-                _assess_release_current_review, _reviewed_native_whole_project_coverage)
+        loader = (native.load_verified_reviewed_physical_definition_realization_native_v2 if physical
+                  else native.load_verified_reviewed_source_bound_definition_realization_native_v2)
+        reader = native._reviewed_physical_retained_packet_v2 if physical else native._reviewed_retained_packet
+        return (loader, _assess_release_source_bound_current_review, _reviewed_native_whole_project_coverage,
+                _assess_release_current_review, sources.validate_bound_norm_component_for_admission_v1, reader)
 
     # Bind the fixture label to the very admission checked by current review.
     # Native replay and both subsequent comparisons still inspect the caller's inputs.
@@ -3269,16 +3301,28 @@ def observe_reviewed_source_bound_native_component_v1(
         expected_preservation_sha256=expected_preservation_sha256,
         expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
-    assessed = delegates[1](args, kwargs, reviewed_admission, selection)
+    # Authenticate the source and admission review owners before the selected
+    # time assessment. Replaying the original time later cannot cover this check.
+    native._live_entry_guard(reviewed_version)
+    owners = native._owners()
+    native._live_integrity_checker(owners, reviewed_version=reviewed_version)
+    assessed = delegates[1](args, kwargs, reviewed_admission, selection,
+        bound_component_inputs=bound_component_inputs,
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
+        expected_bound_component_identity=graph["admission_record"]["bound_component_identity"])
+    native._live_entry_guard(reviewed_version)
+    native._live_integrity_checker(owners, reviewed_version=reviewed_version)
     _release_callback_fence_v3(callbacks(), states)
     _need(original_inputs(admission) == pinned_inputs, "source-bound component changed during current review")
 
     opened = delegates[0](handle, packet, realization, preservation, graph, admission, *args,
         expected_receipt_sha256=expected_receipt_sha256, expected_packet_sha256=expected_packet_sha256,
         expected_binary_sha256=binary_pins, toolchain=toolchain, bound_component_inputs=bound_component_inputs,
-        **input_pins, **profiles, **kwargs)
+        **input_pins, **profiles, **physical_options, **kwargs)
     _release_callback_fence_v3(callbacks(), states)
-    _need(opened["schema"] == native.REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_NATIVE_LIVE_SUCCESS_SCHEMA
+    live_schema = ("legal-reviewed-source-bound-physical-definition-realization-live-success/v3" if physical
+                   else native.REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_NATIVE_LIVE_SUCCESS_SCHEMA)
+    _need(opened["schema"] == live_schema
           and opened["live_native_success_authenticated"] is opened["native_execution_authenticated"] is True
           and opened["retained_observations_consistent"] is opened["current_complete_semantics_replayed"] is True,
           "source-bound component requires the original complete conditional Native result")
@@ -3308,13 +3352,22 @@ def observe_reviewed_source_bound_native_component_v1(
     _need(coverage["toolchain"] == toolchain and receipt["binary_sha256"] == binary_pins,
           "whole-project compiler differs from the independent pins")
     commitments = {key.removeprefix("expected_"): value for key, value in input_pins.items()}
+    if physical:
+        _need(opened["physical_context"]["physical_request_sha256"] == expected_physical_request_sha256
+              and opened["physical_context"]["bound_component_inputs_sha256"] == expected_bound_component_inputs_sha256
+              and opened["physical_context"]["bound_component_identity"] == opened["bound_component_identity"],
+              "physical observation differs from the exact original request and source binding")
+        commitments.update(physical_request_sha256=expected_physical_request_sha256,
+                           physical_context_sha256=opened["physical_context_sha256"])
     review = contracts.seal_record({
-        "schema": "legal-corpus-source-bound-current-review-observation/v1",
+        "schema": ("legal-corpus-source-bound-physical-current-review-observation/v1" if physical
+                   else "legal-corpus-source-bound-current-review-observation/v1"),
         **commitments, **assessed,
         "bound_component_identity": opened["bound_component_identity"],
     })
     compiled = contracts.seal_record({
-        "schema": "legal-corpus-source-bound-checked-whole-project-observation/v1",
+        "schema": ("legal-corpus-source-bound-physical-checked-whole-project-observation/v1" if physical
+                   else "legal-corpus-source-bound-checked-whole-project-observation/v1"),
         **commitments, **coverage,
         "bound_component_identity": opened["bound_component_identity"],
         "ordered_unit_ids": [row["unit_id"] for row in opened["units"]],
@@ -3343,14 +3396,16 @@ def observe_reviewed_source_bound_native_component_v1(
         "native_translation": ("passed", work),
         "lean_compilation": ("passed", work),
     }
-    scope = {"artifact_cid": graph["record_cid"], "profile": "reviewed-source-bound-conditional-component/v1"}
+    scope = {"artifact_cid": graph["record_cid"], "profile": (
+        "reviewed-source-bound-physical-conditional-component/v1" if physical
+        else "reviewed-source-bound-conditional-component/v1")}
     declaration = qualification.prepare_qualification(**scope, theorem_requested=True,
         dimensions={name: {"status": status, "evidence_cids": [evidence]}
                     for name, (status, evidence) in dimensions.items()})
     eligible = qualification.derive_eligibility(declaration, **scope)
     _release_callback_fence_v3(callbacks(), states)
     _need(original_inputs(admission) == pinned_inputs
-          and native._live_handle_entry(handle, reviewed_version=6, **profiles) is entry,
+          and native._live_handle_entry(handle, reviewed_version=reviewed_version, **profiles) is entry,
           "source-bound component or original handle changed during release observation")
     _joined_release_guard()
     return {
