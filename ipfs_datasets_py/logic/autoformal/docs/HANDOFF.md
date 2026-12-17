@@ -9351,3 +9351,26 @@ different dependency generation.
 The selected record order and the per-record inputs are checked before
 replaying the span-to-section bridge. The regenerated bridge must match
 the independently pinned digest and that exact ordered population.
+
+### Bind each compiler version banner to its own command
+
+The Lake and Lean version probes require the banner for their own tool
+and the selected Lean version. The same role check applies during
+receipt replay, including retained preservation and elaboration
+packets. A swapped banner or two banners from one tool can no longer
+satisfy a compiler-pair check.
+
+### Borrow an SDK parent for the original V7 native build
+
+The source-bound physical issuer accepts an optional live parent lease.
+Its SDK child covers both compiler version probes and the original Lake
+invocation. The child remains charged through confirmed process and
+workspace cleanup. The existing per-command limits and any enclosing
+proof deadline still apply.
+
+`read_reviewed_physical_definition_realization_sdk_custody_v2` reads the
+separate custody observation from the original issued handle with the
+same live parent and exact receipt and packet pins. The original proof
+receipt keeps its existing fields. The observation concerns SDK
+reservation and cleanup in the issuing process. Source and storage
+admission and legal approval have their own evidence.
