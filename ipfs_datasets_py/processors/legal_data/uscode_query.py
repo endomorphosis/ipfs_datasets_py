@@ -1550,22 +1550,29 @@ class _PublishedUscodeRows:
         }}
 
     def hydrate(self, cids):
+        return {hit["entry_cid"]: hit for hit in self.iter_hydrated_rows(cids)}
+
+    def iter_hydrated_rows(self, cids, *, quote_keys=()):
+        """Consume to exhaustion for the complete row membership check."""
         from .uscode_identity import parse_legal_id
         from .uscode_release_schema import CorpusRecord
 
-        hits = {}
+        seen = set()
         for lo, hi, a in self.routes["corpus"]:
-            selected = {cid for cid in cids if lo[0] <= cid <= hi[0]}
-            if not selected:
+            selected = None if cids is None else {cid for cid in cids if lo[0] <= cid <= hi[0]}
+            if selected is not None and not selected:
                 continue
-            for row, i, digest in self._rows(a, "hydrate_hit", sorted(selected)):
+            reason, labels = ("replay", quote_keys) if selected is None else ("hydrate_hit", sorted(selected))
+            for row, i, digest in self._rows(a, reason, labels):
                 cid = row["entry_cid"]
-                if cid not in selected:
+                if selected is not None and cid not in selected:
                     continue
+                _wire_check(cid in self.by_cid and cid not in seen, "unknown or duplicate published corpus row")
+                seen.add(cid)
                 CorpusRecord.from_mapping(row)
                 idx, _, legal_id = self.by_cid[cid]
                 parsed = parse_legal_id(legal_id)
-                _wire_check(cid not in hits and row["legal_id"] == parsed.legal_id == legal_id
+                _wire_check(row["legal_id"] == parsed.legal_id == legal_id
                             and row["document_index"] == idx and row["admission_status"] == "admitted"
                             and row["title"] == parsed.title and row["section"] == parsed.section
                             and row["schema_version"] == self.manifest["schema_version"]
@@ -1575,14 +1582,14 @@ class _PublishedUscodeRows:
                 # Keep exact publisher fields, but never let additional payload
                 # keys overwrite a score, rank, explanation or authority flag.
                 source = {key: row[key] for key in CorpusRecord.__dataclass_fields__ if key in row}
-                hits[cid] = dict(source, family="corpus", retrieval_profile="uscode-direct-root/v1",
+                yield dict(source, family="corpus", retrieval_profile="uscode-direct-root/v1",
                     record_sha256=digest, text_sha256=content_sha256(row["text"]),
                     canonical_citation=parsed.canonical_citation, release_id=self.release_id,
                     shard=a["relative_path"], shard_sha256=a["sha256"], row_index=i,
                     legal_id_occurrences=self.counts[legal_id], ambiguous_legal_id=self.counts[legal_id] > 1,
                     legal_authority=False, proof_authority=False, training_qualified=False)
-        _wire_check(cids == hits.keys(), "incomplete hydration of published hits")
-        return hits
+        expected = self.by_cid.keys() if cids is None else cids
+        _wire_check(seen == expected, "incomplete hydration of published hits")
 
 
 class UscodeQueryClient:
@@ -1762,6 +1769,83 @@ class UscodeQueryClient:
         )
 
     # -- public BM25 / vector (legal filters) --------------------------------
+
+    def published_quotes(
+        self, quotes: Sequence[str], *, manifest: ArtifactDescriptor, with_graph: bool = False,
+        eligible_entry_cids: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Exhaustively locate exact substrings in the eligible decoded text fields.
+
+        Every corpus row is checked. No normalization, term sampling, rank
+        cutoff or title preference applies. The result groups all overlapping
+        occurrences by document. Each interval indexes its particular text
+        field, in Unicode code points and UTF-8 bytes, with an exclusive end.
+        Excess results or budget exhaustion fail the entire request.
+        """
+        if (type(quotes) not in (tuple, list) or not 1 <= len(quotes) <= 64 or type(with_graph) is not bool
+                or any(type(q) is not str or len(q) > 4096 or not q.strip() for q in quotes)):
+            raise UscodeQueryInputError("supply 1 to 64 nonblank literal quotes and a boolean graph flag")
+        queries = tuple(quotes)
+        try:
+            widths = [len(q.encode("utf-8")) for q in queries]
+        except UnicodeError as error:
+            raise UscodeQueryInputError("quotes must be valid UTF-8") from error
+        if max(widths) > 4096 or sum(widths) > 65536 or len(set(queries)) != len(queries):
+            raise UscodeQueryInputError("quotes must be distinct, at most 4096 bytes each and 65536 total")
+        self.reset_session(keep_manifest=False)
+        wire = _PublishedUscodeRows(self.engine, manifest, vectors=False, graph=with_graph, lexical=False)
+        wire.documents(eligible_entry_cids)
+        comparisons = len(queries) * len(wire.population)
+        self.engine.usage.check(self.engine.limits, extra_rows=comparisons)
+        self.engine.usage.charge(rows=comparisons)
+        summary = [dict(quote=q, quote_sha256=content_sha256(q), occurrences=0, documents=0) for q in queries]
+        keys = tuple(v["quote_sha256"] for v in summary)
+        found = []
+        total = retained = 0
+        for hit in wire.iter_hydrated_rows(None, quote_keys=keys):
+            if hit["entry_cid"] not in wire.population:
+                continue
+            text = hit["text"]
+            matches = []
+            for i, q in enumerate(queries):
+                start = text.find(q)
+                if start != -1:
+                    summary[i]["documents"] += 1
+                while start != -1:
+                    total += 1
+                    if total > MAX_TOP_K:
+                        raise UscodeQueryInputError("too many literal occurrences; narrow the quotes")
+                    matches.append((start, i))
+                    summary[i]["occurrences"] += 1
+                    start = text.find(q, start + 1)
+            if not matches:
+                continue
+            retained += len(text.encode("utf-8"))
+            if retained > 16 * 1024**2:
+                raise UscodeQueryInputError("literal results exceed 16 MiB of source text; narrow the quotes")
+            intervals = []
+            last = cursor = 0
+            for start, i in sorted(matches):
+                cursor += len(text[last:start].encode("utf-8"))
+                intervals.append(dict(query_index=i, char_start=start, char_end=start + len(queries[i]),
+                                      byte_start=cursor, byte_end=cursor + widths[i]))
+                last = start
+            found.append(dict(hit, retrieval_method="literal_quote", quote_matches=intervals))
+        graph, cited = None, {}
+        if with_graph:
+            graph = wire.reference_context(sorted({r["legal_id"] for r in found}))
+            _, cited = wire.hydrate_with_references(set(), graph)
+        self.engine.usage.check(self.engine.limits)
+        return {
+            "schema": "uscode-published-quotes/v1", "release_id": wire.release_id,
+            "release_point": wire.manifest["release_point"], "manifest_sha256": manifest.sha256,
+            "queries": summary, "match_count": total, "document_count": len(wire.population),
+            "results": sorted(found, key=lambda hit: hit["entry_cid"]), "normalization": "identity",
+            "coordinate_origin": "decoded text field, half-open Unicode code points and UTF-8 bytes",
+            **wire.population_evidence(), "graph": graph, "cited_documents": cited,
+            "legal_authority": False, "proof_authority": False, "training_qualified": False,
+            "fetch_trace": self.engine.fetch_trace(),
+        }
 
     def published_sections(
         self, legal_ids: Sequence[str], *, manifest: ArtifactDescriptor, with_graph: bool = False,

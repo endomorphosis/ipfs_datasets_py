@@ -1057,3 +1057,38 @@ def test_cli_keywords_only_extend_one_explicit_stored_vector_query(tmp_path, mon
     assert script.main(base+["--similar-to-entry", cid, "--top-k", "2"]) == 0
     assert called == [(cid, "folder", 2)]
     assert json.loads(target.read_text())["scoring"] == "stored_vector_rrf"
+
+
+def test_literal_quote_cli_retrieves_unranked_occurrences_only(tmp_path, monkeypatch):
+    import json
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+
+    script = _module()
+    rev = "91ca1838853ac82d7a12dd4ab47d9686f47667f9"
+    original = ["--graphrag-revision", rev, "--quote", " Café  ", "--quote", "Café"]
+    target = tmp_path / "hits.json"
+    args = original + ["--retrieve-only", str(target)]
+    calls = []
+
+    def quotes(text, **options):
+        calls.append((text, options))
+        return {"results": [], "match_count": 0}
+
+    monkeypatch.setattr(uscode_ingest, "retrieve_uscode_quotes", quotes)
+    monkeypatch.setattr(script, "_load_train_split", lambda files: "selected")
+    for extra in (["--top-k", "1"], ["--query", "x"], ["--legal-id", "usc:us:5:1"], ["--hits", "prior"],
+                  ["--query-receipt", "file", "0"*64, "text"], ["--similar-to-entry", "sha256:"+"a"*64],
+                  ["--database", "db"], ["--schedule-queue", "q"], ["--graphrag-revision", "a"*40],
+                  ["--context-query", "hint"], ["--quote", " "]):
+        with pytest.raises(SystemExit):
+            script.main(args + extra)
+    with pytest.raises(SystemExit):
+        script.main(original)
+    with pytest.raises(SystemExit):
+        script.main(args, searcher=lambda *_: None)
+    assert not target.exists() and not calls
+    assert script.main(args + ["--with-graph", "--train-split", "inv", "0"*64, "splits", "1"*64]) == 0
+    assert json.loads(target.read_bytes()) == {"results": [], "match_count": 0}
+    assert calls == [([" Café  ", "Café"], dict(repo_id="justicedao/ipfs_uscode", revision=rev, release_root=None,
+                                              cache_dir=None, with_graph=True, train_partitions="selected"))]

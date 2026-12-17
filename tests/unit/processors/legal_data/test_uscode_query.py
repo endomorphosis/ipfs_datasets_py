@@ -1203,6 +1203,12 @@ def _published_export(root, *, defect=None, vectors=False, graph=False, split_ve
         documents.append(dict(entry_cid=cid, legal_id=lid, title="5", section=sec, document_index=i,
                               field_lengths={name: 10 if name == "body" else 0 for name in FIELD_ORDER}))
         postings.append(dict(term="record", entry_cid=cid, tf=i+1))
+    if defect == "overlaps":
+        corpus[0]["text"] = "é𝄞.aaaa.	Café"
+    if defect == "many_matches":
+        corpus[0]["text"] = "x" * 1001
+    if defect == "unknown_cid":
+        corpus[2]["entry_cid"] = "sha256:" + "9"*64
     if defect == "zero_frequency":
         postings[1]["tf"] = 0
     if defect == "negative_length":
@@ -1856,3 +1862,94 @@ def test_stored_vectors_check_excluded_shards_even_when_all_candidates_would_be_
     with pytest.raises(QueryIntegrityError):
         _published_client(root, tmp_path / "cache").published_similarity_many(
             population[:1], manifest=pin, eligible_entry_cids=population, top_k=1)
+
+
+def test_literal_quote_lookup_keeps_all_occurrences_and_exact_offsets(tmp_path):
+    from ipfs_datasets_py.logic.autoformal.uscode_ingest import uscode_occurrence_span_selectors
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="overlaps", vectors=True, graph=True)
+    client = _published_client(root, tmp_path / "cache", embedder=lambda *_: pytest.fail("model"))
+    quotes = ["aa", "Café", "  Café  ", "Café record", "café", "Cafe\u0301", "é𝄞"]
+    page = client.published_quotes(quotes, manifest=pin, with_graph=True)
+    assert page["schema"] == "uscode-published-quotes/v1"
+    assert page["match_count"] == 9 and page["document_count"] == 3
+    assert not any(page[k] for k in ("proof_authority", "legal_authority", "training_qualified"))
+    assert page["normalization"] == "identity"
+    assert [v["quote"] for v in page["queries"]] == quotes
+    assert [v["occurrences"] for v in page["queries"]] == [3, 3, 2, 0, 0, 0, 1]
+    assert [v["documents"] for v in page["queries"]] == [1, 3, 2, 0, 0, 0, 1]
+    assert [r["entry_cid"] for r in page["results"]] == [f"sha256:{n:064x}" for n in (1, 2, 3)]
+    first, second, _ = page["results"]
+    assert first["legal_id"] == second["legal_id"] and first["ambiguous_legal_id"]
+    assert [(m["char_start"], m["byte_start"]) for m in first["quote_matches"]
+            if m["query_index"] == 0] == [(3, 7), (4, 8), (5, 9)]
+    for hit in page["results"]:
+        assert hit["retrieval_method"] == "literal_quote" and "score" not in hit
+        report, selectors = uscode_occurrence_span_selectors(hit)
+        assert selectors[0]["entry_cid"] == hit["entry_cid"]
+        for loc in hit["quote_matches"]:
+            q = quotes[loc["query_index"]]
+            assert hit["text"][loc["char_start"]:loc["char_end"]] == q
+            assert hit["text"].encode()[loc["byte_start"]:loc["byte_end"]] == q.encode()
+    assert list(page["cited_documents"]) == ["usc:us:5:553"]
+    assert page["cited_documents"]["usc:us:5:553"][0]["retrieval_method"] == "declared_citation"
+    assert "quote_matches" not in page["cited_documents"]["usc:us:5:553"][0]
+
+
+def test_literal_quote_lookup_filters_whole_sections_and_reports_absence(tmp_path):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, graph=True)
+    client = _published_client(root, tmp_path / "cache")
+    a, b, c = [f"sha256:{n:064x}" for n in (1, 2, 3)]
+    got = client.published_quotes(["record 2.", "record "], manifest=pin, eligible_entry_cids=[a, b], with_graph=True)
+    assert got["document_count"] == 2 and got["population"]["published_document_count"] == 3
+    assert [x["occurrences"] for x in got["queries"]] == [0, 2]
+    assert [h["entry_cid"] for h in got["results"]] == [a, b]
+    assert not got["cited_documents"] and not got["graph"]["edges"]
+    assert "bm25_postings" not in str(got["fetch_trace"]) and "vectors" not in str(got["fetch_trace"])
+    with pytest.raises(UscodeQueryInputError):
+        client.published_quotes(["record"], manifest=pin, eligible_entry_cids=[a, c])
+    absent = client.published_quotes(["§ 552"], manifest=pin, eligible_entry_cids=[c])
+    assert not absent["results"] and absent["match_count"] == 0
+    assert absent["queries"][0]["documents"] == 0
+
+
+@pytest.mark.parametrize("bad", [
+    "", "text", [], [""], [" \n"], [False], [None], ["a", "a"], ["\ud800"], ["é"*2049],
+    [str(i) for i in range(65)], ["a"*4094+str(i) for i in range(17)],
+])
+def test_quote_lookup_rejects_invalid_requests_before_io(tmp_path, bad):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "release"
+    pin = _published_export(root)
+    (root / "manifest.json").unlink()
+    with pytest.raises(UscodeQueryInputError):
+        _published_client(root, tmp_path / "cache").published_quotes(bad, manifest=pin)
+
+
+@pytest.mark.parametrize("defect", ["wrong_hydration", "unknown_cid"])
+def test_quote_lookup_checks_every_physical_row_even_if_hidden_or_unmatched(tmp_path, defect):
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect=defect)
+    with pytest.raises(QueryIntegrityError):
+        _published_client(root, tmp_path / "cache").published_quotes(
+            ["record 0."], manifest=pin, eligible_entry_cids=[f"sha256:{n:064x}" for n in (1, 2)])
+
+
+def test_quote_lookup_bound_exhaustion_never_returns_partial_matches(tmp_path):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryBudgetExhausted
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="many_matches")
+    with pytest.raises(UscodeQueryInputError, match="too many"):
+        _published_client(root, tmp_path / "cache").published_quotes(["x"], manifest=pin)
+    with pytest.raises(QueryBudgetExhausted):
+        _published_client(root, tmp_path / "limited", max_rows=15).published_quotes(
+            ["record", "Café", "§", "552"], manifest=pin)
