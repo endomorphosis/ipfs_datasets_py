@@ -198,7 +198,10 @@ def test_historical_replay_binds_verified_route_before_cache_and_feedback(tmp_pa
     def executor(candidate, context):
         calls.append(candidate.content_address)
         if transport == "wrapped-route":
-            return _fresh(candidate, context, route_result=route, trust_root_id="lean-kernel-current")
+            selected = ReplayExecutorResult.from_route_result(
+                _fixture_verified_route(candidate), candidate=candidate, context=context,
+            )
+            return replace(selected, route_result=route)
         return route
 
     coordinator = HistoricalHammerProofFeedbackReplay(
@@ -599,8 +602,10 @@ def test_mutated_executor_authority_is_rechecked_before_cache_or_feedback(tmp_pa
 
 @pytest.mark.parametrize("legacy_profile", [None, "strict-proof-boolean-authority-v2",
                                             "strict-proof-boolean-authority-v3",
-                                            "strict-proof-boolean-authority-v4"],
-                         ids=["pre-strict", "v2-flattened-aliases", "v3-unbound-route", "v4-unchecked-wrapper"])
+                                            "strict-proof-boolean-authority-v4",
+                                            "strict-proof-boolean-authority-v5"],
+                         ids=["pre-strict", "v2-flattened-aliases", "v3-unbound-route",
+                              "v4-unchecked-wrapper", "v5-unbound-receipts"])
 def test_legacy_cache_cannot_supply_current_training_feedback(tmp_path, legacy_profile):
     # The historical positive envelope cannot recover omitted authority evidence.
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_proof_feedback_replay as owner
@@ -762,15 +767,18 @@ def test_wrapped_proof_agrees_with_attached_route_status(tmp_path, case):
 
     def executor(candidate, context):
         route = _fixture_verified_route(candidate)
+        wrapped = ReplayExecutorResult.from_route_result(
+            route, candidate=candidate, context=context,
+        )
         if case == "failed-route":
             route = replace(route, status=ProofRouteStatus.THEOREM_FAILED)
         elif case == "precheck":
             route = replace(route, status=ProofRouteStatus.PASSED)
         elif case == "downgrade":
             route = replace(route, trust_level=ProofTrustLevel.BACKEND)
-        wrapped = _fresh(
-            candidate, context, route_result=route, trust_root_id="lean-kernel-current",
-            backend="unrelated" if case == "backend" else "z3",
+        wrapped = replace(
+            wrapped, route_result=route,
+            backend="unrelated" if case == "backend" else wrapped.backend,
         )
         if case == "untyped-route":
             return {**wrapped.to_cache_dict(), "route_result": {"status": "failed"}}
@@ -790,3 +798,42 @@ def test_wrapped_proof_agrees_with_attached_route_status(tmp_path, case):
         if not valid:
             assert outcome.failure_class == ReplayFailureClass.RECEIPT_MISMATCH
     assert repeat.outcomes[0].cache_hit is valid
+
+
+@pytest.mark.parametrize("receipt_field", ["proof_receipt_id", "reconstruction_receipt_id"])
+def test_wrapped_replay_refuses_sibling_receipt(tmp_path, receipt_field):
+    cycles, inventory = _inventory(tmp_path)
+    sibling_file = tmp_path / "sibling.json"
+    _write_cycle(sibling_file, [_obligation("sibling", "Agency may withhold notice")])
+    (sibling,) = load_historical_hammer_obligations([sibling_file]).obligations
+    calls = []
+
+    def executor(candidate, context):
+        calls.append(candidate.content_address)
+        selected = ReplayExecutorResult.from_route_result(
+            _fixture_verified_route(candidate), candidate=candidate, context=context,
+        )
+        sibling_context = replace(context, obligation_content_address=sibling.content_address)
+        unrelated = ReplayExecutorResult.from_route_result(
+            _fixture_verified_route(sibling), candidate=sibling, context=sibling_context,
+        )
+        sibling_receipt = getattr(unrelated, receipt_field)
+        assert sibling_receipt != getattr(selected, receipt_field)
+        return replace(selected, **{receipt_field: sibling_receipt})
+
+    replay = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state",
+        policy=_policy(trusted_root_ids=("lean-kernel-current",)),
+    )
+    first = replay.run([cycles])
+    repeated = replay.run([cycles])
+    for report in (first, repeated):
+        (outcome,) = report.outcomes
+        assert outcome.failure_class is ReplayFailureClass.RECEIPT_MISMATCH
+        assert not outcome.trusted_feedback_emitted
+        assert not outcome.cache_hit
+        assert report.feedback_replay.records == ()
+    (selected,) = inventory.obligations
+    assert calls == [selected.content_address, selected.content_address]
+    assert not list(replay.state_dir.glob("cache/results/*.json"))
+    assert not list(replay.feedback_store)
