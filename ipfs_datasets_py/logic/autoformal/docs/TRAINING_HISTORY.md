@@ -1,5 +1,36 @@
 # Training and experiment history
 
+## Check role-constrained rosters with a frozen local ranker
+
+Replayed the same two retained fictional panels from their saved decoder
+heads. Both arms used 16 spans per facet, four roster slots and 50,000
+search nodes per clause. The corrected selector applied its source roles
+before the cutoffs. Both arms used the same fitted expected-reward
+ranker. Existing Lean results were reused for exact matching candidate
+and interpretation entries. The local Lean build and source-withheld
+readback qualified all 92 new entries. The ranking decisions were sealed
+before reference scoring.
+
+| Retained panel | Exact picked, before → after | Exact in checked roster, before → after | Reference prose loss, before → after | Loss against original source, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| 32-clause panel | 22 → 24 | 23 → 26 | 0.1317 → 0.0379 | 0.2841 → 0.2323 |
+| 36-clause panel | 20 → 25 | 20 → 27 | 0.0858 → 0.0172 | 0.2954 → 0.2379 |
+
+Total visited search nodes fell from 23,165 to 4,216 across both panels.
+Every previously exact pick and every source with an exact checked
+option retained that result. Fifteen of the 19 remaining nonexact
+selections, including one abstention, had no exact checked option.
+Action and object errors were the most common among emitted rules.
+The loss is normalized word edit distance, with unit loss for an
+abstention. Reference loss compares the compiled-only rendering to
+canonical prose from the authored reference IR. The original-source
+comparison includes paraphrase and formatting differences. These are
+retention measurements on previously evaluated sources. Fresh unseen
+evaluation, new model optimization, proof-length measurement and
+statutory review remain separate.
+
+[Frozen decisions, checked receipts and scored retention](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/source-roles-before-roster-DgqXR19z/CLOSED-source-role-roster-and-retention.json)
+
 ## Verify scenario distinctions and score typed fields
 
 The retained 236 compiled flat entries passed controlled-prose replay

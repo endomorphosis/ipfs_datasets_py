@@ -26,7 +26,8 @@ _MODALITIES = {
     'must not': 'F', 'shall not': 'F', 'may not': 'F',
 }
 _QUALIFIER_FIELDS = {'condition': 'conditions', 'exception': 'exceptions'}
-_CANDIDATE_SCHEMA = 'legal-source-conditioned-flat-candidates/v1'
+_CANDIDATE_SCHEMA = 'legal-source-conditioned-flat-candidates/v2'
+_ACTION_ATOM = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 # Unclassified timing markers defer in this deliberately narrow surface profile.
 _TIME_MARKER = re.compile(
     r'\b(?:within|before|after|by|on|until|during|since|upon|between|'
@@ -185,6 +186,35 @@ def _source_conditioning(text, clause, evidence, norm):
     return {'modality': _MODALITIES[cue], 'qualifier_spans': spans}, None
 
 
+def _source_role_slots(text, clause, norm, evidence):
+    """Use the attachment owner's modal geometry before applying search limits."""
+    offset, end = clause['char_start'], clause['char_end']
+    modal_start, modal_end = norm['char_start'], norm['char_end']
+    local_cues = [cue for cue in evidence['qualifier_nodes'] if cue['owner_norm_id'] == norm['node_id']]
+    exclusions = evidence['protected_spans'] + local_cues
+    object_end = min((cue['char_start'] for cue in local_cues if cue['char_start'] >= modal_end),
+                     default=end)
+    predicate = text[modal_end:object_end]
+    action_start = object_end - len(predicate.lstrip())
+    # A valid action always starts at the first token following the modal.
+    # Objects start after the action because search also enforces nonoverlap.
+    action_bound = min((max(action_start, item['char_start']) for item in exclusions
+                        if item['char_end'] > action_start), default=object_end)
+    action_ends = []
+    if action_start > modal_end:
+        for token in composition._TOKENS.finditer(text, action_start, min(action_bound, object_end)):
+            action = text[action_start:token.end()]
+            if _ACTION_ATOM.fullmatch(action) or composition._is_action_phrase(action):
+                action_ends.append(token.end() - offset)
+    actor_exclusions = sorted({
+        (max(offset, item['char_start']) - offset, min(modal_start, item['char_end']) - offset)
+        for item in exclusions
+        if offset < modal_start and item['char_start'] < modal_start and offset < item['char_end']
+    })
+    return {'actor_end': modal_start - offset, 'actor_exclusions': [list(pair) for pair in actor_exclusions],
+            'action_start': action_start - offset, 'action_ends': action_ends, 'object_end': object_end - offset}
+
+
 def _attach_conditioned_option(option, roster, source, plan, clause, norm, evidence):
     facets = {}
     for field, item in option['span_diagnostics'].items():
@@ -229,8 +259,9 @@ def propose_source_conditioned_flat_candidates(source, source_plan, clause_score
     Each score envelope must match the plan's ordered clause occurrence. The
     caller is responsible for the provenance of the model scores. Candidates
     still need checked composition and proof-assistant evaluation. The
-    object-presence opt-in searches under one per-clause bound and replays
-    the same attachment checks on each returned alternative.
+    source-owned role slots apply before span and proposal cutoffs. The
+    object-presence opt-in searches under one per-clause bound. Each returned
+    alternative still passes the existing attachment checks.
     """
     from ..legal_ir import joint_span_selection as selector
 
@@ -263,7 +294,8 @@ def propose_source_conditioned_flat_candidates(source, source_plan, clause_score
             roster, proposals, rejected = None, [], []
             if conditioning is not None:
                 roster = selector.propose_conditioned_joint_span_candidates(
-                    clause['source_text'], row['scores'], **conditioning, **search_args)
+                    clause['source_text'], row['scores'], **conditioning, **search_args,
+                    role_slots=_source_role_slots(source['source_text'], clause, norm, evidence))
                 for option in roster['candidates']:
                     try:
                         prediction = _attach_conditioned_option(option, roster, source, source_plan,

@@ -1,5 +1,28 @@
 # Current handoff
 
+## Apply source role bounds before search cutoffs
+
+The checked flat proposer derives actor, action and object bounds from its
+existing modal, qualifier and protected-text evidence. It sends those
+bounds to the span selector before per-facet top-k truncation and before
+reserving roster slots. A high-scoring out-of-slot span can no longer
+occupy either cutoff. A copied role must also avoid pinned qualifiers,
+and an object span must be compatible with at least one retained action.
+The V2 proposal records the role bounds. Learned
+scores, the object-presence baseline, the shared search-node limit and
+final attachment validation still apply. Ordinary unconditioned selection
+and direct conditioned selection without supplied role bounds use their
+existing search domains.
+
+With the previous fitted ranker frozen, replay on the two retained
+fictional panels increased exact Lean-readback selections from 22 to 24
+of 32 and from 20 to 25 of 36. Every previously exact selection was
+retained. The existing local Lean lane built and reconstructed all 92
+new entries before the choices were sealed and the references were read
+for scoring.
+
+[Search qualification and frozen replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/source-roles-before-roster-DgqXR19z/CLOSED-source-role-roster-and-retention.json)
+
 ## Prepare exact operative OLRC spans for the source cache
 
 Use `official-xml-review --prepare-physical-source` on an independently

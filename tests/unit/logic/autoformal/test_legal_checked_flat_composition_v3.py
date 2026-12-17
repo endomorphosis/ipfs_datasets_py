@@ -555,6 +555,103 @@ def test_source_conditioning_requires_literal_object_search_flag():
             object_presence_alternatives=1)
 
 
+def test_source_roles_are_checked_before_facet_and_roster_cutoffs():
+    source, plan, _ = example('Registry may file notice memo record statement form docket entry copy.')
+    rows = _conditioned_scores(plan)
+    scores = rows[0]['scores']
+    heads = {
+        ('start_logits', 'actor'): {'notice': 40., 'memo': 40., 'record': 40., 'Registry': 25.},
+        ('end_logits', 'actor'): {'notice': 40., 'memo': 40., 'record': 40., 'Registry': 25.},
+        ('start_logits', 'action'): {'docket': 65., 'entry': 65., 'copy': 65., 'file': 25.},
+        ('end_logits', 'action'): {'docket': 30., 'entry': 30., 'copy': 30., 'file': 50.},
+    }
+    for (head, field), weights in heads.items():
+        scores[head][field] = [weights.get(token['text'], -20.) for token in scores['tokens']]
+    original = deepcopy(rows)
+    for limit in (1, 16):
+        report = checked.propose_source_conditioned_flat_candidates(
+            source, plan, rows, expected_plan_sha256=plan['plan_sha256'],
+            top_k=limit, candidate_limit=1)
+        clause, = report['clauses']
+        assert report['status'] == 'proposed'
+        assert clause['rejected_candidates'] == []
+        assert report['admitted'] is report['proof_authority'] is False
+        assert clause['search_report']['target_access'] is False
+        prediction = clause['proposals'][0]['clause_prediction']
+        assert prediction['rule'] == {'actor': 'Registry', 'action': 'file', 'object': '',
+                                      'modality': 'P', 'temporal': [], 'exceptions': [], 'conditions': []}
+        assert _check_flat_phrases(source, plan, [prediction])['status'] == 'composed'
+        assert rows == original
+
+
+def test_source_roles_reserve_the_best_eligible_object_branch_with_original_baseline():
+    source, plan, _ = example('Registry may file notice.')
+    rows = _conditioned_scores(plan, object_present=True)
+    scores = rows[0]['scores']
+    for head, weights in [('start_logits', {'may': 90., 'notice': 40.}),
+                          ('end_logits', {'may': 20., 'notice': 50.})]:
+        scores[head]['object'] = [weights.get(token['text'], -20.) for token in scores['tokens']]
+    args = {'expected_plan_sha256': plan['plan_sha256'], 'top_k': 1,
+            'candidate_limit': 2, 'object_presence_alternatives': True}
+    report = checked.propose_source_conditioned_flat_candidates(source, plan, rows, **args)
+    clause, = report['clauses']
+    roster = clause['search_report']
+    assert clause['rejected_candidates'] == []
+    assert [item['clause_prediction']['rule']['object'] for item in clause['proposals']] == ['', 'notice']
+    assert [item['objective_score'] for item in roster['candidates']] == [118.0, 70.0]
+    for item in clause['proposals']:
+        assert _check_flat_phrases(source, plan, [item['clause_prediction']])['status'] == 'composed'
+    stopped = checked.propose_source_conditioned_flat_candidates(
+        source, plan, rows, **args, max_search_nodes=roster['search']['visited_nodes'] - 1)
+    clause, = stopped['clauses']
+    assert clause['reason'] == 'search_budget_exhausted'
+    assert clause['search_report']['candidates'] == clause['proposals'] == []
+
+
+def test_source_roles_do_not_fill_a_genuinely_infeasible_object_branch():
+    source, plan, _ = example('Registry may file within 3 days.')
+    report = checked.propose_source_conditioned_flat_candidates(
+        source, plan, _conditioned_scores(plan, object_present=True),
+        expected_plan_sha256=plan['plan_sha256'], top_k=4, candidate_limit=2,
+        object_presence_alternatives=True)
+    clause, = report['clauses']
+    branches = clause['search_report']['object_presence_alternatives']['branches']
+    assert [branch['feasible'] for branch in branches] == [True, False]
+    prediction, = [item['clause_prediction'] for item in clause['proposals']]
+    assert prediction['rule']['object'] == ''
+    assert prediction['rule']['temporal'] == ['within 3 days']
+    assert _check_flat_phrases(source, plan, [prediction])['status'] == 'composed'
+
+
+def test_source_object_cutoff_excludes_spans_overlapping_every_retained_action():
+    source, plan, _ = example('Registry may file notice.')
+    rows = _conditioned_scores(plan, object_present=True)
+    scores = rows[0]['scores']
+    for head in ('start_logits', 'end_logits'):
+        scores[head]['object'] = [
+            {'file': 90., 'notice': 30.}.get(token['text'], -20.) for token in scores['tokens']]
+    report = checked.propose_source_conditioned_flat_candidates(
+        source, plan, rows, expected_plan_sha256=plan['plan_sha256'],
+        top_k=1, candidate_limit=2, object_presence_alternatives=True)
+    clause, = report['clauses']
+    assert [item['clause_prediction']['rule']['object'] for item in clause['proposals']] == ['', 'notice']
+
+
+def test_source_actor_cutoff_excludes_the_pinned_prefix_condition():
+    source, plan, _ = example('If the permit is active, Registry may file notice.')
+    rows = _conditioned_scores(plan, object_present=True)
+    scores = rows[0]['scores']
+    for head in ('start_logits', 'end_logits'):
+        scores[head]['actor'] = [
+            {'permit': 90., 'Registry': 30.}.get(token['text'], -20.) for token in scores['tokens']]
+    report = checked.propose_source_conditioned_flat_candidates(
+        source, plan, rows, expected_plan_sha256=plan['plan_sha256'], top_k=1, candidate_limit=1)
+    clause, = report['clauses']
+    prediction, = [proposal['clause_prediction'] for proposal in clause['proposals']]
+    assert prediction['rule']['actor'] == 'Registry'
+    assert prediction['rule']['conditions'] == ['the permit is active']
+
+
 def test_source_conditioning_rebases_attached_qualifier_to_second_occurrence():
     source, plan, _ = _flat_phrase_inputs([
         ('Registry shall file notice.', {'modality': 'O'}),

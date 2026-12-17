@@ -231,7 +231,7 @@ def propose_joint_span_candidates(source_text, scores, *, top_k=8, max_search_no
 
 def propose_conditioned_joint_span_candidates(
     source_text, scores, *, modality, qualifier_spans, top_k=8, max_search_nodes=50000,
-    candidate_limit=4, object_presence_alternatives=False
+    candidate_limit=4, object_presence_alternatives=False, role_slots=None
 ):
     """Propose a roster with exact caller-supplied modality and qualifier cues.
 
@@ -239,7 +239,8 @@ def propose_conditioned_joint_span_candidates(
     fix absence, or a list containing one exact token-aligned half-open
     character interval. That interval is scored from the saved heads and
     searched as a singleton, even when outside the learned top-k.
-    Actor, action and copied object spans keep their learned domains. The
+    Optional caller-provided role slots restrict actor, action and object
+    coordinates before learned top-k truncation, with scores unchanged. The
     object alternative option requires two or more roster slots. It reserves
     one for each feasible presence branch and uses the remaining slots for
     the highest-scoring choices. Both branches share the node budget. An
@@ -253,7 +254,7 @@ def propose_conditioned_joint_span_candidates(
              "candidate_limit must be at least 2 for object presence alternatives")
     return _select(source_text, scores, top_k, max_search_nodes, candidate_limit,
                    conditioning=(modality, qualifier_spans),
-                   object_presence_alternatives=object_presence_alternatives)
+                   object_presence_alternatives=object_presence_alternatives, role_slots=role_slots)
 
 
 def _bind_conditioning(scores, modality, qualifier_spans):
@@ -293,6 +294,53 @@ def _span_diagnostics(source, tokens, present, selection):
             for field in FIELDS}
 
 
+def _bind_role_slots(source, slots):
+    """Check the closed, clause-local geometry supplied by the source owner."""
+    _keys(slots, ("actor_end", "actor_exclusions", "action_start", "action_ends", "object_end"),
+          "source role slots")
+    actor_end, action_start, object_end = (
+        slots[key] for key in ("actor_end", "action_start", "object_end"))
+    _require(all(type(point) is int for point in (actor_end, action_start, object_end))
+             and 0 <= actor_end <= action_start <= object_end <= len(source),
+             "source role slot bounds must be ordered character offsets")
+    ends = slots["action_ends"]
+    _require(type(ends) is list and len(ends) <= 256, "bounded source action ends required")
+    _require(all(type(end) is int and action_start < end <= object_end for end in ends)
+             and ends == sorted(set(ends)), "source action ends must be unique and ordered")
+    exclusions = slots["actor_exclusions"]
+    _require(type(exclusions) is list and len(exclusions) <= 256, "bounded actor exclusions required")
+    _require(all(type(pair) is list and len(pair) == 2 and all(type(point) is int for point in pair)
+                 and 0 <= pair[0] < pair[1] <= actor_end for pair in exclusions),
+             "source actor exclusions must be nonempty character intervals")
+    return {**slots, "action_ends": list(ends), "actor_exclusions": [list(pair) for pair in exclusions]}
+
+
+def _restrict_role_rankings(rankings, tokens, slots, pinned, top_k):
+    fixed_spans = [(left, right) for _, left, right in pinned.values()]
+
+    def restrict(field, eligible):
+        if field not in rankings:
+            return
+        selected = [span for span in rankings[field][0]
+                    if eligible(tokens[span[1]]["start"], tokens[span[2]]["end"])
+                    and not any(left <= span[2] and span[1] <= right for left, right in fixed_spans)]
+        margin = _f32(selected[0][0] - selected[1][0], "span margin") if len(selected) > 1 else None
+        rankings[field] = selected, margin
+
+    def actor(start, end):
+        return end <= slots["actor_end"] and not any(
+            start < right and left < end for left, right in slots["actor_exclusions"])
+
+    action_ends = set(slots["action_ends"])
+    restrict("actor", actor)
+    restrict("action", lambda start, end: start == slots["action_start"] and end in action_ends)
+    # Every retained action has the same start. Any object starting before the
+    # shortest retained action ends would conflict with the entire action domain.
+    earliest_object = min((tokens[span[2]]["end"] for span in rankings["action"][0][:top_k]),
+                          default=slots["object_end"])
+    restrict("object", lambda start, end: earliest_object <= start and end <= slots["object_end"])
+
+
 def _domain_summary(domains, rankings):
     candidate_summary = {}
     for field, candidates in domains.items():
@@ -318,6 +366,9 @@ def _search_state():
 
 
 def _search_domains(domains, keep, max_search_nodes, search):
+    if any(not candidates for candidates in domains.values()):
+        search["completed"] = True
+        return []
     fields = tuple(domains)
     ranked = []
 
@@ -357,20 +408,19 @@ def _search_domains(domains, keep, max_search_nodes, search):
     return ranked
 
 
-def _propose_object_alternatives(source, tokens, modality, present, rankings, presence_logits, result):
+def _propose_object_alternatives(source, tokens, modality, present, domains, best_object_span, presence_logits, result):
     alternatives = result["object_presence_alternatives"]
     search = result["search"]
     limit = result["candidate_limit"]
     node_limit = result["max_search_nodes"]
-    best_object_span = rankings["object"][0][0][0]
     choices = []
     leaders = set()
     for branch in alternatives["branches"]:
         object_present = branch["object_present"]
         branch_presence = {**present, "object": object_present}
-        domains = {field: rankings[field][0][:result["top_k"]] for field in FIELDS if branch_presence[field]}
+        branch_domains = {field: candidates for field, candidates in domains.items() if branch_presence[field]}
         branch_search = branch["search"]
-        ranked = _search_domains(domains, limit + 1, node_limit - search["visited_nodes"], branch_search)
+        ranked = _search_domains(branch_domains, limit + 1, node_limit - search["visited_nodes"], branch_search)
         for metric in ("visited_nodes", "conflict_nodes", "bound_pruned_nodes", "feasible_assignments"):
             search[metric] += branch_search[metric]
         if branch_search["budget_exhausted"]:
@@ -428,7 +478,7 @@ def _propose_object_alternatives(source, tokens, modality, present, rankings, pr
 
 
 def _select(source_text, scores, top_k, max_search_nodes, candidate_limit, *, conditioning=None,
-            object_presence_alternatives=False):
+            object_presence_alternatives=False, role_slots=None):
     _require(type(top_k) is int and 1 <= top_k <= MAX_TOP_K, "top_k must be between 1 and 16")
     _require(type(max_search_nodes) is int and 1 <= max_search_nodes <= MAX_SEARCH_NODES,
              "max_search_nodes must be between 1 and 50000")
@@ -436,6 +486,9 @@ def _select(source_text, scores, top_k, max_search_nodes, candidate_limit, *, co
     tokens = clean["tokens"]
     if conditioning is not None:
         bound_conditioning, pinned = _bind_conditioning(clean, *conditioning)
+        if role_slots is not None:
+            role_slots = _bind_role_slots(source_text, role_slots)
+            bound_conditioning["role_slots"] = role_slots
     modality_index, modality_margin = _choice(clean["modality_logits"])
     decisions = {"modality": MODALITIES[modality_index], "modality_logit_margin": modality_margin,
                  "facets": {}}
@@ -471,6 +524,10 @@ def _select(source_text, scores, top_k, max_search_nodes, candidate_limit, *, co
                 rankings[field] = ([pinned[field]], None)
     if object_presence_alternatives and "object" not in rankings:
         rankings["object"] = _rank_spans(clean, "object")
+    if object_presence_alternatives:
+        best_object_span = rankings["object"][0][0][0]
+    if role_slots is not None:
+        _restrict_role_rankings(rankings, tokens, role_slots, pinned, top_k)
     domains = {field: rankings[field][0][:top_k] for field in FIELDS
                if present[field] or (object_presence_alternatives and field == "object")}
     candidate_summary = _domain_summary(domains, rankings)
@@ -495,15 +552,19 @@ def _select(source_text, scores, top_k, max_search_nodes, candidate_limit, *, co
     if conditioning is not None:
         if object_presence_alternatives:
             bound_conditioning["object_presence_alternatives"] = True
+        domain_scope = "exact_conditioning"
+        if role_slots is not None:
+            domain_scope += "_with_source_role_slots"
+        if object_presence_alternatives:
+            domain_scope += "_with_both_object_presence_branches"
         result.update(schema=CONDITIONED_ROSTER_SCHEMA, origin=CONDITIONED_ROSTER_ORIGIN,
                       conditioning=bound_conditioning, conditioning_sha256=hashlib.sha256(_raw(bound_conditioning)).hexdigest(),
-                      search_domain_scope="exact_conditioning")
+                      search_domain_scope=domain_scope)
     if object_presence_alternatives:
         presence_logits = clean["presence_logits"]["object"]
         object_decision = decisions["facets"]["object"]
         object_decision.update(learned_present=present["object"], present=None, origin="enumerated_object_presence")
         result.update(schema=OBJECT_ALTERNATIVES_SCHEMA,
-                      search_domain_scope="exact_conditioning_with_both_object_presence_branches",
                       objective="span_sum_minus_best_object_span_if_present_plus_centered_object_presence_logit/v1",
                       object_presence_alternatives={
                           "learned_argmax_object_present": present["object"],
@@ -519,7 +580,7 @@ def _select(source_text, scores, top_k, max_search_nodes, candidate_limit, *, co
 
     if object_presence_alternatives:
         return _propose_object_alternatives(source_text, tokens, decisions["modality"], present,
-                                            rankings, presence_logits, result)
+                                            domains, best_object_span, presence_logits, result)
 
     # Keep the runner-up for the single rule and one extra for the roster cutoff.
     keep = candidate_limit + 1 if roster else 2
