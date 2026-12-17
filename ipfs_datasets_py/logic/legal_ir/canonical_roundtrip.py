@@ -37,6 +37,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     CANONICAL_STRUCTURED_TEXT_COMPILER_INTERFACE,
     IMPLEMENTATION_REPRESENTATIVE_ARM_ID,
     IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID,
+    MAX_ATOM_CHARS,
     SELECTED_CONSTRUCTOR_INTERFACE,
     SELECTED_REALIZER_INTERFACE,
     SOURCE_WITHHELD_DECOMPILER_CONFIG,
@@ -174,9 +175,12 @@ def _t1_request(ir: CanonicalRoundTripIR, policy_cid: str) -> DecompilerRequest:
 
 def _l2_request(request: CompilerRequest, text: str) -> CompilerRequest:
     """Use the original compiler settings on exactly the realized text."""
+    request_id = f"{request.request_id}:l2"
+    if len(request_id) > MAX_ATOM_CHARS:
+        request_id = f"l2:{request.request_cid}"
     return CompilerRequest(
         source_text=text,
-        request_id=f"{request.request_id}:l2",
+        request_id=request_id,
         atom_vocabulary=request.atom_vocabulary,
         policy_cid=request.policy_cid,
         allow_explicit_partial=request.allow_explicit_partial,

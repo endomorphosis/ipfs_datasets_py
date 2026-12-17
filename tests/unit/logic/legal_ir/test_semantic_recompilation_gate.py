@@ -15,6 +15,7 @@ from ipfs_datasets_py.logic.bridge.translation import (
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
 from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
+    MAX_ATOM_CHARS,
     CanonicalAtomVocabulary,
     CanonicalErrorCode,
     CanonicalRoundTripIR,
@@ -705,6 +706,43 @@ def test_compiler_result_binds_trace_provenance_and_source_spans(saved, change) 
         assert gate.roundtrip.terminal_stage == "l1_compile"
         assert gate.roundtrip.l1_result is None and gate.roundtrip.t1_result is None
         assert not gate.admitted and gate.receipt is None
+
+@pytest.mark.parametrize("length", [6, MAX_ATOM_CHARS - len(":l2"), MAX_ATOM_CHARS - 2, MAX_ATOM_CHARS],
+                         ids=["short", "last-suffix", "first-overflow", "max-length"])
+def test_roundtrip_compiler_request_id_remains_bounded_at_l2(length):
+    request = measured_parity_compiler_request(
+        "Agency shall publish notice.", request_id="r" * length, atom_vocabulary=_vocabulary(),
+    )
+    cycle = CanonicalSemanticRoundTrip().run(request)
+    assert cycle.status is OperationStatus.SUCCESS
+    assert cycle.t1_result is not None and cycle.t1_result.text is not None
+    assert cycle.l2_result is not None
+
+    expected_id = request.request_id + ":l2"
+    if len(expected_id) > MAX_ATOM_CHARS:
+        expected_id = f"l2:{request.request_cid}"
+    expected_l2 = replace(request, request_id=expected_id, source_text=cycle.t1_result.text)
+    assert cycle.l2_result.request_cid == expected_l2.request_cid
+    assert cycle.l2_result.provenance["source_cid"] == cycle.t1_result.text_cid
+    wire = cycle.to_dict()
+    assert CanonicalSemanticRoundTripResult.from_dict(wire, expected_request=request).to_dict() == wire
+
+
+def test_roundtrip_l2_overflow_ids_separate_full_original_requests_and_legacy_suffix():
+    request = measured_parity_compiler_request(
+        "Agency shall publish notice.", request_id="r" * MAX_ATOM_CHARS, atom_vocabulary=_vocabulary(),
+    )
+    requests = (
+        request,
+        replace(request, request_id=request.request_id[:-1] + "s"),
+        replace(request, request_id=f"l2:{request.request_cid}"),
+    )
+    cycles = [CanonicalSemanticRoundTrip().run(selected) for selected in requests]
+    assert all(cycle.status is OperationStatus.SUCCESS for cycle in cycles)
+    assert all(cycle.t1_result is not None and cycle.l2_result is not None for cycle in cycles)
+    assert len({cycle.t1_result.text_cid for cycle in cycles}) == 1
+    assert len({cycle.l2_result.request_cid for cycle in cycles}) == len(requests)
+
 
 @pytest.mark.parametrize("case", ["matching", "provenance", "component_trace"])
 def test_saved_l2_internal_consistency_without_independent_request(case):

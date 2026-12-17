@@ -891,6 +891,63 @@ __all__.append("score_relational_legal_text_roundtrip")
 
 
 
+def _prepare_civil_deadline_context(anchor_dates, workday_calendar):
+    from datetime import date
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import CivilWorkdayCalendar
+
+    _require(type(anchor_dates) is dict, "explicit anchor date mapping required")
+    _require(workday_calendar is None or type(workday_calendar) is CivilWorkdayCalendar,
+             "explicit civil workday calendar required")
+    anchors = dict(anchor_dates)
+    _require(all(type(name) is str and type(value) is date for name, value in anchors.items()),
+             "anchor dates must map event names to civil dates")
+    return anchors
+
+
+def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import TemporalDeadline, evaluate_civil_deadline
+    from ipfs_datasets_py.logic.legal_ir.extended_contracts import EffectiveFrom, EffectiveThrough, NormV2
+
+    def due_dates_by_statement(ir):
+        result = []
+        for statement_index, statement in enumerate(ir.statements):
+            if type(statement) is not NormV2:
+                continue
+            deadlines = tuple(item for item in statement.temporal if type(item) is TemporalDeadline)
+            if not deadlines:
+                continue
+            # Attachment follows the ordered norm and its unevaluated clauses.
+            # Explicit validity dates have their own independent comparison.
+            remaining = tuple(item for item in statement.temporal
+                              if type(item) not in (TemporalDeadline, EffectiveFrom, EffectiveThrough))
+            attachment = replace(statement, temporal=remaining)
+            for deadline in deadlines:
+                _require(deadline.anchor in anchors, "missing civil date for deadline anchor")
+                due = evaluate_civil_deadline(deadline, anchors[deadline.anchor],
+                                              workday_calendar=workday_calendar)
+                result.append((statement_index, attachment, due.isoformat()))
+        return result
+
+    reference_dates = due_dates_by_statement(reference)
+    candidate_dates = None
+    status = "unsupported_candidate_abstained"
+    if candidate is not None:
+        try:
+            candidate_dates = due_dates_by_statement(candidate)
+        except ValueError:
+            status = "candidate_deadline_unresolved"
+        else:
+            status = "complete_candidate_scored" if reference_dates or candidate_dates else "no_deadlines"
+    return {
+        "status": status,
+        "reference_due_dates": [due for _, _, due in reference_dates],
+        "candidate_due_dates": None if candidate_dates is None else [due for _, _, due in candidate_dates],
+        "due_dates_exact": (None if candidate_dates is None or status == "no_deadlines"
+                            else candidate_dates == reference_dates),
+    }
+
+
 def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
         anchor_dates, workday_calendar=None, original_text=None):
     """Score controlled deadline prose and its due dates in one declared context.
@@ -903,69 +960,30 @@ def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
     failures keep the reconstruction measurements and leave date agreement
     unresolved. The support and abstention counts describe prose reconstruction.
     """
-    from dataclasses import replace
-    from datetime import date
-
-    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import (
-        CivilWorkdayCalendar, TemporalDeadline, evaluate_civil_deadline,
-    )
-    from ipfs_datasets_py.logic.legal_ir.extended_contracts import ExtendedDeadlineLegalIR, NormV2
+    from ipfs_datasets_py.logic.legal_ir.extended_contracts import ExtendedDeadlineLegalIR
     from ipfs_datasets_py.logic.legal_ir.extended_decompiler import TYPED_DEADLINE_PROSE_PROFILE
 
     _require(type(reference_ir) is ExtendedDeadlineLegalIR, "typed deadline legal IR required")
     _require(type(candidate_text) is str, "candidate prose text required")
     _require(original_text is None or type(original_text) is str, "optional original source text required")
-    _require(type(anchor_dates) is dict, "explicit anchor date mapping required")
-    _require(workday_calendar is None or type(workday_calendar) is CivilWorkdayCalendar,
-             "explicit civil workday calendar required")
-    anchors = dict(anchor_dates)
-    _require(all(type(name) is str and type(value) is date for name, value in anchors.items()),
-             "anchor dates must map event names to civil dates")
-
-    def due_dates_by_statement(ir):
-        result = []
-        for statement_index, statement in enumerate(ir.statements):
-            if type(statement) is not NormV2:
-                continue
-            deadlines = tuple(item for item in statement.temporal if type(item) is TemporalDeadline)
-            if not deadlines:
-                continue
-            remaining = tuple(item for item in statement.temporal if type(item) is not TemporalDeadline)
-            attachment = replace(statement, temporal=remaining)
-            for deadline in deadlines:
-                _require(deadline.anchor in anchors, "missing civil date for deadline anchor")
-                due = evaluate_civil_deadline(deadline, anchors[deadline.anchor],
-                                              workday_calendar=workday_calendar)
-                result.append((statement_index, attachment, due.isoformat()))
-        return result
-
+    anchors = _prepare_civil_deadline_context(anchor_dates, workday_calendar)
     profile = TYPED_DEADLINE_PROSE_PROFILE
     reference, candidate, reference_prose, candidate_prose, measurements = _compile_extended_roundtrip(
         reference_ir, candidate_text, profile=profile, original_text=original_text)
-    reference_dates = due_dates_by_statement(reference)
-    _require(bool(reference_dates), "reference must contain at least one evaluable deadline")
-    candidate_dates = None
-    status = "unsupported_candidate_abstained"
-    if candidate is not None:
-        try:
-            candidate_dates = due_dates_by_statement(candidate)
-        except ValueError:
-            status = "candidate_deadline_unresolved"
-        else:
-            status = "complete_candidate_scored"
+    deadline = _score_civil_deadlines(reference, candidate, anchors=anchors, workday_calendar=workday_calendar)
     return {
         "schema": "legal-civil-deadline-text-roundtrip-score/v1",
         "profile": profile,
-        "status": status,
+        "status": deadline["status"],
         "input_count": 1, "supported_count": int(candidate is not None),
         "abstention_count": int(candidate is None),
         "normalized_reference_prose": reference_prose,
         "normalized_candidate_prose": candidate_prose,
-        "reference_due_dates": [due for _, _, due in reference_dates],
-        "candidate_due_dates": None if candidate_dates is None else [due for _, _, due in candidate_dates],
+        "reference_due_dates": deadline["reference_due_dates"],
+        "candidate_due_dates": deadline["candidate_due_dates"],
         "measurements": {
             **measurements,
-            "due_dates_exact": None if candidate_dates is None else candidate_dates == reference_dates,
+            "due_dates_exact": deadline["due_dates_exact"],
             "semantic_equivalence_verified": False,
             "source_correspondence_verified": False,
             "proof_validity_verified": False,
@@ -1007,15 +1025,18 @@ def _compile_extended_roundtrip(reference_ir, candidate_text, *, profile, origin
 
 
 def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
-        as_of_date, original_text=None):
+        as_of_date, original_text=None, anchor_dates=None, workday_calendar=None):
     """Score explicit inclusive norm date bounds reconstructed from controlled prose.
 
-    Date comparisons follow reconstruction. They measure only the typed bounds
-    and the statement carrying them at the specified civil date.
+    Explicit anchor dates also enable civil deadline comparison in the same
+    reconstruction. Each comparison attaches its own qualifiers to the
+    ordered norm. The inverse receives just the candidate prose and the
+    fixed profile. Textual and legal equivalence require separate evidence.
     """
     from dataclasses import replace
     from datetime import date
 
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import TemporalDeadline
     from ipfs_datasets_py.logic.legal_ir.extended_contracts import (
         EffectiveFrom, EffectiveThrough, ExtendedEffectiveDateLegalIR, NormV2,
     )
@@ -1025,6 +1046,10 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
     _require(type(candidate_text) is str, "candidate prose text required")
     _require(original_text is None or type(original_text) is str, "optional original source text required")
     _require(type(as_of_date) is date, "exact civil as-of date required")
+    _require(workday_calendar is None or anchor_dates is not None,
+             "workday calendar requires explicit deadline anchor dates")
+    anchors = (None if anchor_dates is None else
+               _prepare_civil_deadline_context(anchor_dates, workday_calendar))
     profile = EFFECTIVE_DATE_PROSE_PROFILE
     reference, candidate, reference_prose, candidate_prose, measurements = _compile_extended_roundtrip(
         reference_ir, candidate_text, profile=profile, original_text=original_text)
@@ -1043,7 +1068,7 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
                 elif type(bound) is EffectiveThrough:
                     observation.update(effective_through=bound.effective_through,
                                        not_ended_on_as_of=bound.has_not_ended_on(as_of_date))
-                else:
+                elif anchors is None or type(bound) is not TemporalDeadline:
                     remaining.append(bound)
             if len(observation) == 1:
                 continue
@@ -1086,6 +1111,16 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
             and windows(candidate_dates) == windows(reference_dates)
         )
 
+    deadline_fields = {}
+    if anchors is not None:
+        deadline = _score_civil_deadlines(reference, candidate, anchors=anchors, workday_calendar=workday_calendar)
+        deadline_fields = {
+            "deadline_evaluation_status": deadline["status"],
+            "reference_due_dates": deadline["reference_due_dates"],
+            "candidate_due_dates": deadline["candidate_due_dates"],
+        }
+        date_measurements["due_dates_exact"] = deadline["due_dates_exact"]
+
     return {
         "schema": "legal-effective-date-text-roundtrip-score/v1",
         "profile": profile,
@@ -1097,6 +1132,7 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
         "as_of_date": as_of_date.isoformat(),
         "reference_effective_dates": reference_dates,
         "candidate_effective_dates": candidate_dates,
+        **deadline_fields,
         "measurements": {
             **measurements,
             **date_measurements,
