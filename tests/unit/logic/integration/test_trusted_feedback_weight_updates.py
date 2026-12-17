@@ -2187,3 +2187,169 @@ def test_feedback_envelope_accepts_at_most_one_nested_payload(samples, variant, 
         assert report.block_reasons == {"invalid_feedback": 1}
         after = json.dumps(autoencoder.state.to_dict(), sort_keys=True, allow_nan=False)
         assert after == before
+
+
+def test_ablation_without_selected_training_samples_cannot_authorize_weight_writes(
+    samples,
+) -> None:
+    train, holdout = samples
+    versions = _versions()
+    baseline = {
+        "holdout_id": "scope-boundary",
+        "legal_ir_view_cross_entropy_loss": 0.8,
+        "source_copy_penalty": 0.0,
+        "symbolic_validity_success_rate": 1.0,
+    }
+    candidate = {**baseline, "legal_ir_view_cross_entropy_loss": 0.6}
+    evidence = evaluate_trusted_feedback_ablation(
+        baseline, candidate, heldout_sample_ids=(holdout.sample_id,)
+    )
+    encoder = AdaptiveModalAutoencoder()
+    before = json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False)
+
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        [_hammer(train.sample_id, "no-ablation-training-scope", versions)],
+        {train.sample_id: train},
+        ablation_evidence=evidence,
+        production_weight_writes_enabled=True,
+    )
+
+    assert result.applied_count == 0
+    assert result.block_reasons == {"heldout_ablation_not_passed": 1}
+    assert json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False) == before
+    assert evidence.heldout_benefit is True
+    assert evidence.training_sample_ids == ()
+    assert evidence.production_writes_allowed is False
+    assert evidence.block_reasons == ("training_samples_missing",)
+    assert evidence.to_dict()["production_writes_allowed"] is False
+
+
+@pytest.mark.parametrize(
+    ("form", "expected_reason"),
+    [
+        ("missing", "heldout_ablation_not_passed"),
+        ("empty", "heldout_ablation_not_passed"),
+        ("null", "heldout_ablation_not_passed"),
+        ("mapping", "heldout_ablation_not_passed"),
+        ("string", "heldout_ablation_not_passed"),
+        ("blank", "heldout_ablation_not_passed"),
+        ("other", "sample_not_covered_by_ablation"),
+        ("selected", None),
+    ],
+)
+def test_serialized_ablation_requires_an_explicit_training_sample_scope(
+    samples, form, expected_reason
+) -> None:
+    train, holdout = samples
+    versions = _versions()
+    evidence = _ablation(train.sample_id, holdout.sample_id).to_dict()
+    assert evidence["production_writes_allowed"] is True
+    if form == "missing":
+        del evidence["training_sample_ids"]
+    else:
+        evidence["training_sample_ids"] = {
+            "empty": [],
+            "null": None,
+            "mapping": {train.sample_id: True},
+            "string": train.sample_id,
+            "blank": [train.sample_id, " "],
+            "other": ["another-train-sample"],
+            "selected": [train.sample_id],
+        }[form]
+    encoder = AdaptiveModalAutoencoder()
+    before = json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False)
+
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        [_hammer(train.sample_id, "ablation-training-scope", versions)],
+        {train.sample_id: train},
+        ablation_evidence=evidence,
+        production_weight_writes_enabled=True,
+    )
+
+    if expected_reason is None:
+        assert result.applied_count == 1
+        assert encoder.state.applied_leanstral_guidance_ids == ["ablation-training-scope"]
+        assert json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False) != before
+    else:
+        assert result.applied_count == 0
+        assert result.block_reasons == {expected_reason: 1}
+        assert json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False) == before
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_reason"),
+    [
+        ("resolved-holdout", "ablation_sample_identity_mismatch"),
+        ("conflicting-selector", "ablation_sample_identity_mismatch"),
+        ("conflicting-nested-roster", "heldout_ablation_not_passed"),
+        ("heldout-string-alias", "heldout_ablation_not_passed"),
+        ("agreeing-nested-roster", None),
+    ],
+)
+def test_ablation_receipt_scope_binds_the_resolved_training_sample(
+    samples, case, expected_reason
+) -> None:
+    train, holdout = samples
+    versions = _versions()
+    encoder = AdaptiveModalAutoencoder()
+    before = json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False)
+    feedback = _hammer(train.sample_id, "ablation-resolved-sample", versions)
+    evidence = _ablation(train.sample_id, holdout.sample_id).to_dict()
+    resolved = train
+    if case == "resolved-holdout":
+        resolved = holdout
+    elif case == "conflicting-selector":
+        feedback["training_sample_id"] = holdout.sample_id
+    elif case == "heldout-string-alias":
+        evidence["heldout_sample_ids"] = train.sample_id
+    else:
+        other_id = "other-train-sample" if case == "conflicting-nested-roster" else train.sample_id
+        evidence["trusted_feedback_ablation_evidence"] = _ablation(
+            other_id, holdout.sample_id
+        ).to_dict()
+
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        [feedback],
+        {train.sample_id: resolved},
+        ablation_evidence=evidence,
+        production_weight_writes_enabled=True,
+    )
+
+    if expected_reason is None:
+        assert result.applied_count == 1
+        assert encoder.state.applied_leanstral_guidance_ids == ["ablation-resolved-sample"]
+    else:
+        assert result.applied_count == 0
+        assert result.block_reasons == {expected_reason: 1}
+        assert json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False) == before
+
+
+@pytest.mark.parametrize(
+    ("training_ids", "heldout_ids", "reason"),
+    [
+        ({"train": True}, ("holdout",), "training_sample_ids_invalid"),
+        (("train",), "holdout", "heldout_sample_ids_invalid"),
+        (("train",), (), "heldout_samples_missing"),
+        (("train",), ("train",), "train_holdout_overlap"),
+    ],
+)
+def test_ablation_does_not_report_isolation_without_two_valid_rosters(
+    training_ids, heldout_ids, reason
+) -> None:
+    baseline = {
+        "holdout_id": "diagnostic-holdout",
+        "legal_ir_view_cross_entropy_loss": 0.8,
+        "source_copy_penalty": 0.0,
+        "symbolic_validity_success_rate": 1.0,
+    }
+    evidence = evaluate_trusted_feedback_ablation(
+        baseline,
+        {**baseline, "legal_ir_view_cross_entropy_loss": 0.6},
+        training_sample_ids=training_ids,
+        heldout_sample_ids=heldout_ids,
+    )
+
+    assert evidence.heldout_benefit is True
+    assert evidence.holdout_isolated is False
+    assert evidence.production_writes_allowed is False
+    assert evidence.block_reasons == (reason,)

@@ -990,6 +990,22 @@ The earlier RED6 retains four unintended-update failures, two valid positives an
 
 The isolated follow-up rejects an envelope when both `guidance` and `feedback` contain nonempty mappings. Previously the trainer selected `guidance` and silently dropped a second payload that marked the item held out or rejected. Both cases reproduced an unintended write. The corrected trainer preserves either single-payload form, including an empty alternate mapping. All 185 trainer and 11 causal-ablation software cases passed locally, including the four matching controls. The tests use fictional bounded in-memory updates.
 
+A trusted-feedback write also requires a nonempty set of exact TRAIN sample
+IDs from the ablation receipt. The trainer independently checks the held-out
+set, agrees both sets with any attached causal-report projection, and checks
+the resolved sample against the selected ID before applying a bounded update.
+The metrics producer can report held-out benefit without an explicit TRAIN
+set, with a blocked write decision. Missing or malformed scope is distinct
+from an observed overlap. These checks bind sample IDs; typed proof feedback
+continues to require its separately selected sample content and proof.
+
+The isolated successor passed 214 local software cases, including all 196
+previous cases and 18 added controls. Nine controls reproduced unintended
+single updates before correction. The added cases also retain the prior null
+roster exception, false isolation diagnostics, and valid matching-roster
+controls. The original causal-ablation fixtures still run on isolated clones.
+No additional optimizer, serving or statutory qualification follows.
+
 ## Work-catalog navigation: separate source and software scopes — 2026-11-16
 
 The existing [work-catalog navigator](../work_catalog.py) and its [owning tests](../../../../tests/unit/logic/autoformal/test_autoformal_work_catalog.py) preserve the same owner/evidence index. Static API checks recognize the explicit local-factory return and module tuple export used by the Native live APIs; nested declarations and `__all__` strings alone supply no export binding. `component(id)` and `--component ID` now return nine detached ownership/API/evidence fields. Callers needing notes, historical profiles or unknown supplementary keys must select `component(id, full=True)` or `--component ID --full`; that view preserves the entire original record. Existing list/section access and task `--full` behavior remain unchanged.

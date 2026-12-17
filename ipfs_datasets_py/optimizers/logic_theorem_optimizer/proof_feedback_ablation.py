@@ -202,17 +202,7 @@ class ProofFeedbackAblationReport(_SerializableMapping):
 
     @property
     def production_writes_allowed(self) -> bool:
-        return (
-            bool(self.holdout_id)
-            and bool(self.heldout_sample_ids)
-            and self.fixed_sample_set
-            and self.holdout_isolated
-            and self.heldout_benefit
-            and self.source_copy_guard_passed
-            and self.symbolic_validity_guard_passed
-            and self.metric_guardrails_passed
-            and not self.block_reasons
-        )
+        return self.to_trusted_feedback_ablation_evidence().production_writes_allowed
 
     @property
     def production_weight_writes_allowed(self) -> bool:
