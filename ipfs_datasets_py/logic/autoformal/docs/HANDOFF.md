@@ -3329,6 +3329,8 @@ Phases 3–4 may use reviewed manual targets before Phase 5 succeeds. Model-gene
 
 ## Supervisor goals, parallel execution and full-USCode closure
 
+The existing hyperparameter scheduler treats an explicit trial selection as a unique subset of its current ready work. An empty selection admits no work. Ordinary capacity refusal returns the complete bundles already admitted. If admission raises, the scheduler releases the evaluation, trainer and proof leases that this call has not handed to a worker. Deadline rollback uses the original cleanup window through the resource scheduler. The local controls use private ledgers and simulated GPU readings.
+
 The objective covers the entire pinned US Code source population. The norm/definition/two-use component and 20–40 connected provisions are progressive qualification milestones, not the final corpus boundary. Reuse the existing native `LIR-G000` hierarchy:34 goals,64 tasks,33 parent links and115 task dependencies, including all24 programme parent mappings. The [task-catalog guide](guides/legal_ir_supervisor_task_catalog_20261016.md) owns its activation contract. `BACKLOG.json.supervisor_programme` and each task's `supervisor_execution` provide historical alias/CID links, not a second board or a live task-status projection. Preserve native revisions, dependencies, claims, retries and failed attempts; reading an old initial-ready frontier does not rearm it.
 
 | Existing goal | Parallel preparation and handoff |
