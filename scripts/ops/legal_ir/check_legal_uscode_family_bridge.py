@@ -614,19 +614,38 @@ def _wording_options(terms, *, trailing_guard, include_dcec=False):
     return options
 
 
-def _wording_batches(queries):
-    """Respect both limits on the existing published_quotes request."""
+def _wording_batches(queries, *, shared_scan=False):
+    """Split legacy requests, or refuse an oversized single-pass request."""
+    count, budget = (4096, 2 * 1024**2) if shared_scan else (64, 65536)
     batch, size = [], 0
     for q in queries:
         width = len(q.encode("utf-8"))
         _require(0 < width <= 4096, "ground_wording_too_long")
-        if len(batch) == 64 or size + width > 65536:
+        if len(batch) == count or size + width > budget:
+            _require(not shared_scan, "shared_wording_batch_limit")
             yield batch
             batch, size = [], 0
         batch.append(q)
         size += width
     if batch:
         yield batch
+
+
+def _check_shared_wording_scan(page, batch, partitions):
+    """Require one bound set of literal digests across all corpus replay routes."""
+    expected = _digest([hashlib.sha256(q.encode()).hexdigest() for q in batch])
+    documents = len(partitions.entry_cids_for("train"))
+    routes = [f for f in page["fetch_trace"].get("files", []) if f["route"]["family"] == "corpus"]
+    work = page.get("shared_scan")
+    _require(type(work) is dict and work.get("schema") == "uscode-shared-literal-scan/v1"
+             and work.get("query_digests_sha256") == expected
+             and type(page.get("document_count")) is int and page["document_count"] == documents
+             and all(type(work.get(k)) is int and work[k] >= 0
+                     for k in ("population_rows", "possible_pairs", "filtered_pairs", "exact_checks"))
+             and work["population_rows"] == documents
+             and work["possible_pairs"] == len(batch) * documents == work["filtered_pairs"] + work["exact_checks"]
+             and routes and all(f["verified"] is True and f["route"]["keys"] == [expected]
+                                and f["route"]["reason"] == "replay" for f in routes), "shared_wording_scan_differs")
 
 
 def _check_wording_page(page, batch, local, partitions):
@@ -650,40 +669,50 @@ def _check_wording_page(page, batch, local, partitions):
              "wording_match_count_differs")
 
 
-def recover_indexed_wording(triples, *, release_root, partitions, revision):
+def recover_indexed_wording(triples, *, release_root, partitions, revision, shared_scan=False):
     """Search *all* spellings and withhold ambiguous, missing or partial hits.
 
     Uniqueness is relative to the pinned training population and this closed
     surface vocabulary. This is retrieval with access to the published text.
     It is neither independent generation nor evidence of legal equivalence.
+    With shared_scan, recover up to 1,000 term sets in one literal lookup.
+    Aggregate query and hit limits still apply. No truncation or retry.
     """
-    return _recover_wording(triples, release_root, partitions, revision, trailing_guard=False)
+    return _recover_wording(triples, release_root, partitions, revision, trailing_guard=False,
+                            shared_scan=shared_scan)
 
 
-def recover_guarded_wording(pairs, *, release_root, partitions, revision, include_dcec=False):
+def recover_guarded_wording(pairs, *, release_root, partitions, revision, include_dcec=False, shared_scan=False):
     """Recover a unique full span across every guarded wording in this training split."""
     return _recover_wording(pairs, release_root, partitions, revision, trailing_guard=True,
-                            include_dcec=include_dcec)
+                            include_dcec=include_dcec, shared_scan=shared_scan)
 
 
-def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False):
+def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False,
+                     shared_scan=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     _require(release_root is not None and partitions is not None, "local_root_and_train_split_required")
     families = _review_families(trailing_guard, include_dcec)
-    _require(type(views) in (tuple, list) and 1 <= len(views) <= 64,
-             "expected_1_to_64_pairs" if families == GUARD_FAMILIES else "expected_1_to_64_triples")
+    _require(type(shared_scan) is bool, "shared_scan_boolean_required")
+    limit = 1000 if shared_scan else 64
+    unit = "pairs" if families == GUARD_FAMILIES else "triples"
+    _require(type(views) in (tuple, list) and 1 <= len(views) <= limit, f"expected_1_to_{limit}_{unit}")
     local = dict(repo_id="justicedao/ipfs_uscode", revision=revision, release_root=release_root)
     enumerate_options = guard_wording_options if trailing_guard else ground_wording_options
     options = {"include_dcec": True} if include_dcec else {}
     choices = [enumerate_options(terms, **options) for terms in views]
     queries = dict.fromkeys(text for options in choices for text in options)
-    batches = list(_wording_batches(queries))  # reject any unsearchable option before the first lookup
+    # Validate every spelling and the complete request before the first file read.
+    batches = list(_wording_batches(queries, shared_scan=shared_scan))
+    scan = {"shared_scan": True} if shared_scan else {}
     locations, traces, spans = {}, [], {}
     population = None
     for batch in batches:
-        page = ingest.retrieve_uscode_quotes(batch, **local, train_partitions=partitions, locate_spans=True)
+        page = ingest.retrieve_uscode_quotes(batch, **local, train_partitions=partitions, locate_spans=True, **scan)
         _check_wording_page(page, batch, local, partitions)
+        if shared_scan:
+            _check_shared_wording_scan(page, batch, partitions)
         if population is None:
             population = page["population"]
         _require(population == page["population"], "wording_population_changed")
@@ -694,6 +723,8 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
             locations[q] = loc
         traces.append({"queries_sha256": _digest(batch), "queries": len(batch), "matches": page["match_count"],
                        "locations_sha256": _digest(page["quote_locations"]), "fetch": page["fetch_trace"]})
+        if shared_scan:
+            traces[-1]["shared_scan"] = page["shared_scan"]
 
     rows = []
     for terms, options in zip(views, choices, strict=True):
@@ -725,7 +756,8 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
             "formalized": False, "semantic_acceptance": False}
 
 
-def _review_wording(output, requests, groups, local, partitions, *, trailing_guard=False, include_dcec=False):
+def _review_wording(output, requests, groups, local, partitions, *, trailing_guard=False, include_dcec=False,
+                    shared_scan=False):
     """Freeze only term data, check it against the comparison, then perform lookup."""
     views = []
     families = _review_families(trailing_guard, include_dcec)
@@ -751,6 +783,8 @@ def _review_wording(output, requests, groups, local, partitions, *, trailing_gua
     _require(len(views) * len(families) == len(requests), "wording_term_count_differs")
     terms_ref = evaluation.write(output / "terms.json", views)
     options = {"include_dcec": True} if include_dcec else {}
+    if shared_scan:
+        options["shared_scan"] = True
     answer = recover(evaluation.read(terms_ref), release_root=local["release_root"],
                      partitions=partitions, revision=local["revision"], **options)
     return {"terms": terms_ref, "answer": evaluation.write(output / "wording.json", answer),
@@ -759,7 +793,7 @@ def _review_wording(output, requests, groups, local, partitions, *, trailing_gua
 
 def prepare_indexed_review(quotes, output, *, revision, release_root, partitions, checkpoint,
                            checkpoint_sha256, toolchain, insert_phrases=None, recover_wording=False,
-                           trailing_guard=False, include_dcec=False):
+                           trailing_guard=False, include_dcec=False, shared_scan=False):
     """Search local train parents and prepare review material without executing Lean.
 
     No submitted quote or supplied completion is used as inference text.
@@ -769,6 +803,7 @@ def prepare_indexed_review(quotes, output, *, revision, release_root, partitions
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     _require(type(recover_wording) is bool, "wording_flag_required")
+    _require(type(shared_scan) is bool and (not shared_scan or recover_wording), "shared_scan_requires_wording")
     _review_families(trailing_guard, include_dcec)
     output, pins, local = _open_indexed_review(
         output, revision, release_root, partitions, toolchain, checkpoint_sha256)
@@ -779,7 +814,7 @@ def prepare_indexed_review(quotes, output, *, revision, release_root, partitions
     _require(len(locations) == len(quotes), "quote_scope_differs")
     return _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
                                   checkpoint_sha256, toolchain, recover_wording=recover_wording,
-                                  trailing_guard=trailing_guard, include_dcec=include_dcec)
+                                  trailing_guard=trailing_guard, include_dcec=include_dcec, shared_scan=shared_scan)
 
 
 def _section_page(page, legal_id, entry_cid, offset, limit):
@@ -957,7 +992,8 @@ def _withhold_guard_pairs(decisions, requests, positions):
 
 def prepare_indexed_section_review(legal_id, output, *, revision, release_root, partitions, checkpoint,
                                    checkpoint_sha256, toolchain, entry_cid=None, span_offset=0, span_limit=64,
-                                   recover_wording=False, trailing_guard=False, guard_archive=None, include_dcec=False):
+                                   recover_wording=False, trailing_guard=False, guard_archive=None, include_dcec=False,
+                                   shared_scan=False):
     """Review a bounded page in one train-split section by its published ID.
 
     With a guard archive the separate unfiltered occurrence comparison is
@@ -981,6 +1017,7 @@ def prepare_indexed_section_review(legal_id, output, *, revision, release_root, 
     _require(entry_cid is None or type(entry_cid) is str and re.fullmatch("sha256:[0-9a-f]{64}", entry_cid),
              "section_entry_cid_required")
     _require(type(recover_wording) is bool, "wording_flag_required")
+    _require(type(shared_scan) is bool and (not shared_scan or recover_wording), "shared_scan_requires_wording")
     _review_families(trailing_guard, include_dcec)
     output, pins, local = _open_indexed_review(
         output, revision, release_root, partitions, toolchain, checkpoint_sha256)
@@ -990,12 +1027,13 @@ def prepare_indexed_section_review(legal_id, output, *, revision, release_root, 
     page["section_locations"] = locations
     return _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
                                   checkpoint_sha256, toolchain, section=info, recover_wording=recover_wording,
-                                  trailing_guard=trailing_guard, guard_archive=guard_archive, include_dcec=include_dcec)
+                                  trailing_guard=trailing_guard, guard_archive=guard_archive, include_dcec=include_dcec,
+                                  shared_scan=shared_scan)
 
 
 def _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
                            checkpoint_sha256, toolchain, *, section=None, recover_wording=False, trailing_guard=False,
-                           guard_archive=None, include_dcec=False):
+                           guard_archive=None, include_dcec=False, shared_scan=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     families = _review_families(trailing_guard, include_dcec)
@@ -1042,7 +1080,7 @@ def _finish_indexed_review(output, pins, local, page, locations, partitions, che
     wording = None
     if recover_wording and requests:
         wording = _review_wording(output, requests, groups, local, partitions,
-                                  trailing_guard=trailing_guard, include_dcec=include_dcec)
+                                  trailing_guard=trailing_guard, include_dcec=include_dcec, shared_scan=shared_scan)
     _require((_pins() | _indexed_pins()) == pins, "pilot_or_gate_producer_changed")
     if include_dcec:
         schema = ("legal-uscode-local-guarded-triple-review/v1" if section is None
@@ -1098,6 +1136,8 @@ def main(argv=None):
     parser.add_argument("--insert-phrase", action="append", help="Search all single insertions before review.")
     parser.add_argument("--recover-wording", action="store_true",
                         help="Search the local train split for one exact wording per comparison.")
+    parser.add_argument("--shared-wording-scan", action="store_true",
+                        help="Check all reverse spellings in a single literal scan with --recover-wording.")
     parser.add_argument("--trailing-guard", action="store_true",
                         help="Require one predicted trailing if or unless. Compare deontic FOL and TDFOL.")
     parser.add_argument("--guard-dcec", action="store_true",
@@ -1105,6 +1145,8 @@ def main(argv=None):
     parser.add_argument("--guard-uslm", type=Path, metavar="HOUSE_ZIP",
                         help="For a guarded section, withhold comparisons with independent source alignment warnings.")
     args = parser.parse_args(argv)
+    if args.shared_wording_scan and not args.recover_wording:
+        parser.error("--shared-wording-scan requires --recover-wording")
     if args.guard_dcec and not args.trailing_guard:
         parser.error("--guard-dcec requires --trailing-guard")
     if args.guard_uslm is not None and (args.legal_id is None or not args.trailing_guard):
@@ -1131,6 +1173,8 @@ def main(argv=None):
                        checkpoint_sha256=args.grounded_checkpoint[1], toolchain=args.toolchain,
                        recover_wording=args.recover_wording, trailing_guard=args.trailing_guard,
                        include_dcec=args.guard_dcec)
+        if args.shared_wording_scan:
+            options["shared_scan"] = True
         if args.guard_uslm is not None:
             from ipfs_datasets_py.logic.autoformal.uscode_ingest import _HOUSE_COMPARISON_ARCHIVE
             if not args.guard_uslm.is_file():

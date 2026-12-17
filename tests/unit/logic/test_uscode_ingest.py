@@ -241,3 +241,50 @@ def test_recognized_local_release_needs_no_writable_cache(tmp_path):
     with pytest.raises(QueryIntegrityError, match="manifest.json"):
         search("officer")
     assert not list(tmp_path.iterdir())
+
+
+def test_shared_literal_scan_rejects_conflicts_before_resolving(monkeypatch) -> None:
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    def deny(*args):
+        pytest.fail("lookup before validation")
+
+    monkeypatch.setattr(ingest, "published_uscode_manifest", deny)
+    for shared, phrases in [(1, None), (None, None), ("yes", None), (True, []), (True, ["to"])]:
+        with pytest.raises(ValueError, match="shared_scan"):
+            ingest.retrieve_uscode_quotes(["x"], repo_id="id", revision="r",
+                                          shared_scan=shared, insert_phrases=phrases)
+
+
+def test_shared_lookup_retains_split_and_limits(monkeypatch) -> None:
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from ipfs_datasets_py.processors.legal_data import uscode_query as query
+
+    pin, part, ids = SimpleNamespace(sha256="a"*64), object(), ["c1", "c2"]
+    release = "hf:id@r#manifest-sha256:" + pin.sha256
+    calls = []
+
+    class FakeClient:
+        def __init__(self, resolver, *, limits):
+            assert (limits.max_bytes, limits.max_rows, limits.max_time_ms) == (256 * 1024**2, 5000000, 300000)
+
+        def published_quotes(self, quotes, **options):
+            assert options["manifest"] is pin and options["eligible_entry_cids"] == ids
+            assert options["with_graph"] is True and options["insert_phrases"] is None
+            calls.append(options.get("shared_scan", False))
+            return {"release_id": release, "population": {}, "quotes": quotes}
+
+    def split(token, rid):
+        assert token is part and rid == release
+        return ids, {"split": "train"}
+
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
+    monkeypatch.setattr(ingest, "_training_population", split)
+    monkeypatch.setattr(ingest, "_uscode_resolver", lambda *_: object())
+    monkeypatch.setattr(query, "UscodeQueryClient", FakeClient)
+    for options in ({}, {"shared_scan": True}):
+        page = ingest.retrieve_uscode_quotes(["X"], repo_id="id", revision="r", with_graph=True,
+                                             train_partitions=part, **options)
+        assert page["population"]["split"] == "train" and page["quotes"] == ["X"]
+    assert calls == [False, True]

@@ -652,11 +652,14 @@ def test_no_external_text_or_unchecked_family_can_choose_the_spelling(issue):
     ("mismatch", None), ("query_order", None), ("discarded_query", None), ("route", None), ("alias_conflict", None),
 ])
 @pytest.mark.parametrize("guarded", [False, True])
-def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_path, monkeypatch, scenario, expected, guarded):
+@pytest.mark.parametrize("shared", [False, True])
+def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_path, monkeypatch, scenario, expected,
+                                                                    guarded, shared):
     from types import SimpleNamespace
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     parts = SimpleNamespace(sha256="d"*64, inventory=SimpleNamespace(sha256="e"*64))
+    parts.entry_cids_for = lambda split: ("first", "second", "third")
     revision = "b"*40
     pin = SimpleNamespace(sha256="a"*64)
     monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
@@ -669,6 +672,7 @@ def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_pat
     def search(quotes, **options):
         assert options["revision"] == revision and options["train_partitions"] is parts
         assert options["release_root"] == tmp_path and options["locate_spans"] is True
+        assert options.get("shared_scan", False) is shared
         assert "insert_phrases" not in options
         assert list(quotes) == expected_quotes
         calls.append(quotes)
@@ -692,7 +696,7 @@ def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_pat
             queries.reverse()
         elif scenario == "discarded_query":
             locs.pop()
-        return dict(schema="uscode-published-quotes/v1", normalization="identity",
+        page = dict(schema="uscode-published-quotes/v1", normalization="identity",
                     fetch_trace={"verification_state": "verified", "route_justified": scenario != "route"},
                     queries=queries, quote_locations=locs, manifest_sha256=pin.sha256,
                     match_count=sum(q["occurrences"] for q in queries),
@@ -701,20 +705,36 @@ def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_pat
                     release_id=f"hf:justicedao/ipfs_uscode@{revision}#manifest-sha256:{pin.sha256}",
                     training_qualified=False, legal_authority=False, proof_authority=False)
 
+        if shared:
+            digest = pilot._digest([q["quote_sha256"] for q in queries])
+            page.update(document_count=3, shared_scan=dict(
+                schema="uscode-shared-literal-scan/v1", query_digests_sha256=digest,
+                population_rows=3, possible_pairs=3*len(quotes), exact_checks=4,
+                filtered_pairs=3*len(quotes)-4))
+            page["fetch_trace"]["files"] = [dict(verified=True, route=dict(
+                family="corpus", reason="replay", keys=[digest]))]
+        return page
+
     monkeypatch.setattr(ingest, "retrieve_uscode_quotes", search)
-    options = dict(release_root=tmp_path, partitions=parts, revision=revision)
+    options = dict(release_root=tmp_path, partitions=parts, revision=revision, shared_scan=shared)
     if guarded:
         recover = pilot.recover_guarded_wording
         terms = [_guard_terms("if", "shall"), _guard_terms("if", "must", comma=True)]
     else:
         recover = pilot.recover_indexed_wording
         terms = [_ground_terms("shall"), _ground_terms("must")]
+    if shared and scenario == "one":
+        terms *= 33  # 66 term sets, still only one query per distinct wording
     if expected is None:
         with pytest.raises(ValueError):
             recover(terms, **options)
         return
     answer = recover(terms, **options)
     assert len(calls) == 1 and answer["unique_queries"] == len(expected_quotes)
+    assert len(answer["rows"]) == len(terms) and len(answer["traces"]) == 1
+    assert ("shared_scan" in answer["traces"][0]) is shared
+    if shared:
+        assert answer["traces"][0]["shared_scan"]["possible_pairs"] == 3*len(expected_quotes)
     assert answer["rows"][0] == answer["rows"][1]
     for row in answer["rows"]:
         assert row["status"] == expected and row["terms_sha256"] == pilot._digest(terms[0])
@@ -1602,3 +1622,80 @@ def test_guarded_dcec_uses_boolean_selection_before_output(tmp_path, section, gu
              checkpoint=None, checkpoint_sha256="c"*64, toolchain=TOOLCHAIN, trailing_guard=guard,
              include_dcec=dcec)
     assert not (tmp_path / "new").exists()
+
+
+@pytest.mark.parametrize("issue", [
+    "no_receipt", "schema", "pop", "documents", "pair_count", "filter_count", "bool", "negative", "order",
+    "route", "replay", "missing", "verified",
+])
+def test_shared_scan_requires_matching_work_and_ordered_digest(issue):
+    from types import SimpleNamespace
+
+    queries = ["é season", "test"]
+    digest = pilot._digest([hashlib.sha256(q.encode()).hexdigest() for q in queries])
+    part = SimpleNamespace(entry_cids_for=lambda split: ("first", "second"))
+    row = dict(verified=True, route=dict(family="corpus", reason="replay", keys=[digest]))
+    work = dict(schema="uscode-shared-literal-scan/v1", query_digests_sha256=digest,
+                population_rows=2, possible_pairs=4, filtered_pairs=3, exact_checks=1)
+    page = dict(document_count=2, shared_scan=work, fetch_trace={"files": [row]})
+    pilot._check_shared_wording_scan(page, queries, part)
+    if issue == "no_receipt":
+        page.pop("shared_scan")
+    elif issue == "schema":
+        work["schema"] += "x"
+    elif issue == "pop":
+        work.update(population_rows=3, possible_pairs=6, filtered_pairs=5)
+        page["document_count"] = 3
+    elif issue == "documents":
+        page["document_count"] = True
+    elif issue == "pair_count":
+        work.update(possible_pairs=5, exact_checks=2)
+    elif issue == "filter_count":
+        work["filtered_pairs"] = 2
+    elif issue == "bool":
+        work["exact_checks"] = True
+    elif issue == "negative":
+        work.update(filtered_pairs=5, exact_checks=-1)
+    elif issue == "order":
+        queries.reverse()
+    elif issue == "route":
+        row["route"]["keys"].append(digest)
+    elif issue == "replay":
+        row["route"]["reason"] = "hydrate_hit"
+    elif issue == "missing":
+        page["fetch_trace"]["files"].clear()
+    else:
+        row["verified"] = False
+    with pytest.raises(ValueError, match="shared_wording_scan_differs"):
+        pilot._check_shared_wording_scan(page, queries, part)
+
+
+@pytest.mark.parametrize("kind", ["guard", "ground"])
+def test_shared_recovery_limits_checked_before_io(kind, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *_args, **_kwargs: pytest.fail("index I/O"))
+    name = "guard_wording_options" if kind == "guard" else "ground_wording_options"
+    recover = pilot.recover_guarded_wording if kind == "guard" else pilot.recover_indexed_wording
+    options = dict(release_root="root", revision="r", partitions=object())
+    for n, flag in [(1, 1), (1, "1"), (1, None), (0, True), (65, False), (1001, True)]:
+        with pytest.raises(ValueError):
+            recover([None]*n, shared_scan=flag, **options)
+    for answers in (["λ"*2049], [str(i) for i in range(4097)], ["Z"*4090+str(i) for i in range(516)]):
+        monkeypatch.setattr(pilot, name, lambda _: answers)
+        with pytest.raises(ValueError, match="ground_wording_too_long|shared_wording_batch_limit"):
+            recover([None], shared_scan=True, **options)
+
+
+def test_shared_wording_flag_is_an_explicit_reverse_only_option(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        pilot.main(["--quote", "text", "--toolchain", TOOLCHAIN, "--shared-wording-scan",
+                    "--output", str(tmp_path / "bad")])
+    assert exc.value.code == 2 and "requires --recover-wording" in capsys.readouterr().err
+    opts = dict(revision="b"*40, release_root=tmp_path, partitions=object(), checkpoint=None,
+                checkpoint_sha256="c"*64, toolchain=TOOLCHAIN)
+    for func in (pilot.prepare_indexed_review, pilot.prepare_indexed_section_review):
+        for shared, recover in [(True, False), (1, True), ("no", False), (None, False)]:
+            with pytest.raises(ValueError, match="shared_scan"):
+                func("X", tmp_path / "bad", shared_scan=shared, recover_wording=recover, **opts)
+    assert not (tmp_path / "bad").exists()

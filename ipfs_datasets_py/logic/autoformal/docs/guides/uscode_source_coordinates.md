@@ -176,6 +176,59 @@ structural comparisons in 47 files. All named dependency reports
 were empty. These are literal and structural results. No semantic labels
 or legal conclusions follow from them.
 
+### Share one pass over many possible wordings
+
+Use the existing published files for many independent comparisons in a
+single request. Add `--shared-wording-scan` to a local `--recover-wording`
+review. It changes only the final lookup. Section selection, inference,
+source review and Lean preparation keep their previous behavior. The
+ordinary route remains faster on the small example below.
+
+For a large set of previously prepared comparisons, pass only the
+ordered families, Lean bodies and literal symbol tables. Keep source
+identifiers and original wording out of the question. Use the same
+verified partition and snapshot in each call.
+
+```python
+from scripts.ops.legal_ir.check_legal_uscode_family_bridge import recover_guarded_wording
+
+result = recover_guarded_wording(
+    guarded_triples, revision=revision, release_root=local_root, partitions=parts,
+    include_dcec=True, shared_scan=True,
+)
+trace, = result["traces"]
+print(trace["shared_scan"])
+```
+
+Omit `include_dcec` for pairs. For ground triples without a guard use
+`recover_indexed_wording(..., shared_scan=True)`. Both accept 1–1,000
+sets of views per shared call. Lower-level callers can set `shared_scan`
+on `retrieve_uscode_quotes` or `UscodeQueryClient.published_quotes`.
+This mode accepts at most 4,096 distinct literal queries, 4,096 UTF-8
+bytes each and 2 MiB combined. Insertion search stays separate. The
+1,000-hit and 16 MiB retained-text limits apply to the whole request.
+Use smaller batches if it fails. No partial result chooses a wording.
+
+For each query, up to two complete interior runs of three or more ASCII
+letters select possible matches. A literal occurrence fixes both ends
+of such a run. Queries without one require direct comparison everywhere.
+Exact substring checking alone emits matches, including overlaps. Each
+response records the digest of the ordered list of literal digests,
+all query–document pairs, eliminated pairs and actual substring checks.
+The row budget charges the underlying index rows, the filter inputs
+and every remaining pair. Shared files are still checked in full.
+
+In `ipfs-uscode-shared-wording-20261217`, the same 2,476 alternatives
+over 50,406 training entries returned byte-identical answers for 613
+proposals. One pass charged 61,699,022 file bytes. The earlier 40
+requests charged 2,467,960,880. Two matched local orders took
+12.76–12.77 versus 255.80–256.01 seconds for the public lookup calls.
+For 64 alternatives over 19 proposals the default took 6.42 seconds
+and the shared route took 7.91. These are local observations with the
+operating system cache intact. They establish no transfer speed or
+legal meaning. In a separate ground check all 825 exact answers and
+20 ambiguities survived. Six prior exclusions remained outside lookup.
+
 ## Review one trailing condition or exception
 
 Use `--trailing-guard` on an indexed section or quotation to examine

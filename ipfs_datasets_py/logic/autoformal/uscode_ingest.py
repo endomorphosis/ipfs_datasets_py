@@ -383,18 +383,22 @@ def retrieve_uscode_sections(
 def retrieve_uscode_quotes(
     quotes: Sequence[str], *, repo_id: str, revision: str, release_root: Any | None = None,
     cache_dir: Any | None = None, with_graph: bool = False, train_partitions: Any | None = None,
-    insert_phrases: Sequence[str] | None = None, locate_spans: bool = False,
+    insert_phrases: Sequence[str] | None = None, locate_spans: bool = False, shared_scan: bool = False,
 ) -> dict[str, Any]:
     """Locate unranked literal passages or all single-phrase insertions.
 
     Insertions are candidate reconstructions of incomplete text. An exact
     match locates an occurrence. It does not settle ambiguity or meaning.
 
+    Set shared_scan to search up to 4,096 distinct literals in one
+    verified pass under the same limits. The default accepts 64.
     With locate_spans, quote_locations parallels the inputs and contains a
     selector only for a unique, whole source span in the searched population.
     Re-read the physical row with materialize_uscode_train_spans before use
     in a train-split diagnostic. Nothing here validates semantic fidelity.
     """
+    if type(shared_scan) is not bool or (shared_scan and insert_phrases is not None):
+        raise ValueError("shared_scan must be boolean and requires literal quotes")
     if type(locate_spans) is not bool:
         raise ValueError("locate_spans must be boolean")
     from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
@@ -411,7 +415,8 @@ def retrieve_uscode_quotes(
                          max_nodes=150000, max_edges=225000, max_depth=1, max_time_ms=300000)
     client = UscodeQueryClient(_uscode_resolver(repo_id, revision, release_root, cache_dir), limits=limits)
     page = client.published_quotes(
-        quotes, manifest=manifest, with_graph=with_graph, eligible_entry_cids=entries, insert_phrases=insert_phrases)
+        quotes, manifest=manifest, with_graph=with_graph, eligible_entry_cids=entries, insert_phrases=insert_phrases,
+        **({"shared_scan": True} if shared_scan else {}))
     if page["release_id"] != release_id:
         raise ValueError("quote lookup release changed")
     if selection is not None:

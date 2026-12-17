@@ -1,5 +1,12 @@
 # Current handoff
 
+## Recheck many reverse wordings in one local pass
+
+[Combine literal alternatives](guides/uscode_source_coordinates.md#share-one-pass-over-many-possible-wordings)
+when a large comparison would reread the same files. Evidence
+`ipfs-uscode-shared-wording-20261217` retained every earlier answer
+and ambiguity. Keep the ordinary path for small requests.
+
 ## Check three representations of one indexed proposal
 
 [Reproduce the comparison](guides/uscode_source_coordinates.md#compare-three-guarded-representations)
