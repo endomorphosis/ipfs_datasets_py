@@ -1,6 +1,49 @@
 # Training and experiment history
 
 
+## Check fresh whole-clause reconstruction on frozen decoder heads
+
+Twelve independently authored fictional clauses in six matched pairs
+were held out from the frozen decoder and the 132-source ranker fit.
+The audit found no normalized source overlap across 954 distinct
+texts from 13 declared populations. The existing decoder ran 24
+source-only forwards with unchanged weights. Four policies had one
+selection per source. They shared the same span, roster and search
+limits. The two fitted policies used the same conditioned roster.
+
+| Policy | Compiled and reconstructed | Exact typed rule | Both clauses exact | Mean word-edit loss against authored canonical prose |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary first | 6 / 12 | 2 / 12 | 1 / 6 | 0.6412 |
+| Source-conditioned first | 12 / 12 | 4 / 12 | 1 / 6 | 0.1183 |
+| Frozen supervised fit | 12 / 12 | 7 / 12 | 3 / 6 | 0.0522 |
+| Frozen checked-reward fit | 12 / 12 | 7 / 12 | 3 / 6 | 0.0522 |
+
+Lean built 18 distinct selected rules. The readback staged only
+compiled modules and reproduced all 18 typed rules through controlled
+prose. Reference scoring opened after selections and the build and
+readback receipts were sealed. An abstention incurs unit reconstruction
+loss. The score measures normalized prose and leaves original byte
+restoration separate.
+
+Both fitted policies made identical selections. They kept all four
+exact rules from the first conditioned policy and added three.
+Actor matches increased from ten to twelve, object matches from six
+to seven, and action matches moved from eleven to ten. The five
+remaining sources had exact prepared alternatives in the frozen
+conditioned rosters. A separate reference-informed diagnostic compiled
+and reconstructed all five. These diagnostic alternatives leave the
+held-out counts unchanged.
+
+The first native readback stopped when a one-core parent affinity
+conflicted with the shared scheduler configuration. The resumed
+caller kept the completed first build and ran readback using the
+existing scheduler. The first scorer used a different name for the
+frozen checked-reward arm. The corrected scorer kept all selections
+and build artifacts unchanged.
+
+[Blind comparison and scoped loss](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/blind-whole-clause-source-reconstruction-TuH25gUa/CLOSED-independent-whole-clause-comparison.json) · [Separate reference-informed diagnostic](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/blind-whole-clause-source-reconstruction-TuH25gUa/postscore-reference-informed-native/CLOSED-reference-informed-checked-alternatives.json)
+
+
 ## Verify shorter proof repair with a bounded Lean fallback
 
 The fixed constructive baseline and the frozen checked-feedback

@@ -8472,3 +8472,35 @@ and 16,520 pending requests. The continuation schedule has completed
 2,048 of 4,993 batches. Independent statutory review remains pending.
 
 [Readback, reconstruction controls, and same-plan mixed Lean capture](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-grouped-member-replay-W6oBcUPW/CLOSED-remaining-resume2048-and-mixed-lean-type-capture.json)
+
+## Preserve the boundary between typed counting and temporal denotation
+
+The existing typed exactly-two fixture preserved ordered object,
+event and time roles through the controlled-prose inverse. Adding the
+genuine temporal always operator around that unchanged count
+expression reached explicit refusal in the mixed Lean lowerer and
+the controlled-prose profiles. Appending temporal prose also caused
+the inverse to refuse the input. The separate propositional temporal
+emitter ran its own source preparation. An exact joint route still
+requires a typed interpretation of traces for the bound event and
+time roles, plus a matching inverse and independent preservation
+statement. This experiment ran the pure preparation path.
+
+[Exact positive control and joint refusals](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/current-count-temporal-role-compatibility-28Xf3CEV/CLOSED-joint-count-temporal-role-existing-profile-refusal.json)
+
+## Verify the official review census through batch 2,560
+
+The same pinned OLRC writer completed another 512 batches without
+changing the plan or its four-batch read groups. The continuation
+reader verified the 2,048 earlier receipt hashes and reopened all
+512 new bundles. This adds 4,061 measured document anchors, 42,529
+paired spans, and 16,288 pending review requests.
+
+Documentary preparation now covers 28,885 of 50,181 distinct anchors
+in the selected official plan. The cumulative prepared population has
+239,231 paired source spans and 104,436 pending review requests.
+The continuation schedule has completed 2,560 of its 4,993 batches.
+Independent statutory review and verified Lean coverage of this
+population remain pending.
+
+[Exact corpus readback and frozen whole-clause experiment](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-grouped-member-replay-W6oBcUPW/CLOSED-remaining-resume2560-and-independent-whole-clause-reconstruction.json)
