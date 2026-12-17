@@ -101,11 +101,10 @@ def prepare_qualified_legal(rows, *, toolchain):
             body = result["lean_body"]
             if old._REFUSED.search(body):
                 raise ValueError("refused Lean keyword or placeholder in emitted source")
-            if result["lowering_details"]["supported_family_profile"] == "deontic/" + bridge.EFFECTIVE_PROFILE:
-                for path, digest in result["producer_pins"].items():
-                    if path in producer_pins and producer_pins[path] != digest:
-                        raise ValueError("calendar gate producer pins conflict")
-                producer_pins.update(result["producer_pins"])
+            for path, digest in result["producer_pins"].items():
+                if path in producer_pins and producer_pins[path] != digest:
+                    raise ValueError("calendar gate producer pins conflict")
+            producer_pins.update(result["producer_pins"])
             module = f"LegalCalendar.Candidate{index:04d}"
             content = f"import LegalCalendar.Prelude\nnamespace {module}\n{body}\nend {module}\n"
             files[module.replace(".", "/") + ".lean"] = content

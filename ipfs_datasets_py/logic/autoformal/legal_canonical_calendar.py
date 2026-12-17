@@ -202,7 +202,7 @@ def _rule_temporals(rule):
     return bounds, deadline
 
 
-def _compile_typed_calendar_source(source_text):
+def _compile_calendar_source(source_text, *, quoted_absolute=False):
     pins = _effective_producer_pins()
     from ..TDFOL import compiler_repairs
     from ..legal_ir import extended_compiler, extended_contracts, extended_decompiler
@@ -211,32 +211,23 @@ def _compile_typed_calendar_source(source_text):
     if any(Path(module.__file__).resolve() != path.resolve()
            for module, path in zip(modules, _effective_paths(), strict=True)):
         raise ValueError("effective-date source producer import path differs")
-    typed = extended_compiler.compile_extended(
-        source_text, profile=extended_decompiler.EFFECTIVE_DATE_PROSE_PROFILE)
-    if typed is None:
+    if quoted_absolute:
+        typed = extended_compiler.compile_extended(source_text)
+    else:
         typed = extended_compiler.compile_extended(
-            source_text, profile=extended_decompiler.TYPED_DEADLINE_PROSE_PROFILE)
+            source_text, profile=extended_decompiler.EFFECTIVE_DATE_PROSE_PROFILE)
+        if typed is None:
+            typed = extended_compiler.compile_extended(
+                source_text, profile=extended_decompiler.TYPED_DEADLINE_PROSE_PROFILE)
     if _effective_producer_pins() != pins:
         raise ValueError("effective-date source producer pins changed during replay")
     return typed
 
 
-def _typed_calendar_source_candidate(source_text, candidate_id):
-    if type(source_text) is not str or not source_text.strip():
-        raise ValueError("bounded nonblank full source required")
-    try:
-        source_raw = source_text.encode("utf-8")
-    except UnicodeError as error:
-        raise ValueError("valid effective-date UTF-8 source required") from error
-    if len(source_raw) > previous.MAX_SOURCE_BYTES:
-        raise ValueError("bounded nonblank full source required")
-    typed = _compile_typed_calendar_source(source_text)
+def _calendar_source_projection(typed):
     from ..legal_ir import extended_contracts
     from ..TDFOL.compiler_repairs import TemporalDeadline, render_temporal_deadline
 
-    if type(typed) not in (extended_contracts.ExtendedEffectiveDateLegalIR,
-                           extended_contracts.ExtendedDeadlineLegalIR):
-        raise ValueError("exact controlled effective-date source required")
     rules, source_occurrences = [], {}
     for source_index, statement in enumerate(typed.statements):
         if type(statement) is not extended_contracts.NormV2 or statement.scope:
@@ -268,6 +259,59 @@ def _typed_calendar_source_candidate(source_text, candidate_id):
         source_occurrences.setdefault(previous._wire(canonical_rule), deque()).append(source_index)
     canonical = contracts.CanonicalRoundTripIR.from_dict({"rules": rules}).to_dict()
     source_order = [source_occurrences[previous._wire(rule)].popleft() for rule in canonical["rules"]]
+    return canonical, source_order
+
+
+def _check_quoted_absolute_source(candidate):
+    """Use a detached snapshot when replaying an absolute calendar source."""
+    if type(candidate) is not dict:
+        return candidate, None
+    text = candidate.get("source_text")
+    offered_absolute = _has_calendar(candidate)
+    if (type(text) is not str or len(text) > previous.MAX_SOURCE_BYTES
+            or not text.startswith(("Norm: ", "Definition: ", "Policy: "))
+            or (" Temporal: " not in text and not offered_absolute)):
+        return candidate, None
+    try:
+        if len(text.encode("utf-8")) > previous.MAX_SOURCE_BYTES:
+            return candidate, None
+    except UnicodeError:
+        return candidate, None
+    pins = _effective_producer_pins()
+    typed = _compile_calendar_source(text, quoted_absolute=True)
+    from ..legal_ir.extended_contracts import NormV2
+
+    if typed is None or not (offered_absolute or any(
+        type(rule) is NormV2 and any(type(literal) is str and _CALENDAR.fullmatch(literal)
+                                     for literal in rule.temporal)
+        for rule in typed.statements
+    )):
+        return candidate, None
+    canonical, _ = _calendar_source_projection(typed)
+    checked = _candidate(candidate)
+    if checked["source_text"] != text or checked["canonical_ir"] != canonical:
+        raise ValueError("absolute calendar source replay differs from the canonical candidate")
+    if _effective_producer_pins() != pins:
+        raise ValueError("absolute calendar source producer pins changed during replay")
+    return checked, pins
+
+
+def _typed_calendar_source_candidate(source_text, candidate_id):
+    if type(source_text) is not str or not source_text.strip():
+        raise ValueError("bounded nonblank full source required")
+    try:
+        source_raw = source_text.encode("utf-8")
+    except UnicodeError as error:
+        raise ValueError("valid effective-date UTF-8 source required") from error
+    if len(source_raw) > previous.MAX_SOURCE_BYTES:
+        raise ValueError("bounded nonblank full source required")
+    typed = _compile_calendar_source(source_text)
+    from ..legal_ir import extended_contracts
+
+    if type(typed) not in (extended_contracts.ExtendedEffectiveDateLegalIR,
+                           extended_contracts.ExtendedDeadlineLegalIR):
+        raise ValueError("exact controlled effective-date source required")
+    canonical, source_order = _calendar_source_projection(typed)
     candidate = _candidate({"candidate_id": candidate_id, "source_text": source_text,
         "source_sha256": hashlib.sha256(source_raw).hexdigest(), "canonical_ir": canonical},
         effective=True)
@@ -399,6 +443,8 @@ def interpretation_skeleton(candidate):
     """Return unfilled explicit calendar choices with exact source identity."""
     producer_pins()
     effective = _has_typed_calendar_source(candidate)
+    if not effective:
+        candidate, _ = _check_quoted_absolute_source(candidate)
     if not effective and not _has_calendar(candidate):
         return previous.interpretation_skeleton(candidate)
     try:
@@ -548,10 +594,13 @@ def prepare_canonical_qualified(candidate, interpretation):
     producer_pins()
     explicit = type(interpretation) is dict and interpretation.get("schema") == EFFECTIVE_INTERPRETATION_SCHEMA
     effective = explicit or _has_typed_calendar_source(candidate)
+    absolute_pins = None
+    if not effective:
+        candidate, absolute_pins = _check_quoted_absolute_source(candidate)
     if not effective and not _has_calendar(candidate):
         return previous.prepare_canonical_qualified(candidate, interpretation)
     try:
-        pins = _effective_producer_pins() if effective else producer_pins()
+        pins = _effective_producer_pins() if effective else (absolute_pins or producer_pins())
         candidate, typed_source = _checked_calendar_candidate(candidate, effective)
         projection, mapping, source_ref = previous._mapping(candidate)
         skeleton = _interpretation_skeleton(candidate, projection, mapping, typed_source)
@@ -653,8 +702,8 @@ def prepare_canonical_qualified(candidate, interpretation):
                 lowered["assumptions"].append(
                     "An authored inclusive end limits rule activation at the evaluation origin. "
                     "Any separately declared deadline still governs its own witness interval.")
-            if _effective_producer_pins() != pins:
-                raise ValueError("effective-date source or lowering producer pins changed")
+        if (effective or absolute_pins) and _effective_producer_pins() != pins:
+            raise ValueError("calendar source or lowering producer pins changed")
         if previous._wire(interpretation) != interpretation_wire:
             raise ValueError("calendar interpretation changed during qualification")
         selected_interpretation = json.loads(interpretation_wire)
@@ -670,7 +719,8 @@ def prepare_canonical_qualified(candidate, interpretation):
             "native_projection": projection, "interpretation": selected_interpretation, "declaration_scope": DECLARATION_SCOPE,
             "qualified_projection": {"projection_id": projection["projection_id"] + profile_path,
                 "logic_family": "deontic", "profile": profile, "payload": payload, "producer_id": __name__},
-            "lean_body": "\n".join(lines), "lowering_details": lowered, "producer_pins": pins if effective else producer_pins(),
+            "lean_body": "\n".join(lines), "lowering_details": lowered,
+            "producer_pins": pins if effective or absolute_pins else producer_pins(),
             "source_semantics_verified": False, "source_text_inference_executed": False, "admitted": False}))
     except (KeyError, IndexError, TypeError, UnicodeError, RecursionError) as error:
         raise ValueError("invalid calendar candidate or explicit interpretation") from error

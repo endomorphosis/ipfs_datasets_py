@@ -26,7 +26,10 @@ def candidate(literal="before 2000-03-01", *, conditions=(), exceptions=(), moda
 
 
 def interpreted(row):
-    value = calendar.interpretation_skeleton(row)
+    return _filled_calendar_interpretation(calendar.interpretation_skeleton(row))
+
+
+def _filled_calendar_interpretation(value):
     for declaration in value["formulas"]:
         declaration.update(activation_scope="all_conditions_at_evaluation_origin", exception_scope="activation_time_waiver")
         for binding in declaration["conditions"] + declaration["exceptions"]:
@@ -130,6 +133,137 @@ def test_noncalendar_routing_does_not_invent_missing_temporal_or_change_old_resu
         declaration = interpreted(row)
         assert calendar.interpretation_skeleton(row) == previous.interpretation_skeleton(row)
         assert calendar.prepare_canonical_qualified(row, declaration) == previous.prepare_canonical_qualified(row, declaration)
+
+
+_CONTROLLED_ABSOLUTE_NORM = (
+    'Norm: "agency" must "retain" "record". '
+    'Conditions: "requested". Exceptions: "emergency". '
+    'Temporal: "before 2000-03-01".'
+)
+
+
+def controlled_absolute_candidate(literal="before 2000-03-01", *, conditions=("requested",)):
+    row = candidate(literal, conditions=conditions, exceptions=("emergency",))
+    row["source_text"] = _CONTROLLED_ABSOLUTE_NORM
+    row["source_sha256"] = hashlib.sha256(row["source_text"].encode()).hexdigest()
+    return row
+
+
+@pytest.mark.parametrize("entry", ["skeleton", "qualification", "gate"])
+@pytest.mark.parametrize(("literal", "conditions", "source_text"), [
+    pytest.param("", ("requested",), _CONTROLLED_ABSOLUTE_NORM, id="omitted"),
+    pytest.param("before 2000-03-02", ("requested",), _CONTROLLED_ABSOLUTE_NORM, id="different-date"),
+    pytest.param("", ("before 2000-03-01", "requested"), _CONTROLLED_ABSOLUTE_NORM, id="moved-to-condition"),
+    pytest.param("before 2000-03-01", ("requested",), _CONTROLLED_ABSOLUTE_NORM.removesuffix(
+        ' Temporal: "before 2000-03-01".'), id="inserted"),
+    pytest.param("", ("requested",), _CONTROLLED_ABSOLUTE_NORM.replace(
+        '"before 2000-03-01"', r'"\u0062efore 2000-03-01"'), id="escaped-deadline"),
+])
+def test_controlled_absolute_deadline_cannot_be_changed(entry, literal, conditions, source_text):
+    row = controlled_absolute_candidate(literal, conditions=conditions)
+    row["source_text"] = source_text
+    row["source_sha256"] = hashlib.sha256(source_text.encode()).hexdigest()
+    if entry == "skeleton":
+        with pytest.raises(ValueError, match="absolute calendar source replay differs"):
+            calendar.interpretation_skeleton(row)
+        return
+    # Supply a complete structural declaration for the wrongly offered IR.
+    # The old caller could obtain this declaration without replaying its source.
+    if literal:
+        projection, mapping, _ = previous._mapping(row)
+        skeleton = calendar._interpretation_skeleton(row, projection, mapping, None)
+    else:
+        skeleton = previous.interpretation_skeleton(row)
+    sidecar = _filled_calendar_interpretation(skeleton)
+    if entry == "qualification":
+        with pytest.raises(ValueError, match="absolute calendar source replay differs"):
+            calendar.prepare_canonical_qualified(row, sidecar)
+        return
+    preparation = gate.prepare_qualified_legal([{"candidate": row, "interpretation": sidecar}],
+        toolchain="leanprover/lean4:v4.34.1")
+    manifest = preparation.to_dict()
+    assert manifest["status"] == "blocked"
+    assert manifest["candidates"][0]["reason"] == "absolute calendar source replay differs from the canonical candidate"
+    assert all(not path.endswith(".lean") for path, _ in preparation.files)
+
+
+def test_controlled_absolute_deadline_retains_scope_and_exact_producer_pins():
+    row = controlled_absolute_candidate()
+    sidecar = interpreted(row)
+    assert sidecar["schema"] == calendar.INTERPRETATION_SCHEMA
+    result = calendar.prepare_canonical_qualified(row, sidecar)
+    assert result["schema"] == calendar.SCHEMA
+    assert result["original_canonical_ir"] == row["canonical_ir"]
+    assert result["lowering_details"]["calendar_interpretations"][0]["date_ordinal"] == 730180
+    formula, _ = result["lean_body"].splitlines()
+    origin_guard, witness = formula.split(' → (i.modal "deontic:O"', 1)
+    assert 'i.constant "requested"] t' in origin_guard
+    assert '¬ (((fun t => i.atom "qualifier" [i.constant "emergency"] t) t))' in origin_guard
+    assert "origin ≤ u ∧ u < 730180" in witness
+    assert '"requested"' not in witness and '"emergency"' not in witness
+    preparation = gate.prepare_qualified_legal([{"candidate": row, "interpretation": sidecar}],
+        toolchain="leanprover/lean4:v4.34.1")
+    manifest = preparation.to_dict()
+    assert manifest["status"] == "prepared"
+    assert manifest["candidates"][0]["profile"] == calendar.PROFILE
+    for path in calendar._effective_paths():
+        expected = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert result["producer_pins"][str(path.resolve())] == expected
+        assert manifest["producer_pins"][str(path.resolve())] == expected
+    gate.validate_preparation(preparation)
+
+
+@pytest.mark.parametrize("entry", ["skeleton", "qualification", "different-sidecar"])
+def test_controlled_absolute_replay_uses_the_compared_candidate_snapshot(monkeypatch, entry):
+    row = controlled_absolute_candidate()
+    longer = controlled_absolute_candidate("before 2000-03-02")
+    if entry == "different-sidecar":
+        projection, mapping, _ = previous._mapping(longer)
+        sidecar = _filled_calendar_interpretation(
+            calendar._interpretation_skeleton(longer, projection, mapping, None))
+    else:
+        sidecar = interpreted(row)
+
+    original_project = calendar._calendar_source_projection
+    original_pins = calendar._effective_producer_pins
+    ready = False
+
+    def project(typed):
+        nonlocal ready
+        value = original_project(typed)
+        ready = True
+        return value
+
+    def pins():
+        nonlocal ready
+        if ready:
+            ready = False
+            row["canonical_ir"] = deepcopy(longer["canonical_ir"])
+        return original_pins()
+
+    monkeypatch.setattr(calendar, "_calendar_source_projection", project)
+    monkeypatch.setattr(calendar, "_effective_producer_pins", pins)
+    if entry == "skeleton":
+        declaration = calendar.interpretation_skeleton(row)["formulas"][0]
+        assert declaration["temporal"]["source_text"] == "before 2000-03-01"
+    elif entry == "qualification":
+        result = calendar.prepare_canonical_qualified(row, sidecar)
+        assert "u < 730180" in result["lean_body"] and "u < 730181" not in result["lean_body"]
+    else:
+        with pytest.raises(ValueError, match="calendar interpretation candidate/source/canonical/mapping binding differs"):
+            calendar.prepare_canonical_qualified(row, sidecar)
+    assert row["canonical_ir"] == longer["canonical_ir"]
+
+
+def test_quoted_absolute_date_in_an_ordinary_condition_stays_opaque():
+    row = candidate("", conditions=("before 2000-03-01",), exceptions=("emergency",))
+    row["source_text"] = _CONTROLLED_ABSOLUTE_NORM.replace(
+        'Conditions: "requested".', 'Conditions: "before 2000-03-01".').removesuffix(
+            ' Temporal: "before 2000-03-01".')
+    row["source_sha256"] = hashlib.sha256(row["source_text"].encode()).hexdigest()
+    sidecar = interpreted(row)
+    assert calendar.interpretation_skeleton(row) == previous.interpretation_skeleton(row)
+    assert calendar.prepare_canonical_qualified(row, sidecar) == previous.prepare_canonical_qualified(row, sidecar)
 
 
 def test_mixed_calendar_duration_and_instantaneous_rules_preserve_native_routes():
@@ -245,6 +379,35 @@ def run_lake(tmp_path, source):
 def test_real_lake_gregorian_boundary_origin_and_omitted_date_countermodels(tmp_path):
     result = run_lake(tmp_path, semantic_source())
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def controlled_absolute_semantic_source():
+    row = controlled_absolute_candidate()
+    result = calendar.prepare_canonical_qualified(row, interpreted(row))
+    return "\n".join([
+        emitters.PRELUDE,
+        "namespace ControlledCalendar\n" + result["lean_body"] + "\nend ControlledCalendar",
+        '''
+def declaredDeadline {E A : Type} (i : Interpretation E A) (today : Nat) : Prop :=
+  i.atom "qualifier" [i.constant "requested"] today ∧
+    ¬ i.atom "qualifier" [i.constant "emergency"] today →
+  i.modal "deontic:O" [] (some "explicit-calendar:proleptic-gregorian-day1")
+    (fun origin => 1 ≤ origin ∧ ∃ witness, origin ≤ witness ∧ witness < 730180 ∧
+      i.atom "retain" [i.constant "agency", i.constant "record"] witness) today
+
+theorem controlledDeadlineMatchesDeclaredDenotation {E A : Type} (i : Interpretation E A) (today : Nat) :
+    ControlledCalendar.qualifiedLegalFormula_0 i today ↔ declaredDeadline i today := Iff.rfl
+
+#print axioms controlledDeadlineMatchesDeclaredDenotation
+''',
+    ])
+
+
+def test_real_lake_controlled_absolute_deadline_matches_declared_denotation(tmp_path):
+    result = run_lake(tmp_path, controlled_absolute_semantic_source())
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = "'controlledDeadlineMatchesDeclaredDenotation' does not depend on any axioms"
+    assert sum(line.strip().endswith(report) for line in result.stdout.splitlines()) == 1, result.stdout
 
 
 def test_real_lake_rejects_false_inclusive_deadline_claim(tmp_path):

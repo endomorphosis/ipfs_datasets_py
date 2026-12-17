@@ -8259,3 +8259,42 @@ The revised proposal and policy cases peaked at 509,689,856 bytes
 with the same cap. The original resource refusals remain separate.
 The scripted response and fictional proof-policy comparison establish
 no pretrained model result or statutory admission.
+
+### Preserve numerical evidence in lexical retrieval
+
+Frame BM25 now scores section numbers, counts, signed decimals and
+comma-grouped quantities alongside words. Four fictional controls
+previously tied after dropping their distinguishing number. All four
+now rank the query's exact numerical term first. The composed lexical,
+reviewed retrieval and scoring suites passed 500 local cases. The
+existing learned checkpoint compatibility test still passed.
+
+### Check the source used for document scoring
+
+Document scoring now verifies the selected text's digest and the
+composition's exact source identity before awarding exactness credit.
+Two controls reproduced false credit for identical rules and offsets
+from different source bytes and for text changed beneath a stale
+digest. Valid prediction errors still count in the original denominator.
+
+### Verify saved Qwen2 terminal evidence
+
+The v9 source-only and v10 rich-context verifiers use the request-pinned
+local tokenizer to check terminal records, replay emitted IDs and
+compare the decoded canonical candidate. Sixty-eight focused cases
+passed, covering the new controls and the existing v11 and v12 paths.
+These cases used fictional saved outputs. The broader inference run
+stopped after encountering legacy fixture requirements, including a
+missing exact JevOps sibling input also missing on the previous tree.
+
+### Replay controlled absolute deadlines before lowering
+
+The calendar compiler compares the entire canonical candidate against
+the result of replaying its exact controlled source. The same detached
+candidate supplies the deadline, request condition and emergency waiver
+to the lowerer. The source-compiler pins travel with the calendar gate.
+The focused calendar suite passed 136 software cases and 12 installed
+Lean cases. The new fictional theorem checks the strict March 1
+deadline and its origin condition and waiver for arbitrary interpretations.
+Lean reported no axioms for that theorem. The result establishes fidelity
+to the authored controlled fixture within the declared interpretation.
