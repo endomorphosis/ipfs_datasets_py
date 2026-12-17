@@ -964,8 +964,10 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
           "complete closed replay arguments required")
     selected_profiles = {}
     if reviewed_version == 4:
+        definition_profile = replay["definition_application_profile"]
         _need(replay["instance_identity_profile"] == "reviewed-source-use/v1"
-              and replay["definition_application_profile"] == "whole-norm-definition-expansion/v1",
+              and (definition_profile == "whole-norm-definition-expansion/v1"
+                   or (source_bound and definition_profile == "modal-whole-norm-definition-expansion/v1")),
               "explicit joint source-use whole-norm physical profile required")
         selected_profiles = {key: replay[key] for key in ("instance_identity_profile", "definition_application_profile")}
     _need(type(replay["admission_args"]) is list and type(replay["admission_kwargs"]) is dict,
@@ -2609,10 +2611,15 @@ def _physical_replay_context_snapshot(context):
     _need(type(selected_version) is int and selected_version in (3, 4), "closed physical context version required")
     selected_profiles = ()
     if selected_version == 4:
+        from . import corpus_norm_definition_adapter as graphs
+
         _release_v4_policy()
         fields |= {"instance_identity_profile", "definition_application_profile"}
+        definition_profile = context.get("definition_application_profile")
+        source_bound_modal = (definition_profile == "modal-whole-norm-definition-expansion/v1"
+            and type(context.get("graph")) is dict and context["graph"].get("schema") == graphs.REVIEWED_GRAPH_SCHEMA_V4)
         _need(context.get("instance_identity_profile") == "reviewed-source-use/v1"
-              and context.get("definition_application_profile") == "whole-norm-definition-expansion/v1"
+              and (definition_profile == "whole-norm-definition-expansion/v1" or source_bound_modal)
               and context.get("native") is None, "source-only joint physical V4 context required")
         selected_profiles = (context["instance_identity_profile"], context["definition_application_profile"])
     _need(set(context) == fields,
@@ -3389,9 +3396,10 @@ def observe_reviewed_source_bound_native_component_v1(
         expected_physical_request_sha256=expected_physical_request_sha256) if physical else {})
     native._live_entry_guard(reviewed_version)
     entry = native._live_handle_entry(handle, reviewed_version=reviewed_version, **profiles)
+    physical_modal = physical and definition_application_profile == "modal-whole-norm-definition-expansion/v1"
     _need(instance_identity_profile == "reviewed-source-use/v1"
-          and definition_application_profile in (
-              "whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1"),
+          and (physical_modal or definition_application_profile in (
+              "whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1")),
           "source-bound component requires the joint source-use whole-norm profile")
     binary_pins = contracts.clone_json(expected_binary_sha256)
     packet_reader = native._reviewed_physical_retained_packet_v2 if physical else native._reviewed_retained_packet
@@ -3516,10 +3524,18 @@ def observe_reviewed_source_bound_native_component_v1(
         **commitments, **assessed,
         "bound_component_identity": opened["bound_component_identity"],
     })
+    modal_scope = {}
+    if physical_modal:
+        support = opened["support_profile"]
+        modal_scope = {
+            "definition_application_profile": definition_application_profile,
+            "source_definition_premise_all_times": support["source_definition_premise_all_times"],
+            "pointwise_modal_congruence_premise_required": support["pointwise_modal_congruence_premise_required"],
+        }
     compiled = contracts.seal_record({
         "schema": ("legal-corpus-source-bound-physical-checked-whole-project-observation/v1" if physical
                    else "legal-corpus-source-bound-checked-whole-project-observation/v1"),
-        **commitments, **coverage,
+        **commitments, **coverage, **modal_scope,
         "bound_component_identity": opened["bound_component_identity"],
         "ordered_unit_ids": [row["unit_id"] for row in opened["units"]],
         "definition_application_obligations": opened["definition_application_obligations"],
@@ -3730,7 +3746,9 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
         _need(physical.get("bound_component_inputs_sha256") == bound_pin,
               "physical replay does not bind the independently pinned source history")
         schema = "legal-reviewed-source-bound-physical-realization-context/v3"
-        profile = "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1"
+        profile = ("source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1"
+            if replay["definition_application_profile"] == "modal-whole-norm-definition-expansion/v1"
+            else "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1")
         source_custody = {"bound_component_identity": physical["bound_component_identity"],
             "bound_component_inputs_sha256": bound_pin}
     context = contracts.seal_record(dict(

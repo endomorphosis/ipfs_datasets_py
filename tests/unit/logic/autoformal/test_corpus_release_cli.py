@@ -3699,7 +3699,7 @@ def source_bound_physical_context_packet(tmp_path_factory):
     return _source_bound_physical_context_packet(tmp_path_factory.mktemp("physical-bound-source-history"))
 
 
-def _source_bound_physical_context_packet(root):
+def _source_bound_physical_context_packet(root, *, modal=False):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
         legal_release_coordinator_v1 as release,
@@ -3708,10 +3708,16 @@ def _source_bound_physical_context_packet(root):
 
     history_dir = root / "history"
     history_dir.mkdir()
-    case = bound_fixture._lir02_complete_case(history_dir, bindings, mixed=True)
+    if modal:
+        from tests.unit.logic.autoformal.test_legal_corpus_shared_lake import _reviewed_source_bound_modal_case
+
+        case = _reviewed_source_bound_modal_case(history_dir, bindings)
+    else:
+        case = bound_fixture._lir02_complete_case(history_dir, bindings, mixed=True)
     material = _physical_source_material(root / "physical", official_dual_view=True, source_history_case=case)
     profiles = dict(instance_identity_profile="reviewed-source-use/v1",
-                    definition_application_profile="whole-norm-definition-expansion/v1")
+                    definition_application_profile=("modal-whole-norm-definition-expansion/v1"
+                        if modal else "whole-norm-definition-expansion/v1"))
     request, control = _physical_closure_request(material, reviewed_version=3, return_control=True,
         native_transport="direct-packet/v1", whole_norm_profiles=profiles)
     raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
@@ -3772,6 +3778,104 @@ def test_source_bound_physical_v4_joins_current_review_and_exact_viewer(
     assert result["fixture_only"] is True
     assert result["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
     assert result["release_ready"] is result["admitted"] is result["proof_verified"] is False
+
+
+
+@pytest.mark.parametrize(("selection", "expected_error"), [
+    ("current", None),
+    ("revoked", "current_trust_principal_revoked"),
+    ("wrong-wire-pin", "parent replay payload SHA256 mismatch"),
+    ("wrong-input-commitment", "independent bound component inputs pin differs"),
+    ("missing-path", "must be supplied together"),
+    ("missing-wire-pin", "must be supplied together"),
+    ("missing-input-commitment", "must be supplied together"),
+    ("legacy-profile", "bound component inputs require the physical V4 profile"),
+])
+def test_source_bound_physical_v4_cli_replays_independent_source_selection(
+        source_bound_physical_context_packet, tmp_path, capsys, selection, expected_error):
+    _assert_source_bound_physical_v4_cli_replay(
+        source_bound_physical_context_packet, tmp_path, capsys, selection, expected_error)
+
+
+def test_source_bound_physical_v4_cli_replays_modal_source_selection(
+        source_bound_physical_modal_packet, tmp_path, capsys):
+    closure = _assert_source_bound_physical_v4_cli_replay(
+        source_bound_physical_modal_packet, tmp_path, capsys, "current", None)
+    assert closure["definition_application_profile"] == "modal-whole-norm-definition-expansion/v1"
+
+
+def _assert_source_bound_physical_v4_cli_replay(packet, tmp_path, capsys, selection, expected_error):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+    source_options = packet["source_options"]
+    inputs = source_options["bound_component_inputs"]
+    commitment = source_options["expected_bound_component_inputs_sha256"]
+    request = tmp_path / "physical-v4.request"
+    request.write_bytes(packet["raw"])
+    inputs_path = tmp_path / "bound-component-inputs.replay"
+    inputs_raw = wire.encode_parent_replay_value_v1(inputs)
+    inputs_path.write_bytes(inputs_raw)
+    wire_pin = hashlib.sha256(inputs_raw).hexdigest()
+    assert wire_pin != commitment
+
+    kwargs = packet["control"]["kwargs"]
+    current = _physical_v4_review_observation_inputs(packet["control"])
+    current["current_source_binding_trust"] = _lir02_current_source_trust(
+        inputs, kwargs["at_time_utc"], revoked=selection == "revoked")
+    current_path = tmp_path / "current-review.json"
+    current_bytes = json.dumps(current, sort_keys=True).encode("utf-8")
+    current_path.write_bytes(current_bytes)
+
+    profile = release.CLOSURE_PROFILE_V4
+    if selection == "legacy-profile":
+        profile = "reviewed-norm-v3-direct"
+    args = ["validate-closure", "--profile", profile,
+        "--request", str(request), "--request-sha256", packet["request_sha256"]]
+    if selection != "legacy-profile":
+        args += ["--current-review", str(current_path), "--current-review-sha256",
+                 hashlib.sha256(current_bytes).hexdigest(), "--include-declared-eligibility"]
+    if selection != "missing-path":
+        args += ["--bound-component-inputs", str(inputs_path)]
+    if selection != "missing-wire-pin":
+        args += ["--bound-component-inputs-sha256", "0" * 64 if selection == "wrong-wire-pin" else wire_pin]
+    if selection != "missing-input-commitment":
+        args += ["--bound-component-inputs-commitment-sha256",
+                 "0" * 64 if selection == "wrong-input-commitment" else commitment]
+
+    code = cli.main(args)
+    captured = capsys.readouterr()
+    receipt = json.loads(captured.out)
+    assert captured.err == ""
+    if expected_error is not None:
+        assert code == 1 and receipt["status"] == "error" and expected_error in receipt["error"], receipt
+        assert "closure" not in receipt
+        return
+
+    assert code == 0 and receipt["status"] == "success", receipt
+    assert receipt["validation_scope"] == "selected-component-local-replay-not-release-admission"
+    closure = receipt["closure"]
+    observation = closure["current_review_observation"]
+    assert closure["request_sha256"] == packet["request_sha256"]
+    assert closure["local_source_cache_entity_bindings_verified"] is True
+    assert closure["independent_reviewed_crosswalk_verified"] is True
+    assert closure["fixture_only"] is True
+    assert closure["admitted"] is closure["release_ready"] is closure["proof_verified"] is False
+    assert closure["native_receipt_replayed"] is closure["remote_readback_verified"] is False
+    assert closure["training_mask"] == closure["evaluation_gold_mask"] == 0
+    assert closure["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    identity = packet["control"]["graph"]["admission_record"]["bound_component_identity"]
+    for item in (closure, observation, closure["declared_eligibility_evidence"]):
+        assert item["bound_component_inputs_sha256"] == commitment
+        assert item["bound_component_identity"] == identity
+    assert observation["current_source_binding_trust"]["registry_sha256"] == (
+        current["current_source_binding_trust"]["expected_registry_sha256"])
+    assert request.read_bytes() == packet["raw"]
+    assert inputs_path.read_bytes() == inputs_raw
+    return closure
+    assert current_path.read_bytes() == current_bytes
 
 
 def test_source_bound_physical_v4_does_not_accept_the_legacy_checked_native_handle():
@@ -3915,7 +4019,8 @@ def test_source_bound_physical_context_refuses_inexact_independent_inputs(source
         release.validate_reviewed_physical_realization_context_v2(raw, expected_request_sha256=pin, **options)
 
 
-def source_bound_physical_realization_inputs(packet):
+def source_bound_physical_realization_inputs(packet, *,
+        definition_application_profile="whole-norm-definition-expansion/v1"):
     request, control = packet["request"], packet["control"]
     preservation, graph, admission = control["preparation"], control["graph"], control["admission"]
     arguments = (preservation, graph, admission, *control["args"])
@@ -3924,7 +4029,7 @@ def source_bound_physical_realization_inputs(packet):
         expected_preservation_sha256=request["pins"]["preservation"],
         expected_graph_sha256=request["pins"]["graph"], expected_admission_sha256=request["pins"]["admission"],
         toolchain=preservation.to_dict()["toolchain"], instance_identity_profile="reviewed-source-use/v1",
-        definition_application_profile="whole-norm-definition-expansion/v1", **control["kwargs"], **packet["source_options"])
+        definition_application_profile=definition_application_profile, **control["kwargs"], **packet["source_options"])
     assert request["native"] is None
     return arguments, options
 
@@ -3995,6 +4100,90 @@ def test_source_bound_physical_realization_preserves_inputs_and_conditional_lean
     with pytest.raises(ValueError):
         shared.validate_reviewed_physical_definition_realization_corpus_v2(
             realization, *arguments, **dict(validation, expected_realization_sha256="0" * 64))
+
+
+@pytest.fixture(scope="module")
+def source_bound_physical_modal_packet(tmp_path_factory):
+    return _source_bound_physical_context_packet(
+        tmp_path_factory.mktemp("physical-bound-modal-source-history"), modal=True)
+
+
+def test_source_bound_physical_v4_replays_explicit_modal_profile(source_bound_physical_modal_packet):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+    packet = source_bound_physical_modal_packet
+    options = packet["source_options"]
+    kwargs = packet["control"]["kwargs"]
+    current = {name: kwargs[name] for name in ("at_time_utc", "observed_artifact_sha256s", "observed_pins")}
+    current.update(registry_sha256=kwargs["expected_registry_sha256"],
+                   policy_sha256=kwargs["expected_policy_sha256"])
+    current["current_source_binding_trust"] = _lir02_current_source_trust(
+        options["bound_component_inputs"], current["at_time_utc"], revoked=False)
+    result = release.validate_uscode_release_closure_v4(
+        packet["raw"], expected_request_sha256=packet["request_sha256"],
+        current_review=current, **options)
+    assert result["definition_application_profile"] == "modal-whole-norm-definition-expansion/v1"
+    assert result["local_source_cache_entity_bindings_verified"] is True
+    assert result["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    observation = result["current_review_observation"]
+    assert observation["request_sha256"] == packet["request_sha256"]
+    assert observation["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert result["fixture_only"] is True
+    assert result["native_receipt_replayed"] is False
+    assert result["release_ready"] is result["admitted"] is result["proof_verified"] is False
+
+    with pytest.raises(release.ReleaseCoordinatorError, match="joint source-use whole-norm physical profile"):
+        release.validate_uscode_release_closure_v4(
+            packet["raw"], expected_request_sha256=packet["request_sha256"])
+
+
+def test_source_bound_physical_modal_realization_preserves_conditional_lean_text(source_bound_physical_modal_packet):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+
+    packet = source_bound_physical_modal_packet
+    modal = "modal-whole-norm-definition-expansion/v1"
+    arguments, options = source_bound_physical_realization_inputs(packet, definition_application_profile=modal)
+    offered = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*arguments, **options)
+    manifest, files = offered.to_dict(), dict(offered.files)
+    upstream = arguments[0].to_dict()
+    context = manifest["physical_context"]
+    assert manifest["profile"] == "reviewed-source-bound-joint-source-use-modal-whole-norm-physical-definition-realization/v1"
+    assert manifest["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert manifest["original_file_sha256"] == upstream["file_sha256"]
+    for path, digest in upstream["file_sha256"].items():
+        retained = "definition-realization-original-lakefile.txt" if path == "lakefile.toml" else path
+        assert hashlib.sha256(files[retained].encode("utf-8")).hexdigest() == digest
+    assert context["definition_application_profile"] == modal
+    assert context["profile"] == "source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1"
+    assert context["physical_request_sha256"] == packet["request_sha256"]
+    artifacts = {row["artifact_id"]: row["payload"] for row in packet["request"]["artifacts"]}
+    component = packet["request"]["component"]
+    for role, selection in (("retained_law", "law"), ("entity_parquet", "entity")):
+        payload = artifacts[component[role]]
+        assert context["physical_source_bindings"][selection]["file_sha256"] == hashlib.sha256(payload).hexdigest()
+    first, second = manifest["definition_applications"]
+    assert first["definition_use_record_cid"] != second["definition_use_record_cid"]
+    assert not any("/extension/children/0" in path for path in first["target_typed_paths"])
+    assert all("/extension/children/0" in path for path in second["target_typed_paths"])
+    assert manifest["support_profile"]["source_definition_premise_all_times"] is True
+    assert manifest["support_profile"]["pointwise_modal_congruence_premise_required"] is True
+    assert manifest["support_profile"]["opaque_modal_rewrite"] is False
+    source = files[manifest["expected_modules"][-2].replace(".", "/") + ".lean"]
+    assert "(hSourceDefinition : ∀ u : Nat," in source
+    assert "(hModalCongruence :" in source and 'hModalCongruence "deontic:P"' in source
+    assert "hSourceDefinition modalTime" in source
+    assert manifest["preparation_only"] is True and manifest["semantic_use_eligible"] is False
+    assert manifest["lean_compilation_status"] == manifest["proof_status"] == "not_executed"
+    assert manifest["authority"] and all(value is False for value in manifest["authority"].values())
+    assert manifest["training_mask"] == manifest["evaluation_gold_mask"] == 0
+    assert context["native_execution_performed"] is context["release_ready"] is context["proof_verified"] is False
+
+    validation = dict(options, expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(offered))
+    assert shared.validate_reviewed_physical_definition_realization_corpus_v2(offered, *arguments, **validation) == offered
+    legacy = dict(options, definition_application_profile="whole-norm-definition-expansion/v1")
+    with pytest.raises(ValueError, match="physical context belongs to another selected realization profile"):
+        shared.prepare_reviewed_physical_definition_realization_corpus_v2(*arguments, **legacy)
 
 
 @pytest.mark.parametrize("profile", ("source-only", "physical-v3", "physical-v4"))
@@ -4073,6 +4262,7 @@ def test_physical_v4_complete_source_use_whole_norm_project_is_independently_rep
     ("instance_identity_profile", "reviewed-source-use/v999"),
     ("definition_application_profile", None),
     ("definition_application_profile", "whole-norm-definition-expansion/v999"),
+    ("definition_application_profile", "modal-whole-norm-definition-expansion/v1"),
 ])
 def test_physical_v2_joint_profiles_refuse_without_legacy_fallback(
         physical_source_use_whole_norm_control_v2, field, value):
@@ -4306,7 +4496,7 @@ def test_physical_v2_closes_joint_profile_callable_after_project_generation(
     def project(*args, **kwargs):
         result = original(*args, **kwargs)
         calls.append(True)
-        monkeypatch.setattr(shared, "_reviewed_joint_physical_profiles_v2", lambda *a: None)
+        monkeypatch.setattr(shared, "_reviewed_joint_physical_profiles_v2", lambda *a, **kw: None)
         return result
     monkeypatch.setattr(shared, "_reviewed_definition_realization_project", project)
     with pytest.raises(ValueError, match="callback|producer|changed"):

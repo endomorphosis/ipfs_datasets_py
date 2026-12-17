@@ -2056,9 +2056,13 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
     if physical_context is not None:
         if physical_bridge_version == 2:
             _reviewed_physical_realization_policy_v2()
-            _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile)
-            profile = (REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE
-                if source_binding is not None else REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2)
+            _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile,
+                source_bound=source_binding is not None)
+            if definition_application_profile == REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE:
+                profile = REVIEWED_SOURCE_BOUND_PHYSICAL_MODAL_REALIZATION_PROFILE
+            else:
+                profile = (REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE
+                    if source_binding is not None else REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2)
         else:
             if instance_identity_profile is not None or definition_application_profile is not None:
                 _fail("physical realization selected profiles require a separately closed bridge")
@@ -2300,7 +2304,8 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
         if _sha(physical_request_raw) != expected_physical_request_sha256:
             _fail("original physical request differs from independent pin")
         if physical_bridge_version == 2:
-            _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile)
+            _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile,
+                source_bound=source_bound)
             physical_validator_name = "validate_reviewed_physical_realization_context_v2"
             physical_shared_names = ("_reviewed_physical_realization_policy_v2",
                 "prepare_reviewed_physical_definition_realization_corpus_v2",
@@ -2359,7 +2364,8 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
             globals()[physical_shared_names[0]]()
             physical_owner._release_callback_fence_v3(physical_callbacks(), physical_callback)
             if physical_bridge_version == 2:
-                _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile)
+                _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile,
+                    source_bound=source_bound)
             if _sha(Path(physical_owner.__file__).read_bytes()) != physical_owner_pin:
                 _fail("physical realization evidence owner changed during operation")
         if (norm._snapshot(original_inputs())[1] != commitment or norm._snapshot(detached)[1] != commitment
@@ -3463,27 +3469,32 @@ REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2 = "legal-reviewed-physical-definition-re
 REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2 = "reviewed-source-use-whole-norm-definition-physical-evidence-realization/v2"
 REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA = "legal-reviewed-source-bound-physical-definition-realization-preparation/v3"
 REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE = "reviewed-source-bound-joint-source-use-whole-norm-physical-definition-realization/v1"
+REVIEWED_SOURCE_BOUND_PHYSICAL_MODAL_REALIZATION_PROFILE = "reviewed-source-bound-joint-source-use-modal-whole-norm-physical-definition-realization/v1"
 _REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_BINDINGS_SCHEMA = "legal-reviewed-source-bound-physical-definition-realization-bindings/v3"
 
 
-def _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile):
+def _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile, *,
+        source_bound=False):
+    modal = source_bound and definition_application_profile == REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE
     if (type(instance_identity_profile) is not str or instance_identity_profile != "reviewed-source-use/v1"
             or type(definition_application_profile) is not str
-            or definition_application_profile != "whole-norm-definition-expansion/v1"):
+            or (definition_application_profile != "whole-norm-definition-expansion/v1" and not modal)):
         _fail("explicit joint source-use whole-norm physical bridge required")
     _reviewed_definition_realization_policy(instance_identity_profile=instance_identity_profile,
-        definition_application_profile=definition_application_profile)
+        definition_application_profile=definition_application_profile, source_bound=source_bound)
 
 
 def _reviewed_physical_realization_policy_v2():
     _reviewed_physical_realization_policy()
     if (REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2, REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2,
             REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA, REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE,
+            REVIEWED_SOURCE_BOUND_PHYSICAL_MODAL_REALIZATION_PROFILE,
             _REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_BINDINGS_SCHEMA) != (
             "legal-reviewed-physical-definition-realization-preparation/v2",
             "reviewed-source-use-whole-norm-definition-physical-evidence-realization/v2",
             "legal-reviewed-source-bound-physical-definition-realization-preparation/v3",
             "reviewed-source-bound-joint-source-use-whole-norm-physical-definition-realization/v1",
+            "reviewed-source-bound-joint-source-use-modal-whole-norm-physical-definition-realization/v1",
             "legal-reviewed-source-bound-physical-definition-realization-bindings/v3"):
         _fail("closed joint physical realization V2 profile required")
     _reviewed_joint_physical_profiles_v2("reviewed-source-use/v1", "whole-norm-definition-expansion/v1")
@@ -3497,11 +3508,14 @@ def prepare_reviewed_physical_definition_realization_corpus_v2(preservation, gra
     """Construct the complete conditional Lean project with physical evidence.
 
     A source-bound V4 graph requires the separate signed history and its
-    independent pin. The physical request carries original preservation.
-    Preparation confers no Native, legal, training, corpus or release authority.
+    independent pin. For modal expansion, the physical replay must select
+    that same explicit profile. The physical request carries original
+    preservation. Preparation confers no Native, legal, training, corpus or release authority.
     """
     _reviewed_physical_realization_policy_v2()
-    _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile)
+    source_bound = bound_component_inputs is not None or expected_bound_component_inputs_sha256 is not None
+    _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile,
+        source_bound=source_bound)
     return _reviewed_definition_realization_operation(preservation, graph, admission, args, kwargs,
         expected_preservation_sha256=expected_preservation_sha256,
         expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
@@ -3509,7 +3523,7 @@ def prepare_reviewed_physical_definition_realization_corpus_v2(preservation, gra
         expected_physical_request_sha256=expected_physical_request_sha256,
         physical_bridge_version=2, instance_identity_profile=instance_identity_profile,
         definition_application_profile=definition_application_profile,
-        source_bound=bound_component_inputs is not None or expected_bound_component_inputs_sha256 is not None,
+        source_bound=source_bound,
         bound_component_inputs=bound_component_inputs,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
 
@@ -3521,7 +3535,9 @@ def validate_reviewed_physical_definition_realization_corpus_v2(preparation, pre
         expected_bound_component_inputs_sha256=None, **kwargs):
     """Independently regenerate every source, review, physical and project binding."""
     _reviewed_physical_realization_policy_v2()
-    _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile)
+    source_bound = bound_component_inputs is not None or expected_bound_component_inputs_sha256 is not None
+    _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile,
+        source_bound=source_bound)
     contracts.require_sha256(expected_realization_sha256, "physical realization preparation SHA256")
     if reviewed_preservation_corpus_sha256(preparation) != expected_realization_sha256:
         _fail("complete physical realization preparation differs from independent pin")
@@ -3532,12 +3548,13 @@ def validate_reviewed_physical_definition_realization_corpus_v2(preparation, pre
         expected_physical_request_sha256=expected_physical_request_sha256,
         physical_bridge_version=2, instance_identity_profile=instance_identity_profile,
         definition_application_profile=definition_application_profile,
-        source_bound=bound_component_inputs is not None or expected_bound_component_inputs_sha256 is not None,
+        source_bound=source_bound,
         bound_component_inputs=bound_component_inputs,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
 
 
 __all__ += ["REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2", "REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2",
     "REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA", "REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE",
+    "REVIEWED_SOURCE_BOUND_PHYSICAL_MODAL_REALIZATION_PROFILE",
     "prepare_reviewed_physical_definition_realization_corpus_v2",
     "validate_reviewed_physical_definition_realization_corpus_v2"]

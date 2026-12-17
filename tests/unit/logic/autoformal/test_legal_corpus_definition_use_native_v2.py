@@ -5871,16 +5871,51 @@ def test_physical_history_native_selection_keeps_old_domains_disjoint(tmp_path):
     assert not output.exists()
 
 
-@pytest.fixture(scope="module")
-def source_bound_physical_native_case(tmp_path_factory):
+def _source_bound_physical_native_case(directory, *, modal=False):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
     from tests.unit.logic.autoformal import test_corpus_release_cli as release
 
-    packet = release._source_bound_physical_context_packet(tmp_path_factory.mktemp("signed-physical-native"))
-    args, options = release.source_bound_physical_realization_inputs(packet)
+    packet = release._source_bound_physical_context_packet(directory, modal=modal)
+    profiles = dict(definition_application_profile=shared.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE) if modal else {}
+    args, options = release.source_bound_physical_realization_inputs(packet, **profiles)
     project = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*args, **options)
     return (project, *args), dict(options,
         expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(project))
+
+
+@pytest.fixture(scope="module")
+def source_bound_physical_native_case(tmp_path_factory):
+    return _source_bound_physical_native_case(tmp_path_factory.mktemp("signed-physical-native"))
+
+
+@pytest.fixture(scope="module")
+def source_bound_physical_modal_native_case(tmp_path_factory):
+    return _source_bound_physical_native_case(tmp_path_factory.mktemp("signed-physical-modal-native"), modal=True)
+
+
+def test_source_bound_physical_modal_native_preflight_preserves_modal_premises(
+        source_bound_physical_modal_native_case, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+
+    operands, options = source_bound_physical_modal_native_case
+    reviewed_retained_no_tools_v2(monkeypatch)
+    project = native.validate_reviewed_physical_definition_realization_native_v2(*operands, **options)
+    assert project == operands[0]
+    manifest = project.to_dict()
+    assert manifest["definition_application_profile"] == "modal-whole-norm-definition-expansion/v1"
+    assert manifest["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert manifest["physical_context"]["physical_request_sha256"] == options["expected_physical_request_sha256"]
+    assert manifest["support_profile"]["source_definition_premise_all_times"] is True
+    assert manifest["support_profile"]["pointwise_modal_congruence_premise_required"] is True
+    assert manifest["proof_status"] == manifest["lean_compilation_status"] == "not_executed"
+    assert manifest["preparation_only"] is True and not any(manifest["authority"].values())
+
+    profiles = {key: options[key] for key in ("instance_identity_profile", "definition_application_profile")}
+    downgraded = dict(manifest, support_profile=dict(
+        manifest["support_profile"], pointwise_modal_congruence_premise_required=False))
+    with pytest.raises(ValueError, match="exact physical modal application premise scope"):
+        native._reviewed_physical_definition_realization_native_manifest(
+            downgraded, shared, source_bound=True, **profiles)
 
 
 def test_source_bound_physical_native_preflight_keeps_history_and_two_uses(source_bound_physical_native_case):
@@ -6132,7 +6167,18 @@ def test_source_bound_physical_native_refuses_unbound_input_before_dispatch(
 
 def test_source_bound_physical_native_replays_authored_packet_without_authority(
         source_bound_physical_native_case, synthetic_compiler, monkeypatch, tmp_path):
-    operands, options = source_bound_physical_native_case
+    _check_source_bound_physical_authored_packet(
+        source_bound_physical_native_case, synthetic_compiler, monkeypatch, tmp_path)
+
+
+def test_source_bound_physical_modal_replays_authored_packet_without_authority(
+        source_bound_physical_modal_native_case, synthetic_compiler, monkeypatch, tmp_path):
+    _check_source_bound_physical_authored_packet(
+        source_bound_physical_modal_native_case, synthetic_compiler, monkeypatch, tmp_path)
+
+
+def _check_source_bound_physical_authored_packet(case, synthetic_compiler, monkeypatch, tmp_path):
+    operands, options = case
     preparation = operands[0]
     manifest = preparation.to_dict()
     profiles = {key: options[key] for key in ("instance_identity_profile", "definition_application_profile")}
@@ -6157,14 +6203,28 @@ def test_source_bound_physical_native_replays_authored_packet_without_authority(
     with pytest.raises(ValueError):
         native.reviewed_physical_definition_realization_receipt_bytes_v2(
             receipt, source_bound=False, **profiles)
+    modal = profiles["definition_application_profile"] == "modal-whole-norm-definition-expansion/v1"
+    digest_options = dict(profiles, source_bound=True) if modal else profiles
+    if modal:
+        with pytest.raises(ValueError, match="source-bound"):
+            native.reviewed_physical_definition_realization_packet_sha256_v2(packet, **profiles)
+        assert receipt["profile"].endswith("+reviewed-source-use/v1+modal-whole-norm-definition-expansion/v1")
     pins = dict(options,
         expected_receipt_sha256=sha(raw),
-        expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(packet, **profiles),
+        expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(
+            packet, **digest_options),
         expected_binary_sha256=receipt["binary_sha256"],
         observation_profile=native._REVIEWED_REPLAY_FICTIONAL,
     )
     reviewed_retained_no_tools_v2(monkeypatch)
     result = native.load_reviewed_physical_definition_realization_native_v2(packet, *operands, **pins)
+    if modal:
+        assert result["profile"].endswith("+reviewed-source-use/v1+modal-whole-norm-definition-expansion/v1")
+        for flag in ("source_definition_premise_all_times", "pointwise_modal_congruence_premise_required"):
+            assert result["support_profile"][flag] is receipt["support_profile"][flag] is True
+        with pytest.raises(ValueError, match="exact complete realization native receipt"):
+            native.load_reviewed_physical_definition_realization_native_v2(packet, *operands,
+                **dict(pins, definition_application_profile="whole-norm-definition-expansion/v1"))
     assert result["bound_component_identity"] == manifest["bound_component_identity"]
     assert result["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
     assert result["physical_context"]["physical_request_sha256"] == options["expected_physical_request_sha256"]
@@ -6196,7 +6256,7 @@ def test_source_bound_physical_native_replays_authored_packet_without_authority(
         native.load_reviewed_physical_definition_realization_native_v2(altered_packet, *operands, **dict(pins,
             expected_receipt_sha256=sha(altered),
             expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(
-                altered_packet, **profiles),
+                altered_packet, **digest_options),
         ))
 
 
@@ -6348,10 +6408,23 @@ def test_reviewed_physical_definition_realization_installed_native_uses_one_orig
 
 def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
         bound_norm_installed_lake, source_bound_physical_native_case, tmp_path):
+    _check_reviewed_source_bound_physical_installed_lean_binds_original_packet(
+        bound_norm_installed_lake, source_bound_physical_native_case, tmp_path)
+
+
+def test_reviewed_source_bound_physical_modal_installed_lean_binds_original_packet(
+        bound_norm_installed_lake, source_bound_physical_modal_native_case, tmp_path):
+    _check_reviewed_source_bound_physical_installed_lean_binds_original_packet(
+        bound_norm_installed_lake, source_bound_physical_modal_native_case, tmp_path)
+
+
+def _check_reviewed_source_bound_physical_installed_lean_binds_original_packet(
+        bound_norm_installed_lake, case, tmp_path):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
 
     executable, binary_pins = bound_norm_installed_lake
-    operands, options = source_bound_physical_native_case
+    operands, options = case
+    modal = options["definition_application_profile"] == "modal-whole-norm-definition-expansion/v1"
     output = tmp_path / "actual-source-bound-physical-whole-norm"
     handle = native.build_verified_reviewed_physical_definition_realization_native_v2(
         *operands, **options, lake_executable=str(executable), output_directory=output,
@@ -6361,9 +6434,11 @@ def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
     raw = files["build-receipt.json"]
     receipt = json.loads(raw)
     expected_artifact_pins = {name: sha(value) for name, value in packet if name.startswith("compiled/")}
+    digest_options = ({key: options[key] for key in ("instance_identity_profile", "definition_application_profile")}
+                      | {"source_bound": True}) if modal else {}
     receipt_options = dict(current_review=_source_bound_release_review_options(options),
         expected_receipt_sha256=sha(raw),
-        expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(packet),
+        expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(packet, **digest_options),
         expected_binary_sha256=binary_pins, expected_compiled_artifact_sha256s=expected_artifact_pins)
     source_only = {key: value for key, value in options.items()
                    if key not in ("physical_request_raw", "expected_physical_request_sha256")}
@@ -6382,6 +6457,10 @@ def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
     assert {row["declaration"] for row in checked["obligations"]} == set(manifest["preservation_obligations"])
     assert all(row["axiom_dependencies"] == [] for row in checked["obligations"])
     assert checked["native_execution_authenticated"] is True
+    if modal:
+        assert checked["definition_application_profile"] == options["definition_application_profile"]
+        assert checked["source_definition_premise_all_times"] is True
+        assert checked["pointwise_modal_congruence_premise_required"] is True
     assert checked["physical_request_sha256"] == options["expected_physical_request_sha256"]
     assert checked["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
     assert checked["physical_context_sha256"] == manifest["physical_context_sha256"]
@@ -8965,3 +9044,34 @@ def test_modal_definition_packets_require_nonphysical_source_bound_source_use():
         native._live_handle_entry(object(), reviewed_version=4, **profiles)
     with pytest.raises(ValueError, match="not issued by this process and native thread"):
         native._live_handle_entry(object(), reviewed_version=6, **profiles)
+
+
+
+def test_source_bound_physical_modal_live_domain_requires_original_handle_and_no_plan(tmp_path):
+    modal = "modal-whole-norm-definition-expansion/v1"
+    profiles = dict(instance_identity_profile="reviewed-source-use/v1", definition_application_profile=modal)
+    domain = native._live_success_domain(7, **profiles)
+    assert domain[0] == "legal-reviewed-source-bound-physical-definition-realization-native-build/v3"
+    assert domain[2] == "legal-reviewed-source-bound-physical-definition-realization-live-success/v3"
+    assert all(domain[index].endswith("+reviewed-source-use/v1+" + modal) for index in (1, 3))
+    assert domain[7] is native._reviewed_physical_definition_realization_load_adapter
+    with pytest.raises(ValueError, match="fixed joint source-use whole-norm"):
+        native._live_success_domain(5, **profiles)
+    with pytest.raises(ValueError, match="not issued by this process and native thread"):
+        native._live_handle_entry(object(), reviewed_version=7, **profiles)
+
+    request = dict(profiles, expected_graph_sha256="0" * 64, expected_admission_sha256="0" * 64,
+        expected_realization_sha256="0" * 64, expected_preservation_sha256="0" * 64, toolchain=TOOLCHAIN,
+        physical_request_raw=b"{}", expected_physical_request_sha256=sha(b"{}"),
+        bound_component_inputs={}, expected_bound_component_inputs_sha256="0" * 64)
+    output = tmp_path / "not-dispatched"
+    issue = native.build_verified_reviewed_physical_definition_realization_native_v2
+    load = native.load_verified_reviewed_physical_definition_realization_native_v2
+    for planned in ({"planned_request": object()}, {"expected_planned_request_sha256": "0" * 64}):
+        with pytest.raises(ValueError, match="whole-project observation without a planned request"):
+            issue(None, None, None, None, lake_executable="/not-dispatched/lake", output_directory=output,
+                  **request, **planned)
+        with pytest.raises(ValueError, match="whole-project observation without a planned request"):
+            load(object(), (), None, None, None, None, **request, **planned,
+                 expected_receipt_sha256="0" * 64, expected_packet_sha256="0" * 64, expected_binary_sha256={})
+    assert not output.exists()

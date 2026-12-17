@@ -26,6 +26,12 @@ TRAIN records, proof receipts and current verifier profile. See the
 [held-out token results](docs/TRAINING_HISTORY.md#proof-length-and-held-out-generation)
 for the limits of the earlier experiment.
 
+A causal feedback ablation carries the measured TRAIN and held-out input
+identities through serialization. The trainer checks the actual sample
+against the measured TRAIN digest before applying a weight update. Keep
+the complete causal report for this gate. Its summary projection remains
+available for reporting.
+
 ## Authenticated checkpoint continuation — local software implementation
 
 The existing recovery CLI accepts `--checkpoint-input --expected-checkpoint-sha256` to use a saved checkpoint directly for the next observation or owned-operation event. It authenticates the exact bytes, validates the saved state, and retains the consumed checkpoint reference. Automation no longer needs to manually extract `next_frontier`.
