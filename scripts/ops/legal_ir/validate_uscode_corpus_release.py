@@ -88,6 +88,8 @@ def _parser():
     destination.add_argument("--output")
     destination.add_argument("--saved")
     retained.add_argument("--saved-sha256")
+    retained.add_argument("--managed-capture", metavar="DIRECTORY")
+    retained.add_argument("--managed-receipt-sha256", metavar="SHA")
     return parser
 
 
@@ -211,9 +213,7 @@ def _write_new_handoff(path, raw, *, maximum_bytes):
 
 def _replay_retained_type_eligibility(args):
     from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
-    from ipfs_datasets_py.logic.autoformal.legal_corpus_definition_use_preservation_elaboration_native_v2 import (
-        MAX_CAPTURE_BYTES,
-    )
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_elaboration_native_v2 as elaboration
     from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
         prepare_retained_source_bound_modal_claim_handoff_v7,
         qualify_retained_physical_type_capture_v4,
@@ -223,6 +223,16 @@ def _replay_retained_type_eligibility(args):
 
     if (args.saved is None) != (args.saved_sha256 is None):
         raise CLIError("--saved and --saved-sha256 must be supplied together")
+    managed_capture = getattr(args, "managed_capture", None)
+    managed_pin = getattr(args, "managed_receipt_sha256", None)
+    if (managed_capture is None) != (managed_pin is None):
+        raise CLIError("--managed-capture and --managed-receipt-sha256 must be supplied together")
+    if managed_capture is not None:
+        if args.profile != _RETAINED_MODAL_V7_PROFILE:
+            raise CLIError("managed capture replay requires the V7 modal profile")
+        contracts.require_sha256(managed_pin, "managed capture receipt SHA256")
+        if args.output is not None and Path(args.output).absolute().is_relative_to(Path(managed_capture).absolute()):
+            raise CLIError("save the handoff outside the managed capture packet")
     for field in ("checked_report", "probe_input", "stdout", "stderr", "preparation", "graph"):
         contracts.require_sha256(getattr(args, field + "_sha256"), field + " SHA256")
     contracts.require_text(args.unit_id, "selected unit ID")
@@ -250,17 +260,26 @@ def _replay_retained_type_eligibility(args):
     else:
         prepare = qualify_retained_physical_type_capture_v4
         report_pin = {"expected_checked_release_report_sha256": args.checked_report_sha256}
+    original_files = tuple(sorted(probe["original_files"].items()))
     handoff = prepare(
-        _read_regular_file(args.checked_report, maximum_bytes=limit),
-        request, tuple(sorted(probe["original_files"].items())),
-        _read_regular_file(args.stdout, maximum_bytes=MAX_CAPTURE_BYTES),
-        _read_regular_file(args.stderr, maximum_bytes=MAX_CAPTURE_BYTES),
+        _read_regular_file(args.checked_report, maximum_bytes=limit), request, original_files,
+        _read_regular_file(args.stdout, maximum_bytes=elaboration.MAX_CAPTURE_BYTES),
+        _read_regular_file(args.stderr, maximum_bytes=elaboration.MAX_CAPTURE_BYTES),
         expected_graph_sha256=args.graph_sha256, expected_unit_id=args.unit_id,
         expected_retained_receipt_sha256=probe["retained_receipt_sha256"],
         expected_retained_packet_sha256=probe["retained_packet_sha256"],
         expected_preparation_sha256=args.preparation_sha256,
         expected_stdout_sha256=args.stdout_sha256, expected_stderr_sha256=args.stderr_sha256,
         **report_pin)
+    if managed_capture is not None:
+        matched = elaboration.validate_retained_managed_modal_type_capture_v2(
+            managed_capture, request, original_files, expected_managed_receipt_sha256=managed_pin,
+            expected_probe_input_sha256=args.probe_input_sha256,
+            capture_provenance=handoff["kernel_claim_projection"]["checked_capture_provenance"])
+        handoff = contracts.seal_record({
+            **{key: value for key, value in handoff.items() if key not in ("record_cid", "cid_scope")},
+            "managed_capture_packet": matched,
+        })
     content = canonical_dag_json_bytes(handoff)
     if args.saved is not None and saved != content:
         raise CLIError("saved handoff differs from the exact retained eligibility replay")
@@ -277,6 +296,9 @@ def _retained_type_eligibility(args):
         scope = "retained-v7-modal-claim-local-replay"
         modal_fields = {"handoff_cid": handoff["record_cid"],
                         "kernel_claim_projection_sha256": handoff["kernel_claim_projection_sha256"]}
+        if "managed_capture_packet" in handoff:
+            scope = "managed-v7-modal-claim-local-replay"
+            modal_fields["managed_receipt_sha256"] = handoff["managed_capture_packet"]["receipt_sha256"]
     else:
         scope = "retained-v4-type-eligibility-local-replay"
         modal_fields = {}
@@ -408,6 +430,7 @@ def main(argv=None):
                     f"retained-type-eligibility {_RETAINED_REPLAY_USAGE} "
                     "(--output PATH | --saved PATH --saved-sha256 SHA)",
                     f"retained-type-eligibility --profile {_RETAINED_MODAL_V7_PROFILE} {_RETAINED_REPLAY_USAGE} "
+                    "[--managed-capture DIRECTORY --managed-receipt-sha256 SHA] "
                     "(--output PATH | --saved PATH --saved-sha256 SHA)",
                 ]
             if command == "validate-closure":

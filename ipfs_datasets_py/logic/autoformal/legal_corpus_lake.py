@@ -304,15 +304,22 @@ def validate_definition_norm_corpus(preparation, *, candidate_inputs, expected_p
     return preparation
 
 
-def _read_files(directory, expected_names, *, maximum_files=MAX_FILES):
+def _read_files(directory, expected_names, *, maximum_files=MAX_FILES, parent_fd=None):
     """Read the closed two-level generated project without following symlinks."""
-    root = _path(directory)
-    _check_directories(root)
+    if parent_fd is None:
+        root = _path(directory)
+        _check_directories(root)
+    else:
+        if not isinstance(directory, str) or directory in ("", ".", "..") or "/" in directory:
+            _fail("ordinary corpus member directory name required")
+        root = directory
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-    root_fd = os.open(root, flags | os.O_DIRECTORY)
+    root_fd = os.open(root, flags | os.O_DIRECTORY, dir_fd=parent_fd)
     descriptors = {"": root_fd}
     try:
-        _check_directories(root, root_fd)
+        if parent_fd is None:
+            _check_directories(root, root_fd)
+        directory_stats = {}
         expected_by_directory = {"": set()}
         for name in expected_names:
             parts = name.split("/")
@@ -326,6 +333,7 @@ def _read_files(directory, expected_names, *, maximum_files=MAX_FILES):
             if name:
                 descriptors[name] = os.open(name, flags | os.O_DIRECTORY, dir_fd=root_fd)
             fd = descriptors[name]
+            directory_stats[name] = _stable_stat(os.fstat(fd))
             with os.scandir(fd) as entries:
                 observed = set()
                 for entry in entries:
@@ -353,7 +361,15 @@ def _read_files(directory, expected_names, *, maximum_files=MAX_FILES):
             if total > MAX_PROJECT_BYTES + contracts.MAX_RECORD_BYTES:
                 _fail("complete corpus project byte bound exceeded")
             result[name] = raw
-        _check_directories(root, root_fd)
+        for name, descriptor in descriptors.items():
+            if name or parent_fd is not None:
+                current = os.stat(name or root, dir_fd=root_fd if name else parent_fd, follow_symlinks=False)
+                if directory_stats[name] != _stable_stat(current):
+                    _fail("corpus directory changed during operation")
+            if directory_stats[name] != _stable_stat(os.fstat(descriptor)):
+                _fail("corpus directory changed during operation")
+        if parent_fd is None:
+            _check_directories(root, root_fd)
         return result
     finally:
         for fd in reversed(list(descriptors.values())):

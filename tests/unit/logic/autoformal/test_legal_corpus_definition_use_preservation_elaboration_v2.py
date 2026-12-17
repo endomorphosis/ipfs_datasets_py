@@ -1455,8 +1455,10 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
         assert type(parent_identity) is process.NativeProcessIdentity
         lifetime = process.NativeToolLifecycleObservation(
             parent_pid=parent_identity.pid, parent_birth_ticks=parent_identity.birth_ticks,
-            leader=process.NativeProcessIdentity(pid, 200, os.getpid(), pid, pid),
-            observed_descendants=(process.NativeProcessIdentity(pid + 1, 201, pid, pid, pid),),
+            leader=process.NativeProcessIdentity(pid, parent_identity.birth_ticks + 1, os.getpid(), pid, pid),
+            observed_descendants=(
+                process.NativeProcessIdentity(pid + 1, parent_identity.birth_ticks + 2, pid, pid, pid),
+            ),
             leader_reaped=True, descendant_tracking_complete=True, group_scan_complete=True,
             remaining_group_members=(), remaining_tracked_descendants=(), readers_started=2, readers_joined=2,
             stdin_writer_started=0, stdin_writer_joined=0,
@@ -1621,3 +1623,216 @@ def test_managed_physical_modal_capture_refuses_before_dispatch(physical_modal_m
         f.build(**options)
     assert f.calls["runner"] == 0
     assert not f.output.exists()
+
+
+def _managed_modal_replay_args(fixture):
+    package = fixture.output
+    receipt = fixture.build()
+    assert receipt["capture_passed"] is True
+    inputs = package.parent / "independently-selected"
+    inputs.mkdir()
+    context = fixture.case["request"].to_dict()["payload"]["context"]
+    args = ["retained-type-eligibility", "--profile", "source-bound-physical-modal-v7",
+            "--preparation-sha256", receipt["probe_preparation_sha256"],
+            "--graph-sha256", context["graph_sha256"], "--unit-id", context["unit"]["unit_id"]]
+    for flag, name in (("checked-report", "observer-report.json"), ("probe-input", "probe-input.json"),
+                       ("stdout", "stdout.txt"), ("stderr", "stderr.txt")):
+        path = inputs / name
+        raw = (package / name).read_bytes()
+        path.write_bytes(raw)
+        args.extend(["--" + flag, str(path), "--" + flag + "-sha256", sha(raw)])
+    return args, ["--managed-capture", str(package), "--managed-receipt-sha256",
+                  sha((package / "build-receipt.json").read_bytes())]
+
+
+def test_managed_modal_claim_cli_replays_the_terminal_packet(physical_modal_managed_fixture):
+    from tests.unit.logic.autoformal.test_corpus_release_cli import run_cli
+
+    f = physical_modal_managed_fixture
+    portable, managed = _managed_modal_replay_args(f)
+    portable_output = f.output.parent / "portable.json"
+    process, portable_summary = run_cli([*portable, "--output", str(portable_output)], cwd=f.output.parent)
+    assert process.returncode == 0, portable_summary
+    destination = f.output.parent / "managed.json"
+    argv = [*portable, *managed]
+    process, summary = run_cli([*argv, "--output", str(destination)], cwd=f.output.parent)
+    assert process.returncode == 0, summary
+    assert summary["validation_scope"] == "managed-v7-modal-claim-local-replay"
+    artifact = json.loads(destination.read_bytes())
+    custody = artifact["managed_capture_packet"]
+    report = json.loads((f.output / "build-receipt.json").read_bytes())
+    assert custody["receipt_sha256"] == managed[-1]
+    assert custody["receipt_cid"] == report["record_cid"]
+    assert custody["type_capture_sha256"] == report["type_capture_sha256"]
+    assert custody["compiled_artifact_count"] == len(report["compiled_artifact_sha256"])
+    assert custody["executed_source_count"] == len(report["executed_source_sha256"])
+    assert custody["fresh_native_execution_performed"] is custody["live_admission_revalidated"] is False
+    assert artifact["proof_usable"] is False and not any(artifact["kernel_claim_projection"]["authority"].values())
+    assert artifact["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    assert artifact["kernel_claim_projection"] == json.loads(portable_output.read_bytes())["kernel_claim_projection"]
+    assert "managed_capture_packet" not in json.loads(portable_output.read_bytes())
+    assert summary["managed_receipt_sha256"] == managed[-1]
+    raw = destination.read_bytes()
+    saved = ["--saved", str(destination), "--saved-sha256", sha(raw)]
+    process, replay = run_cli([*argv, *saved], cwd=f.output.parent)
+    assert process.returncode == 0 and replay == {**summary, "mode": "reload"}
+    process, refused = run_cli([*portable, *saved], cwd=f.output.parent)
+    assert process.returncode != 0 and "exact retained eligibility replay" in refused["error"]
+    assert destination.read_bytes() == raw and f.calls["runner"] == 1
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("receipt-pin", "SHA256"),
+    ("refusal", "successful managed modal capture receipt"),
+    ("exit-boolean", "successful managed modal capture receipt"),
+    ("lifecycle", "incomplete historical lifecycle"),
+    ("no-admission", "managed Lake resource observation"),
+    ("partial-admission", "managed Lake resource limit"),
+    ("wrong-output-count", "managed Lake resource limit"),
+    ("boolean-byte-count", "managed modal evidence file pins"),
+    ("numeric-authority", "successful managed modal capture receipt"),
+    ("foreign-error", "Lean error contradicts the retained managed success"),
+    ("wrong-observer", "managed capture receipt identities"),
+    ("other-stream", "managed modal evidence file pins"),
+    ("other-probe", "independently selected managed probe input"),
+    ("type-sidecar-repinned", "exact replayed type capture"),
+    ("executed-source", "managed executed source"),
+    ("frozen-project", "managed regenerated project"),
+    ("compiled-artifact", "managed compiled artifact"),
+    ("missing-compiled", "incomplete corpus project entries"),
+    ("extra-file", "exact managed modal packet root"),
+    ("symlink", "unexpected or linked corpus project entry"),
+])
+def test_managed_modal_claim_cli_refuses_incomplete_or_rebound_custody(physical_modal_managed_fixture, damage, reason):
+    from tests.unit.logic.autoformal.test_corpus_release_cli import run_cli
+
+    f = physical_modal_managed_fixture
+    portable, managed = _managed_modal_replay_args(f)
+    root = f.output
+    receipt_path = root / "build-receipt.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    compiled = next((root / "compiled").rglob("*.olean"))
+    edit_receipt = True
+    if damage == "receipt-pin":
+        managed[-1] = "a" * 64
+        edit_receipt = False
+    elif damage == "refusal":
+        receipt.update(capture_passed=False, refusal="authored failed build")
+    elif damage == "exit-boolean":
+        receipt["returncode"] = False
+    elif damage == "lifecycle":
+        receipt["native_lifecycle"]["leader_reaped"] = False
+    elif damage == "no-admission":
+        del receipt["resource_observation"]["admission"]
+    elif damage == "partial-admission":
+        limits = receipt["resource_observation"]["admission"]["requested_limits"]
+        del limits["input_bytes"]
+    elif damage == "wrong-output-count":
+        receipt["resource_observation"]["effective_limits"]["output_files"] += 1
+    elif damage == "boolean-byte-count":
+        receipt["evidence_files"]["runner-error.txt"]["bytes"] = False
+    elif damage == "numeric-authority":
+        receipt["authority"]["proof"] = 0
+    elif damage == "foreign-error":
+        name = "stderr.txt"
+        path = root / name
+        raw = path.read_bytes() + b"error: UnrelatedModule.lean:1:0: failed\n"
+        path.write_bytes(raw)
+        Path(portable[portable.index("--stderr") + 1]).write_bytes(raw)
+        portable[portable.index("--stderr-sha256") + 1] = sha(raw)
+        receipt["evidence_files"][name] = {"bytes": len(raw), "sha256": sha(raw)}
+    elif damage == "wrong-observer":
+        receipt["observer_report_sha256"] = "b" * 64
+    elif damage in ("other-stream", "other-probe"):
+        name = "stdout.txt" if damage == "other-stream" else "probe-input.json"
+        path = root / name
+        raw = path.read_bytes() + b"\n"
+        path.write_bytes(raw)
+        if damage == "other-probe":
+            receipt["evidence_files"][name] = {"bytes": len(raw), "sha256": sha(raw)}
+        else:
+            edit_receipt = False
+    elif damage == "type-sidecar-repinned":
+        raw = (root / "type-checks.json").read_bytes() + b"\n"
+        (root / "type-checks.json").write_bytes(raw)
+        receipt["type_capture_sha256"] = sha(raw)
+    else:
+        edit_receipt = False
+        if damage in ("executed-source", "frozen-project", "compiled-artifact"):
+            paths = {"executed-source": root / "executed-inputs/PhysicalWholeNormElaboration.lean",
+                     "frozen-project": root / "project/PhysicalWholeNormElaboration.lean",
+                     "compiled-artifact": compiled}
+            path = paths[damage]
+            path.write_bytes(path.read_bytes() + b"\n")
+        elif damage == "missing-compiled":
+            compiled.unlink()
+        elif damage == "extra-file":
+            (root / "foreign.json").write_bytes(b"{}")
+        elif damage == "symlink":
+            raw = compiled.read_bytes()
+            copy = root.parent / "outside.olean"
+            copy.write_bytes(raw)
+            compiled.unlink()
+            compiled.symlink_to(copy)
+        else:
+            raise AssertionError(damage)
+    if edit_receipt:
+        raw = canonical(seal(receipt))
+        receipt_path.write_bytes(raw)
+        managed[-1] = sha(raw)
+
+    destination = root.parent / "must-not-exist.json"
+    tool, refused = run_cli([*portable, *managed, "--output", str(destination)], cwd=root.parent)
+    assert tool.returncode != 0 and reason in refused["error"], refused
+    assert not destination.exists() and f.calls["runner"] == 1
+
+
+def test_managed_modal_packet_refuses_member_added_during_replay(physical_modal_managed_fixture, monkeypatch):
+    f = physical_modal_managed_fixture
+    _, managed = _managed_modal_replay_args(f)
+    report_raw, probe_raw, stdout, stderr = (
+        (f.output / name).read_bytes()
+        for name in ("observer-report.json", "probe-input.json", "stdout.txt", "stderr.txt")
+    )
+    case = f.case
+    probe = json.loads(probe_raw)
+    capture = elaboration_native.read_retained_source_bound_modal_type_capture_v2(
+        case["request"], case["files"], stdout, stderr, observer_report_raw=report_raw,
+        expected_observer_report_sha256=sha(report_raw), expected_request_sha256=case["request"].digest,
+        expected_retained_receipt_sha256=probe["retained_receipt_sha256"],
+        expected_retained_packet_sha256=probe["retained_packet_sha256"],
+        expected_preparation_sha256=owner.preparation_sha256(case["prepared"]),
+        expected_stdout_sha256=sha(stdout), expected_stderr_sha256=sha(stderr))
+    check_resources = elaboration_native._check_managed_modal_resources
+
+    def add_member_after_read(*args):
+        check_resources(*args)
+        (f.output / "late.json").write_bytes(b"{}")
+
+    monkeypatch.setattr(elaboration_native, "_check_managed_modal_resources", add_member_after_read)
+    with pytest.raises(ValueError, match="managed modal packet root changed"):
+        elaboration_native.validate_retained_managed_modal_type_capture_v2(
+            f.output, case["request"], case["files"], expected_managed_receipt_sha256=managed[-1],
+            expected_probe_input_sha256=sha(probe_raw), capture_provenance=capture["provenance"])
+
+
+@pytest.mark.parametrize(("mode", "reason"), [
+    ("missing-digest", "must be supplied together"),
+    ("v4", "requires the V7 modal profile"),
+    ("output-inside-packet", "outside the managed capture packet"),
+])
+def test_managed_modal_claim_cli_refuses_invalid_selection_without_writes(physical_modal_managed_fixture, mode, reason):
+    from tests.unit.logic.autoformal.test_corpus_release_cli import run_cli
+
+    f = physical_modal_managed_fixture
+    portable, managed = _managed_modal_replay_args(f)
+    destination = f.output.parent / "must-not-exist.json"
+    if mode == "missing-digest":
+        managed = managed[:2]
+    elif mode == "v4":
+        del portable[1:3]
+    else:
+        destination = f.output / "must-not-appear.json"
+    tool, refused = run_cli([*portable, *managed, "--output", str(destination)], cwd=f.output.parent)
+    assert tool.returncode != 0 and reason in refused["error"], refused
+    assert not destination.exists()
