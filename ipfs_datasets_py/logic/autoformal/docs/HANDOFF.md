@@ -159,6 +159,22 @@ recovered the original component in a fresh process after fixture cleanup.
 The 20 obligations in that retained packet remain uncompiled. The fixture
 has no authority for training, corpus admission or publication.
 
+### Preserve the assumptions of a definition inside a permission
+
+LIR-09, LIR-14 and LIR-21. The V4 command, validator and project builder
+used to reject an explicitly selected modal application on a signed
+fictional source. The [physical replay](guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity)
+now requires the signed history for this profile and binds the complete
+selection to a distinct project. The project retains the original units
+and two ordered uses. Its conditional Lean text names both the all-time
+definition and pointwise congruence of the permission operator.
+
+The local selection passed 38 distinct software cases. It covers
+the new path, original profiles, mismatched selectors, and validation
+after project generation. No Lean command ran. Authority remains false,
+with no training or evaluation labels. No governing definition or
+interpretation has been selected for Title 10.
+
 ### Supply independent source history on the release command
 
 LIR-02, LIR-14 and LIR-21. The release command now passes the complete

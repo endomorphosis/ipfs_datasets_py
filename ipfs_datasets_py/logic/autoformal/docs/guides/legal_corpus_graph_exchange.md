@@ -280,9 +280,25 @@ generated project preserves the original operator, argument roles, binder
 scope and selected source paths. Pass the same profile selection through
 preparation, build, receipt serialization and packet replay.
 
-Physical release and incremental realization keep their existing profiles.
-Qualification of the new recorded premises through installed Lean remains
-pending.
+For a physical V4 component the same modal profile is available when the
+request explicitly names it and the caller provides the separate signed
+history with its independent commitment. The default profile still uses
+the definition at the selected time. Keep the same application profile
+through physical replay, the V2 preparation and the V2 validator.
+Changing it after replay invalidates the project.
+
+`source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1`
+identifies the modal physical context. Its project uses
+`reviewed-source-bound-joint-source-use-modal-whole-norm-physical-definition-realization/v1`.
+The context records the original request and source identities. The
+manifest binds the context, the original project and the ordered uses.
+In the signed fictional fixture the first use is outside permission.
+The second use is inside permission.
+The generated Lean source explicitly assumes the definition at each
+time and pointwise congruence of permission. A legal interpretation must
+justify both assumptions before applying the theorem. Project preparation
+gives no proof status. Installed verification and incremental reuse of the
+modal physical project remain separate tasks.
 
 To evaluate a newer source-binding trust generation, include
 `current_source_binding_trust` in `current_review`. Supply the separate
