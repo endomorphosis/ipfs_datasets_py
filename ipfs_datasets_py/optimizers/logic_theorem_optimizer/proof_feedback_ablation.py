@@ -19,20 +19,24 @@ from typing import Any, Final, Optional
 from ...logic.integration.reasoning.legal_ir_learned_guidance import (
     TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION,
     TrustedFeedbackAblationEvidence,
+    _TRUSTED_FEEDBACK_LOWER_IS_BETTER as _LOWER_IS_BETTER,
 )
 from ...logic.integration.reasoning.legal_ir_proof_feedback import (
     LegalIRProofFeedbackRecord,
     ProofFeedbackVersions,
     carries_typed_proof_feedback,
+    proof_feedback_content_digest,
 )
 from .legal_ir_eval_splits import _content_hash as _split_source_hash, _get as _split_field
 from .modal_autoencoder import (
     AdaptiveModalAutoencoder,
     AutoencoderEvaluation,
+    ModalAutoencoderTrainingState,
     LEGAL_IR_VIEW_FAMILIES,
     LEGAL_IR_VIEW_FAMILY_METRIC_NAMES,
     legal_ir_view_family_metric_block,
 )
+from .modal_autoencoder_state_transaction import StateTransactionConflictError
 from .trusted_feedback_trainer import (
     TrustedFeedbackTrainer,
     TrustedFeedbackTrainerConfig,
@@ -57,18 +61,6 @@ _PRIMARY_METRIC_CANDIDATES: Final = (
     "autoencoder_cross_entropy_loss",
     "ir_cross_entropy_loss",
     "objective_loss",
-)
-_LOWER_IS_BETTER: Final = frozenset(
-    {
-        "autoencoder_cross_entropy_loss",
-        "compiler_ir_cross_entropy_loss",
-        "ir_cross_entropy_loss",
-        "legal_ir_view_cross_entropy_loss",
-        "objective_loss",
-        "reconstruction_loss",
-        "source_copy_penalty",
-        "source_copy_reward_hack_penalty",
-    }
 )
 _ATTRIBUTION_GROUPS: Final = {
     "learned_ir": (
@@ -193,26 +185,15 @@ class ProofFeedbackAblationReport(_SerializableMapping):
     metric_deltas: Mapping[str, float] = field(default_factory=dict)
     report_schema_version: str = PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION
     schema_version: str = TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION
+    baseline_state_sha256: str = ""
 
     @property
     def heldout_benefit(self) -> bool:
-        return (
-            self.heldout_improvement > 0.0 and self.heldout_improvement >= self.minimum_improvement
-        )
+        return self.to_trusted_feedback_ablation_evidence().heldout_benefit
 
     @property
     def production_writes_allowed(self) -> bool:
-        return (
-            bool(self.holdout_id)
-            and bool(self.heldout_sample_ids)
-            and self.fixed_sample_set
-            and self.holdout_isolated
-            and self.heldout_benefit
-            and self.source_copy_guard_passed
-            and self.symbolic_validity_guard_passed
-            and self.metric_guardrails_passed
-            and not self.block_reasons
-        )
+        return self.to_trusted_feedback_ablation_evidence().production_writes_allowed
 
     @property
     def production_weight_writes_allowed(self) -> bool:
@@ -248,6 +229,10 @@ class ProofFeedbackAblationReport(_SerializableMapping):
             "arm_results": [result.to_dict() for result in self.arm_results],
             "arms": list(PROOF_FEEDBACK_ABLATION_ARMS),
             "baseline_primary_value": round(self.baseline_primary_value, 12),
+            **(
+                {"baseline_state_sha256": self.baseline_state_sha256}
+                if self.baseline_state_sha256 else {}
+            ),
             "block_reasons": list(self.block_reasons),
             "candidate_primary_value": round(self.candidate_primary_value, 12),
             "fixed_sample_set": self.fixed_sample_set,
@@ -295,10 +280,11 @@ def run_proof_feedback_ablation(
     """Run matched trusted-feedback ablations on cloned model state.
 
     The caller's ``autoencoder`` is never mutated.  All arms start from the same
-    generalizable state, train only on ``train_samples``, and are evaluated with
-    sample memory disabled by the default evaluator.
-    Isolation checks sample IDs and the split policy's normalized hashes for
-    every declared source text field. The report binds those fields across arms.
+    committed generalizable snapshot, train only on ``train_samples``, and are
+    evaluated with sample memory disabled by the default evaluator.
+    Isolation uses unique sample IDs and the split policy's normalized source
+    hashes. Exact canonical input digests separately bind the ordered cohorts
+    across arms.
     """
 
     cohorts = tuple(_feedback_items(value) for value in (
@@ -311,20 +297,29 @@ def run_proof_feedback_ablation(
     holdout = tuple(holdout_samples)
     train_sources = _cohort_source_identity(train)
     holdout_sources = _cohort_source_identity(holdout)
-    train_ids = tuple(sorted({sample_id for sample_id, _ in train_sources if sample_id}))
-    holdout_ids = tuple(sorted({sample_id for sample_id, _ in holdout_sources if sample_id}))
+    train_ids = _unique_cohort_ids(train_sources, "training")
+    holdout_ids = _unique_cohort_ids(holdout_sources, "heldout")
+    train_inputs = _cohort_input_digests(train)
+    holdout_inputs = _cohort_input_digests(holdout)
     holdout_id = str(cfg.holdout_id or _stable_hash({"holdout_sources": holdout_sources})[:24])
-    fixed_sample_set = bool(holdout_id and holdout_ids) and all(
-        sample_id and fields for sample_id, fields in (*train_sources, *holdout_sources)
+    fixed_sample_set = (
+        bool(holdout_id and holdout_ids)
+        and all(sample_id and fields for sample_id, fields in (*train_sources, *holdout_sources))
+        and all((*train_inputs, *holdout_inputs))
     )
     train_hashes = {digest for _, fields in train_sources for _, digest in fields}
     holdout_hashes = {digest for _, fields in holdout_sources for _, digest in fields}
     holdout_overlap = bool(set(train_ids).intersection(holdout_ids) or train_hashes & holdout_hashes)
     holdout_isolated = fixed_sample_set and not holdout_overlap
 
-    def require_fixed_sources():
-        if _cohort_source_identity(train) != train_sources or _cohort_source_identity(holdout) != holdout_sources:
+    def require_fixed_population() -> None:
+        if (
+            _cohort_source_identity(train) != train_sources
+            or _cohort_source_identity(holdout) != holdout_sources
+        ):
             raise ValueError("ablation source population changed during evaluation")
+        if _cohort_input_digests(train) != train_inputs or _cohort_input_digests(holdout) != holdout_inputs:
+            raise ValueError("ablation sample inputs changed during evaluation")
 
     expected = expected_versions or _infer_expected_versions(
         hammer_feedback,
@@ -341,7 +336,13 @@ def run_proof_feedback_ablation(
     )
     verified_items = tuple(hammer_items) + tuple(leanstral_items)
     shuffled_items = tuple(_shuffle_feedback_labels(verified_items, repeat_index=0))
-    samples_by_id = {sample_id: sample for sample in train if (sample_id := _sample_id(sample))}
+    samples_by_id = {
+        sample_id: sample for sample, (sample_id, _) in zip(train, train_sources, strict=True)
+        if sample_id
+    }
+    baseline = _capture_ablation_baseline(autoencoder)
+    baseline_state_sha256 = baseline.state.state_identity()
+    require_fixed_population()
 
     all_results: list[ProofFeedbackAblationArmResult] = []
     for repeat_index in range(int(cfg.repeat_count)):
@@ -356,7 +357,7 @@ def run_proof_feedback_ablation(
             ),
         }
         for arm in PROOF_FEEDBACK_ABLATION_ARMS:
-            clone = _clone_autoencoder(autoencoder)
+            clone = _clone_autoencoder(baseline)
             training_report: Mapping[str, Any] = {}
             feedback_for_arm = arm_feedback[arm]
             if feedback_for_arm:
@@ -377,7 +378,7 @@ def run_proof_feedback_ablation(
                     production_weight_writes_enabled=True,
                     learning_rate=cfg.learning_rate,
                 ).to_dict()
-            require_fixed_sources()
+            require_fixed_population()
             metrics, family_metrics = _evaluate_holdout(
                 clone,
                 holdout,
@@ -386,7 +387,7 @@ def run_proof_feedback_ablation(
                 config=cfg,
                 evaluator=metric_evaluator,
             )
-            require_fixed_sources()
+            require_fixed_population()
             all_results.append(
                 ProofFeedbackAblationArmResult(
                     arm=arm,
@@ -487,6 +488,9 @@ def run_proof_feedback_ablation(
         "heldout_sample_ids": holdout_ids,
         "training_sources": train_sources,
         "holdout_sources": holdout_sources,
+        "training_input_digests": train_inputs,
+        "heldout_input_digests": holdout_inputs,
+        "baseline_state_sha256": baseline_state_sha256,
     }
     lower = primary_metric in _LOWER_IS_BETTER
     evidence_candidate = (
@@ -500,6 +504,7 @@ def run_proof_feedback_ablation(
         ablation_id="lir-proof-feedback-causal-ablation-" + _stable_hash(descriptor)[:24],
         holdout_id=holdout_id,
         primary_metric=primary_metric,
+        baseline_state_sha256=baseline_state_sha256,
         baseline_primary_value=baseline_mean,
         candidate_primary_value=evidence_candidate,
         heldout_improvement=conservative_improvement,
@@ -545,11 +550,29 @@ def measure_trusted_feedback_causal_efficacy(
     return run_proof_feedback_ablation(*args, **kwargs)
 
 
-def _clone_autoencoder(autoencoder: AdaptiveModalAutoencoder) -> AdaptiveModalAutoencoder:
+def _capture_ablation_baseline(autoencoder: AdaptiveModalAutoencoder) -> AdaptiveModalAutoencoder:
+    state = autoencoder.state
+    transaction = state.transaction(label="proof-feedback-ablation-baseline").begin()
+    try:
+        baseline = _clone_autoencoder(autoencoder, source_state=state)
+        if autoencoder.state is not state or state.state_revision != transaction.base_revision:
+            raise StateTransactionConflictError("ablation baseline changed during capture")
+        return baseline
+    finally:
+        transaction.discard()
+
+
+def _clone_autoencoder(
+    autoencoder: AdaptiveModalAutoencoder,
+    *,
+    source_state: ModalAutoencoderTrainingState | None = None,
+) -> AdaptiveModalAutoencoder:
     clone = object.__new__(autoencoder.__class__)
     clone.__dict__ = dict(autoencoder.__dict__)
-    clone.state = autoencoder.state.generalizable_copy()
+    state = clone.state if source_state is None else source_state
+    clone.state = state.generalizable_copy()
     clone._sample_feature_cache = {}
+    clone._invalidate_state_dependent_evaluator_caches()
     clone._legal_ir_loss_target_cache = {
         key: dict(value)
         for key, value in getattr(autoencoder, "_legal_ir_loss_target_cache", {}).items()
@@ -1045,6 +1068,28 @@ def _cohort_source_identity(
                 hashes.append((field, _split_source_hash(text)))
         rows.append((_sample_id(sample), tuple(hashes)))
     return tuple(rows)
+
+
+def _unique_cohort_ids(
+    sources: Sequence[tuple[str, tuple[tuple[str, str], ...]]],
+    partition: str,
+) -> tuple[str, ...]:
+    ids = tuple(sorted(sample_id for sample_id, _ in sources if sample_id))
+    if len(ids) != len(set(ids)):
+        raise ValueError(f"duplicate sample ID in {partition} cohort")
+    return ids
+
+
+def _cohort_input_digests(samples: Sequence[Any]) -> tuple[str | None, ...]:
+    digests = []
+    for sample in samples:
+        material = sample
+        if not isinstance(sample, Mapping):
+            serialize = getattr(sample, "to_dict", None)
+            material = serialize() if callable(serialize) else None
+        digest = proof_feedback_content_digest(material) if isinstance(material, Mapping) else None
+        digests.append(digest)
+    return tuple(digests)
 
 
 def _family_metric_mean(

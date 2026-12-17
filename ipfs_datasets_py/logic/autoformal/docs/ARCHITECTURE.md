@@ -26,6 +26,24 @@ use reflexivity for literal commitments. Both paths test string
 nonemptiness by UTF-8 byte count, which avoids reducing a list of
 characters in the kernel.
 
+## Feedback comparisons on a fixed population
+
+[The ablation runner](../../../optimizers/logic_theorem_optimizer/proof_feedback_ablation.py)
+takes a single copy of committed, reusable state before cloning the
+four arms. It checks both the normalized source identity and the digest
+of each complete sample around every evaluation. The report ID includes
+the exact inputs and the baseline state. Running a comparison while
+another writer holds the state transaction raises a conflict.
+
+[The trainer](../../../optimizers/logic_theorem_optimizer/trusted_feedback_trainer.py)
+requires separate, nonempty TRAIN and holdout lists with unique IDs.
+It resolves the actual sample before writing. Two populated feedback
+aliases are ambiguous. For saved evidence, the common fields of a
+nested and outer report must match. The reported positive improvement
+can be smaller than the observed mean improvement when the least
+successful repeat determines the claim. The check allows for rounding
+to 12 decimal places. A benefit without a valid split remains diagnostic.
+
 ## Checked proof strategies
 
 [Checked feedback](../../integration/reasoning/legal_ir_proof_feedback.py)

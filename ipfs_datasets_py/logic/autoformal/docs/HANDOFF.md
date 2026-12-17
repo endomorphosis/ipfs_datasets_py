@@ -287,6 +287,21 @@ occurrence. The governing edition, definition choices and independent
 legal reviews remain pending. Keep the original worksheet and producer
 identities when those inputs arrive.
 
+## Check feedback against one committed baseline
+
+LIR-22. Use [fixed populations](ARCHITECTURE.md#feedback-comparisons-on-a-fixed-population)
+when comparing Hammer and Leanstral feedback. Eleven fixture writes
+went through with ambiguous feedback or an invalid sample selection.
+Ten more went through with inconsistent serialized comparisons.
+The trainer now checks the same roster, guard flags and gain bounds
+for typed and replayed evidence. The runner also detects changed
+inputs and isolates repeated arms from concurrent state changes.
+
+All 61 focused checks passed in the broader local selection of 1,950
+passes and one optional Z3 skip. The selection excluded nine installed
+Lean cases and one managed SQL case. These tests used fictional inputs
+and an in-memory learner. No production weights changed.
+
 ## Bind proof feedback to the current toolchain and split
 
 LIR-22 now requires the complete [checked toolchain identity](ARCHITECTURE.md#checked-proof-strategies)

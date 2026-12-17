@@ -293,22 +293,47 @@ class TrustedFeedbackAblationEvidence(_SerializableMapping):
 
     @property
     def heldout_benefit(self) -> bool:
-        return (
-            self.heldout_improvement > 0.0 and self.heldout_improvement >= self.minimum_improvement
+        values = (
+            self.baseline_primary_value, self.candidate_primary_value,
+            self.heldout_improvement, self.minimum_improvement,
         )
+        if type(self.primary_metric) is not str or not self.primary_metric.strip():
+            return False
+        if any(type(value) not in (int, float) for value in values):
+            return False
+        try:
+            if not all(math.isfinite(value) for value in values):
+                return False
+            measured = self.candidate_primary_value - self.baseline_primary_value
+            if self.primary_metric in _TRUSTED_FEEDBACK_LOWER_IS_BETTER:
+                measured = -measured
+            # Repeated trials report the worst gain against the mean scores.
+            # All three values can independently round at the 12th decimal.
+            return (
+                math.isfinite(measured) and measured > 0.0
+                and 0.0 <= self.minimum_improvement <= self.heldout_improvement
+                and 0.0 < self.heldout_improvement <= measured + 2e-12
+            )
+        except OverflowError:
+            return False
 
     @property
     def production_writes_allowed(self) -> bool:
+        training_ids = _trusted_feedback_sample_ids(self.training_sample_ids)
+        heldout_ids = _trusted_feedback_sample_ids(self.heldout_sample_ids)
+        if not (training_ids and heldout_ids):
+            return False
         return (
-            bool(self.holdout_id)
-            and bool(self.heldout_sample_ids)
-            and self.fixed_sample_set
-            and self.holdout_isolated
+            self.schema_version == TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION
+            and type(self.holdout_id) is str and bool(self.holdout_id.strip())
+            and training_ids.isdisjoint(heldout_ids)
+            and self.fixed_sample_set is True
+            and self.holdout_isolated is True
             and self.heldout_benefit
-            and self.source_copy_guard_passed
-            and self.symbolic_validity_guard_passed
-            and self.metric_guardrails_passed
-            and not self.block_reasons
+            and self.source_copy_guard_passed is True
+            and self.symbolic_validity_guard_passed is True
+            and self.metric_guardrails_passed is True
+            and isinstance(self.block_reasons, (list, tuple)) and not self.block_reasons
         )
 
     @property
@@ -364,6 +389,16 @@ _TRUSTED_FEEDBACK_PRIMARY_METRICS = (
 )
 
 
+def _trusted_feedback_sample_ids(value: Any) -> frozenset[str] | None:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        return None
+    sample_ids = tuple(value)
+    if any(type(item) is not str or not item or item.strip() != item for item in sample_ids):
+        return None
+    unique = frozenset(sample_ids)
+    return unique if len(unique) == len(sample_ids) else None
+
+
 def evaluate_trusted_feedback_ablation(
     baseline_metrics: Mapping[str, Any] | Any,
     candidate_metrics: Mapping[str, Any] | Any,
@@ -383,6 +418,8 @@ def evaluate_trusted_feedback_ablation(
     are averaged across families, so a caller cannot obtain a pass by relying
     on mapping order.  The source-copy and symbolic-validity guards are always
     checked when present and missing hard-guard evidence blocks the receipt.
+    An empty training roster still yields diagnostic metrics, without permission
+    to update any sample.
     """
 
     baseline = _flatten_ablation_metrics(_as_mapping(baseline_metrics))
@@ -403,9 +440,12 @@ def evaluate_trusted_feedback_ablation(
     )
     resolved_holdout_id = str(holdout_id or baseline_id or candidate_id)
     fixed = bool(resolved_holdout_id) and baseline_id == candidate_id == resolved_holdout_id
-    train_ids = tuple(sorted({str(value) for value in training_sample_ids if str(value)}))
-    heldout_ids = tuple(sorted({str(value) for value in heldout_sample_ids if str(value)}))
-    isolated = bool(heldout_ids) and not set(train_ids).intersection(heldout_ids)
+    train_scope = _trusted_feedback_sample_ids(training_sample_ids)
+    heldout_scope = _trusted_feedback_sample_ids(heldout_sample_ids)
+    train_ids = tuple(sorted(train_scope or ()))
+    heldout_ids = tuple(sorted(heldout_scope or ()))
+    overlapping_ids = set(train_ids).intersection(heldout_ids)
+    isolated = bool(train_ids and heldout_ids) and not overlapping_ids
     metric = str(primary_metric or "")
     if not metric:
         metric = next(
@@ -467,9 +507,15 @@ def evaluate_trusted_feedback_ablation(
     reasons: list[str] = []
     if not fixed:
         reasons.append("fixed_holdout_identity_missing_or_mismatched")
-    if not heldout_ids:
+    if train_scope is None:
+        reasons.append("training_sample_ids_invalid")
+    elif not train_ids:
+        reasons.append("training_samples_missing")
+    if heldout_scope is None:
+        reasons.append("heldout_sample_ids_invalid")
+    elif not heldout_ids:
         reasons.append("heldout_samples_missing")
-    if not isolated:
+    if overlapping_ids:
         reasons.append("train_holdout_overlap")
     if not metric or before is None or after is None:
         reasons.append("primary_metric_missing")
