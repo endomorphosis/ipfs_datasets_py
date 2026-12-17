@@ -319,6 +319,7 @@ class _BoundLeanKernelRun:
     toolchain_hash: str = field(default="", init=False)
     available: bool = field(default=False, init=False)
     last_candidate_rejected: bool = field(default=False, init=False)
+    last_native_rejection: LeanKernelOutcome | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         self.deadline = time.monotonic() + self.bounds.timeout_ms / 1000
@@ -327,6 +328,7 @@ class _BoundLeanKernelRun:
         self, prepare: Callable[[ExecutionBounds], BackendRequest], *, timeout: float
     ) -> tuple[ResultStatus, str, LeanKernelOutcome | None]:
         self.last_candidate_rejected = False
+        self.last_native_rejection = None
         remaining_output = self.bounds.max_output_bytes - self.output_bytes
         if remaining_output < 1:
             return ResultStatus.UNAVAILABLE, "output_budget_exhausted", None
@@ -369,6 +371,15 @@ class _BoundLeanKernelRun:
             self.toolchain_hash = toolchain_hash
         if not proved:
             self.last_candidate_rejected = candidate_rejected
+            receipt = outcome.receipt
+            identity = receipt.native_identity
+            if (candidate_rejected and identity is not None
+                    and identity.observation_kind == "bounded_native_version_probe"
+                    and receipt.native_identity_checked_after_compile
+                    and receipt.submitted_source == request.payload.get("source")
+                    and receipt.theorem_name == request.payload.get("expected_declaration")
+                    and receipt.expected_proposition == request.payload.get("expected_proposition")):
+                self.last_native_rejection = outcome
             return status, "kernel_" + status.value, None
         return status, "", outcome
 

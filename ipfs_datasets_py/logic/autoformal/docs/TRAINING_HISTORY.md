@@ -1,5 +1,24 @@
 # Training and experiment history
 
+## Learn a proof ordering from a checked rejection
+
+The opt-in comparison used one fictional TRAIN source and three fixed
+strategies. Lean rejected the shortest submission with a localized type
+mismatch. It accepted both complete alternatives, which submitted 34 and
+56 UTF-8 proof bytes including the supplemental theorem. One expected
+reward update moved the invalid strategy's probability from 0.3333 to
+0.2665. The 34-byte strategy ranked first.
+
+On one separate held-out source and one attempt per arm, caller order
+selected the invalid proof and Lean rejected it. The fitted policy selected
+the 34-byte alternative and Lean verified both required theorems. A
+comparison containing only rejected alternatives retained the initial
+policy. This result measures selection among fixed proof recipes on
+fictional goals. Free proof generation and statutory reconstruction retain
+their existing measurements.
+
+[Native training and held-out comparison](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/native-local-proof-rejection-policy-VXcGcfz3/CLOSED-native-local-rejection-proof-policy.json)
+
 ## Train a small local proof model with checked length feedback
 
 The existing 21,432-parameter causal model used ten fictional TRAIN

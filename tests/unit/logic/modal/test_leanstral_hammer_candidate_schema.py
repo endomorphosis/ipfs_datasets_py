@@ -742,22 +742,7 @@ def test_ranked_proposals_refuse_unbound_or_mismatched_strategy_rosters(failure)
     assert not inputs
 
 
-@pytest.mark.parametrize(
-    ("fault", "expected_attempt_count"),
-    [
-        ("type_mismatch", 2),
-        ("duplicate_type_mismatch", 2),
-        ("setup_error", 1),
-        ("malformed_record", 1),
-        ("foreign_span", 1),
-        ("outside_proof_body", 1),
-        ("unapproved_dependency", 1),
-        ("cancelled", 1),
-        ("changed_toolchain", 2),
-    ],
-)
-def test_ranked_proposals_only_advance_on_bound_type_mismatch(fault, expected_attempt_count):
-    import json
+def _fictional_proposal_fault_backend(task, fault):
     import re
 
     from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelBackend
@@ -768,11 +753,6 @@ def test_ranked_proposals_only_advance_on_bound_type_mismatch(fault, expected_at
         _fictional_native_identity,
     )
 
-    task = _task()
-    rejected = replace(_proposal(task), proof="by exact Nat.zero")
-    proposals = (rejected, _proposal(task))
-    if fault == "duplicate_type_mismatch":
-        proposals = (rejected, replace(rejected, proof=rejected.proof + "\n"), _proposal(task))
     invocations = []
 
     def execute(invocation, cancellation):
@@ -830,6 +810,30 @@ def test_ranked_proposals_only_advance_on_bound_type_mismatch(fault, expected_at
         return run(request)
 
     backend.run = observe_selected_identity
+    return backend, invocations
+
+
+@pytest.mark.parametrize(
+    ("fault", "expected_attempt_count"),
+    [
+        ("type_mismatch", 2),
+        ("duplicate_type_mismatch", 2),
+        ("setup_error", 1),
+        ("malformed_record", 1),
+        ("foreign_span", 1),
+        ("outside_proof_body", 1),
+        ("unapproved_dependency", 1),
+        ("cancelled", 1),
+        ("changed_toolchain", 2),
+    ],
+)
+def test_ranked_proposals_only_advance_on_bound_type_mismatch(fault, expected_attempt_count):
+    task = _task()
+    rejected = replace(_proposal(task), proof="by exact Nat.zero")
+    proposals = (rejected, _proposal(task))
+    if fault == "duplicate_type_mismatch":
+        proposals = (rejected, replace(rejected, proof=rejected.proof + "\n"), _proposal(task))
+    backend, invocations = _fictional_proposal_fault_backend(task, fault)
     attempts = owner.validate_ranked_leanstral_proposals(
         task, proposals, required_theorem_ids=(), proof_sample=_sample(),
         lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS, max_candidates=2,
@@ -864,3 +868,49 @@ def test_ranked_proposals_withhold_acceptance_if_the_sample_changes_during_check
     assert len(inputs) == len(checked.kernel_receipts) == 1
     assert not checked.accepted and checked.proof_reward is None
     assert checked.reasons == ("lean_proposal_inputs_changed_during_checking",)
+
+
+@pytest.mark.parametrize("fault", ["type_mismatch", "setup_error", "unapproved_dependency", "malformed_record"])
+def test_proof_policy_rejection_learning_withholds_non_native_or_indeterminate_feedback(fault):
+    task = _task()
+    proposals = {"rejected": replace(_proposal(task), proof="by exact Nat.zero"), "next": _proposal(task)}
+    policy = owner.LeanstralProofPolicy(tuple(proposals))
+    backend, invocations = _fictional_proposal_fault_backend(task, fault)
+    run = backend.run
+    outcomes = []
+
+    def capture(request):
+        outcome = run(request)
+        outcomes.append(outcome)
+        return outcome
+
+    backend.run = capture
+    updated, validations = owner.train_leanstral_proof_policy(
+        policy, task, proposals, proof_sample=_sample(), required_theorem_ids=(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS, partition_policy=_TRAIN_PARTITION,
+        learn_from_kernel_rejections=True,
+    )
+    assert len(invocations) == 1
+    (observed,) = outcomes
+    assert observed.proof_type_mismatch is (fault == "type_mismatch")
+    assert observed.receipt.native_identity.observation_kind == "trusted_fictional_identity_fixture"
+    (validation,) = validations
+    assert not validation.accepted and not validation.native_proofs_observed
+    assert validation.proof_reward is None
+    assert updated is policy and updated.source_sha256s == ()
+
+
+@pytest.mark.parametrize("flag", [0, 1, None, "true"])
+def test_proof_policy_rejection_learning_requires_boolean_flag_before_dispatch(flag):
+    task = _task()
+    proposals = {"direct": _proposal(task), "alternative": replace(_proposal(task), proof="by\n  decide")}
+    policy = owner.LeanstralProofPolicy(tuple(proposals))
+    backend, invocations, _ = _bound_registry_backend()
+    with pytest.raises((ValueError, TypeError), match="bool"):
+        owner.train_leanstral_proof_policy(
+            policy, task, proposals, proof_sample=_sample(), required_theorem_ids=(),
+            lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS, partition_policy=_TRAIN_PARTITION,
+            learn_from_kernel_rejections=flag,
+        )
+    assert not invocations
+    assert policy.source_sha256s == ()

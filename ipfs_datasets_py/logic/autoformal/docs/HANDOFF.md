@@ -1,5 +1,17 @@
 # Current handoff
 
+## Learn from a localized Lean proof rejection
+
+Fresh proof-policy training can explicitly assign zero reward to a
+confirmed native type mismatch in the selected proof. The comparison
+requires a checked positive alternative and retains failure evidence
+separately from accepted proof receipts. A real one-step fictional fit
+ranked the shorter accepted strategy first. With one attempt on a separate
+held-out source, that strategy verified both obligations. Caller order
+spent the attempt on a type mismatch.
+
+[Exact policy, native checks, and test evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/native-local-proof-rejection-policy-VXcGcfz3/CLOSED-native-local-rejection-proof-policy.json)
+
 ## Pack official source batches using measured spans
 
 `official-xml --include-physical-span-counts` measures the complete

@@ -4118,6 +4118,107 @@ def test_lean_native_cold_cache_policy_orders_unseen_source_with_one_candidate(t
     os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
     reason="explicit native Lean resource authorization required",
 )
+def test_lean_native_proof_policy_learns_from_local_type_mismatches(tmp_path):
+    from dataclasses import replace
+    from hashlib import sha256
+
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackPartition, ProofFeedbackPartitionPolicy,
+    )
+    from ipfs_datasets_py.logic.modal.leanstral import (
+        LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
+        LegalIRLeanTask,
+        LeanstralProofPolicy,
+        LeanstralProposal,
+        train_leanstral_proof_policy,
+        validate_ranked_leanstral_proposals,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
+
+    backend, bounds = _native_registry_kernel(tmp_path)
+    partition = ProofFeedbackPartitionPolicy(holdout_fraction=0.5, salt="qualified-policy-local-rejection-v1")
+    training = build_us_code_sample(title="0", section="9463",
+                                    text="The fictional officer shall record the notice.")
+    held = build_us_code_sample(title="0", section="9461", text="The fictional clerk shall file the note.")
+    assert partition.assign(training.sample_id) is ProofFeedbackPartition.TRAIN
+    assert partition.assign(held.sample_id) is ProofFeedbackPartition.HOLDOUT
+
+    bodies = {"short-invalid": "by exact Nat.zero", "direct": "by\n  first | decide | rfl",
+              "verbose": "by\n  have witness : True := True.intro\n  decide"}
+    policy = LeanstralProofPolicy(tuple(bodies))
+
+    def candidates(sample):
+        task = LegalIRLeanTask.from_sample(sample, autoencoder_guidance={})
+        supplement = next(row["theorem_id"] for row in task.theorem_registry["theorems"]
+                          if row["template_id"] == "modal_operator_preserved")
+        offers = {strategy: LeanstralProposal.from_mapping({
+            "schema_version": LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
+            "task_id": task.task_id,
+            "target_modal_ir_hash": task.modal_ir_hash,
+            "compiler_change_spec_id": task.compiler_change_spec["spec_id"],
+            "proof": body, "theorem_proofs": {supplement: "by decide"},
+        }) for strategy, body in bodies.items()}
+        return task, offers, dict(required_theorem_ids=(supplement,), proof_sample=sample,
+                                  lean_kernel_backend=backend, lean_kernel_bounds=bounds)
+
+    task, offers, params = candidates(training)
+    baseline, early = train_leanstral_proof_policy(policy, task, offers, partition_policy=partition, **params)
+    assert baseline is policy and len(early) == 1 and not early[0].accepted
+    invalid = offers["short-invalid"]
+    all_rejected = {"short-invalid": invalid, "other-invalid": replace(invalid, proof="by exact Nat.succ Nat.zero")}
+    invalid_policy = LeanstralProofPolicy(tuple(all_rejected))
+    unchanged, rejected_only = train_leanstral_proof_policy(
+        invalid_policy, task, all_rejected, partition_policy=partition, learn_from_kernel_rejections=True, **params,
+    )
+    assert unchanged is invalid_policy and unchanged.source_sha256s == ()
+    assert len(rejected_only) == 2 and all(
+        not result.accepted and result.native_rejection and result.proof_reward is None for result in rejected_only
+    )
+    learned, observations = train_leanstral_proof_policy(
+        policy, task, offers, partition_policy=partition, learn_from_kernel_rejections=True, **params,
+    )
+    bad, direct, verbose = observations
+    assert not bad.accepted and bad.proof_reward is None and not bad.native_proofs_observed
+    assert bad.native_rejection["receipt_id"] and bad.native_rejection["theorem_name"] == f"LegalIR.{task.theorem_name}"
+    assert bad.native_rejection["toolchain_hash"] == learned.toolchain_hash
+    assert direct.accepted and verbose.accepted
+    assert direct.proof_reward.checked_proof_body_count == verbose.proof_reward.checked_proof_body_count == 2
+    assert direct.proof_reward.comparison_sha256 == verbose.proof_reward.comparison_sha256
+    assert direct.proof_reward.score > verbose.proof_reward.score
+    assert len(bodies["short-invalid"].encode()) < len(bodies["direct"].encode())
+    assert learned.probabilities()["direct"] > learned.probabilities()["verbose"] > learned.probabilities()["short-invalid"]
+    assert learned.source_sha256s == (sha256(training.text.encode()).hexdigest(),)
+    held_sha = sha256(held.text.encode()).hexdigest()
+    assert held_sha not in learned.source_sha256s
+    frozen = copy.deepcopy(learned)
+
+    held_task, held_offers, held_params = candidates(held)
+    (unranked,) = validate_ranked_leanstral_proposals(
+        held_task, tuple(held_offers.values()), max_candidates=1, **held_params,
+    )
+    (ranked,) = validate_ranked_leanstral_proposals(
+        held_task, held_offers, max_candidates=1, proof_policy=learned, **held_params,
+    )
+    assert not unranked.accepted and unranked.proof_reward is None
+    assert ranked.accepted and ranked.native_proofs_observed and ranked.proof_reward.checked_proof_body_count == 2
+    assert ranked.proof_sha256 == sha256(bodies["direct"].encode()).hexdigest()
+    assert learned == frozen
+    (tmp_path / "native-local-rejection-policy.json").write_text(json.dumps({
+        "fictional_fixture_only": True, "training_source_sha256": learned.source_sha256s[0],
+        "heldout_source_sha256": held_sha, "attempts_per_heldout_arm": 1,
+        "initial_probabilities": policy.probabilities(), "learned_probabilities": learned.probabilities(),
+        "all_rejected_comparison_consumed_source": False,
+        "all_rejected_observations": [item.to_dict() for item in rejected_only],
+        "training": [item.to_dict() for item in observations],
+        "heldout_caller_order": unranked.to_dict(), "heldout_learned_order": ranked.to_dict(),
+        "statutory_meaning_or_corpus_admission": False,
+    }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="explicit native Lean resource authorization required",
+)
 @pytest.mark.parametrize("repeat_first", [False, True], ids=["distinct", "repeat-first"])
 def test_lean_native_ranked_proposals_stop_after_second_checked_candidate(tmp_path, repeat_first):
     """One fictional task; real rejected first proof, then two checked proofs.

@@ -45,8 +45,17 @@ where `B` counts their combined UTF-8 bytes after the renderer trims
 each body. A rejected or incomplete comparison retains its attempted
 validations and leaves the policy unchanged. The same applies if two
 submissions render the same module, differ only by line endings, or
-the sample changes during checking. A policy update requires observed
+the sample changes during checking. A positive reward requires observed
 native Lean checks for the main and every supplemental proof.
+
+The existing fresh comparison also accepts
+`learn_from_kernel_rejections=True`. A zero reward requires the existing
+source-local type-mismatch check and a current bounded native identity.
+The result records the rejected request, theorem, source digest, and
+receipt identity. A comparison still needs a verified positive
+alternative. An all-rejected comparison leaves the policy and its source
+history unchanged. Setup errors, ambiguous diagnostics, cancellation,
+toolchain drift, and fictional results leave the weights unchanged.
 
 For one cached theorem, `train_leanstral_proof_policy_from_cache` takes
 the selected target theory and its independent digest, the theorem ID,
