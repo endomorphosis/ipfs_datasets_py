@@ -1203,6 +1203,12 @@ def _published_export(root, *, defect=None, vectors=False, graph=False, split_ve
         documents.append(dict(entry_cid=cid, legal_id=lid, title="5", section=sec, document_index=i,
                               field_lengths={name: 10 if name == "body" else 0 for name in FIELD_ORDER}))
         postings.append(dict(term="record", entry_cid=cid, tf=i+1))
+    if defect == "insertion_cases":
+        corpus[0]["text"] = "é𝄞. A may test. A shall not test. X X X X."
+        corpus[1]["text"] = "A may test. ﬁle café résumé. A  may test."
+        corpus[2]["text"] = "A MAY test. A shall  not test. ABC XYZ."
+    if defect == "dense_insertions":
+        corpus[0]["text"] = " ".join(["x"] * 1005)
     if defect == "overlaps":
         corpus[0]["text"] = "é𝄞.aaaa.	Café"
     if defect == "many_matches":
@@ -2257,3 +2263,118 @@ def test_published_window_ranks_refuse_tokenizer_truncation(tmp_path, monkeypatc
     client = _published_client(root, tmp_path / "cache")
     with pytest.raises(QueryIntegrityError, match="truncated"):
         client.published_search_many(["record"], manifest=pin, rank_only=True, rerank_windows=True)
+
+
+def test_quote_insertions_replay_both_directions_against_brute_force():
+    from ipfs_datasets_py.processors.legal_data.uscode_query import _insertion_program, _insertion_matches
+    import random
+    rng = random.Random(951)
+    phrases = ("must", "may not", "é", "𝄞", "A", "A A")
+    words = ("x", "e\u0301", "𝄞", "may", "A", "B", "ABC", "café", "é")
+    paid = []
+    for sizes in ((2, 3), (4, 9), (10, 20)):
+        for case in range(50):
+            pending = tuple(" ".join(rng.choices(words, k=rng.randint(*sizes))) for _ in range(3))
+            fragments = []
+            tests = []
+            for n, query in enumerate(pending):
+                for k, c in enumerate(query):
+                    if c != " ":
+                        continue
+                    for j, phrase in enumerate(phrases):
+                        literal = query[:k+1] + phrase + " " + query[k+1:]
+                        tests.append((literal, n, k, j))
+                        if rng.random() < .09:
+                            fragments.append(literal)
+            fragments.extend(("X X X", "A A A A A", "𝄞 may not café", "X  must X"))
+            rng.shuffle(fragments)
+            text = "é𝄞|".join(fragments)
+            expected = []
+            for lit, n, k, j in tests:
+                i = text.find(lit)
+                while i >= 0:
+                    expected.append((i, n, k, j))
+                    i = text.find(lit, i+1)
+            plan = _insertion_program(pending, phrases)
+            assert sorted(_insertion_matches(text, plan, paid.append)) == sorted(expected)
+    assert paid and min(paid) > 0
+
+
+def test_published_quote_insertions_retain_ambiguous_alignments_and_byte_offsets(tmp_path):
+    from ipfs_datasets_py.logic.autoformal.uscode_ingest import uscode_occurrence_span_selectors
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryBudgetExhausted
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="insertion_cases", vectors=True, graph=True)
+    phrases = ["may", "shall not", "X", "café"]
+    quotes = ["A test.", "X X X.", "ﬁle résumé.", "file résumé.", "A Test.", "A  test."]
+    cli = _published_client(root, tmp_path / "cache", embedder=lambda *_: pytest.fail("embedding"))
+    result = cli.published_quotes(quotes[:-1], manifest=pin, insert_phrases=phrases, with_graph=True)
+    assert result["schema"] == "uscode-published-insertions/v1"
+    assert result["normalization"] == "identity" and result["insert_phrases"] == phrases
+    assert result["document_count"] == 3 and result["match_count"] == 6
+    assert not any(result[k] for k in ("proof_authority", "legal_authority", "training_qualified"))
+    assert [r["incomplete_text"] for r in result["queries"]] == quotes[:-1]
+    assert [r["alignments"] for r in result["queries"]] == [3, 2, 1, 0, 0]
+    assert [r["documents"] for r in result["queries"]] == [2, 1, 1, 0, 0]
+    assert all("quote" not in q for q in result["queries"])
+    assert [h["entry_cid"] for h in result["results"]] == [f"sha256:{i:064x}" for i in (1, 2)]
+    for doc in result["results"]:
+        assert doc["retrieval_method"] == "literal_insertion" and "quote_matches" not in doc
+        assert doc["ambiguous_legal_id"] and "score" not in doc
+        uscode_occurrence_span_selectors(doc)
+        for m in doc["insertion_matches"]:
+            text = doc["text"]
+            q = quotes[m["query_index"]]
+            pos = m["space_index"]
+            phrase = phrases[m["phrase_index"]]
+            expected = q[:pos+1] + phrase + " " + q[pos+1:]
+            assert q[pos] == " "
+            assert text[m["char_start"]:m["char_end"]] == expected
+            assert text.encode()[m["byte_start"]:m["byte_end"]] == expected.encode()
+            assert text[m["phrase_char_start"]:m["phrase_char_end"]] == phrase
+            assert text.encode()[m["phrase_byte_start"]:m["phrase_byte_end"]] == phrase.encode()
+    first, second = result["results"]
+    matches = first["insertion_matches"]
+    assert [(r["char_start"], r["byte_start"]) for r in matches[:1]] == [(4, 8)]
+    assert [(v["char_start"], v["space_index"]) for v in matches[-2:]] == [(34, 1), (34, 3)]
+    assert not any(f["relative_path"].startswith(("data/bm25/postings/", "data/vectors/"))
+                   for f in result["fetch_trace"]["files"])
+    filtered = cli.published_quotes(quotes[:-1], manifest=pin, insert_phrases=phrases,
+                                    eligible_entry_cids=[f"sha256:{3:064x}"])
+    assert filtered["match_count"] == 0 and not filtered["results"]
+    tight = _published_client(root, tmp_path / "tight", max_rows=result["fetch_trace"]["budget_usage"]["rows"] - 1)
+    with pytest.raises(QueryBudgetExhausted):
+        tight.published_quotes(quotes[:-1], manifest=pin, insert_phrases=phrases, with_graph=True)
+
+
+@pytest.mark.parametrize(("queries", "phrases"), [
+    (["A B"], []), (["A B"], [""]), (["A B"], ["may ", "may"]), (["A B"], ["x  x"]),
+    (["A B"], ["x", "x"]), (["A B"], ["\udfff"]), (["A B"], [True]), (["A B"], "x"),
+    (["A B"], ["\0"]), (["A B"], ["x\ty"]), (["A B"], ["x\ry"]), (["A B"], ["é"*49]),
+    (["A B"], [str(i) for i in range(9)]), (["ABC"], ["may"]), (["X  Y"], ["may"]),
+    (["\t not"], ["may"]), (["x "*257], ["x"]), ([f"a {i}" for i in range(33)], ["x"]),
+    ([f"{i} " + "a "*220 for i in range(8)], list("abcdefgh")),
+])
+def test_published_quote_insertions_require_bounded_literal_alternatives(tmp_path, queries, phrases):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+    root = tmp_path / "release"
+    pin = _published_export(root)
+    client = _published_client(root, tmp_path / "cache")
+    with pytest.raises(UscodeQueryInputError):
+        client.published_quotes(queries, manifest=pin, insert_phrases=phrases)
+    assert not client.engine.fetch_trace()["files"]
+
+
+def test_quote_insertions_stop_on_excessive_hits_and_exhausted_budget(tmp_path):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryBudgetExhausted
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="dense_insertions")
+    client = _published_client(root, tmp_path / "cache")
+    with pytest.raises(UscodeQueryInputError, match="too many"):
+        client.published_quotes(["x x"], manifest=pin, insert_phrases=["x"])
+    tight = _published_client(root, tmp_path / "tiny", max_rows=50)
+    with pytest.raises(QueryBudgetExhausted):
+        tight.published_quotes(["x x"], manifest=pin, insert_phrases=["absent"])

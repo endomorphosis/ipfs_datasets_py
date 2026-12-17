@@ -1137,6 +1137,70 @@ def _wire_key(key: str, family: str) -> tuple[str, str]:
     return pair
 
 
+def _insertion_program(queries, phrases):
+    """Index literal alternatives by the unchanged half of each input.
+
+    Every space belongs to just one half. The opposite half is an exact
+    anchor, so two substring searches per input suffice regardless of the
+    number of alternatives. Keep multiple alignments to identical text.
+    """
+    if (len(queries) > 32 or any(len(q) > 512 for q in queries)
+            or type(phrases) not in (list, tuple) or not 1 <= len(phrases) <= 8
+            or any(type(x) is not str or not x or len(x) > 96 or not x.isprintable()
+                   or x != " ".join(x.split()) for x in phrases)
+            or len(set(phrases)) != len(phrases) or any(len(x.encode()) > 96 for x in phrases)):
+        raise UscodeQueryInputError("supply up to 32 texts of at most 512 characters and 1 to 8 distinct "
+                                    "printable insertion phrases of at most 96 UTF-8 bytes with single spaces")
+    program = []
+    expansions = 0
+    for i, query in enumerate(queries):
+        cuts = [j for j in range(1, len(query) - 1) if query[j] == " "
+                and not query[j-1].isspace() and not query[j+1].isspace()]
+        if not cuts:
+            raise UscodeQueryInputError("each incomplete quote needs at least one single space between words")
+        expansions += len(cuts) * len(phrases)
+        if expansions > 8192:
+            raise UscodeQueryInputError("too many insertion alternatives in one batch")
+        mid = len(query) // 2
+        before, after = {}, {}
+        for j in cuts:
+            for k, phrase in enumerate(phrases):
+                if j < mid:
+                    side = before
+                    part = query[:j+1] + phrase + " " + query[j+1:mid]
+                else:
+                    side = after
+                    part = query[mid:j+1] + phrase + " " + query[j+1:]
+                side.setdefault(len(part), {}).setdefault(part, []).append((i, j, k))
+        if before:
+            program.append((query[mid:], True, before))
+        if after:
+            program.append((query[:mid], False, after))
+    return program
+
+
+def _insertion_matches(text, program, charge):
+    for fixed, before, alternatives in program:
+        pos = text.find(fixed)
+        while pos >= 0:
+            charge(len(alternatives))
+            for length, lookup in alternatives.items():
+                begin = pos - length if before else pos + len(fixed)
+                if begin < 0 or begin + length > len(text):
+                    continue
+                for i, j, k in lookup.get(text[begin:begin+length], ()):
+                    yield (begin if before else pos), i, j, k
+            pos = text.find(fixed, pos + 1)
+
+
+def _literal_matches(text, queries):
+    for i, query in enumerate(queries):
+        start = text.find(query)
+        while start >= 0:
+            yield start, i, None, None
+            start = text.find(query, start + 1)
+
+
 def _window_positions(body, terms):
     positions = defaultdict(list)
     for token in body.tokens:
@@ -1900,7 +1964,7 @@ class UscodeQueryClient:
 
     def published_quotes(
         self, quotes: Sequence[str], *, manifest: ArtifactDescriptor, with_graph: bool = False,
-        eligible_entry_cids: Sequence[str] | None = None,
+        eligible_entry_cids: Sequence[str] | None = None, insert_phrases: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         """Exhaustively locate exact substrings in the eligible decoded text fields.
 
@@ -1909,6 +1973,12 @@ class UscodeQueryClient:
         occurrences by document. Each interval indexes its particular text
         field, in Unicode code points and UTF-8 bytes, with an exclusive end.
         Excess results or budget exhaustion fail the entire request.
+
+        With insert_phrases, each input is an *incomplete* quote. Replace
+        one ASCII space between non-whitespace characters by a space,
+        one supplied literal phrase, and a space. Search every eligible
+        position. Count all alignments, even if two insertions yield the
+        same interval. Nothing selects a winner or supplies a missing law.
         """
         if (type(quotes) not in (tuple, list) or not 1 <= len(quotes) <= 64 or type(with_graph) is not bool
                 or any(type(q) is not str or len(q) > 4096 or not q.strip() for q in quotes)):
@@ -1920,14 +1990,32 @@ class UscodeQueryClient:
             raise UscodeQueryInputError("quotes must be valid UTF-8") from error
         if max(widths) > 4096 or sum(widths) > 65536 or len(set(queries)) != len(queries):
             raise UscodeQueryInputError("quotes must be distinct, at most 4096 bytes each and 65536 total")
+        program = None
+        extra = {}
+        if insert_phrases is not None:
+            if type(insert_phrases) not in (tuple, list) or len(insert_phrases) > 8:
+                raise UscodeQueryInputError("expected 1 to 8 literal insertion phrases")
+            phrases = tuple(insert_phrases)
+            program = _insertion_program(queries, phrases)
+            summary = [dict(incomplete_text=q, incomplete_sha256=content_sha256(q), alignments=0, documents=0)
+                       for q in queries]
+            extra = {"insert_phrases": list(phrases), "match_unit": "alignment",
+                     "space_index_origin": "zero-based code point in incomplete_text"}
+            mode, counts = "literal_insertion", "alignments"
+            keys = tuple(content_sha256(canonical_json_dumps([q, list(phrases)])) for q in queries)
+        else:
+            summary = [dict(quote=q, quote_sha256=content_sha256(q), occurrences=0, documents=0) for q in queries]
+            mode, counts = "literal_quote", "occurrences"
+            keys = tuple(v["quote_sha256"] for v in summary)
         self.reset_session(keep_manifest=False)
         wire = _PublishedUscodeRows(self.engine, manifest, vectors=False, graph=with_graph, lexical=False)
         wire.documents(eligible_entry_cids)
-        comparisons = len(queries) * len(wire.population)
-        self.engine.usage.check(self.engine.limits, extra_rows=comparisons)
-        self.engine.usage.charge(rows=comparisons)
-        summary = [dict(quote=q, quote_sha256=content_sha256(q), occurrences=0, documents=0) for q in queries]
-        keys = tuple(v["quote_sha256"] for v in summary)
+
+        def charge(rows):
+            self.engine.usage.check(self.engine.limits, extra_rows=rows)
+            self.engine.usage.charge(rows=rows)
+
+        charge((len(program) if program is not None else len(queries)) * len(wire.population))
         found = []
         total = retained = 0
         for hit in wire.iter_hydrated_rows(None, quote_keys=keys):
@@ -1935,37 +2023,50 @@ class UscodeQueryClient:
                 continue
             text = hit["text"]
             matches = []
-            for i, q in enumerate(queries):
-                start = text.find(q)
-                if start != -1:
-                    summary[i]["documents"] += 1
-                while start != -1:
-                    total += 1
-                    if total > MAX_TOP_K:
-                        raise UscodeQueryInputError("too many literal occurrences; narrow the quotes")
-                    matches.append((start, i))
-                    summary[i]["occurrences"] += 1
-                    start = text.find(q, start + 1)
+            stream = (_insertion_matches(text, program, charge) if program is not None
+                      else _literal_matches(text, queries))
+            for start, i, cut, phrase_index in stream:
+                total += 1
+                if total > MAX_TOP_K:
+                    raise UscodeQueryInputError("too many literal occurrences; narrow the quotes")
+                matches.append((start, i, cut, phrase_index))
+                summary[i][counts] += 1
             if not matches:
                 continue
+            for i in {m[1] for m in matches}:
+                summary[i]["documents"] += 1
             retained += len(text.encode("utf-8"))
             if retained > 16 * 1024**2:
                 raise UscodeQueryInputError("literal results exceed 16 MiB of source text; narrow the quotes")
             intervals = []
             last = cursor = 0
-            for start, i in sorted(matches):
+            for start, i, cut, phrase_index in sorted(matches):
                 cursor += len(text[last:start].encode("utf-8"))
-                intervals.append(dict(query_index=i, char_start=start, char_end=start + len(queries[i]),
-                                      byte_start=cursor, byte_end=cursor + widths[i]))
+                item = dict(query_index=i, char_start=start, char_end=start + len(queries[i]),
+                            byte_start=cursor, byte_end=cursor + widths[i])
+                if program is not None:
+                    phrase = phrases[phrase_index]
+                    size = len(phrase.encode())
+                    left = start + cut + 1
+                    offset = cursor + len(queries[i][:cut+1].encode())
+                    item["char_end"] += 1 + len(phrase)
+                    item["byte_end"] += 1 + size
+                    item.update(space_index=cut, phrase_index=phrase_index, phrase_char_start=left,
+                                phrase_char_end=left + len(phrase), phrase_byte_start=offset,
+                                phrase_byte_end=offset + size)
+                intervals.append(item)
                 last = start
-            found.append(dict(hit, retrieval_method="literal_quote", quote_matches=intervals))
+            field = "insertion_matches" if program is not None else "quote_matches"
+            found.append({**hit, "retrieval_method": mode, field: intervals})
         graph, cited = None, {}
         if with_graph:
             graph = wire.reference_context(sorted({r["legal_id"] for r in found}))
             _, cited = wire.hydrate_with_references(set(), graph)
         self.engine.usage.check(self.engine.limits)
         return {
-            "schema": "uscode-published-quotes/v1", "release_id": wire.release_id,
+            **extra,
+            "schema": "uscode-published-insertions/v1" if program is not None else "uscode-published-quotes/v1",
+            "release_id": wire.release_id,
             "release_point": wire.manifest["release_point"], "manifest_sha256": manifest.sha256,
             "queries": summary, "match_count": total, "document_count": len(wire.population),
             "results": sorted(found, key=lambda hit: hit["entry_cid"]), "normalization": "identity",

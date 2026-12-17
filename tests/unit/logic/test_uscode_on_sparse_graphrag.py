@@ -1235,3 +1235,32 @@ def test_locate_windows_cli_bound_to_existing_local_search_without_dispatch(tmp_
     assert windows[0]["selector"]["entry_cid"] == windows[0]["entry_cid"]
     assert windows[0]["window"]["distinct_terms"] == 2
     assert all(not x["training_qualified"] for x in windows)
+
+
+def test_cli_quote_insertions_only_in_local_retrieval_mode(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+    from tests.unit.processors.legal_data.test_uscode_query import _published_export, REPO_ID, PINNED_REVISION
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="insertion_cases")
+    output = tmp_path / "observed.json"
+    monkeypatch.setattr(uscode_ingest, "published_uscode_manifest",
+                        lambda repo, revision: pin if (repo, revision) == (REPO_ID, PINNED_REVISION) else None)
+    script = _module()
+    monkeypatch.setattr(script, "run_uscode_autoformal", lambda **kw: pytest.fail("dispatch"))
+    alt = ["--insert-phrase", "may", "--insert-phrase", "shall not"]
+    lookup = ["--quote", "A test."]
+    local = ["--graphrag-root", str(root), "--graphrag-repo-id", REPO_ID, "--graphrag-revision", PINNED_REVISION]
+    out = ["--retrieve-only", str(output)]
+    for wrong in (local + out + ["--query", "A test."], lookup + out, local + lookup, local + out,
+                  local + lookup + out + ["--rank-batch", "q.json"],
+                  local + lookup + out + ["--insert-phrase", "may"]):
+        with pytest.raises(SystemExit):
+            script.main(wrong + alt)
+    assert not output.exists()
+    assert script.main(local + lookup + out + alt) == 0
+    observed = json.loads(output.read_bytes())
+    assert observed["insert_phrases"] == ["may", "shall not"]
+    assert observed["match_count"] == 3 and observed["queries"][0]["documents"] == 2
+    assert observed["schema"] == "uscode-published-insertions/v1"

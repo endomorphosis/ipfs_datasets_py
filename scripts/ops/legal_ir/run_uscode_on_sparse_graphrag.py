@@ -329,6 +329,9 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--legal-id", action="append", help="Literal usc:us:<title>:<section> ID; repeatable.")
     parser.add_argument("--quote", action="append", metavar="TEXT",
                         help="Find every literal occurrence in decoded indexed text. Repeat for up to 64 quotes.")
+    parser.add_argument("--insert-phrase", action="append", metavar="WORDS",
+                        help="Treat --quote as incomplete and search every insertion point for one literal "
+                             "phrase. Repeat for up to 8 alternatives and up to 32 local quotes.")
     parser.add_argument("--similar-to-entry", action="append", metavar="CID",
                         help="Use one stored occurrence vector to rank other sections without an encoder.")
     parser.add_argument("--context-query", action="append", metavar="TEXT",
@@ -390,6 +393,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if args.insert_phrase and (not args.quote or not args.graphrag_root or args.graphrag_cache):
+        parser.error("--insert-phrase requires local --quote with --graphrag-root")
     if args.locate_windows:
         from ipfs_datasets_py.logic.autoformal.uscode_ingest import published_uscode_manifest
 
@@ -486,7 +491,15 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
         elif args.quote:
             if args.train_split:
                 source["train_partitions"] = _load_train_split(args.train_split)
-            result = retrieve_uscode_quotes(args.quote, with_graph=args.with_graph, **source)
+            if args.insert_phrase:
+                from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryEngineError
+                try:
+                    result = retrieve_uscode_quotes(args.quote, with_graph=args.with_graph,
+                                                    insert_phrases=args.insert_phrase, **source)
+                except (ValueError, QueryEngineError) as exc:
+                    parser.error(str(exc))
+            else:
+                result = retrieve_uscode_quotes(args.quote, with_graph=args.with_graph, **source)
         elif args.similar_to_entry:
             if args.context_query:
                 source["context_query"] = args.context_query[0]
