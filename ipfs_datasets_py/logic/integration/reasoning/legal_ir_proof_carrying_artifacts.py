@@ -1335,11 +1335,15 @@ def _validate_obligation_evidence(
         unsupported_diagnostics=value.unsupported_diagnostics,
         source_map=value.source_map,
     )
-    carried = {binding.obligation_id: binding for binding in value.evidence_bindings}
     bindings = {binding.obligation_id: binding for binding in recomputed_bindings}
-    for obligation_id, recomputed in bindings.items():
-        carried_binding = carried.get(obligation_id)
-        if carried_binding is not None and carried_binding.to_dict() != recomputed.to_dict():
+    for carried_binding in value.evidence_bindings:
+        obligation_id = carried_binding.obligation_id
+        recomputed = bindings.get(obligation_id)
+        if recomputed is None:
+            continue
+        carried_data = carried_binding.to_dict()
+        recomputed_data = recomputed.to_dict()
+        if carried_data != recomputed_data:
             diagnostics.append(
                 _diagnostic(
                     "stale_evidence_binding",
@@ -1347,8 +1351,8 @@ def _validate_obligation_evidence(
                     "evidence_bindings",
                     obligation_id=obligation_id,
                     metadata={
-                        "carried": carried_binding.to_dict(),
-                        "recomputed": recomputed.to_dict(),
+                        "carried": carried_data,
+                        "recomputed": recomputed_data,
                     },
                 )
             )

@@ -380,6 +380,45 @@ def test_consumer_rejects_missing_receipts_translations_and_stale_bindings() -> 
     assert "stale_evidence_binding" in codes
 
 
+@pytest.mark.parametrize("consumer", ["validate", "typed-export", "serialized-export"])
+@pytest.mark.parametrize(
+    ("variant", "valid"),
+    [
+        ("exact-singleton", True),
+        ("exact-repeat", True),
+        ("stale-first", False),
+        ("stale-last", False),
+    ],
+)
+def test_consumer_compares_each_carried_evidence_binding(
+    consumer: str, variant: str, valid: bool
+) -> None:
+    original = _artifact()
+    exact, = original.evidence_bindings
+    assert exact.trusted is True
+    stale = replace(exact, trusted=False)
+    carried = {
+        "exact-singleton": (exact,),
+        "exact-repeat": (exact, exact),
+        "stale-first": (stale, exact),
+        "stale-last": (exact, stale),
+    }[variant]
+    artifact = replace(original, evidence_bindings=carried, package_sha256="")
+
+    if consumer == "validate":
+        result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).to_dict()
+    else:
+        supplied = artifact if consumer == "typed-export" else artifact.canonical_json()
+        result = export_legal_ir_interchange(supplied, "proof").payload["evidence"]["validation"]
+
+    assert result["valid"] is valid
+    codes = {diagnostic["code"] for diagnostic in result["diagnostics"]}
+    if valid:
+        assert "stale_evidence_binding" not in codes
+    else:
+        assert "stale_evidence_binding" in codes
+
+
 def test_consumer_rejects_incompatible_and_failed_proof_evidence() -> None:
     payload = _artifact().to_dict()
     payload["hammer_guidance_artifacts"][0]["proved"] = False
