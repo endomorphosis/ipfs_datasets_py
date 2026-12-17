@@ -1,5 +1,39 @@
 # Training and experiment history
 
+## Repairing modality after action phrase training
+
+Kept the two action-phrase encoders and every source-span weight frozen.
+For each parent, trained detached modality heads for 120 steps. The
+training set comprised 36 matched O/P/F triplets from existing fictional
+training layouts, split evenly between atomic and phrasal actions.
+Three installed Lean builds checked 216 matching proof choices and 432
+refusals of fixed recipes for a wrong modality. The resulting training
+ledger supplied the binary and length-shaped policy objectives and the
+supervised control. Inference staged source text only.
+
+| Verified exact rules, seed 1729 / 1733 | Frozen | Lean reward | Supervised |
+| --- | ---: | ---: | ---: |
+| Fresh 54 clauses | 11 / 24 | 19 / 28 | 19 / 31 |
+| Earlier 54 role clauses | 24 / 26 | 49 / 39 | 49 / 48 |
+| Earlier 54 action clauses | 22 / 26 | 33 / 44 | 33 / 49 |
+
+Each count has denominator 54. Earlier panels are retention checks. The
+kernel heads lost zero previously exact cases across these three panels.
+The second supervised head gained ten and lost three exact fresh cases.
+On the fresh panel, the first kernel head assigned the right modality on
+53/54 clauses and copied all roles exactly on 19/54. Nonmodal tensors
+matched the frozen parent bit for bit. All-attempt normalized source edit
+loss with the kernel heads fell from 0.801 to 0.662 and from 0.606 to 0.552.
+
+Lean and compiled-only readback verified 38 distinct fresh predictions,
+53 earlier role predictions, and 54 earlier action predictions. Two
+fresh controls refused the fixed proof for a changed modality or a
+shortened action. The length-shaped heads selected the three-byte proof.
+Binary reward selected the 80-byte tie choice for the same accepted
+cases. The fixed shortest proof also passed on every distinct prediction.
+The weights remain experimental and the clauses are fictional.
+[Matched heads, Lean rewards, fresh and retention verification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phrase-modality-repair-1te7nVCg/HANDOFF-phrase-modality-repair.json)
+
 ## Learning to copy complete action phrases
 
 Kept the 19,879-parameter architecture and the existing multiword actor

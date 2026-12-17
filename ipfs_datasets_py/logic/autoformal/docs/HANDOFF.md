@@ -88,6 +88,13 @@ The first seed lost ten exact predictions on the earlier exposed panel,
 largely alongside worse modality assignment. Keep the phrase-copy gains
 and the retention losses together when comparing the experimental weights.
 
+The [detached modality repair](TRAINING_HISTORY.md#repairing-modality-after-action-phrase-training)
+used Lean feedback on matched training triplets. It raised the first
+seed's earlier role count from 24 to 49 of 54 and raised fresh coverage
+for both seeds. It left source-copy tensors unchanged. The first kernel
+head assigned the correct modality on 53 of 54 fresh clauses, with
+complete verified coverage of 19. Span copying still limits that model.
+
 ### Decode unseen dates and named events
 
 The [span adapter](../../../optimizers/logic_theorem_optimizer/legal_span_effective_event.py)
