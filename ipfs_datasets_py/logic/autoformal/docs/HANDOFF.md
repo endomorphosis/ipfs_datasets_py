@@ -5742,7 +5742,18 @@ the packet digest and checks the compiled artifacts, the executed
 source closure and the original review. The existing probe parser
 reads both closed types. The resulting provenance covers retained
 evidence. Live qualification requires the original observer and an
-independently admitted probe run.
+independently admitted probe run. The reader recomputes the complete
+physical context digest before joining it to the selected request.
+
+The existing kernel-claim owner projects a retained V7 FOL or mixed TDFOL
+type into one closed engineering claim. It matches the original module,
+source definition, expanded AST and ordered denotations. The all-times
+definition premise and pointwise modal congruence stay inside the
+original Lean telescope, each with its own prefix and digest. A separate
+replay checks the exact typed claim and its wire representation. There
+are no proof, training or admission credits from this projection.
+Authored type fixtures cover both families. Native validation still
+requires a genuine type capture under an admitted operator.
 
 ## Evidence607 — Exact required citation scoring
 
