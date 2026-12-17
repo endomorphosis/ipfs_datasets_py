@@ -159,6 +159,36 @@ recovered the original component in a fresh process after fixture cleanup.
 The 20 obligations in that retained packet remain uncompiled. The fixture
 has no authority for training, corpus admission or publication.
 
+### Transfer a retained conditional claim between processes
+
+LIR-14 and LIR-21. The [retained type command](guides/legal_corpus_definition_use_native_v2.md#save-and-replay-a-conditional-modal-claim)
+can now save and independently replay the V7 claim for one selected graph
+and unit. Both first-order and mixed temporal cases previously stopped at
+argument parsing. They now pass in fresh processes. The local selection
+passed 24 cases and five additional closure and help checks, including
+refusal of changed graph, unit and output pins. V4 remains the default.
+These fictional fixtures confer no proof, statutory approval or model use.
+
+### Check both premises before preparing a conditional proof
+
+LIR-14 and LIR-21. The [modal kernel projection](guides/legal_corpus_definition_use_native_v2.md#project-a-conditional-modal-kernel-statement)
+now checks both quantified hypotheses in first-order and mixed temporal
+claims. The owning suite passed 133 local cases, including substitutions
+of bound arguments, selected source modules and the expanded norm.
+The test inputs are fictional. No proof receipt, live Lean recheck or
+statutory permission follows from this projection.
+
+### Read the selected declaration from retained modal evidence
+
+LIR-14 and LIR-21. The [retained type reader](guides/legal_corpus_definition_use_native_v2.md#compare-retained-modal-type-logs-with-the-issued-observation)
+compares the independently selected request with the observation, packet
+and probe logs. The first reader accepted eight inconsistent reports,
+including changed context, incomplete companion coverage and a failed
+source-integrity status that reused the original evidence identifiers.
+All eight now fail closed. The full local elaboration suite passed 140
+cases using authored records. The reader does not authenticate a fresh
+probe, issue a proof or change either use mask.
+
 ### Match the selected modal request to an observed project
 
 For LIR-14 and LIR-21, the [physical component observer](guides/legal_corpus_graph_exchange.md#compare-a-planned-modal-request-with-an-observed-physical-project)

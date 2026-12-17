@@ -36,6 +36,62 @@ The local fixture uses synthetic process output and genuine signed
 fictional source inputs. It establishes no installed Lean result,
 legal interpretation, admission or training label.
 
+## Compare retained modal type logs with the issued observation
+
+Use `read_retained_source_bound_modal_type_capture_v2` with the original
+request and source files. Pin each input independently. The observer report,
+request, build receipt and packet inventory identify one project. The probe
+preparation and both output streams identify the separate type observation.
+
+The reader checks the original execution context, the selected norm and
+its governing definition against the recorded project. It requires matching
+source lengths and hashes, nonempty compiled artifacts and the exact ordered
+declarations with empty axiom dependency lists. The review and build records
+must support the original seven qualification statuses. Proof stays pending.
+
+An exact match lets a caller inspect the selected declaration and its two
+premises. It confers no live process identity, fresh execution, proof receipt,
+legal approval or training eligibility. Preserve the log origins separately.
+An ordinary whole-project build alone cannot supply the type probe output.
+
+## Project a conditional modal kernel statement
+
+Use `prepare_retained_source_bound_modal_kernel_claim_v2` with those same
+independent inputs. The selected project determines whether the source norm
+uses first-order logic or mixed temporal deontic logic. The projection
+binds the original instance modules, ordered roles, interpreted definition,
+expanded norm and source occurrences to the type captured for that declaration.
+
+The kernel statement quantifies the definition at all times and pointwise
+congruence of the selected modal operator. These hypotheses occur inside
+the statement. Changing their order, scope, interpretation or bound arguments
+changes the claim. The projection has no separate external assumptions.
+
+For replay, pass the complete projection, its independently selected digest
+and the original inputs to `validate_retained_source_bound_modal_kernel_claim_v2`.
+Validation regenerates the claim. The proof remains pending. Older physical
+claims keep their own profiles and single source-definition premise.
+
+## Save and replay a conditional modal claim
+
+Use `scripts/ops/legal_ir/validate_uscode_corpus_release.py` with
+`retained-type-eligibility --profile source-bound-physical-modal-v7`.
+Without an explicit profile the command still expects V4 evidence.
+
+Supply the observer report as `--checked-report`, the original request
+and project inventory as `--probe-input`, and both probe streams as
+`--stdout` and `--stderr`. Each file requires its own matching
+`-sha256` option. Independently select the probe preparation, graph
+and reviewed unit with `--preparation-sha256`, `--graph-sha256` and
+`--unit-id`.
+
+Write a new file with `--output`. Keep its returned SHA-256 with the
+selected inputs. Another process can repeat the same selection with
+`--saved` and `--saved-sha256` to regenerate the claim and compare all
+bytes. A valid file for another unit, another graph or a different profile
+cannot substitute. The returned claim retains both hypotheses. Proof is
+pending and both the training and evaluation masks remain zero.
+
 ## CLI4 physical-R controls preserve native and corpus gates — 2026-11-15
 
 The explicit CLI4 profile uses exactly 15 physical-R bodies, one real backends namespace metadata record, original Source42 mapping and the unchanged source-exact importer. Guarded real-parent imports, memory-only pregrant evidence, strict actual child frames and request/plan/profile/guard/PID-birth health joins retain legacy refusals and resource authority.
