@@ -14,6 +14,7 @@ Public operations
 * ``bm25_search`` / ``vector_search`` — legal filter overlay on remote modes;
 * ``published_search_many`` / ``published_sections`` — pinned direct-root
   ipfs_uscode Parquet search and occurrence-preserving graph lookup;
+* ``published_similarity_many`` — use exact occurrence vectors as queries;
 * ``hybrid_search`` — weighted and reciprocal-rank fusion that **preserves
   component scores** in every hit and explanation;
 * ``neighbors`` — bounded adjacency with explicit authority labels;
@@ -1405,48 +1406,44 @@ class _PublishedUscodeRows:
             for key, cids in groups.items()
         }
 
-    def vector_rankings(self, queries, embedder, model_space, count):
-        """Use the published flat vectors. There is no centroid table in this profile."""
-        import numpy as np
+    def _published_vector_space(self):
+        import re
 
         m = self.manifest
-        if not isinstance(model_space, ModelSpace) or not callable(embedder):
-            raise UscodeQueryInputError("published hybrid search requires a ModelSpace and query_embedder")
+        label = m.get("vector_space_id")
+        match = re.fullmatch(r".+:d([1-9][0-9]{0,4}):pool=mean:norm=l2", label if type(label) is str else "")
+        _wire_check(match is not None, "unsupported published model-space profile")
         space = ModelSpace(
-            model_id=m["model_id"], model_revision=m["model_revision"],
-            vector_space_id=m["vector_space_id"], dimension=model_space.dimension,
-            pooling="mean", normalization="l2",
+            model_id=m["model_id"], model_revision=m["model_revision"], vector_space_id=label,
+            dimension=int(match[1]), pooling="mean", normalization="l2",
         )
-        assert_model_space_compatible(space, model_space)
-        expected_space = (f"{space.model_id.rsplit('/', 1)[-1]}@{space.model_revision}"
-                          f":d{space.dimension}:pool=mean:norm=l2")
-        _wire_check(space.vector_space_id == expected_space and model_space.pooling == "mean",
-                    "unsupported published model-space profile")
-        inputs = []
-        for query in queries:
-            vector = embedder(query, space)
-            assert_model_space_compatible(space, model_space, query_vector=vector)
-            inputs.append(vector)
-        q = np.asarray(inputs, dtype=np.float64)
-        norms = np.linalg.norm(q, axis=1, keepdims=True)
-        _wire_check(np.all(np.abs(norms - 1) <= 1e-5), "query vector is not L2 normalized")
-        q /= norms
+        expected = (f"{space.model_id.rsplit('/', 1)[-1]}@{space.model_revision}"
+                    f":d{space.dimension}:pool=mean:norm=l2")
+        _wire_check(label == expected, "unsupported published model-space profile")
+        return space
+
+    def _vector_blocks(self, space, origins=None):
+        """Read and verify every row once, including excluded rows on shared shards."""
+        import numpy as np
+
         seen = set()
-        best = [[] for _ in queries]
         for _, _, a in self.routes["vectors"]:
             keys, rows = [], []
-            for row, _, _ in self._rows(a, "exact_vector_score", (space.vector_space_id,)):
+            for row, ordinal, digest in self._rows(a, "exact_vector_score", (space.vector_space_id,)):
                 cid = row["entry_cid"]
                 vector = row["embedding"]
                 _wire_check(cid in self.by_cid and cid not in seen and row["chunk_cid"] == cid
-                            and row["model_id"] == space.model_id
+                            and row.get("legal_id") is None and row["model_id"] == space.model_id
                             and row["model_revision"] == space.model_revision
                             and row["vector_space_id"] == space.vector_space_id
                             and type(row["dimension"]) is int and row["dimension"] == space.dimension
                             and isinstance(vector, list) and len(vector) == space.dimension
-                            and all(type(x) in (int, float) for x in vector),
+                            and all(type(x) in (int, float) and -1.00001 <= x <= 1.00001 for x in vector),
                             "published vector identity, shape or occurrence mismatch")
                 seen.add(cid)
+                if origins is not None and cid in origins:
+                    origins[cid] = dict(entry_cid=cid, shard=a["relative_path"], shard_sha256=a["sha256"],
+                                        row_index=ordinal, record_sha256=digest)
                 keys.append(cid)
                 rows.append(vector)
             matrix = np.asarray(rows, dtype=np.float64)
@@ -1458,18 +1455,85 @@ class _PublishedUscodeRows:
                     continue
                 matrix, norms = matrix[keep], norms[keep]
                 keys = [keys[i] for i in keep]
-            self.engine.usage.check(self.engine.limits, extra_rows=len(keys) * len(queries))
-            scores = (matrix / norms) @ q.T
-            # Rows are in verified ascending CID order, including ties at k.
+            yield keys, matrix / norms
+        _wire_check(seen == self.by_cid.keys(), "incomplete published vector coverage")
+
+    def _cosine_rankings(self, blocks, q, count, *, exclude_sections=None):
+        import numpy as np
+
+        best = [[] for _ in q]
+        for keys, matrix in blocks:
+            comparisons = len(keys) * len(q)
+            self.engine.usage.check(self.engine.limits, extra_rows=comparisons)
+            scores = matrix @ q.T
+            # Per-shard order already breaks ties by ascending CID. Exclude
+            # the entire origin section before the cutoff, even for aliases.
             for j, ranked in enumerate(best):
-                positions = np.argsort(-scores[:, j], kind="stable")[:count]
-                ranked.extend({"entry_cid": keys[i], "score": float(scores[i, j])} for i in positions)
+                positions = np.argsort(-scores[:, j], kind="stable")
+                added = 0
+                for i in positions:
+                    if exclude_sections is not None and self.by_cid[keys[i]][2] == exclude_sections[j]:
+                        continue
+                    ranked.append({"entry_cid": keys[i], "score": float(scores[i, j])})
+                    added += 1
+                    if added == count:
+                        break
                 ranked.sort(key=lambda hit: (-hit["score"], hit["entry_cid"]))
                 del ranked[count:]
-            self.engine.usage.charge(rows=len(keys) * len(queries))
+            self.engine.usage.charge(rows=comparisons)
             self.engine.usage.check(self.engine.limits)
-        _wire_check(seen == self.by_cid.keys(), "incomplete published vector coverage")
         return best
+
+    def vector_rankings(self, queries, embedder, model_space, count):
+        """Score encoded text queries against the published flat vectors."""
+        import numpy as np
+
+        if not isinstance(model_space, ModelSpace) or not callable(embedder):
+            raise UscodeQueryInputError("published hybrid search requires a ModelSpace and query_embedder")
+        space = self._published_vector_space()
+        assert_model_space_compatible(space, model_space)
+        _wire_check(model_space.pooling == "mean", "unsupported published model-space profile")
+        inputs = []
+        for query in queries:
+            vector = embedder(query, space)
+            assert_model_space_compatible(space, model_space, query_vector=vector)
+            inputs.append(vector)
+        q = np.asarray(inputs, dtype=np.float64)
+        norms = np.linalg.norm(q, axis=1, keepdims=True)
+        _wire_check(np.all(np.abs(norms - 1) <= 1e-5), "query vector is not L2 normalized")
+        q /= norms
+        return self._cosine_rankings(self._vector_blocks(space), q, count)
+
+    def stored_rankings(self, entry_cids, count):
+        """Resolve origins and candidates together without a second scan or an on-disk index."""
+        import numpy as np
+
+        if any(cid not in self.population for cid in entry_cids):
+            raise UscodeQueryInputError("similarity origin is absent from the selected population")
+        space = self._published_vector_space()
+        # One-pass mode holds normalized eligible blocks until the last origin
+        # is known. Bound the retained numerical payload (185 MiB in 91ca1838).
+        if len(self.population) * space.dimension * 8 > 256 * 1024**2:
+            raise UscodeQueryInputError("stored-vector query exceeds the 256 MiB retained matrix bound")
+        self.engine.usage.check(self.engine.limits, extra_rows=len(entry_cids) * len(self.population))
+        origins = dict.fromkeys(entry_cids)
+        blocks = list(self._vector_blocks(space, origins))
+        vectors = {cid: matrix[i] for keys, matrix in blocks for i, cid in enumerate(keys) if cid in origins}
+        _wire_check(vectors.keys() == origins.keys() and all(origins.values()), "missing published query vector")
+        q = np.stack([vectors[cid] for cid in entry_cids])
+        excluded = [self.by_cid[cid][2] for cid in entry_cids]
+        return self._cosine_rankings(blocks, q, count, exclude_sections=excluded), origins, space
+
+    def population_evidence(self):
+        if self.selected_sections is None:
+            return {}
+        return {"population": {
+            "entry_cids_sha256": content_sha256(canonical_json_dumps(sorted(self.population))),
+            "published_document_count": len(self.by_cid),
+            "graph_policy": "selected_section_endpoints_only",
+            "shared_shards_read": True,
+            "semantic_isolation_verified": False,
+        }}
 
     def hydrate(self, cids):
         from .uscode_identity import parse_legal_id
@@ -1731,6 +1795,55 @@ class UscodeQueryClient:
             "legal_authority": False, "proof_authority": False, "training_qualified": False,
         }
 
+    def published_similarity_many(
+        self, entry_cids: Sequence[str], *, manifest: ArtifactDescriptor, top_k: int = DEFAULT_TOP_K,
+        with_graph: bool = False, eligible_entry_cids: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Use 1–64 published occurrences as queries, without an encoder.
+
+        Rank other sections by exhaustive cosine over the same verified
+        population. The origin and its exact vector row are unranked
+        evidence. The graph, if requested, covers origins and hits only
+        one hop deep. Similarity implies neither a citation nor authority.
+        """
+        import re
+
+        if (not isinstance(entry_cids, (list, tuple)) or not 1 <= len(entry_cids) <= 64
+                or any(type(cid) is not str or not re.fullmatch(r"sha256:[0-9a-f]{64}", cid) for cid in entry_cids)
+                or len(set(entry_cids)) != len(entry_cids)):
+            raise UscodeQueryInputError("supply 1 to 64 distinct published origin entry CIDs")
+        if _require_positive_int(top_k, "top_k") > MAX_TOP_K or type(with_graph) is not bool:
+            raise UscodeQueryInputError(f"top_k must be <= {MAX_TOP_K} and with_graph must be boolean")
+        origins = tuple(entry_cids)
+        self.reset_session(keep_manifest=False)
+        wire = _PublishedUscodeRows(self.engine, manifest, vectors=True, graph=with_graph, lexical=False)
+        wire.documents(eligible_entry_cids)
+        rankings, sources, space = wire.stored_rankings(origins, top_k)
+        selected = set(origins) | {hit["entry_cid"] for hits in rankings for hit in hits}
+        context = wire.reference_context(sorted({wire.by_cid[c][2] for c in selected})) if with_graph else None
+        rows, cited = wire.hydrate_with_references(selected, context)
+        panels = []
+        for cid, hits in zip(origins, rankings, strict=True):
+            for hit in hits:
+                hit.update(rows[hit["entry_cid"]])
+                hit["retrieval_method"] = "stored_vector_cosine"
+            panels.append({
+                "origin": dict(rows[cid], retrieval_method="stored_vector_origin"),
+                "vector_source": sources[cid], "results": hits,
+            })
+        self.engine.usage.check(self.engine.limits)
+        return {
+            **wire.population_evidence(),
+            **({"graph": context, "cited_documents": cited} if with_graph else {}),
+            "schema": "uscode-published-similarity/v1", "release_id": wire.release_id,
+            "release_point": wire.manifest["release_point"], "manifest_sha256": manifest.sha256,
+            "model_space": space.to_dict(), "scoring": "stored_vector_cosine", "same_legal_id_excluded": True,
+            "document_count": len(wire.population), "vector_rows_scored_per_query": len(wire.population),
+            "query_embeddings_computed": 0, "vector_input_binding_verified": False,
+            "queries": panels, "fetch_trace": self.engine.fetch_trace(),
+            "legal_authority": False, "proof_authority": False, "training_qualified": False,
+        }
+
     def published_search_many(
         self, queries: Sequence[str], *, manifest: ArtifactDescriptor, top_k: int = DEFAULT_TOP_K,
         model_space: ModelSpace | None = None, candidate_k: int = 100, with_graph: bool = False,
@@ -1807,17 +1920,8 @@ class UscodeQueryClient:
                 hit.update(rows[hit["entry_cid"]])
                 hit["retrieval_method"] = "hybrid_rrf" if dense else "sparse_bm25"
         self.engine.usage.check(self.engine.limits)
-        selection = {}
-        if eligible_entry_cids is not None:
-            selection["population"] = {
-                "entry_cids_sha256": content_sha256(canonical_json_dumps(sorted(wire.population))),
-                "published_document_count": len(wire.by_cid),
-                "graph_policy": "selected_section_endpoints_only",
-                "shared_shards_read": True,
-                "semantic_isolation_verified": False,
-            }
         return {
-            **selection,
+            **wire.population_evidence(),
             **({"graph": context, "cited_documents": cited} if with_graph else {}),
             "schema": "uscode-published-hybrid/v1" if dense else "uscode-published-bm25/v1",
             "model_space": model_space.to_dict() if dense else None,

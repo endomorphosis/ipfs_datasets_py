@@ -1637,3 +1637,134 @@ def test_incomplete_ambiguous_or_unknown_populations_fail_before_embedding(tmp_p
     with pytest.raises(UscodeQueryInputError, match="population"):
         client.published_search_many(["record"], manifest=pin, model_space=_published_space(),
                                      eligible_entry_cids=selected)
+
+
+def test_published_similarity_reads_stored_vectors_once_without_embedding_or_postings(tmp_path):
+    import json
+
+    from ipfs_datasets_py.logic.autoformal.uscode_ingest import normalize_uscode_hit
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, graph=True)
+    client = _published_client(root, tmp_path / "cache", embedder=lambda *_: pytest.fail("encoder called"))
+    first, second, last = [f"sha256:{n:064x}" for n in range(1, 4)]
+    page = client.published_similarity_many([last, first, second], manifest=pin, top_k=2)
+    assert page["model_space"] == _published_space().to_dict()
+    assert page["schema"] == "uscode-published-similarity/v1"
+    assert page["document_count"] == page["vector_rows_scored_per_query"] == 3
+    assert page["query_embeddings_computed"] == 0 and page["same_legal_id_excluded"]
+    assert not any(page[k] for k in ("training_qualified", "proof_authority", "legal_authority",
+                                     "vector_input_binding_verified"))
+    assert "graph" not in page and "population" not in page
+    assert page["fetch_trace"]["route_justified"] and page["fetch_trace"]["file_count"] == 7
+    assert "bm25_postings" not in json.dumps(page["fetch_trace"])
+    a, b, c = page["queries"]
+    assert [p["origin"]["entry_cid"] for p in (a, b, c)] == [last, first, second]
+    assert [(x["entry_cid"], x["score"]) for x in a["results"]] == [(second, 0.0), (first, -1.0)]
+    assert [x["ambiguous_legal_id"] for x in a["results"]] == [True, True]
+    assert [(x["entry_cid"], x["score"]) for x in b["results"]] == [(last, -1.0)]
+    assert [(x["entry_cid"], x["score"]) for x in c["results"]] == [(last, 0.0)]
+    assert b["origin"]["legal_id"] == c["origin"]["legal_id"] == "usc:us:5:552"
+    assert c["origin"]["text"] == "§ 552\r\n  Café  record 1.  "
+    for i, panel in enumerate((b, c, a)):
+        source = panel["vector_source"]
+        assert source["entry_cid"] == panel["origin"]["entry_cid"]
+        assert source["shard"] == "data/vectors/part-000000.parquet" and source["row_index"] == i
+        assert len(source["record_sha256"]) == len(source["shard_sha256"]) == 64
+        assert normalize_uscode_hit(panel["origin"])["retrieval_method"] == "stored_vector_origin"
+        assert all(normalize_uscode_hit(h)["retrieval_method"] == "stored_vector_cosine" for h in panel["results"])
+        assert all(h["legal_id"] != panel["origin"]["legal_id"] for h in panel["results"])
+        assert "embedding" not in json.dumps(panel)
+    graph = client.published_similarity_many([first], manifest=pin, top_k=1, with_graph=True)
+    assert graph["queries"][0] == b
+    assert set(graph["graph"]["section_nodes"]) == {"usc:us:5:552", "usc:us:5:553"}
+    assert graph["cited_documents"]["usc:us:5:553"][0]["entry_cid"] == last
+    assert not graph["graph"]["context_complete"]
+
+
+def test_published_similarity_limits_both_origin_and_candidates_to_complete_groups(tmp_path):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, graph=True)
+    first, second, hidden = [f"sha256:{n:064x}" for n in range(1, 4)]
+    client = _published_client(root, tmp_path / "cache")
+    with pytest.raises(UscodeQueryInputError, match="origin"):
+        client.published_similarity_many([hidden], manifest=pin, eligible_entry_cids=[first, second])
+    with pytest.raises(UscodeQueryInputError, match="ambiguous"):
+        client.published_similarity_many([first], manifest=pin, eligible_entry_cids=[first, hidden])
+    filtered = client.published_similarity_many([first], manifest=pin, eligible_entry_cids=[first, second], with_graph=True)
+    assert filtered["document_count"] == filtered["vector_rows_scored_per_query"] == 2
+    assert filtered["population"]["shared_shards_read"] and not filtered["population"]["semantic_isolation_verified"]
+    assert not filtered["queries"][0]["results"] and not filtered["cited_documents"]
+    assert not filtered["graph"]["edges"]
+    assert filtered["queries"][0]["origin"]["entry_cid"] == first
+
+
+@pytest.mark.parametrize("defect", ["wrong_model", "wrong_chunk", "missing_vector", "wrong_norm", "wrong_hydration"])
+def test_published_similarity_never_returns_partial_or_stale_vectors(tmp_path, defect):
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, defect=defect)
+    with pytest.raises(QueryIntegrityError):
+        _published_client(root, tmp_path / "cache").published_similarity_many(
+            [f"sha256:{3:064x}"], manifest=pin, top_k=1,
+        )
+
+
+@pytest.mark.parametrize("args", [[], ["bad"], [1], ["sha256:" + "f" * 64], ["sha256:" + "0" * 63 + "1"] * 2,
+                                  ["sha256:" + f"{i:064x}" for i in range(65)], "sha256:" + "0" * 64])
+def test_published_similarity_needs_distinct_exact_cids(tmp_path, args):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True)
+    with pytest.raises(UscodeQueryInputError):
+        _published_client(root, tmp_path / "cache").published_similarity_many(args, manifest=pin)
+
+
+def test_published_similarity_obeys_comparison_budget_and_validates_flags(tmp_path):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryBudgetExhausted
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True)
+    seeds = [f"sha256:{n:064x}" for n in range(1, 4)]
+    client = _published_client(root, tmp_path / "cache")
+    for opts in ({"with_graph": 1}, {"top_k": True}, {"top_k": 0}, {"top_k": 1001}):
+        with pytest.raises(UscodeQueryInputError):
+            client.published_similarity_many(seeds, manifest=pin, **opts)
+    # Three route rows, three BM25 length rows, three vectors, nine
+    # comparisons, three hydrated corpus rows. No partial prefix at 20.
+    with pytest.raises(QueryBudgetExhausted):
+        _published_client(root, tmp_path / "limited", max_rows=20).published_similarity_many(seeds, manifest=pin)
+
+
+def test_stored_similarity_pinned_helper_and_local_cli_preserve_source_coordinates(tmp_path, monkeypatch):
+    import json
+
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+    from scripts.ops.legal_ir.run_uscode_on_sparse_graphrag import main
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=True, graph=True)
+    origin = f"sha256:{3:064x}"
+    out = tmp_path / "result.json"
+    config = {"repo_id": REPO_ID, "revision": PINNED_REVISION, "release_root": root}
+    with pytest.raises(ValueError, match="recognized"):
+        uscode_ingest.retrieve_related_uscode_sections(origin, **config)
+    monkeypatch.setattr(uscode_ingest, "published_uscode_manifest", lambda repo_id, revision: pin)
+    with pytest.raises(ValueError, match="SourcePartitions"):
+        uscode_ingest.retrieve_related_uscode_sections(origin, train_partitions=object(), **config)
+    before = set(root.rglob("*"))
+    page = uscode_ingest.retrieve_related_uscode_sections(origin, top_k=2, with_graph=True, **config)
+    assert main(["--similar-to-entry", origin, "--top-k", "2", "--with-graph", "--retrieve-only", str(out),
+                 "--graphrag-root", str(root), "--graphrag-repo-id", REPO_ID, "--graphrag-revision", PINNED_REVISION]) == 0
+    saved = json.loads(out.read_text())
+    assert set(root.rglob("*")) == before
+    for k in ("results", "origin", "vector_source", "graph", "cited_documents", "model_space"):
+        assert saved[k] == page[k]
+    assert len(saved["results"]) == 2 and saved["origin"]["entry_cid"] == origin
+    assert "queries" not in saved and saved["query_embeddings_computed"] == 0
+    assert all(uscode_ingest.normalize_uscode_hit(h)["text"] == h["text"] for h in saved["results"])

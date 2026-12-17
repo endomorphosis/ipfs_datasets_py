@@ -116,7 +116,8 @@ def normalize_uscode_hit(hit: Any) -> dict[str, Any]:
                 or type(raw.get("row_index")) is not int or raw["row_index"] < 0
                 or not isinstance(raw.get("shard"), str) or not raw["shard"]
                 or not isinstance(raw.get("release_id"), str) or not raw["release_id"].strip()
-                or method not in ("exact_legal_id", "declared_citation", "hybrid_rrf", RETRIEVAL_METHOD)
+                or method not in ("exact_legal_id", "declared_citation", "hybrid_rrf",
+                                  "stored_vector_origin", "stored_vector_cosine", RETRIEVAL_METHOD)
                 or type(multiplicity) is not int or multiplicity < 1):
             raise ValueError("invalid published U.S. Code occurrence")
         hit.update(text=exact, legal_id_occurrences=multiplicity, ambiguous_legal_id=multiplicity > 1,
@@ -246,6 +247,36 @@ def retrieve_uscode_sections(
                          max_nodes=150000, max_edges=225000, max_depth=1, max_time_ms=180000)
     client = UscodeQueryClient(_uscode_resolver(repo_id, revision, release_root, cache_dir), limits=limits)
     return client.published_sections(legal_ids, manifest=manifest, with_graph=with_graph)
+
+
+def retrieve_related_uscode_sections(
+    entry_cid: str, *, repo_id: str, revision: str, top_k: int = 10,
+    release_root: Any | None = None, cache_dir: Any | None = None, with_graph: bool = False,
+    train_partitions: Any | None = None,
+) -> dict[str, Any]:
+    """Rank other sections using the chosen occurrence's stored vector only."""
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryLimits
+
+    manifest = published_uscode_manifest(repo_id, revision)
+    if manifest is None:
+        raise ValueError("stored-vector lookup requires a recognized immutable ipfs_uscode release")
+    release_id = f"hf:{repo_id}@{revision}#manifest-sha256:{manifest.sha256}"
+    entries = selection = None
+    if train_partitions is not None:
+        entries, selection = _training_population(train_partitions, release_id)
+    limits = QueryLimits(max_bytes=448 * 1024**2, max_rows=1500000, max_shards=256,
+                         max_nodes=150000, max_edges=225000, max_depth=1, max_time_ms=300000)
+    client = UscodeQueryClient(_uscode_resolver(repo_id, revision, release_root, cache_dir), limits=limits)
+    page = client.published_similarity_many([entry_cid], manifest=manifest, top_k=top_k,
+                                            with_graph=with_graph, eligible_entry_cids=entries)
+    if page["release_id"] != release_id:
+        raise ValueError("stored-vector lookup release changed")
+    if selection is not None:
+        page["population"].update(selection)
+    query, = page.pop("queries")
+    page.update(query)
+    return page
 
 
 def _release_searcher(repo_id, revision, release_root, cache_dir, bound):

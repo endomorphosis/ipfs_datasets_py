@@ -973,3 +973,58 @@ def test_lookup_uslm_targets_is_opt_in_and_uses_the_same_pinned_local_root(tmp_p
     assert payload["uslm_target_lookup"]["documents"] == {target["legal_id"]: [target]}
     assert payload["uslm_target_lookup"]["references"][0]["below_section"] == "/a"
     assert payload["uslm_target_lookup"]["fetch_trace"] == {"trace": 2}
+
+
+def test_cli_search_from_one_stored_vector_keeps_origin_and_never_schedules(tmp_path, monkeypatch):
+    import json
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+
+    script = _module()
+    origin = "sha256:" + "1"*64
+    response = tmp_path / "response.json"
+    kwargs = {}
+    token = object()
+
+    def lookup(cid, **supplied):
+        kwargs.update(supplied)
+        return {"origin": {"entry_cid": cid}, "results": [], "query_embeddings_computed": 0}
+
+    monkeypatch.setattr(uscode_ingest, "retrieve_related_uscode_sections", lookup)
+    monkeypatch.setattr(script, "_load_train_split", lambda files: token)
+    rev = "91ca1838853ac82d7a12dd4ab47d9686f47667f9"
+    board = tmp_path / "board.md"
+    args = ["--graphrag-revision", rev, "--similar-to-entry", origin, "--top-k", "7",
+            "--retrieve-only", str(response), "--with-graph", "--board", str(board),
+            "--train-split", "inventory", "0"*64, "splits", "1"*64]
+    assert script.main(args) == 0
+    assert kwargs == {"revision": rev, "top_k": 7, "train_partitions": token, "with_graph": True,
+                      "repo_id": "justicedao/ipfs_uscode", "release_root": None, "cache_dir": None}
+    assert not board.exists()
+    assert json.loads(response.read_text()) == {"origin": {"entry_cid": origin}, "results": [],
+                                                "query_embeddings_computed": 0}
+
+
+def test_cli_stored_vectors_reject_every_other_query_and_dispatch_mode(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+
+    script = _module()
+    origin = "sha256:" + "1"*64
+    monkeypatch.setattr(uscode_ingest, "retrieve_related_uscode_sections", lambda *a, **kw: pytest.fail("dispatched"))
+    out = tmp_path / "refuse.json"
+    initial = ["--graphrag-revision", "91ca1838853ac82d7a12dd4ab47d9686f47667f9", "--similar-to-entry"]
+    args = [*initial, origin, "--retrieve-only", str(out)]
+    for extra in (["--query", "records"], ["--legal-id", "usc:us:5:553"], ["--hits", "prior"],
+                  ["--similar-to-entry", origin], ["--query-receipt", "ref", "0"*64, "input"],
+                  ["--database", "db"], ["--schedule-queue", "todo"], ["--top-k", "0"],
+                  ["--graphrag-repo-id", "other/release"],
+                  ["--compare-uslm", "archive", "--train-split", "inv", "0"*64, "splits", "1"*64]):
+        with pytest.raises(SystemExit) as exc:
+            script.main(args+extra)
+        assert exc.value.code == 2
+    for malformed in (["usc:us:5:553", "--retrieve-only", str(out)], [origin], ["", "--retrieve-only", str(out)]):
+        with pytest.raises(SystemExit):
+            script.main(initial+malformed)
+    with pytest.raises(SystemExit):
+        script.main(args, searcher=lambda *_: pytest.fail("injected search"))
+    assert not out.exists()

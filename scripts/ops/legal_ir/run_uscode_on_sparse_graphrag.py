@@ -3,6 +3,7 @@
 
 Use --retrieve-only for a pinned occurrence export without compilation or
 queue activity. A saved query receipt enables hybrid ranking without inference.
+Use --similar-to-entry for cosine search from one stored occurrence vector.
 
 Retrieved documents are compiled. Failed jobs go to the accelerate supervisor
 todo loop and a Hugging Face todo package. They are not sent to the
@@ -271,6 +272,8 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--graphrag-revision", default="", help="Immutable 40-hex release revision.")
     parser.add_argument("--graphrag-cache", type=Path, default=None)
     parser.add_argument("--legal-id", action="append", help="Literal usc:us:<title>:<section> ID; repeatable.")
+    parser.add_argument("--similar-to-entry", action="append", metavar="CID",
+                        help="Use one stored occurrence vector to rank other sections without an encoder.")
     parser.add_argument("--with-graph", action="store_true",
                         help="Include one-hop graph evidence and separately hydrate declared citations.")
     parser.add_argument("--compare-uslm", type=Path, metavar="ZIP",
@@ -316,6 +319,14 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if args.similar_to_entry:
+        import re
+        from ipfs_datasets_py.logic.autoformal.uscode_ingest import published_uscode_manifest
+
+        if (len(args.similar_to_entry) != 1 or not re.fullmatch(r"sha256:[0-9a-f]{64}", args.similar_to_entry[0])
+                or args.retrieve_only is None or args.legal_id or args.query or args.query_receipt or searcher is not None
+                or not published_uscode_manifest(args.graphrag_repo_id, args.graphrag_revision)):
+            parser.error("--similar-to-entry needs a single entry CID and pinned --retrieve-only without other queries")
     if args.lookup_uslm_targets and args.compare_uslm is None:
         parser.error("--lookup-uslm-targets requires --compare-uslm with a pinned House XML archive")
     if args.compare_uslm is not None:
@@ -325,9 +336,9 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
                 or not published_uscode_manifest(args.graphrag_repo_id, args.graphrag_revision)):
             parser.error("--compare-uslm needs unfiltered --retrieve-only from a recognized ipfs_uscode release")
     if (args.train_split or args.query_receipt) and (
-        args.retrieve_only is None or not args.query or args.legal_id or searcher is not None
+        args.retrieve_only is None or not (args.query or args.similar_to_entry) or args.legal_id or searcher is not None
     ):
-        parser.error("saved vectors and train filters require --retrieve-only with a pinned --query")
+        parser.error("saved queries or train filters require --retrieve-only with a pinned text or occurrence query")
     if args.top_k is not None and (args.retrieve_only is None or not 1 <= args.top_k <= 1000):
         parser.error("--top-k requires --retrieve-only and a value between 1 and 1000")
     if args.with_graph and (args.retrieve_only is None or searcher is not None):
@@ -335,12 +346,12 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     if args.legal_id and (not args.retrieve_only or args.query or args.top_k or searcher is not None):
         parser.error("--legal-id requires --retrieve-only, without text search or ranking")
     if args.retrieve_only is not None:
-        if not (args.query or args.legal_id) or args.hits or args.database or args.schedule_queue:
+        if not (args.query or args.legal_id or args.similar_to_entry) or args.hits or args.database or args.schedule_queue:
             parser.error("--retrieve-only takes a query without input hits, database, or scheduling")
         if args.retrieve_only.exists() or args.retrieve_only.is_symlink():
             parser.error("--retrieve-only needs a new output path")
     if args.hits is None and searcher is None:
-        if not (args.query or args.legal_id):
+        if not (args.query or args.legal_id or args.similar_to_entry):
             print("provide --hits, or --query with --graphrag-revision")
             return 2
         import re
@@ -350,12 +361,19 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
             return 2
         from ipfs_datasets_py.logic.autoformal.uscode_ingest import (
             pinned_sparse_graphrag_searcher, published_uscode_manifest, retrieve_uscode_sections,
+            retrieve_related_uscode_sections,
         )
 
         source = dict(repo_id=args.graphrag_repo_id, revision=args.graphrag_revision,
                       release_root=args.graphrag_root, cache_dir=args.graphrag_cache)
         if args.legal_id:
             result = retrieve_uscode_sections(args.legal_id, with_graph=args.with_graph, **source)
+        elif args.similar_to_entry:
+            if args.train_split:
+                source["train_partitions"] = _load_train_split(args.train_split)
+            result = retrieve_related_uscode_sections(
+                args.similar_to_entry[0], top_k=args.top_k or 10, with_graph=args.with_graph, **source,
+            )
         else:
             if args.train_split or args.query_receipt:
                 pin = published_uscode_manifest(args.graphrag_repo_id, args.graphrag_revision)
@@ -371,7 +389,7 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
                 source["with_graph"] = True
             searcher = pinned_sparse_graphrag_searcher(**source)
     if args.retrieve_only is not None:
-        if not args.legal_id:
+        if not (args.legal_id or args.similar_to_entry):
             result = searcher(args.query, **({"top_k": args.top_k} if args.top_k is not None else {}))
         if hasattr(result, "to_dict"):
             result = result.to_dict()
