@@ -147,7 +147,8 @@ def _reviewed_cycle_contract(version):
             "receipt_schema": consumer.REVIEWED_SCHEMA, "aggregate_schema": _REVIEWED_COMPONENT_RECEIPTS_SCHEMA}
     if version == "v3":
         from . import legal_reviewed_norm_admission_v3 as admission
-        return {"admission": admission, "assess": admission.assess_reviewed_norm_admission_v3,
+        return {"admission": admission,
+            "assess": lambda **admitted: consumer._reviewed_assessment_for_version(admitted, "v3"),
             "prepare": consumer.prepare_reviewed_source_span_consumer_binding_v3,
             "validate": consumer.validate_reviewed_source_span_consumer_binding_v3,
             "consume": consumer.consume_reviewed_source_span_binding_v3,
@@ -555,8 +556,8 @@ def _reviewed_check_assessment_time(admitted, lower_bound, require, message):
         require(_time(admitted.get("at_time_utc")) >= lower_bound, message)
 
 
-def _reviewed_archived_assessment_times(stage, read_artifact, admission, require):
-    """Authenticate the saved clock against every exact saved consumer receipt."""
+def _reviewed_archived_assessment_pins(stage, read_artifact, admission, require):
+    """Read the saved assessment times and any explicit trust pins."""
     from .legal_graph_review import _time
 
     saved = _reviewed_json(read_artifact(stage["admission_assessment_artifact"]))
@@ -567,14 +568,18 @@ def _reviewed_archived_assessment_times(stage, read_artifact, admission, require
         saved, receipts = {None: saved}, {None: receipt}
     require(type(saved) is dict and set(saved) == set(receipts) and bool(receipts),
             "complete archived reviewed assessment population required")
-    clocks = {}
+    clocks, trust_pins = {}, {}
     for component_id, observed in receipts.items():
         assessment = saved[component_id]
         require(type(assessment) is dict and type(assessment.get("review_authority")) is dict
                 and admission.norm_content_adjudication_sha256(assessment) == observed.get("admission_assessment_sha256"),
                 "archived assessment differs from its observed reviewed stage receipt")
         clocks[component_id] = _time(assessment["review_authority"].get("evaluation_time_utc"))
-    return clocks
+        if "current_trust" in assessment:
+            pin = assessment["current_trust"]["input_sha256"]
+            _reviewed_sha(pin)
+            trust_pins[component_id] = pin
+    return clocks, trust_pins
 
 
 def _reviewed_withdrawal(value, expected_sha256, parent_ref, transition, history_sha, lineage, *, transition_sha=None, lineage_sha=None):
@@ -1077,7 +1082,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
             _reviewed_ref(parent["admission_assessment_artifact"])
             _reviewed_ref(parent["admission_transport_artifact"])
             if not withdrawal:
-                parent_assessment_times = _reviewed_archived_assessment_times(
+                parent_assessment_times, _ = _reviewed_archived_assessment_pins(
                     parent, read_historical_artifact, admission, _reviewed_need)
         parent_manifest_sha = hashlib.sha256(_reviewed_wire(parent_manifest)).hexdigest()
         _reviewed_need(any(entry.get("sha256") == parent_manifest_sha
@@ -2065,7 +2070,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                        and context["source_binding"] == row["canonical_ir"]["source_binding"],
                        "separately pinned source context differs from admitted source facts")
 
-    staged_assessment_times = _reviewed_archived_assessment_times(
+    staged_assessment_times, staged_trust_pins = _reviewed_archived_assessment_pins(
         stage, read_current_artifact, admission, _reviewed_decoder_need)
     oldest_staged_assessment = min(staged_assessment_times.values())
 
@@ -2089,6 +2094,10 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                        and receipt["admission_assessment_sha256"] == admission.norm_content_adjudication_sha256(assessment)
                        and assessment["semantic_use_eligible"] is True and not assessment["blockers"],
                        "fresh current reviewed training admission required")
+        if component_id in staged_trust_pins:
+            _reviewed_decoder_need(assessment.get("current_trust", {}).get("input_sha256")
+                                   == staged_trust_pins[component_id],
+                                   "decoder preparation requires the staged current trust package")
         fixture = assessment["provenance_kind"] == "fictional_fixture"
         _reviewed_decoder_need(type(assessment["training_mask"]) is int
                        and (fixture and allow_fictional_fixture and assessment["training_mask"] == 0

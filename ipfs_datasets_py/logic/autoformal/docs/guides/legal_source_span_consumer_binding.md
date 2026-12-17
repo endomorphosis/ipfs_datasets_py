@@ -129,6 +129,15 @@ assessment times. The saved assessments must match their consumer receipts,
 so a later successor cannot restore eligibility by replaying a review from
 before the parent was assessed.
 
+Mixed V3 staging and decoder preparation replay an explicitly supplied
+current-trust package through the same assessment path as the reviewed
+consumer. The saved assessment binds that package when the stage is
+prepared. Reusing the stage to prepare decoder inputs requires the same
+package and a current passing assessment. A changed package requires a
+fresh stage. A revoked reviewer or missing required package stops
+preparation before tokenization. Stages prepared without a package keep
+their existing replay path.
+
 ## Held-out evaluation with reviewed TRAIN examples
 
 The reviewed retrieval profiles have a separate contract from the

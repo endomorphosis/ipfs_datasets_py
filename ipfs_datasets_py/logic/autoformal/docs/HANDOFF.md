@@ -5308,6 +5308,14 @@ The local loader restored the exact miniature T5 and AdamW checkpoint trained on
 
 The civil deadline round-trip scorer retains a parsed candidate when only its due date cannot be evaluated in the supplied context. The attempt stays in the denominator, prose and typed measurements remain available, and date equality remains unknown. Invalid reference context still raises. Lexical abstention and ordered deadline attachment remain distinct. Five focused regressions reproduced the exception. All 182 owning tests passed in isolation and on the combined source. [Exact scorer test evidence](/tmp/P7-v5-worker-guide605-current-hd0V27gS/actual-composed-civil-deadline-score-coverage-qualification.json)
 
+The deadline comparison also requires the same typed norm at the same
+statement position. It retains the scope and exceptions on that norm and
+compares its deadlines as ordered civil dates. Calendar and business-day
+clauses can agree under the supplied calendar. Three regressions reproduced
+false agreement after changing the norm, its scope or its exception.
+The owning suite passed 240 tests at `0af8ab71`. This measures fixture
+fidelity under the supplied context.
+
 
 ## Evidence607 — Exact required citation scoring
 
@@ -5778,6 +5786,16 @@ The unchanged evaluator refused the new aggregate case after fixture setup. On t
 The shared V2 and V3 consumer receipt paths clear both the training and gold evaluation masks when a batch is blocked, including a refusal after admission identity changes. The underlying admission assessment and the ready receipt rules remain intact. A refusal on exit still does not undo callback effects.
 
 The unchanged consumer passed the ready control and failed all three blocked-mask controls. The candidate passed all 26 selected cases, including the same four controls and 22 retained fictional signed-review regressions. The nonzero mask controls exercise the consumer interface with a stubbed admission assessment. The run establishes no statutory meaning or production admission. [Qualification receipt](/tmp/LegalIR-33c602-P2-blocked-consumer-masks-qh11c6rg/actual-blocked-consumer-masks-ordinary26-closed.json)
+
+## Preserve current trust through reviewed training preparation
+
+Mixed V3 staging uses the same versioned admission replay as its source
+consumer. Previously a valid signed fictional component with newer,
+independently pinned trust reached staging and then failed at its second
+assessment. Staging now stores the matching complete assessment. Decoder
+preparation replays the supplied trust and verifies the staged package
+identity before tokenization. Omitted or revoked trust blocks preparation.
+The fixtures preserve the typed targets and zero production masks.
 
 
 ## Reviewed-evaluation supervisor final CLI source check
@@ -7052,16 +7070,36 @@ Statutory review and native proof authority remain pending.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/inclusive-calendar-source-grounding-qualification.json.DATA)
 
+## Lean outcome replay preserves evidence authority
+
+The verifier uses one evidence ceiling for result creation and replay.
+Replay refuses an elevated ceiling, an authority from another solver,
+or a disproof claimed from a refused Lean check. A lower evidence
+ceiling remains valid. The existing fixture loader pins the current
+proof-cache tests while preserving the archived fixture epoch.
+
+The authority regressions reproduced with authored tool responses.
+The combined local kernel, proof-cache and round-trip suites passed
+1,128 software tests. Nine installed-Lean tests remain outside this
+qualification and require an approved resource binding.
+
 ## Proof cache rollback and retention scoring
 
-For a legacy disk cache, `LegalProofCache.put` writes the pending selector
-snapshot before publishing the record to memory or the shadow repository.
-If both attempts to replace the index fail, the caller receives the error.
-Rollback removes only a payload created by that write. A filesystem error
-while checking for an earlier payload stops the write. An exact-CID disk
-read in another cache waits for the writer to finish. The tests cover
-synchronous failures and concurrent lookups. Recovery after a machine
-loses power between file replacements remains unverified.
+For a legacy disk cache, `LegalProofCache.put` establishes an explicit
+selector snapshot before writing the first new payload when the index is
+absent. This keeps a staged payload available by exact CID without
+making it eligible for selector lookup after interruption. On POSIX, the
+record directory is synced before replacing the index. The cache directory
+is synced before the write is acknowledged and before memory or shadow
+publication. A failure before index replacement rolls back only a payload
+created by that write. A sync failure after replacement preserves the
+referenced payload and requires a selector reload. An exact-CID disk
+read in another cache waits for the writer to finish.
+
+All four interruption and sync regressions failed before the change.
+The owning proof-cache suite passed 324 tests at `9c2aa94d`. Its tests
+inject synchronous filesystem errors and interruptions. Physical power-loss
+recovery and Native Lean qualification for this revision remain open.
 
 The local proof, cache and storage step passed 1,074 cases with four native
 cases deselected. A separate run passed three native Lean 4.34.1 controls,

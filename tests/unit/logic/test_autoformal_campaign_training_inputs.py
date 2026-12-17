@@ -2901,6 +2901,69 @@ def test_reviewed_mixed_cycle_v4_preserves_complete_mixed_targets_bytes_and_expl
     assert all(receipt[key] is False for key in ("backend_execution_authorized", "training_executed", "weights_updated", "proof_authority", "Lean_admitted", "corpus_admitted"))
 
 
+def test_reviewed_mixed_cycle_keeps_signed_current_trust_through_decoder_preparation(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as auth
+
+    data = _reviewed_mixed_cycle_fixture(tmp_path, stage=False)
+    admitted = data.options["admission_inputs"][data.key]
+    registry, policy = data.deepcopy(admitted["registry"]), data.deepcopy(admitted["policy"])
+    registry["generation"] += 1
+    registry["valid_from_utc"] = policy["valid_from_utc"] = admitted["at_time_utc"]
+    for key in registry["keys"]:
+        key["valid_from_utc"] = admitted["at_time_utc"]
+    policy["registry_sha256"] = auth.digest(registry)
+    current_trust = dict(registry=registry, policy=policy, expected_registry_sha256=auth.digest(registry),
+                         expected_policy_sha256=auth.digest(policy))
+    admitted["current_trust"] = current_trust
+    _reviewed_mixed_cycle_rebind(data)
+    bound = data.options["successor_binding"][data.key].receipt()
+    assert bound["status"] == "ready" and bound["training_mask"] == 0
+
+    reference = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **data.options)
+    stage = _reviewed_doc(data.registry, reference)
+    assessment = _reviewed_doc(data.registry, stage["admission_assessment_artifact"])[data.key]
+    assert assessment["current_trust"]["input_sha256"] == auth.digest(current_trust)
+    assert assessment["current_trust"]["blockers"] == []
+    assert assessment["semantic_use_eligible"] and assessment["training_mask"] == 0
+    assert stage["consumer_receipt"]["components"][0]["receipt"] == bound
+    kwargs = dict(data.kwargs, stage_artifact=reference, expected_stage_sha256=reference["sha256"])
+    prepared = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **kwargs)
+    receipt = prepared["receipt"]
+    assert receipt["admission_assessment_sha256"][data.key] == bound["admission_assessment_sha256"]
+    assert receipt["training_mask"] == 0 and receipt["training_executed"] is False
+    assert [json.loads(row["target_json"]) for row in prepared["records"]] == [
+        row["canonical_ir"] for row in data.rows]
+
+    class NoTokenizer:
+        def __getattribute__(self, name):
+            pytest.fail("invalid current trust reached tokenizer: " + name)
+
+    def prepare_with_inputs(selected):
+        offered = {data.key: selected}
+        return inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **dict(
+            kwargs, current_admission_inputs=offered, tokenizer=NoTokenizer(),
+            expected_admission_inputs_sha256=data.fixtures.owner.reviewed_admission_inputs_sha256(offered)))
+
+    omitted = {name: value for name, value in admitted.items() if name != "current_trust"}
+    before = data.registry.stage_calls
+    with pytest.raises(ValueError, match="staged current trust"):
+        prepare_with_inputs(omitted)
+    revoked = data.deepcopy(admitted)
+    revoked_trust = revoked["current_trust"]
+    revoked_registry, revoked_policy = revoked_trust["registry"], revoked_trust["policy"]
+    revoked_registry["revocation_generation"] += 1
+    used_key = admitted["reviews"][0]["key_id"]
+    for key in revoked_registry["keys"]:
+        if key["key_id"] == used_key:
+            key["revoked_at_utc"] = admitted["at_time_utc"]
+    revoked_policy["registry_sha256"] = auth.digest(revoked_registry)
+    revoked_trust.update(expected_registry_sha256=auth.digest(revoked_registry),
+                         expected_policy_sha256=auth.digest(revoked_policy))
+    with pytest.raises(ValueError, match="fresh current reviewed training admission required"):
+        prepare_with_inputs(revoked)
+    assert data.registry.stage_calls == before
+
+
 def _reviewed_mixed_source_bound_cycle_fixture(tmp_path, *, stage=True):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings, legal_norm_interpretation_review_v1
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
