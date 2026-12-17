@@ -42,6 +42,7 @@ from ...ir_core.protocols import (
     QueryKind,
     ResourceUsage,
 )
+from ..cache_protocol import authority_rank
 from ..process import (
     BoundedToolRunner,
     CancellationSignal,
@@ -623,6 +624,19 @@ class LeanKernelReceipt:
         }
 
 
+def _lean_result_ceiling(authority: ResultAuthority, status: ResultStatus) -> EvidenceAuthority:
+    """Maximum evidence authority conveyed by this adapter's result."""
+    if authority is ResultAuthority.CANDIDATE:
+        return EvidenceAuthority.ADVISORY
+    if authority is not ResultAuthority.THEOREM:
+        raise LeanKernelError("outcome result authority is not issued by the Lean adapter")
+    if status is ResultStatus.DISPROVED:
+        raise LeanKernelError("outcome result status is not issued by the Lean adapter")
+    if status is ResultStatus.PROVED:
+        return EvidenceAuthority.INDEPENDENTLY_CHECKABLE
+    return EvidenceAuthority.BOUNDED
+
+
 @dataclass(frozen=True, slots=True)
 class LeanKernelOutcome:
     """Normalized result plus the exact kernel receipt for one request."""
@@ -694,6 +708,9 @@ class LeanKernelOutcome:
             )
         if (self.result.status is ResultStatus.PROVED) != self.receipt.accepted:
             raise LeanKernelError("outcome status does not match receipt acceptance")
+        ceiling = _lean_result_ceiling(self.result.authority, self.result.status)
+        if authority_rank(self.result.translation_ceiling) > authority_rank(ceiling):
+            raise LeanKernelError("outcome result exceeds the Lean translation ceiling")
         if self.result.diagnostics != self.receipt.diagnostics:
             raise LeanKernelError("outcome result diagnostics do not match its receipt")
         metadata = self.result.metadata.to_dict()
@@ -1770,7 +1787,7 @@ class LeanKernelBackend:
         if candidate_kind:
             return CandidateResult(
                 authority=ResultAuthority.CANDIDATE,
-                translation_ceiling=EvidenceAuthority.ADVISORY,
+                translation_ceiling=_lean_result_ceiling(ResultAuthority.CANDIDATE, status),
                 witness={
                     "candidate_kind": candidate_kind,
                     "receipt_id": receipt.receipt_id,
@@ -1782,11 +1799,7 @@ class LeanKernelBackend:
             raise LeanKernelError("proved theorem results require an accepted receipt")
         return TheoremResult(
             authority=ResultAuthority.THEOREM,
-            translation_ceiling=(
-                EvidenceAuthority.INDEPENDENTLY_CHECKABLE
-                if status is ResultStatus.PROVED
-                else EvidenceAuthority.BOUNDED
-            ),
+            translation_ceiling=_lean_result_ceiling(ResultAuthority.THEOREM, status),
             witness=receipt._theorem_witness(),
             **common,
         )

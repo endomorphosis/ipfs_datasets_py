@@ -9,6 +9,10 @@ success. The verifier requires one bound dependency report on stdout and
 checks decoded diagnostics on both streams. LF and CRLF delimit records.
 Unicode separators in JSON strings remain data.
 
+Outcome replay requires the adapter's theorem or candidate authority.
+A successful theorem receipt supports at most independently checkable
+evidence. A caller can retain a lower evidence ceiling.
+
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v6 receipts remain readable as
 history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v5`. See [current acceptance rules](docs/HANDOFF.md#lean-policy-and-independent-review-evidence) and [the earlier v3 qualification](docs/HANDOFF.md#evidence610--current-lean-verifier-profile).

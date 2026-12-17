@@ -1418,7 +1418,8 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before strict sequence replay and manifest checks: 9b2fbaf17aa0b8a3c6e6d22a6889020986959e27980703658bd9595805e13011
 # Before the verifier-v5 archival fixture: d62cf0e28d807b5d793a16ee5a2ecdbb8eee7b6b076c89856e3506d5850c9dd3
 # Before the verifier-v6 archival fixture: dd3b5d19cf8537f3c61ae904e51e556c94aaa44b7505897c91d6ac53f355200a
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "6e1b2be33bf690273e5885b02cee326abaf033038df1f620167f1b095e75f9cb"
+# Before index generation and publication durability tests: 6e1b2be33bf690273e5885b02cee326abaf033038df1f620167f1b095e75f9cb
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "95b536a8f2b9c3768a030ca7661acd7228024b2ccdb1bf2233fc8527a031ef57"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -3301,6 +3302,42 @@ def test_lean_result_must_replay_exact_receipt_scalars_and_diagnostics(field):
             value["axiom_report"]["source_column"] = False
     with pytest.raises(LeanKernelError, match="outcome result"):
         replace(outcome, result=replace(outcome.result, **{field: value}))
+
+
+def test_lean_outcome_cannot_raise_translation_ceiling():
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.families.models import EvidenceAuthority
+
+    outcome, _, _ = _bound_lean_outcome()
+    assert outcome.receipt.accepted
+    assert outcome.result.translation_ceiling is EvidenceAuthority.INDEPENDENTLY_CHECKABLE
+    assert replace(outcome).result == outcome.result
+    bounded = replace(outcome.result, translation_ceiling=EvidenceAuthority.BOUNDED)
+    assert replace(outcome, result=bounded).result == bounded
+    elevated = replace(outcome.result, translation_ceiling=EvidenceAuthority.AUTHORITATIVE)
+    with pytest.raises(LeanKernelError, match="outcome result.*translation ceiling"):
+        replace(outcome, result=elevated)
+
+
+@pytest.mark.parametrize("authority, status, error", [
+    ("satisfiability", "satisfiable", "outcome result authority"),
+    ("theorem", "disproved", "outcome result status"),
+])
+def test_lean_failed_outcome_cannot_replay_as_other_conclusion(authority, status, error):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.backends.results import SatisfiabilityResult, TheoremResult
+
+    outcome, calls, _ = _bound_lean_outcome(stdout="")
+    assert calls and outcome.receipt.accepted is False
+    assert replace(outcome).result == outcome.result
+    wire = outcome.result.to_dict()
+    result_type = SatisfiabilityResult if authority == "satisfiability" else TheoremResult
+    wire.update(result_type=result_type.result_type, authority=authority, status=status)
+    unrelated = result_type.from_dict(wire)
+    with pytest.raises(LeanKernelError, match=error):
+        replace(outcome, result=unrelated)
 
 
 def test_lean_accepted_receipt_cannot_retain_failure_diagnostics():
