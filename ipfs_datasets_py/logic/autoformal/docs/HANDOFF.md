@@ -1,5 +1,13 @@
 # Current handoff
 
+## Verify shared ground comparisons
+
+Follow the [shared layout guide](guides/uscode_source_coordinates.md#inspect-a-shared-lean-comparison)
+for `ipfs-uscode-shared-layouts-20261217`. Preserve all 918 refusals and the
+257,190 training spans outside the screen. The 174,848 conditional Lean
+checks concern structural agreement. Preserve quantifier, exception,
+definition and reference review as separate issues.
+
 ## Compare source positions after retrieval
 
 Use the [section comparison](guides/uscode_source_coordinates.md#locate-the-original-wording-by-section)

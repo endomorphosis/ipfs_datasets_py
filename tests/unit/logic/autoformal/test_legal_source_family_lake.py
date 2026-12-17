@@ -774,3 +774,188 @@ def test_literal_ceiling_inverse_refuses_inconsistent_triple_or_reading(fault):
         args["arithmetic"] = b.replace("by unfold exceeds", "by sorry")
     with pytest.raises(ValueError):
         gate.recover_ceiling_terms(**args)
+
+
+@pytest.mark.parametrize("force", ["O", "P", "F"])
+@pytest.mark.parametrize("obj", ["ledger", "Agency", "récépissé 35-ß", 'message "quoted"; #eval'])
+def test_shared_ground_binds_the_five_original_views(force, obj):
+    batch = _ground_requests(modality=force, obj=obj)
+    before = deepcopy(batch)
+    got = gate.prepare_shared_ground_comparison(batch, toolchain=TOOLCHAIN)
+    old = gate.prepare_ground_family_comparison(batch, toolchain=TOOLCHAIN, include_content=True)
+    assert got["unshared_lean_sha256"] == old["lean_sha256"] == gate._sha(old["lean_source"])
+    assert got["unshared_lean_bytes"] == len(old["lean_source"].encode())
+    assert got["input_sha256"] == old["input_sha256"] == gate._sha(gate._json(batch))
+    assert got["schema"] == "legal-source-shared-ground-comparison/v1"
+    assert gate.validate_shared_ground_comparison(got, batch, toolchain=TOOLCHAIN)
+    assert batch == before
+    assert not any(got[k] for k in ("admitted", "formalized", "proof_authority", "backend_executed",
+                                    "all_logic_families_supported", "source_semantics_verified"))
+    one, = got["comparisons"]
+    frame = one["frame"]
+    assert one["original_goal"] == old["comparisons"][0]["goal"]
+    assert frame["source"] == batch[0]["candidate"]["source_sha256"]
+    assert frame["force"] == "deontic:" + force and frame["request"] == got["input_sha256"]
+    assert frame["actor"] == "entity:" + bridge.digest({"kind": "constant", "value": "Agency"})
+    assert frame["obj"] == "entity:" + bridge.digest({"kind": "constant", "value": obj})
+    assert frame["fnActor"] == "S" + frame["actor"][7:]
+    assert frame["fnObj"] == "S" + frame["obj"][7:]
+    assert frame["pred"] == "S" + bridge.digest({"kind": "predicate", "value": "retain", "arity": 2})
+    text = got["lean_source"]
+    assert obj not in text and "Agency" not in text and one["candidate_id"] not in text
+    assert text.count("#print axioms " + one["goal"] + "\n") == 1
+    assert "r.fnActor" in text and "r.fnObj" in text and "∃ j : Interpretation" in text
+    definitions, _, helper = text.partition("theorem agreement ")
+    assert definitions.count("i.modal r.force [] none") == 4
+    assert helper.count("i.modal r.force [] none") == 1
+    assert f'#guard row_{frame["request"]}.actor == "{frame["actor"]}" && ' in text
+    assert f'row_{frame["request"]}.obj == "{frame["obj"]}"' in text
+    assert "if k = r.fnActor ∨ k = r.fnObj then" in text
+    assert "theorem convert " in text and "theorem liftAgreement (r : Frame) : Preserves r" in text
+    assert gate._sha(text) == got["lean_sha256"]
+
+
+def test_shared_ground_duplicate_text_retains_distinct_occurrence_ids():
+    batch = _ground_requests()
+    extra = deepcopy(batch)
+    for r in extra:
+        r["candidate"]["candidate_id"] = "other-observation"
+        r["occurrence_bindings"][0]["occurrence_id"] = "other-observation-0"
+    with pytest.raises(ValueError, match="interpretation identity"):
+        gate.prepare_shared_ground_comparison(batch + extra, toolchain=TOOLCHAIN)
+    for r in extra:
+        r["interpretation"]["candidate_sha256"] = bridge.digest(r["candidate"])
+    got = gate.prepare_shared_ground_comparison(batch + extra, toolchain=TOOLCHAIN)
+    a, b = got["comparisons"]
+    assert a["goal"] != b["goal"] and a["frame"]["request"] != b["frame"]["request"]
+    assert dict(a["frame"], request=None) == dict(b["frame"], request=None)
+    assert "other-observation" not in got["lean_source"]
+    with pytest.raises(ValueError):
+        gate.validate_shared_ground_comparison(got, extra + batch, toolchain=TOOLCHAIN)
+    with pytest.raises(ValueError):
+        gate.prepare_shared_ground_comparison(batch + batch, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("key", ["force", "pred", "source", "actor", "obj", "fnActor", "fnObj", "request",
+                                 "goal", "proof", "scope", "authority", "schema", "dependency", "omit"])
+def test_shared_ground_mutations_do_not_self_authenticate(key):
+    batch = _ground_requests()
+    r = gate.prepare_shared_ground_comparison(batch, toolchain=TOOLCHAIN)
+    row, = r["comparisons"]
+    if key in row["frame"]:
+        value = row["frame"][key]
+        row["frame"][key] = "deontic:F" if key == "force" else value[::-1]
+        r["lean_source"] = r["lean_source"].replace(value, row["frame"][key])
+    elif key == "proof":
+        r["lean_source"] = r["lean_source"].replace("temporalNorm r i = dcec", "temporalNorm r i = temporalNorm")
+    elif key == "authority":
+        r["admitted"] = True
+    elif key == "goal":
+        row["goal"] += "wrong"
+    elif key == "omit":
+        r["comparisons"].clear()
+    elif key == "dependency":
+        r["unshared_lean_sha256"] = r["lean_sha256"]
+    else:
+        r[key] = "replacement"
+    r["lean_sha256"] = gate._sha(r["lean_source"])
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_shared_ground_comparison(r, batch, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("bad", ["empty", "unary", "reordered", "toolchain", "qualifier", "differ", "incomplete"])
+def test_shared_ground_keeps_the_existing_entry_contract(bad):
+    batch = _ground_requests(obj="" if bad == "unary" else "item")
+    if bad == "empty":
+        batch = []
+    if bad == "reordered":
+        batch.reverse()
+    if bad == "qualifier":
+        batch = [request(f, qualifiers=True) for f in bridge.SUPPORTED_FAMILIES]
+    if bad == "differ":
+        batch[-1]["candidate"]["candidate_id"] += "other"
+    if bad == "incomplete":
+        batch = batch[:2]
+    with pytest.raises(ValueError):
+        gate.prepare_shared_ground_comparison(batch, toolchain="none" if bad == "toolchain" else TOOLCHAIN)
+
+
+@pytest.mark.parametrize("position", range(5))
+def test_shared_ground_declines_a_changed_native_expression(monkeypatch, position):
+    batch = _ground_requests()
+    before = gate.prepare_ground_family_comparison(batch, toolchain=TOOLCHAIN, include_content=True)
+    lines = before["lean_source"].splitlines(keepends=True)
+    i = [j for j, s in enumerate(lines) if s.startswith("def formula_0 ")][position]
+    lines[i] = lines[i].replace("i.atom", "i.otherAtom")
+    before["lean_source"] = "".join(lines)
+    before["lean_sha256"] = gate._sha(before["lean_source"])
+    monkeypatch.setattr(gate, "prepare_ground_family_comparison", lambda *a, **kw: before)
+    with pytest.raises(ValueError, match="regenerated native terms"):
+        gate.prepare_shared_ground_comparison(batch, toolchain=TOOLCHAIN)
+
+
+def _shared_inverse_inputs(batch):
+    row, = gate.prepare_shared_ground_comparison(batch, toolchain=TOOLCHAIN)["comparisons"]
+    symbols = {k: v for k, v in row["frame"].items() if k not in ("source", "request")}
+    first = bridge.prepare_source_family(**batch[0])
+    return symbols, first["symbol_table"]
+
+
+@pytest.mark.parametrize("obj", ["record", "Agency", "£ 45.00", "retain"])
+@pytest.mark.parametrize("force", ["O", "F", "P"])
+def test_shared_inverse_returns_exact_native_bodies_without_source_or_positions(obj, force):
+    batch = _ground_requests(obj=obj, modality=force)
+    symbols, table = _shared_inverse_inputs(batch)
+    table.reverse()
+    prior = deepcopy((symbols, table))
+    got = gate.recover_shared_ground_terms(symbols, symbol_table=table)
+    assert (symbols, table) == prior
+    for term, entry in zip(got, batch, strict=True):
+        reference = bridge.prepare_source_family(**entry)
+        assert term == {k: reference[k] for k in ("family", "lean_body", "symbol_table")}
+        assert bridge.read_ground_lean_rule(**term).to_dict() == entry["candidate"]["canonical_ir"]
+
+
+@pytest.mark.parametrize("field", ["source", "request", "cue", "section", "force", "pred", "actor",
+                                   "obj", "fnActor", "fnObj", "missing", "duplicate", "extra",
+                                   "tabular", "arity", "raw", "role", "spelling", "empty", "mixed"])
+def test_shared_inverse_rejects_crossed_symbols_edited_labels_and_source_leaks(field):
+    batch = _ground_requests(obj="ledger")
+    keys, table = _shared_inverse_inputs(batch)
+    if field in ("source", "request", "cue", "section"):
+        keys[field] = "annotated"
+    elif field == "force":
+        keys["force"] = "deontic:O\nend Frame"
+    elif field in keys:
+        keys[field] = keys[field][:-1] + ("f" if keys[field][-1] != "f" else "a")
+    elif field == "missing":
+        del keys["fnObj"]
+    elif field == "duplicate":
+        table[-1] = deepcopy(table[0])
+    elif field == "extra":
+        table.append(deepcopy(table[1]))
+    elif field == "tabular":
+        table = tuple(table)
+    elif field == "arity":
+        next(x for x in table if x["kind"] == "predicate")["arity"] = True
+    elif field == "raw":
+        table[0]["original"] = "Agency must retain ledger."
+    elif field == "role":
+        keys["actor"], keys["obj"] = keys["obj"], keys["actor"]
+    elif field == "spelling":
+        table[1]["value"] += "x"
+    elif field == "empty":
+        table = []
+    else:
+        keys["obj"] = 100
+    with pytest.raises(ValueError):
+        gate.recover_shared_ground_terms(keys, symbol_table=table)
+
+
+def test_shared_inverse_meaningful_role_swap_needs_separate_source_comparison():
+    symbols, table = _shared_inverse_inputs(_ground_requests(obj="ledger"))
+    symbols["actor"], symbols["obj"] = symbols["obj"], symbols["actor"]
+    symbols["fnActor"], symbols["fnObj"] = symbols["fnObj"], symbols["fnActor"]
+    for term in gate.recover_shared_ground_terms(symbols, symbol_table=table):
+        rule, = bridge.read_ground_lean_rule(**term).to_dict()["rules"]
+        assert (rule["actor"], rule["action"], rule["object"]) == ("ledger", "retain", "Agency")

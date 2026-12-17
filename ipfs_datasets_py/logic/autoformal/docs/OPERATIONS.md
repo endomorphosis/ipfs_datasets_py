@@ -10,6 +10,11 @@ and per-job logs in the existing workspace outside the release. Preserve
 every `entry_cid` when a section number resolves to several texts.
 The search result has no review, proof or training authority.
 
+For [shared ground comparisons](guides/uscode_source_coordinates.md#inspect-a-shared-lean-comparison),
+regenerate from the ordered requests and verify every named theorem.
+Score frozen lookup answers only after opening the original selectors.
+Use the existing local resource owner for native jobs.
+
 For [wording by section](guides/uscode_source_coordinates.md#locate-the-original-wording-by-section),
 retain both lookup results and the subsequent comparison with the
 original selectors. Do not convert a verbal match into location credit.

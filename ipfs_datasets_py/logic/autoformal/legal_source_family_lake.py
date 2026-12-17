@@ -605,7 +605,187 @@ def validate_literal_guard_comparison(report, requests, *, toolchain, include_dc
     return True
 
 
-__all__ = ["recover_ceiling_terms", "prepare_ground_family_comparison", "validate_ground_family_comparison",
+
+# Share these functions only after recovering every specialized term from
+# the authoritative native family comparison. All arguments are opaque.
+_CONTENT_ATOM = "(fun t => i.atom r.pred [(i.constant r.actor), (i.constant r.obj)] t)"
+_MODAL_FRAME = "(i.modal r.force [] none " + _CONTENT_ATOM + ")"
+_COGNITIVE_FRAME = ("(i.modal r.force [] none (fun t => i.atom r.pred "
+                    "[(i.function r.fnActor []), (i.function r.fnObj [])] t))")
+_SHARED_BODIES = (("deontic", _MODAL_FRAME), ("temporalNorm", _MODAL_FRAME),
+                  ("dcec", _COGNITIVE_FRAME), ("fol", _CONTENT_ATOM), ("temporal", _CONTENT_ATOM))
+_ROW_HEADERS = """namespace LegalSourceFamily
+namespace Indexed
+set_option autoImplicit false
+
+structure Frame where
+  source : String
+  request : String
+  force : String
+  pred : String
+  fnActor : String
+  fnObj : String
+  actorName : String
+  objName : String
+
+def Frame.constantOf (r : Frame) (key : String) :=
+  if key = r.fnActor then r.actorName else r.objName
+
+def Frame.actor (r : Frame) := r.constantOf r.fnActor
+def Frame.obj (r : Frame) := r.constantOf r.fnObj
+"""
+_AGREEMENT = """def adapt {E A : Type} (r : Frame) (i : Interpretation E A) : Interpretation E A :=
+  { i with function := fun k args => match args with
+    | [] => if k = r.fnActor ∨ k = r.fnObj then i.constant (r.constantOf k) else i.function k []
+    | _ :: _ => i.function k args }
+
+theorem convert {E A : Type} (r : Frame) (i : Interpretation E A) (k : String)
+    (h : k = r.fnActor ∨ k = r.fnObj) :
+    (adapt r i).function k [] = i.constant (r.constantOf k) :=
+  ite_eq_left h
+
+def Preserves (r : Frame) : Prop :=
+  ∀ {E A : Type} (i : Interpretation E A),
+    fol r i = temporal r i ∧
+    deontic r i = i.modal r.force [] none (fol r i) ∧
+    deontic r i = temporalNorm r i ∧
+    temporalNorm r i = dcec r (adapt r i) ∧
+    ∃ j : Interpretation E A, fol r j 0 ∧ ¬ deontic r j 0
+
+theorem agreement {E A : Type} (r : Frame) (i : Interpretation E A) :
+    temporalNorm r i = dcec r (adapt r i) :=
+  let body := fun (a b : E) => i.modal r.force [] none (fun t => i.atom r.pred [a, b] t)
+  let f := (adapt r i).function
+  let ha := convert r i r.fnActor (Or.inl rfl)
+  let hb := convert r i r.fnObj (Or.inr rfl)
+  Eq.trans (congrArg (fun a => body a (i.constant r.obj)) ha.symm)
+           (congrArg (fun b => body (f r.fnActor []) b) hb.symm)
+
+theorem liftAgreement (r : Frame) : Preserves r :=
+  fun {_ _} i => ⟨rfl, rfl, rfl, agreement r i,
+    ⟨{ i with atom := fun _ _ _ => True, modal := fun _ _ _ _ _ => False },
+     True.intro, fun h => h⟩⟩
+"""
+
+
+def _specialize_frame(symbols):
+    keys = {"force", "pred", "actor", "obj", "fnActor", "fnObj"}
+    if (type(symbols) is not dict or set(symbols) != keys or any(type(v) is not str for v in symbols.values())
+            or symbols["force"] not in ("deontic:O", "deontic:P", "deontic:F")
+            or any(not re.fullmatch("S[0-9a-f]{64}", symbols[k]) for k in ("pred", "fnActor", "fnObj"))
+            or symbols["actor"] != "entity:" + symbols["fnActor"][1:]
+            or symbols["obj"] != "entity:" + symbols["fnObj"][1:]):
+        raise ValueError("expected a complete addressed binary ground frame without source fields")
+    return [re.sub(r"\br\.([A-Za-z]+)\b", lambda m: _json(symbols[m[1]]), body)
+            for _, body in _SHARED_BODIES]
+
+
+def recover_shared_ground_terms(symbols, *, symbol_table):
+    """Recover the three normative terms from six frame symbols and one constant dictionary.
+
+    Supply the deontic dictionary in any order. The predicate and two
+    argument roles come from the frame. No position, source hash, cue
+    spelling or candidate identity is consulted. This checks structural
+    consistency only. Validate the source binding and Lean run separately.
+    """
+    bodies = _specialize_frame(symbols)
+    if type(symbol_table) is not list or len(symbol_table) not in (2, 3):
+        raise ValueError("expected one deontic binary symbol dictionary")
+    terms, recovered = [], None
+    for family, expression in zip(bridge.SUPPORTED_FAMILIES, bodies[:3], strict=True):
+        body = bridge._GROUND_PREFIX + expression + "\nend Occurrence0000\n"
+        if family == "dcec":
+            table = [dict(x, symbol="S" + x["symbol"][7:]) if x["kind"] == "constant" else x
+                     for x in symbol_table]
+        else:
+            table = symbol_table
+        rule = bridge.read_ground_lean_rule(body, family=family, symbol_table=table).to_dict()
+        if recovered is not None and recovered != rule:
+            raise ValueError("shared ground inverses disagree")
+        recovered = rule
+        terms.append({"family": family, "lean_body": body,
+                      "symbol_table": sorted(map(dict, table), key=lambda x: x["symbol"])})
+    return terms
+
+
+def _frame_entry(direct, row, index, triple):
+    candidate = triple[0]["candidate"]
+    rule, = candidate["canonical_ir"]["rules"]
+    if not rule["object"]:
+        raise ValueError("shared ground comparison requires a binary atom")
+    symbols = bridge._Symbols("deontic_fol")
+    values = {
+        "source": candidate["source_sha256"], "request": _sha(_json(triple)),
+        "force": "deontic:" + rule["modality"], "pred": symbols.bind("predicate", rule["action"], 2),
+        "actor": symbols.bind("constant", rule["actor"]), "obj": symbols.bind("constant", rule["object"]),
+    }
+    values.update(fnActor="S" + values["actor"][7:], fnObj="S" + values["obj"][7:])
+    if not re.fullmatch("[0-9a-f]{64}", values["source"]):
+        raise ValueError("invalid ground source digest")
+    prefix = f"OccurrenceView{index:04d}"
+    _, start, chunk = direct.partition("namespace " + prefix + "\n")
+    block, end, _ = chunk.partition("\nend " + prefix + "\n")
+    expressions = re.findall(
+        r"^def formula_0 \{Entity Agent : Type\} \(i : Interpretation Entity Agent\) : Nat → Prop := (.*)$",
+        block, re.MULTILINE)
+    restored = _specialize_frame({k: v for k, v in values.items() if k not in ("source", "request")})
+    if (not start or not end or restored != expressions or _ground_conversion(row["aliases"]) not in block or
+            row["candidate_id"] != candidate["candidate_id"] or row["source_sha256"] != values["source"] or
+            row["canonical_ir_sha256"] != bridge.digest(candidate["canonical_ir"])):
+        raise ValueError("shared expressions differ from the five regenerated native terms")
+    return values
+
+
+def prepare_shared_ground_comparison(requests, *, toolchain):
+    """Factor identical functions across binary ground clauses, retaining a named proof per request triple.
+
+    This is a transport format for structural comparisons. Regenerate the
+    ordinary native representations first. Accept only exact specialization
+    of the three normative and two action bodies. A caller must still check
+    the emitted source and all named declarations. No source interpretation
+    follows from equality of the functions.
+    """
+    requests = _inputs(requests)
+    original = prepare_ground_family_comparison(requests, toolchain=toolchain, include_content=True)
+    parts = [_prelude(), _ROW_HEADERS]
+    parts.extend(f"def {name} (r : Frame) {{E A : Type}} (i : Interpretation E A) : Nat → Prop := {body}"
+                 for name, body in _SHARED_BODIES)
+    parts.append(_AGREEMENT)
+    frames = []
+    for index, row in enumerate(original["comparisons"]):
+        triple = requests[3 * index:3 * index + 3]
+        values = _frame_entry(original["lean_source"], row, index, triple)
+        key = values["request"]
+        fields = ("source", "request", "force", "pred", "fnActor", "fnObj", "actor", "obj")
+        literals = ", ".join(_json(values[name]) for name in fields)
+        parts.append(f"def row_{key} : Frame := ⟨{literals}⟩")
+        parts.append(f'#guard row_{key}.actor == "{values["actor"]}" && row_{key}.obj == "{values["obj"]}"')
+        parts.append(f"theorem preserved_{key} : Preserves row_{key} :=\n"
+                     f"  liftAgreement row_{key}")
+        frames.append({**row, "original_goal": row["goal"], "frame": values,
+                       "goal": f"LegalSourceFamily.Indexed.preserved_{key}"})
+    parts.append("end Indexed\nend LegalSourceFamily")
+    parts.extend("#print axioms " + entry["goal"] for entry in frames)
+    source = "\n\n".join(parts) + "\n"
+    if len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source):
+        raise ValueError("unsafe or oversized shared comparison")
+    if _pins() != _IMPORTED_PINS:
+        raise ValueError("source family gate producer changed during sharing")
+    return {**original, "schema": "legal-source-shared-ground-comparison/v1", "lean_source": source,
+            "lean_sha256": _sha(source), "unshared_lean_sha256": original["lean_sha256"],
+            "comparisons": frames, "unshared_lean_bytes": len(original["lean_source"].encode())}
+
+
+def validate_shared_ground_comparison(report, requests, *, toolchain):
+    """Rebuild from the requests. A saved report cannot select formulas or theorems."""
+    expected = prepare_shared_ground_comparison(requests, toolchain=toolchain)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("shared comparison differs from authoritative regeneration")
+    return True
+
+
+__all__ = ["recover_shared_ground_terms", "prepare_shared_ground_comparison", "validate_shared_ground_comparison",
+           "recover_ceiling_terms", "prepare_ground_family_comparison", "validate_ground_family_comparison",
            "prepare_literal_guard_comparison", "validate_literal_guard_comparison",
            "prepare_source_family_legal", "validate_preparation", "build_source_family_legal",
            "SourceFamilyPreparation", "SourceFamilyReceipt", "SCHEMA", "MAX_ROWS"]

@@ -84,6 +84,62 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Inspect a shared Lean comparison
+
+Use `legal_source_family_lake.prepare_shared_ground_comparison` on the
+ordered request triples that already feed `prepare_ground_family_comparison`.
+This route covers a single binary ground action with two arguments.
+Each triple supplies the three full expressions. The ordinary comparison
+also generates FOL and temporal FOL projections of just the action.
+Use the other comparison routes for guards, numeric units and richer scopes.
+
+```python
+from ipfs_datasets_py.logic.autoformal import legal_source_family_lake as lake
+
+report = lake.prepare_shared_ground_comparison(requests, toolchain=toolchain)
+lake.validate_shared_ground_comparison(report, requests, toolchain=toolchain)
+row = report["comparisons"][0]
+symbols = {k: row["frame"][k] for k in ("force", "pred", "fnActor", "fnObj", "actor", "obj")}
+terms = lake.recover_shared_ground_terms(symbols, symbol_table=deontic_dictionary)
+```
+
+Keep the original requests and the source evidence separate from the six
+symbols. Supply the matching deontic symbol table, which carries the actual
+argument spellings. The inverse regenerates the three expressions and
+requires their decoded rules to agree. It has no input for the original
+location or the spelling of the modal. Only a subsequent search can use the
+section as extra information.
+
+Validation regenerates the report and compares it in full. For native
+verification, pass the exact `lean_source` bytes through the existing
+local Lean owner. Require a successful kernel check and an empty axiom
+report for every named `goal`. A proof of `Preserves` expresses agreement
+under the specified interpretation. The separate counterexample shows
+why the action cannot stand in for the norm. The shared definition depends
+on opaque string constants. For example, a subject beginning with “No”
+can lose its quantifier even if the recorded formulas agree.
+
+Evidence `ipfs-uscode-shared-layouts-20261217` reuses the pinned `ipfs_uscode`
+training split and the original 9,018-parameter model outputs. The
+175,766 proposals come from 33,753 entries out of 50,406 training
+entries. Of 432,956 training spans, 257,190 fall outside this layout
+screen. Of the proposals, 918 failed a layout check. The rest gave
+174,848 named comparisons in 4,171 Lean batches. They reuse a
+single ground structure. This counts checks, not distinct rules of law.
+
+| Recovery from the frame and dictionary | Exact wording | Exact position |
+| --- | ---: | ---: |
+| Preferred spelling only | 167,954 | Unavailable |
+| All training positions | 174,828 | 166,997 |
+| Independently supplied section | 174,846 | 173,492 |
+
+Count every refusal against the original 175,766 attempts. Require all
+five selector fields for position credit. Treat an unresolved or incorrect
+position as omission of the entire passage for location loss. A correct
+string can occur in the wrong section. The source index already contains
+the original passage, so a successful lookup does not measure generation
+of unseen text. No independent legal review is implied.
+
 ## Locate the original wording by section
 
 Use `--wording-by-section` when the source section is known independently

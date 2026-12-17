@@ -6,6 +6,9 @@ Use the [pinned ipfs_uscode release](docs/guides/uscode_source_coordinates.md#qu
 for exact sections, lexical or hybrid ranking and one-hop citation evidence.
 Keep each returned occurrence until its source and scope have been reviewed.
 
+[Inspect a shared Lean comparison](docs/guides/uscode_source_coordinates.md#inspect-a-shared-lean-comparison)
+and recover its three normative expressions before looking up the wording.
+
 [Locate the original wording by section](docs/guides/uscode_source_coordinates.md#locate-the-original-wording-by-section)
 and distinguish an exact location from a repeated sentence.
 
