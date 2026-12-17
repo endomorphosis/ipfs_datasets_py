@@ -12,6 +12,7 @@ import json
 import unicodedata
 from pathlib import Path
 
+from ...processors.legal_data import uscode_identity
 from . import legal_norm_content_responses_v1 as content
 from . import legal_norm_interpretation_review_v1 as norm
 from . import legal_paired_manifest_inventory_v1 as reader
@@ -36,6 +37,8 @@ AUTHORITY = dict(content.FALSE_FLAGS, adjudicated_norm_meaning_verified=False,
 _DIRECT_PINS = {str(Path(module.__file__).resolve()): hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
                 for module in (content, norm, reader)}
 _SELF_PIN = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+_REVIEWED_IDENTITY_PATH = Path(uscode_identity.__file__).resolve()
+_REVIEWED_IDENTITY_PIN = hashlib.sha256(_REVIEWED_IDENTITY_PATH.read_bytes()).hexdigest()
 _need, _keys, _sha = norm._need, norm._keys, norm._sha
 
 
@@ -584,6 +587,9 @@ def _reviewed_pins():
     source, contracts, relational, dependencies = _reviewed_owners()
     pins = _pins()
     pins.update(relational._owners()[-1])
+    _need(hashlib.sha256(_REVIEWED_IDENTITY_PATH.read_bytes()).hexdigest() == _REVIEWED_IDENTITY_PIN,
+          "reviewed U.S. Code identity producer changed since import")
+    pins[str(_REVIEWED_IDENTITY_PATH)] = _REVIEWED_IDENTITY_PIN
     for module in (source, contracts, dependencies):
         path = Path(module.__file__).resolve()
         pins[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -671,7 +677,14 @@ class _ReviewedSourceUseTracker:
             _need(not any(parent == physical_parent and max(begin, start) < min(finish, end)
                 for parent, begin, finish in self.physical_norm_intervals),
                 "overlapping interpretations are not two distinct normative uses")
-        legal_revision = (version["release_id"], version["edition"], version["provision_id"])
+        # Keep the signed source spelling while comparing the recognized compact identity.
+        provision_id = version["provision_id"]
+        if provision_id.lower().startswith("usc:"):
+            try:
+                provision_id = uscode_identity.parse_legal_id(provision_id, strict_qualifiers=True).legal_id
+            except ValueError as error:
+                raise ValueError("invalid U.S. Code provision identity") from error
+        legal_revision = (version["release_id"], version["edition"], provision_id)
         _need(raw_sha not in self.raw_views or self.raw_views[raw_sha] == view_sha,
               "same raw source across different extracted views requires unsupported source-view alignment")
         _need(legal_revision not in self.logical_views or self.logical_views[legal_revision] == view_sha,

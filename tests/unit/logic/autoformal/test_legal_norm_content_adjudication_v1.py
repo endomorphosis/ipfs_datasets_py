@@ -1959,7 +1959,30 @@ def reviewed_repeated_permission_source_v2(case, mutation):
         use = next(row for row in case["declaration"]["definition_uses"] if row["use_unit_id"] == unit["unit_id"])
         use["use_occurrence_cid"] = occurrence["record_cid"]
 
-    if mutation in ("nonoverlapping_paragraphs", "nonoverlapping_paragraphs_different_source_id"):
+    if mutation.startswith("usc_"):
+        from ipfs_datasets_py.processors.legal_data import uscode_identity
+
+        identity["provision_id"] = "usc:us:99:10001;subsection=a"
+        alias = "usc:us:099:010001;kind=section;subsection=a"
+        if mutation == "usc_distinct_subsection":
+            alias = "usc:us:99:10001;subsection=b"
+        elif mutation == "usc_malformed_alias":
+            alias += ";subsection=b"
+        else:
+            assert uscode_identity.parse_legal_id(identity["provision_id"], strict_qualifiers=True) == (
+                uscode_identity.parse_legal_id(alias, strict_qualifiers=True))
+        disjoint = mutation == "usc_alias_disjoint"
+        view = text + "\n" + text if disjoint else text
+        raw = view.encode("utf-8")
+        install(original, identity, view, raw, 0, original_length, "identity/v1")
+        alternate_identity = {**identity, "provision_id": alias}
+        start, end = {
+            "usc_alias_disjoint": (original_length + 1, len(view)),
+            "usc_alias_overlap": (1, original_length - 1),
+        }.get(mutation, (0, original_length))
+        install(alternate, alternate_identity, view, b"\xef\xbb\xbf" + raw,
+                start, end, "fixture:utf8-sig/v1")
+    elif mutation in ("nonoverlapping_paragraphs", "nonoverlapping_paragraphs_different_source_id"):
         view = text + "\n" + text
         raw = view.encode("utf-8")
         install(original, identity, view, raw, 0, original_length, "identity/v1")
@@ -2015,6 +2038,9 @@ def reviewed_refresh_signed_preparation_v2(owner, case):
     ("padded_edition", "unpadded source identity"),
     ("padded_provision", "unpadded source identity"),
     ("duplicate_repackage", "logical source occurrence"),
+    ("usc_repackaged_alias", "logical source occurrence"),
+    ("usc_alias_overlap", "overlapping logical source"),
+    ("usc_malformed_alias", "invalid U.S. Code provision identity"),
     ("overlapping_repackage", "overlapping logical source"),
     ("repackaged_source_id", "logical source occurrence"),
     ("overlapping_repackage_source_id", "overlapping logical source"),
@@ -2037,7 +2063,11 @@ def test_reviewed_v2_raw_repackaging_and_artifact_labels_do_not_create_legal_use
         assess_reviewed_fixture_v2(owner, case)
 
 
-@pytest.mark.parametrize("mutation", ["different_provision", "different_release", "different_edition", "nonoverlapping_paragraphs", "nonoverlapping_paragraphs_different_source_id"])
+@pytest.mark.parametrize("mutation", [
+    "different_provision", "different_release", "different_edition",
+    "nonoverlapping_paragraphs", "nonoverlapping_paragraphs_different_source_id",
+    "usc_alias_disjoint", "usc_distinct_subsection",
+])
 def test_reviewed_v2_distinct_legal_identities_and_nonoverlapping_uses_survive(owner, reviewed_case_v2, mutation):
     case = reviewed_case_v2
     original, alternate = reviewed_repeated_permission_source_v2(case, mutation)
