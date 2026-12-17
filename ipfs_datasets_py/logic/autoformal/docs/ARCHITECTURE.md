@@ -304,6 +304,20 @@ threshold also requires the split owner's fingerprint replay. A changed
 fingerprint fails before the consumer callback even when the submitted
 content hash matches. See [recovery and split checks](HANDOFF.md#proof-selection-after-a-restart-and-split-fingerprint-checks).
 
+## Result types of deontic operators
+
+In the legacy typed syntax, obligation, permission and prohibition return
+the atomic sort `Bool`. Check every such node in the original typed
+expression, including nested extensions. A Boolean-looking rendered
+formula loses the distinction between an atomic sort, a parameterized
+sort named Bool and a different declared result type.
+
+Complete candidate validation and reviewed V2/V3 preparation enforce
+this requirement before admitting a projection. Independent preservation
+checks the original sort for both Object and mixed profiles. Existing
+low-level relational producers remain tied to their historical source
+digests. Use the checked entry points for new evidence.
+
 ## Nested governing definitions
 
 The shared `_reviewed_definition_dependencies` function in

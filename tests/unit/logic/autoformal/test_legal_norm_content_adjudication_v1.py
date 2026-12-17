@@ -1791,6 +1791,31 @@ def test_candidate_mixed_v3_delegates_genuine_many_sorted_lowering_without_autho
     assert candidate == original
 
 
+@pytest.mark.parametrize("version, profile", [(1, "object"), (2, "object"), (3, "object"), (3, "mixed")])
+def test_candidate_validation_refuses_non_boolean_legacy_modal(owner, complete_candidate_v1,
+        mixed_candidate_v3, version, profile):
+    from tests.unit.logic.autoformal import test_legal_relational_norm_v1 as fixtures
+
+    if profile == "mixed":
+        candidate, known = mixed_candidate_v3
+        sort = fixtures.OBJECT
+    else:
+        candidate = complete_candidate_v1
+        known = {"known_source_binding": candidate["source_binding"],
+                 "known_governing_context": candidate["governing_context"]}
+        if version > 1:
+            known["known_selection_context"] = caller_selection_fixture_v2()
+        sort = fixtures.signatures.LogicSort("Bool", kind="parametric", arguments=(fixtures.OBJECT,))
+    node = next(node for _, node in fixtures._mixed_typed_nodes(candidate["typed_expression"]["root"])
+                if node["kind"] == "extension")
+    node["sort"] = sort.to_dict()
+    fixtures._mixed_reseal_expression({"expression": candidate["typed_expression"]})
+    validators = (owner.validate_complete_norm_candidate_v1,
+                  owner.validate_complete_norm_candidate_v2, owner.validate_complete_norm_candidate_v3)
+    with pytest.raises(owner.CompleteNormCandidateUnsupportedError, match="legacy modal result must be exact Bool"):
+        validators[version - 1](candidate, **known)
+
+
 def test_candidate_mixed_v3_preserves_legacy_refusals(owner, mixed_candidate_v3):
     candidate, known = mixed_candidate_v3
     with pytest.raises(owner.CompleteNormCandidateUnsupportedError):

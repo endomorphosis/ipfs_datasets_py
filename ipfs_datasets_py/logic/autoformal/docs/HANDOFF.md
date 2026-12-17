@@ -171,6 +171,22 @@ both physical modes and the legacy viewer controls. The nested positive
 passed on retry after the private checkout restored the exact tracked CLI
 file. See [physical graph and law identity](guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity).
 
+## Check modal result types before accepting a projection
+
+LIR-13 and LIR-14 now reject malformed result sorts on legacy O, P and F
+nodes. Seven fictional cases exposed the gap across V1–V3 candidate
+validation, V2/V3 reviewed preparation and Object preservation. All 19
+focused software cases pass. The mixed tests evaluate the original and
+rendered expressions separately. Changing a guard connective, negating
+the exception differently, changing the excepted participant or moving
+the guard under the modality changes truth in the selected interpretation.
+Each substituted renderer fails replay even with a fresh digest.
+
+The historical relational producer can still erase an unsupported sort
+when invoked directly. Keep its checkpoint bindings intact. Any change
+to that producer needs a separate compatibility check against the saved
+implementation maps. The controls here ran without Lean or legal review.
+
 ## Follow the selected definition through the graph
 
 LIR-09, LIR-11, LIR-14 and LIR-21. The graph used to carry structural

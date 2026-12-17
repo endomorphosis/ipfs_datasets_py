@@ -131,6 +131,7 @@ def _reviewed_units(body, source_inputs, relational_inputs):
         _keys(ir_inputs, {"request_raw", "report", "expected_report_sha256"}, "complete relational replay inputs")
         report = _validate_relational(relational, unit["relational_profile"], ir_inputs,
                                       unit["relational_request_sha256"])
+        legacy._require_legacy_modal_bool(report["typed_expression"])
         _need(unit["kind"] != "norm" or report["counts"]["modal_nodes"] > 0,
               "reviewed normative use must retain an O/P/F modality")
         coverage = unit["coverage"]
