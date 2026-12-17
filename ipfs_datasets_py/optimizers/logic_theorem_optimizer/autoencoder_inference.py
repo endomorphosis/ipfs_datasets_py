@@ -1025,6 +1025,14 @@ def _check_reviewed_evaluation_outputs(cycle, request):
         if (type(generation) is not dict or generation.get("schema") != ("reviewed-decoder-digest-omitted-source-producer-observation/v1" if digest_omitted else "reviewed-decoder-source-producer-observation/v4" if qwen2 else "reviewed-decoder-source-producer-observation/v3") or
                 type(commitment) is not dict or not policy_keys <= set(commitment)):
             raise ValueError("generation output must commit the explicit profiled producer policy")
+        context = request.get("training_context")
+        if _reviewed_aggregate_training_context(context) and (
+                commitment.get("context_profile") != context["profile"]
+                or commitment.get("context_inputs_sha256") != context["context_inputs_sha256"]
+                or commitment.get("context_transport") != context["transport"]
+                or cycle.get("current_training_policy_admission_sha256") !=
+                   _reviewed_context_policy_admission_sha256(context)):
+            raise ValueError("saved aggregate TRAIN context commitments differ from the original request")
         if digest_omitted:
             from ...logic.autoformal import training_cycle_inputs as inputs
             if (set(commitment) != policy_keys | {"source_sha256", "exposure_sha256", "supplied_context_supported"}
@@ -1066,6 +1074,82 @@ def _check_reviewed_evaluation_outputs(cycle, request):
             if (payload.get("declared_compiler_identity") != request["compiler_commit"]
                     or worker._digest(inputs._reviewed_wire(payload["producer_arguments"])) != generation["last_call"]["source_arguments_sha256"]):
                 raise ValueError("v11 evaluation compiler or source arguments differ from the original request")
+
+
+def _reviewed_aggregate_training_context(context):
+    if type(context) is not dict:
+        return False
+    from . import legal_structured_retrieval as structured
+
+    return context.get("profile") == structured.AGGREGATE_CONTEXT_V4_PROFILE
+
+
+def _check_reviewed_v8_aggregate_training_context(request, context):
+    """Validate the closed physical envelope before reading component bodies."""
+    import re
+    from . import autoencoder_training_worker as worker
+    from ...logic.autoformal.legal_norm_interpretation_review_v1 import MAX_INPUT_BYTES
+
+    def is_digest(value):
+        return type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+    if (request["schema"] != "reviewed-source-evaluation-request/v8"
+            or set(context) != {"profile", "transport", "components", "admission_inputs_sha256",
+                                "context_inputs_sha256", "retrieval_rows_artifact"}
+            or context["transport"] != "shared_json_v4"
+            or type(context["components"]) is not list or not 1 <= len(context["components"]) <= 32
+            or not all(is_digest(context[name]) for name in ("admission_inputs_sha256", "context_inputs_sha256"))
+            or context["admission_inputs_sha256"] == request["admission_inputs_sha256"]):
+        raise ValueError("closed V8 aggregate TRAIN context request required")
+    artifacts = {"admission_transport_artifact", "rows_artifact", "exposure_artifact"}
+    fields = artifacts | {"admission_id", "admission_inputs_sha256"}
+    bound_fields = {"bound_component_transport_artifact", "bound_component_inputs_sha256"}
+    identities, reviews = [], {request["admission_inputs_sha256"]}
+    paths = {item["path"] for item in request["assets"].values()}
+    paths.update(request[name]["path"] for name in
+        ("admission_transport_artifact", "source_contexts_artifact", "rows_artifact",
+         "split_manifest_artifact", "exposure_artifact"))
+    remaining = MAX_INPUT_BYTES
+
+    def bind(descriptor):
+        nonlocal remaining
+        reference = worker.CheckpointArtifact.from_dict(descriptor)
+        if reference.path in paths:
+            raise ValueError("aggregate TRAIN context requires distinct artifact roles")
+        paths.add(reference.path)
+        remaining -= reference.bytes
+        if remaining < 0:
+            raise ValueError("aggregate TRAIN context exceeds the review input byte bound")
+
+    bind(context["retrieval_rows_artifact"])
+    for item in context["components"]:
+        if (type(item) is not dict or set(item) not in (fields, fields | bound_fields)
+                or type(item["admission_id"]) is not str or not 0 < len(item["admission_id"]) <= 512
+                or any(char in item["admission_id"] for char in "\r\n\0")
+                or not is_digest(item["admission_inputs_sha256"]) or item["admission_inputs_sha256"] in reviews):
+            raise ValueError("exact independent aggregate TRAIN component roles required")
+        identities.append(item["admission_id"])
+        reviews.add(item["admission_inputs_sha256"])
+        for name in sorted(artifacts):
+            bind(item[name])
+        if "bound_component_transport_artifact" in item:
+            if not is_digest(item["bound_component_inputs_sha256"]):
+                raise ValueError("exact aggregate TRAIN bound component digest required")
+            bind(item["bound_component_transport_artifact"])
+    if identities != sorted(set(identities)):
+        raise ValueError("ordered distinct aggregate TRAIN component identities required")
+
+
+def _reviewed_context_policy_admission_sha256(context):
+    if not _reviewed_aggregate_training_context(context):
+        return context["admission_inputs_sha256"]
+    from ...logic.autoformal import training_cycle_inputs as inputs
+
+    # The RPC commits the full typed live replays. The worker's context policy
+    # separately commits the ordered per-component admission pins.
+    population = [{key: component[key] for key in ("admission_id", "admission_inputs_sha256")}
+                  for component in context["components"]]
+    return hashlib.sha256(inputs._reviewed_wire(population)).hexdigest()
 
 
 def _read_reviewed_evaluation_request(request_artifact):
@@ -1154,7 +1238,9 @@ def _read_reviewed_evaluation_request(request_artifact):
     for item in (*value["assets"].values(), *(value[name] for name in
             ("admission_transport_artifact", "source_contexts_artifact", "rows_artifact", "split_manifest_artifact", "exposure_artifact"))):
         worker.CheckpointArtifact.from_dict(item)
-    if rich_context:
+    if rich_context and _reviewed_aggregate_training_context(value["training_context"]):
+        _check_reviewed_v8_aggregate_training_context(value, value["training_context"])
+    elif rich_context:
         from ...logic.autoformal import training_cycle_inputs as inputs
 
         context = value["training_context"]
@@ -1250,8 +1336,9 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
         raise ValueError("reviewed evaluation output already exists; no replay or retry")
 
     class ReadOnlyArtifacts:
-        def __init__(self):
+        def __init__(self, reserve_read=None):
             self._byte_references = {}
+            self._reserve_read = reserve_read
         def bind_reference(self, item):
             key = (item.sha256, item.bytes)
             if key in self._byte_references and self._byte_references[key] != item:
@@ -1276,23 +1363,28 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
         def artifact_path(self, descriptor):
             return Path(self.resolve(descriptor).path)
         def read_artifact(self, descriptor, *, max_bytes):
-            return worker._reviewed_decoder_artifact(self.resolve(descriptor), limit=max_bytes)
+            reference = self.resolve(descriptor)
+            if self._reserve_read is not None:
+                self._reserve_read(reference.bytes)
+            return worker._reviewed_decoder_artifact(reference, limit=max_bytes)
 
     registry = ReadOnlyArtifacts()
     def read_json(descriptor, *, artifact_registry=registry):
         raw = artifact_registry.read_artifact(descriptor, max_bytes=inputs.MAX_REVIEWED_ARTIFACT_BYTES)
         return worker._parse_json(raw)
-    def replay_admission(specification, acknowledge, artifact_registry):
-        expected = specification["admission_inputs_sha256"]
-        acknowledged = acknowledge(expected)
-        if acknowledged != expected:
-            raise ValueError("original parent current admission digest differs")
+    def restore_admission(specification, artifact_registry):
         transport = read_json(specification["admission_transport_artifact"], artifact_registry=artifact_registry)
         artifact_registry.bind_transport(transport)
         restored = inputs._reviewed_restore_admission(artifact_registry, transport)
-        if consumer.reviewed_admission_inputs_sha256(restored) != acknowledged:
+        if consumer.reviewed_admission_inputs_sha256(restored) != specification["admission_inputs_sha256"]:
             raise ValueError("pinned local admission transport differs from original parent snapshot")
         return restored
+
+    def replay_admission(specification, acknowledge, artifact_registry):
+        expected = specification["admission_inputs_sha256"]
+        if acknowledge(expected) != expected:
+            raise ValueError("original parent current admission digest differs")
+        return restore_admission(specification, artifact_registry)
 
     source_bound = request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
     bound_replay = request.get("source_bound_replay")
@@ -1364,8 +1456,79 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
     if binding.receipt()["status"] != "ready":
         raise ValueError("current reviewed evaluator binding is blocked before model loading")
     context_options = {}
-    if "training_context" in request:
-        context = request["training_context"]
+    context = request.get("training_context")
+    if _reviewed_aggregate_training_context(context):
+        from . import legal_structured_retrieval as structured
+        from ...logic.autoformal.legal_norm_interpretation_review_v1 import MAX_INPUT_BYTES
+
+        aggregate_sha256 = context["admission_inputs_sha256"]
+        retrieval_rows = read_json(context["retrieval_rows_artifact"])
+        query_rows = [{"id": row["id"], "source_text": row["source_text"]} for row in rows]
+
+        def current_aggregate_training():
+            if parent_client.current_training_admission_digest(aggregate_sha256) != aggregate_sha256:
+                raise ValueError("original parent current aggregate TRAIN replay differs")
+            remaining = MAX_INPUT_BYTES
+
+            def reserve_read(size):
+                nonlocal remaining
+                remaining -= size
+                if remaining < 0:
+                    raise ValueError("aggregate TRAIN replay exceeds the review input byte bound")
+
+            replay = {}
+            for component in context["components"]:
+                identity = component["admission_id"]
+                value = {"admission_inputs": restore_admission(component, ReadOnlyArtifacts(reserve_read))}
+                if "bound_component_transport_artifact" in component:
+                    source_registry = ReadOnlyArtifacts(reserve_read)
+                    transport = read_json(component["bound_component_transport_artifact"],
+                                          artifact_registry=source_registry)
+                    source_registry.bind_transport(transport)
+                    source_replay = inputs._reviewed_restore_bound_component_inputs(transport,
+                        lambda reference: inputs._reviewed_read(source_registry, reference))
+                    if consumer.reviewed_admission_inputs_sha256(source_replay) != component["bound_component_inputs_sha256"]:
+                        raise ValueError("current aggregate TRAIN bound component replay differs: " + identity)
+                    value["bound_component_inputs"] = source_replay
+                replay[identity] = value
+            if consumer.reviewed_admission_inputs_sha256(replay) != aggregate_sha256:
+                raise ValueError("pinned aggregate TRAIN replay differs from original parent snapshot")
+            return replay
+
+        training_replay = current_aggregate_training()
+        prepared_components = []
+        for component in context["components"]:
+            identity = component["admission_id"]
+            local = training_replay[identity]
+            training_rows, training_exposure = (read_json(component[name]) for name in ("rows_artifact", "exposure_artifact"))
+            source_fields = {}
+            if "bound_component_inputs" in local:
+                source_fields["bound_component_inputs"] = local["bound_component_inputs"]
+            training_binding = prepare_binding(training_rows,
+                expected_rows_sha256=canonical_sha(training_rows), split_manifest=manifest,
+                expected_split_manifest_sha256=canonical_sha(manifest), admission_inputs=local["admission_inputs"],
+                expected_admission_inputs_sha256=component["admission_inputs_sha256"], exposure_records=training_exposure,
+                expected_exposure_sha256=canonical_sha(training_exposure), operation="training",
+                allow_fictional_fixture=request["allow_fictional_fixture"], **source_fields)
+            if training_binding.receipt()["status"] != "ready":
+                raise ValueError("current aggregate TRAIN component binding is blocked before model loading: " + identity)
+            value = dict(admission_id=identity, binding=training_binding, training_rows=training_rows,
+                         exposure_records=training_exposure)
+            if source_fields:
+                value["expected_bound_component_inputs_sha256"] = component["bound_component_inputs_sha256"]
+            prepared_components.append(value)
+
+        def current_context_inputs():
+            live = current_aggregate_training()
+            return {"schema": structured.AGGREGATE_CONTEXT_V4_SCHEMA,
+                    "components": [{**component, **live[component["admission_id"]]}
+                                   for component in prepared_components],
+                    "split_manifest": manifest, "query_rows": query_rows, "retrieval_rows": retrieval_rows}
+
+        context_options = {"context_profile": context["profile"], "current_context_inputs_provider": current_context_inputs,
+            "expected_context_inputs_sha256": context["context_inputs_sha256"],
+            "context_policy_guard": parent_client.context_policy_guard, "context_transport": context["transport"]}
+    elif context is not None:
         training_registry = ReadOnlyArtifacts()
 
         def current_training_admission():
@@ -1472,6 +1635,8 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
     if context_options:
         cycle.update(current_training_admission_sha256=context["admission_inputs_sha256"],
                      context_inputs_sha256=context["context_inputs_sha256"])
+        if _reviewed_aggregate_training_context(context):
+            cycle["current_training_policy_admission_sha256"] = _reviewed_context_policy_admission_sha256(context)
     if source_bound:
         cycle["source_bound_evaluation_inputs"] = _source_bound_evaluation_commitment(request)
     execution_guard()
@@ -1540,13 +1705,14 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
     if context is not None:
         if not callable(current_training_admission_provider) or not callable(context_policy_guard):
             raise ValueError("rich heldout context requires both live original parent callbacks")
+        training_policy_sha256 = _reviewed_context_policy_admission_sha256(context)
 
         def authorize_context(policy):
             nonlocal last_context_policy
             if (policy.get("context_profile") != context["profile"]
                     or policy.get("operation") != "heldout_evaluation"
                     or policy.get("context_inputs_sha256") != context["context_inputs_sha256"]
-                    or policy.get("training_admission_inputs_sha256") != context["admission_inputs_sha256"]
+                    or policy.get("training_admission_inputs_sha256") != training_policy_sha256
                     or policy.get("training_requested") is not False or policy.get("heldout_requested") is not True):
                 raise ValueError("context policy differs from the pinned rich heldout request")
             _check_reviewed_context_transport_policy(context, policy)

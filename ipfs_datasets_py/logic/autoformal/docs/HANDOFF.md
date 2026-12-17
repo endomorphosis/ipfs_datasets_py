@@ -8358,6 +8358,37 @@ preserves two distinct occurrences and all four sets of unanswered
 questions. The source-first guides contain zero reviews. Governing
 edition and applicability remain undecided.
 
+### Bind saved generation, proof feedback and typed reviewer returns
+
+The retention evaluator accepts the normal rich-context producer's
+saved observations. It verifies the prepared source and exact packed
+context for each row from the retained TRAIN examples, the producer's
+receipt, and the fixed source facts. It compares both checkpoints on
+the same tokenization and generation policy. An authored three-case
+V4 fixture exercises this path without model execution. The saved
+comparison does not renew review or establish checkpoint quality.
+
+The physical V8 request can carry the existing aggregate TRAIN profile
+with `shared_json_v4`. It authenticates every component separately
+under the common split and checks the full live provenance digest
+against the original parent. The worker's ordered per-component
+admission digest remains a separate commitment. The signed two-component
+fixture exercises the existing child and saves all 4, 4, and 2 selected
+examples. The earlier V8 single-component request remains supported.
+A fresh local pretrained comparison still needs a live storage binding
+and a newly prepared 8,192-position checkpoint pair.
+
+Historical proof replay checks both receipt IDs against the attached
+verified route. It refuses proof or reconstruction receipts from a
+sibling obligation and requires a fresh check under the new authority
+profile. Earlier cache bytes remain available for historical inspection.
+
+Official adjudication counts distinct original legal and formal
+reviewers only when the signed typed bodies validate for the exact
+request. An authenticated response for the wrong occurrence remains
+visible as rejected evidence and cannot satisfy the reviewer quorum.
+The actual Title 10 questions remain open.
+
 ### Bound Lean executable hashing before compiler admission
 
 The existing kernel hashes exactly the executable size observed at

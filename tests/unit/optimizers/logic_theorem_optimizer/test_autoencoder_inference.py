@@ -3448,6 +3448,247 @@ def test_reviewed_inference_generic_v3_transport_remains_single_component_reques
     assert not Path(value["output_directory"]).exists()
 
 
+def _reviewed_v8_aggregate_request_data(tmp_path):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    worker, consumer, value, write = _reviewed_mixed_rich_request_data(tmp_path)
+    value.update(schema="reviewed-source-evaluation-request/v8", runtime_profile="builtin-llama-bfloat16/v1",
+        generation_policy=dict(schema="reviewed-decoder-generation-policy/v1",
+            generation_profile="builtin-llama-dynamic-kv/v1",
+            conditioning_profile="chatml-complete-legal-ir/v1", max_generation_seconds=20.0))
+
+    def ref(name):
+        return {"path": str(tmp_path / name), "bytes": 1, "sha256": hashlib.sha256(name.encode()).hexdigest()}
+
+    value["training_context"] = dict(profile=structured.AGGREGATE_CONTEXT_V4_PROFILE,
+        transport="shared_json_v4", admission_inputs_sha256="3" * 64, context_inputs_sha256="4" * 64,
+        retrieval_rows_artifact=ref("aggregate-retrieval"), components=[
+            dict(admission_id=f"fixture:train-{name}", admission_inputs_sha256=digest * 64,
+                admission_transport_artifact=ref(f"{name}-admission"), rows_artifact=ref(f"{name}-rows"),
+                exposure_artifact=ref(f"{name}-exposure"))
+            for name, digest in (("a", "5"), ("b", "6"))])
+    value["training_context"]["components"][0].update(bound_component_transport_artifact=ref("a-bound"),
+        bound_component_inputs_sha256="7" * 64)
+    return worker, consumer, value, write
+
+
+@pytest.mark.parametrize("damage", [
+    None, "old-version", "source-only", "unordered", "duplicate-id", "duplicate-review",
+    "missing-bound-pin", "aliased-role", "flattened-rows", "byte-bound",
+])
+def test_reviewed_inference_v8_aggregate_requires_exact_component_descriptors(tmp_path, damage):
+    _, _, value, write = _reviewed_v8_aggregate_request_data(tmp_path)
+    context = value["training_context"]
+    first, second = context["components"]
+    if damage == "old-version":
+        value.update(schema="reviewed-source-evaluation-request/v6")
+        del value["generation_policy"]
+    elif damage == "source-only":
+        value["schema"] = "reviewed-source-evaluation-request/v7"
+    elif damage == "unordered":
+        context["components"].reverse()
+    elif damage == "duplicate-id":
+        second["admission_id"] = first["admission_id"]
+    elif damage == "duplicate-review":
+        second["admission_inputs_sha256"] = first["admission_inputs_sha256"]
+    elif damage == "missing-bound-pin":
+        del first["bound_component_inputs_sha256"]
+    elif damage == "aliased-role":
+        second["rows_artifact"] = first["rows_artifact"]
+    elif damage == "flattened-rows":
+        context["rows_artifact"] = first["rows_artifact"]
+    elif damage == "byte-bound":
+        first["rows_artifact"]["bytes"] = 128 * 1024**2
+    if damage is None:
+        assert inference._read_reviewed_evaluation_request(write())[2] == value
+    else:
+        with pytest.raises(ValueError):
+            inference._read_reviewed_evaluation_request(write())
+    assert not Path(value["output_directory"]).exists()
+
+
+@pytest.mark.parametrize("damage", [None, "context-inputs", "context-profile", "context-transport", "policy-admission"])
+def test_reviewed_inference_v8_binds_saved_aggregate_context_to_request(tmp_path, damage):
+    worker, request, policy = _reviewed_profiled_parent_policy_data(tmp_path, "producer")
+    aggregate_root = tmp_path / "aggregate"
+    aggregate_root.mkdir()
+    _, _, aggregate, _ = _reviewed_v8_aggregate_request_data(aggregate_root)
+    request.update(schema=aggregate["schema"], training_context=aggregate["training_context"])
+    context = request["training_context"]
+    policy_sha = inference._reviewed_context_policy_admission_sha256(context)
+    commitment = dict(policy, context_profile=context["profile"], context_inputs_sha256=context["context_inputs_sha256"],
+                      context_transport=context["transport"])
+    if damage == "context-inputs":
+        commitment["context_inputs_sha256"] = "e" * 64
+    elif damage == "context-profile":
+        commitment["context_profile"] = "reviewed-mixed-sort-rich-TRAIN-context-heldout/v1"
+    elif damage == "context-transport":
+        commitment["context_transport"] = "shared_json_v3"
+    elif damage == "policy-admission":
+        policy_sha = context["admission_inputs_sha256"]
+    generation = dict(schema="reviewed-decoder-source-producer-observation/v3", input_commitment=commitment,
+        input_profile_id="reviewed-decoder-profiled-producer/v1:" + worker._digest(worker._json_bytes(commitment)))
+    output = Path(request["output_directory"])
+    output.mkdir()
+    output_artifacts = {}
+    for name, value in (("evaluation", {}), ("loader", {}), ("generation", generation)):
+        path = output / (name + ".json")
+        raw = worker._json_bytes(value)
+        path.write_bytes(raw)
+        output_artifacts[name] = dict(path=str(path), sha256=worker._digest(raw), bytes=len(raw))
+    cycle = dict(output_artifacts=output_artifacts,
+        inference=dict(profile=request["schema"], **{key: ref["path"] for key, ref in output_artifacts.items()}),
+        current_training_policy_admission_sha256=policy_sha)
+    if damage is None:
+        inference._check_reviewed_evaluation_outputs(cycle, request)
+    else:
+        with pytest.raises(ValueError, match="saved aggregate TRAIN context commitments differ"):
+            inference._check_reviewed_evaluation_outputs(cycle, request)
+
+
+def test_reviewed_inference_v8_child_replays_both_signed_train_components(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+    from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as fixtures
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    worker, consumer, request, write = _reviewed_v8_aggregate_request_data(tmp_path)
+    signed = fixtures.signed_official_aggregate_training.__wrapped__()
+    _, options, expected = evaluation._aggregate_v4_heldout_case(source_bound_training=signed)
+    aggregate = options["reviewed_training_context"]
+
+    def put(name, raw):
+        path = tmp_path / name
+        path.write_bytes(raw)
+        return dict(path=str(path), bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+
+    def put_json(name, value):
+        return put(name, inputs._reviewed_wire(value))
+
+    def transport(role, value, *, bound=False):
+        leaves, refs = [], {}
+
+        def skeleton(item, path):
+            if type(item) is bytes:
+                if item:
+                    if item not in refs:
+                        refs[item] = put(f"{role}-{len(refs)}.bin", item)
+                    leaf = dict(kind="artifact_bytes", artifact=refs[item])
+                else:
+                    leaf = dict(kind="empty_bytes", bytes=0, sha256=hashlib.sha256(b"").hexdigest())
+                leaves.append(dict(leaf, path=path))
+                return None
+            if type(item) is dict:
+                return {key: skeleton(child, [*path, key]) for key, child in item.items()}
+            if type(item) in (list, tuple):
+                return [skeleton(child, [*path, index]) for index, child in enumerate(item)]
+            return item
+
+        digest = "bound_component_inputs_sha256" if bound else "admission_inputs_sha256"
+        schema = inputs._REVIEWED_BOUND_COMPONENT_TRANSPORT_SCHEMA if bound else inputs._REVIEWED_ADMISSION_TRANSPORT_SCHEMA
+        return put_json(role + ".json", dict(schema=schema, skeleton=skeleton(value, []), byte_leaves=leaves,
+            **{digest: consumer.reviewed_admission_inputs_sha256(value)}))
+
+    def digest(value):
+        return consumer.reviewed_admission_inputs_sha256(value)
+
+    binding = options["binding"].receipt()
+    assert binding["heldout_evaluation"]["purpose"] == request["heldout_evaluation_purpose"]
+    contexts = dict(profile=inputs.REVIEWED_DECODER_SOURCE_PROFILE,
+        selection_context=dict(schema="caller-known-interpretation-selection/v1", selection_mode="identifier_only",
+            interpretation_id=options["rows"][0]["canonical_ir"]["interpretation_id"]),
+        rows=[dict(id=row["id"], unit_id=row["unit_id"], governing_context=row["canonical_ir"]["governing_context"],
+                   source_binding=row["canonical_ir"]["source_binding"]) for row in options["rows"]])
+    request.update(rows_artifact=put_json("query-rows.json", options["rows"]),
+        split_manifest_artifact=put_json("split.json", options["split_manifest"]),
+        exposure_artifact=put_json("query-exposure.json", options["exposure_records"]),
+        source_contexts_artifact=put_json("query-contexts.json", contexts),
+        admission_transport_artifact=transport("query-review", options["admission_inputs"]),
+        admission_inputs_sha256=digest(options["admission_inputs"]))
+    components, live_training = [], {}
+    for index, item in enumerate(aggregate["components"]):
+        role, identity = f"training-{index}", item["admission_id"]
+        original = item["admission_inputs"]
+        value = dict(admission_id=identity, admission_inputs_sha256=digest(original),
+            admission_transport_artifact=transport(role + "-review", original),
+            rows_artifact=put_json(role + "-rows.json", item["training_rows"]),
+            exposure_artifact=put_json(role + "-exposure.json", item["exposure_records"]))
+        live_training[identity] = {"admission_inputs": original}
+        if "bound_component_inputs" in item:
+            source = item["bound_component_inputs"]
+            value.update(bound_component_inputs_sha256=digest(source),
+                         bound_component_transport_artifact=transport(role + "-source", source, bound=True))
+            live_training[identity]["bound_component_inputs"] = source
+        components.append(value)
+    assert len(components) == 2 and sum("bound_component_transport_artifact" in row for row in components) == 1
+    context = request["training_context"]
+    commitment = fixtures._aggregate_v4_context_commitment_fixture(aggregate, context["profile"])
+    context.update(components=components, admission_inputs_sha256=digest(live_training),
+        context_inputs_sha256=worker._digest(inputs._reviewed_wire(commitment)),
+        retrieval_rows_artifact=put_json("aggregate-selection.json", aggregate["retrieval_rows"]))
+    policy_sha = inference._reviewed_context_policy_admission_sha256(context)
+    assert policy_sha == commitment["admission_inputs_sha256"] != context["admission_inputs_sha256"]
+    calls = []
+
+    def read_current_training(wanted):
+        calls.append("TRAIN_ADMISSION")
+        assert wanted == context["admission_inputs_sha256"]
+        return digest(live_training)
+
+    parent = SimpleNamespace(execution_guard=lambda: None, current_admission_digest=lambda wanted: wanted,
+        current_training_admission_digest=read_current_training, context_policy_guard=lambda _: None,
+        asset_policy_guard=lambda _: None, observation=lambda: {})
+    mock_runtime = object()
+
+    def load_runtime(**kwargs):
+        calls.append("LOAD")
+        assert "TRAIN_ADMISSION" in calls[:-1]
+        assert kwargs["runtime_profile"] == "builtin-llama-bfloat16/v1"
+        return mock_runtime, {"scope": "fixture-only loader substitute"}
+
+    def make_producer(runtime, **kwargs):
+        assert runtime is mock_runtime and kwargs["generation_policy"] == request["generation_policy"]
+        assert kwargs["context_transport"] == "shared_json_v4" and kwargs["context_profile"] == context["profile"]
+        assert kwargs["source_contexts"] == contexts
+        current = kwargs["current_context_inputs_provider"]()
+        assert kwargs["expected_context_inputs_sha256"] == context["context_inputs_sha256"]
+        assert fixtures._aggregate_v4_context_commitment_fixture(current, context["profile"]) == commitment
+        fresh = structured.consume_reviewed_contexts_v4(**current,
+            expected_query_rows_sha256=worker._digest(inputs._reviewed_wire(current["query_rows"])),
+            expected_retrieval_rows_sha256=worker._digest(inputs._reviewed_wire(current["retrieval_rows"])),
+            heldout_evaluation=kwargs["binding"].receipt()["heldout_evaluation"], consumer=lambda payload: payload)
+        assert [row["examples"] for row in fresh["rows"]] == [row["examples"] for row in expected["rows"]]
+        assert [len(row["examples"]) for row in fresh["rows"]] == [4, 4, 2]
+        calls.append("COMPLETE_SIGNED_CONTEXT")
+        return SimpleNamespace(evaluate=lambda **_: SimpleNamespace(to_dict=lambda: {}),
+                               observation=lambda: {"scope": "fixture-only producer substitute"})
+
+    monkeypatch.setattr(worker, "load_local_reviewed_decoder_runtime_v3", load_runtime)
+    monkeypatch.setattr(worker, "make_reviewed_decoder_source_producer_v3", make_producer)
+    identity = components[1]["admission_id"]
+    saved = live_training.pop(identity)
+    with pytest.raises(ValueError, match="original parent current aggregate TRAIN replay differs"):
+        inference._execute_reviewed_evaluation_request(write(), parent_client=parent)
+    assert calls == ["TRAIN_ADMISSION"] and not Path(request["output_directory"]).exists()
+    live_training[identity] = saved
+    calls.clear()
+    bound = next(item for item in components if "bound_component_inputs_sha256" in item)
+    pin = bound["bound_component_inputs_sha256"]
+    bound["bound_component_inputs_sha256"] = "e" * 64
+    with pytest.raises(ValueError, match="current aggregate TRAIN bound component replay differs"):
+        inference._execute_reviewed_evaluation_request(write(), parent_client=parent)
+    assert calls == ["TRAIN_ADMISSION"] and not Path(request["output_directory"]).exists()
+    bound["bound_component_inputs_sha256"] = pin
+    calls.clear()
+    cycle = inference._execute_reviewed_evaluation_request(write(), parent_client=parent)
+    assert calls == ["TRAIN_ADMISSION", "LOAD", "TRAIN_ADMISSION", "COMPLETE_SIGNED_CONTEXT"]
+    assert cycle["current_training_admission_sha256"] == context["admission_inputs_sha256"]
+    assert cycle["current_training_policy_admission_sha256"] == policy_sha
+    assert cycle["context_inputs_sha256"] == context["context_inputs_sha256"]
+    assert cycle["input_count"] == 3 and not cycle["training_executed"] and not cycle["admitted"]
+
+
 # Explicit v11 software controls. Metadata-only cases do not establish a real
 # local-vendor pair; the physical case uses the existing tiny fictional assets.
 def _reviewed_v11_tuple(worker, request):
