@@ -1,7 +1,9 @@
 """Fictional, byte-exact fixtures for the official USLM archive catalog."""
 
 from hashlib import sha256
+import json
 from pathlib import Path
+import runpy
 from zipfile import ZipFile
 
 import pytest
@@ -10,11 +12,85 @@ from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_
     UscodeReleaseCatalogError,
     inventory_official_xml_archive,
 )
+from ipfs_datasets_py.logic.autoformal import (
+    corpus_contracts, corpus_source_review, legal_norm_content_adjudication_v1,
+)
 
 
 RELEASE_POINT = "us/pl/119/102"
 RELEASE = "119-102"
 SECTION_ID = "/us/usc/t1/s1"
+
+
+def test_review_cli_persists_original_bytes_and_replays_existing_requests(tmp_path):
+    provision = (
+        f'<section identifier="{SECTION_ID}"><content>Régler &amp; vérifier.</content>'
+        "<notes><note>Fictional annotation.</note></notes></section>"
+    )
+    inputs = _write_inputs(tmp_path, [("usc01.xml", _document(provision))])
+    occurrence = inventory_official_xml_archive(**inputs)["member_inventory"][0]["sections"][0]
+    selectors = [
+        {"member": "usc01.xml", "occurrence_id": occurrence["occurrence_id"],
+         "child_path": [{"element": part, "identifier": None}]}
+        for part in ("content", "notes")
+    ]
+    selected_file = tmp_path / "selection.json"
+    selected_file.write_text(json.dumps(selectors), encoding="utf-8")
+    output = tmp_path / "review"
+    cli = Path(__file__).resolve().parents[3] / "scripts/ops/legal_ir/census_uscode_sources.py"
+    main = runpy.run_path(str(cli))["main"]
+    main(["official-xml-review", "--release-point", RELEASE_POINT,
+          "--xml-archive", str(inputs["xml_archive"]), "--expected-archive-sha256", inputs["expected_archive_sha256"],
+          "--selectors-json", str(selected_file), "--expected-selection-sha256",
+          corpus_source_review.olrc_xml_selection_sha256(selectors), "--output-directory", str(output)])
+    custody = json.loads((output / "source-custody.json").read_bytes())
+    arguments = json.loads((output / "review-inputs.json").read_bytes())["inputs"]
+    assert len(arguments["document_inputs"]) == 1
+    document, = arguments["document_inputs"]
+    document["raw_bytes"] = (output / document.pop("raw_xml_file")).read_bytes()
+    assert document["raw_bytes"] == provision.encode()
+    preparation = json.loads((output / "review-preparation.json").read_bytes())["preparation"]
+    saved = {name: (output / name).read_bytes() for name in (
+        "source-custody.json", "review-inputs.json", "review-preparation.json")}
+    saved["separate_process_record"] = json.dumps({
+        "schema": "fictional-independent-review-process/v1", "cited_inputs": [custody],
+    }).encode()
+    assert legal_norm_content_adjudication_v1._nonprocess_document_ids(saved, set(), set()) == {
+        "source-custody.json", "review-inputs.json", "review-preparation.json",
+    }
+    replay = corpus_source_review.validate_official_source_review_requests_v2(preparation, **arguments)
+    assert replay == preparation
+    assert custody["archive"]["sha256"] == inputs["expected_archive_sha256"]
+    assert [request["source_occurrence"]["span_text"] for request in replay["requests"]] == [
+        "Régler & vérifier.", "Fictional annotation."
+    ]
+    assert all(request["governing_edition"] is None and request["applicability"] is None
+               for request in replay["requests"])
+    assert all(custody[key] is False for key in corpus_source_review.FALSE_FLAGS)
+    for request, selected in zip(replay["requests"], custody["selections"], strict=True):
+        assert selected["retained_unit_label"] == request["retained_unit_label"]
+        assert selected["source_occurrence_cid"] == request["source_occurrence_cid"]
+    document["raw_bytes"] += b" "
+    with pytest.raises(corpus_contracts.CorpusContractError):
+        corpus_source_review.validate_official_source_review_requests_v2(preparation, **arguments)
+
+
+def test_review_refuses_unpinned_selection_and_empty_documentary_text(tmp_path):
+    inputs = _write_inputs(tmp_path, [("usc01.xml", _document(
+        f'<section identifier="{SECTION_ID}"><content/></section>'
+    ))])
+    occurrence = inventory_official_xml_archive(**inputs)["member_inventory"][0]["sections"][0]
+    selection = [{"member": "usc01.xml", "occurrence_id": occurrence["occurrence_id"],
+                  "child_path": [{"element": "content", "identifier": None}]}]
+    arguments = {"release_point": RELEASE_POINT, "expected_archive_sha256": inputs["expected_archive_sha256"],
+                 "selectors": selection}
+    with pytest.raises(ValueError, match="selection population differs"):
+        corpus_source_review.prepare_olrc_xml_source_review_requests(
+            **arguments, xml_archive=tmp_path / "absent.zip", expected_selection_sha256="0" * 64)
+    with pytest.raises(ValueError, match="empty or whitespace-only"):
+        corpus_source_review.prepare_olrc_xml_source_review_requests(
+            **arguments, xml_archive=inputs["xml_archive"],
+            expected_selection_sha256=corpus_source_review.olrc_xml_selection_sha256(selection))
 
 
 def _section(identifier=SECTION_ID):
@@ -183,3 +259,140 @@ def test_inventory_refuses_a_mismatched_input_digest(tmp_path, digest_field):
 
     with pytest.raises(UscodeReleaseCatalogError):
         inventory_official_xml_archive(**inputs)
+
+
+def _review_fixture(tmp_path, source):
+    title = _document(source)
+    inputs = _write_inputs(tmp_path, [("usc01.xml", title)])
+    (member,) = inventory_official_xml_archive(**inputs)["member_inventory"]
+    (provision,) = member["sections"]
+    archive_inputs = {
+        key: inputs[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")
+    }
+    return title, archive_inputs, member, provision
+
+
+def _review_selector(member, provision, *child_path):
+    return {
+        "member": member["member"],
+        "occurrence_id": provision["occurrence_id"],
+        "child_path": [
+            {"element": element, "identifier": identifier}
+            for element, identifier in child_path
+        ],
+    }
+
+
+def _materialize_review(archive_inputs, selectors):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    return materialize_official_xml_review_sources(**archive_inputs, selectors=selectors)
+
+
+def _assert_review_selection(selection, selector, title, raw, prefix, text):
+    start = title.index(raw)
+    assert selection["document_index"] == 0
+    assert selection["child_path"] == selector["child_path"]
+    assert (selection["xml_start_byte"], selection["xml_end_byte"]) == (start, start + len(raw))
+    assert (selection["start_char"], selection["end_char"]) == (len(prefix), len(prefix + text))
+    assert (selection["start_utf8"], selection["end_utf8"]) == (
+        len(prefix.encode("utf-8")), len((prefix + text).encode("utf-8")),
+    )
+
+
+def test_review_materializer_keeps_operative_and_note_slices_in_one_exact_document(tmp_path):
+    note_id = SECTION_ID + "/note"
+    content = "<u:content>naïve &amp; rôle\r\n<!-- </u:content> --><![CDATA[<retained>]]></u:content>"
+    note = f'<u:note identifier="{note_id}">§ note &#233;.</u:note>'
+    source = (
+        f'<section identifier="{SECTION_ID}" xmlns:u="http://xml.house.gov/schemas/uslm/1.0" '
+        'xmlns:f="urn:fiction"><num>§ 1.</num><f:content>decoy</f:content>'
+        f"{content}<u:notes>{note}</u:notes></section>"
+    )
+    title, inputs, member, provision = _review_fixture(tmp_path, source)
+    select_note = _review_selector(member, provision, ("notes", None), ("note", note_id))
+    whole = _review_selector(member, provision)
+    select_operating_text = _review_selector(member, provision, ("content", None))
+
+    result = _materialize_review(inputs, [select_note, whole, select_operating_text])
+
+    assert result["release_point"] == RELEASE_POINT
+    assert result["archive"]["sha256"] == inputs["expected_archive_sha256"]
+    (document,) = result["documents"]
+    raw = source.encode("utf-8")
+    prefix = "§ 1.decoy"
+    operative = "naïve & rôle\n<retained>"
+    note_text = "§ note é."
+    text = prefix + operative + note_text
+    assert document["member"] == "usc01.xml"
+    assert document["member_sha256"] == sha256(title).hexdigest()
+    assert document["provision"] == provision
+    assert document["raw_bytes"] == raw
+    assert document["text"] == text
+    assert (document["xml_start_byte"], document["xml_end_byte"]) == (
+        title.index(raw), title.index(raw) + len(raw),
+    )
+    note_result, whole_result, content_result = result["selections"]
+    _assert_review_selection(
+        note_result, select_note, title, note.encode("utf-8"), prefix + operative, note_text,
+    )
+    _assert_review_selection(whole_result, whole, title, raw, "", text)
+    _assert_review_selection(
+        content_result, select_operating_text, title, content.encode("utf-8"), prefix, operative,
+    )
+
+
+def test_review_materializer_keeps_exact_self_closing_lexical_end(tmp_path):
+    empty_id = SECTION_ID + "/empty"
+    empty = f'<u:content identifier="{empty_id}" data-test=">" />'
+    source = (
+        f'<section identifier="{SECTION_ID}" xmlns:u="http://xml.house.gov/schemas/uslm/1.0">'
+        f"§ Before{empty}<u:notes>later</u:notes></section>"
+    )
+    title, inputs, member, provision = _review_fixture(tmp_path, source)
+    selector = _review_selector(member, provision, ("content", empty_id))
+
+    result = _materialize_review(inputs, [selector])
+
+    (document,) = result["documents"]
+    assert document["raw_bytes"] == source.encode("utf-8")
+    assert document["text"] == "§ Beforelater"
+    (selection,) = result["selections"]
+    _assert_review_selection(selection, selector, title, empty.encode("utf-8"), "§ Before", "")
+
+
+def test_review_materializer_refuses_forged_inventory_occurrence(tmp_path):
+    _, inputs, member, provision = _review_fixture(tmp_path, _section())
+    selector = _review_selector(member, provision)
+    selector["occurrence_id"] = sha256(b"not an inventory occurrence").hexdigest()
+
+    with pytest.raises(UscodeReleaseCatalogError):
+        _materialize_review(inputs, [selector])
+
+
+def test_review_materializer_refuses_duplicate_selectors(tmp_path):
+    _, inputs, member, provision = _review_fixture(tmp_path, _section())
+    selector = _review_selector(member, provision, ("heading", None))
+
+    with pytest.raises(UscodeReleaseCatalogError):
+        _materialize_review(inputs, [selector, selector])
+
+
+@pytest.mark.parametrize(
+    "children",
+    [
+        "<content>first</content><content>second</content>",
+        '<f:content xmlns:f="urn:fiction">wrong namespace</f:content>',
+        "<notes><content>wrong ancestry</content></notes>",
+    ],
+    ids=["ambiguous", "foreign-namespace", "nested-decoy"],
+)
+def test_review_materializer_requires_unique_direct_uslm_child(tmp_path, children):
+    source = f'<section identifier="{SECTION_ID}">{children}</section>'
+    _, inputs, member, provision = _review_fixture(tmp_path, source)
+    selector = _review_selector(member, provision, ("content", None))
+
+    with pytest.raises(UscodeReleaseCatalogError):
+        _materialize_review(inputs, [selector])

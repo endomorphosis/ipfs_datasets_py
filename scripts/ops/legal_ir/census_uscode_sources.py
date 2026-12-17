@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -34,10 +35,57 @@ def _official_xml(argv):
     )}, sort_keys=True))
 
 
+def _official_xml_review(argv):
+    from ipfs_datasets_py.logic.autoformal.corpus_source_review import (
+        prepare_olrc_xml_source_review_requests,
+    )
+
+    parser = argparse.ArgumentParser(description="Prepare pending source reviews from pinned OLRC XML selections.")
+    for name in ("release-point", "xml-archive", "expected-archive-sha256", "expected-selection-sha256"):
+        parser.add_argument("--" + name, required=True)
+    parser.add_argument("--selectors-json", type=Path, required=True)
+    parser.add_argument("--output-directory", type=Path, required=True)
+    args = vars(parser.parse_args(argv))
+    output = args.pop("output_directory")
+    with args.pop("selectors_json").open("rb") as stream:
+        selector_bytes = stream.read(4 * 1024**2 + 1)
+    if len(selector_bytes) > 4 * 1024**2:
+        parser.error("selector JSON exceeds 4 MiB")
+    selectors = json.loads(selector_bytes)
+    result = prepare_olrc_xml_source_review_requests(**args, selectors=selectors)
+    output.mkdir(exist_ok=False)
+    inputs = dict(result["inputs"])
+    document_refs = []
+    for index, document in enumerate(inputs["document_inputs"]):
+        stored = dict(document)
+        name = f"document-{index:03}.xml"
+        raw = stored.pop("raw_bytes")
+        with (output / name).open("xb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        stored["raw_xml_file"] = name
+        document_refs.append(stored)
+    inputs["document_inputs"] = document_refs
+    _durable_json(output / "selectors.json", selectors)
+    _durable_json(output / "review-inputs.json",
+                  {"schema": "legal-olrc-uslm-source-review-inputs/v1", "inputs": inputs})
+    _durable_json(output / "source-custody.json", result["custody"])
+    _durable_json(output / "review-preparation.json",
+                  {"schema": "legal-olrc-uslm-source-review-preparation/v1", "preparation": result["preparation"]})
+    manifest = result["preparation"]["manifest"]
+    print(json.dumps({"source_review_requests": manifest["counts"]["requests"],
+                      "release_point": result["custody"]["release_point"],
+                      "preparation_manifest_cid": manifest["record_cid"]}, sort_keys=True))
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["official-xml"]:
         _official_xml(argv[1:])
+        return
+    if argv[:1] == ["official-xml-review"]:
+        _official_xml_review(argv[1:])
         return
     p = argparse.ArgumentParser(description=__doc__)
     for name in ["progress-parquet","progress-sha256","progress-revision","source-parquet","source-sha256","output-directory"]:

@@ -916,6 +916,141 @@ def validate_official_source_review_requests_v2(preparation, **inputs):
     return expected
 
 
+def _olrc_xml_selection_bytes(selectors, bounds):
+    if type(selectors) not in (list, tuple) or not 1 <= len(selectors) <= bounds["max_requests"]:
+        _fail("nonempty bounded OLRC XML selection population required")
+    return base._plain(list(selectors), bounds["max_replay_bytes"])
+
+
+def olrc_xml_selection_sha256(selectors):
+    """Commit the complete ordered JSON selection for independent replay."""
+    return _sha(_olrc_xml_selection_bytes(selectors, DEFAULT_LIMITS))
+
+
+def prepare_olrc_xml_source_review_requests(*, release_point, xml_archive,
+        expected_archive_sha256, selectors, expected_selection_sha256, limits=None):
+    """Prepare pending source review from selected literal USLM occurrences.
+
+    The catalog owner verifies the archive and physical XML selections. This
+    operation binds the extracted character-data view to ordinary corpus
+    records and returns the exact replay inputs for the existing review owner.
+    Raw XML and extracted-view coordinates have separate origins.
+    """
+    bounds = _limits(limits)
+    contracts.require_sha256(expected_selection_sha256, "selected OLRC XML population SHA256")
+    selection_bytes = _olrc_xml_selection_bytes(selectors, bounds)
+    if _sha(selection_bytes) != expected_selection_sha256:
+        _fail("independent OLRC XML selection population differs")
+
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+    from . import corpus_source
+
+    current = materialize_official_xml_review_sources(
+        release_point=release_point, xml_archive=xml_archive,
+        expected_archive_sha256=expected_archive_sha256, selectors=json.loads(selection_bytes),
+    )
+    release = current["release_point"]
+    if not 1 <= len(current["documents"]) <= 10:
+        _fail("complete bounded official document population required")
+    documents, document_custody = [], []
+    for document in current["documents"]:
+        raw, view, provision = document["raw_bytes"], document["text"], document["provision"]
+        xml_start, xml_end = document["xml_start_byte"], document["xml_end_byte"]
+        if not 0 <= xml_start < xml_end or xml_end - xml_start != len(raw):
+            _fail("OLRC XML document does not bind its exact raw materialized interval")
+        physical = {
+            "archive_sha256": current["archive"]["sha256"], "member": document["member"],
+            "member_sha256": document["member_sha256"], "occurrence_id": provision["occurrence_id"],
+            "xml_start_byte": xml_start, "xml_end_byte": xml_end,
+        }
+        source_id = "olrc-uslm:sha256:" + _digest(physical)
+        raw_sha, view_sha = _sha(raw), _sha(view.encode("utf-8"))
+        version = corpus_source.build_source_version(
+            source_id=source_id, release_id="olrc:" + release, edition="OLRC release point " + release,
+            provision_id=provision["identifier"] or source_id,
+            raw_bytes=raw, expected_raw_sha256=raw_sha, extracted_text=view,
+            expected_extracted_sha256=view_sha, extraction_profile="olrc-uslm-character-data/v1",
+            normalization_profile="identity/v1", media_type="application/xml",
+        )
+        documents.append({
+            "source_version": version, "raw_bytes": raw, "extracted_text": view,
+            "expected_raw_sha256": raw_sha, "expected_extracted_sha256": view_sha,
+        })
+        document_custody.append({
+            "member": document["member"], "member_sha256": document["member_sha256"], "provision": provision,
+            "xml_start_byte": xml_start, "xml_end_byte": xml_end, "raw_sha256": raw_sha,
+            "raw_bytes": len(raw), "extracted_sha256": view_sha, "source_version_cid": version["record_cid"],
+        })
+
+    occurrences, selection_custody = [], []
+    for selection in current["selections"]:
+        index = selection["document_index"]
+        document, physical = documents[index], document_custody[index]
+        start, end = selection["xml_start_byte"], selection["xml_end_byte"]
+        doc_start, doc_end = physical["xml_start_byte"], physical["xml_end_byte"]
+        if not doc_start <= start < end <= doc_end:
+            _fail("OLRC XML selection is outside the exact raw materialized interval")
+        view = document["extracted_text"]
+        if not view[selection["start_char"]:selection["end_char"]].strip():
+            _fail("OLRC XML selected character data is empty or whitespace-only")
+        raw = document["raw_bytes"][start - doc_start:end - doc_start]
+        version = document["source_version"]
+        occurrence = corpus_source.build_source_occurrence(
+            version, expected_raw_sha256=document["expected_raw_sha256"], extracted_text=view,
+            expected_extracted_sha256=document["expected_extracted_sha256"],
+            start_char=selection["start_char"], end_char=selection["end_char"],
+            start_utf8=selection["start_utf8"], end_utf8=selection["end_utf8"],
+        )
+        context = corpus_source.build_context_declaration(
+            occurrence, expected_occurrence_cid=occurrence["record_cid"],
+            availability="required_unavailable",
+            reason="Documentary USLM extraction leaves governing authority and legal dependencies unresolved.",
+            context_references=[{
+                "record_cid": version["record_cid"], "record_kind": "source_version",
+                "purpose": "exact documentary source view; governing context remains unresolved",
+            }],
+            missing_requirements=list(CONTEXT_KINDS),
+        )
+        custody = {
+            **selection, "raw_sha256": _sha(raw), "raw_bytes": len(raw),
+            "text_sha256": occurrence["span_sha256"], "source_occurrence_cid": occurrence["record_cid"],
+        }
+        label = "olrc-uslm-selection:sha256:" + _digest({
+            "source_version_cid": version["record_cid"],
+            **{key: value for key, value in custody.items() if key != "document_index"},
+        })
+        selection_custody.append({**custody, "retained_unit_label": label})
+        occurrences.append({
+            "source_occurrence": occurrence, "context": context, "retained_unit_label": label,
+            "unanswered_question_ids": list(CONTEXT_KINDS),
+        })
+
+    projection = [
+        {key: item[key] for key in ("source_version", "expected_raw_sha256", "expected_extracted_sha256")}
+        for item in documents
+    ]
+    inputs = {
+        "document_inputs": documents, "occurrence_inputs": occurrences,
+        "expected_document_population_sha256": _digest(projection),
+        "expected_occurrence_population_sha256": _digest(occurrences),
+        "pending_interpretations": [], "expected_pending_interpretations_sha256": _digest([]),
+    }
+    if limits is not None:
+        inputs["limits"] = bounds
+    preparation = prepare_official_source_review_requests_v2(**inputs)
+    return {
+        "custody": {
+            "schema": "legal-olrc-uslm-source-review-custody/v1", "release_point": release,
+            "archive": current["archive"], "selection_sha256": expected_selection_sha256,
+            "documents": document_custody, "selections": selection_custody,
+            "governing_edition": None, "applicability": None, **FALSE_FLAGS, **base.UNSELECTED,
+        },
+        "inputs": inputs, "preparation": preparation,
+    }
+
+
 def _official_subject(subject, manifest):
     return _subject(subject, manifest, schema=OFFICIAL_SUBJECT_SCHEMA, profile=OFFICIAL_PROFILE)
 
@@ -996,4 +1131,5 @@ def validate_official_source_review_assessment_v2(report, *args, **kwargs):
 __all__ = ["prepare_source_review_requests", "validate_source_review_requests",
            "assess_source_review_groups", "validate_source_review_assessment",
            "prepare_official_source_review_requests_v2", "validate_official_source_review_requests_v2",
-           "assess_official_source_review_groups_v2", "validate_official_source_review_assessment_v2"]
+           "assess_official_source_review_groups_v2", "validate_official_source_review_assessment_v2",
+           "olrc_xml_selection_sha256", "prepare_olrc_xml_source_review_requests"]

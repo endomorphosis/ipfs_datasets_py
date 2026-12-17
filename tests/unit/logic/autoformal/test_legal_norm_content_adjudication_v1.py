@@ -1208,6 +1208,9 @@ def test_reviewed_v2_source_or_ir_payload_cannot_replace_independent_process_evi
     "legal-mixed-parent-norm-content-pending-question/v1",
     "legal-mixed-parent-norm-response-evidence/v1",
     "legal-mixed-parent-norm-response-population/v1",
+    "legal-olrc-uslm-source-review-custody/v1",
+    "legal-olrc-uslm-source-review-inputs/v1",
+    "legal-olrc-uslm-source-review-preparation/v1",
 ])
 def test_reviewed_v2_unsigned_parent_documents_cannot_replace_independent_process_evidence(
         owner, reviewed_case_v2, schema):

@@ -1,5 +1,22 @@
 # Current handoff
 
+## Prepare exact USLM source occurrences for review
+
+The existing source-census command can prepare V2 source review requests
+from an exact OLRC archive. A selector binds the inventory's physical
+occurrence ID and a path of direct USLM children. The preparation keeps
+raw member coordinates and documentary text-view coordinates separate.
+The source records preserve the archive, member and provision identity.
+
+The 119-102 Title 10 replay verified all five selected XML ranges and
+regenerated the five pending requests from the retained inputs. §101(b)(1)
+and (2) share one original document with distinct ranges. §§7213 and 7214
+have separate source versions, and the §7214 body and notes have distinct
+occurrences. Governing edition, applicability and independent review
+remain unresolved.
+
+[Title 10 XML source and replay evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-xml-title10-source-review-XC3lCPic/CLOSED-title10-xml-source-review-bridge.json)
+
 ## Inventory the selected official U.S. Code release
 
 The existing source-census command now inventories the pinned OLRC bulk XML

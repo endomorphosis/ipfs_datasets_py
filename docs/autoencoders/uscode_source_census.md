@@ -34,6 +34,45 @@ review and formalization coverage require separate records.
 [OLRC release point 119-102](https://uscode.house.gov/download/releasepoints/us/pl/119/102/usc-rp%40119-102.htm)
 [Acquisition, source inventory, and qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uscode-119-102-source-gHvTIM4g/CLOSED-official-xml-inventory-and-legacy-census-controls.json)
 
+## Prepare source reviews from selected XML occurrences
+
+Use `census_uscode_sources.py official-xml-review` with the release point,
+archive path and SHA-256, a `--selectors-json` file, its independently
+selected `--expected-selection-sha256`, and a fresh `--output-directory`.
+The review extraction supports UTF-8 and ASCII USLM members.
+Each JSON row contains the exact `member` and `occurrence_id` from the
+inventory and a `child_path`. A path walks direct USLM children by
+`element` and `identifier`. Use a JSON null identifier for a child whose
+identifier is absent. An empty path selects the entire physical provision.
+The existing `corpus_source_review.olrc_xml_selection_sha256` computes the
+ordered selection digest. Missing and ambiguous paths are refused.
+
+The command retains original provision XML, a custody record with raw
+member byte ranges, and replayable inputs for
+`validate_official_source_review_requests_v2`. In each saved document input,
+read `raw_xml_file` relative to the output and replace that field with its
+immutable bytes in `raw_bytes` before replay. The versioned files expose
+`inputs` and `preparation` fields for that call. The admission classifier
+marks the custody, inputs and preparation files as documentary review inputs.
+A raw fragment can inherit its
+namespace from the archive member. Text-view offsets address the concatenated
+XML character data. Select the particular child when a provision groups
+body text, source credits and notes.
+
+For archive-level replay, run the command with the original archive pin and
+the saved `selectors.json` into a fresh directory. Compare the original XML,
+custody record, review inputs and preparation before using the requests.
+
+The retained 119-102 Title 10 pilot prepared five requests using three
+original XML provision files. It keeps the two definition paragraphs, the
+two provision bodies and the §7214 notes separately addressable. Governing
+edition, applicability and legal interpretation remain open. The prior
+2024 GovInfo preparation retains its original source identities. The
+four comparable body and definition spans match after whitespace and
+double-quotation-mark folding. Their exact byte identities differ.
+
+[Title 10 XML custody and review replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-xml-title10-source-review-XC3lCPic/CLOSED-title10-xml-source-review-bridge.json)
+
 ## Resume selected inputs from a pinned shard inventory
 
 Supply `--reuse-inventory`, `--inventory-sha256`, and `--inventory-bytes` to

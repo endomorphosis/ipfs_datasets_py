@@ -1992,6 +1992,12 @@ _MAX_ARCHIVE_BYTES = 512 * 1024**2
 _MAX_XML_BYTES = 1024**3
 _MAX_PROVISIONS = 250_000
 _MAX_XML_DEPTH = 192
+_MAX_REVIEW_SELECTORS = 128
+_MAX_REVIEW_DOCUMENTS = 10
+_MAX_REVIEW_RAW_BYTES = 16 * 1024**2
+_MAX_REVIEW_TEXT_BYTES = 8 * 1024**2
+_XML_OPEN_END = re.compile(rb"""(?:[^<>"']|"[^"]*"|'[^']*')*>""")
+_XML_CLOSE = re.compile(rb"</[^<>]+>")
 
 
 @contextmanager
@@ -2052,7 +2058,8 @@ class _ReleaseIndexLinks(HTMLParser):
             self.titles.add(code)
 
 
-def _xml_provisions(stream, info, *, archive_sha256, title_code, version, remaining_provisions):
+def _xml_provisions(stream, info, *, archive_sha256, title_code, version, remaining_provisions,
+                    selection=None):
     parser = expat.ParserCreate(namespace_separator=" ")
     stack, sections, court_rules, publication = [], [], [], []
     document_identifier = None
@@ -2064,6 +2071,7 @@ def _xml_provisions(stream, info, *, archive_sha256, title_code, version, remain
 
     def start(name, attributes):
         nonlocal document_identifier, publication_count
+        provision = None
         if len(stack) >= _MAX_XML_DEPTH:
             raise UscodeReleaseCatalogError("USLM nesting exceeds the inventory bound")
         if not stack:
@@ -2093,25 +2101,41 @@ def _xml_provisions(stream, info, *, archive_sha256, title_code, version, remain
                                 else (court_rules, "court_rule_start_byte"))
             binding = {"archive_sha256": archive_sha256, "member": info.filename,
                        coordinate: start_byte}
-            rows.append({"occurrence_id": digest_mapping(binding), coordinate: start_byte,
+            provision = {"occurrence_id": digest_mapping(binding), coordinate: start_byte,
                          "identifier": attributes.get("identifier"), "id": attributes.get("id"),
                          "context": context,
-                         "ancestors": [node.removeprefix(_USLM) for node in stack]})
+                         "ancestors": [node.removeprefix(_USLM) for node in stack]}
+            rows.append(provision)
+        if selection is not None:
+            selection.start(parser, name, attributes.get("identifier"), provision)
         stack.append(name)
         if stack == meta_publication:
             publication_count += 1
 
     def data(text):
+        if selection is not None:
+            selection.data(text)
         if stack == meta_publication:
             publication.append(text)
             if sum(map(len, publication)) > 256:
                 raise UscodeReleaseCatalogError("USLM publication name exceeds the metadata bound")
 
+    def end(_name):
+        if selection is not None:
+            selection.end(parser)
+        stack.pop()
+
     parser.StartElementHandler = start
-    parser.EndElementHandler = lambda name: stack.pop()
+    parser.EndElementHandler = end
     parser.CharacterDataHandler = data
     parser.StartDoctypeDeclHandler = refuse_document_type
     parser.ExternalEntityRefHandler = refuse_document_type
+    if selection is not None:
+        def encoding_check(_version, encoding, _standalone):
+            if encoding and encoding.lower() not in {"utf-8", "us-ascii", "ascii"}:
+                raise UscodeReleaseCatalogError("selected USLM member must have UTF-8-compatible encoding")
+
+        parser.XmlDeclHandler = encoding_check
     digest = hashlib.sha256()
     size = 0
     while chunk := stream.read(256 * 1024):
@@ -2130,6 +2154,242 @@ def _xml_provisions(stream, info, *, archive_sha256, title_code, version, remain
             "xml_sha256": digest.hexdigest(), "document_identifier": document_identifier,
             "publication_name": publication_name, "section_count": len(sections), "sections": sections,
             "court_rule_count": len(court_rules), "court_rules": court_rules}
+
+
+def _official_xml_entries(archive):
+    entries = archive.infolist()
+    if (not 1 <= len(entries) <= 256
+            or sum(entry.file_size for entry in entries) > _MAX_XML_BYTES):
+        raise UscodeReleaseCatalogError("USLM archive population or expanded bytes exceed the bound")
+    codes = set()
+    for entry in entries:
+        match = _XML_MEMBER.fullmatch(entry.filename)
+        file_type = stat.S_IFMT(entry.external_attr >> 16)
+        if (match is None or entry.orig_filename != entry.filename
+                or file_type not in (0, stat.S_IFREG) or entry.flag_bits & 1):
+            raise UscodeReleaseCatalogError("unexpected non-title XML archive member")
+        title_code = match[1].lower()
+        if title_code in codes:
+            raise UscodeReleaseCatalogError("duplicate XML title code in archive")
+        codes.add(title_code)
+        yield entry, title_code
+
+
+def _xml_review_selectors(selectors):
+    if type(selectors) is not list or not 1 <= len(selectors) <= _MAX_REVIEW_SELECTORS:
+        raise UscodeReleaseCatalogError("bounded ordered XML review selectors required")
+    by_member, order, seen = {}, [], set()
+    for selector in selectors:
+        if type(selector) is not dict or set(selector) != {"member", "occurrence_id", "child_path"}:
+            raise UscodeReleaseCatalogError("closed XML review selector required")
+        member, occurrence, path = (selector[k] for k in ("member", "occurrence_id", "child_path"))
+        if (type(member) is not str or _XML_MEMBER.fullmatch(member) is None
+                or type(occurrence) is not str or re.fullmatch(r"[0-9a-f]{64}", occurrence) is None
+                or type(path) is not list or len(path) >= _MAX_XML_DEPTH):
+            raise UscodeReleaseCatalogError("exact XML member, occurrence ID and bounded child path required")
+        steps = []
+        for step in path:
+            if type(step) is not dict or set(step) != {"element", "identifier"}:
+                raise UscodeReleaseCatalogError("closed USLM child step required")
+            name, identifier = step["element"], step["identifier"]
+            if (type(name) is not str or re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", name) is None
+                    or (identifier is not None and (
+                        type(identifier) is not str or not 0 < len(identifier) <= 1024 or "\0" in identifier))):
+                raise UscodeReleaseCatalogError("exact USLM local name and literal or absent identifier required")
+            steps.append((_USLM + name, identifier))
+        key = member, occurrence, tuple(steps)
+        if key in seen:
+            raise UscodeReleaseCatalogError("duplicate XML review selector")
+        seen.add(key)
+        order.append(key)
+        by_member.setdefault(member, {}).setdefault(occurrence, set()).add(key[2])
+    if sum(map(len, by_member.values())) > _MAX_REVIEW_DOCUMENTS:
+        raise UscodeReleaseCatalogError("too many selected XML review provisions")
+    return by_member, order
+
+
+@dataclass
+class _XmlReviewRange:
+    xml_start_byte: int
+    self_closing_end: int | None
+    start_char: int
+    start_utf8: int
+    xml_end_byte: int = 0
+    end_char: int = 0
+    end_utf8: int = 0
+
+    @classmethod
+    def start(cls, parser, chars, utf8_bytes):
+        # End events for <tag/> may point at the parent's next closing tag.
+        # Resolve the complete opening token first, respecting attribute quotes.
+        context = (parser.GetInputContext() or b"")[:65536]
+        match = _XML_OPEN_END.match(context, 1) if context.startswith(b"<") else None
+        if match is None:
+            raise UscodeReleaseCatalogError("selected XML opening tag unavailable as bounded UTF-8 bytes")
+        start = parser.CurrentByteIndex
+        self_closing = start + match.end() if context[match.end() - 2:match.end()] == b"/>" else None
+        return cls(start, self_closing, chars, utf8_bytes)
+
+    def finish(self, parser, chars, utf8_bytes):
+        if self.self_closing_end is None:
+            match = _XML_CLOSE.match((parser.GetInputContext() or b"")[:65536])
+            if match is None:
+                raise UscodeReleaseCatalogError("selected XML closing tag unavailable as bounded UTF-8 bytes")
+            self.xml_end_byte = parser.CurrentByteIndex + match.end()
+        else:
+            self.xml_end_byte = self.self_closing_end
+        self.end_char = chars
+        self.end_utf8 = utf8_bytes
+
+    def coordinates(self):
+        return {key: getattr(self, key) for key in (
+            "xml_start_byte", "xml_end_byte", "start_char", "end_char", "start_utf8", "end_utf8")}
+
+
+@dataclass
+class _XmlReviewDocument:
+    provision: dict
+    span: _XmlReviewRange
+    paths: set
+    parts: dict = field(default_factory=dict)
+    text: list[str] = field(default_factory=list)
+    chars: int = 0
+    utf8_bytes: int = 0
+
+
+class _XmlReviewSelection:
+    def __init__(self, selectors, text_bound):
+        self.selectors = selectors
+        self.text_remaining = text_bound
+        self.nodes = []
+        self.active = {}
+        self.documents = {}
+
+    def start(self, parser, name, identifier, provision):
+        depth = len(self.nodes)
+        self.nodes.append((name, identifier))
+        for base, doc in self.active.items():
+            path = tuple(self.nodes[base + 1:])
+            if path in doc.paths:
+                if path in doc.parts:
+                    raise UscodeReleaseCatalogError("ambiguous USLM child path within selected provision")
+                selected = _XmlReviewRange.start(parser, doc.chars, doc.utf8_bytes)
+                doc.parts[path] = selected
+        if provision is not None and provision["occurrence_id"] in self.selectors:
+            occurrence = provision["occurrence_id"]
+            if occurrence in self.documents:
+                raise UscodeReleaseCatalogError("ambiguous physical XML provision")
+            span = _XmlReviewRange.start(parser, 0, 0)
+            doc = _XmlReviewDocument(provision, span, self.selectors[occurrence])
+            if () in doc.paths:
+                doc.parts[()] = span
+            self.active[depth] = doc
+            self.documents[occurrence] = doc
+
+    def data(self, content):
+        if self.active:
+            chars, utf8_bytes = len(content), len(content.encode("utf-8"))
+            self.text_remaining -= utf8_bytes * len(self.active)
+            if self.text_remaining < 0:
+                raise UscodeReleaseCatalogError("selected XML documentary text exceeds byte bound")
+            for doc in self.active.values():
+                doc.text.append(content)
+                doc.chars += chars
+                doc.utf8_bytes += utf8_bytes
+
+    def end(self, parser):
+        depth = len(self.nodes) - 1
+        doc = self.active.pop(depth, None)
+        if doc is not None:
+            doc.span.finish(parser, doc.chars, doc.utf8_bytes)
+        for base, parent in self.active.items():
+            part = parent.parts.get(tuple(self.nodes[base + 1:]))
+            if part is not None:
+                part.finish(parser, parent.chars, parent.utf8_bytes)
+        self.nodes.pop()
+
+
+def _read_xml_review_member(archive, entry, *, selection, member_sha256, raw_bound):
+    if (set(selection.documents) != set(selection.selectors)
+            or any(set(doc.parts) != doc.paths for doc in selection.documents.values())):
+        raise UscodeReleaseCatalogError("exact XML review selector absent from selected member")
+    documents = {}
+    ordered = sorted(selection.documents.items(), key=lambda item: item[1].span.xml_start_byte)
+    with archive.open(entry) as xml:
+        enclosing = b""
+        enclosing_start = enclosing_end = 0
+        for occurrence, doc in ordered:
+            start, end = doc.span.xml_start_byte, doc.span.xml_end_byte
+            size = end - start
+            if not 0 <= start < end <= entry.file_size or size > raw_bound:
+                raise UscodeReleaseCatalogError("selected XML source range exceeds raw byte bound")
+            raw_bound -= size
+            if end <= enclosing_end:
+                raw = enclosing[start - enclosing_start:end - enclosing_start]
+            else:
+                xml.seek(start)
+                raw = xml.read(size)
+                enclosing, enclosing_start, enclosing_end = raw, start, end
+            # Exact original markup is retained, including its lexical entities
+            # and whitespace. The parsed text has its own coordinate system.
+            if len(raw) != size or not raw.startswith(b"<") or not raw.endswith(b">") or b"\0" in raw:
+                raise UscodeReleaseCatalogError("selected XML byte range does not contain the complete markup")
+            raw.decode("utf-8")
+            documents[occurrence] = {
+                "member": entry.filename, "member_sha256": member_sha256,
+                "provision": doc.provision, "xml_start_byte": start, "xml_end_byte": end,
+                "raw_bytes": raw, "text": "".join(doc.text),
+            }
+    return documents, raw_bound
+
+
+def materialize_official_xml_review_sources(*, release_point, xml_archive,
+                                           expected_archive_sha256, selectors):
+    """Read selected USLM provisions and map sub-elements to their documentary text.
+
+    A selector addresses a physical inventory occurrence and walks direct USLM
+    children by exact name and identifier (None means the attribute is absent).
+    Raw offsets address the decompressed member. Text offsets address the
+    concatenation of XML character data for that provision, including whitespace
+    and any notes. Select a specific child to isolate a smaller text region.
+    """
+    canonical, congress, release = parse_release_point_id(release_point)
+    if release_point != canonical:
+        raise UscodeReleaseCatalogError("exact canonical release point required")
+    by_member, order = _xml_review_selectors(selectors)
+    documents, coordinates = {}, {}
+    raw_bound, text_bound = _MAX_REVIEW_RAW_BYTES, _MAX_REVIEW_TEXT_BYTES
+    try:
+        with _pinned_catalog_input(xml_archive, expected_archive_sha256, _MAX_ARCHIVE_BYTES) as (stream, archive_ref):
+            with ZipFile(stream) as archive:
+                entries = {entry.filename: (entry, code) for entry, code in _official_xml_entries(archive)}
+                for member, anchors in by_member.items():
+                    if member not in entries:
+                        raise UscodeReleaseCatalogError("selected XML review member absent from archive")
+                    entry, code = entries[member]
+                    selection = _XmlReviewSelection(anchors, text_bound)
+                    with archive.open(entry) as xml:
+                        report = _xml_provisions(xml, entry, archive_sha256=expected_archive_sha256, title_code=code,
+                            version=f"{congress}-{release}", remaining_provisions=_MAX_PROVISIONS, selection=selection)
+                    text_bound = selection.text_remaining
+                    materialized, raw_bound = _read_xml_review_member(
+                        archive, entry, selection=selection, member_sha256=report["xml_sha256"], raw_bound=raw_bound)
+                    for occurrence, doc in selection.documents.items():
+                        documents[member, occurrence] = materialized[occurrence]
+                        for path, span in doc.parts.items():
+                            coordinates[member, occurrence, path] = span.coordinates()
+    except (BadZipFile, expat.ExpatError, UnicodeDecodeError) as error:
+        raise UscodeReleaseCatalogError("invalid USLM archive or XML review selection") from error
+
+    document_order = list(dict.fromkeys((member, occurrence) for member, occurrence, _ in order))
+    index = {key: i for i, key in enumerate(document_order)}
+    selected = [{
+        "document_index": index[member, occurrence],
+        "child_path": [{"element": name.removeprefix(_USLM), "identifier": ident} for name, ident in path],
+        **coordinates[member, occurrence, path],
+    } for member, occurrence, path in order]
+    return {"release_point": canonical, "archive": archive_ref,
+            "documents": [documents[key] for key in document_order], "selections": selected}
 
 
 def inventory_official_xml_archive(*, release_point, release_index, expected_index_sha256,
@@ -2156,19 +2416,7 @@ def inventory_official_xml_archive(*, release_point, release_index, expected_ind
     try:
         with _pinned_catalog_input(xml_archive, expected_archive_sha256, _MAX_ARCHIVE_BYTES) as (stream, archive_ref):
             with ZipFile(stream) as archive:
-                entries = archive.infolist()
-                if (not 1 <= len(entries) <= 256
-                        or sum(entry.file_size for entry in entries) > _MAX_XML_BYTES):
-                    raise UscodeReleaseCatalogError("USLM archive population or expanded bytes exceed the bound")
-                for entry in entries:
-                    match = _XML_MEMBER.fullmatch(entry.filename)
-                    file_type = stat.S_IFMT(entry.external_attr >> 16)
-                    if (match is None or entry.orig_filename != entry.filename
-                            or file_type not in (0, stat.S_IFREG) or entry.flag_bits & 1):
-                        raise UscodeReleaseCatalogError("unexpected non-title XML archive member")
-                    title_code = match[1].lower()
-                    if title_code in codes:
-                        raise UscodeReleaseCatalogError("duplicate XML title code in archive")
+                for entry, title_code in _official_xml_entries(archive):
                     codes.add(title_code)
                     with archive.open(entry) as xml:
                         report = _xml_provisions(xml, entry, archive_sha256=expected_archive_sha256,
@@ -2231,6 +2479,7 @@ __all__ = [
     "expand_catalog_fixture",
     "expected_title_package_sha256",
     "inventory_official_xml_archive",
+    "materialize_official_xml_review_sources",
     "load_catalog_fixture",
     "load_catalog_fixture_payload",
     "normalize_title",
