@@ -19,6 +19,7 @@ from pathlib import Path
 RECEIPT_SCHEMA = "legal-corpus-graph-cli-receipt/v1"
 _WHOLE_NORM_V4_PROFILE = "reviewed-source-use-whole-norm-physical-source-replay/v1"
 _PHYSICAL_V3_PROFILE = "reviewed-norm-v3-physical-three-cache-replay/v1"
+_RETAINED_MODAL_V7_PROFILE = "source-bound-physical-modal-v7"
 _RETAINED_TYPE_COMMAND = "retained-type-eligibility"
 _RETAINED_INPUT_FILES = ("checked-report", "probe-input", "stdout", "stderr")
 _RETAINED_SELECTION_FLAGS = ("preparation-sha256", "graph-sha256", "unit-id")
@@ -79,6 +80,8 @@ def _parser():
     closure.add_argument("--bound-component-inputs-commitment-sha256", metavar="SHA")
     retained = commands.add_parser(_RETAINED_TYPE_COMMAND, add_help=False)
     retained.add_argument("-h", "--help", action="store_true")
+    retained.add_argument("--profile", choices=(_WHOLE_NORM_V4_PROFILE, _RETAINED_MODAL_V7_PROFILE),
+                          default=_WHOLE_NORM_V4_PROFILE)
     for flag in _RETAINED_REPLAY_FLAGS:
         retained.add_argument("--" + flag, required=True)
     destination = retained.add_mutually_exclusive_group(required=True)
@@ -212,6 +215,7 @@ def _replay_retained_type_eligibility(args):
         MAX_CAPTURE_BYTES,
     )
     from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
+        prepare_retained_source_bound_modal_claim_handoff_v7,
         qualify_retained_physical_type_capture_v4,
     )
     from ipfs_datasets_py.logic.ir_core.protocols import BackendRequest
@@ -239,17 +243,24 @@ def _replay_retained_type_eligibility(args):
         saved = _read_regular_file(args.saved, maximum_bytes=limit)
         if hashlib.sha256(saved).hexdigest() != args.saved_sha256:
             raise CLIError("saved handoff differs from expected SHA256")
-    handoff = qualify_retained_physical_type_capture_v4(
+    if args.profile == _RETAINED_MODAL_V7_PROFILE:
+        prepare = prepare_retained_source_bound_modal_claim_handoff_v7
+        report_pin = {"expected_observer_report_sha256": args.checked_report_sha256,
+                      "expected_request_sha256": probe["request_sha256"]}
+    else:
+        prepare = qualify_retained_physical_type_capture_v4
+        report_pin = {"expected_checked_release_report_sha256": args.checked_report_sha256}
+    handoff = prepare(
         _read_regular_file(args.checked_report, maximum_bytes=limit),
         request, tuple(sorted(probe["original_files"].items())),
         _read_regular_file(args.stdout, maximum_bytes=MAX_CAPTURE_BYTES),
         _read_regular_file(args.stderr, maximum_bytes=MAX_CAPTURE_BYTES),
-        expected_checked_release_report_sha256=args.checked_report_sha256,
         expected_graph_sha256=args.graph_sha256, expected_unit_id=args.unit_id,
         expected_retained_receipt_sha256=probe["retained_receipt_sha256"],
         expected_retained_packet_sha256=probe["retained_packet_sha256"],
         expected_preparation_sha256=args.preparation_sha256,
-        expected_stdout_sha256=args.stdout_sha256, expected_stderr_sha256=args.stderr_sha256)
+        expected_stdout_sha256=args.stdout_sha256, expected_stderr_sha256=args.stderr_sha256,
+        **report_pin)
     content = canonical_dag_json_bytes(handoff)
     if args.saved is not None and saved != content:
         raise CLIError("saved handoff differs from the exact retained eligibility replay")
@@ -262,12 +273,18 @@ def _retained_type_eligibility(args):
     handoff, content = _replay_retained_type_eligibility(args)
     if args.output is not None:
         _write_new_handoff(args.output, content, maximum_bytes=MAX_RECORD_BYTES)
-    return _receipt(status="success", command=_RETAINED_TYPE_COMMAND,
-        validation_scope="retained-v4-type-eligibility-local-replay",
+    if args.profile == _RETAINED_MODAL_V7_PROFILE:
+        scope = "retained-v7-modal-claim-local-replay"
+        modal_fields = {"handoff_cid": handoff["record_cid"],
+                        "kernel_claim_projection_sha256": handoff["kernel_claim_projection_sha256"]}
+    else:
+        scope = "retained-v4-type-eligibility-local-replay"
+        modal_fields = {}
+    return _receipt(status="success", command=_RETAINED_TYPE_COMMAND, validation_scope=scope,
         mode="save" if args.output is not None else "reload",
         artifact={"path": str(Path(args.output or args.saved).absolute()), "bytes": len(content),
                   "sha256": hashlib.sha256(content).hexdigest()},
-        declared_eligibility_cid=handoff["declared_eligibility"]["record_cid"])
+        declared_eligibility_cid=handoff["declared_eligibility"]["record_cid"], **modal_fields)
 
 
 def _current_review_for_closure(args):
@@ -389,6 +406,8 @@ def main(argv=None):
             if command == _RETAINED_TYPE_COMMAND:
                 result["usage"] = [
                     f"retained-type-eligibility {_RETAINED_REPLAY_USAGE} "
+                    "(--output PATH | --saved PATH --saved-sha256 SHA)",
+                    f"retained-type-eligibility --profile {_RETAINED_MODAL_V7_PROFILE} {_RETAINED_REPLAY_USAGE} "
                     "(--output PATH | --saved PATH --saved-sha256 SHA)",
                 ]
             if command == "validate-closure":
