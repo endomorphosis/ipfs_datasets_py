@@ -1,5 +1,36 @@
 # Current handoff
 
+## Complete the measured official source plan and read counted NEXT back from Lean
+
+The pinned OLRC release-point 119-102 writer completed all 4,993 measured
+batches. The reader rechecked the 3,584 retained receipts and reopened
+the remaining 1,409 batches. This verifies physical source preparation
+for 50,181 main-section XML anchors, 183,109 pending review requests, and
+421,761 paired spans. Five further phases used 211 bounded batches to
+account for all declared body selections at 113 distinct capacity-held
+anchors. They add 22,412 paired clips. The distinct physical total is
+50,294 anchors and 444,173 paired clips.
+
+There are 10,128 main anchors without a complete structural body selection
+and 22 with groups or views beyond the current artifact bounds. The original
+135 documentary-only packets remain in the record. The physical census
+includes status-marked entries. Independent meaning and applicability review
+and verified Lean corpus admission are still open.
+
+The [compiled counted NEXT reader](../legal_counted_relation_trace_readback_v1.py)
+recovers the ordered role relations, typed carriers, frame bindings, bound
+actor, count limit, and endpoint policy from a pinned Lean module. It renders
+controlled prose and checks the reparsed typed model. An independent Lean
+observer verifies the operation and equality dependencies, including the
+compiled successor and NEXT matcher. The reader rejected altered programs
+that still returned the same ground verdict. The owning suites passed
+303 cases, including the maximum supported finite carrier and the
+compiled-artifact-only readback. This verifies the typed model and its
+controlled prose. Reconstruction of unconstrained statutory language
+and local model training remain separate work.
+
+[Verified source census and compiled readback evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/CLOSED-OLRC-measured-plan-capacity-shards-and-compiled-prose.json)
+
 ## Reopen the official census and qualify counted NEXT
 
 The pinned OLRC 119-102 continuation completed 3,584 of 4,993 batches.

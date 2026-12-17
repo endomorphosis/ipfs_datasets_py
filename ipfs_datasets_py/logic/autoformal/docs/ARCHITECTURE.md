@@ -20,8 +20,18 @@ count separately. The modeled Detail count determines the successor
 verdict. The generated Lean module uses separate finite types for object,
 event frame and time frame and computes the cap from the ordered rows.
 The existing kernel checks exact ground obligations under its empty axiom
-policy. General temporal composition, modal transport, and source-withheld
-prose reconstruction require their own validation.
+policy.
+
+The [compiled counted NEXT reader](../legal_counted_relation_trace_readback_v1.py)
+accepts one independently pinned compiled module and checks the installed
+binary identities. It observes the module's own finite carriers, role
+tables and trace bindings. The [controlled prose codec](../../legal_ir/counted_trace_prose.py)
+reconstructs the complete ordered model from the generated sentences.
+A second Lean import checks that the reparsed declarations match, that
+carrier equality agrees with constructor identity, and that the executable
+NEXT definition follows the canonical operation. The controlled model
+carries no original wording, clock measurements or trace proposition labels.
+General temporal composition and modal transport require separate checks.
 
 ## Leanstral audits and submitted proofs
 
