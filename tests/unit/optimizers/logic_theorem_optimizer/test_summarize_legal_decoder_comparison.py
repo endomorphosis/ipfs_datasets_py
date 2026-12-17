@@ -7,6 +7,7 @@ import json
 import pytest
 
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec
+from scripts.ops.legal_ir import compare_legal_decoder_architectures as producer
 from scripts.ops.legal_ir import summarize_legal_decoder_comparison as comparison
 
 
@@ -38,9 +39,16 @@ def saved_comparison(tmp_path):
     oov = {"id": "authored-oov", "source_text": "Another source.",
            "source_sha256": hashlib.sha256(b"Another source.").hexdigest()}
     prepared = tmp_path / "prepared"
-    splits = {panel: [] for panel in ("development", "tuning", "heldout", "regression")}
+    panels = {}
+    for panel in ("heldout", "regression", "tuning"):
+        rows = []
+        for index in range(2):
+            wording = f"Authored {panel} source {index}."
+            rows.append({**source, "id": f"authored-{panel}-{index}", "source_text": wording,
+                         "source_sha256": hashlib.sha256(wording.encode()).hexdigest(), "canonical_ir": target})
+        panels[panel] = rows
     corpus = _write(prepared / "corpus.json", {"splits": {
-        **splits, "train": [training], "challenge": [source], "oov": [oov],
+        **panels, "development": [], "train": [training], "challenge": [source], "oov": [oov],
     }})
     target_file = _write(prepared / "sealed-evaluation-targets.json", {
         "targets": [{**source, "canonical_ir": target}],
@@ -70,25 +78,19 @@ def saved_comparison(tmp_path):
     frozen = _write(run / "frozen-heads.json", heads)
     entries.extend([{"name": "existing_source", "kind": "source"},
                     {"name": "existing_latent", "kind": "latent"}])
-    scores = {name: {"count": 0} for name in ("heldout", "regression", "tuning")}
-    _write(run / "summary.json", {
-        "plan_sha256": plan["sha256"], "frozen_heads": frozen,
-        "new_challenge_target_access_after_all_training": True,
-        "runs": [{**entry, "scores": scores} for entry in entries],
-    })
-
-    def generation(row, checkpoint_pin, control):
-        return {"rows": [row], "control": control, "generation_inputs_contained_references": False,
-                "reports": [{"rows": [deepcopy(row)], "checkpoint_sha256": checkpoint_pin,
+    def generation(rows, checkpoint_pin, control):
+        return {"rows": rows, "control": control, "generation_inputs_contained_references": False,
+                "reports": [{"rows": deepcopy(rows), "checkpoint_sha256": checkpoint_pin,
                              "teacher_forcing": False, "target_access": False}]}
 
+    scores = {}
     for name, checkpoint_pin in model_pins.items():
         exact = name != "source_ce-13"
         prediction = {"source_sha256": source["source_sha256"],
                       "status": "decoded" if exact else "abstained",
                       "canonical_ir": target if exact else None,
                       "teacher_forcing": False, "target_access": False}
-        report = {"generation": generation(prediction, checkpoint_pin, "normal"),
+        report = {"generation": generation([prediction], checkpoint_pin, "normal"),
                   "metrics": {"exact": int(exact), "decoded": int(exact),
                               "rows": [{"id": source["id"], "exact": exact,
                                         "facets": dict.fromkeys(comparison.FACETS, exact)}]}}
@@ -99,10 +101,24 @@ def saved_comparison(tmp_path):
             report["generation"]["control"] = control
             _write(run / name / f"challenge-{control}.json", report)
         _write(run / name / "dataset-transfer.json", {
-            "generation": generation({**prediction, "source_sha256": oov["source_sha256"]},
+            "generation": generation([{**prediction, "source_sha256": oov["source_sha256"]}],
                                     checkpoint_pin, "normal"),
             "metrics": {"decoded": int(exact), "abstained": int(not exact)},
         })
+        scores[name] = {}
+        for panel, rows in panels.items():
+            predictions = [{**prediction, "source_sha256": row["source_sha256"]} for row in rows]
+            predictions[1].update(status="abstained", canonical_ir=None, reason="generation_length_limit")
+            metrics = producer.score(predictions, rows, rows)
+            _write(run / name / f"{panel}.json", {
+                "generation": generation(predictions, checkpoint_pin, "normal"), "metrics": metrics,
+            })
+            scores[name][panel] = {key: value for key, value in metrics.items() if key != "rows"}
+    _write(run / "summary.json", {
+        "plan_sha256": plan["sha256"], "frozen_heads": frozen,
+        "new_challenge_target_access_after_all_training": True,
+        "runs": [{**entry, "scores": scores[entry["name"]]} for entry in entries],
+    })
     return run
 
 
@@ -111,6 +127,8 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     assert report["models"]["source_ce-13"]["exact"] == 0
     assert report["models"]["source_facets-13"]["exact"] == 1
     assert report["paired_comparisons"]["loss_source"][0]["exact_gain"] == 1
+    observed = report["other_panel_recorded_metrics"]["source_facets-13"]["heldout"]
+    assert (observed["count"], observed["decoded"], observed["abstained"], observed["exact"]) == (2, 1, 1, 1)
     assert report["dataset_transfer"]["existing_latent"]["semantic_accuracy"] is None
     assert report["statutory_semantic_accuracy_verified"] is False
 
@@ -144,5 +162,38 @@ def test_frozen_comparison_rejects_misattributed_reports(saved_comparison, damag
         value = _read(path)
         value["runs"][0]["name"], value["runs"][1]["name"] = value["runs"][1]["name"], value["runs"][0]["name"]
     _write(path, value)
+    with pytest.raises(ValueError, match=message):
+        comparison.summarize(run)
+
+
+@pytest.mark.parametrize(("panel", "damage", "message"), [
+    ("heldout", "missing-file", "missing or oversized input"),
+    ("regression", "dropped-row", "evaluation row coverage differs"),
+    ("tuning", "wrong-summary", "panel summary differs from replay"),
+    ("heldout", "wrong-checkpoint", "saved generation batch checkpoint differs"),
+    ("regression", "wrong-outcome", "saved panel measurements differ from replay"),
+])
+def test_frozen_comparison_replays_complete_visible_panels(saved_comparison, panel, damage, message):
+    run = saved_comparison
+    selected = run / "source_facets-13" / f"{panel}.json"
+    if damage == "missing-file":
+        selected.unlink()
+    elif damage == "wrong-summary":
+        summary_path = run / "summary.json"
+        summary = _read(summary_path)
+        arm = next(entry for entry in summary["runs"] if entry["name"] == "source_facets-13")
+        arm["scores"][panel]["abstained"] = 0
+        _write(summary_path, summary)
+    elif damage == "wrong-checkpoint":
+        _write(selected, _read(run / "source_ce-13" / selected.name))
+    else:
+        report = _read(selected)
+        if damage == "dropped-row":
+            report["generation"]["rows"].pop()
+            report["generation"]["reports"][0]["rows"].pop()
+            report["metrics"]["rows"].pop()
+        else:
+            report["metrics"]["rows"][1]["status"] = "decoded"
+        _write(selected, report)
     with pytest.raises(ValueError, match=message):
         comparison.summarize(run)

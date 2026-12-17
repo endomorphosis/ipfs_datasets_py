@@ -7475,6 +7475,8 @@ promotion cases.
 
 ## Check checkpoint and input identity before scoring saved decoder arms
 
+The comparison reader also recomputes the held-out, regression, and tuning panels from the saved row-level reports. It checks each panel against the pinned cohort and selected arm, and compares the recomputed scores with the saved summaries. Missing rows and inconsistent scores block comparison. Recorded abstentions remain in the denominator.
+
 The authored four-arm decoder comparison now checks the frozen
 checkpoint, generation batches and declared ablation for every
 scored report. It preserves artifact digests for the bytes scored.

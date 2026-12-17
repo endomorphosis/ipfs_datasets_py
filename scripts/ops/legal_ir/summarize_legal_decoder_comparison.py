@@ -150,6 +150,20 @@ def _generation_rows(report, checkpoint_sha256, control):
     return rows
 
 
+def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recorded_metrics):
+    from scripts.ops.legal_ir.compare_legal_decoder_architectures import score
+
+    label = name + "/" + panel
+    require(type(rows) is list and bool(rows), "complete nonempty frozen panel required: " + label)
+    report = read(directory / name / (panel + ".json"))
+    predictions = _generation_rows(report, checkpoint_sha256, "normal")
+    replay = score(predictions, rows, rows)
+    require(digest(report["metrics"]) == digest(replay), "saved panel measurements differ from replay: " + label)
+    metrics = {key: value for key, value in replay.items() if key != "rows"}
+    require(digest(recorded_metrics) == digest(metrics), "panel summary differs from replay: " + label)
+    return metrics
+
+
 def model_metrics(directory, name, filename, challenge, targets, *, checkpoint_sha256, control="normal"):
     path = directory / name / filename
     report, artifact = _read_artifact(path)
@@ -303,8 +317,8 @@ def summarize(directory, *, corpus_path=None, target_path=None):
     summary, plan, frozen = frozen_run(directory)
     corpus_path = Path(corpus_path) if corpus_path else directory.parent / "prepared/corpus.json"
     target_path = Path(target_path) if target_path else directory.parent / "prepared/sealed-evaluation-targets.json"
-    require(sha(corpus_path) == plan["corpus_sha256"], "source corpus digest differs")
-    corpus = read(corpus_path)
+    corpus, corpus_ref = _read_artifact(corpus_path)
+    require(corpus_ref["sha256"] == plan["corpus_sha256"], "source corpus digest differs")
     challenge = corpus["splits"]["challenge"]
     require(all("canonical_ir" not in row for row in challenge), "challenge references must remain separate")
     require(sha(target_path) == plan["challenge_targets_sha256"], "sealed target digest differs")
@@ -326,8 +340,14 @@ def summarize(directory, *, corpus_path=None, target_path=None):
     models = {name: model_metrics(directory, name, "challenge.json", challenge, targets,
                                   checkpoint_sha256=checkpoint_pins[name])
               for name in (entry["name"] for entry in summary["runs"])}
-    other_panels = {entry["name"]: {panel: entry["scores"][panel]
-                    for panel in ("heldout", "regression", "tuning")} for entry in summary["runs"]}
+    other_panels = {}
+    for entry in summary["runs"]:
+        name = entry["name"]
+        other_panels[name] = {
+            panel: _replay_visible_panel(directory, name, panel, corpus["splits"][panel],
+                                         checkpoint_pins[name], entry["scores"][panel])
+            for panel in ("heldout", "regression", "tuning")
+        }
     transfer = {name: dataset_transfer(directory, name, corpus["splits"]["oov"],
                                        checkpoint_sha256=checkpoint_pins[name]) for name in models}
     by_arm, comparisons, sensitivity = {}, {}, {}
@@ -365,7 +385,7 @@ def summarize(directory, *, corpus_path=None, target_path=None):
     step_counts = {f"{r['arm']}-{r['seed']}": r["optimizer_steps"] for r in frozen}
     return {"schema": "legal-decoder-comparison-summary/v1", "inputs": {
             "summary": reference(directory / "summary.json"), "plan": reference(directory / "plan.json"),
-            "frozen_heads": reference(directory / "frozen-heads.json"), "corpus": reference(corpus_path),
+            "frozen_heads": reference(directory / "frozen-heads.json"), "corpus": corpus_ref,
             "sealed_targets": reference(target_path)},
         "frozen_checkpoints_verified_before_reference_access": True,
         "challenge_count": len(challenge), "family_group_count": len({r["family_group"] for r in challenge}),
