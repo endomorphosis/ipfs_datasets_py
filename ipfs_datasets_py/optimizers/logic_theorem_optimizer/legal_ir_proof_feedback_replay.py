@@ -12,12 +12,13 @@ and replay policy and records all of the following:
 * a trusted proof checker/trust root;
 * successful native reconstruction and its receipt.
 
-The filesystem cache is keyed by both obligation content and the complete
-current execution policy. Cache records are content checked before use and
-written atomically. Changes to policy, bounds, tools or trust create a new
+The filesystem cache is keyed by obligation content and the complete
+current execution policy. The current Hammer adapter additionally binds the
+ordered assumptions, router policy and selected trust root. Cache records
+are content checked before use and written atomically. Changes to policy, bounds, tools or trust create a new
 cache namespace. The authority profile also versions this fingerprint.
 Earlier cache rows retain their bytes and require fresh execution to supply
-current feedback because their flattened flags cannot prove alias agreement.
+current feedback because they cannot recover omitted route or alias evidence.
 
 Only bounded categorical fields and digests are serialized.  In particular,
 statements, decoded text, prompts, proof scripts, solver output, historical
@@ -37,18 +38,22 @@ import tempfile
 import threading
 from collections import Counter
 from contextlib import nullcontext
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Protocol, Sequence
 
-from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerGoal, _strict_proof_bool
+from ipfs_datasets_py.logic.common.proof_cache import decode_proof_cache_json
+from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerGoal, HammerPremise, _strict_proof_bool
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer_translation import (
     reconstruction_receipt_from_hammer_result,
 )
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import (
     LEGAL_IR_OBLIGATION_SCHEMA_VERSION,
     LegalIRProofObligation,
+    _require_graph_document_hashes,
+    _selected_graph_document_hashes,
 )
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
     KernelReconstructionFeedback,
@@ -60,6 +65,7 @@ from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import (
     LegalIRProofRouteResult,
     ProofTrustLevel,
+    _require_matching_goal,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.resource_scheduler import (
     GlobalResourceScheduler,
@@ -83,7 +89,7 @@ LEGAL_IR_HISTORICAL_HAMMER_EXECUTION_RESULT_SCHEMA_VERSION = (
 
 # This fixed profile versions the authority-validation contract, independently
 # of preserved transport schemas and historical receipt/source identities.
-LEGAL_IR_HISTORICAL_HAMMER_AUTHORITY_PROFILE = "strict-proof-boolean-authority-v6"
+LEGAL_IR_HISTORICAL_HAMMER_AUTHORITY_PROFILE = "strict-proof-boolean-authority-v9"
 
 
 CANONICAL_HISTORICAL_CYCLE_FILE_COUNT = 115
@@ -493,6 +499,30 @@ class HistoricalHammerObligation:
     def replay_obligation_id(self) -> str:
         return f"historical-hammer-{self.digest[:32]}"
 
+    def _computed_address(self) -> str:
+        return _digest_identifier(
+            {
+                "execution_metadata": self.execution_metadata,
+                "kind": self.kind,
+                "legal_ir_view": self.legal_ir_view,
+                "logic_family": self.logic_family,
+                "premise_hints": list(self.premise_hints),
+                "statement": self.statement,
+            },
+            "historical-hammer-obligation",
+        )
+
+    def _checked_copy(self) -> "HistoricalHammerObligation":
+        # Inventory fields include nested mutable semantic slots. Keep the
+        # caller, executor and cache/feedback coordinator on separate copies.
+        current = replace(
+            self, premise_hints=tuple(self.premise_hints),
+            execution_metadata=_json_ready(self.execution_metadata),
+        )
+        if current.content_address != current._computed_address():
+            raise HistoricalHammerInventoryError("historical obligation content address mismatch")
+        return current
+
     def to_legal_ir_obligation(self) -> LegalIRProofObligation:
         """Build a fresh current-schema obligation for the current router."""
 
@@ -565,15 +595,19 @@ def _candidate_from_mapping(
         key: _bounded_execution_value(metadata[key])
         for key in sorted(_EXECUTION_METADATA_KEYS.intersection(metadata))
     }
-    identity = {
-        "execution_metadata": execution_metadata,
-        "kind": kind,
-        "legal_ir_view": legal_ir_view,
-        "logic_family": logic_family,
-        "premise_hints": list(hints),
-        "statement": statement,
-    }
-    digest = replay_content_digest(identity)
+    # Graph edge text alone cannot distinguish the same triple in two
+    # documents, or two occurrences of a triple in one document.
+    if kind == "knowledge_graph_edge_typing":
+        if "document_hash" in metadata:
+            pin = metadata["document_hash"]
+            if type(pin) is not str or not pin.strip() or len(pin) > 2048:
+                raise HistoricalHammerInventoryError("invalid graph document hash")
+            execution_metadata["document_hash"] = pin
+        if "triple_index" in metadata:
+            position = metadata["triple_index"]
+            if type(position) is not int or position < 1:
+                raise HistoricalHammerInventoryError("invalid graph triple index")
+            execution_metadata["triple_index"] = position
     original_id = (
         value.get("obligation_id") or metadata.get("obligation_id") or value.get("id") or ""
     )
@@ -583,8 +617,8 @@ def _candidate_from_mapping(
             "json_pointer_sha256": replay_content_digest(list(pointer)),
         }
     )
-    return HistoricalHammerObligation(
-        content_address=f"historical-hammer-obligation-{digest}",
+    candidate = HistoricalHammerObligation(
+        content_address="",
         kind=kind,
         legal_ir_view=legal_ir_view,
         logic_family=logic_family,
@@ -595,6 +629,7 @@ def _candidate_from_mapping(
         statement=statement,
         execution_metadata=execution_metadata,
     )
+    return replace(candidate, content_address=candidate._computed_address())
 
 
 @dataclass(frozen=True, slots=True)
@@ -860,6 +895,45 @@ class HistoricalHammerReplayPolicy:
             )
 
 
+def _premise_binding_value(value: Any) -> Any:
+    """Represent ordered premise data without coercing distinct input types."""
+    if type(value) in (str, int, float, bool, type(None)):
+        return value
+    if type(value) is dict and all(type(key) is str for key in value):
+        return ["dict", [[key, _premise_binding_value(item)] for key, item in value.items()]]
+    if type(value) in (list, tuple):
+        return [type(value).__name__, [_premise_binding_value(item) for item in value]]
+    raise _HistoricalHammerRouteBindingError("premise metadata is not content-addressable")
+
+
+_Premise = HammerPremise | Mapping[str, Any] | str
+
+
+def _premise_fingerprint(premises: Sequence[_Premise]) -> str:
+    # Bind exactly what the router receives, including metadata and order.
+    # The tuple tag keeps a typed premise distinct from both wire forms.
+    return replay_content_digest(_premise_binding_value([
+        (item.name, item.statement, item.weight, item.metadata)
+        if isinstance(item, HammerPremise) else item for item in premises
+    ]))
+
+
+def _router_fingerprint(router: Any) -> str:
+    policy = getattr(router, "policy", None)
+    to_dict = getattr(policy, "to_dict", None)
+    return replay_content_digest(to_dict()) if callable(to_dict) else ""
+
+
+@dataclass(frozen=True, slots=True)
+class _CurrentReplayInputs:
+    premises: tuple[_Premise, ...]
+    premise_fingerprint: str
+    router_fingerprint: str
+    document: Any
+    trust_root_id: str
+    router: Any
+
+
 @dataclass(frozen=True, slots=True)
 class ReplayExecutorContext:
     obligation_content_address: str
@@ -892,6 +966,10 @@ def _require_bound_route(
         raise _HistoricalHammerRouteBindingError(
             "routed proof does not match the selected replay obligation and statement"
         )
+    try:
+        _require_matching_goal(candidate.to_legal_ir_obligation(), goal)
+    except ValueError as exc:
+        raise _HistoricalHammerRouteBindingError(str(exc)) from exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -942,11 +1020,13 @@ class ReplayExecutorResult:
             "checker",
             "trust_root_id",
         ):
-            value = str(getattr(self, name))
-            if value and _safe_identifier(value, fallback="") != value:
+            value = getattr(self, name)
+            if not isinstance(value, str) or (value and _safe_identifier(value, fallback="") != value):
                 raise HistoricalHammerExecutionError(
                     f"executor result {name} is not a bounded identifier"
                 )
+        if self.schema_version != LEGAL_IR_HISTORICAL_HAMMER_EXECUTION_RESULT_SCHEMA_VERSION:
+            raise HistoricalHammerExecutionError("unexpected executor result schema")
         for family in self.selected_premise_families:
             if _safe_identifier(family) != family:
                 raise HistoricalHammerExecutionError(
@@ -981,135 +1061,110 @@ class ReplayExecutorResult:
         }
 
     @classmethod
+    def _from_cache_dict(cls, value: Mapping[str, Any]) -> "ReplayExecutorResult":
+        # The cache writer always emits the complete flat result. Loose executor
+        # aliases and defaults must never turn a prior refusal into a proof.
+        fields = dict(value)
+        families = fields.get("selected_premise_families")
+        if "route_result" in fields or not isinstance(families, list):
+            raise ValueError("invalid cached replay fields")
+        fields["selected_premise_families"] = tuple(families)
+        result = cls(**fields)
+        if result.to_cache_dict() != value:
+            raise ValueError("incomplete cached replay result")
+        return result
+
+    @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "ReplayExecutorResult":
         if value.get("route_result") is not None:
             raise _HistoricalHammerRouteBindingError("attached routes require a typed executor result")
+
+        value = dict(value)
 
         def supplied_sections(*names: str) -> tuple[dict[str, Any], ...]:
             return tuple(_mapping(raw) for name in names if (raw := value.get(name)))
 
         receipts = supplied_sections("reconstruction_receipt", "receipt", "fresh_receipt")
         proofs = supplied_sections("proof_receipt", "proof")
-        reconstruction = _mapping(value.get("reconstruction"))
-        receipt = receipts[0] if receipts else {}
-        proof = proofs[0] if proofs else {}
+        reconstruction = supplied_sections("reconstruction")
 
-        def agreed_boolean(field: str, *groups, default: bool = False) -> bool:
-            claims = [_strict_proof_bool(value[field], field)] if field in value else []
+        def claims_for(field: str, groups: tuple) -> list[Any]:
+            claims = [value[field]] if field in value else []
             claims.extend(
-                _strict_proof_bool(section[key], field)
+                section[key]
                 for sections, keys in groups for section in sections for key in keys
                 if key in section
             )
+            return claims
+
+        def text_claim(
+            field: str, *groups, default: str = "", accepted: frozenset[str] | None = None,
+        ) -> str:
+            claims = claims_for(field, groups)
+            if not claims:
+                return default
+            texts = []
+            for claim in claims:
+                text = claim.value if isinstance(claim, Enum) else claim
+                if type(text) is not str or text != _safe_identifier(text, fallback=""):
+                    raise ValueError(f"invalid executor identifier for {field}")
+                texts.append(text.lower() if accepted is not None else text)
+            # A receipt's headline outcome and its detailed status can be
+            # different spellings of the same positive observation.
+            if any(text != texts[0] for text in texts) and not (
+                accepted is not None and all(text in accepted for text in texts)
+            ):
+                raise ValueError(f"conflicting executor claims for {field}")
+            return texts[0]
+
+        def agreed_boolean(field: str, *groups, default: bool = False) -> bool:
+            claims = [_strict_proof_bool(item, field) for item in claims_for(field, groups)]
             if not claims:
                 return default
             if any(claim is not claims[0] for claim in claims[1:]):
                 raise ValueError(f"conflicting executor authority flags for {field}")
             return claims[0]
 
-        def first(*items: Any, default: Any = "") -> Any:
-            return next((item for item in items if item is not None and item != ""), default)
-
-        raw_status = first(value.get("status"), proof.get("status"), default="unknown")
-        status = _safe_identifier(str(getattr(raw_status, "value", raw_status)).lower())
-        reconstruction_status = _safe_identifier(
-            str(
-                first(
-                    value.get("reconstruction_status"),
-                    receipt.get("reconstruction_status"),
-                    receipt.get("outcome"),
-                    reconstruction.get("status"),
-                    default="not_attempted",
-                )
-            ).lower()
+        status = text_claim("status", (proofs, ("status",)), default="unknown", accepted=_PROVED_STATUSES)
+        reconstruction_status = text_claim(
+            "reconstruction_status", (receipts, ("reconstruction_status", "outcome")),
+            (reconstruction, ("status",)), default="not_attempted", accepted=_ACCEPTED_RECONSTRUCTION_STATUSES,
         )
-        checker = _safe_identifier(
-            first(value.get("checker"), receipt.get("checker"), proof.get("checker"), default=""),
-            fallback="",
-        )
+        checker = text_claim("checker", (receipts + proofs, ("checker",)))
         return cls(
             status=status,
-            obligation_content_address=str(
-                first(
-                    value.get("obligation_content_address"),
-                    receipt.get("obligation_content_address"),
-                    default="",
-                )
+            obligation_content_address=text_claim(
+                "obligation_content_address", (receipts, ("obligation_content_address",)),
             ),
-            execution_fingerprint=str(
-                first(
-                    value.get("execution_fingerprint"),
-                    receipt.get("execution_fingerprint"),
-                    default="",
-                )
+            execution_fingerprint=text_claim("execution_fingerprint", (receipts, ("execution_fingerprint",))),
+            compiler_schema_version=text_claim(
+                "compiler_schema_version", (receipts, ("compiler_schema_version",)), default="unknown",
             ),
-            compiler_schema_version=_safe_identifier(
-                first(
-                    value.get("compiler_schema_version"),
-                    receipt.get("compiler_schema_version"),
-                    default="unknown",
-                )
+            versions_fingerprint=text_claim("versions_fingerprint", (receipts, ("versions_fingerprint",))),
+            translation_status=text_claim(
+                "translation_status", (receipts, ("translation_status",)),
+                default="success", accepted=_SUPPORTED_TRANSLATION_STATUSES,
             ),
-            versions_fingerprint=str(
-                first(
-                    value.get("versions_fingerprint"),
-                    receipt.get("versions_fingerprint"),
-                    default="",
-                )
-            ),
-            translation_status=_safe_identifier(
-                str(
-                    first(
-                        value.get("translation_status"),
-                        receipt.get("translation_status"),
-                        default="success",
-                    )
-                ).lower()
-            ),
-            backend=_safe_identifier(
-                first(value.get("backend"), receipt.get("backend"), default="unknown")
-            ),
+            backend=text_claim("backend", (receipts, ("backend",)), default="unknown"),
             backend_proved=agreed_boolean(
                 "backend_proved", (receipts, ("backend_proved",)), (proofs, ("proved",)),
             ),
             proof_checked=agreed_boolean("proof_checked", (proofs, ("proof_checked", "verified"))),
             trusted=agreed_boolean("trusted", (receipts, ("trusted",))),
             draft=agreed_boolean("draft", (proofs, ("draft",)), default=status in _DRAFT_STATUSES),
-            proof_receipt_id=_safe_identifier(
-                first(
-                    value.get("proof_receipt_id"),
-                    proof.get("receipt_id"),
-                    default="",
-                ),
-                fallback="",
-            ),
-            reconstruction_receipt_id=_safe_identifier(
-                first(
-                    value.get("reconstruction_receipt_id"),
-                    receipt.get("receipt_id"),
-                    default="",
-                ),
-                fallback="",
-            ),
+            proof_receipt_id=text_claim("proof_receipt_id", (proofs, ("receipt_id",))),
+            reconstruction_receipt_id=text_claim("reconstruction_receipt_id", (receipts, ("receipt_id",))),
             reconstruction_attempted=agreed_boolean(
                 "reconstruction_attempted", (receipts, ("native_reconstruction",)),
-                ((reconstruction,), ("attempted",)),
+                (reconstruction, ("attempted",)),
             ),
             reconstruction_verified=agreed_boolean(
                 "reconstruction_verified", (receipts, ("native_reconstruction_verified",)),
-                ((reconstruction,), ("verified",)),
+                (reconstruction, ("verified",)),
             ),
             reconstruction_status=reconstruction_status,
             checker=checker,
-            trust_root_id=_safe_identifier(
-                first(
-                    value.get("trust_root_id"),
-                    receipt.get("trust_root_id"),
-                    checker,
-                    default="",
-                ),
-                fallback="",
-            ),
+            trust_root_id=text_claim("trust_root_id", (receipts, ("trust_root_id",)), default=checker),
             selected_premise_families=tuple(
                 sorted(
                     {
@@ -1145,6 +1200,7 @@ class ReplayExecutorResult:
                 {
                     "backend": backend,
                     "obligation": candidate.content_address,
+                    "execution_key": context.execution_key,
                     "reconstruction_receipt_id": receipt_id,
                 },
                 "fresh-proof-receipt",
@@ -1229,7 +1285,7 @@ class CurrentLegalIRHammerExecutor:
         self,
         proof_router: Any,
         *,
-        premises: Sequence[Any] | Callable[[HistoricalHammerObligation], Sequence[Any]] = (),
+        premises: Sequence[_Premise] | Callable[[HistoricalHammerObligation], Sequence[_Premise]] = (),
         sample_or_document: Any = None,
         trust_root_id: str = "",
     ) -> None:
@@ -1240,12 +1296,28 @@ class CurrentLegalIRHammerExecutor:
         self.sample_or_document = sample_or_document
         self.trust_root_id = trust_root_id
 
-    def __call__(
+    def _check_source(self, candidate: HistoricalHammerObligation, document: Any) -> None:
+        """Check both the submitted document and the current binding across callbacks."""
+        if candidate.kind != "knowledge_graph_edge_typing":
+            return
+        hashes = _selected_graph_document_hashes((candidate.to_legal_ir_obligation(),))
+        try:
+            _require_graph_document_hashes(hashes, document)
+            current = self.sample_or_document
+            if current is not document:
+                _require_graph_document_hashes(hashes, current)
+        except ValueError as exc:
+            raise _HistoricalHammerRouteBindingError(str(exc)) from exc
+
+    def _select_inputs(
         self,
         candidate: HistoricalHammerObligation,
         context: ReplayExecutorContext,
-    ) -> ReplayExecutorResult:
-        router_policy = getattr(self.proof_router, "policy", None)
+    ) -> _CurrentReplayInputs:
+        document = self.sample_or_document
+        self._check_source(candidate, document)
+        router = self.proof_router
+        router_policy = getattr(router, "policy", None)
         configured_timeout = getattr(router_policy, "total_timeout_seconds", None)
         if configured_timeout is not None and not math.isclose(
             float(configured_timeout),
@@ -1256,36 +1328,69 @@ class CurrentLegalIRHammerExecutor:
             raise HistoricalHammerExecutionError(
                 "current proof router timeout does not match replay policy"
             )
-        if router_policy is not None and context.proof_routing_policy_fingerprint != "unspecified":
-            to_dict = getattr(router_policy, "to_dict", None)
-            if (
-                not callable(to_dict)
-                or replay_content_digest(to_dict()) != context.proof_routing_policy_fingerprint
-            ):
-                raise HistoricalHammerExecutionError(
-                    "current proof router policy fingerprint does not match replay policy"
-                )
-        obligation = candidate.to_legal_ir_obligation()
+        router_fingerprint = _router_fingerprint(router)
+        if (context.proof_routing_policy_fingerprint != "unspecified"
+                and router_fingerprint != context.proof_routing_policy_fingerprint):
+            raise HistoricalHammerExecutionError(
+                "current proof router policy fingerprint does not match replay policy"
+            )
+        trust_root_id = self.trust_root_id
+        if type(trust_root_id) is not str or _safe_identifier(trust_root_id, fallback="") != trust_root_id:
+            raise _HistoricalHammerRouteBindingError("invalid replay trust root")
+        supplied = self.premises(candidate) if callable(self.premises) else self.premises
+        premises = tuple(deepcopy(dict(item) if isinstance(item, Mapping) else item) for item in supplied)
+        # A provider must not change the obligation while selecting its assumptions.
+        if candidate._computed_address() != candidate.content_address:
+            raise _HistoricalHammerRouteBindingError("premise selection changed the replay obligation")
+        inputs = _CurrentReplayInputs(
+            premises, _premise_fingerprint(premises), router_fingerprint, document, trust_root_id, router,
+        )
+        self._check_selection(candidate, inputs)
+        return inputs
+
+    def _check_selection(self, candidate: HistoricalHammerObligation, inputs: _CurrentReplayInputs) -> None:
+        self._check_source(candidate, inputs.document)
+        if (
+            self.proof_router is not inputs.router or self.trust_root_id != inputs.trust_root_id
+            or _router_fingerprint(inputs.router) != inputs.router_fingerprint
+            or _premise_fingerprint(inputs.premises) != inputs.premise_fingerprint
+        ):
+            raise _HistoricalHammerRouteBindingError("changed replay assumptions, router or trust root")
+
+    def __call__(
+        self,
+        candidate: HistoricalHammerObligation,
+        context: ReplayExecutorContext,
+    ) -> ReplayExecutorResult:
+        selected = candidate._checked_copy()
+        return self._route_inputs(selected, context, self._select_inputs(candidate, context))
+
+    def _route_inputs(
+        self,
+        selected: HistoricalHammerObligation,
+        context: ReplayExecutorContext,
+        inputs: _CurrentReplayInputs,
+    ) -> ReplayExecutorResult:
+        self._check_selection(selected, inputs)
         goal = HammerGoal(
-            candidate.statement,
-            name=candidate.replay_obligation_id,
+            selected.statement,
+            name=selected.replay_obligation_id,
             metadata={
-                "obligation_id": candidate.replay_obligation_id,
-                "replay_content_address": candidate.content_address,
+                "obligation_id": selected.replay_obligation_id,
+                "replay_content_address": selected.content_address,
+                **{key: selected.execution_metadata[key] for key in ("document_hash", "triple_index")
+                   if key in selected.execution_metadata},
             },
         )
-        premises = self.premises(candidate) if callable(self.premises) else self.premises
-        route_result = self.proof_router.route(
-            obligation,
-            goal,
-            tuple(premises),
-            sample_or_document=self.sample_or_document,
+        route_result = inputs.router.route(
+            selected.to_legal_ir_obligation(), goal, inputs.premises, sample_or_document=inputs.document,
         )
+        self._check_selection(selected, inputs)
         return ReplayExecutorResult.from_route_result(
             route_result,
-            candidate=candidate,
+            candidate=selected,
             context=context,
-            trust_root_id=self.trust_root_id,
+            trust_root_id=inputs.trust_root_id,
         )
 
 
@@ -1455,9 +1560,11 @@ class HistoricalHammerReplayCache:
         if not path.exists():
             return None
         try:
-            envelope = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(envelope, Mapping):
-                raise TypeError("cache envelope is not an object")
+            envelope = decode_proof_cache_json(path.read_text(encoding="utf-8"))
+            if not isinstance(envelope, Mapping) or set(envelope) != {
+                "execution_key", "result", "schema_version", "content_sha256",
+            }:
+                raise TypeError("invalid replay cache envelope")
             result_payload = envelope.get("result")
             if not isinstance(result_payload, Mapping):
                 raise TypeError("cache result is not an object")
@@ -1472,13 +1579,17 @@ class HistoricalHammerReplayCache:
                 raise ValueError("cache execution key mismatch")
             if envelope.get("content_sha256") != replay_content_digest(addressed):
                 raise ValueError("cache digest mismatch")
-            return ReplayExecutorResult.from_mapping(result_payload)
+            return ReplayExecutorResult._from_cache_dict(result_payload)
         except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
             raise HistoricalHammerCacheIntegrityError(
                 f"invalid replay cache entry {execution_key}"
             ) from exc
 
     def put(self, execution_key: str, result: ReplayExecutorResult) -> bool:
+        if result.route_result is not None:
+            raise HistoricalHammerCacheIntegrityError(
+                "an attached route requires coordinator validation before caching"
+            )
         path = self.path_for(execution_key)
         self.entries.mkdir(parents=True, exist_ok=True)
         addressed = {
@@ -1614,15 +1725,19 @@ class HistoricalHammerProofFeedbackReplay:
         )
         self._checkpoint_lock = threading.Lock()
 
-    def _execution_key(self, candidate: HistoricalHammerObligation) -> str:
-        return _digest_identifier(
-            {
-                "obligation_content_address": candidate.content_address,
-                "policy_fingerprint": self.policy.fingerprint,
-                "schema_version": LEGAL_IR_HISTORICAL_HAMMER_REPLAY_SCHEMA_VERSION,
-            },
-            "historical-hammer-execution",
-        )
+    def _execution_key(
+        self, candidate: HistoricalHammerObligation, inputs: Optional[_CurrentReplayInputs] = None
+    ) -> str:
+        binding = {
+            "obligation_content_address": candidate.content_address,
+            "policy_fingerprint": self.policy.fingerprint,
+            "schema_version": LEGAL_IR_HISTORICAL_HAMMER_REPLAY_SCHEMA_VERSION,
+        }
+        if inputs is not None:
+            binding["ordered_premises_sha256"] = inputs.premise_fingerprint
+            binding["trust_root_id"] = inputs.trust_root_id
+            binding["selected_router_sha256"] = inputs.router_fingerprint
+        return _digest_identifier(binding, "historical-hammer-execution")
 
     def _context(
         self, candidate: HistoricalHammerObligation, execution_key: str
@@ -1630,7 +1745,9 @@ class HistoricalHammerProofFeedbackReplay:
         return ReplayExecutorContext(
             obligation_content_address=candidate.content_address,
             execution_key=execution_key,
-            execution_fingerprint=self.policy.fingerprint,
+            execution_fingerprint=replay_content_digest({
+                "execution_key": execution_key, "policy": self.policy.fingerprint,
+            }),
             timeout_seconds=float(self.policy.timeout_seconds),
             compiler_schema_version=self.policy.compiler_schema_version,
             solver_policy_fingerprint=self.policy.solver_policy_fingerprint,
@@ -1648,6 +1765,9 @@ class HistoricalHammerProofFeedbackReplay:
         context: ReplayExecutorContext,
     ) -> ReplayExecutorResult:
         if isinstance(raw, ReplayExecutorResult):
+            # Revalidate the original flags before a live route can replace
+            # the wrapper's receipt fields. Keep a private snapshot for replay.
+            raw = replace(raw, selected_premise_families=tuple(raw.selected_premise_families))
             route = raw.route_result
             if route is None:
                 return raw
@@ -1666,8 +1786,12 @@ class HistoricalHammerProofFeedbackReplay:
                     or raw.checker != actual.checker
                     or raw.proof_receipt_id != actual.proof_receipt_id
                     or raw.reconstruction_receipt_id != actual.reconstruction_receipt_id
+                    or raw.selected_premise_families != actual.selected_premise_families
                 ):
                     raise _HistoricalHammerRouteBindingError("executor proof disagrees with attached route")
+                # Persist the receipt IDs and premise selection derived from
+                # the verified route. The cached form omits the live route.
+                return actual
             return raw
         if isinstance(raw, LegalIRProofRouteResult):
             return ReplayExecutorResult.from_route_result(raw, candidate=candidate, context=context)
@@ -1677,12 +1801,23 @@ class HistoricalHammerProofFeedbackReplay:
             f"executor returned unsupported type {type(raw).__name__}"
         )
 
+    def _check_current_source(
+        self, candidate: HistoricalHammerObligation, inputs: Optional[_CurrentReplayInputs],
+    ) -> None:
+        # A cache hit bypasses the current router. Apply its source check
+        # here too, using the document actually selected by the adapter.
+        if isinstance(self.executor, CurrentLegalIRHammerExecutor):
+            if inputs is not None:
+                self.executor._check_selection(candidate, inputs)
+            else:
+                self.executor._check_source(candidate, self.executor.sample_or_document)
+
     def _execute_one(
         self,
         candidate: HistoricalHammerObligation,
-        execution_key: str,
+        context: ReplayExecutorContext,
+        inputs: Optional[_CurrentReplayInputs] = None,
     ) -> ReplayExecutorResult:
-        context = self._context(candidate, execution_key)
         lease_context: Any = nullcontext()
         if self.policy.use_global_solver_budget and not bool(
             getattr(self.executor, "manages_global_solver_budget", False)
@@ -1696,11 +1831,50 @@ class HistoricalHammerProofFeedbackReplay:
                 cpu_slots=1,
                 memory_mb=0,
                 timeout=self.policy.resource_wait_timeout_seconds,
-                request_id=execution_key,
+                request_id=context.execution_key,
             )
+        requested = candidate._checked_copy()
         with lease_context:
-            raw = self.executor(candidate, context)
+            raw = (
+                self.executor(requested, context)
+                if inputs is None
+                else self.executor._route_inputs(requested, context, inputs)
+            )
+        if requested._computed_address() != candidate.content_address:
+            raise _HistoricalHammerRouteBindingError("executor changed the replay obligation")
         return self._coerce_result(raw, candidate=candidate, context=context)
+
+    def _replay_one(self, candidate: HistoricalHammerObligation) -> HistoricalHammerReplayOutcome:
+        execution_key = self._execution_key(candidate)
+        try:
+            context = self._context(candidate, execution_key)
+            inputs = None
+            if (isinstance(self.executor, CurrentLegalIRHammerExecutor)
+                    and type(self.executor).__call__ is CurrentLegalIRHammerExecutor.__call__):
+                inputs = self.executor._select_inputs(candidate._checked_copy(), context)
+                execution_key = self._execution_key(candidate, inputs)
+                context = self._context(candidate, execution_key)
+            cached = self.cache.get(execution_key)
+            if cached is not None:
+                self._check_current_source(candidate, inputs)
+                return self._outcome(candidate, execution_key, cached, cache_hit=True)
+            result = self._execute_one(candidate, context, inputs)
+            self._check_current_source(candidate, inputs)
+            # Cache only the bounded receipt validated against the live route.
+            self.cache.put(execution_key, replace(result, route_result=None))
+            return self._outcome(candidate, execution_key, result, cache_hit=False)
+        except _HistoricalHammerRouteBindingError:
+            failure = ReplayFailureClass.RECEIPT_MISMATCH
+        except HistoricalHammerCacheIntegrityError:
+            failure = ReplayFailureClass.CACHE_INTEGRITY
+        except (LeaseTimeoutError, TimeoutError):
+            failure = ReplayFailureClass.TIMEOUT
+        except (LeaseCancelledError, concurrent.futures.CancelledError):
+            failure = ReplayFailureClass.CANCELLED
+        except Exception:
+            # Exception text may contain sensitive or nondeterministic output.
+            failure = ReplayFailureClass.EXECUTOR_ERROR
+        return self._failure_outcome(candidate, execution_key, failure)
 
     def _outcome(
         self,
@@ -1770,78 +1944,19 @@ class HistoricalHammerProofFeedbackReplay:
             else load_historical_hammer_obligations(inputs)
         )
         self.policy.validate_inventory(inventory)
+        inventory = replace(inventory, obligations=tuple(item._checked_copy() for item in inventory.obligations))
         outcomes: dict[str, HistoricalHammerReplayOutcome] = {}
-        pending: list[tuple[HistoricalHammerObligation, str]] = []
-        for candidate in inventory.obligations:
-            execution_key = self._execution_key(candidate)
-            try:
-                cached = self.cache.get(execution_key)
-            except HistoricalHammerCacheIntegrityError:
-                outcomes[candidate.content_address] = self._failure_outcome(
-                    candidate, execution_key, ReplayFailureClass.CACHE_INTEGRITY
-                )
-                continue
-            if cached is None:
-                pending.append((candidate, execution_key))
-            else:
-                outcomes[candidate.content_address] = self._outcome(
-                    candidate, execution_key, cached, cache_hit=True
-                )
         self._checkpoint(inventory, outcomes.values())
 
-        if pending:
+        if inventory.obligations:
             with concurrent.futures.ThreadPoolExecutor(
-                max_workers=min(self.policy.max_workers, len(pending)),
+                max_workers=min(self.policy.max_workers, len(inventory.obligations)),
                 thread_name_prefix="historical-hammer-replay",
             ) as pool:
-                futures = {
-                    pool.submit(self._execute_one, candidate, execution_key): (
-                        candidate,
-                        execution_key,
-                    )
-                    for candidate, execution_key in pending
-                }
+                futures = [pool.submit(self._replay_one, candidate) for candidate in inventory.obligations]
                 for future in concurrent.futures.as_completed(futures):
-                    candidate, execution_key = futures[future]
-                    try:
-                        result = future.result()
-                        self.cache.put(execution_key, result)
-                        outcome = self._outcome(candidate, execution_key, result, cache_hit=False)
-                    except _HistoricalHammerRouteBindingError:
-                        outcome = self._failure_outcome(
-                            candidate, execution_key, ReplayFailureClass.RECEIPT_MISMATCH
-                        )
-                    except HistoricalHammerCacheIntegrityError:
-                        outcome = self._failure_outcome(
-                            candidate,
-                            execution_key,
-                            ReplayFailureClass.CACHE_INTEGRITY,
-                        )
-                    except (LeaseTimeoutError, TimeoutError):
-                        outcome = self._failure_outcome(
-                            candidate,
-                            execution_key,
-                            ReplayFailureClass.TIMEOUT,
-                        )
-                    except (
-                        LeaseCancelledError,
-                        concurrent.futures.CancelledError,
-                    ):
-                        outcome = self._failure_outcome(
-                            candidate,
-                            execution_key,
-                            ReplayFailureClass.CANCELLED,
-                        )
-                    except Exception:
-                        # Exception text can contain source, solver output, a
-                        # temporary path, or other nondeterministic details.
-                        # Persist only this stable class.
-                        outcome = self._failure_outcome(
-                            candidate,
-                            execution_key,
-                            ReplayFailureClass.EXECUTOR_ERROR,
-                        )
-                    outcomes[candidate.content_address] = outcome
+                    outcome = future.result()
+                    outcomes[outcome.obligation_content_address] = outcome
                     self._checkpoint(inventory, outcomes.values())
 
         ordered = tuple(outcomes[key] for key in sorted(outcomes))

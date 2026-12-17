@@ -12,14 +12,13 @@ import hashlib
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence
 
 from ipfs_datasets_py.logic.hammers.process_lifecycle import (
     ProcessKind,
@@ -803,12 +802,17 @@ class HammerProofReconstructor:
             return self._isabelle_script(goal, selected_premises, backend_result)
         return self._generic_script(goal, selected_premises, backend_result)
 
-    def _itp_statement(self, goal: HammerGoal) -> str:
+    @staticmethod
+    def _itp_statement(goal: HammerGoal) -> str:
         metadata = goal.metadata or {}
         for key in ("itp_statement", "lean_statement", "coq_statement", "isabelle_statement"):
             if metadata.get(key):
                 return str(metadata[key])
         return str(goal.statement)
+
+    @staticmethod
+    def _lean_imports(goal: HammerGoal) -> str:
+        return str(goal.metadata.get("lean_imports") or "import Mathlib")
 
     def _lean_script(
         self,
@@ -820,7 +824,7 @@ class HammerProofReconstructor:
             f"-- {premise.name}: {premise.statement[:180].replace(chr(10), ' ')}"
             for premise in selected_premises
         )
-        imports = str(goal.metadata.get("lean_imports") or "import Mathlib")
+        imports = self._lean_imports(goal)
         tactic = str(goal.metadata.get("lean_hammer_tactic") or "aesop")
         return (
             f"{imports}\n\n"

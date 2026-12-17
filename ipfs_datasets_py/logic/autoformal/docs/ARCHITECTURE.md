@@ -365,6 +365,33 @@ retirement. Invalidation prevents a late producer from publishing over
 a replacement. These concurrency guarantees apply within the owning
 process.
 
+### Historical Hammer replay
+
+Use the [replay coordinator](../../../optimizers/logic_theorem_optimizer/legal_ir_proof_feedback_replay.py)
+with the current Hammer adapter to replay historical obligations. The
+adapter selects premises once per lookup, including a cache hit. It
+passes a separate copy of that selection to the router. The key binds
+the ordered statements, weights, names and metadata, the selected
+router policy when available and the trust root. Execution fingerprints
+and proof receipt IDs include the execution key. A custom detached
+executor must independently bind its inputs and echo the supplied
+execution fingerprint. The coordinator cannot inspect its private state.
+
+The [router](../../integration/reasoning/legal_ir_proof_router.py)
+compares returned goals with the selected statement, identifiers,
+proposition and reconstruction settings. A graph edge with a declared
+document digest needs the original document at dispatch and return,
+including on fallback routes and cached reuse. The edge position is
+one-based. Hashless legacy inputs retain their limited scope. A
+deterministic edge check alone cannot supply kernel feedback.
+
+Profile `strict-proof-boolean-authority-v9` requires a fresh execution
+after older profiles. Keep the original records. The cache preserves
+explicit refusals and checks the complete stored shape. Attached routes
+require matching receipt IDs and premise families before storage. An
+independent trusted executor still supplies the proof evidence. The
+local digest detects inconsistencies and does not authenticate a writer.
+
 ## Proof selection and source fingerprint replay
 
 `LegalProofCache` keeps verified CID reads separate from committed profile

@@ -287,6 +287,27 @@ occurrence. The governing edition, definition choices and independent
 legal reviews remain pending. Keep the original worksheet and producer
 identities when those inputs arrive.
 
+## Check the selected proof before replay or guidance
+
+For LIR-14, LIR-15 and LIR-22, use the
+[historical replay checks](ARCHITECTURE.md#historical-hammer-replay)
+on the original selected inputs. Changing an assumption previously
+reused a cached proof. Omitting the trust root or translation status
+from a stored refusal could also admit a training record. The new
+profile checks the assumptions before lookup, keeps negative results
+negative and rejects conflicting receipt aliases. Leave older records
+under their original profiles.
+
+A graph fallback could accept another document with an identical
+triple. The runner now checks the document across callbacks and the
+returned goal before generating guidance. Graph checks that need no
+native reconstruction can still use a synthetic goal name.
+
+The local replay selection passed 246 cases, including ordered premises,
+two trust roots, foreign edges, stale receipts and malformed cache
+records. These are fictional software checks. No historical corpus was
+executed and no new native proof or reviewed label was obtained.
+
 ## Replay measured feedback before writing
 
 LIR-22. The [four-arm comparison](ARCHITECTURE.md#replaying-a-four-arm-comparison)
@@ -722,7 +743,7 @@ statement and formula identity with the goal returned by Hammer. A syntax
 or contract flag cannot prove a generated graph edge. The graph route
 needs the source triple at the exact integer position. Historical replay
 compares positive summaries with their attached typed routes before
-caching. Its current profile is `strict-proof-boolean-authority-v5`.
+caching. That run used `strict-proof-boolean-authority-v5`.
 Keep older receipts with the sources and profiles that produced them.
 
 For LIR-20 and LIR-21, admission checks the same split snapshot used
