@@ -14,7 +14,11 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Final
 
-from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError
+from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
+    CanonicalContractError,
+    _freeze_json,
+    _thaw_json,
+)
 from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json, validate_cid
 
 
@@ -164,19 +168,10 @@ def _criteria(value: object) -> tuple[EqualityCriterion, ...]:
 def _frozen_details(value: object) -> Mapping[str, object]:
     if value is None:
         return MappingProxyType({})
-    if not isinstance(value, Mapping):
+    frozen = _freeze_json(value, "details")
+    if not isinstance(frozen, Mapping):
         raise CanonicalContractError("details must be an object")
-    frozen: dict[str, object] = {}
-    for key, item in value.items():
-        if not isinstance(key, str):
-            raise CanonicalContractError("details keys must be strings")
-        if isinstance(item, Mapping):
-            frozen[key] = dict(item)
-        elif isinstance(item, Sequence) and not isinstance(item, (str, bytes, bytearray)):
-            frozen[key] = list(item)
-        else:
-            frozen[key] = item
-    return MappingProxyType(frozen)
+    return frozen
 
 
 @dataclass(frozen=True, slots=True)
@@ -629,9 +624,23 @@ class TranslationReceipt:
             _optional_dag_cid(self.proof_evidence_cid, "proof_evidence_cid"),
         )
         object.__setattr__(self, "details", _frozen_details(self.details))
-        self._reject_undeclared_authority()
+        self._reject_undeclared_authority(spec)
 
-    def _reject_undeclared_authority(self) -> None:
+    def _reject_undeclared_authority(self, spec: TranslationDirectionSpec) -> None:
+        if (
+            spec.default_preservation_class is TranslationPreservationClass.UNSUPPORTED
+            and self.preservation_class is not TranslationPreservationClass.UNSUPPORTED
+        ):
+            raise CanonicalContractError(
+                "a catalogued unsupported direction must remain unsupported"
+            )
+        if (
+            spec.reconstruction_mode is ReconstructionMode.STRUCTURAL_REVIEW
+            and self.reconstruction_mode is not ReconstructionMode.STRUCTURAL_REVIEW
+        ):
+            raise CanonicalContractError(
+                "a catalogued structural review direction cannot be relabeled as reconstruction"
+            )
         if not preservation_class_may_claim(self.preservation_class, self.fidelity_claim):
             raise CanonicalContractError(
                 f"{self.preservation_class.value} cannot carry {self.fidelity_claim.value} fidelity"
@@ -682,12 +691,25 @@ class TranslationReceipt:
         ):
             raise CanonicalContractError("proof fidelity requires the proof equality criterion")
         if (
-            self.reconstruction_mode is ReconstructionMode.STYLE_PARAPHRASE
+            spec.direction_id == "PGIR-022-IR-CYCLE"
+            and self.fidelity_claim is FidelityClaim.SEMANTIC
+            and (
+                self.preservation_class is not TranslationPreservationClass.LOSSLESS
+                or self.source_cid != self.target_cid
+                or EqualityCriterion.EXACT_IR_CID not in self.equality_criteria
+                or EqualityCriterion.SEMANTIC_RECOMPILE not in self.equality_criteria
+            )
+        ):
+            raise CanonicalContractError(
+                "a semantic IR cycle requires lossless recompilation to the exact original IR"
+            )
+        if (
+            (spec.direction_class == "cnl" or self.reconstruction_mode is ReconstructionMode.STYLE_PARAPHRASE)
             and self.fidelity_claim is FidelityClaim.SEMANTIC
             and EqualityCriterion.SEMANTIC_RECOMPILE not in self.equality_criteria
         ):
             raise CanonicalContractError(
-                "paraphrase fidelity requires the semantic-recompile criterion"
+                "text fidelity requires the semantic-recompile criterion"
             )
         if self.preservation_class is TranslationPreservationClass.EQUISATISFIABLE and (
             self.fidelity_claim is FidelityClaim.PROOF and self.proof_evidence_cid is None
@@ -704,7 +726,7 @@ class TranslationReceipt:
         return {
             "authority_increase": False,
             "declared_loss": list(self.declared_loss),
-            "details": dict(self.details),
+            "details": _thaw_json(self.details),
             "direction_id": self.direction_id,
             "equality_criteria": [item.value for item in self.equality_criteria],
             "fidelity_claim": self.fidelity_claim.value,

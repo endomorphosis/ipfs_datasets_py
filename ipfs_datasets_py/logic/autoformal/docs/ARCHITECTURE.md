@@ -82,6 +82,33 @@ material cannot serve as the only independent process evidence. The
 kernel receipt also checks that acceptance and authority agree before
 the proof cache can reuse a result.
 
+## Check the evidence behind a comparison
+
+The [translation receipt](../../bridge/translation.py) keeps the catalog's
+unsupported and structural directions separate from reconstruction.
+A claim about controlled text requires the semantic recompilation
+criterion. For a successful IR cycle, require lossless preservation,
+the exact IR criterion and the same source and target IR identifiers.
+The [gate](../../bridge/recompilation.py) derives the decision from the
+recorded compiler and decompiler stages. Structural review leaves the
+successful measurements visible while withholding semantic admission.
+Receipt details are immutable. Export creates a detached JSON document.
+
+The [saved comparison](../../../../scripts/ops/legal_ir/summarize_legal_decoder_comparison.py)
+compares ordered projected input digests across hybrid arms and seeds
+for the challenge, held-out, regression, tuning and transfer panels.
+This includes normal readings with a disabled latent residual. Standalone
+baselines and deliberate challenge interventions keep their own checks.
+Matching projected inputs establishes a comparison condition. It gives
+no credit for source fidelity or learned performance.
+
+For local publication, the [release coordinator](../legal_release_coordinator_v1.py)
+rereads the linked bytes through its open descriptor after directory
+sync. The file generation must still match the selected directory entry.
+On failure it removes only its own link and preserves an independent
+replacement. This verifies the bytes at handoff. Consumers still check
+the published digests on later reads.
+
 ## Compare methods on the same evidence
 
 In `evaluate_complete_norm_retrieval_rankings`, source identity must agree

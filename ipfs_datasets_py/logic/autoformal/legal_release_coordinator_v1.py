@@ -135,13 +135,17 @@ def _publish_immutable_bytes(
                 raise OSError("incomplete release file write")
             stream.flush()
             os.fsync(stream.fileno())
+            descriptor = stream.fileno()
+            staged_generation = _artifact_generation(os.fstat(descriptor))
             stream.seek(0)
             if stream.read(len(payload) + 1) != payload:
                 raise OSError("staged release file bytes differ")
 
             if check_references is not None:
                 check_references()
-            _need(_entry_matches(directory, staged, identity), "staged release entry changed")
+            _need(_entry_matches(directory, staged, identity)
+                  and staged_generation == _artifact_generation(os.fstat(descriptor)),
+                  "staged release entry changed")
             try:
                 os.link(staged, name, src_dir_fd=directory, dst_dir_fd=directory,
                         follow_symlinks=False)
@@ -154,6 +158,18 @@ def _publish_immutable_bytes(
             if check_references is not None:
                 check_references()
             _need(_entry_matches(directory, name, identity), "publication entry changed")
+            # The inode can remain in place while its bytes change. Read from
+            # the held descriptor again, bypassing the staged read's buffer.
+            published_generation = _artifact_generation(os.fstat(descriptor))
+            _need(os.pread(descriptor, len(payload) + 1, 0) == payload, "publication bytes differ")
+            try:
+                linked_generation = _artifact_generation(
+                    os.stat(name, dir_fd=directory, follow_symlinks=False)
+                )
+            except FileNotFoundError as error:
+                raise ReleaseCoordinatorError("publication entry changed") from error
+            _need(published_generation == linked_generation == _artifact_generation(os.fstat(descriptor)),
+                  "publication entry changed during final readback")
         except BaseException as error:
             if linked:
                 try:

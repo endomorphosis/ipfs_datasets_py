@@ -772,3 +772,128 @@ def test_saved_l2_internal_consistency_without_independent_request(case):
     wire = {**cycle.to_dict(), **body, "result_cid": cid_for_dag_json(body)}
     with pytest.raises(CanonicalContractError):
         CanonicalSemanticRoundTripResult.from_dict(wire)
+
+
+def _measured_gate_for_receipt(source="Agency shall publish notice."):
+    gate = run_with_preservation(measured_parity_compiler_request(
+        source, request_id="receipt-replay", atom_vocabulary=_vocabulary(),
+    ))
+    assert gate.admitted and gate.receipt is not None
+    return gate
+
+
+@pytest.mark.parametrize("mode", list(ReconstructionMode))
+def test_complete_cycle_preserves_the_requested_kind_of_review(mode):
+    cycle = _measured_gate_for_receipt().roundtrip
+    gate = evaluate_semantic_recompilation_gate(cycle, reconstruction_mode=mode)
+    assert gate.reconstruction_mode is mode
+    assert cycle.status is OperationStatus.SUCCESS
+    if mode is ReconstructionMode.STRUCTURAL_REVIEW:
+        assert gate.admitted is False
+        assert gate.receipt is None and gate.fidelity_claim is FidelityClaim.NONE
+        assert gate.declared_loss == ("structural_review_only",)
+    else:
+        assert gate.admitted is True
+        assert gate.receipt.recompilation_cid == cycle.result_cid
+        assert gate.receipt.fidelity_claim is FidelityClaim.SEMANTIC
+    _assert_comparison_cid_matches_public_payload(gate)
+
+
+@pytest.mark.parametrize("change", [
+    "target", "preservation", "missing-recompile", "missing-identity", "unchanged",
+])
+def test_resealed_measured_cycle_receipt_requires_matching_ir_and_criteria(change):
+    from ipfs_datasets_py.logic.bridge.translation import TranslationReceipt
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
+
+    receipt = _measured_gate_for_receipt().receipt
+    wire = receipt.to_dict()
+    if change == "unchanged":
+        assert TranslationReceipt.from_dict(wire) == receipt
+        return
+    fields = receipt.identity_payload()
+    if change == "target":
+        permission = _measured_gate_for_receipt("Agency may publish notice.")
+        assert permission.l2_ir_cid != fields["target_cid"]
+        fields["target_cid"] = permission.l2_ir_cid
+    elif change == "preservation":
+        fields["preservation_class"] = TranslationPreservationClass.EQUISATISFIABLE.value
+    elif change == "missing-recompile":
+        fields["equality_criteria"] = [EqualityCriterion.EXACT_IR_CID.value]
+    else:
+        fields["equality_criteria"] = [EqualityCriterion.CANONICAL_RULE_SET.value,
+                                       EqualityCriterion.SEMANTIC_RECOMPILE.value]
+    updated = wire | fields | {"receipt_cid": cid_for_dag_json(fields)}
+    with pytest.raises(CanonicalContractError, match="IR cycle"):
+        TranslationReceipt.from_dict(updated)
+
+
+@pytest.mark.parametrize("change", [
+    "wrong-roundtrip", "different-receipt", "missing-receipt", "admission-bit", "label",
+    "comparison", "status", "evidence", "unsuccessful", "honest",
+])
+def test_recompilation_decision_is_bound_to_its_measured_result(change):
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError
+
+    gate = _measured_gate_for_receipt()
+    other = _measured_gate_for_receipt("Agency may publish notice.")
+    if change == "honest":
+        assert replace(gate).to_dict() == gate.to_dict()
+        return
+    if change == "unsuccessful":
+        gate = run_with_preservation(CompilerRequest(
+            "This paragraph contains no normative rule.", "incomplete", _vocabulary(),
+        ))
+        assert gate.admitted is False
+        edits = {"admitted": True}
+    else:
+        edits = {
+            "wrong-roundtrip": {"roundtrip": other.roundtrip},
+            "different-receipt": {"receipt": other.receipt},
+            "missing-receipt": {"receipt": None},
+            "admission-bit": {"admitted": 1},
+            "label": {"l2_ir_cid": other.l2_ir_cid},
+            "comparison": {"comparison_cid": other.comparison_cid},
+            "status": {"status": OperationStatus.ABSTAINED},
+            "evidence": {"equality_criteria": (EqualityCriterion.CANONICAL_RULE_SET,)},
+        }[change]
+    with pytest.raises(CanonicalContractError, match="measured"):
+        replace(gate, **edits).to_dict()
+
+
+def test_recompilation_export_detects_a_changed_failure_explanation():
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError
+
+    gate = run_with_preservation(CompilerRequest(
+        "This paragraph contains no normative rule.", "failure-trace", _vocabulary(),
+    ))
+    assert gate.admitted is False
+    _assert_comparison_cid_matches_public_payload(gate)
+    gate.differences[0]["kind"] = "foreign_explanation"
+    with pytest.raises(CanonicalContractError, match="measured"):
+        gate.to_dict()
+
+
+@pytest.mark.parametrize("boundary", ["export", "identity", "load", "in-memory"])
+def test_measured_receipt_does_not_share_nested_evidence(boundary):
+    from ipfs_datasets_py.logic.bridge.translation import TranslationReceipt
+
+    gate = _measured_gate_for_receipt()
+    original = gate.receipt
+    stable = original.receipt_cid
+    payload = original.to_dict()
+    loaded = TranslationReceipt.from_dict(payload)
+    assert stable == loaded.receipt_cid
+    if boundary == "in-memory":
+        with pytest.raises((TypeError, AttributeError)):
+            loaded.details["ir_differences"].append({"kind": "changed_modality"})
+    else:
+        target = {
+            "export": gate.to_dict()["receipt"],
+            "identity": original.identity_payload(),
+            "load": payload,
+        }[boundary]
+        target["details"]["ir_differences"].append({"kind": "changed_modality"})
+    assert gate.receipt.receipt_cid == loaded.receipt_cid == stable
+    assert gate.to_dict()["receipt"]["details"]["ir_differences"] == []

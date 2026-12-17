@@ -134,7 +134,7 @@ def saved_comparison(tmp_path, request):
             _write(run / name / f"challenge-{control}.json", report)
         _write(run / name / "dataset-transfer.json", {
             "generation": generation([{**prediction, "source_sha256": oov["source_sha256"]}],
-                                    checkpoint_pin, "normal", arm=arm),
+                                    checkpoint_pin, "normal", arm=arm, vectors=projected[:1] if arm else None),
             "metrics": {"decoded": int(exact), "abstained": int(not exact)},
         })
         scores[name] = {}
@@ -143,7 +143,8 @@ def saved_comparison(tmp_path, request):
             predictions[1].update(status="abstained", canonical_ir=None, reason="generation_length_limit")
             metrics = producer.score(predictions, rows, rows)
             _write(run / name / f"{panel}.json", {
-                "generation": generation(predictions, checkpoint_pin, "normal", arm=arm), "metrics": metrics,
+                "generation": generation(predictions, checkpoint_pin, "normal", arm=arm,
+                                         vectors=projected if arm else None), "metrics": metrics,
             })
             scores[name][panel] = {key: value for key, value in metrics.items() if key != "rows"}
     _write(run / "summary.json", {
@@ -269,6 +270,31 @@ def test_comparison_preserves_exact_vector_digest_under_saved_control(saved_comp
     report["generation"]["reports"][0]["rows"][0]["latent_sha256"] = changed
     _write(path, report)
     with pytest.raises(ValueError, match="saved challenge latent inputs differ"):
+        comparison.summarize(saved_comparison)
+
+
+@pytest.mark.parametrize(("name", "panel"), [
+    ("hybrid_facets-13", "challenge"),
+    ("source_facets-13", "challenge"),
+    ("hybrid_facets-13", "heldout"),
+    ("hybrid_facets-13", "regression"),
+    ("hybrid_facets-13", "tuning"),
+    ("hybrid_facets-13", "dataset-transfer"),
+])
+def test_comparison_refuses_different_projected_inputs_between_arms(saved_comparison, name, panel):
+    changed = comparison.digest([0.875] * 384)
+    changed_rows = [(panel, 0)]
+    if panel == "challenge" and name.startswith("hybrid"):
+        # Keep this branch's normal, rotation, and disable reports consistent.
+        changed_rows.extend([("challenge-rotated_latent", 1), ("challenge-disabled_latent", 0)])
+    for artifact, index in changed_rows:
+        path = saved_comparison / name / f"{artifact}.json"
+        report = _read(path)
+        report["generation"]["rows"][index]["latent_sha256"] = changed
+        report["generation"]["reports"][0]["rows"][index]["latent_sha256"] = changed
+        _write(path, report)
+
+    with pytest.raises(ValueError, match="projected inputs differ across comparison arms: " + panel):
         comparison.summarize(saved_comparison)
 
 

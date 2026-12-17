@@ -195,6 +195,21 @@ Original producer pins remain valid for their own historical reports.
 Regenerate fresh evidence under the current producers before use. These
 signed fictional checks grant no statutory review or model qualification.
 
+## Recheck measured reconstruction and publication evidence
+
+PGIR-022, LIR-21 and LIR-23. A [structural review](ARCHITECTURE.md#check-the-evidence-behind-a-comparison)
+of an otherwise successful cycle now abstains from semantic admission.
+The tests substitute a permission for an obligation, relabel an
+unsupported inverse, change the reported decision and edit nested
+receipt data. Independent evidence of correspondence to the original
+law is still required.
+
+Local tests also replace published bytes on the same inode and change
+the projected inputs of one saved decoder arm. The earlier broad
+translation run had 51 environment failures involving the research
+adapter and Torch libraries. The focused local checks use recorded
+fictional inputs. They do not run a model or qualify a statutory release.
+
 ## Verify the physical release against reviewed sources
 
 LIR-09, LIR-14 and LIR-21. V2 and both V3 transports previously accepted
