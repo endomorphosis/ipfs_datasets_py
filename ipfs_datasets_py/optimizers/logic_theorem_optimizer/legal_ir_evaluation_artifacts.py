@@ -1505,7 +1505,11 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     union population and the existing independent context policy are replayed.
     When supplied, bound_component_inputs is replayed by the existing consumer
     at every gate. Only its validated receipt and commitments are recorded.
-    The producer never receives the replay inputs.
+    The producer never receives the replay inputs. A source-bound single V3
+    TRAIN component supplies its own bound_component_inputs and independent
+    expected_bound_component_inputs_sha256 inside reviewed_training_context.
+    These replay through the existing rich-context consumer before dispatch
+    and at callback exit.
     Stored artifacts are historical observations. Generic cache retrieval does
     not replay current admission: any later eligibility use requires another
     canonical reviewed-consumer validation against current review inputs.
@@ -1699,8 +1703,12 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
                 "training_admission_inputs_sha256": payload["training_admission_inputs_sha256"],
                 "context_payload_sha256": structured.reviewed_context_inputs_sha256(payload),
                 "retrieved_example_ids": sorted({record["id"] for records in retrieval.values() for record in records})}
-        closed(inputs, ("binding", "training_rows", "split_manifest", "admission_inputs",
-                       "exposure_records", "query_rows", "retrieval_rows"), "reviewed TRAIN context inputs")
+        fields = {"binding", "training_rows", "split_manifest", "admission_inputs",
+                  "exposure_records", "query_rows", "retrieval_rows"}
+        source_replay = {"bound_component_inputs", "expected_bound_component_inputs_sha256"}
+        if admission_version == "v3" and type(inputs) is dict and source_replay.intersection(inputs):
+            fields.update(source_replay)
+        closed(inputs, fields, "reviewed TRAIN context inputs")
         require(snapshot(inputs["query_rows"]) == [{"id": row["id"], "source_text": row["source_text"]}
                 for row in row_copy] and snapshot(inputs["split_manifest"]) == manifest_copy,
                 "reviewed TRAIN context must bind the exact heldout source and common manifest")
