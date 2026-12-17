@@ -1174,3 +1174,30 @@ def test_offline_training_rank_batch_cli_refuses_ambiguous_requests(tmp_path, mo
         with pytest.raises(SystemExit):
             script.main(args)
         assert not dest.exists()
+
+
+def test_offline_training_rank_windows_opt_in_and_limit_override(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+
+    script = _module()
+    batch = tmp_path / "queries.json"
+    batch.write_text('{"queries":["record"]}')
+    dest = tmp_path / "answer.json"
+    calls = []
+    monkeypatch.setattr(script, "_load_train_split", lambda *_: object())
+    monkeypatch.setattr(uscode_ingest, "retrieve_uscode_training_ranks",
+                        lambda queries, **opts: calls.append(opts) or {"queries": []})
+    base = ["--graphrag-root", str(tmp_path), "--graphrag-revision", "91ca1838853ac82d7a12dd4ab47d9686f47667f9",
+            "--train-split", "inv", "0"*64, "split", "1"*64, "--retrieve-only", str(dest)]
+    opt = ["--rank-batch", str(batch)]
+    for args in [["--rank-windows"], ["--rank-max-rows", "1"],
+                 *[opt + ["--rank-max-rows", n] for n in ("0", "-1", "48000001", "yes", "3.4")]]:
+        with pytest.raises(SystemExit):
+            script.main(base + args)
+    assert not calls and not dest.exists()
+    assert script.main(base + opt + ["--rank-windows", "--rank-max-rows", "48000000"]) == 0
+    actual, = calls
+    assert actual["rerank_windows"] is True
+    assert actual["limits"].max_rows == 48_000_000 and actual["limits"].max_depth == 1
+    assert actual["limits"].max_bytes == 1200 * 1024**2 and actual["limits"].max_time_ms == 900_000

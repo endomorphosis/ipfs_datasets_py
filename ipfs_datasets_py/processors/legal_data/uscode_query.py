@@ -1137,6 +1137,35 @@ def _wire_key(key: str, family: str) -> tuple[str, str]:
     return pair
 
 
+def _best_term_window(occurrences, terms, *, max_chars=512):
+    """Maximize distinct query terms, then minimize normalized width and start.
+
+    Each posting stream contains (start, end, term) triples for nonoverlapping
+    tokens in source order. At each end only the latest start of each distinct
+    term matters. The oldest remaining start gives the shortest cover for that
+    end. Keeping the first tie also chooses the earliest matching interval.
+    """
+    from collections import OrderedDict
+    from heapq import merge
+
+    latest = OrderedDict()
+    score = (0, 0)
+    start = end = None
+    for left, right, term in merge(*(occurrences.get(k, ()) for k in sorted(set(terms)))):
+        if right - left > max_chars:
+            continue
+        latest[term] = left
+        latest.move_to_end(term)
+        while right - next(iter(latest.values())) > max_chars:
+            latest.popitem(last=False)
+        first = next(iter(latest.values()))
+        candidate = (len(latest), first - right)
+        if candidate > score:
+            start, end, score = first, right, candidate
+    return {"distinct_terms": score[0], "normalized_width": -score[1],
+            "normalized_start": start, "normalized_end": end}
+
+
 class _PublishedUscodeRows:
     """Direct-root, five-column Parquet layout emitted by uscode_hf_release.
 
@@ -1556,6 +1585,68 @@ class _PublishedUscodeRows:
 
     def hydrate(self, cids):
         return {hit["entry_cid"]: hit for hit in self.iter_hydrated_rows(cids)}
+
+    def rank_windows(self, panels, depth):
+        """Add bounded local evidence for fixed lists. Never re-score or extend a list."""
+        from .uscode_tokenizer import tokenize_legal_text
+
+        channels = []
+        wanted = defaultdict(set)
+        for i, panel in enumerate(panels):
+            ranks = (dict(panel["candidates"], rrf=panel["results"]) if "candidates" in panel
+                     else {"bm25": panel["results"]})
+            head = {key: [r["entry_cid"] for r in rows[:depth]] for key, rows in ranks.items()}
+            channels.append(head)
+            for cids in head.values():
+                for cid in cids:
+                    wanted[cid].add(i)
+
+        # One scan per shortlisted document, one window per (query, document),
+        # independent of how many channels nominated the same occurrence.
+        sources, windows = {}, {}
+        visits = tokens = 0
+        pairs = sum(map(len, wanted.values()))
+        maximum = 512
+        used, limits = self.engine.usage, self.engine.limits
+        used.check(limits, extra_rows=pairs)
+        used.charge(rows=pairs)
+        for doc in self.iter_hydrated_rows(set(wanted)):
+            cid = doc["entry_cid"]
+            selected = wanted[cid]
+            terms = set().union(*(panels[i]["terms"] for i in selected))
+            body = tokenize_legal_text(doc["text"], drop_stopwords=True)
+            _wire_check(not body.truncated, "truncated U.S. Code candidate tokenization")
+            used.check(limits, extra_rows=len(body.tokens))
+            used.charge(rows=len(body.tokens))
+            tokens += len(body.tokens)
+            positions = defaultdict(list)
+            for token in body.tokens:
+                if token.is_indexable and token.term in terms:
+                    positions[token.term].append((token.char_start, token.char_end, token.term))
+            for i in sorted(selected):
+                keys = panels[i]["terms"]
+                count = sum(len(positions.get(term, ())) for term in keys)
+                used.check(limits, extra_rows=count)
+                used.charge(rows=count)
+                visits += count
+                windows[i, cid] = _best_term_window(positions, keys, max_chars=maximum)
+            sources[cid] = {k: doc[k] for k in ("legal_id", "shard", "shard_sha256", "row_index",
+                                                 "record_sha256", "text_sha256")}
+            sources[cid]["normalized_sha256"] = content_sha256(body.normalized_text)
+            sources[cid]["normalized_characters"] = len(body.normalized_text)
+
+        for i, head in enumerate(channels):
+            output = panels[i]["window_ranks"] = {}
+            for key, cids in head.items():
+                rows = [dict(entry_cid=cid, prior_rank=j, **windows[i, cid]) for j, cid in enumerate(cids, 1)]
+                output[key] = sorted(rows, key=lambda r: (-r["distinct_terms"], r["normalized_width"]))
+        return {
+            "method": "distinct_terms_then_shortest_then_prior_rank/v1",
+            "depth": depth, "max_chars": maximum, "coordinates": "normalized_codepoints_half_open",
+            "candidate_text_scanned": bool(sources), "sources": sources, "document_count": len(sources),
+            "query_candidate_count": pairs, "tokens": tokens, "position_visits": visits,
+            "charged_rows": pairs + tokens + visits,
+        }
 
     def iter_hydrated_rows(self, cids, *, quote_keys=()):
         """Consume to exhaustion for the complete row membership check."""
@@ -1985,6 +2076,7 @@ class UscodeQueryClient:
         self, queries: Sequence[str], *, manifest: ArtifactDescriptor, top_k: int = DEFAULT_TOP_K,
         model_space: ModelSpace | None = None, candidate_k: int = 100, with_graph: bool = False,
         eligible_entry_cids: Sequence[str] | None = None, rank_only: bool = False,
+        rerank_windows: bool = False,
     ) -> dict[str, Any]:
         """Query the pinned U.S. Code export in a single budget.
 
@@ -2008,15 +2100,23 @@ class UscodeQueryClient:
         retrieval filter does not authorize training or prove split isolation.
 
         Set rank_only=True for up to 1,024 queries against the same release
-        and population. This returns occurrence CIDs and scores only. It never
-        reads corpus or graph shards, so it cannot attest text availability.
-        These rows require separate source verification before use as texts.
-        The ordinary hydrated result retains its 64-query limit.
+        and population. By default this returns occurrence CIDs and scores
+        without reading corpus or graph shards. Ordinary hydrated queries
+        retain their 64-query limit.
+
+        With rank_only and rerank_windows, read and verify the first
+        min(top_k, 20) candidates per channel, including fused results.
+        Return an additional stable ranking by distinct query terms within
+        512 normalized characters, then shortest cover. Source text stays
+        out of the reply. Neither offsets nor normalization hashes identify
+        raw source spans. Verify raw text before quoting or formalizing.
         """
         from .uscode_tokenizer import tokenize_terms
 
         if type(rank_only) is not bool:
             raise UscodeQueryInputError("rank_only must be boolean")
+        if type(rerank_windows) is not bool or (rerank_windows and not rank_only):
+            raise UscodeQueryInputError("rerank_windows must be boolean and requires rank_only")
         limit = 1024 if rank_only else 64
         if (not isinstance(queries, Sequence) or isinstance(queries, (str, bytes))
                 or not 1 <= len(queries) <= limit):
@@ -2079,6 +2179,9 @@ class UscodeQueryClient:
         if rank_only:
             details = {"schema": "uscode-published-ranks/v1", "rank_only": True, "text_hydrated": False,
                        "vector_input_binding_verified": False}
+            if rerank_windows:
+                details["schema"] = "uscode-published-window-ranks/v1"
+                details["window_profile"] = wire.rank_windows(panels, min(top_k, 20))
         else:
             selected = {h["entry_cid"] for panel in panels for h in panel["results"]}
             context = None

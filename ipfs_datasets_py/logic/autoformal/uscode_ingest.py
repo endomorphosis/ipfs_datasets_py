@@ -277,11 +277,21 @@ def _saved_diagnostic_queries(queries, receipts, source_resolver, release_id):
     return space, embed, evidence
 
 
+def training_rank_limits(*, max_rows: int = 24_000_000) -> Any:
+    """Offline rank batch limits. A larger scan must be explicitly requested."""
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryLimits
+
+    if type(max_rows) is not int or not 1 <= max_rows <= 48_000_000:
+        raise ValueError("max_rows must be an integer between 1 and 48000000")
+    return QueryLimits(max_rows=max_rows, max_shards=2048, max_bytes=1200 * 1024**2,
+                       max_time_ms=900_000, max_depth=1)
+
+
 def retrieve_uscode_training_ranks(
     queries: Sequence[str], *, repo_id: str, revision: str, release_root: Any, train_partitions: Any,
     fit_entry_cids: Sequence[str] | None = None, top_k: int = 10, candidate_k: int = 100,
     query_receipts: Sequence[dict] | None = None, query_source_resolver: Callable | None = None,
-    limits: Any | None = None,
+    limits: Any | None = None, rerank_windows: bool = False,
 ) -> dict[str, Any]:
     """Rank a frozen training population using only the local published index.
 
@@ -291,9 +301,10 @@ def retrieve_uscode_training_ranks(
     Supplying pinned diagnostic receipts adds hybrid search with no model calls.
     The caller owns query provenance, cross-split overlap checks and any later
     text verification. Rankings cannot establish legal meaning or admit labels.
+    With rerank_windows=True, scan the shortlisted training texts locally for
+    term proximity. The additional offsets are in normalized text only.
     """
     from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
-    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryLimits
 
     manifest = published_uscode_manifest(repo_id, revision)
     if manifest is None or release_root is None:
@@ -323,13 +334,12 @@ def retrieve_uscode_training_ranks(
     if query_receipts is not None:
         space, embedder, batch = _saved_diagnostic_queries(queries, query_receipts, query_source_resolver, release_id)
     if limits is None:
-        limits = QueryLimits(max_rows=24_000_000, max_shards=2048, max_bytes=1200 * 1024**2,
-                             max_time_ms=900_000, max_depth=1)
+        limits = training_rank_limits()
     client = UscodeQueryClient(_uscode_resolver(repo_id, revision, release_root, None),
                                query_embedder=embedder, limits=limits)
     page = client.published_search_many(
         queries, manifest=manifest, eligible_entry_cids=entries, model_space=space, rank_only=True,
-        top_k=top_k, candidate_k=candidate_k,
+        top_k=top_k, candidate_k=candidate_k, rerank_windows=rerank_windows,
     )
     if page["release_id"] != release_id:
         raise ValueError("ranking release changed")

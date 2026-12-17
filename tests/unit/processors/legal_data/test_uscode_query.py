@@ -2104,3 +2104,156 @@ def test_published_rank_only_rechecks_unstable_sequence_size(tmp_path):
     with pytest.raises(UscodeQueryInputError):
         client.published_search_many(Stale(["record"] * 1025), manifest=pin, rank_only=True)
     assert client.engine.usage.snapshot()["shards"] == 0
+
+
+def test_published_window_ranks_agree_with_exhaustive_normalized_intervals():
+    from ipfs_datasets_py.processors.legal_data.uscode_query import _best_term_window
+    from collections import defaultdict
+    import random
+
+    rng = random.Random(73451)
+    for length in (1, 9, 512):
+        for _ in range(150):
+            keys = ["a", "b", "c", "a"]
+            by_term, seq, pos = defaultdict(list), [], 0
+            for i in range(rng.randrange(15)):
+                left = pos + rng.randrange(1, 20 if length < 512 else 200)
+                pos = left + rng.randrange(1, 9)
+                word = rng.choice("abcd")
+                by_term[word].append((left, pos, word))
+                if word in keys:
+                    seq.append((left, pos, word))
+            expected = []
+            for i, (start, _, _) in enumerate(seq):
+                for j in range(i, len(seq)):
+                    end = seq[j][1]
+                    if end - start <= length:
+                        expected.append((-len({z[2] for z in seq[i:j+1]}), end - start, start, end))
+            neg, width, start, end = min(expected, default=(0, 0, None, None))
+            assert _best_term_window(by_term, keys, max_chars=length) == {
+                "distinct_terms": -neg, "normalized_width": width, "normalized_start": start,
+                "normalized_end": end,
+            }
+    gap = {"a": [(0, 1, "a")], "b": [(511, 512, "b")]}
+    assert _best_term_window(gap, ["a", "b"])["distinct_terms"] == 2
+    assert _best_term_window(gap, ["a", "b"], max_chars=511)["distinct_terms"] == 1
+
+
+@pytest.mark.parametrize("dense", [False, True])
+def test_published_window_ranks_preserve_scores_scope_usage_and_source_identity(tmp_path, dense):
+    from ipfs_datasets_py.processors.legal_data.uscode_tokenizer import normalize_legal_text
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryBudgetExhausted
+    from ipfs_datasets_py.retrieval.hf_graphrag.schema import content_sha256
+
+    root = tmp_path / "release"
+    pin = _published_export(root, vectors=dense, graph=True)
+    items = [f"sha256:{n:064x}" for n in (1, 2, 3)]
+    options = dict(manifest=pin, rank_only=True, top_k=3, candidate_k=3)
+    if dense:
+        options["model_space"] = _published_space()
+    queries = ["Record record 0", "record", "missing"]
+
+    def get(label, use, **limits):
+        client = _published_client(root, tmp_path / label, embedder=lambda *_: (1., 0.), **limits)
+        return client.published_search_many(queries, **options, rerank_windows=use)
+
+    before, after = get("before", False), get("after", True)
+    assert "window_profile" not in before and before["schema"] == "uscode-published-ranks/v1"
+    assert after["schema"] == "uscode-published-window-ranks/v1"
+    assert after["rank_only"] and not after["text_hydrated"] and "graph" not in after
+    assert not any(after[k] for k in ("training_qualified", "legal_authority", "proof_authority"))
+    info = after["window_profile"]
+    assert info["coordinates"] == "normalized_codepoints_half_open"
+    assert info["depth"] == 3 and info["max_chars"] == 512
+    assert info["candidate_text_scanned"] and info["document_count"] == len(info["sources"]) == 3
+    assert info["query_candidate_count"] == (9 if dense else 6)
+    assert info["charged_rows"] == info["tokens"] + info["position_visits"] + info["query_candidate_count"]
+    assert set(info["sources"]) == set(items)
+    for i, cid in enumerate(items):
+        source = info["sources"][cid]
+        raw = f"§ {552 + int(i == 2)}\r\n  Café  record {i}.  "
+        assert source["text_sha256"] == content_sha256(raw)
+        assert source["normalized_sha256"] == content_sha256(normalize_legal_text(raw))
+        assert "text" not in source and "normalized_text" not in source
+        assert source["row_index"] == i and source["shard"].startswith("data/corpus/")
+        assert source["legal_id"] == "usc:us:5:" + str(552 + int(i == 2))
+    for q, prior in zip(after["queries"], before["queries"], strict=True):
+        assert {k: v for k, v in q.items() if k != "window_ranks"} == prior
+        target = {**q["candidates"], "rrf": q["results"]} if dense else {"bm25": q["results"]}
+        assert q["window_ranks"].keys() == target.keys()
+        for method, orig in target.items():
+            window = q["window_ranks"][method]
+            assert sorted(v["prior_rank"] for v in window) == list(range(1, len(orig) + 1))
+            for hit in window:
+                assert hit["entry_cid"] == orig[hit["prior_rank"] - 1]["entry_cid"]
+                assert set(hit) == {"entry_cid", "prior_rank", "distinct_terms", "normalized_width",
+                                    "normalized_start", "normalized_end"}
+            if q["query"] == "missing":
+                assert all(r["normalized_start"] is r["normalized_end"] is None and r["distinct_terms"] == 0
+                           for r in window)
+            if q["query"] == "Record record 0":
+                assert window[0]["entry_cid"] == items[0] and window[0]["distinct_terms"] == 2
+                a = window[0]["normalized_start"]
+                b = window[0]["normalized_end"]
+                assert normalize_legal_text("§ 552\r\n  Café  record 0.  ")[a:b] == "record 0."
+            else:
+                assert [h["entry_cid"] for h in window] == [h["entry_cid"] for h in orig]
+    assert after["queries"][0]["window_ranks"]["bm25"][0]["prior_rank"] == 3
+    trace = after["fetch_trace"]
+    assert trace["route_justified"]
+    assert sum(f["relative_path"].startswith("data/corpus/") for f in trace["files"]) == 1
+    assert not any(f["relative_path"].startswith("data/graph_") for f in trace["files"])
+    rows = trace["budget_usage"]["rows"]
+    assert rows == before["fetch_trace"]["budget_usage"]["rows"] + 3 + info["charged_rows"]
+    assert get("exact", True, max_rows=rows)["queries"] == after["queries"]
+    with pytest.raises(QueryBudgetExhausted):
+        get("tight", True, max_rows=rows - 1)
+
+
+def test_published_window_ranks_no_expansion_no_text_on_empty_and_no_excluded_rows(tmp_path):
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="wrong_hydration")
+    client = _published_client(root, tmp_path / "cache")
+    options = dict(manifest=pin, rank_only=True, rerank_windows=True, top_k=1)
+    aliases = [f"sha256:{n:064x}" for n in (1, 2)]
+    selected = client.published_search_many(["record 0"], eligible_entry_cids=aliases, **options)
+    assert set(selected["window_profile"]["sources"]) == {aliases[1]}
+    assert selected["queries"][0]["window_ranks"]["bm25"][0]["entry_cid"] == aliases[1]
+    empty = client.published_search_many(["missing"], **options)
+    assert empty["queries"][0]["window_ranks"] == {"bm25": []}
+    assert not empty["window_profile"]["candidate_text_scanned"]
+    assert not any(f["relative_path"].startswith("data/corpus/") for f in empty["fetch_trace"]["files"])
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+    with pytest.raises(QueryIntegrityError):
+        client.published_search_many(["record"], **options)
+
+
+@pytest.mark.parametrize(("mode", "enabled"), [(False, True), (True, 1), (True, "yes"), (True, None)])
+def test_published_window_ranks_require_explicit_boolean_compact_mode_before_io(tmp_path, mode, enabled):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    root = tmp_path / "release"
+    pin = _published_export(root)
+    client = _published_client(root, tmp_path / "cache")
+    with pytest.raises(UscodeQueryInputError, match="rerank_windows"):
+        client.published_search_many(["record"], manifest=pin, rank_only=mode, rerank_windows=enabled)
+    assert not client.engine.fetch_trace()["files"]
+
+
+def test_published_window_ranks_refuse_tokenizer_truncation(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from ipfs_datasets_py.processors.legal_data import uscode_tokenizer
+    from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryIntegrityError
+
+    root = tmp_path / "release"
+    pin = _published_export(root)
+    original = uscode_tokenizer.tokenize_legal_text
+
+    def truncate(text, **kwargs):
+        record = original(text, **kwargs)
+        return replace(record, truncated=True) if "Café" in text else record
+
+    monkeypatch.setattr(uscode_tokenizer, "tokenize_legal_text", truncate)
+    client = _published_client(root, tmp_path / "cache")
+    with pytest.raises(QueryIntegrityError, match="truncated"):
+        client.published_search_many(["record"], manifest=pin, rank_only=True, rerank_windows=True)

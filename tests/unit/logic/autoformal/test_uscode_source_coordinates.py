@@ -853,3 +853,25 @@ def test_training_ranks_refuse_partial_content_group_before_opening_index(tmp_pa
         with pytest.raises(ReachedIndex):
             ingest.retrieve_uscode_training_ranks(["record"], fit_entry_cids=complete, **options)
     assert tuple(parts.binding_for(cid)["group_id"] for cid in ids) == tuple(group_ids)
+
+
+def test_training_ranks_window_reranking_retains_frozen_population(tmp_path, monkeypatch):
+    from tests.unit.processors.legal_data.test_uscode_query import _published_export, REPO_ID, PINNED_REVISION
+
+    snapshot = tmp_path / "release"
+    manifest = _published_export(snapshot)
+    ids = tuple(f"sha256:{i:064x}" for i in (1, 2))
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: manifest)
+    monkeypatch.setattr(ingest, "_training_population", lambda *_: (ids, {"split": "train"}))
+    options = dict(repo_id=REPO_ID, revision=PINNED_REVISION, train_partitions=object(), release_root=snapshot)
+    page = ingest.retrieve_uscode_training_ranks(["record 0"], rerank_windows=True, **options)
+    assert page["population"]["split"] == "train"
+    assert set(page["window_profile"]["sources"]) == set(ids)
+    assert page["queries"][0]["window_ranks"]["bm25"][0]["entry_cid"] == ids[0]
+    assert page["queries"][0]["results"][0]["entry_cid"] == ids[1]
+    assert page["query_embeddings_computed"] == 0 and not page["training_qualified"]
+    assert page["fetch_trace"]["limits"]["max_rows"] == 24_000_000
+    assert ingest.training_rank_limits(max_rows=48_000_000).max_rows == 48_000_000
+    for value in (0, True, 1., -3, 48_000_001):
+        with pytest.raises(ValueError, match="max_rows"):
+            ingest.training_rank_limits(max_rows=value)

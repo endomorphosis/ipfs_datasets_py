@@ -4,7 +4,8 @@
 Use --retrieve-only for a pinned occurrence export without compilation or
 queue activity. A saved query receipt enables hybrid ranking without inference.
 Use --similar-to-entry for cosine search from one stored occurrence vector.
-Use --rank-batch with --train-split to rank many local queries without loading text.
+Use --rank-batch with --train-split for local rankings. Only --rank-windows
+also reads shortlisted texts and adds normalized term proximity rankings.
 
 Retrieved documents are compiled. Failed jobs go to the accelerate supervisor
 todo loop and a Hugging Face todo package. They are not sent to the
@@ -274,7 +275,7 @@ def _save_retrieval(result, args):
 
 def _training_rank_batch(args):
     import hashlib
-    from ipfs_datasets_py.logic.autoformal.uscode_ingest import retrieve_uscode_training_ranks
+    from ipfs_datasets_py.logic.autoformal.uscode_ingest import retrieve_uscode_training_ranks, training_rank_limits
 
     def unique(pairs):
         obj = dict(pairs)
@@ -303,11 +304,16 @@ def _training_rank_batch(args):
         def resolver(artifact):
             return args.rank_sources / (artifact["sha256"] + ".txt")
 
+    options = {}
+    if args.rank_windows:
+        options["rerank_windows"] = True
+    if args.rank_max_rows is not None:
+        options["limits"] = training_rank_limits(max_rows=args.rank_max_rows)
     result = retrieve_uscode_training_ranks(
         data["queries"], repo_id=args.graphrag_repo_id, revision=args.graphrag_revision,
         release_root=args.graphrag_root, train_partitions=_load_train_split(args.train_split),
         fit_entry_cids=data.get("fit_entry_cids"), top_k=args.top_k or 10,
-        candidate_k=max(100, args.top_k or 0), query_receipts=receipts, query_source_resolver=resolver,
+        candidate_k=max(100, args.top_k or 0), query_receipts=receipts, query_source_resolver=resolver, **options,
     )
     return dict(result, batch_sha256=hashlib.sha256(raw).hexdigest())
 
@@ -340,6 +346,10 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
                         help="Combine BM25 with a saved GTE-small diagnostic query. No model is run.")
     parser.add_argument("--rank-batch", type=Path, metavar="JSON",
                         help="Local order and scores for queries over --train-split or its fit_entry_cids subset.")
+    parser.add_argument("--rank-windows", action="store_true",
+                        help="Also rank up to 20 hits per channel by term proximity in verified local text.")
+    parser.add_argument("--rank-max-rows", type=int, metavar="N",
+                        help="Row budget for --rank-batch including comparisons. Default 24000000, max 48000000.")
     parser.add_argument("--rank-receipt", action="append", nargs=2, metavar=("FILE", "SHA256"),
                         help="Replay saved GTE-small query vectors for --rank-batch. Repeat per receipt.")
     parser.add_argument("--rank-sources", type=Path, metavar="DIR",
@@ -378,8 +388,10 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
-    if args.rank_batch is None and (args.rank_receipt or args.rank_sources):
-        parser.error("--rank-receipt and --rank-sources require --rank-batch")
+    if args.rank_batch is None and (
+        args.rank_receipt or args.rank_sources or args.rank_windows or args.rank_max_rows is not None
+    ):
+        parser.error("--rank-receipt, --rank-sources, --rank-windows and --rank-max-rows require --rank-batch")
     if args.rank_batch is not None:
         from ipfs_datasets_py.logic.autoformal.uscode_ingest import published_uscode_manifest
         from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryEngineError
