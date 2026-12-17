@@ -7808,3 +7808,17 @@ realization and each application's theorem and ABI text. The existing
 final check still counts imports, Lake files and the binding manifest.
 Fictional controls exercise the exact byte limit and refusal one byte
 over it. Twelve accepted proof terms match their previous bytes.
+
+### Reject reported errors in reviewed Lean captures
+
+The reviewed Native owner checks both streams for compiler diagnostics
+through the existing Lean backend parser. A zero exit and a complete
+set of 30 empty-axiom reports had allowed an error in an authored
+capture. The current fresh build and retained replay refuse those
+captures. The reviewed producer and live callable checks also bind the
+diagnostic owner.
+
+Both signed-source regressions passed locally. The isolated suite
+additionally passed the retained positive and modal fixture cases.
+The installed-Lean admission check returned configuration_missing
+before executing Lean.

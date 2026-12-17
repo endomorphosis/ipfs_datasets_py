@@ -7789,6 +7789,66 @@ def test_reviewed_source_bound_native_replays_authored_packet_without_live_autho
         native.load_reviewed_source_bound_definition_realization_native_v2(changed_packet, *operands, **altered_pins)
 
 
+def test_reviewed_source_bound_native_reports_compile_failure_despite_zero_exit(
+        reviewed_source_bound_realization_native_control_v2, synthetic_compiler, tmp_path):
+    operands, options = reviewed_source_bound_realization_native_control_v2
+    prepared = operands[0]
+    stdout = reviewed_native_stdout_v2(prepared) + "error: authored compilation failure\n"
+    executable, calls = synthetic_compiler(prepared, stdout=stdout)
+    output = tmp_path / "authored-source-bound-compiler-error"
+    receipt = native.build_reviewed_source_bound_definition_realization_native_v2(
+        *operands, **options, lake_executable=str(executable), output_directory=output, timeout_seconds=12)
+    assert len(calls) == 1 and receipt["returncode"] == 0
+    assert len(receipt["theorem_axiom_dependencies"]) == 30
+    assert receipt["axiom_observations_passed"] is receipt["build_passed"] is False
+    assert receipt["kernel_proofs_checked"] is receipt["conditional_proofs_verified"] is False
+    assert receipt["axiom_observation_errors"] == ["reported Lean error or malformed diagnostic stream"]
+    assert (output / "stdout.txt").read_text(encoding="utf-8") == stdout
+
+
+def test_reviewed_source_bound_replay_rechecks_retained_compiler_diagnostics(
+        reviewed_source_bound_realization_native_control_v2, synthetic_compiler, monkeypatch, tmp_path):
+    operands, options = reviewed_source_bound_realization_native_control_v2
+    prepared = operands[0]
+    profiles = {key: options[key] for key in ("instance_identity_profile", "definition_application_profile")}
+    warning = "warning: authored diagnostic mentioning an error condition\n"
+    executable, calls = synthetic_compiler(prepared, stdout=reviewed_native_stdout_v2(prepared),
+        result_changes={"stderr": warning})
+    output = tmp_path / "authored-source-bound-compiler-warning"
+    receipt = native.build_reviewed_source_bound_definition_realization_native_v2(
+        *operands, **options, lake_executable=str(executable), output_directory=output, timeout_seconds=12)
+    assert receipt["build_passed"] is True
+    packet = reviewed_live_success_packet_v2(output)
+    reviewed_retained_no_tools_v2(monkeypatch)
+
+    def reopen(files):
+        return native.load_reviewed_source_bound_definition_realization_native_v2(files, *operands, **options,
+            expected_receipt_sha256=sha(dict(files)["build-receipt.json"]),
+            expected_packet_sha256=native.reviewed_source_bound_definition_realization_packet_sha256_v2(files, **profiles),
+            expected_binary_sha256=receipt["binary_sha256"],
+            observation_profile=native._REVIEWED_REPLAY_FICTIONAL)
+
+    assert reopen(packet)["retained_observations_consistent"] is True
+
+    # Model a historical authored observation whose status and diagnostic disagree.
+    # Rebind only the diagnostic's ordinary byte references in this fictional packet.
+    contents = dict(packet)
+    error_text = '{"severity":"error","data":"authored compilation failure"}\n'
+    raw = error_text.encode("utf-8")
+    contents["stderr.txt"] = raw
+    changed = deepcopy(receipt)
+    changed["stderr"] = error_text
+    changed["log_sha256"]["stderr.txt"] = sha(raw)
+    changed["log_bytes"]["stderr.txt"] = len(raw)
+    changed["reviewed_execution_evidence"]["raw_logs"]["stderr.txt"] = {"sha256": sha(raw), "bytes": len(raw)}
+    changed = contracts.seal_record({key: item for key, item in changed.items() if key not in {"record_cid", "cid_scope"}})
+    contents["build-receipt.json"] = native.reviewed_source_bound_definition_realization_receipt_bytes_v2(
+        changed, **profiles)
+    with pytest.raises(ValueError, match="retained exact preservation obligation/axiom reports differ"):
+        reopen(tuple(sorted(contents.items())))
+    assert len(calls) == 1
+
+
 def test_modal_source_bound_retained_packet_requires_explicit_profile_and_preserves_premises(
         tmp_path, synthetic_compiler, monkeypatch):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner

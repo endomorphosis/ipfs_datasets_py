@@ -325,7 +325,15 @@ def _owners():
             legal_pilot_lake, process, legal_corpus_shared_lake)
 
 
-def _observed_producer_pins(owners, manifest):
+def _reviewed_lean_diagnostics_owner():
+    from ..backends.kernel import lean
+
+    expected = Path(__file__).resolve().parents[1] / "backends/kernel/lean.py"
+    _need(Path(lean.__file__).resolve() == expected, "canonical Lean diagnostic owner required")
+    return lean
+
+
+def _observed_producer_pins(owners, manifest, *, reviewed=False):
     """Observe original producer custody without joining profile cache domains."""
     _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN,
           "native definition-use owner changed since import")
@@ -334,6 +342,11 @@ def _observed_producer_pins(owners, manifest):
     pins.update(owners[1]._pins())
     pins.update({str(Path(module.__file__).resolve()): _sha(Path(module.__file__).read_bytes())
                  for module in owners})
+    if reviewed:
+        diagnostics_path = Path(_reviewed_lean_diagnostics_owner().__file__).resolve()
+        diagnostics_pin = _sha(diagnostics_path.read_bytes())
+        _need(pins.setdefault(str(diagnostics_path), diagnostics_pin) == diagnostics_pin,
+              "reviewed Lean diagnostic producer pin collision")
     pins[str(Path(__file__).resolve())] = _SELF_PIN
     for path, expected in pins.items():
         _pin(expected, "native definition-use producer")
@@ -400,12 +413,13 @@ def _binary_recheck(binaries):
     return True
 
 
-def _axiom_observations(stdout, stderr, manifest, *, maximum_theorems=None):
+def _axiom_observations(stdout, stderr, manifest, *, maximum_theorems=None, reviewed=False):
     """Accept one exact Lean empty-axiom result per original qualified theorem.
 
     A normal Lake ``info: <generated-source>:line:column:`` prefix is allowed;
     arbitrary inline claims, stderr claims, unknown theorems and duplicates are
-    not proof observations. Complete captures remain separately retained.
+    not proof observations. Reviewed captures also require clean diagnostics
+    in both streams. Complete captures remain separately retained.
     """
     expected = manifest["conditional_theorems"]
     _need(type(expected) is list and
@@ -416,7 +430,10 @@ def _axiom_observations(stdout, stderr, manifest, *, maximum_theorems=None):
           "exact distinct conditional theorem obligations required")
     from .legal_corpus_lake import _empty_axiom_observations
 
-    return _empty_axiom_observations(stdout, stderr, expected)
+    dependencies, errors, passed = _empty_axiom_observations(stdout, stderr, expected)
+    if reviewed and _reviewed_lean_diagnostics_owner()._lean_error_diagnostics(stdout, stderr):
+        return dependencies, ["reported Lean error or malformed diagnostic stream", *errors[:63]], False
+    return dependencies, errors, passed
 
 
 def _observed_process_scope(lifecycle, pid, process):
@@ -748,7 +765,7 @@ def _build_validated_native(preparation, validated, *, replay,
                              and lifecycle.leader.pid == run.pid and lifecycle.cleanup_confirmed)
     axioms, axiom_errors, axiom_passed = _axiom_observations(
         run.stdout, run.stderr, {"conditional_theorems": theorems},
-        maximum_theorems=maximum_theorems)
+        maximum_theorems=maximum_theorems, reviewed=reviewed_type)
     passed = bool(run.ok and native_runtime and tuple(run.command) == command
                   and coverage and source_readback and unchanged and post_error is None
                   and not run.output_truncated and not run.workspace_limit_exceeded
@@ -2147,7 +2164,7 @@ def _reviewed_preservation_native_pins(owners, manifest, *, instance_identity_pr
     if instance_identity_profile is not None:
         _reviewed_preservation_native_manifest(manifest, shared, instance_identity_profile=instance_identity_profile)
     current = shared._reviewed_preservation_pins(shared._reviewed_preservation_owners())
-    pins = _observed_producer_pins(owners, manifest)
+    pins = _observed_producer_pins(owners, manifest, reviewed=True)
     for path, expected in current.items():
         _need(path not in pins or pins[path] == expected, "reviewed native producer pin collision")
         pins[path] = expected
@@ -2880,7 +2897,7 @@ def validate_reviewed_norm_preservation_native_receipt_v2(
           "retained diagnostics or truncation frame differs")
     axioms, errors, passed = _axiom_observations(run.stdout, run.stderr,
         {"conditional_theorems": manifest["preservation_obligations"]},
-        maximum_theorems=MAX_REVIEWED_PRESERVATION_THEOREMS)
+        maximum_theorems=MAX_REVIEWED_PRESERVATION_THEOREMS, reviewed=True)
     _need(passed is True and errors == receipt["axiom_observation_errors"] == []
           and axioms == receipt["theorem_axiom_dependencies"],
           "retained exact preservation obligation/axiom reports differ")
@@ -3413,7 +3430,8 @@ def _live_review_components(owners, reviewed_version):
           "explicit closed live review version required")
     if reviewed_version == 2:
         graph, admission, preservation = owners[4]._reviewed_preservation_owners()
-        return ((graph, admission, preservation, admission.norm, admission.content, admission.reader),
+        return ((graph, admission, preservation, admission.norm, admission.content, admission.reader,
+                 _reviewed_lean_diagnostics_owner()),
                 admission)
     graph, admission, preservation = owners[4]._reviewed_mixed_preservation_owners()
     _need(type(admission) is types.ModuleType, "original mixed review module required")
@@ -3427,7 +3445,8 @@ def _live_review_components(owners, reviewed_version):
     for name in ("_need", "_keys", "_sha"):
         _need(vars(legacy).get(name) is vars(legacy.norm).get(name),
               "mixed live legacy predicate binding changed: " + name)
-    direct = (graph, admission, preservation, legacy, legacy.norm, legacy.content, legacy.reader)
+    direct = (graph, admission, preservation, legacy, legacy.norm, legacy.content, legacy.reader,
+              _reviewed_lean_diagnostics_owner())
     if reviewed_version in (6, 7):
         from . import corpus_source_bindings
         _need(Path(corpus_source_bindings.__file__).resolve() ==
@@ -4052,7 +4071,7 @@ def _reviewed_mixed_preservation_native_pins(owners, manifest, *, instance_ident
         _reviewed_mixed_preservation_native_manifest(manifest, shared, instance_identity_profile=instance_identity_profile)
     _reviewed_mixed_native_policy(shared, **_reviewed_source_use_kwargs(instance_identity_profile))
     current = shared._reviewed_preservation_pins(shared._reviewed_mixed_preservation_owners())
-    pins = _observed_producer_pins(owners, manifest)
+    pins = _observed_producer_pins(owners, manifest, reviewed=True)
     for path, expected in current.items():
         _need(path not in pins or pins[path] == expected, "mixed native producer pin collision")
         pins[path] = expected
@@ -4439,7 +4458,7 @@ def _validate_reviewed_native_retained_domain(
           "retained diagnostics or truncation frame differs")
     axioms, errors, passed = _axiom_observations(run.stdout, run.stderr,
         {"conditional_theorems": manifest["preservation_obligations"]},
-        maximum_theorems=MAX_REVIEWED_PRESERVATION_THEOREMS)
+        maximum_theorems=MAX_REVIEWED_PRESERVATION_THEOREMS, reviewed=True)
     _need(passed is True and errors == receipt["axiom_observation_errors"] == []
           and axioms == receipt["theorem_axiom_dependencies"],
           "retained exact preservation obligation/axiom reports differ")
@@ -4694,7 +4713,7 @@ def _reviewed_source_bound_definition_realization_native_pins(owners, manifest, 
         definition_application_profile=None):
     selected = _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
     _reviewed_definition_realization_native_manifest(manifest, owners[4], source_bound=True, **selected)
-    pins = _observed_producer_pins(owners, manifest)
+    pins = _observed_producer_pins(owners, manifest, reviewed=True)
     for path, digest in manifest["bound_component_identity"]["producer_pins"].items():
         _need(pins.get(path) == digest, "source-bound native producer pin differs: " + path)
     key = (instance_identity_profile, definition_application_profile)
@@ -4710,7 +4729,7 @@ def _reviewed_definition_realization_native_pins(owners, manifest, *, instance_i
     if instance_identity_profile is not None or definition_application_profile is not None:
         _reviewed_definition_realization_native_manifest(manifest, shared, **_reviewed_realization_kwargs(instance_identity_profile, definition_application_profile))
     current = shared._reviewed_preservation_pins(shared._reviewed_mixed_preservation_owners())
-    pins = _observed_producer_pins(owners, manifest)
+    pins = _observed_producer_pins(owners, manifest, reviewed=True)
     for path, expected in current.items():
         _need(path not in pins or pins[path] == expected, "realization native producer pin collision")
         pins[path] = expected
@@ -5300,7 +5319,7 @@ def _reviewed_physical_definition_realization_native_pins(owners, manifest, *, i
     shared = owners[4]
     _reviewed_physical_definition_realization_native_manifest(manifest, shared, instance_identity_profile=instance_identity_profile,
         definition_application_profile=definition_application_profile, source_bound=source_bound)
-    pins = _observed_producer_pins(owners, manifest)
+    pins = _observed_producer_pins(owners, manifest, reviewed=True)
     current = shared._reviewed_preservation_pins(shared._reviewed_mixed_preservation_owners())
     if source_bound:
         for path, digest in manifest["bound_component_identity"]["producer_pins"].items():
