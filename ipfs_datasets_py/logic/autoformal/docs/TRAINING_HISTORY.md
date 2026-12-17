@@ -1,5 +1,42 @@
 # Training and experiment history
 
+## Copying unseen multiword actor and object spans
+
+At the existing 19,879-parameter size, trained two variants on the same
+132 replacement rows and 768 updates as the retained augmentation. The
+first removed the shared `slot` prefix and used diverse single tokens.
+The second used the same underlying letters, with one to three words in
+actor and object spans. Both used identical single-token action
+predicates, as required by the calendar compiler. Both kept the earlier
+tuning set, optimizer, paired initializations and source-only decoder.
+
+The independently authored 54-clause panel has 18 familiar single-token,
+18 unseen single-token and 18 unseen compound cases. Clocks, conditions,
+and waivers are matched across cohorts. The compound cases extend the
+unseen single-token actor and object heads and keep the action fixed.
+The scores count abstentions and require exact rules checked in Lean.
+
+| Training vocabulary | Seed 1729, all | Seed 1733, all | Unseen compound, 1729 / 1733 |
+| --- | ---: | ---: | ---: |
+| Retained shared-prefix augmentation | 14/54 | 13/54 | 0/18 and 0/18 |
+| Diverse single tokens | 23/54 | 21/54 | 0/18 and 0/18 |
+| Mixed actor and object phrase lengths | 34/54 | 26/54 | 12/18 and 9/18 |
+
+Mixed phrase lengths copied every role at the exact original offsets in
+51/54 cases for each seed. The retained controls reached 21/54 and
+26/54. The mixed arms reduced all-attempt normalized source edit loss
+from 0.786 to 0.455 and from 0.782 to 0.572, charging one per unverified
+output. The held-back 48-case retention panel used prediction-only
+checks. Its exact rules rose from 21 to 29 and from 20 to 23.
+
+Installed Lean checked 43 distinct learned formulas against independently
+authored propositions. A separate axiom-free control refused a proof
+that truncated an actor name. Detached readback recovered all 43 typed
+rules and 20 original wordings. The deterministic parser recovered all
+54 reference rules in its separate parser check. The models apply to
+fictional controlled clauses and remain experimental.
+[Local training, prediction, checked proofs and reverse outputs](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/multiword-role-augmentation-hs1kyBwB/HANDOFF-multiword-role-augmentation.json)
+
 ## Combining role augmentation with Lean feedback
 
 Kept four 19,879-parameter checkpoints frozen and fit detached modality

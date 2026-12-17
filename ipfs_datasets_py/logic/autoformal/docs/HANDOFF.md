@@ -86,6 +86,14 @@ more complete rules. The remaining errors concentrate in span copying
 and modality assignment under new vocabulary. Length shaping tied the
 fixed shortest-proof rule on the checked recipes.
 
+The [multiword role comparison](TRAINING_HISTORY.md#copying-unseen-multiword-actor-and-object-spans)
+kept the existing source-span profile and changed only the training
+role vocabulary. Mixed one- to three-word actor and object training
+recovered unseen compound spans on both seeds and raised verified
+full-rule coverage to 34/54 and 26/54. The earlier shared-prefix and
+single-token-only arms both abstained on all 18 compound cases. The
+compiler still requires atomic action predicates in this profile.
+
 ## Checked nested definitions on a fictional source component
 
 LIR-09, LIR-14 and LIR-21. The existing source-bound V2 realization
