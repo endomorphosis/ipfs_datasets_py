@@ -126,7 +126,7 @@ def main(argv=None) -> int:
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs
     from ipfs_datasets_py.duckdb_control.autoencoder_registry import AutoencoderRegistry
     from ipfs_datasets_py.logic.autoformal.autoencoder_router import agreement_census
-    from ipfs_datasets_py.logic.autoformal.learned_feedback import observe_checkpoint, attach_guidance
+    from ipfs_datasets_py.logic.autoformal.learned_feedback import _read_receipt, observe_checkpoint, attach_guidance
     from ipfs_datasets_py.logic.autoformal.supervisor_queue import enqueue_repairs, repair_packets
     from ipfs_accelerate_py.agent_supervisor.task_sources.database_task_source import DatabaseTaskSource
 
@@ -187,17 +187,31 @@ def main(argv=None) -> int:
         if trained["failed"] or len(trained["completed"]) != 1:
             print(json.dumps({"cycle": cycle_id, "stage": "training_failed", "receipt": str(directory / "training-owner.json")}), flush=True)
             return 1
-        worker = json.loads((directory / "training" / "receipt.json").read_bytes())
-        if worker["execution_mode"] != "native_training" or worker.get("promotion_performed"):
-            raise RuntimeError("unexpected worker execution or promotion")
-        candidate = trained["completed"][0]
-        model_identity = "sha256:" + candidate["candidate"]["sha256"]
+        # Resolve the registered completion even if the in-memory result
+        # could not read back its operation receipt.
+        completion = registry.get_run_completion(spec.run_id)
+        if completion is None:
+            raise RuntimeError("durable training completion is unavailable")
+        result = completion["run"]["result"]
+        if (result.get("job_spec_sha256") != spec.canonical_sha256
+                or result.get("execution_mode") != "native_training"
+                or result.get("promotion_performed") is not False):
+            raise RuntimeError("completed result differs from the selected training job")
+        worker_receipt = directory / "training" / "receipt.json"
+        worker_receipt_sha256 = result["worker_receipt_artifact"]["sha256"]
+        worker = _read_receipt(worker_receipt, worker_receipt_sha256)
+        if (worker.get("job_spec_canonical_sha256") != spec.canonical_sha256
+                or worker.get("execution_mode") != "native_training"
+                or worker.get("promotion_performed") is not False
+                or worker.get("optimizer_accepted_epochs") != result.get("optimizer_accepted_epochs")):
+            raise RuntimeError("worker receipt differs from the completed training result")
+        candidate = completion["candidate_version"]
+        model_identity = "sha256:" + candidate["artifact"]["sha256"]
     if code_identity() != source_identity:
         raise RuntimeError("compiler changed during cycle; restart before producing repair tasks")
     if hashlib.sha256(Path(training_cycle_inputs.__file__).read_bytes()).hexdigest() != input_helper_hash:
         raise RuntimeError("cycle input helper changed during training")
-    worker_receipt = directory / "training" / "receipt.json"
-    learned_feedback = observe_checkpoint(worker_receipt, hashlib.sha256(worker_receipt.read_bytes()).hexdigest())
+    learned_feedback = observe_checkpoint(worker_receipt, worker_receipt_sha256)
     if code_identity() != source_identity:
         raise RuntimeError("compiler changed during learned feedback; no repair tasks were produced")
     if hashlib.sha256(Path(training_cycle_inputs.__file__).read_bytes()).hexdigest() != input_helper_hash:
