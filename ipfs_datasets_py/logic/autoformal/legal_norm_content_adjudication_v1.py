@@ -512,6 +512,7 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
     "legal-bound-norm-component-preparation/v1",
     "legal-bound-norm-component-preparation/v2",
     "legal-corpus-source-review-blank-response-guide/v1",
+    "unsigned-title10-related-definition-review-addendum/v1",
     "legal-source-sampling-review-blank-guide/v1",
     "legal-corpus-legacy-source-response-template/v1",
     "legal-corpus-legacy-source-adjudication-template/v1",

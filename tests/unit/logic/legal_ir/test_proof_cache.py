@@ -2824,6 +2824,62 @@ def test_export_index_receipt_retains_serialized_snapshot_while_concurrent_clear
     assert cache.cids() == cache.profiles() == cache.source_digests() == ()
 
 
+@pytest.mark.parametrize("location", ("record", "new_json", "alias", "nested_inventory_entry"))
+def test_compatibility_export_refuses_cache_owned_record_paths(tmp_path: Path, location: str) -> None:
+    root = tmp_path / "cache"
+    cache = LegalProofCache(root=root)
+    record, _, receipt, _, context = _bound_record()
+    cache.put(record)
+    records = root / "records"
+    proof_path = records / f"{record.content_cid}.json"
+    committed = proof_path.read_bytes()
+    index = (root / "index.json").read_bytes()
+    if location == "record":
+        destination = proof_path
+    elif location == "new_json":
+        destination = records / "compatibility-index.json"
+    elif location == "alias":
+        alias = tmp_path / "proof-directory"
+        alias.symlink_to(records, target_is_directory=True)
+        destination = alias / proof_path.name
+    else:
+        destination = records / "subdirectory.json" / "index.json"
+
+    with pytest.raises(LegalProofCacheError, match="cache-owned proof records"):
+        cache.export_index_json_compat(destination)
+
+    assert list(records.iterdir()) == [proof_path]
+    assert proof_path.read_bytes() == committed
+    assert (root / "index.json").read_bytes() == index
+    reopened = LegalProofCache(root=root)
+    assert reopened.get_by_profile(record.profile).content_cid == record.content_cid
+    assert reopened.get(record.content_cid).theorem_receipt_results(
+        expected_context=context, obligation_id=receipt.obligation_id
+    ) == (receipt,)
+
+
+@pytest.mark.parametrize("destination_type", ("external_link", "separate_subdirectory"))
+def test_compatibility_export_keeps_cache_records_for_separate_snapshots(tmp_path: Path, destination_type: str) -> None:
+    root = tmp_path / "cache"
+    cache = LegalProofCache(root=root)
+    record = cache.put(_legal_artifact(), profile="legal-strict", jurisdiction="fictional")
+    proof_path = root / "records" / f"{record.content_cid}.json"
+    committed = proof_path.read_bytes()
+    if destination_type == "external_link":
+        external = tmp_path / "index-snapshot.json"
+        external.symlink_to(proof_path)
+    else:
+        external = root / "records" / "exports" / "index-snapshot.json"
+
+    receipt = cache.export_index_json_compat(external)
+
+    assert receipt["path"] == str(external)
+    assert not external.is_symlink()
+    assert _load_json(external)["record_cids"] == [record.content_cid]
+    assert proof_path.read_bytes() == committed
+    assert LegalProofCache(root=root).get_by_profile(record.profile) == record
+
+
 @pytest.mark.parametrize("first_access", ("profile", "source", "put", "export"))
 def test_exact_disk_cid_read_does_not_promote_historical_selection(
     tmp_path: Path, first_access: str

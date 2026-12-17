@@ -1244,8 +1244,11 @@ def unsigned_review_documents(tmp_path_factory, source_base, prepared, mixed_ret
         *(pytest.param(name, "sole-review-attachment",
             "whole_body_and_independent_process_evidence_required_for_each_review_obligation", id=name)
           for name in ("mixed-preparation", "mixed-worksheet", "adjudication", "applicability",
-                       "utf16", "utf32be", "duplicate-schema")),
+                       "utf16", "utf32be", "duplicate-schema", "title10-addendum")),
         pytest.param("mixed-worksheet", "supplemental", None, id="mixed-worksheet-with-process-evidence"),
+        pytest.param("title10-addendum", "supplemental", None, id="title10-addendum-with-process-evidence"),
+        pytest.param("title10-addendum", "definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed",
+                     id="title10-addendum-as-definition-use"),
         pytest.param("applicability", "definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed",
                      id="blank-applicability-as-definition-use"),
         pytest.param("worksheet", "supplemental", None, id="worksheet-with-process-evidence"),
@@ -1258,10 +1261,22 @@ def unsigned_review_documents(tmp_path_factory, source_base, prepared, mixed_ret
 )
 @pytest.mark.parametrize("domain", ("v2", "v3"))
 def test_review_preparation_does_not_substitute_for_independent_process_evidence(
-        sibling, v2_saved, mixed_case, unsigned_review_documents, body, placement, blocker, domain):
+        sibling, v2_saved, mixed_case, request, body, placement, blocker, domain):
     case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
     alias = "fixture:review-attachment:" + body
-    raw = unsigned_review_documents[body]
+    if body == "title10-addendum":
+        # Use the retained addendum's documentary wire identity with fictional
+        # content, independent of the historical worksheet corpus fixtures.
+        raw = norm._wire({
+            "schema": "unsigned-title10-related-definition-review-addendum/v1",
+            "scope": "Unsigned documentary navigation for a fictional review fixture.",
+            "authority": {"independent_reviews": 0, "accepted_definition_use_links": 0,
+                          "legal_admission": False, "training_mask": 0, "evaluation_gold_mask": 0},
+            "pending_definition_use_decisions": [{"status": "awaiting_independent_review",
+                                                  "definition_use_relation": None}],
+        })
+    else:
+        raw = request.getfixturevalue("unsigned_review_documents")[body]
     case["evidence"][alias] = raw
     reference = {"artifact_id": alias, "sha256": fixture.sha(raw)}
     if placement == "definition-use":

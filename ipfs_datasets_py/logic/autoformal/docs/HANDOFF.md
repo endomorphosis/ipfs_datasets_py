@@ -586,6 +586,17 @@ addendum, the failed experiment and the successful Lean run. Its SHA-256
 is `1eb8f76fe865e09bf0b382617af851cb14287952ce839dfc067253a978b2324f`.
 Training and gold masks remain zero pending independent review.
 
+The shared V2/V3 admission gate recognizes the unsigned Title 10 JSON
+addendum as documentary material. It cannot satisfy independent-process
+or definition-use evidence by itself. Four signed fictional cases
+reproduced false accepts before the fix. The six focused cases now pass,
+including both controls with a separate valid process record. The
+actual addendum remains unsigned and its two use decisions remain open.
+The complete 463-case admission suite passed after the original pinned
+worksheet fixture was temporarily materialized from the sparse checkout's
+Git object store. [Admission regression evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/title10-unsigned-addendum-admission-CEbZ1UoD/CLOSED-title10-unsigned-addendum-admission.json) and
+[full owning JUnit](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/title10-unsigned-addendum-admission-CEbZ1UoD/actual-full-owner.xml).
+
 ## Local checks on proof dispatch and review evidence
 
 For LIR-07, LIR-14 and LIR-23, a fourth condition or exception could
@@ -905,6 +916,15 @@ One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop
 Reload refuses conflicting explicit selections for the same source and profile before replacing any verified indexes. A single explicit selection in a partial legacy index also supplies its matching inferred selector. Other source selections and exact historical CID reads retain their behavior.
 
 The same 22 guarded local ordinary cases went from 18 passes and four expected failures to 22 passes. The four failures covered both explicit conflict orientations and both partial legacy selector layouts. Collection, call and JUnit order matched, with unchanged source fences and closed custody. [Qualification](/tmp/LegalIR-current-proof-index-consistency-VxbP2dUS/actual-proof-cache-index-consistency-ordinary22-local-closed.json)
+
+Compatibility snapshots now refuse destinations that would replace a
+proof record or enter the cache's record inventory, including aliases
+through a symlinked parent directory. Separate snapshot paths and the
+durable index export remain supported. The 324-case owning suite passed.
+Installed Lean also replayed a retained source-bound fictional proof.
+After refused writes, a cold cache reopened the exact record and reused
+its receipt under the original context.
+[Native replay and export evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/proof-cache-export-safety-bZ3RK9iQ/actual-native-record/CLOSED-native-record-survives-export.json)
 
 The reviewed graph adapter detaches its inputs once, then recomputes the same bounded commitment at both custody checkpoints without constructing more input copies. The source-bound input and producer checks remain separate. In a fictional V3 replay, the observed full-envelope snapshot count fell from five to one. Eight software cases passed across V2, V3 and source-bound V4, including the five existing custody mutations. The mixed release suite and its elapsed time remain unqualified.
 

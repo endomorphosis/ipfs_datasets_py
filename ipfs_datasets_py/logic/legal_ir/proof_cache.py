@@ -69,6 +69,7 @@ LEGAL_PROOF_BINDING_SCHEMA_VERSION: Final = "legal-proof-binding/v1"
 LEGAL_PROOF_CONTEXT_SCHEMA_VERSION: Final = "legal-proof-reuse-context/v1"
 LEGAL_PROOF_INDEX_SCHEMA_VERSION: Final = "legal-proof-index/v1"
 _CURRENT_LEAN_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v7"
+_RECORD_FILE_PATTERN: Final = "*.json"
 
 _PROFILE_RE: Final = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 _DIGEST_RE: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -1252,7 +1253,7 @@ class LegalProofCache:
         profile_index: dict[str, str] = {}
         source_index: dict[str, dict[str, str]] = {}
 
-        for path in sorted(records_dir.glob("*.json")):
+        for path in sorted(records_dir.glob(_RECORD_FILE_PATTERN)):
             record = self._load_record_file(path)
             if path != self._record_path(record.content_cid):
                 raise LegalProofIntegrityError(
@@ -1488,7 +1489,7 @@ class LegalProofCache:
         return snapshot
 
     def export_index_json_compat(self, path: Path | str | None = None) -> dict[str, Any]:
-        """Explicit legacy index.json export (DQK-067 compatibility only)."""
+        """Export a legacy index without replacing or adding proof record entries."""
 
         index_path = self._index_path()
         target = Path(path) if path is not None else index_path
@@ -1496,11 +1497,21 @@ class LegalProofCache:
             raise LegalProofCacheError(
                 "export_index_json_compat requires a path or cache root"
             )
-        writes_durable_index = (
-            index_path is not None
-            and target.name == index_path.name
-            and target.parent.resolve() == index_path.parent.resolve()
-        )
+        # Atomic replacement follows the parent path but replaces the final
+        # entry itself. Use the same parent for the guard and the actual write.
+        destination = target.parent.resolve() / target.name
+        writes_durable_index = False
+        if index_path is not None:
+            cache_dir = index_path.parent.resolve()
+            records_entry = cache_dir / "records"
+            records_dir = records_entry.resolve()
+            if destination in (records_entry, records_dir):
+                raise LegalProofCacheError("compatibility export cannot replace cache-owned proof records")
+            if destination.is_relative_to(records_dir):
+                first_entry = destination.relative_to(records_dir).parts[0]
+                if Path(first_entry).match(_RECORD_FILE_PATTERN):
+                    raise LegalProofCacheError("compatibility export cannot write cache-owned proof records")
+            writes_durable_index = destination == cache_dir / index_path.name
         disk_lock = self._disk_cache_lock(exclusive=True) if writes_durable_index else nullcontext()
         with self._lock, disk_lock:
             if writes_durable_index:
@@ -1511,10 +1522,10 @@ class LegalProofCache:
             payload = self._index_snapshot()
             payload.update(export_only=True, legacy_file_authoritative=False, owner_task_id="DQK-067")
             if writes_durable_index:
-                _atomic_write_json(target, payload)
+                _atomic_write_json(destination, payload)
                 self._disk_index_stamp = self._current_disk_index_stamp()
         if not writes_durable_index:
-            _atomic_write_json(target, payload)
+            _atomic_write_json(destination, payload)
         return {
             "path": str(target),
             "operation": "export_index_json_compat",
