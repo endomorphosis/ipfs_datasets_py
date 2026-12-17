@@ -193,46 +193,60 @@ def _phrase_in_text(text: str, phrase: str) -> bool:
     return f" {phrase.casefold()} " in f" {text.casefold()} "
 
 
-def _require_unambiguous_predicate_clauses(action: str, object_surface: str) -> None:
-    """Refuse parser-recognized clauses hidden inside the predicate."""
+def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str, str]]) -> None:
+    """Keep opaque actor and predicate surfaces separate from typed clauses."""
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        analyze_normative_sentence,
         extract_condition_details,
         extract_exception_details,
     )
 
-    predicate = f"{action} {object_surface}".rstrip()
-    for extract, kind in ((extract_condition_details, "condition"), (extract_exception_details, "exception")):
+    surfaces = dict(parts)
+    actor = surfaces["actor"]
+    action = surfaces["action"]
+    predicate = f"{action} {surfaces.get('object', '')}".rstrip()
+    # The full parser may keep "without" in a duty's actor or action.
+    # Permit that reading only when the whole original predicate survives.
+    literal_without = False
+    if "without" in sentence.casefold().split() and surfaces["modality"] == _MODAL_PHRASES["O"]:
+        norms = analyze_normative_sentence(sentence, "general")
+        literal_without = (
+            len(norms) == 1 and norms[0].get("deontic_operator") == "O"
+            and not norms[0].get("exceptions")
+            and norms[0].get("subject") == [sentence[:len(actor)]]
+            and norms[0].get("action") == [predicate]
+        )
+
+    for extract, qualifier in ((extract_condition_details, "condition"), (extract_exception_details, "exception")):
+        # Check the predicate alone as well. A longer clause in the rendered
+        # sentence can mask a nested match, including one across two atoms.
         for clause in extract(predicate):
             start = clause["clause_span"][0]
-            # Keep the predicate's leading verb in its explicit action role.
-            # Other matches must have their own typed clause, even across
-            # the boundary between action and object.
-            if start > 0:
+            kind = clause["clause_type"]
+            if start > 0 and not (kind == "without" and literal_without):
                 facet = "action" if start < len(action) else "object"
                 raise _UnsupportedQualifierSurface(
-                    facet, clause["clause_type"],
-                    message=f"opaque {kind} requires a separate typed {kind} facet",
+                    facet, kind, message=f"opaque {qualifier} requires a separate typed {qualifier} facet",
                 )
 
-def _require_unambiguous_subject_to(sentence: str, parts: list[tuple[str, str]]) -> None:
-    """Refuse an opaque phrase that recompilation extracts as a condition."""
-    if "subject to" not in sentence.casefold():
-        return
-
-    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_condition_details
-
-    for clause in extract_condition_details(sentence):
-        if clause["clause_type"] != "subject_to":
-            continue
-        offset = clause["clause_span"][0]
-        start = 0
-        for facet, surface in parts:
-            end = start + len(surface)
-            if start <= offset < end:
-                raise _UnsupportedQualifierSurface(
-                    facet, "subject_to", message="opaque subject-to clause requires a separate typed condition",
-                )
-            start = end + 1
+        for clause in extract(sentence):
+            kind = clause["clause_type"]
+            if kind == "without" and literal_without:
+                continue
+            offset = clause["clause_span"][0]
+            start = 0
+            for facet, surface in parts:
+                end = start + len(surface)
+                if start <= offset < end:
+                    # A subject-to clause changes scope even when it begins
+                    # inside an independently supplied typed qualifier.
+                    if kind == "subject_to" or facet in {"actor", "action", "object"}:
+                        raise _UnsupportedQualifierSurface(
+                            facet, kind, message=f"opaque {kind.replace('_', '-')} clause "
+                            f"requires a separate typed {qualifier}",
+                        )
+                    break
+                start = end + 1
 
 
 def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
@@ -327,7 +341,6 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
     if rule.object:
         _require_unambiguous_qualifier_surface(object_surface, "object")
         parts.append(("object", object_surface))
-    _require_unambiguous_predicate_clauses(action, object_surface)
 
     temporal = _temporal_not_already_in_object(rule)
     if temporal:
@@ -356,7 +369,7 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
     rendered = uppercase_initial + sentence[1:] + "."
     # An action ending in punctuation can split from the following object.
     _require_sentence_count(rendered, 1)
-    _require_unambiguous_subject_to(sentence + ".", parts)
+    _require_unambiguous_clause_boundaries(rendered, parts)
     _require_operative_clause(rendered, actor, rule.modality)
     return rendered
 

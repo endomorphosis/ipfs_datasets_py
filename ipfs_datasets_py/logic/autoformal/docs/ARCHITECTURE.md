@@ -45,6 +45,27 @@ fields even if the outer checksum is valid. A corrupt disk
 entry counts as a miss and can be recomputed. Older artifacts without
 a graph retain their existing format.
 
+## Bind reuse to immutable evidence
+
+The [proof cache](../../legal_ir/proof_cache.py) requires SHA-256 digests
+for the interpretation and each dependency in a current reuse context.
+Keep each original digest spelling. A historical entry with mutable
+revision labels remains readable for inspection and earns no coverage.
+
+The [reviewed-use tracker](../legal_norm_content_adjudication_v1.py)
+compares recognized U.S. Code provision identifiers in canonical form.
+It preserves each signed spelling and includes the identity parser in the
+producer pins. Overlapping spans from the same revision count as one use.
+Distinct subsections and disjoint spans can supply separate uses.
+
+The [training cycle](../../../../scripts/ops/legal_ir/run_autoformal_training_cycle.py)
+loads the worker receipt by the digest from the durable run completion.
+It checks the selected job, run, accepted epoch count and admission state
+before invoking feedback. A full checkpoint must match the registered
+artifact. A sparse run retains both the manifest and the reconstructed
+checkpoint identities. Compaction determines which one the registry
+stores. Either way the worker and coordinator must agree on both.
+
 ## Check saved dispositions before scoring
 
 The held-out comparison uses the same terminal check for ordinary
@@ -194,6 +215,13 @@ checks generated prose for hidden clauses, negated actors, reassigned
 modal heads and additional operative statements. Both rendering profiles
 keep their prior syntax. Reconstructing the same IR does not establish
 agreement with the original legal source.
+
+An opaque actor, action or object can introduce a clause at a word
+boundary. Check both the predicate and the rendered sentence. Preserve
+literal “without” in an affirmative duty only if the whole parser keeps
+the actor and predicate intact and identifies no exception. The legacy
+`if_compared` and `when_compared` atoms can share a spelling. Only exact
+independent recompilation can establish which atom survived.
 
 ## Temporal qualifiers and proof readiness
 

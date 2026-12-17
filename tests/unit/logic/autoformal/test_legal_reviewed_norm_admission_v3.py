@@ -426,6 +426,9 @@ def test_governing_definition_rejects_implication_instead_of_complete_equivalenc
     ('padded_edition', 'unpadded source identity'),
     ('padded_provision', 'unpadded source identity'),
     ('duplicate_repackage', 'logical source occurrence'),
+    ('usc_repackaged_alias', 'logical source occurrence'),
+    ('usc_alias_overlap', 'overlapping logical source'),
+    ('usc_malformed_alias', 'invalid U.S. Code provision identity'),
     ('overlapping_repackage', 'overlapping logical source'),
     ('repackaged_source_id', 'logical source occurrence'),
     ('overlapping_repackage_source_id', 'overlapping logical source'),
@@ -446,7 +449,11 @@ def test_reviewed_v3_raw_repackaging_and_artifact_labels_do_not_create_legal_use
         assess(sibling, case)
 
 
-@pytest.mark.parametrize('mutation', ['different_provision', 'different_release', 'different_edition', 'nonoverlapping_paragraphs', 'nonoverlapping_paragraphs_different_source_id'])
+@pytest.mark.parametrize('mutation', [
+    'different_provision', 'different_release', 'different_edition',
+    'nonoverlapping_paragraphs', 'nonoverlapping_paragraphs_different_source_id',
+    'usc_alias_disjoint', 'usc_distinct_subsection',
+])
 def test_reviewed_v3_distinct_legal_identities_and_nonoverlapping_uses_survive(sibling, mixed_case, mutation):
     case = mixed_case
     original, alternate = fixture.reviewed_repeated_permission_source_v2(case, mutation)

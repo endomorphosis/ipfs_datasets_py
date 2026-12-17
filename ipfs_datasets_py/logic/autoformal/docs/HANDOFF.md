@@ -159,6 +159,28 @@ proof. A saved generation marked complete requires a generated body
 followed by the recorded end token. These [evidence checks](ARCHITECTURE.md#check-saved-dispositions-before-scoring)
 do not authorize a legal interpretation or establish model quality.
 
+## Verify the inputs to proof reuse and training feedback
+
+LIR-02, LIR-14, LIR-22 and LIR-23. See the
+[reuse contract](ARCHITECTURE.md#bind-reuse-to-immutable-evidence).
+A changed label could count the same legal use twice. A mutable revision
+could support proof reuse. A correctly hashed worker receipt could name
+another checkpoint or run. The checks now bind these decisions to the
+canonical provision, exact revision digests and registered completion.
+Tests cover full, sparse and compacted checkpoints without starting a job.
+
+Both controlled prose profiles now decline opaque actors and predicates
+that add a condition or exception. A whole-sentence control retains
+“file notice without authorization” as a duty when the parser keeps the
+entire predicate. A historical qualifier alias still renders but fails
+the exact reverse check under its original vocabulary.
+
+An isolated Lean cache fixture used three native commands for its cold
+check and zero for replay and mismatch checks after correction of a stale
+fixture pin. The original refusal remains on record. The integrated
+checks exercise local software. Signed statutory review, managed SQL,
+new model training and proof authority remain separate.
+
 ## Keep signed source evidence with the selected rows
 
 LIR-02, LIR-20 and LIR-21. The [admission and evaluation checks](ARCHITECTURE.md#check-the-source-used-by-admission-and-evaluation)

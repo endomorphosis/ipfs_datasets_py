@@ -1221,6 +1221,63 @@ def test_new_runtime_helper_and_contract_tests_are_protected(runner):
             "tests/unit/logic/test_autoformal_campaign_learned_feedback.py"}.issubset(PROTECTED)
 
 
+def _complete_authored_cycle_training(runner, registry, spec, *, inconsistency=None):
+    """Commit fixture metadata using the real coordinator-owned registry boundary."""
+    candidate = registry.verify_artifact(runner.descriptor(asdict(spec.base_checkpoint)))
+    receipt_path = Path(spec.output_directory) / "receipt.json"
+    receipt_path.parent.mkdir()
+    receipt = {
+        "schema_version": "autoencoder-training-worker-receipt-v1",
+        "job_id": spec.job_id,
+        "run_id": spec.run_id,
+        "job_spec_canonical_sha256": spec.canonical_sha256,
+        "job_spec": spec.to_dict(),
+        "execution_mode": "native_training",
+        "admitted": False,
+        "promotion_performed": False,
+        "use_sample_memory": False,
+        "candidate": candidate,
+        "candidate_storage": spec.candidate_storage,
+        "candidate_materialized_checkpoint": runner.descriptor(candidate),
+        "optimizer_accepted_epochs": 0,
+        "training_report": {"accepted_epochs": 0},
+    }
+    if inconsistency == "registered-foreign-checkpoint":
+        receipt["candidate"] = dict(candidate, sha256="d" * 64)
+    elif inconsistency == "registered-size":
+        receipt["candidate"] = dict(candidate, bytes=candidate["bytes"] + 1)
+    elif inconsistency == "registered-job":
+        receipt["job_id"] = "fixture:another-job"
+    elif inconsistency == "registered-run":
+        receipt["run_id"] = "fixture:another-run"
+    elif inconsistency == "registered-count-bool":
+        receipt["optimizer_accepted_epochs"] = False
+    elif inconsistency == "registered-report-count":
+        receipt["training_report"]["accepted_epochs"] = 1
+    elif inconsistency == "registered-admitted":
+        receipt["admitted"] = True
+    runner.write_record(receipt_path, receipt)
+    receipt_artifact = registry.stage_artifact(receipt_path)
+    result = {
+        "admitted": False,
+        "promotion_performed": False,
+        "execution_mode": "native_training",
+        "job_spec_sha256": spec.canonical_sha256,
+        "optimizer_accepted_epochs": 0,
+        "worker_receipt_artifact": receipt_artifact,
+        "checkpoint_storage": "full_json",
+        "candidate_storage": spec.candidate_storage,
+        "candidate_materialized_checkpoint": runner.descriptor(candidate),
+    }
+    if inconsistency == "registered-result-count-bool":
+        result["optimizer_accepted_epochs"] = False
+    lease = registry.claim_run("claim-fixture-feedback", spec.run_id, "fixture-worker")["lease"]
+    completed = registry.complete_run("complete-fixture-feedback", lease, candidate, result)
+    terminal = {**completed, "candidate": candidate,
+                "worker_receipt_artifact": receipt_artifact, "result": result}
+    return terminal, receipt_path, receipt
+
+
 @pytest.mark.parametrize("problem", ["helper_before_dispatch", "compiler_after_selection", "helper_after_selection", "compiler_during_census"])
 def test_cycle_source_guards_stop_dispatch_or_repair_mutation(tmp_path, monkeypatch, runner, problem):
     """Injected control-flow receipts are never native execution evidence."""
@@ -1256,12 +1313,8 @@ def test_cycle_source_guards_stop_dispatch_or_repair_mutation(tmp_path, monkeypa
         assert problem != "helper_before_dispatch", "changed helper reached dispatch"
         current = specs[0]
         dispatches.append(current)
-        output = Path(current.output_directory)
-        output.mkdir()
-        (output / "receipt.json").write_text(json.dumps({"execution_mode": "native_training", "promotion_performed": False,
-            "optimizer_accepted_epochs": 0, "training_report": {}}))
-        return {"failed": [], "completed": [{"candidate": {"sha256": current.base_checkpoint.sha256,
-            "bytes": current.base_checkpoint.bytes}, "version_id": "synthetic-no-training-version"}]}
+        completed, _, _ = _complete_authored_cycle_training(runner, registry, current)
+        return {"failed": [], "completed": [completed]}
 
     class FakeSource:
         def __init__(self, *args, **kwargs):
@@ -4536,3 +4589,120 @@ def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path, changed_end
         "current_training_authority_supplied_by_complete_preparation": True,
         "historical_positive_authority_replayed": False, "weights_or_optimizer_loaded": False,
         "retired_information_unlearned": False, "qualified": False, "corpus_admitted": False}
+
+@pytest.mark.parametrize("mode", (
+    "unchanged", "changed-metrics", "changed-training-job", "recovered",
+    "registered-foreign-checkpoint", "registered-size", "registered-job", "registered-run",
+    "registered-count-bool", "registered-result-count-bool", "registered-report-count",
+    "registered-admitted",
+))
+def test_cycle_learned_feedback_uses_the_durable_worker_receipt(tmp_path, monkeypatch, runner, mode):
+    from ipfs_datasets_py.logic.autoformal import learned_feedback
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_coordinator
+
+    original = _spec(tmp_path / "input")
+    template = tmp_path / "job.json"
+    template.write_text(json.dumps(original.to_dict()))
+    runtime = tmp_path / "runtime"
+    database = tmp_path / "never-opened-queue.duckdb"
+    durable = {}
+    observations = []
+
+    class ReachedFeedbackBoundary(Exception):
+        pass
+
+    def complete_authored_training(registry, specs, **kwargs):
+        spec, = specs
+        terminal, receipt_path, receipt = _complete_authored_cycle_training(
+            runner, registry, spec, inconsistency=mode)
+        durable.update(path=receipt_path, digest=terminal["worker_receipt_artifact"]["sha256"])
+
+        # Retain exactly the same candidate identity while the mutable receipt
+        # offers different training provenance or metrics after registration.
+        if mode == "changed-metrics":
+            receipt.update(optimizer_accepted_epochs=1, training_report={"accepted_epochs": 1})
+        elif mode == "changed-training-job":
+            receipt["job_spec"] = {**spec.to_dict(), "job_id": "fixture:different-training-job"}
+        if mode.startswith("changed-"):
+            receipt_path.write_text(json.dumps(receipt))
+
+        if mode == "recovered":
+            terminal = {"run_id": spec.run_id, "job_id": spec.job_id, "status": "completed",
+                        "completion_receipt_resolved": False, "result": terminal["result"]}
+        return {"completed": [terminal], "failed": []}
+
+    def observe(path, expected_sha256):
+        observations.append((path, expected_sha256))
+        learned_feedback._read_receipt(path, expected_sha256)
+        raise ReachedFeedbackBoundary
+
+    monkeypatch.setattr(autoencoder_training_coordinator, "run_training_jobs", complete_authored_training)
+    monkeypatch.setattr(learned_feedback, "observe_checkpoint", observe)
+    argv = ["--accelerate-root", str(tmp_path), "--job-template", str(template),
+            "--database", str(database), "--runtime-root", str(runtime)]
+    if mode.startswith("registered-"):
+        with pytest.raises(RuntimeError, match="worker receipt differs from the completed training result"):
+            runner.main(argv)
+        assert observations == []
+        assert hashlib.sha256(durable["path"].read_bytes()).hexdigest() == durable["digest"]
+    elif mode.startswith("changed-"):
+        with pytest.raises(ValueError, match="worker receipt integrity mismatch"):
+            runner.main(argv)
+        assert observations == []
+        assert hashlib.sha256(durable["path"].read_bytes()).hexdigest() != durable["digest"]
+    else:
+        with pytest.raises(ReachedFeedbackBoundary):
+            runner.main(argv)
+        assert observations == [(durable["path"], durable["digest"])]
+    assert not database.exists()
+    assert not (durable["path"].parents[1] / "learned-feedback.json").exists()
+
+@pytest.mark.parametrize("storage", ["full", "manifest", "compacted"])
+@pytest.mark.parametrize("change", [
+    None, "receipt-storage", "result-storage", "candidate", "materialized",
+    "materialized-float", "worker-manifest", "compaction", "result-size", "storage-profile",
+])
+def test_cycle_joins_registered_checkpoint_and_materialized_bytes(tmp_path, runner, storage, change):
+    sparse = storage != "full"
+    compacted = storage == "compacted"
+    spec = replace(_spec(tmp_path / "job"), capture_sparse_patches=sparse,
+                   candidate_storage="sparse" if sparse else "full")
+    manifest = {"sha256": "a" * 64, "bytes": 129}
+    materialized = {"sha256": "b" * 64, "bytes": 4096}
+    registered = dict(manifest if storage == "manifest" else materialized)
+    fields = dict(candidate_storage=spec.candidate_storage, admitted=False,
+                  promotion_performed=False, optimizer_accepted_epochs=0,
+                  execution_mode="native_training")
+    receipt = dict(fields, job_id=spec.job_id, run_id=spec.run_id,
+                   job_spec_canonical_sha256=spec.canonical_sha256,
+                   training_report={"accepted_epochs": 0},
+                   candidate=dict(manifest if sparse else materialized, path="worker-owned"),
+                   candidate_materialized_checkpoint=dict(materialized))
+    result = dict(fields, job_spec_sha256=spec.canonical_sha256, checkpoint_storage="full_json",
+                  candidate_materialized_checkpoint=dict(materialized))
+    if sparse:
+        result.update(worker_candidate_artifact=dict(manifest), sparse_compaction_performed=compacted,
+                      checkpoint_storage="full_json" if compacted else "sparse_manifest")
+    if change is None:
+        runner._check_completed_worker(spec, result, registered, receipt)
+        return
+    if change == "receipt-storage":
+        receipt["candidate_storage"] = "full" if sparse else "sparse"
+    elif change == "result-storage":
+        result["candidate_storage"] = "full" if sparse else "sparse"
+    elif change == "candidate":
+        receipt["candidate"]["sha256"] = "c" * 64
+    elif change == "materialized":
+        receipt["candidate_materialized_checkpoint"]["sha256"] = "c" * 64
+    elif change == "materialized-float":
+        result["candidate_materialized_checkpoint"]["bytes"] = 4096.0
+    elif change == "worker-manifest":
+        result["worker_candidate_artifact"] = dict(materialized)
+    elif change == "compaction":
+        result["sparse_compaction_performed"] = int(compacted)
+    elif change == "storage-profile":
+        result["checkpoint_storage"] = "full_json" if storage == "manifest" else "sparse_manifest"
+    elif change == "result-size":
+        registered["bytes"] = float(registered["bytes"])
+    with pytest.raises(RuntimeError, match="worker receipt|sparse|registered candidate"):
+        runner._check_completed_worker(spec, result, registered, receipt)
