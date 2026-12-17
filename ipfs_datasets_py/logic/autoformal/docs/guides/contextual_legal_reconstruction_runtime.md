@@ -97,6 +97,14 @@ inputs to that owner. Its rendered text is a measurable baseline, not a trained
 original-prose decoder. The semantic checkpoint is not relabelled as a prose
 checkpoint.
 
+The flat source compiler withholds a rule when its subject contains
+coordination the single-actor field cannot preserve. An exact institutional
+name such as “Department of Parks and Recreation” can remain one actor.
+An offered vocabulary alias cannot replace explicit alternatives or
+separately identified actors. In explicit partial mode, the affected rule is
+omitted in full, its source span is reported, and independent supported rules
+remain eligible for reconstruction.
+
 ## Explicit interfaces and original asset selection
 
 `ipfs_datasets_py.logic.formalization.autoencoder.contextual_legal_ir_runtime`

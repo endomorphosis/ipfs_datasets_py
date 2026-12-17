@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-typed-calendar-boundaries/v11"
-"""Version typed action bounds and abstention on unresolved approval scope."""
+ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-typed-calendar-boundaries/v12"
+"""Version the flat projection's refusal of unrepresented actor coordination."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -142,6 +142,10 @@ TYPED_DEONTIC_COMPILER_CONFIG_CID: Final = cid_for_dag_json(_CONFIG_PAYLOAD)
 del _CONFIG_PAYLOAD
 
 _TOKEN_RE: Final = re.compile(r"[a-z0-9]+")
+_ACTOR_CONNECTIVE_RE: Final = re.compile(r"\b(?:and|or|nor)\b")
+_EXPLICIT_ACTOR_COORDINATION_RE: Final = re.compile(
+    r"\b(?:or|nor|both|either|neither|each|respectively)\b|\band\s+(?:the|a|an)\b"
+)
 _ALLOWED_REQUEST_CONFIG: Final = frozenset({"document_type"})
 _SUPPORTED_NORM_TYPES: Final = frozenset({"", "obligation", "duty", "permission", "prohibition"})
 _UNREPRESENTED_SEMANTIC_FIELDS: Final = (
@@ -438,6 +442,27 @@ def _readable_atom_key(atom: str) -> str:
     return _clean_text(atom.replace("_", " ")).casefold()
 
 
+def _unrepresented_actor_coordination(
+    value: object, selected_actor: str, actor_vocabulary: Sequence[str],
+) -> bool:
+    """Keep explicit coordinated subjects outside the flat single-actor IR."""
+    name = _readable_atom_key(" ".join(_flatten_strings(value))).removeprefix("the ")
+    parts = _ACTOR_CONNECTIVE_RE.split(name)
+    if len(parts) == 1:
+        return False
+    # A complete institutional name may contain a conjunction. Retaining
+    # that name is safe only when the projection kept its complete surface
+    # and there is no evidence of distinct actors under the connective.
+    if _EXPLICIT_ACTOR_COORDINATION_RE.search(name):
+        return True
+    if name != _readable_atom_key(selected_actor).removeprefix("the "):
+        return True
+    known_names = {
+        _readable_atom_key(atom).removeprefix("the ") for atom in actor_vocabulary
+    }
+    return all(part.strip() in known_names for part in parts)
+
+
 def _named_calendar_atom_key(atom: str) -> str:
     """Treat the comma before a named date's year as presentation punctuation."""
     return re.sub(r",\s*(?=\d{4}$)", " ", _readable_atom_key(atom))
@@ -638,7 +663,16 @@ def _project_legal_norms(
                     if not _has_opaque_minimum_duration(atom)
                 )
 
-        actor = _best_atom(data.get("actor"), vocabulary.actors)
+        actor_text = data.get("actor")
+        actor = _best_atom(actor_text, vocabulary.actors)
+        if _unrepresented_actor_coordination(actor_text, actor, vocabulary.actors):
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.unrepresented_actor_coordination",
+                message="The flat profile cannot represent this coordinated actor without losing scope.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
         action = _best_atom(
             [action_text, data.get("action_verb")],
             action_atoms,
