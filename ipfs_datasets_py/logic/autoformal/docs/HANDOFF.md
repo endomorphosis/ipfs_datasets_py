@@ -1,5 +1,41 @@
 # Current handoff
 
+## Reopen the official census and qualify counted NEXT
+
+The pinned OLRC 119-102 continuation completed 3,584 of 4,993 batches.
+A separate reader rechecked the prior 3,072 receipt hashes and reopened
+512 additional batches. The new batches add 4,713 distinct main-section
+anchors, 16,999 pending review requests, and 36,350 paired spans.
+Physical source preparation totals 38,203 of the 50,181 planned main
+anchors, with 137,441 pending requests and 312,405 paired spans.
+
+A separate run preserves all 135 structurally complete anchors held
+outside the physical plan by the paired-span or sentence limits.
+The existing review-packet CLI reopened all 25 batches from their
+retained XML and produced 2,865 blank review units and response guides.
+Those requests add documentary coverage. Physical paired conversion
+for those anchors and the selection of 10,128 main anchors without a
+complete structural body remain open. The selected archive's main
+anchor count is a physical census that includes status-marked entries.
+
+The [counted relation trace companion](../legal_counted_relation_trace_v1.py)
+binds the existing typed Detail cap to a named event and time frame
+at the trace successor. The actor remains fixed. The native and
+ordinary suites passed 224 cases. The current kernel accepted six
+bound Lean obligations with empty axiom reports and rejected one
+wrong verdict. The earlier generated directive and the dependency on
+`propext` through optional list indexing were both refused by the
+existing verifier and are retained in the run history. The final
+Lean body uses an axiom-free typed lookup. The original pointwise
+producer remains byte-identical for historical replay.
+
+The verified addition covers explicit finite relational models and
+NEXT. The path to a reviewed statute still requires source meaning
+and applicability decisions, a source-withheld inverse that preserves
+the composed scope, and integration into checked corpus admission.
+
+[Verified source, documentary packet, and Lean receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-grouped-member-replay-W6oBcUPW/CLOSED-remaining-resume3584-documentary135-and-counted-native-next.json)
+
 ## Verify the official review census through batch 3,072
 
 The pinned OLRC writer completed another 512 batches. The reader

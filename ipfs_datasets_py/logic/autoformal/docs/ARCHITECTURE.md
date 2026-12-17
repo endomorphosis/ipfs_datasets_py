@@ -1,5 +1,28 @@
 # Architecture and owner map
 
+## Bind ordered counted roles to a trace successor
+
+The [counted relation trace companion](../legal_counted_relation_trace_v1.py)
+replays the exact [pointwise relation request](../legal_counted_relation_binding_v1.py).
+The original expression fixes the ordered `Member(object,event,time)` and
+`Detail(actor,object,event,time)` predicates, local coverage, and the
+distinct-object cap. The companion consumes that report's typed cap
+conclusion. It checks a stipulated finite model with explicit carriers
+and complete relation tables. Each ordered trace event maps to an
+explicit event-frame and time-frame pair. The actor stays
+fixed. Source propositions and clock readings carry no role valuation.
+
+The [trace owner](../../software_verification/trace.py) determines the
+successor. Strong NEXT is false at a complete finite endpoint, returns
+an inconclusive verdict at an incomplete endpoint, and follows the
+declared loop in a lasso. The companion records coverage and the Detail
+count separately. The modeled Detail count determines the successor
+verdict. The generated Lean module uses separate finite types for object,
+event frame and time frame and computes the cap from the ordered rows.
+The existing kernel checks exact ground obligations under its empty axiom
+policy. General temporal composition, modal transport, and source-withheld
+prose reconstruction require their own validation.
+
 ## Leanstral audits and submitted proofs
 
 The [registry](../../modal/leanstral_theorems.py) builds the expected
