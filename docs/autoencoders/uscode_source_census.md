@@ -159,13 +159,26 @@ occurrence in the same batch. The plan's hash covers the original JSON
 bytes, and each selection hash covers its ordered selectors.
 
 Use the same plan and output directory after an interruption. The
-command verifies the archive once per invocation, replays the selected
-member XML for each new batch, and checks retained completed outputs
-against their receipts. A new attempt gets a fresh directory when an
-earlier attempt has no completion record. Batches keep their original
-order and document ordinals, which are part of source-cache identity.
-The run binding retains the archive path, plan hash and producer
-identities. Output from this command carries documentary source evidence.
+command verifies the archive once per invocation and checks retained
+completed outputs against their receipts. With `--batches-per-read 4`,
+up to four adjacent batches can share one parse and raw extraction sweep
+of each XML member. Each batch keeps its own limits, selection pin, and
+completion receipt. If a later batch cannot be prepared, valid earlier
+batches remain in order and can complete. Resume a grouped run with the
+same read width as well as the original plan and output directory.
+
+A new attempt gets a fresh directory when an earlier attempt has no
+completion record. Batches keep their original order and document
+ordinals, which are part of source-cache identity. The run binding
+retains the archive path, plan hash, and producer identities. Output
+from this command carries documentary source evidence.
+
+On 12 real Title 42 batches, grouping reduced full member parses from 12
+to 3. Wall time fell from 31.13 to 18.77 seconds in that comparison.
+The reopened bundles retained the same source bytes, selectors, and
+coordinate results.
+
+[Grouped replay benchmark and retained continuation](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-grouped-member-replay-W6oBcUPW/CLOSED-grouped-olrc-member-replay.json)
 
 [Actual batches, equivalence and resume checks](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uslm-batched-review-Y8pWrSbL/CLOSED-official-batched-source-review.json)
 

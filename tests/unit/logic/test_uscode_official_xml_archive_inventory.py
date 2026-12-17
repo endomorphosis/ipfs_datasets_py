@@ -155,10 +155,10 @@ def test_review_refuses_unpinned_selection_and_empty_documentary_text(tmp_path):
             expected_selection_sha256=corpus_source_review.olrc_xml_selection_sha256(selection))
 
 
-def _two_archive_batches(tmp_path):
+def _two_archive_batches(tmp_path, *, second_text="Conserver le dossier."):
     source = "".join(
         f'<section identifier="/us/usc/t1/s{index}"><content>{text}</content></section>'
-        for index, text in enumerate(("Régler &amp; vérifier.", "Conserver le dossier."), 1)
+        for index, text in enumerate(("Régler &amp; vérifier.", second_text), 1)
     )
     inputs = _write_inputs(tmp_path, [("usc01.xml", _document(source))])
     member, = inventory_official_xml_archive(**inputs)["member_inventory"]
@@ -280,6 +280,134 @@ def test_open_olrc_review_batches_refuse_reentrant_read(tmp_path, monkeypatch):
         monkeypatch.setattr(catalog, "_xml_provisions", try_nested_read)
         assert prepare_batch(**batches[0])["preparation"]["requests"]
     assert refused == [True]
+
+
+def test_open_olrc_review_windows_match_one_shot_and_keep_results_detached(tmp_path):
+    archive, batches = _two_archive_batches(tmp_path)
+    expected = [
+        corpus_source_review.prepare_olrc_xml_source_review_requests(
+            **archive, **batch, prepare_physical_source=True)
+        for batch in reversed(batches)
+    ]
+    with corpus_source_review.open_olrc_xml_source_review_batch_windows(
+            **archive, prepare_physical_source=True) as prepare_window:
+        results = prepare_window(batches=list(reversed(batches)))
+        first = next(results)
+        assert first == expected[0]
+        with pytest.raises(corpus_contracts.CorpusContractError, match="already preparing a window"):
+            next(prepare_window(batches=batches))
+        first["custody"]["archive"]["sha256"] = "0" * 64
+        assert list(results) == expected[1:]
+        assert list(prepare_window(batches=[batches[0]])) == expected[1:]
+
+
+@pytest.mark.parametrize("invalid", ["selection_pin", "batch_fields", "absent_child"])
+def test_open_olrc_review_windows_keep_prior_result_on_later_input_failure(tmp_path, invalid):
+    archive, batches = _two_archive_batches(tmp_path)
+    expected = corpus_source_review.prepare_olrc_xml_source_review_requests(**archive, **batches[0])
+    second = batches[1]
+    if invalid == "selection_pin":
+        second = {**second, "expected_selection_sha256": "0" * 64}
+        error, message = corpus_contracts.CorpusContractError, "selection population differs"
+    elif invalid == "batch_fields":
+        second = {**second, "unexpected": True}
+        error, message = corpus_contracts.CorpusContractError, "closed OLRC batch"
+    else:
+        selectors = [{**second["selectors"][0], "child_path": [{"element": "content", "identifier": "absent"}]}]
+        second = {"selectors": selectors,
+                  "expected_selection_sha256": corpus_source_review.olrc_xml_selection_sha256(selectors)}
+        error, message = UscodeReleaseCatalogError, "selector absent"
+    with corpus_source_review.open_olrc_xml_source_review_batch_windows(**archive) as prepare_window:
+        results = prepare_window(batches=[batches[0], second])
+        assert next(results) == expected
+        with pytest.raises(error, match=message):
+            next(results)
+        assert list(prepare_window(batches=[batches[0]])) == [expected]
+
+
+def test_open_olrc_review_windows_keep_prior_result_on_later_corpus_failure(tmp_path):
+    archive, batches = _two_archive_batches(tmp_path, second_text="  ")
+    expected = corpus_source_review.prepare_olrc_xml_source_review_requests(**archive, **batches[0])
+    with corpus_source_review.open_olrc_xml_source_review_batch_windows(**archive) as prepare_window:
+        results = prepare_window(batches=batches)
+        assert next(results) == expected
+        with pytest.raises(corpus_contracts.CorpusContractError, match="empty or whitespace-only"):
+            next(results)
+
+
+def test_open_olrc_review_windows_refuse_buffered_result_after_archive_path_drift(tmp_path):
+    archive, batches = _two_archive_batches(tmp_path)
+    with pytest.raises(UscodeReleaseCatalogError, match="catalog input changed"):
+        with corpus_source_review.open_olrc_xml_source_review_batch_windows(**archive) as prepare_window:
+            results = prepare_window(batches=batches)
+            assert next(results)["preparation"]["requests"]
+            path = archive["xml_archive"]
+            replacement = tmp_path / "replacement.zip"
+            replacement.write_bytes(path.read_bytes())
+            replacement.replace(path)
+            with pytest.raises(UscodeReleaseCatalogError, match="catalog input changed"):
+                next(results)
+
+
+def test_open_olrc_review_windows_refuse_buffered_result_after_archive_session_close(tmp_path):
+    archive, batches = _two_archive_batches(tmp_path)
+    with corpus_source_review.open_olrc_xml_source_review_batch_windows(**archive) as prepare_window:
+        results = prepare_window(batches=batches)
+        assert next(results)["preparation"]["requests"]
+    with pytest.raises(UscodeReleaseCatalogError, match="archive session is closed"):
+        next(results)
+
+
+def test_open_olrc_review_windows_propagate_io_failure_without_serial_retry(tmp_path, monkeypatch):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    archive, batches = _two_archive_batches(tmp_path)
+    calls = []
+
+    def refuse_member_read(*args, **kwargs):
+        calls.append(1)
+        raise OSError("fixture member read failed")
+
+    monkeypatch.setattr(catalog, "_xml_provisions", refuse_member_read)
+    with corpus_source_review.open_olrc_xml_source_review_batch_windows(**archive) as prepare_window:
+        with pytest.raises(OSError, match="fixture member read failed"):
+            next(prepare_window(batches=batches))
+    assert calls == [1]
+
+
+def test_open_olrc_review_windows_refuse_serial_retry_after_grouped_archive_drift(tmp_path, monkeypatch):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    archive, batches = _two_archive_batches(tmp_path)
+    path = archive["xml_archive"]
+    calls = []
+    original = catalog._xml_provisions
+
+    def invalidate_after_parsing(*args, **kwargs):
+        result = original(*args, **kwargs)
+        replacement = tmp_path / "replacement.zip"
+        replacement.write_bytes(path.read_bytes())
+        replacement.replace(path)
+        calls.append(1)
+        return result
+
+    monkeypatch.setattr(catalog, "_xml_provisions", invalidate_after_parsing)
+    with pytest.raises(UscodeReleaseCatalogError, match="catalog input changed") as raised:
+        with corpus_source_review.open_olrc_xml_source_review_batch_windows(**archive) as prepare_window:
+            next(prepare_window(batches=batches))
+    assert calls == [1]
+    assert any("fallback identity check failed" in note for note in raised.value.__notes__)
+
+
+def test_open_olrc_review_windows_enforce_selected_width(tmp_path):
+    archive, batches = _two_archive_batches(tmp_path)
+    with pytest.raises(corpus_contracts.CorpusContractError, match="window size"):
+        with corpus_source_review.open_olrc_xml_source_review_batch_windows(**archive, max_batches_per_read=5):
+            pytest.fail("over-limit window size accepted")
+    with corpus_source_review.open_olrc_xml_source_review_batch_windows(
+            **archive, max_batches_per_read=1) as prepare_window:
+        with pytest.raises(corpus_contracts.CorpusContractError, match="ordered OLRC review window"):
+            next(prepare_window(batches=batches))
 
 
 def _section(identifier=SECTION_ID):
@@ -1063,6 +1191,61 @@ def test_review_batch_cli_refuses_resealed_foreign_selectors(tmp_path):
     assert not (first / "attempt-000002").exists()
 
 
+def test_review_batch_cli_grouped_receipts_keep_the_completed_prefix(tmp_path, monkeypatch, capsys):
+    main, args, output, _, plan = _batch_review_cli(tmp_path)
+    writer = main.__globals__["_write_olrc_review_output"]
+
+    def interrupted(attempt, *inputs):
+        result = writer(attempt, *inputs)
+        if attempt.parent.name == "batch-000002":
+            raise OSError("writer interrupted after grouped preparation")
+        return result
+
+    monkeypatch.setitem(main.__globals__, "_write_olrc_review_output", interrupted)
+    grouped = [*args, "--batches-per-read", "2"]
+    with pytest.raises(OSError, match="writer interrupted"):
+        main(grouped)
+    first = output / "batch-000001" / "completed.json"
+    second = output / "batch-000002" / "completed.json"
+    earlier = first.read_bytes()
+    assert not second.exists()
+    assert json.loads((output / "batch-run.json").read_bytes())["batches_per_read"] == 2
+    assert json.loads(earlier)["selection_sha256"] == plan["batches"][0]["expected_selection_sha256"]
+
+    with pytest.raises(ValueError, match="existing OLRC batch run differs"):
+        main([*args, "--batches-per-read", "3"])
+    monkeypatch.setitem(main.__globals__, "_write_olrc_review_output", writer)
+    main([*grouped, "--max-new-batches", "1"])
+    result = json.loads(capsys.readouterr().out)
+    assert (result["reused_batches"], result["written_batches"], result["completed_batches"]) == (1, 1, 2)
+    assert first.read_bytes() == earlier
+    assert json.loads(second.read_bytes())["attempt"] == "attempt-000002"
+    assert json.loads(second.read_bytes())["selection_sha256"] == plan["batches"][1]["expected_selection_sha256"]
+
+
+def test_review_batch_cli_grouped_later_invalid_selection_keeps_earlier_receipt(tmp_path):
+    main, args, output, plan_path, plan = _batch_review_cli(tmp_path)
+    invalid = plan["batches"][1]["selectors"]
+    invalid[0]["child_path"][0]["identifier"] = "/unmatched"
+    plan["batches"][1]["expected_selection_sha256"] = corpus_source_review.olrc_xml_selection_sha256(invalid)
+    raw = json.dumps(plan).encode("utf-8")
+    plan_path.write_bytes(raw)
+    args[args.index("--expected-batch-plan-sha256") + 1] = sha256(raw).hexdigest()
+    with pytest.raises(UscodeReleaseCatalogError):
+        main([*args, "--batches-per-read", "2"])
+    assert (output / "batch-000001" / "completed.json").is_file()
+    assert not (output / "batch-000002" / "completed.json").exists()
+
+
+@pytest.mark.parametrize("width", ["0", "5"])
+def test_review_batch_cli_grouped_width_is_checked_before_writes(tmp_path, capsys, width):
+    main, args, output, _, _ = _batch_review_cli(tmp_path)
+    with pytest.raises(SystemExit) as error:
+        main([*args, "--batches-per-read", width])
+    assert error.value.code == 2 and not output.exists()
+    assert "invalid choice" in capsys.readouterr().err
+
+
 def test_review_batch_cli_requires_exact_plan_bytes_and_independent_batch_pins(tmp_path):
     main, args, output, plan_path, plan = _batch_review_cli(tmp_path)
     original = plan_path.read_bytes()
@@ -1395,3 +1578,138 @@ def test_review_plan_cli_holds_over_coordinate_limit_without_clipped_counts(tmp_
     assert unplanned["blockers"] == ["document_sentence_count_exceeds_coordinate_bound"]
     assert report["batch_plan"] is None
     assert not (output / "batch-plan.json").exists()
+
+
+def test_grouped_olrc_reader_reuses_each_member_parse_and_raw_sweep(tmp_path, monkeypatch):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    first_body = (
+        '<section identifier="/us/usc/t1/s1"><content>Régler &amp; vérifier. '
+        '<paragraph>Conserver le dossier.</paragraph></content></section>'
+    )
+    second_body = '<section identifier="/us/usc/t2/s1"><content>Publish the report.</content></section>'
+    inputs = _write_inputs(tmp_path, [
+        ("usc01.xml", _document(first_body)),
+        ("usc02.xml", _document(second_body, identifier="/us/usc/t2")),
+    ], title_codes=("01", "02"))
+    first, second = inventory_official_xml_archive(**inputs)["member_inventory"]
+    left = _review_selector(first, first["sections"][0], ("content", None))
+    child = _review_selector(first, first["sections"][0], ("content", None), ("paragraph", None))
+    right = _review_selector(second, second["sections"][0], ("content", None))
+    selectors = [[right, left], [child, right], [right], [left]]
+    archive = {key: inputs[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")}
+
+    with catalog.open_official_xml_review_archive(**archive) as materialize:
+        expected = [materialize(selectors=batch, require_operative=True) for batch in selectors]
+
+    parsed, opened = [], []
+    parse = catalog._xml_provisions
+    open_member = catalog.ZipFile.open
+
+    def count_parse(stream, info, **kwargs):
+        parsed.append(info.filename)
+        return parse(stream, info, **kwargs)
+
+    def count_open(zip_file, info, *args, **kwargs):
+        opened.append(info.filename)
+        return open_member(zip_file, info, *args, **kwargs)
+
+    monkeypatch.setattr(catalog, "_xml_provisions", count_parse)
+    monkeypatch.setattr(catalog.ZipFile, "open", count_open)
+    with catalog.open_official_xml_review_archive(**archive) as materialize:
+        results = materialize(selector_batches=selectors, require_operative=True)
+        assert results == expected
+        assert parsed == ["usc02.xml", "usc01.xml"]
+        assert opened == ["usc02.xml", "usc02.xml", "usc01.xml", "usc01.xml"]
+        results[0]["documents"][1]["provision"]["identifier"] = "changed"
+        results[0]["documents"][1]["provision"]["ancestors"].append("changed")
+        results[0]["selections"][1]["child_path"][0]["element"] = "changed"
+        results[0]["archive"]["sha256"] = "0" * 64
+        assert results[1:] == expected[1:]
+        assert materialize(recheck_identity=True) is None
+        assert len(parsed) == 2
+    with pytest.raises(UscodeReleaseCatalogError, match="archive session is closed"):
+        materialize(recheck_identity=True)
+
+
+@pytest.mark.parametrize("quota,meter,message", [
+    ("_MAX_REVIEW_TEXT_BYTES", lambda doc: len(doc["text"].encode("utf-8")), "documentary text exceeds"),
+    ("_MAX_REVIEW_RAW_BYTES", lambda doc: len(doc["raw_bytes"]), "XML source range exceeds"),
+], ids=["decoded-text", "raw-xml"])
+def test_grouped_olrc_reader_keeps_each_batch_byte_budget(tmp_path, monkeypatch, quota, meter, message):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    archive, batches = _two_archive_batches(tmp_path)
+    selectors = [batch["selectors"] for batch in batches]
+    with catalog.open_official_xml_review_archive(**archive) as materialize:
+        expected = [materialize(selectors=batch) for batch in selectors]
+        limit = max(meter(result["documents"][0]) for result in expected)
+        monkeypatch.setattr(catalog, quota, limit)
+        assert materialize(selector_batches=selectors) == expected
+        combined = [selector for batch in selectors for selector in batch]
+        with pytest.raises(UscodeReleaseCatalogError, match=message):
+            materialize(selector_batches=[selectors[0], combined])
+        assert materialize(selectors=selectors[1]) == expected[1]
+
+
+def test_grouped_olrc_reader_keeps_per_batch_operative_mode(tmp_path):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    body = (
+        '<section identifier="/us/usc/t1/s1"><content>Before. '
+        + _footnote_xml()
+        + ' After.</content><notes><note>Editorial material.</note></notes></section>'
+    )
+    inputs = _write_inputs(tmp_path, [("usc01.xml", _document(body))])
+    member, = inventory_official_xml_archive(**inputs, include_footnote_segments=True)["member_inventory"]
+    section, = member["sections"]
+    region, = member["operative_sections"][0]["regions"]
+    note = _review_selector(member, section, ("notes", None))
+    content = _review_selector(member, section, ("content", None))
+    anchored = {**content, "child_path": region["child_path"]}
+    split = [{**anchored, "footnote_segment": index} for index in range(len(region["footnote_segments"]))]
+    assert len(split) == 2
+    archive = {key: inputs[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")}
+    with catalog.open_official_xml_review_archive(**archive) as materialize:
+        expected = [materialize(selectors=batch) for batch in (split, [note])]
+        assert materialize(selector_batches=[split, [note]]) == expected
+        with pytest.raises(UscodeReleaseCatalogError, match="complete operative footnote segments required"):
+            materialize(selector_batches=[split[:1], [note]])
+        assert materialize(selectors=[note]) == expected[1]
+
+
+def test_grouped_olrc_reader_refuses_bad_shape_and_fences_buffered_delivery(tmp_path, monkeypatch):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    archive, batches = _two_archive_batches(tmp_path)
+    parsed = []
+    parse = catalog._xml_provisions
+
+    def count_parse(*args, **kwargs):
+        parsed.append(True)
+        return parse(*args, **kwargs)
+
+    monkeypatch.setattr(catalog, "_xml_provisions", count_parse)
+    selectors = [batch["selectors"] for batch in batches]
+    with pytest.raises(UscodeReleaseCatalogError, match="catalog input changed"):
+        with catalog.open_official_xml_review_archive(**archive) as materialize:
+            for request in (
+                {"selector_batches": []},
+                {"selector_batches": selectors * 3},
+                {"selector_batches": tuple(selectors)},
+                {"selectors": selectors[0], "selector_batches": selectors},
+                {"recheck_identity": True, "selectors": selectors[0]},
+            ):
+                with pytest.raises(UscodeReleaseCatalogError, match="bounded|exactly one|without selectors"):
+                    materialize(**request)
+            assert materialize(recheck_identity=True) is None
+            assert not parsed
+            assert len(materialize(selector_batches=selectors)) == 2
+            assert parsed == [True]
+            path = archive["xml_archive"]
+            replacement = tmp_path / "replacement.zip"
+            replacement.write_bytes(path.read_bytes())
+            replacement.replace(path)
+            with pytest.raises(UscodeReleaseCatalogError, match="catalog input changed"):
+                materialize(recheck_identity=True)
+            assert parsed == [True]

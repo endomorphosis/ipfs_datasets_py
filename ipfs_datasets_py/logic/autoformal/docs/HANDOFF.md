@@ -1,5 +1,42 @@
 # Current handoff
 
+## Share XML member reads across adjacent batches
+
+The batch CLI accepts `--batches-per-read` with a width from one to four.
+The grouped archive reader shares parsing and raw extraction while
+enforcing each batch's own limits. Buffered results are checked against
+the held archive before delivery. A later selection error preserves the
+earlier successful prefix.
+
+In a matched official Title 42 comparison, four-batch reads reduced
+full member parses from 12 to 3 and wall time from 31.13 to 18.77
+seconds. Both runs prepared the same 49 source documents, 272 pending
+requests, and 622 paired spans. A continuation plan excludes the 6,501
+occurrences already prepared across the verified older runs, the Title
+42 comparison, and the separate Title 16 replay.
+
+The continuation completed its first 192 batches and independently
+reopened 1,775 additional source documents. The disjoint prepared
+population now totals 8,276 documents, 72,660 paired spans, and 31,166
+pending source-review requests.
+
+[Crossover evidence and grouped continuation](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-grouped-member-replay-W6oBcUPW/CLOSED-grouped-olrc-member-replay.json)
+
+## Compare local proof rankers with a constructive baseline
+
+Two frozen 640-step local models ranked the same 19 proof recipes on ten
+fresh fictional goals. With one Lean attempt per goal, each model
+accepted zero proofs. The preselected constructive tactic accepted six.
+All ten independent checker controls passed. The fitted rankings and
+their inputs were frozen before the checker witnesses were opened.
+
+The constructive tactic then passed native checking on all ten existing
+TRAIN goals. Two fresh 21,432-parameter models each completed 160 local
+updates on that expanded, verified four-candidate bank. The two model and
+optimizer pairs are frozen for an independent held-out check.
+
+[Matched evaluation, retained rejection, and new checkpoint pairs](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/fresh-matched-proof-model-ranking-WL1Lug8E/CLOSED-fresh-proof-ranking-and-expanded-matched-fit.json)
+
 ## Preserve literal section identifiers in official XML
 
 Official USLM physical replay keeps an internal en dash in the section

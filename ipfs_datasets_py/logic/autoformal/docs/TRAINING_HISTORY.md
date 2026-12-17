@@ -1,5 +1,34 @@
 # Training and experiment history
 
+## Compare the frozen recipe rankers and fit an expanded candidate bank
+
+The two 640-step checkpoints ranked the same 19 proof recipes on ten
+fresh goals outside the earlier training and result-bearing panels. The
+fixed constructive recipe accepted six goals in Lean. The shortest,
+fixed elementary, supervised, and checked-feedback options each
+accepted zero. Each arm had one attempt per goal. The accepted
+constructive proofs were 113 UTF-8 bytes. All ten checker controls passed.
+The first evaluation stopped when the source screen rejected one
+checker witness. A new witness used a case split on the same supplied
+premise under the original screen. The continuation used the frozen
+rankings and retained the completed native checks.
+
+The existing 21,432-parameter causal fixture then ran two matched
+160-update fits from the same pristine checkpoint and optimizer. Each of
+the ten TRAIN goals supplied four native-checked candidates after adding
+the constructive recipe and verifying it on all ten. On this training
+bank the supervised fit reached expected checked reward 0.86242 and
+the checked-feedback fit reached 0.97286. The average probability given
+to the rejected short candidate was 0.10022 and 0.00111, respectively.
+Training proof-token cross-entropy was 3.49635 and 3.64505.
+
+Both new model and optimizer pairs restored exactly. These new pairs
+have no independent held-out results yet. The training inputs bind
+supplied fictional Lean goals and checked proof bodies. Statutory reconstruction,
+meaning review, and corpus admission remain separate work.
+
+[Native receipts, split audit, and matched checkpoints](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/fresh-matched-proof-model-ranking-WL1Lug8E/CLOSED-fresh-proof-ranking-and-expanded-matched-fit.json)
+
 ## Learn a proof ordering from a checked rejection
 
 The opt-in comparison used one fictional TRAIN source and three fixed

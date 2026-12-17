@@ -64,6 +64,9 @@ def _official_xml_review(argv):
     from ipfs_datasets_py.logic.autoformal.corpus_source_review import (
         prepare_olrc_xml_source_review_requests,
     )
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        MAX_OLRC_REVIEW_BATCHES_PER_READ,
+    )
 
     parser = argparse.ArgumentParser(description="Prepare pending source reviews from pinned OLRC XML selections.")
     for name in ("release-point", "xml-archive", "expected-archive-sha256"):
@@ -75,6 +78,8 @@ def _official_xml_review(argv):
     parser.add_argument("--expected-selection-sha256")
     parser.add_argument("--expected-batch-plan-sha256")
     parser.add_argument("--max-new-batches", type=int, help="Stop after writing this many new batches")
+    parser.add_argument("--batches-per-read", type=int, choices=range(1, MAX_OLRC_REVIEW_BATCHES_PER_READ + 1),
+                        help="Share each XML member parse across this many adjacent plan batches")
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--prepare-physical-source", action="store_true",
                         help="Write candidate law rows and a source-only paired bundle for exact operative selections")
@@ -84,15 +89,18 @@ def _official_xml_review(argv):
     batch_path = args.pop("batch_plan_json")
     batch_pin = args.pop("expected_batch_plan_sha256")
     max_new_batches = args.pop("max_new_batches")
+    batches_per_read = args.pop("batches_per_read")
     if batch_path is not None:
         if batch_pin is None or args.pop("expected_selection_sha256") is not None:
             parser.error("batch mode requires only --expected-batch-plan-sha256")
         if max_new_batches is not None and max_new_batches < 1:
             parser.error("--max-new-batches must be positive")
         print(json.dumps(_run_olrc_review_batches(
-            output, batch_path, batch_pin, max_new_batches=max_new_batches, **args), sort_keys=True))
+            output, batch_path, batch_pin, max_new_batches=max_new_batches,
+            batches_per_read=batches_per_read or 1, **args), sort_keys=True))
         return
-    if batch_pin is not None or max_new_batches is not None or args["expected_selection_sha256"] is None:
+    if (batch_pin is not None or max_new_batches is not None or batches_per_read is not None
+            or args["expected_selection_sha256"] is None):
         parser.error("single selection mode requires only --expected-selection-sha256")
     with selector_path.open("rb") as stream:
         selector_bytes = stream.read(4 * 1024**2 + 1)
@@ -599,8 +607,9 @@ def _next_olrc_attempt(directory):
 
 
 def _run_olrc_review_batches(output, plan_path, plan_sha256, *, release_point, xml_archive,
-                             expected_archive_sha256, prepare_physical_source, max_new_batches=None):
-    from ipfs_datasets_py.logic.autoformal.corpus_source_review import open_olrc_xml_source_review_batches
+                             expected_archive_sha256, prepare_physical_source, max_new_batches=None,
+                             batches_per_read=1):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_review
 
     physical = prepare_physical_source
     plan_raw, batches = _olrc_batch_plan(plan_path, plan_sha256, release_point, expected_archive_sha256, physical)
@@ -608,15 +617,21 @@ def _run_olrc_review_batches(output, plan_path, plan_sha256, *, release_point, x
     if output.resolve() != output or not output.parent.is_dir():
         raise ValueError("OLRC batch output requires a canonical path and existing parent")
     producers = _olrc_batch_producer_pins(physical)
+    reader = corpus_source_review.open_olrc_xml_source_review_batches
+    reader_options = {}
+    if batches_per_read > 1:
+        reader = corpus_source_review.open_olrc_xml_source_review_batch_windows
+        reader_options["max_batches_per_read"] = batches_per_read
     state_raw = _olrc_batch_json({
         "schema": _OLRC_BATCH_STATE_SCHEMA, "plan_sha256": plan_sha256, "release_point": release_point,
         "archive_sha256": expected_archive_sha256, "archive_path": str(Path(xml_archive).resolve(strict=True)),
         "prepare_physical_source": physical, "output_directory": str(output), "producer_pins": producers,
+        **({"batches_per_read": batches_per_read} if batches_per_read > 1 else {}),
     })
     run_sha256 = sha256(state_raw).hexdigest()
-    with _writer(output), open_olrc_xml_source_review_batches(
+    with _writer(output), reader(
         release_point=release_point, xml_archive=xml_archive, expected_archive_sha256=expected_archive_sha256,
-        prepare_physical_source=physical,
+        prepare_physical_source=physical, **reader_options,
     ) as prepare:
         _sync_olrc_directory(output.parent)
         _bind_olrc_batch_output(output, state_raw, plan_raw, plan_sha256)
@@ -634,31 +649,39 @@ def _run_olrc_review_batches(output, plan_path, plan_sha256, *, release_point, x
                 )
                 completed += 1
         target = len(batches) if max_new_batches is None else min(len(batches), completed + max_new_batches)
-        for ordinal in range(completed + 1, target + 1):
-            batch = batches[ordinal - 1]
-            directory = output / f"batch-{ordinal:06d}"
-            attempt = _next_olrc_attempt(directory)
-            result = prepare(**batch)
-            expected = _olrc_completion_fields(run_sha256, batch, ordinal)
-            manifest = result["preparation"]["manifest"]
-            if (manifest["producer_pins"] != producers["review"]
-                    or result["custody"]["selection_sha256"] != expected["selection_sha256"]
-                    or result["custody"]["archive"]["sha256"] != expected_archive_sha256
-                    or result["custody"]["release_point"] != release_point
-                    or manifest["counts"]["requests"] != expected["source_review_requests"]):
-                raise ValueError("prepared OLRC batch differs from its immutable run binding")
-            _write_olrc_review_output(attempt, batch["selectors"], result, xml_archive)
-            artifacts = _olrc_batch_artifacts(attempt, len(result["inputs"]["document_inputs"]), physical)
-            _sync_olrc_directory(attempt)
-            _publish_olrc_batch_record(directory / "completed.json", _olrc_batch_json(
-                {**expected, "attempt": attempt.name, "artifacts": artifacts},
-            ))
+        for start in range(completed, target, batches_per_read):
+            window = batches[start:min(target, start + batches_per_read)]
+            results = (iter(prepare(batches=window)) if batches_per_read > 1
+                       else (prepare(**batch) for batch in window))
+            for ordinal, batch in enumerate(window, start + 1):
+                directory = output / f"batch-{ordinal:06d}"
+                attempt = _next_olrc_attempt(directory)
+                result = next(results)
+                expected = _olrc_completion_fields(run_sha256, batch, ordinal)
+                manifest = result["preparation"]["manifest"]
+                if (manifest["producer_pins"] != producers["review"]
+                        or result["custody"]["selection_sha256"] != expected["selection_sha256"]
+                        or result["custody"]["archive"]["sha256"] != expected_archive_sha256
+                        or result["custody"]["release_point"] != release_point
+                        or manifest["counts"]["requests"] != expected["source_review_requests"]):
+                    raise ValueError("prepared OLRC batch differs from its immutable run binding")
+                _write_olrc_review_output(attempt, batch["selectors"], result, xml_archive)
+                artifacts = _olrc_batch_artifacts(attempt, len(result["inputs"]["document_inputs"]), physical)
+                _sync_olrc_directory(attempt)
+                _publish_olrc_batch_record(directory / "completed.json", _olrc_batch_json(
+                    {**expected, "attempt": attempt.name, "artifacts": artifacts},
+                ))
+            # Finish the iterator before opening the next read window.
+            if next(results, None) is not None:
+                raise ValueError("OLRC batch reader returned more results than selected")
     summary = {"schema": _OLRC_BATCH_STATE_SCHEMA, "release_point": release_point, "plan_sha256": plan_sha256,
                "completed_batches": target, "reused_batches": completed, "written_batches": target - completed,
                "source_review_requests": sum(len(batch["selectors"]) for batch in batches[:target]),
                "legal_admission": False}
     if max_new_batches is not None:
         summary.update(planned_batches=len(batches), run_complete=target == len(batches))
+    if batches_per_read > 1:
+        summary["batches_per_read"] = batches_per_read
     return summary
 
 

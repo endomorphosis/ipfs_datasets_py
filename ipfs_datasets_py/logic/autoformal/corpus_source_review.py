@@ -16,6 +16,7 @@ from collections import Counter
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
+from threading import Lock
 
 from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes, cid_for_bytes
 
@@ -1057,19 +1058,115 @@ def open_olrc_xml_source_review_batches(*, release_point, xml_archive, expected_
         yield prepare
 
 
+@contextmanager
+def open_olrc_xml_source_review_batch_windows(*, release_point, xml_archive, expected_archive_sha256,
+                                              max_batches_per_read=4, limits=None,
+                                              prepare_physical_source=False):
+    """Prepare bounded groups in order against one pinned OLRC archive.
+
+    Consume the iterator one result at a time. A failure in a later batch
+    does not suppress an earlier result that succeeds on its own.
+    """
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        MAX_OLRC_REVIEW_BATCHES_PER_READ, open_official_xml_review_archive,
+    )
+
+    if type(prepare_physical_source) is not bool:
+        _fail("explicit physical source preparation selection required")
+    if type(max_batches_per_read) is not int or not 1 <= max_batches_per_read <= MAX_OLRC_REVIEW_BATCHES_PER_READ:
+        _fail("bounded OLRC review window size required")
+    bounds = _limits(limits)
+    explicit_limits = bounds if limits is not None else None
+    window_lock = Lock()
+    with open_official_xml_review_archive(release_point=release_point, xml_archive=xml_archive,
+                                          expected_archive_sha256=expected_archive_sha256) as materialize:
+        def prepare_window(*, batches):
+            if type(batches) is not list or not 1 <= len(batches) <= max_batches_per_read:
+                _fail("bounded ordered OLRC review window required")
+            if not window_lock.acquire(blocking=False):
+                _fail("OLRC source review already preparing a window")
+            try:
+                yield from _prepare_olrc_xml_review_window(
+                    materialize, batches, bounds, explicit_limits, prepare_physical_source,
+                )
+            finally:
+                window_lock.release()
+
+        yield prepare_window
+
+
+def _prepare_olrc_xml_review_window(materialize, batches, bounds, limits, prepare_physical_source):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import UscodeReleaseCatalogError
+
+    pinned = []
+    invalid_batch = None
+    for batch in batches:
+        try:
+            if type(batch) is not dict or batch.keys() != {"selectors", "expected_selection_sha256"}:
+                _fail("closed OLRC batch selector population and pin required")
+            pin = batch["expected_selection_sha256"]
+            selectors = _pinned_olrc_xml_selectors(batch["selectors"], pin, bounds)
+        except contracts.CorpusContractError as error:
+            invalid_batch = error
+            break
+        pinned.append((selectors, pin))
+
+    prefetched = None
+    if len(pinned) > 1:
+        try:
+            prefetched = materialize(selector_batches=[selectors for selectors, _ in pinned],
+                                      require_operative=prepare_physical_source)
+        except UscodeReleaseCatalogError as error:
+            # The first failing batch still belongs at its original position.
+            # Archive identity and I/O failures cannot start a serial replay.
+            try:
+                materialize(recheck_identity=True)
+            except (OSError, UscodeReleaseCatalogError) as identity_error:
+                error.add_note(f"OLRC window fallback identity check failed: {identity_error}")
+                raise error from None
+        else:
+            if type(prefetched) is not list or len(prefetched) != len(pinned):
+                _fail("materialized OLRC review window differs from the pinned batch population")
+
+    for index, (selectors, pin) in enumerate(pinned):
+        if prefetched is None:
+            current = materialize(selectors=selectors, require_operative=prepare_physical_source)
+        else:
+            materialize(recheck_identity=True)
+            current = prefetched[index]
+        result = _prepare_olrc_materialized_xml_review(
+            current, expected_selection_sha256=pin, limits=limits, prepare_physical_source=prepare_physical_source,
+        )
+        materialize(recheck_identity=True)
+        yield result
+    if invalid_batch is not None:
+        raise invalid_batch
+
+
+def _pinned_olrc_xml_selectors(selectors, expected_selection_sha256, bounds):
+    contracts.require_sha256(expected_selection_sha256, "selected OLRC XML population SHA256")
+    selection_bytes = _olrc_xml_selection_bytes(selectors, bounds)
+    if _sha(selection_bytes) != expected_selection_sha256:
+        _fail("independent OLRC XML selection population differs")
+    return json.loads(selection_bytes)
+
+
 def _prepare_olrc_xml_source_review(materialize, *, selectors, expected_selection_sha256,
                                     limits, prepare_physical_source):
     if type(prepare_physical_source) is not bool:
         _fail("explicit physical source preparation selection required")
     bounds = _limits(limits)
-    contracts.require_sha256(expected_selection_sha256, "selected OLRC XML population SHA256")
-    selection_bytes = _olrc_xml_selection_bytes(selectors, bounds)
-    if _sha(selection_bytes) != expected_selection_sha256:
-        _fail("independent OLRC XML selection population differs")
+    selectors = _pinned_olrc_xml_selectors(selectors, expected_selection_sha256, bounds)
+    current = materialize(selectors=selectors, require_operative=prepare_physical_source)
+    return _prepare_olrc_materialized_xml_review(
+        current, expected_selection_sha256=expected_selection_sha256, limits=bounds if limits is not None else None,
+        prepare_physical_source=prepare_physical_source,
+    )
 
+
+def _prepare_olrc_materialized_xml_review(current, *, expected_selection_sha256, limits, prepare_physical_source):
     from . import corpus_source
 
-    current = materialize(selectors=json.loads(selection_bytes), require_operative=prepare_physical_source)
     release = current["release_point"]
     if not 1 <= len(current["documents"]) <= 10:
         _fail("complete bounded official document population required")
@@ -1138,7 +1235,7 @@ def _prepare_olrc_xml_source_review(materialize, *, selectors, expected_selectio
         "pending_interpretations": [], "expected_pending_interpretations_sha256": _digest([]),
     }
     if limits is not None:
-        inputs["limits"] = bounds
+        inputs["limits"] = limits
     preparation = prepare_official_source_review_requests_v2(**inputs)
     result = {
         "custody": {
@@ -1236,4 +1333,4 @@ __all__ = ["prepare_source_review_requests", "validate_source_review_requests",
            "prepare_official_source_review_requests_v2", "validate_official_source_review_requests_v2",
            "assess_official_source_review_groups_v2", "validate_official_source_review_assessment_v2",
            "olrc_xml_selection_sha256", "prepare_olrc_xml_source_review_requests",
-           "open_olrc_xml_source_review_batches"]
+           "open_olrc_xml_source_review_batches", "open_olrc_xml_source_review_batch_windows"]

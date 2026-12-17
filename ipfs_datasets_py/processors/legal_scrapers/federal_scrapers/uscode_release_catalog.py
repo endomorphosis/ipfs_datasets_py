@@ -1998,6 +1998,7 @@ _MAX_REVIEW_SELECTORS = 128
 _MAX_REVIEW_DOCUMENTS = 10
 _MAX_REVIEW_RAW_BYTES = 16 * 1024**2
 _MAX_REVIEW_TEXT_BYTES = 8 * 1024**2
+MAX_OLRC_REVIEW_BATCHES_PER_READ = 4
 _XML_OPEN_END = re.compile(rb"""(?:[^<>"']|"[^"]*"|'[^']*')*>""")
 _XML_CLOSE = re.compile(rb"</[^<>]+>")
 
@@ -2718,39 +2719,78 @@ class _XmlReviewSelection:
         self.nodes.pop()
 
 
-def _read_xml_review_member(archive, entry, *, selection, member_sha256, raw_bound):
-    if (set(selection.documents) != set(selection.selectors)
-            or any(set(doc.parts) != {(path, index) for path, indices in doc.paths.items() for index in indices}
-                   for doc in selection.documents.values())):
-        raise UscodeReleaseCatalogError("exact XML review selector absent from selected member")
-    documents = {}
-    ordered = sorted(selection.documents.items(), key=lambda item: item[1].span.xml_start_byte)
+class _XmlReviewSelectionFanout:
+    """Send a single member parse to independent review batch selectors."""
+
+    def __init__(self, selections):
+        self.selections = selections
+
+    def start(self, parser, name, attributes, provision):
+        for selection in self.selections:
+            selection.start(parser, name, attributes, provision)
+
+    def data(self, text):
+        for selection in self.selections:
+            selection.data(text)
+
+    def end(self, parser):
+        for selection in self.selections:
+            selection.end(parser)
+
+
+@dataclass
+class _XmlReviewBatchState:
+    order: list
+    require_operative: bool
+    raw_remaining: int
+    text_remaining: int
+    documents: dict = field(default_factory=dict)
+    coordinates: dict = field(default_factory=dict)
+
+
+def _read_xml_review_member(archive, entry, *, groups, member_sha256):
+    requested = []
+    for state, selection in groups:
+        if (set(selection.documents) != set(selection.selectors)
+                or any(set(doc.parts) != {(path, index) for path, indices in doc.paths.items() for index in indices}
+                       for doc in selection.documents.values())):
+            raise UscodeReleaseCatalogError("exact XML review selector absent from selected member")
+        state.text_remaining = selection.text_remaining
+        for occurrence, doc in selection.documents.items():
+            start, end = doc.span.xml_start_byte, doc.span.xml_end_byte
+            size = end - start
+            if not 0 <= start < end <= entry.file_size or size > state.raw_remaining:
+                raise UscodeReleaseCatalogError("selected XML source range exceeds raw byte bound")
+            # Charge a repeated document to each batch even when its raw bytes
+            # can be shared, since each batch is independently bounded.
+            state.raw_remaining -= size
+            requested.append((start, end, state, occurrence, doc))
+    ordered = sorted(requested, key=lambda row: (row[0], -row[1]))
     with archive.open(entry) as xml:
         enclosing = b""
         enclosing_start = enclosing_end = 0
-        for occurrence, doc in ordered:
-            start, end = doc.span.xml_start_byte, doc.span.xml_end_byte
-            size = end - start
-            if not 0 <= start < end <= entry.file_size or size > raw_bound:
-                raise UscodeReleaseCatalogError("selected XML source range exceeds raw byte bound")
-            raw_bound -= size
+        for start, end, state, occurrence, doc in ordered:
             if end <= enclosing_end:
                 raw = enclosing[start - enclosing_start:end - enclosing_start]
             else:
+                if start < enclosing_end:
+                    raise UscodeReleaseCatalogError("selected XML source ranges cross without containment")
                 xml.seek(start)
-                raw = xml.read(size)
+                raw = xml.read(end - start)
                 enclosing, enclosing_start, enclosing_end = raw, start, end
             # Exact original markup is retained, including its lexical entities
             # and whitespace. The parsed text has its own coordinate system.
-            if len(raw) != size or not raw.startswith(b"<") or not raw.endswith(b">") or b"\0" in raw:
+            if len(raw) != end - start or not raw.startswith(b"<") or not raw.endswith(b">") or b"\0" in raw:
                 raise UscodeReleaseCatalogError("selected XML byte range does not contain the complete markup")
             raw.decode("utf-8")
-            documents[occurrence] = {
+            state.documents[entry.filename, occurrence] = {
                 "member": entry.filename, "member_sha256": member_sha256,
-                "provision": doc.provision, "xml_start_byte": start, "xml_end_byte": end,
+                "provision": dict(doc.provision, ancestors=list(doc.provision["ancestors"])),
+                "xml_start_byte": start, "xml_end_byte": end,
                 "raw_bytes": raw, "text": "".join(doc.text),
             }
-    return documents, raw_bound
+            for (path, segment), span in doc.parts.items():
+                state.coordinates[entry.filename, occurrence, path, segment] = span
 
 
 def materialize_official_xml_review_sources(*, release_point, xml_archive,
@@ -2770,7 +2810,7 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
     """
     batch = _xml_review_batch(selectors, require_operative)
     with _open_official_xml_review_archive(release_point, xml_archive, expected_archive_sha256) as replay:
-        return replay(batch)
+        return replay([batch])[0]
 
 
 def _xml_review_batch(selectors, require_operative):
@@ -2801,16 +2841,18 @@ def _open_official_xml_review_archive(release_point, xml_archive, expected_archi
                 active = True
                 read_lock = Lock()
 
-                def replay(batch):
+                def replay(batches=None):
                     if not read_lock.acquire(blocking=False):
                         raise UscodeReleaseCatalogError("OLRC XML archive session already reading a batch")
                     try:
                         if not active:
                             raise UscodeReleaseCatalogError("OLRC XML archive session is closed")
                         check_identity()
+                        if batches is None:
+                            return None
                         with _catalog_closing_check(check_identity):
-                            return _materialize_xml_review_batch(
-                                archive, entries, archive_ref, canonical, f"{congress}-{release}", batch,
+                            return _materialize_xml_review_batches(
+                                archive, entries, archive_ref, canonical, f"{congress}-{release}", batches,
                             )
                     except (BadZipFile, expat.ExpatError, UnicodeDecodeError) as error:
                         raise UscodeReleaseCatalogError("invalid USLM archive or XML review selection") from error
@@ -2828,35 +2870,55 @@ def _open_official_xml_review_archive(release_point, xml_archive, expected_archi
 
 @contextmanager
 def open_official_xml_review_archive(*, release_point, xml_archive, expected_archive_sha256):
-    """Hold one verified archive for sequential, independently bounded replay calls."""
+    """Hold one verified archive and optionally share reads across ordered batches."""
     with _open_official_xml_review_archive(release_point, xml_archive, expected_archive_sha256) as replay:
-        def materialize(*, selectors, require_operative=False):
-            return replay(_xml_review_batch(selectors, require_operative))
+        def materialize(*, selectors=None, selector_batches=None, require_operative=False, recheck_identity=False):
+            """Return one batch, an ordered group, or recheck live archive custody."""
+            if type(recheck_identity) is not bool:
+                raise UscodeReleaseCatalogError("explicit XML archive custody recheck flag required")
+            if recheck_identity:
+                if selectors is not None or selector_batches is not None or require_operative is not False:
+                    raise UscodeReleaseCatalogError("XML archive custody recheck requires a call without selectors")
+                return replay()
+            if (selectors is None) == (selector_batches is None):
+                raise UscodeReleaseCatalogError("exactly one XML review selector population required")
+            if selectors is not None:
+                return replay([_xml_review_batch(selectors, require_operative)])[0]
+            if type(selector_batches) is not list or not 1 <= len(selector_batches) <= MAX_OLRC_REVIEW_BATCHES_PER_READ:
+                raise UscodeReleaseCatalogError("bounded ordered group of XML review batches required")
+            return replay([_xml_review_batch(batch, require_operative) for batch in selector_batches])
 
         yield materialize
 
 
-def _materialize_xml_review_batch(archive, entries, archive_ref, canonical, version, batch):
-    by_member, order, require_operative = batch
-    documents, coordinates = {}, {}
-    raw_bound, text_bound = _MAX_REVIEW_RAW_BYTES, _MAX_REVIEW_TEXT_BYTES
-    for member, anchors in by_member.items():
+def _materialize_xml_review_batches(archive, entries, archive_ref, canonical, version, batches):
+    states = []
+    by_member = {}
+    for anchors_by_member, order, require_operative in batches:
+        state = _XmlReviewBatchState(
+            order, require_operative, raw_remaining=_MAX_REVIEW_RAW_BYTES, text_remaining=_MAX_REVIEW_TEXT_BYTES,
+        )
+        states.append(state)
+        for member, anchors in anchors_by_member.items():
+            by_member.setdefault(member, []).append((state, anchors))
+    for member, member_groups in by_member.items():
         if member not in entries:
             raise UscodeReleaseCatalogError("selected XML review member absent from archive")
         entry, code = entries[member]
-        selection = _XmlReviewSelection(anchors, text_bound, require_operative=require_operative)
+        groups = [(state, _XmlReviewSelection(
+            anchors, state.text_remaining, require_operative=state.require_operative,
+        )) for state, anchors in member_groups]
+        selection = groups[0][1] if len(groups) == 1 else _XmlReviewSelectionFanout([item for _, item in groups])
         with archive.open(entry) as xml:
             report = _xml_provisions(xml, entry, archive_sha256=archive_ref["sha256"], title_code=code,
                 version=version, remaining_provisions=_MAX_PROVISIONS, selection=selection)
-        text_bound = selection.text_remaining
-        materialized, raw_bound = _read_xml_review_member(
-            archive, entry, selection=selection, member_sha256=report["xml_sha256"], raw_bound=raw_bound)
-        for occurrence, doc in selection.documents.items():
-            documents[member, occurrence] = materialized[occurrence]
-            for (path, segment), span in doc.parts.items():
-                coordinates[member, occurrence, path, segment] = span
+        _read_xml_review_member(archive, entry, groups=groups, member_sha256=report["xml_sha256"])
+    return [_xml_review_batch_result(state, canonical, archive_ref) for state in states]
 
-    if require_operative:
+
+def _xml_review_batch_result(state, canonical, archive_ref):
+    order, coordinates = state.order, state.coordinates
+    if state.require_operative:
         past_end = {}
         for member, start, end in sorted(
             (key[0], span["xml_start_byte"], span["xml_end_byte"]) for key, span in coordinates.items()
@@ -2872,7 +2934,7 @@ def _materialize_xml_review_batch(archive, entries, archive_ref, canonical, vers
         **coordinates[member, occurrence, path, segment],
     } for member, occurrence, path, segment in order]
     return {"release_point": canonical, "archive": dict(archive_ref),
-            "documents": [documents[key] for key in document_order], "selections": selected}
+            "documents": [state.documents[key] for key in document_order], "selections": selected}
 
 
 def inventory_official_xml_archive(*, release_point, release_index, expected_index_sha256,
