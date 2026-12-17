@@ -257,3 +257,214 @@ def test_input_validator_rejects_mutated_plan_or_sealed_bytes(tmp_path, monkeypa
     Path(corpus[artifact]["path"]).write_text("tampered")
     with pytest.raises(ValueError, match="differ"):
         validator.validate_inputs(corpus, sealed)
+
+
+def build_comparison_case(tmp_path):
+    """Persist the v1 comparison wire with tiny identities and no usable model."""
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.formalization.autoencoder import legal_384_package
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import modal_latent_formula
+
+    directory = tmp_path / "comparison"
+    directory.mkdir()
+    challenge = [
+        {
+            "id": "fictional-ordinance",
+            "source_text": "The board shall retain records.",
+            "latent": [0.125] * 384,
+            "raw_latent": [0.25] * 384,
+        }
+    ]
+    challenge[0]["source_sha256"] = hashlib.sha256(challenge[0]["source_text"].encode()).hexdigest()
+    comparison.write(directory / "prepared-inputs.json", {"challenge": challenge})
+
+    latent_checkpoint = {"schema": modal_latent_formula.SCHEMA, "model_state": {"fixture": [1.0]}}
+    package = directory / "inert-package.json"
+    package.write_bytes(legal_384_package._raw({
+        "schema": legal_384_package.SCHEMA,
+        "formula_checkpoint": latent_checkpoint,
+    }))
+    source_pin = comparison.digest({"model_state": {"fixture": [0.0]}})
+    latent_pin = modal_latent_formula.checkpoint_digest(latent_checkpoint)
+    frozen = []
+    models = {
+        "existing_source": ("source", source_pin, {}),
+        "existing_latent": ("latent", latent_pin, {}),
+    }
+    for i, arm in enumerate(comparison.ARMS, start=2):
+        name = f"{arm}-7"
+        checkpoint_pin = comparison.digest({"model_state": {"fixture": [float(i)]}})
+        entry = {"arm": arm, "seed": 7, "checkpoint": {
+            "path": str(directory / name / "checkpoint.json"), "sha256": checkpoint_pin,
+        }}
+        frozen.append(entry)
+        models[name] = ("hybrid", checkpoint_pin, entry)
+
+    frozen_ref = comparison.write(directory / "frozen-heads.json", frozen)
+    plan_ref = comparison.write(directory / "plan.json", {
+        "schema": comparison.SCHEMA,
+        "source_checkpoint": {"path": "unneeded-source-checkpoint.json", "sha256": source_pin},
+        "latent_package": {"path": str(package), "sha256": comparison.sha(package)},
+        "latent_contract": {"dimension": 384, "representation_id": "published_legal384_learned_projection/v1",
+                            "encoder_sha256": comparison.sha(package)},
+        "counts": {"challenge": len(challenge)},
+        "arms": comparison.ARMS,
+        "seeds": [7],
+    })
+    runs = []
+    schema = {
+        "source": "learned-legal-formula-inference/v1",
+        "latent": "modal-latent-formula-inference/v1",
+        "hybrid": "hybrid-legal-formula-inference/v1",
+    }
+    for name, (kind, checkpoint_pin, entry) in models.items():
+        folder = directory / name
+        folder.mkdir()
+        prediction = {
+            "source_sha256": challenge[0]["source_sha256"],
+            "status": "decoded",
+            "canonical_ir": rule(object=name),
+            "target_access": False,
+            "teacher_forcing": False,
+        }
+        if kind == "latent":
+            prediction["id"] = challenge[0]["id"]
+        if kind != "source":
+            vector_key = "raw_latent" if kind == "latent" else "latent"
+            prediction["latent_sha256"] = comparison.digest(challenge[0][vector_key])
+        producer = {
+            "schema": schema[kind],
+            "checkpoint_sha256": checkpoint_pin,
+            "rows": [prediction],
+            "target_access": False,
+            "teacher_forcing": False,
+        }
+        if kind == "hybrid":
+            producer["latent_ablation"] = "none"
+        comparison.write(folder / "challenge.json", {"generation": {
+            "reports": [producer], "rows": [prediction], "control": "normal",
+            "generation_inputs_contained_references": False,
+        }, "metrics": {}})
+        runs.append({"name": name, "kind": kind, **entry})
+    comparison.write(directory / "summary.json", {
+        "schema": comparison.SCHEMA,
+        "plan_sha256": plan_ref["sha256"],
+        "frozen_heads": frozen_ref,
+        "new_challenge_target_access_after_all_training": True,
+        "runs": runs,
+    })
+    return SimpleNamespace(
+        run_directory=str(directory), output_directory=str(tmp_path / "build-checks"),
+        toolchain="leanprover/lean4:v4.23.0", lake_executable="/unused-test-lake", timeout_seconds=1,
+    ), directory, models
+
+
+def record_comparison_preparation(monkeypatch):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.autoformal import legal_pilot_lake
+
+    prepared, builds = [], []
+
+    def prepare(rows, **kwargs):
+        prepared.extend(rows)
+        return SimpleNamespace(to_dict=lambda: {"all_candidates_supported": False, "candidates": [
+            {"reason": "fixture stops before build"},
+        ]})
+
+    def build(*args, **kwargs):
+        builds.append((args, kwargs))
+        pytest.fail("this evidence fixture must never dispatch a Lean build")
+
+    monkeypatch.setattr(legal_pilot_lake, "prepare_legal_pilot", prepare)
+    monkeypatch.setattr(legal_pilot_lake, "build_legal_pilot", build)
+    return prepared, builds
+
+
+@pytest.mark.parametrize(("recipient", "donor"), [
+    ("existing_source", "existing_latent"),
+    ("existing_latent", "existing_source"),
+    ("hybrid_ce-7", "hybrid_facets-7"),
+])
+def test_comparison_build_refuses_other_checkpoint_predictions(tmp_path, monkeypatch, recipient, donor):
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, _ = build_comparison_case(tmp_path)
+    donor_output = (directory / donor / "challenge.json").read_bytes()
+    (directory / recipient / "challenge.json").write_bytes(donor_output)
+    prepared, builds = record_comparison_preparation(monkeypatch)
+
+    with pytest.raises(ValueError, match="generation checkpoint"):
+        checker.run(args)
+
+    assert prepared == builds == []
+    assert not Path(args.output_directory).exists()
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("detached_rows", "generation rows"),
+    ("projected_vector", "generation vector"),
+    ("latent_control", "generation control"),
+    ("missing_producer_batches", "generation reports"),
+    ("drifted_frozen_heads", "frozen checkpoint manifest"),
+    ("replaced_latent_package", "latent package SHA-256"),
+])
+def test_comparison_build_refuses_unbound_generation_before_preparation(tmp_path, monkeypatch, damage, reason):
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, _ = build_comparison_case(tmp_path)
+    path = directory / "hybrid_ce-7" / "challenge.json"
+    payload = comparison.read(path)
+    generation = payload["generation"]
+    if damage == "detached_rows":
+        generation["rows"][0]["canonical_ir"] = rule(object="different result")
+    elif damage == "projected_vector":
+        generation["rows"][0]["latent_sha256"] = "f" * 64
+        generation["reports"][0]["rows"][0]["latent_sha256"] = "f" * 64
+    elif damage == "latent_control":
+        generation["reports"][0]["latent_ablation"] = "disabled"
+    elif damage == "missing_producer_batches":
+        generation["reports"] = []
+    elif damage == "drifted_frozen_heads":
+        frozen_path = directory / "frozen-heads.json"
+        frozen = comparison.read(frozen_path)
+        frozen[0]["checkpoint"]["sha256"] = "e" * 64
+        frozen_path.write_text(json.dumps(frozen))
+    else:
+        package_path = directory / "inert-package.json"
+        package = comparison.read(package_path)
+        package["formula_checkpoint"]["model_state"] = {"fixture": [2.0]}
+        package_path.write_text(json.dumps(package))
+    path.write_text(json.dumps(payload))
+    prepared, builds = record_comparison_preparation(monkeypatch)
+
+    with pytest.raises(ValueError, match=reason):
+        checker.run(args)
+
+    assert prepared == builds == []
+    assert not Path(args.output_directory).exists()
+
+
+@pytest.mark.parametrize("relocate", [False, True], ids=["original-path", "relocated-package"])
+def test_comparison_build_accepts_existing_v1_checkpoint_bound_wire(tmp_path, monkeypatch, relocate):
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, models = build_comparison_case(tmp_path)
+    package = directory / "inert-package.json"
+    expected_package_sha256 = comparison.sha(package)
+    if relocate:
+        package = package.rename(tmp_path / "restored-inert-package.json")
+        args.latent_package = str(package)
+    prepared, builds = record_comparison_preparation(monkeypatch)
+
+    result = checker.run(args)
+
+    assert not builds and len(prepared) == len(models)
+    assert [row["canonical_ir"]["rules"][0]["object"] for row in prepared] == list(models)
+    assert {row["name"]: row["checkpoint_sha256"] for row in result["models"]} == {
+        name: identity[1] for name, identity in models.items()
+    }
+    assert result["input_sha256"][str(package)] == expected_package_sha256
+    assert all(row["challenge_count"] == row["excluded_count"] == 1 for row in result["models"])
+    assert not result["admitted"] and not result["sealed_target_files_opened"]
