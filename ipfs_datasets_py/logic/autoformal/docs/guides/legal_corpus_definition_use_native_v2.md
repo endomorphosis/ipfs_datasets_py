@@ -1,5 +1,41 @@
 # Conditional native execution for V2 definition use
 
+## Signed physical applications inside a permission
+
+Use the [signed physical V4 component](legal_corpus_graph_exchange.md#physical-graph-and-law-identity)
+when one definition occurs in two norms and one occurrence lies inside
+a permission. Keep both the independent source history and the original
+physical request with their respective SHA-256 commitments.
+
+Select `reviewed-source-use/v1` and
+`modal-whole-norm-definition-expansion/v1` at preparation and replay.
+The original request, source history, graph and preservation project
+must agree with these choices. A use inside permission requires a premise
+about the source definition at every time and a pointwise congruence
+premise for the modal operator. The unqualified whole-norm profile
+cannot claim those premises.
+
+`prepare_reviewed_physical_whole_norm_kernel_request_v2` rebuilds
+the declaration from the selected unit and the exact generated project.
+The proposition for that use quantifies both assumptions. The request
+does not establish either assumption. Its elaborated type remains
+unverified. Keep this request separate from live execution. The V7 live
+owner accepts a whole-project observation for this profile and refuses
+a planned invocation.
+
+For a modal physical packet, pass the same two profiles and explicitly
+set `source_bound=True` in
+`reviewed_physical_definition_realization_packet_sha256_v2`. A complete
+canonical build receipt in that domain is required to compute its
+inventory hash. Keep the packet, receipt and executable pins separate.
+The retained reader takes the original source and physical inputs again.
+It checks consistency and never supplies a live execution handle.
+The V5 physical and V6 nonphysical paths retain their existing contracts.
+
+The local fixture uses synthetic process output and genuine signed
+fictional source inputs. It establishes no installed Lean result,
+legal interpretation, admission or training label.
+
 ## CLI4 physical-R controls preserve native and corpus gates — 2026-11-15
 
 The explicit CLI4 profile uses exactly 15 physical-R bodies, one real backends namespace metadata record, original Source42 mapping and the unchanged source-exact importer. Guarded real-parent imports, memory-only pregrant evidence, strict actual child frames and request/plan/profile/guard/PID-birth health joins retain legacy refusals and resource authority.

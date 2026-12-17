@@ -159,6 +159,63 @@ recovered the original component in a fresh process after fixture cleanup.
 The 20 obligations in that retained packet remain uncompiled. The fixture
 has no authority for training, corpus admission or publication.
 
+### Match the selected modal request to an observed project
+
+For LIR-14 and LIR-21, the [physical component observer](guides/legal_corpus_graph_exchange.md#compare-a-planned-modal-request-with-an-observed-physical-project)
+can correlate a separately pinned whole-norm request with its checked
+declaration and artifact. Thirty local cases cover selector, review,
+source-history and sibling evidence checks. A separate signed fictional
+replay with authored compiler records refused a substituted proposition,
+duplicate coverage and a foreign unit. These checks supplied no live
+compiler handle or proof receipt. The elaborated type and statutory
+review remain separate checks.
+
+### Replay a signed physical project with conditional modal assumptions
+
+LIR-09, LIR-14 and LIR-21. [The physical receipt reader](guides/legal_corpus_definition_use_native_v2.md#signed-physical-applications-inside-a-permission)
+now requires explicit history for the modal profile. Both the planner
+and the receipt keep the all-time definition and pointwise congruence
+premises for a use under permission. The ordinary profile rejects
+three previously accepted claims of modal support.
+
+66 local software cases passed. These include the signed fictional
+norms, profile and history substitutions, the original unmodified
+nonmodal profiles and a synthetic build packet. The software replay
+gave no proof receipt, no live authentication and zero masks. Installed
+execution and legal review remain unqualified for this new path.
+
+### Preserve the assumptions of a definition inside a permission
+
+LIR-09, LIR-14 and LIR-21. The V4 command, validator and project builder
+used to reject an explicitly selected modal application on a signed
+fictional source. The [physical replay](guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity)
+now requires the signed history for this profile and binds the complete
+selection to a distinct project. The project retains the original units
+and two ordered uses. Its conditional Lean text names both the all-time
+definition and pointwise congruence of the permission operator.
+
+The local selection passed 38 distinct software cases. It covers
+the new path, original profiles, mismatched selectors, and validation
+after project generation. No Lean command ran. Authority remains false,
+with no training or evaluation labels. No governing definition or
+interpretation has been selected for Title 10.
+
+### Supply independent source history on the release command
+
+LIR-02, LIR-14 and LIR-21. The release command now passes the complete
+signed source history to the existing V4 validator. Use the
+[separate transport and input digests](guides/legal_corpus_graph_exchange.md#select-signed-source-history-on-the-release-command).
+The original physical request and the history stay separate. Earlier
+profiles reject the new options.
+
+Previously all eight command cases stopped during argument parsing.
+The updated command passed 13 focused checks and 45 separate compatibility
+checks. A signed fictional component replayed with a current registry.
+Revocation blocked reuse. A damaged file, an incorrect input commitment
+and an incomplete selection each failed before a closure could be returned.
+The successful case retained pending proof, zero training and evaluation
+masks and no admission. No statutory decision or Native run was involved.
+
 ### Bind the retained law to the physical V4 release namespace
 
 LIR-09 and LIR-21. The official dual-view coordinator now checks the

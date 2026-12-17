@@ -74,6 +74,9 @@ def _parser():
     closure.add_argument("--paired-cache-archive-sha256")
     closure.add_argument("--current-review", metavar="PATH")
     closure.add_argument("--current-review-sha256", metavar="SHA")
+    closure.add_argument("--bound-component-inputs", metavar="PATH")
+    closure.add_argument("--bound-component-inputs-sha256", metavar="SHA")
+    closure.add_argument("--bound-component-inputs-commitment-sha256", metavar="SHA")
     retained = commands.add_parser(_RETAINED_TYPE_COMMAND, add_help=False)
     retained.add_argument("-h", "--help", action="store_true")
     for flag in _RETAINED_REPLAY_FLAGS:
@@ -283,6 +286,29 @@ def _current_review_for_closure(args):
     return contracts.load_record_bytes(raw, expected_sha256=digest)
 
 
+def _bound_component_inputs_for_closure(args):
+    """Keep the typed file digest separate from the reviewed input commitment."""
+    path = args.bound_component_inputs
+    transport = args.bound_component_inputs_sha256
+    commitment = args.bound_component_inputs_commitment_sha256
+    if path is None and transport is None and commitment is None:
+        return {}
+    if path is None or transport is None or commitment is None:
+        raise CLIError("bound component inputs, transport SHA256 and input commitment SHA256 must be supplied together")
+    if args.profile != _WHOLE_NORM_V4_PROFILE:
+        raise CLIError("bound component inputs require the physical V4 profile")
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, legal_corpus_definition_use_lake_v2 as wire,
+    )
+
+    contracts.require_sha256(transport, "bound component transport SHA256")
+    contracts.require_sha256(commitment, "bound component input commitment SHA256")
+    raw = _read_regular_file(path, maximum_bytes=wire.MAX_PARENT_REPLAY_BYTES)
+    inputs = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=transport)
+    return {"bound_component_inputs": inputs, "expected_bound_component_inputs_sha256": commitment}
+
+
 def _retained_type_for_closure(args):
     flags = _RETAINED_REPLAY_FLAGS + ("saved", "saved-sha256")
     supplied = [getattr(args, flag.replace("-", "_")) is not None for flag in flags]
@@ -382,6 +408,10 @@ def main(argv=None):
                 result["current_review_usage"] = (
                     f"validate-closure --profile {_WHOLE_NORM_V4_PROFILE} --request PATH --request-sha256 SHA "
                     "--current-review PATH --current-review-sha256 SHA")
+                result["bound_component_inputs_usage"] = (
+                    f"validate-closure --profile {_WHOLE_NORM_V4_PROFILE} --request PATH --request-sha256 SHA "
+                    "--bound-component-inputs PATH --bound-component-inputs-sha256 SHA "
+                    "--bound-component-inputs-commitment-sha256 SHA")
                 result["declared_eligibility"] = {
                     "flag": "--include-declared-eligibility",
                     "supported_profiles": [_PHYSICAL_V3_PROFILE, _WHOLE_NORM_V4_PROFILE],
@@ -408,7 +438,7 @@ def main(argv=None):
                     MAX_CLOSURE_REQUEST_BYTES, validate_uscode_release_closure_v1,
                 )
                 retained_handoff = _retained_type_for_closure(args)
-                eligibility_options = {}
+                eligibility_options = _bound_component_inputs_for_closure(args)
                 if current_review is not None:
                     eligibility_options["current_review"] = current_review
                 if args.include_declared_eligibility or retained_handoff is not None:
@@ -460,6 +490,8 @@ def main(argv=None):
                 result = _receipt(status="success", command=command,
                     validation_scope="selected-component-local-replay-not-release-admission",
                     closure=closure)
+                if args.bound_component_inputs is not None:
+                    result["bound_component_inputs_transport_sha256"] = args.bound_component_inputs_sha256
                 if retained_handoff is not None:
                     result["retained_type_eligibility"] = _bind_retained_type_to_closure(
                         closure, retained_handoff, args.saved_sha256)

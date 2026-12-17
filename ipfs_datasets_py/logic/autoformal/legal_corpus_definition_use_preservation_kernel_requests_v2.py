@@ -498,7 +498,12 @@ def prepare_reviewed_physical_whole_norm_kernel_request_v2(
     module_path = module.replace('.', '/') + '.lean'
     files = dict(verified.files)
     source = files[module_path]
-    abi = shared._reviewed_definition_application_abi_example(unit, definition['instance_module'])
+    modal = binding.get('pointwise_modal_congruence_premise_required', False)
+    _need(type(modal) is bool and binding.get('source_definition_premise_all_times', False) is modal
+          and (not modal or manifest.get('definition_application_profile')
+               == shared.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE),
+          'exact selected whole-norm premise profile required')
+    abi = shared._reviewed_definition_application_abi_example(unit, definition['instance_module'], modal=modal)
     prefix, suffix = 'example : ', ' := @' + theorem + '\n'
     _need(module in manifest['expected_modules'] and source.startswith('import ')
           and source.count('\nnamespace ' + module + '\n') == 1

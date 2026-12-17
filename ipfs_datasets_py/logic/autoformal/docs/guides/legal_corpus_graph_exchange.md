@@ -200,6 +200,53 @@ source-binding claims at that time. The current-review observation and
 optional declared eligibility evidence carry the source history identity and
 input digest.
 
+### Select signed source history on the release command
+
+For physical V4, serialize the history separately with
+`legal_corpus_definition_use_lake_v2.encode_parent_replay_value_v1`. Use the
+SHA-256 of those typed bytes for `HISTORY_FILE_SHA`. Obtain `INPUT_SHA`
+independently from the reviewed input selection. The validator recomputes
+that commitment from the decoded history. The two digests serve different
+purposes.
+
+```sh
+python -m scripts.ops.legal_ir.validate_uscode_corpus_release validate-closure \
+  --profile reviewed-source-use-whole-norm-physical-source-replay/v1 \
+  --request "$REQUEST" --request-sha256 "$REQUEST_SHA" \
+  --bound-component-inputs "$HISTORY" --bound-component-inputs-sha256 "$HISTORY_FILE_SHA" \
+  --bound-component-inputs-commitment-sha256 "$INPUT_SHA" \
+  --current-review "$REVIEW" --current-review-sha256 "$REVIEW_SHA" \
+  --include-declared-eligibility
+```
+
+Supply all three history options together. The command reads a bounded
+regular file through the existing descriptor checks and verifies the pinned
+transport before decoding. The success receipt includes
+`bound_component_inputs_transport_sha256`. Compare
+`closure.bound_component_inputs_sha256` with the reviewed input commitment.
+Keep the source material and review files under their existing custody.
+The optional current review can veto historical claims. A successful local
+
+### Compare a planned modal request with an observed physical project
+
+Pass `modal_planned_request` and its independently selected
+`expected_modal_request_sha256` together to
+`observe_reviewed_source_bound_native_component_v1`. Select
+`reviewed-source-use/v1` and `modal-whole-norm-definition-expansion/v1`
+with the original physical request. Supply the current review and
+independent source, packet, binary and artifact pins as usual.
+
+The observer regenerates the request from the selected definition
+and use. It checks the complete source and import lists, the selected
+declaration and its compiled module, and the declaration's empty
+axiom dependency list. Both the all-times definition and pointwise
+modal congruence remain hypotheses. A matching source proposition
+does not verify the elaborated type. The separate type check must
+compare the two premises and conclusion before proof selection.
+
+### Check viewer and Native observations separately
+replay leaves proof, admission and publication decisions with their owners.
+
 The same closure can bind an independently pinned law viewer receipt
 through its original readback verifier while holding the physical source
 files. The viewer observation is scoped to the law repository. For checked
@@ -250,9 +297,25 @@ generated project preserves the original operator, argument roles, binder
 scope and selected source paths. Pass the same profile selection through
 preparation, build, receipt serialization and packet replay.
 
-Physical release and incremental realization keep their existing profiles.
-Qualification of the new recorded premises through installed Lean remains
-pending.
+For a physical V4 component the same modal profile is available when the
+request explicitly names it and the caller provides the separate signed
+history with its independent commitment. The default profile still uses
+the definition at the selected time. Keep the same application profile
+through physical replay, the V2 preparation and the V2 validator.
+Changing it after replay invalidates the project.
+
+`source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1`
+identifies the modal physical context. Its project uses
+`reviewed-source-bound-joint-source-use-modal-whole-norm-physical-definition-realization/v1`.
+The context records the original request and source identities. The
+manifest binds the context, the original project and the ordered uses.
+In the signed fictional fixture the first use is outside permission.
+The second use is inside permission.
+The generated Lean source explicitly assumes the definition at each
+time and pointwise congruence of permission. A legal interpretation must
+justify both assumptions before applying the theorem. Project preparation
+gives no proof status. Installed verification and incremental reuse of the
+modal physical project remain separate tasks.
 
 To evaluate a newer source-binding trust generation, include
 `current_source_binding_trust` in `current_review`. Supply the separate
