@@ -5118,6 +5118,29 @@ def _reviewed_v13_train_replay_packet(tmp_path, contexts, *, tokenizer=None):
         "recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact",
     )}
     assets.update({name: asdict(structural.options[name]) for name in ("model_checkpoint", "optimizer_checkpoint")})
+    if tokenizer is not None:
+        frontend = tokenizer.tokenizer
+        assets.update(
+            recipe_artifact=put_json("lossless-recipe.DATA", {
+                "schema": "reviewed-local-decoder-recipe/v1", "max_sequence_tokens": frontend.model_max_length,
+                "tokenizer": {key: getattr(frontend, key) for key in ("bos_token", "eos_token", "unk_token",
+                    "pad_token", "model_max_length", "clean_up_tokenization_spaces")},
+            }),
+            model_config_artifact=put_json("declared-model-config.DATA", {key: getattr(tokenizer, key)
+                for key in ("vocab_size", "bos_token_id", "eos_token_id")}),
+            tokenizer_artifact=put("lossless-tokenizer.DATA", frontend.backend_tokenizer.to_str().encode()),
+        )
+
+        abstain = structural.backend.generate_batch
+
+        def generate_abstentions(*args, **kwargs):
+            outputs = abstain(*args, **kwargs)
+            for row in outputs:
+                row.update(generated_token_ids=[tokenizer.bos_token_id, tokenizer.eos_token_id],
+                           generated_text=None, reason="empty_output")
+            return outputs
+
+        structural.backend.generate_batch = generate_abstentions
     request.update(assets=assets, backend_identity=structural.backend.identity(),
         max_source_tokens=structural.options["max_source_tokens"],
         admission_inputs_sha256=structural.options["expected_admission_inputs_sha256"],
@@ -5234,7 +5257,40 @@ def test_reviewed_inference_v13_executes_pinned_train_history_through_the_child_
     with pytest.raises(ValueError, match="original accepted context policy"):
         inference._check_reviewed_evaluation_outputs(cycle, request,
             accepted_context_policy={**accepted, "context_record_population_sha256": "0" * 64})
-    descriptor = cycle["output_artifacts"]["evaluation"]
+    descriptors = cycle["output_artifacts"]
+    saved = {key: json.loads(Path(descriptors[key]["path"]).read_bytes()) for key in ("generation", "evaluation")}
+
+    def reseal(name, value):
+        descriptor = descriptors[name]
+        path = Path(descriptor["path"])
+        data = inputs._reviewed_wire(value)
+        path.write_bytes(data)
+        descriptor.update(bytes=len(data), sha256=_sha(path))
+
+    for damage, message in (
+            ("invalid-token", "v13 raw generation tokens"),
+            ("lost-eos", "v13 abstention requires empty EOS"),
+            ("forged-receipt", "v13 saved generation context receipt")):
+        generation = deepcopy(saved["generation"])
+        call = generation["last_call"]
+        tokens = call["raw_generation_outputs"][0]["generated_token_ids"]
+        if damage == "invalid-token":
+            tokens[-1] = -1
+        elif damage == "lost-eos":
+            tokens.pop()
+        else:
+            call["input_receipt"]["context_records_sha256"] = "0" * 64
+        evaluation = deepcopy(saved["evaluation"])
+        evaluation["metadata"]["source_generation_observation"] = generation
+        reseal("generation", generation)
+        reseal("evaluation", evaluation)
+        with pytest.raises(ValueError, match=message):
+            inference._check_reviewed_evaluation_outputs(cycle, request, accepted_context_policy=accepted)
+    for name, contents in saved.items():
+        reseal(name, contents)
+    inference._check_reviewed_evaluation_outputs(cycle, request, accepted_context_policy=accepted)
+
+    descriptor = descriptors["evaluation"]
     path = Path(descriptor["path"])
     saved = json.loads(path.read_bytes())
     config = saved["compiler_artifact"]["reviewed_source_span_producer_evaluation"]["configuration"]

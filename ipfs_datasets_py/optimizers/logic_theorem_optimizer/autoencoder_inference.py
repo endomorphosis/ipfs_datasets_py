@@ -644,11 +644,19 @@ def _replay_reviewed_generation_text(item, decoder, *, assets, expected_tokens, 
     return decoder
 
 
-def _check_source_bound_generation_rows(generation, request, rows, contexts_sha256):
-    """Join recorded V12 token evidence to the complete saved output population."""
+def _check_source_bound_generation_rows(generation, request, rows, contexts_sha256, *,
+                                        context_records_sha256=None):
+    """Join source-bound token and terminal evidence to the complete saved output population."""
+    from ...logic.autoformal import training_cycle_inputs as inputs
     from . import autoencoder_training_worker as worker
     from . import legal_ir_semantic_metrics as metrics
 
+    rich = context_records_sha256 is not None
+    scope = "v13" if rich else "v12"
+    schema, profile = (("reviewed-decoder-context-generation-input-receipt/v1",
+                        "rich-TRAIN-reviewed-decoder-generation-inputs/v1") if rich else
+                       ("reviewed-decoder-generation-input-receipt/v1",
+                        "source-only-reviewed-decoder-generation-inputs/v1"))
     call = generation["last_call"]
     raw = call.get("raw_generation_outputs")
     if raw is None:
@@ -659,8 +667,7 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
     if (call.get("exception_type", False) is not None or "closeout_exception_type" in call
             or type(outputs) is not list or len(outputs) != len(raw)
             or type(receipt) is not dict
-            or receipt.get("schema") != "reviewed-decoder-generation-input-receipt/v1"
-            or receipt.get("profile") != "source-only-reviewed-decoder-generation-inputs/v1"
+            or receipt.get("schema") != schema or receipt.get("profile") != profile
             or type(receipt.get("record_count")) is not int or receipt["record_count"] != len(rows)
             or receipt.get("source_contexts_sha256") != contexts_sha256
             or receipt.get("max_source_tokens") != request["max_source_tokens"]
@@ -668,11 +675,25 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
             or receipt.get("prepared_records_sha256") != call.get("source_records_sha256")
             or receipt.get("target_access_performed") is not False
             or receipt.get("training_stage_access_performed") is not False):
-        raise ValueError("v12 saved generation input or producer rows differ from the selected scope")
+        raise ValueError(f"{scope} saved generation input or producer rows differ from the selected scope")
+    if rich:
+        train = request["training_context"]
+        expected = {"context_records_sha256": context_records_sha256, "context_mode": "rich_full_ast",
+                    "context_profile": worker.REVIEWED_GENERATION_CONTEXT_PROFILE,
+                    "context_budget_is_inside_source_budget": True,
+                    "max_context_tokens": worker.REVIEWED_GENERATION_CONTEXT_MAX_TOKENS,
+                    "max_context_bytes": worker.REVIEWED_GENERATION_CONTEXT_MAX_BYTES}
+        if "transport" in train:
+            expected.update(context_transport=train["transport"],
+                            max_expanded_context_bytes=inputs.REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES)
+        if (worker._json_bytes({key: receipt.get(key) for key in expected}) != worker._json_bytes(expected)
+                or any(key in receipt and key not in expected for key in (
+                    "context_transport", "max_expanded_context_bytes", "context_budget_profile"))):
+            raise ValueError("v13 saved generation context receipt differs from the selected TRAIN inputs")
 
     tokenizer = receipt.get("tokenizer_contract")
     if type(tokenizer) is not dict or tokenizer.get("schema") != "reviewed-decoder-tokenizer-contract/v2":
-        raise ValueError("v12 saved generation tokenizer contract required")
+        raise ValueError(f"{scope} saved generation tokenizer contract required")
     vocab, bos, eos = (tokenizer.get(key) for key in ("vocab_size", "bos_token_id", "eos_token_id"))
     model_config = worker._parse_json(worker._reviewed_decoder_artifact(
         worker.CheckpointArtifact.from_dict(request["assets"]["model_config_artifact"]), limit=1024**2))
@@ -682,22 +703,24 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
             or bos == eos or type(model_config) is not dict
             or any(type(model_config.get(field)) is not int or model_config[field] != value
                    for field, value in expected_tokens.items())):
-        raise ValueError("v12 saved tokenizer differs from the request-pinned model configuration")
+        raise ValueError(f"{scope} saved tokenizer differs from the request-pinned model configuration")
 
-    decoder = None
+    # V13 uses the request-pinned tokenizer even for abstention and token-limit
+    # outcomes, whose bodies would otherwise need no text decoding.
+    decoder = (_reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope) if rich else None)
     fields = {"id", "unit_id", "outcome", "candidate", "generated_token_ids", "generated_text", "reason"}
     for row, item, output in zip(rows, raw, outputs, strict=True):
         if (set(item) != fields or type(row.get("unit_id")) is not str or not row["unit_id"]
                 or item["unit_id"] != row["unit_id"]
                 or worker._json_bytes(output) != worker._json_bytes(
                     {key: item[key] for key in ("id", "outcome", "candidate")})):
-            raise ValueError("v12 exact raw unit and producer output evidence required")
+            raise ValueError(f"{scope} exact raw unit and producer output evidence required")
         _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
-            max_output_tokens=request["max_output_tokens"], scope="v12", time_limit_supported=False)
+            max_output_tokens=request["max_output_tokens"], scope=scope, time_limit_supported=False)
 
         text = item["generated_text"]
         decoder = _replay_reviewed_generation_text(
-            item, decoder, assets=request["assets"], expected_tokens=expected_tokens, scope="v12",
+            item, decoder, assets=request["assets"], expected_tokens=expected_tokens, scope=scope,
         )
         canonical = None
         if text is not None:
@@ -709,9 +732,9 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
                 pass
         if item["outcome"] == "complete":
             if canonical is None or worker._json_bytes(canonical) != worker._json_bytes(item["candidate"]):
-                raise ValueError("v12 saved complete output differs from its canonical generated body")
+                raise ValueError(f"{scope} saved complete output differs from its canonical generated body")
         elif item["candidate"] is not None or canonical is not None:
-            raise ValueError("v12 saved noncomplete output contradicts generated body or candidate evidence")
+            raise ValueError(f"{scope} saved noncomplete output contradicts generated body or candidate evidence")
 
 
 def _check_source_bound_evaluation_outputs(cycle, request, outputs):
@@ -997,6 +1020,8 @@ def _check_train_source_evaluation_outputs(cycle, request, evaluation, generatio
             or (last.get("raw_generation_outputs") is not None
                 and last.get("source_arguments_sha256") != digest(arguments))):
         raise ValueError("saved TRAIN source evaluation differs from the original producer commitment")
+    _check_source_bound_generation_rows(generation, request, rows, commitment["source_contexts_sha256"],
+                                        context_records_sha256=context_rows_digest)
 
 
 def _check_reviewed_evaluation_outputs(cycle, request, *, accepted_context_policy=None):
