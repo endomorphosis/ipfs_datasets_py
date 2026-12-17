@@ -1,5 +1,43 @@
 # Training and experiment history
 
+## Combining role augmentation with Lean feedback
+
+Kept four 19,879-parameter checkpoints frozen and fit detached modality
+heads for 120 steps each. The supervised, binary kernel reward, and
+length-shaped reward heads shared the same 108 fictional training clauses.
+The training reused exact retained Lean outcomes. A separate 48-clause
+panel used unseen dates and triggers, with 24 novel-vocabulary clauses.
+References were opened after source-only prediction and Lean preparation.
+
+| Parent | Frozen | Binary or length reward | Supervised |
+| --- | ---: | ---: | ---: |
+| Plain, seed 1729 | 15/48 | 17/48 | 24/48 |
+| Plain, seed 1733 | 13/48 | 20/48 | 22/48 |
+| Role-augmented, seed 1729 | 21/48 | 23/48 | 29/48 |
+| Role-augmented, seed 1733 | 20/48 | 28/48 | 30/48 |
+
+All cells count independently Lean-checked exact rules and include
+abstentions in the denominator. The modality heads left all source-span
+tensors unchanged. Kernel reward gains came from familiar vocabulary.
+The augmented novel subsets stayed at 7/24 and 8/24 under kernel reward
+and reached 9/24 and 10/24 under supervision. Neither plain parent
+produced a complete novel-vocabulary output under any head.
+
+Three installed Lean builds checked 36 distinct learned outputs. Their
+66 axiom-free reports cover 64 proof-body equivalences and two refusal
+controls for role and modality changes. Compiled-only readback recovered
+all 36 typed rules. For the two augmented seeds, the length-shaped arms
+reduced all-attempt normalized text edit loss from 0.604 to 0.577 and
+from 0.613 to 0.505. Unverified outputs cost one. Conditional edit loss
+on verified outputs rose as the heads accepted more cases.
+
+The length reward selected the 3-byte proof. The binary arm's tie rule
+selected the 80-byte proof on the same accepted cases. Fixed
+shortest-first used the 3-byte proof on all 36 distinct learned outputs. The
+deterministic source parser recovered all 48 typed references in a
+separate parser check. The detached overlays remain experimental.
+[Local fit, inference, Lean and compiled-only reverse evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/augmented-kernel-reward-transfer-vF6uoh5b/HANDOFF-augmented-kernel-policy-transfer.json)
+
 ## Copying unseen effective dates and event deadlines
 
 A 19,879-parameter CPU span decoder learned to copy the complete temporal

@@ -78,6 +78,14 @@ their numerical owner are unchanged.
 The first [local comparison](TRAINING_HISTORY.md#copying-unseen-effective-dates-and-event-deadlines)
 measures exact output on independently authored controlled prose.
 
+The [combined role and Lean-reward comparison](TRAINING_HISTORY.md#combining-role-augmentation-with-lean-feedback)
+checked both augmented seeds on a new 48-clause fictional panel. Detached
+kernel-reward heads improved overall verified coverage while leaving
+novel-vocabulary coverage unchanged. The supervised heads recovered
+more complete rules. The remaining errors concentrate in span copying
+and modality assignment under new vocabulary. Length shaping tied the
+fixed shortest-proof rule on the checked recipes.
+
 ## Checked nested definitions on a fictional source component
 
 LIR-09, LIR-14 and LIR-21. The existing source-bound V2 realization
