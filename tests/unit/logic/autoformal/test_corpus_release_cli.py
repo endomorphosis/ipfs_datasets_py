@@ -1147,10 +1147,17 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         del corpus_rows[0]
     elif packaged_corpus_variant == "duplicate-reviewed-source":
         corpus_rows.append(dict(corpus_rows[0], entry_cid=cid("duplicate-fictional-viewer-entry")))
-    elif packaged_corpus_variant == "unselected-addition":
+    elif packaged_corpus_variant in ("unselected-addition", "unselected-admitted", "unselected-quarantined"):
         corpus_rows.append(dict(entry_cid=cid("extra-fictional-viewer-row"),
             legal_id="fixture:extra-provision", text="An unselected fictional provision.",
             source_cid=cid("extra-fictional-viewer-source"), release_point=hf.DEFAULT_APPROVED_RELEASE_POINT))
+        if packaged_corpus_variant == "unselected-admitted":
+            for row in corpus_rows:
+                row["admission_status"] = "admitted"
+        elif packaged_corpus_variant == "unselected-quarantined":
+            corpus_rows[-1]["admission_status"] = "quarantined"
+    elif packaged_corpus_variant is not None and packaged_corpus_variant.startswith("status-"):
+        corpus_rows[0]["admission_status"] = packaged_corpus_variant.removeprefix("status-")
     elif packaged_corpus_variant is not None:
         raise AssertionError("unknown authored corpus variant")
     family_rows = dict(corpus=corpus_rows,
@@ -4514,18 +4521,26 @@ def test_physical_v4_reviewed_hf_graph_allows_optional_legal_id(physical_closure
     assert context["native_execution_performed"] is context["release_ready"] is False
 
 
-@pytest.mark.parametrize("damage", ["wrong-text", "wrong-source", "omitted-row", "duplicate-reviewed-source"])
+@pytest.mark.parametrize("damage", [
+    "wrong-text", "wrong-source", "omitted-row", "duplicate-reviewed-source",
+    "status-quarantined", "status-excluded", "status-recovery", "status-pending", "status-rejected",
+    "unselected-quarantined",
+])
 def test_physical_v4_refuses_viewer_text_different_from_reviewed_law(physical_closure_material_v3, damage):
     from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import ReleaseCoordinatorError
 
-    with pytest.raises(ReleaseCoordinatorError, match="HF corpus rows differ from the reviewed source"):
+    message = ("HF default corpus row has a nonadmitted disposition"
+               if damage.startswith("status-") or damage == "unselected-quarantined"
+               else "HF corpus rows differ from the reviewed source")
+    with pytest.raises(ReleaseCoordinatorError, match=message):
         reviewed_physical_whole_norm_control_v2(
             physical_closure_material_v3, packaged_corpus_variant=damage)
 
 
-def test_physical_v4_viewer_corpus_may_include_unselected_sources(physical_closure_material_v3):
+@pytest.mark.parametrize("variant", ["unselected-addition", "unselected-admitted"])
+def test_physical_v4_viewer_corpus_may_include_unselected_sources(physical_closure_material_v3, variant):
     control = reviewed_physical_whole_norm_control_v2(
-        physical_closure_material_v3, packaged_corpus_variant="unselected-addition")
+        physical_closure_material_v3, packaged_corpus_variant=variant)
     context = control["preparation"].to_dict()["physical_context"]
     assert context["physical_source_bindings"]["counts"]["reviewed_units"] == 3
     assert context["native_execution_performed"] is context["release_ready"] is False

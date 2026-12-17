@@ -396,6 +396,7 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
     import pyarrow.parquet as pq
     from . import corpus_contracts as contracts, legal_corpus_definition_use_lake_v2 as wire
     from ...processors.legal_data import uscode_hf_release as hf
+    from ...processors.legal_data.uscode_release_schema import AdmissionStatus
 
     # The opening byte closure already validated the complete package and
     # joined its metadata to the independent coordinate request.
@@ -420,6 +421,10 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
                     raw = record_json.encode("utf-8")
                     body = _reviewed_json_artifact_v3(raw)
                     _need(type(body) is dict, error)
+                    # Older corpus rows can omit a disposition. An explicit
+                    # disposition must agree with the admitted-only family.
+                    _need(body.get("admission_status", AdmissionStatus.ADMITTED.value) == AdmissionStatus.ADMITTED.value,
+                          "HF default corpus row has a nonadmitted disposition")
                     payload_id = body.get("legal_id")
                     # A row claiming a reviewed source in either view must
                     # satisfy the complete selected-row binding.

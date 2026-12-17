@@ -7742,3 +7742,13 @@ that receipt before preparing review questions.
 The correspondence suites passed 340 local tests, including the
 recorded 130-span dossier. One separate retained-bank replay requires
 explicit enrollment and was skipped.
+
+### Verify dispositions in the default corpus viewer
+
+The physical V4 release coordinator now checks each default corpus
+row's explicit disposition during its existing Parquet scan.
+An explicit value must be `admitted`, including on rows outside the
+selected reviewed component. Historical rows without a disposition
+retain their existing compatibility. Six contradictory packages
+reproduced the prior acceptance. Twelve focused software cases passed,
+including both supported positive forms.
