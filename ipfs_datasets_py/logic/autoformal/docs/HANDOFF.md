@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+[Alternative proofs](guides/uscode_source_coordinates.md#when-do-two-arguments-disagree)
+now cover every repeated status label in the construction pass.
+Use the separate and shared assignments in the same comparison.
+Check `origins.jsonl` before interpreting a shared label. The
+25 potential oppositions within an XML owner depend on premises
+that have yet to be established.
+
 [Status and directions](guides/uscode_source_coordinates.md#status-and-directions-to-assign-it)
 add 7,940 touched blocks. There are 251,320 untouched nonempty
 blocks after this stage. The 17 same-owner, same-prefix potential

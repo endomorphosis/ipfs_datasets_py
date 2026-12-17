@@ -6266,3 +6266,487 @@ def build_constructions(*,out,**local):
             "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
     (out/"receipt.json").write_bytes(wire(result))
     return result
+
+
+_STATUS_ARGUMENTS="legal-uslm-status-arguments/v1"
+_DEICTIC_NAME=re.compile(r"this (section|subsection|paragraph|subparagraph|clause|subclause|"
+                         r"title|chapter|subchapter|part|subpart|division|article)$",re.I)
+_OFFICE=re.compile(r"^(?:(?:each|every|any|such|the|a|an) )*(?:secretary|director|administrator|"
+        r"judge|comptroller|president|governor|attorney general|commissioner|council|board|commission|"
+        r"person|applicant|officer|agency|individual|employer|employee|provider|recipient)\b",re.I)
+_RELATIVE_NAME=re.compile(r"(?:^|[ ,(])(?:which|who|that|whom|and|or|but)$",re.I)
+
+
+def _attribution_role(r,text):
+    """A possible participant can perform 'include' or 'apply'. Preserve that distinct candidate."""
+    from . import entity_cache, meta_ontology
+
+    arg=r["slots"]["argument"]["text"]
+    sense=entity_cache.term_category("defined_term",arg)
+    k=meta_ontology.normalize_lookup(arg)
+    candidate=r["relation"] in ("membership","application")
+    evidence=[]
+    if sense=="participant" or meta_ontology.classify_surface(k)=="participant":
+        evidence.append("meta_ontology")
+    if _OFFICE.match(arg):
+        evidence.append("office_or_participant")
+    if _RELATIVE_NAME.search(arg):
+        evidence.append("attachment_or_relative")
+    if re.match(r"^(?:in|among|as part of|on|under|with|by) ",r["slots"]["target"]["text"],re.I) and (
+            r["relation"]=="membership"):
+        evidence.append("location_or_method")
+    alternative=None
+    if candidate:
+        positions=r["positions"]
+        action=_span(text,positions["verb"][0],positions["target"][1])
+        require(action["text"]==r["slots"]["verb"]["text"]+" "+r["slots"]["target"]["text"]
+                and not r["instrument"] and r["mode"]==u.cue_mode(arg,r["slots"]["modal"]["text"]),
+                "invalid participant alternative")
+        alternative={"category":r["slots"]["argument"],"conduct":action,"modal":r["slots"]["modal"],
+            "readings":r["instructions"],"assumptions":["subject_is_actor","whole_verb_mapped_to_action",
+                "applicable_source","activation","object_scope_unresolved"],"action_observed":False}
+    return {"category_hint":sense,"signals":evidence,"participant_reading":alternative,
+            "role_ambiguous":bool(candidate and evidence),"role_selected":False}
+
+
+def _term_anchors(ancestors,owner,prior):
+    """Keep every earlier quoted head in the section and its shared outline depth."""
+    values=[]
+    for term in prior:
+        if term["owner"]!=owner:
+            continue
+        nodes=term["path"]
+        depth=0
+        for x,y in zip(ancestors,nodes):
+            if x!=y:
+                break
+            depth+=1
+        require(depth and owner in ancestors[:depth],"term outside section")
+        values.append({"id":term["id"],"head_sha256":sha(term["head"]["text"].encode()),
+            "shared_node":nodes[depth-1],"shared_depth":depth,"frame":term["frame"]})
+    maximum=max((v["shared_depth"] for v in values),default=0)
+    return values,[v["id"] for v in values if v["shared_depth"]==maximum]
+
+
+def _status_origin(r,ctx,base,heads,labels,terms):
+    from . import corpus_index as index
+
+    raw=ctx.row["text"]
+    a,b=r["part"]
+    text=raw[a:b]
+    require((r["member"],r["node"],r["owner"],r["block"])==
+             (ctx.member,ctx.row["node"],ctx.row["owner"],ctx.row["block"]) and
+            ctx.row["sha256"]==r["block_sha256"] and sha(text.encode())==r["part_sha256"] and
+            all(r["slots"][k]==_span(text,*v) for k,v in r["positions"].items()),"unbound outline or term")
+    paths=[v["node"] for v in ctx.path]
+    require(r["owner"] and r["owner"] in paths and not ctx.row["status_in_path"],"unsupported status owner")
+    body=r["slots"][r["head_slot"]]
+    name=body["text"]
+    left,right=(a+body[k] for k in ("char_start","char_end"))
+    require(raw[left:right]==name,"head coordinates drifted")
+    head_links=[]
+    for ref in (base or {}).get("references",[]):
+        x,y=ref["range"]
+        if left<=x and y<=right:
+            require(sha(raw[x:y].encode())==ref["span_sha256"],"reference outside supplied claim")
+            head_links.append(ref)
+    explicit=index._modal_candidates((None,)*5+(left,0,"",name),base,heads,labels)
+    literal=_DEICTIC_NAME.fullmatch(name)
+    here=None
+    if literal:
+        kind=literal[1].lower()
+        enclosing=next((v for v in reversed(ctx.path) if v["type"]==kind),None)
+        here={"type":kind,"node":enclosing["node"] if enclosing else None}
+    candidates,deepest=[],[]
+    anaphor=name.casefold() in ("such term","the term","that term","this term")
+    if anaphor:
+        before=[t for t in terms if t["block"]<r["block"] or
+                (t["block"]==r["block"] and t["head"]["char_end"]<=left)]
+        candidates,deepest=_term_anchors(paths,r["owner"],before)
+    role=_attribution_role(r,text)
+    return {"id":r["id"],"sequence":r["sequence"],"source_sha256":sha(wire(r)),
+        "path":paths,"deictic":here,"links":head_links,"explicit":explicit,
+        "anaphor":anaphor,"preceding":candidates,"deepest":deepest,"role":role,
+        "correspondence_admitted":False,**_LIMITS}
+
+
+def _status_anchors(rows,local):
+    from . import corpus_index as index
+
+    directory=local["inventory"]
+    manifest=u.open_inventory(directory,manifest_sha256=local["inventory_sha256"])
+    nav=_pinned_json(local["navigation"]/"manifest.json",local["navigation_sha256"])
+    bodies=_pinned_json(local["bodies"]/"receipt.json",local["bodies_sha256"])
+    heads,labels,stream=index._linked_bodies(local["bodies"],bodies,local["navigation"],nav)
+    cited={(r["member"],r["owner"]) for r in rows}
+    terms=defaultdict(list)
+    for t in _meaning_records(local["meanings"],local["meanings_sha256"],local=local):
+        owner=(t["member"],t["owner"])
+        if owner in cited:
+            terms[owner].append(t)
+    needed=defaultdict(list)
+    for r in rows:
+        needed[r["member"],r["block"]].append(r)
+    for entry in manifest["members"]:
+        for ctx in u.contexts(directory,entry):
+            m,b,text,parts,block=next(stream)
+            require((m,b,text)==(ctx.member,ctx.row["block"],ctx.row["text"]),"status join drift")
+            for r in needed.pop((m,b),()):
+                p=next((p for p in parts if p[5]==r["part"][0]),None)
+                require(p and (p[1],p[2],p[3],p[4],p[6],p[7])==
+                    (r["node"],r["owner"],*r["position"],r["flags"],r["kind"]) and
+                    len(p)==9 and sha(p[8].encode())==r["part_sha256"],"misplaced relation")
+                yield _status_origin(r,ctx,block,heads,labels,terms[m,r["owner"]])
+    require(not needed and next(stream,None) is None,"unmatched status source")
+
+
+def _status_identity(x,y,a,b):
+    """Disclose alignment assumptions. No override, applicability or identity is inferred."""
+    require(a["id"]==x["id"] and b["id"]==y["id"] and x["id"]!=y["id"] and
+            x["relation"]==y["relation"] and
+            x["slots"][x["head_slot"]]["text"]==y["slots"][y["head_slot"]]["text"],
+            "unaligned attribution")
+    same_owner=(x["member"],x["owner"])==(y["member"],y["owner"])
+    same_node=(x["member"],x["node"])==(y["member"],y["node"])
+    same_prefix=x["prefix"]==y["prefix"]
+    def references(row):
+        links=row["links"]
+        if not links or any(ref["status"]!="unique_address" or len(ref["destinations"])!=1
+                            or ref["destinations"][0][3] for ref in links):
+            return []
+        return [ref["destinations"][0] for ref in links]
+    if a["role"]["role_ambiguous"] or b["role"]["role_ambiguous"]:
+        kind="role_ambiguous"
+    elif a["deictic"] or b["deictic"]:
+        one,two=a["deictic"],b["deictic"]
+        if not (one and two and one["node"] and two["node"]):
+            kind="missing_enclosure"
+        else:
+            kind="common_enclosure" if x["member"]==y["member"] and one==two else "different_enclosure"
+    elif a["anaphor"] or b["anaphor"]:
+        candidates=set(a["deepest"]) & set(b["deepest"])
+        kind=("shared_antecedent_candidate" if candidates else
+              "different_antecedent_candidates" if a["deepest"] and b["deepest"] else "open_antecedent")
+    elif a["links"] or b["links"]:
+        first,second=references(a),references(b)
+        kind=("open_reference" if not first or not second else
+              "common_address" if first==second else "different_address")
+    elif a["explicit"] or b["explicit"]:
+        common={k["definition"] for k in a["explicit"]} & {k["definition"] for k in b["explicit"]}
+        kind="shared_definition_candidate" if common else "unmatched_definitions"
+    elif same_node:
+        kind="same_node_only"
+    elif same_owner:
+        kind="same_owner_only"
+    else:
+        kind="spelling_only"
+    return {"alignment":kind,"same_owner":same_owner,"same_node":same_node,"same_prefix":same_prefix,
+            "shared_meaning_assumed_only":True,"lexical_identity_sufficient":False}
+
+
+def local_constructions(*,constructions,constructions_sha256,**local):
+    """Reopen the complete attribution cache and check the current base signatures."""
+    from . import legal_relational_contrast as contrast
+
+    checked,objects,exe,header,records=local_enumeration_corpus(**local)
+    parent=_checked_capture(constructions,constructions_sha256,parent={**_tree_pins(local),
+        "source_archive":checked["source_archive"]},schema=_CONSTRUCTIONS,module="USCodeAttribution",
+        binaries=checked["binaries"],inputs=objects)
+    code,paths=contrast.construction_proofs()
+    tables,frames,bindings=_attribution_tables(local,records)
+    sizes=parent["counts"]
+    require(parent["source_sha256"]==sha(code.encode()) and parent["theorems_sha256"]==sha(wire(paths)) and
+            parent["dispatch"]["source_sha256"]==sha(_CONSTRUCTION_READBACK.encode()) and
+            parent["files"]["frames.json"]==sha(wire(frames)) and parent["files"]["formulas.json"]==sha(wire(bindings))
+            and sizes["previous_blocks"]==header["counts"]["attached_blocks"] and
+            sizes["observed_rows"]==parent["dispatch"]["rows"]==
+                sizes["hypothesis"]+sizes["frames"]+sizes["groups"],"changed status references")
+    return parent,objects,exe,tables,records
+
+
+def _attribution_cache(folder,parent,records,tables):
+    from . import legal_relational_contrast as contrast
+
+    sizes=parent["counts"]
+    def read(file):
+        path=folder/file
+        with path.open("rb") as stream:
+            require(hashlib.file_digest(stream,"sha256").hexdigest()==parent["files"][file],
+                    "changed attribution table")
+            stream.seek(0)
+            for line in stream:
+                row=json.loads(line)
+                require(line==wire(row),"noncanonical attribution")
+                yield row
+    total=0
+    src=[]
+    for r in read("inventory.jsonl"):
+        require(all(r[k] is False for k in _LIMITS) and r["status"] in ("hypothesis","open"),
+                "unexpected disposition")
+        total+=1
+        if r["status"]=="hypothesis":
+            op,options=contrast.construction_readings(r["relation"],r["mode"])
+            require(r["sequence"]==len(src) and r["direction"]==op and r["instructions"]==list(options)
+                    and not r["fact_of_action_inferred"], "unbound status")
+            src.append(r)
+    require(sizes["enrolled"]==total and len({r["id"] for r in src})==sizes["hypothesis"]==len(src),
+            "incomplete attribution census")
+    terms=list(read("terms.jsonl"))
+    for term,actual in zip(terms,_construction_terms(src,records),strict=True):
+        require(wire(term)==wire(actual),"changed directed term")
+    groups=list(read("groups.jsonl"))
+    checked=iter(groups)
+    for label,members,cells in _meaning_profiles(terms,tables):
+        if label is None:
+            require(parent["profiles"]==cells and next(checked,None) is None,"changed comparison totals")
+            break
+        require(next(checked,None)=={"label":label,"members":members,"pairs":sum(cells.values())},
+                "changed comparison group")
+    require(len(groups)==sizes["groups"],"lost comparison")
+    return src,terms,groups
+
+
+_STATUS_READBACK=_CONSTRUCTION_READBACK.split("def main")[0].replace(
+    "import USCodeAttribution","import USCodeStatusArguments")+r'''
+structure Anchored where
+  item : Entry
+  name : String
+  key : String
+  blockOwner : Nat
+  sectionId : Nat
+  intro : String
+
+def consequence (left right : Nat) (a b : Bool) : Option String := do
+  let l ← formulas[left]?
+  let r ← formulas[right]?
+  let la := evaluate (Point a false) l 0
+  let lp := evaluate (Point a true) l 0
+  let ra := evaluate (Point b false) r 0
+  let rp := evaluate (Point b true) r 0
+  guard ((la || lp) && (ra || rp))
+  -- For a single answer, a supporting premise must on its own reject the other answer.
+  return encodeBit (!la || !ra) ++ encodeBit (!lp || !rp) ++ encodeBit (la && ra || lp && rp)
+
+def auditPair (x y : Anchored) : Option String := do
+  let a := x.item
+  let b := y.item
+  guard (a.label == b.label && a.spelling == b.spelling && a.targetId < b.targetId)
+  let localOwner := x.name == y.name && x.sectionId == y.sectionId
+  guard ((a.owner == b.owner) == localOwner && (a.scope == b.scope) == (localOwner && x.intro == y.intro))
+  let pre := ["P",x.key,y.key,toString (entryCell a b),encodeBit (x.name==y.name && x.blockOwner==y.blockOwner)]
+  if a.body.isNone || b.body.isNone then
+    return String.intercalate "\t" (pre ++ ["unresolved","-"])
+  let mut bits := ""
+  for u in [false,true] do
+    for v in [false,true] do
+      bits := bits ++ (← consequence a.direction b.direction u v)
+  let tag := opName a.direction ++ "/" ++ opName b.direction ++ "/free"
+  return String.intercalate "\t" (pre ++ [tag,bits])
+
+def unpackStatus (p : Part) (key name : String) (j : Nat)
+    (fields : List String) : Option (Anchored × String) := do
+  let (item,_) ← inspectAttribution p key j fields
+  let _ :: ls :: cs :: ce :: _ :: te :: _ := fields | none
+  let [a,b,c,e] ← [ls,cs,ce,te].mapM String.toNat? | none
+  let s := p.form.source
+  let intro := sliceRole s 0 a
+  let grounded : Anchored := ⟨item,name,key,p.node,p.owner,intro⟩
+  let args := ["S",key,toString j,toString item.label,opName item.direction]
+  if !(item.spelling.startsWith "application|" || item.spelling.startsWith "membership|") then
+    return (grounded,String.intercalate "\t" args)
+  let arg := sliceRole s a (b-1)
+  let verb := sliceRole s b c
+  let (m,_) ← decodeMode arg verb
+  let options := (alternatives m).map readingName
+  guard (!options.isEmpty)
+  return (grounded,String.intercalate "\t" (args ++ [arg,verb,sliceRole s (c+1) e,
+         String.intercalate "," options]))
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut targets : Std.HashMap String (List String) := {}
+    let mut batches := #[]
+    for line in USCodeAttribution.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      match line.toString.splitOn "\t" with
+      | "F" :: _ => pure ()
+      | "T" :: key :: rest =>
+        if targets.contains key then throw (IO.userError "repeated entry")
+        targets := targets.insert key rest
+      | ["G",k,ids] => batches := batches.push (k,ids)
+      | _ => throw (IO.userError "unrecognized row")
+    let requested := targets
+    let mut items : Array Anchored := #[]
+    for book in books do
+      items ← book.foldM items fun prev p _ => do
+        let key := s!"{book.member}:{p.block}:{p.offset}"
+        if let some fields := requested[key]? then
+          let some (row,result) := unpackStatus p key book.member prev.size fields |
+            throw (IO.userError ("unknown term " ++ key))
+          h.putStrLn result
+          return prev.push row
+        return prev
+      IO.println book.member
+    let entries := items.map (·.item)
+    unless (checkEntries entries).isSome && items.size==requested.size do throw (IO.userError "status coverage")
+    for (k,ids) in batches do
+      unless (scanGroup entries k ids).isSome do throw (IO.userError "different term group")
+      let some indices := (ids.splitOn ",").mapM String.toNat? | throw (IO.userError "indices")
+      let rows := indices.toArray
+      for j in [:rows.size] do
+        let some x := items[rows[j]!]? | throw (IO.userError "invalid left")
+        for i in [j+1:rows.size] do
+          let some y := items[rows[i]!]? | throw (IO.userError "invalid right")
+          let some answer := auditPair x y | throw (IO.userError ("invalid comparison " ++ k))
+          h.putStrLn answer
+'''
+
+
+def _argument_schedules(groups,terms):
+    from itertools import combinations
+    schedule=Counter()
+    for g in groups:
+        for x,y in combinations(g["members"],2):
+            _,slot,l,r=_context_cell(terms[x],terms[y])
+            if slot:
+                schedule[l+"/"+r+"/free"]+=1
+                if slot<=2:
+                    schedule[l+"/"+r+"/equal"]+=1
+    return schedule
+
+
+def _consequence_bits(t):
+    result,counts=[],Counter()
+    for a in ("0","1"):
+        for b in ("0","1"):
+            ctx=t["contexts"]["common"+a+b]
+            separate=t["contexts"]["separate"+a+b]
+            yes,no=len(ctx["positive_arguments"]),len(ctx["negative_arguments"])
+            result.extend([int(bool(yes)),int(bool(no)),int(ctx["joint_models"]>0)])
+            counts["opposing"]+=int(bool(yes and no))
+            counts["alternate_positive"]+=int(yes>1)
+            counts["alternate_negative"]+=int(no>1)
+            counts["separate_inconsistent"]+=int(not separate["joint_models"])
+            counts["open"]+=int(not (yes or no))
+            if yes and no:
+                require(not ctx["joint_models"] and all("meaning_bridge" in cause
+                        for cause in ctx["minimal_conflicts"]), "unlicensed opposite arguments")
+    return "".join(map(str,result)),dict(counts)
+
+
+def _status_readings(src,terms,anchors,groups,proofs,totals,out):
+    from itertools import combinations
+    from . import legal_relational_contrast as contrast
+
+    results={k:_consequence_bits(t) for k,t in proofs.items() if k.endswith("/free")}
+    table=bytearray()
+    seen,counts,local=Counter(),Counter(),Counter()
+    ops=(*contrast._CONTEXT_OPS,"unresolved")
+    with (out/"origins.jsonl").open("xb") as of:
+        for j,(r,t,a) in enumerate(zip(src,terms,anchors,strict=True)):
+            require(j==a["sequence"]==t["sequence"]==r["sequence"] and r["id"]==t["id"]==a["id"]
+                    and not a["correspondence_admitted"] and a["source_sha256"]==sha(wire(r)),
+                    "unrelated attribution scope")
+            of.write(wire(a))
+            counts["occurrences"]+=1
+            counts["anaphor"]+=a["anaphor"]
+            counts["with_prior"]+=int(bool(a["deepest"]))
+            counts["reference"]+=int(bool(a["links"]))
+            counts["explicit"]+=int(bool(a["explicit"]))
+            counts["deictic"]+=int(bool(a["deictic"]))
+            fields=["S",r["id"],j,t["label_key"],t["interpretation"]]
+            alt=a["role"]["participant_reading"]
+            if alt:
+                counts["participant"]+=1
+                counts["participant_uses"]+=len(alt["readings"])
+                counts["participant_ambiguous"]+=a["role"]["role_ambiguous"]
+                counts[r["relation"]+":ambiguous"]+=a["role"]["role_ambiguous"]
+                fields.extend([alt["category"]["text"],alt["modal"]["text"],alt["conduct"]["text"],
+                               ",".join(alt["readings"])])
+            table.extend(_tsv(*fields))
+    with (out/"pairs.jsonl").open("xb") as pf:
+        for group in groups:
+            for x,y in combinations(group["members"],2):
+                a,b=terms[x],terms[y]
+                alignment=_status_identity(src[x],src[y],anchors[x],anchors[y])
+                n,m,l,r=_context_cell(a,b)
+                require(x<y and a["label_key"]==b["label_key"]==group["label"] and
+                        alignment["same_owner"]==(n<2) and
+                        (alignment["same_prefix"] and n<2)==(n==0),"status group mismatch")
+                cell=((n*4+m)*4+ops.index(l))*4+ops.index(r)
+                prefix=("same_frame","same_owner","different_owner")[n]
+                output=["P",a["id"],b["id"],cell,int(alignment["same_node"])]
+                record={"sources":[a["id"],b["id"]],"members":[x,y],"alignment":alignment,
+                        "relation":src[x]["relation"],"scope":prefix,"same_literal":m==2,**_LIMITS}
+                counts["pairs"]+=1
+                if not m:
+                    output.extend(["unresolved","-"])
+                    counts["unresolved"]+=1
+                    record["comparisons"]=[]
+                else:
+                    key=l+"/"+r+"/free"
+                    words,stats=results[key]
+                    relevant=[key]+([l+"/"+r+"/equal"] if m<=2 else [])
+                    record.update(comparisons=relevant,free_condition=stats)
+                    seen.update(relevant)
+                    output.extend([key,words])
+                    counts["compared"]+=1
+                    counts["compared:"+prefix]+=1
+                    counts["alignment:"+alignment["alignment"]]+=1
+                    for name,v in stats.items():
+                        counts[name]+=int(bool(v))
+                        counts[name+":assignments"]+=v
+                        if alignment["same_owner"]:
+                            local[name]+=int(bool(v))
+                    if stats["opposing"]:
+                        counts["opposing:"+prefix]+=1
+                        if alignment["same_owner"]:
+                            local[prefix+":"+alignment["alignment"]]+=1
+                pf.write(wire(record))
+                table.extend(_tsv(*output))
+    counts["observed_rows"]=table.count(b"\n")
+    counts["templates"]=len(proofs)
+    counts["contexts"]=sum(len(v["contexts"]) for v in proofs.values())
+    counts["scheduled"]=sum(seen.values())
+    require(seen=={k:t["uses"] for k,t in proofs.items()} and counts["compared"]==totals["pairs_compared"]
+            and counts["pairs"]==totals["same_spelling"]==counts["compared"]+counts["unresolved"]
+            and counts["observed_rows"]==counts["occurrences"]+counts["pairs"] and
+            counts["opposing"]==totals["free:conditional_conflict"] and not counts["separate_inconsistent"]
+            and counts["opposing:assignments"]==totals["free:opposite_assignments"],
+            "changed status comparison census")
+    (out/"arguments.json").write_bytes(wire(proofs))
+    files={k:file_sha(out/k) for k in ("origins.jsonl","pairs.jsonl","arguments.json")}
+    return files,bytes(table),dict(counts),dict(local)
+
+
+
+def build_status_arguments(*,out,**local):
+    """Verify both answers and minimal conflicts under an explicit meaning alignment."""
+    from . import legal_relational_contrast as contrast, corpus_index as index, entity_cache, meta_ontology
+    from ..parsers import description_logic as dl
+
+    parent,objects,exe,tables,records=local_constructions(**local)
+    src,terms,groups=_attribution_cache(local["constructions"],parent,records,tables)
+    schedule=_argument_schedules(groups,terms)
+    code,paths,proofs=contrast.attribution_argument_proofs(schedule,tables)
+    anchors=list(_status_anchors(src,local))
+    out.mkdir(parents=True,exist_ok=False)
+    files,expected,counts,nearby=_status_readings(src,terms,anchors,groups,proofs,parent["profiles"],out)
+    imported=_import_local(objects,code,paths,executable=exe,
+            binaries=parent["binaries"],module="USCodeStatusArguments",out=out)
+    replay=(_compiled_replay(objects,receipt=imported,script_source=_STATUS_READBACK,
+                       expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_STATUS_ARGUMENTS,**_tree_pins(local),**_LIMITS,**imported,
+        "counts":counts,"same_owner":nearby,"objects":len(objects),"files":files,"imports_include_data":True,
+        "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+        "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast,index,entity_cache,meta_ontology,dl)},
+        "scope":"All repeated labels, including unknown or inconsistent assignments. "
+                "The explicit identification of the two answers is a removable premise. "
+                "The scope and role diagnostics are nominations, never fact or interpretation choices. "
+                "Lean checks the hypotheses under each body assignment, the source roles, membership tables "
+                "and group membership. XML targets and the role hints are computed in Python.",
+        "import_passed":imported["passed"],"dispatch":replay,
+        "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result

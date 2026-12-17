@@ -377,7 +377,9 @@
         "prepare_enumerations",
         "build_enumeration_corpus",
         "local_enumeration_corpus",
-        "build_constructions"
+        "build_constructions",
+        "local_constructions",
+        "build_status_arguments"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -632,7 +634,9 @@
         "enumeration_proofs",
         "construction_readings",
         "construction_contrasts",
-        "construction_proofs"
+        "construction_proofs",
+        "attribution_arguments",
+        "attribution_argument_proofs"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

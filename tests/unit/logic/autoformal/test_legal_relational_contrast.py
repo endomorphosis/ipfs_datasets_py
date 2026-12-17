@@ -673,3 +673,45 @@ def test_pivot_requires_both_answers_to_be_feasible_before_opposition():
         c._pivotal_head(frames[:1],rows[:1])
     with pytest.raises(ValueError):
         c._pivotal_head([frames[0]]*2,rows)
+
+
+def test_status_arguments_need_an_explicit_identity_before_contradiction():
+    req=c.attribution_arguments("inclusion","exclusion")
+    cases=c.compare_classifications(req)["contexts"]
+    opposed=cases["common11"]
+    assert opposed["support"]=="both" and opposed["joint_models"]==0
+    assert opposed["positive_arguments"]==[["first_fact","first_rule"]]
+    assert opposed["negative_arguments"]==[["meaning_bridge","second_fact","second_rule"]]
+    assert len(opposed["minimal_conflicts"])==1 and len(opposed["minimal_retractions"])==5
+    assert any(m["without"]==["meaning_bridge"] for m in opposed["minimal_retractions"])
+    assert cases["separate11"]["support"]=="positive_only"
+    assert cases["facts_open"]["support"]==cases["exclusive_tests"]["support"]=="neither"
+    assert cases["separate11"]["joint_models"]>0
+    assert cases["common00"]["witness"] and cases["common00"]["counterexample"]
+
+
+def test_competing_status_arguments_share_the_checked_classification_cache():
+    groups=[_list_example("definition",2,k) for k in c._CONTEXT_OPS]
+    _,_,records=_list_code(groups)
+    tables=c.definition_contexts(records)
+    demand={"inclusion/inclusion/free":6,"equivalence/equivalence/equal":4,
+            "inclusion/exclusion/free":8,"equivalence/exclusion/free":1}
+    lean,names,tests=c.attribution_argument_proofs(demand,tables)
+    qualified=[]
+    for line in lean.splitlines():
+        if line.startswith("namespace "):
+            prefix=line.split()[1]+"."
+        if line.startswith("#print axioms "):
+            qualified.append(prefix+line.split()[-1])
+    assert qualified==list(names)
+    assert len(names)==sum(len(row["proofs"]) for row in tests.values())
+    case=tests["inclusion/inclusion/free"]["contexts"]["common11"]
+    assert len(case["positive_arguments"])==2 and not case["negative_arguments"]
+    assert tests["inclusion/inclusion/free"]["uses"]==6 and case["support"]=="positive_only"
+    tied=tests["equivalence/equivalence/equal"]["contexts"]
+    assert "common10" not in tied and tied["common00"]["support"]=="negative_only"
+    tables["inclusion/exclusion/free"]["cases"][-1]["shared"]=[True]
+    with pytest.raises(ValueError):
+        c.attribution_argument_proofs(demand,tables)
+    with pytest.raises(ValueError):
+        c.attribution_arguments("permission","equivalence")

@@ -767,6 +767,14 @@ def release_main(argv: list[str]) -> int:
         return dict(**action_options(),**{k:getattr(args,k) for name in ("enumerations","enumerated")
                                           for k in (name,name+"_sha256")})
     enumerated_inputs(commands.add_parser("constructions",help="compare directed and attributed status readings"))
+    def constructed_inputs(cmd):
+        enumerated_inputs(cmd)
+        cmd.add_argument("--constructions",type=Path,required=True)
+        cmd.add_argument("--constructions-sha256",required=True)
+    def constructed_options():
+        return dict(**enumerated_options(),constructions=args.constructions,
+                    constructions_sha256=args.constructions_sha256)
+    constructed_inputs(commands.add_parser("status-arguments",help="check positive and negative attribution proofs"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1464,6 +1472,15 @@ def release_main(argv: list[str]) -> int:
                 result=defs.build_constructions(**enumerated_options(),out=args.out)
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
                     "counts":result["counts"],"profiles":result["profiles"],
+                    "axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
+                return int(not result["passed"])
+        if args.command=="status-arguments":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
+                                        child_process_slots=2,timeout=240):
+                result=defs.build_status_arguments(**constructed_options(),out=args.out)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
+                    "counts":result["counts"],"same_owner":result["same_owner"],
                     "axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
                 return int(not result["passed"])
     raise ValueError("unknown release command")

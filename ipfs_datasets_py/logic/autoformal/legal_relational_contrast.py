@@ -4357,3 +4357,94 @@ theorem checkInstruction (f : Frame) (r : Reading) :
 '''
     targets={"USCodeAttribution."+k:"USCodeAttribution.lean" for k in re.findall(r"^theorem (\w+)",code,re.M)}
     return code+"\nend USCodeAttribution\n"+"".join("#print axioms "+n+"\n" for n in targets),targets
+
+
+def attribution_arguments(left,right,*,equal_body=False):
+    """Use a separate named bridge premise even when both head literals are identical.
+
+    Enumerate all facts for one proposed object and two free conditions. Each
+    asserted common answer must use the explicit bridge or a premise local to
+    that answer. 'Neither' can be real missing information. An incompatible
+    joint set cannot prove unrelated propositions through explosion.
+    """
+    require(left in _CONTEXT_OPS and right in _CONTEXT_OPS and type(equal_body) is bool,
+            "two supported statuses required")
+    def binding(name,op):
+        group="FirstTest" if equal_body else name+"Test"
+        template=_list_ontology(("definition",0,"collective",op,"",""))["printed"]
+        return template.replace("HeadMarker",name+"Status").replace("GroupMarker",group)
+
+    def fact(name,v):
+        predicate=name+"Test" if v else "not("+name+"Test)"
+        return f"ClassAssertion({predicate}, item)"
+
+    shared={"meaning_bridge":"EquivalentClasses(FirstStatus, SecondStatus)"}
+    rules={"first_rule":binding("First",left),"second_rule":binding("Second",right)}
+    cases=[]
+    def test(key,claims):
+        cases.append({"context":key,"premises":claims,"query":"ClassAssertion(FirstStatus, item)"})
+    for a in (False,True):
+        for b in (False,True):
+            if equal_body and a!=b:
+                continue
+            name=str(int(a))+str(int(b))
+            scope={**rules,"first_fact":fact("First",a)}
+            if not equal_body:
+                scope["second_fact"]=fact("Second",b)
+            test("separate"+name,scope)
+            test("common"+name,{**scope,**shared})
+    test("facts_open",{**rules,**shared})
+    if not equal_body:
+        test("exclusive_tests",{**rules,**shared,"disjoint":"DisjointClasses(FirstTest, SecondTest)"})
+    request={"subject":"item","cases":cases}
+    return request
+
+
+def attribution_argument_proofs(schedules,tables):
+    """Cache classification proofs by direction and actual body mapping. No source text becomes Lean code."""
+    lines=['import USCode\nimport USCodeAttribution\n']
+    paths,results={},{}
+    for j,key in enumerate(sorted(schedules)):
+        p=tables[key]
+        left,right=p["left"],p["right"]
+        equal=p["equal_complement"]
+        require(key==left+"/"+right+("/equal" if equal else "/free") and
+                type(schedules[key]) is int and schedules[key]>0, "unbound attribution proof demand")
+        request=attribution_arguments(left,right,equal_body=equal)
+        evidence,source=prepare_classification_checks(request)
+        require(not evidence["independent_review_required"] and not evidence["retractions_applied"]
+                and evidence["lean_sha256"]==sha(source.encode()), "invalid classification checks")
+        cases=evidence["contexts"]
+        seen=set()
+        for case in p["cases"]:
+            suffix="".join(str(int(x)) for x in case["values"])
+            linked=cases["common"+suffix]
+            local=cases["separate"+suffix]
+            require(suffix not in seen and local["joint_models"]>0 and
+                not local["minimal_conflicts"] and bool(linked["joint_models"])==bool(case["shared"])
+                and (linked["support"]=="both")==case["conditional_conflict"]
+                and bool(linked["minimal_conflicts"])==case["conditional_conflict"] and
+                all("meaning_bridge" in m for m in linked["minimal_conflicts"]) and
+                all("second_rule" not in m for m in local["positive_arguments"]+local["negative_arguments"]),
+                "argument and denotation disagree")
+            for name,opt,world in ((local,case["left"],"left"),(linked,case["shared"],"common")):
+                require((name["witness"] is not None)==(True in opt)
+                        and (name["counterexample"] is not None)==(False in opt),
+                        "incomplete "+world+" membership answers")
+            seen.add(suffix)
+        require(len(seen)==(2 if equal else 4) and cases["facts_open"]["joint_models"]>0
+                and (equal or cases["exclusive_tests"]["joint_models"]>0), "missing context probes")
+        space=f"Attribution{j}."
+        lines.append(source.replace("namespace Contrast","namespace "+space[:-1]).replace(
+            "end Contrast","end "+space[:-1]).replace("#print axioms Contrast.","#print axioms "+space))
+        jobs=[]
+        for job,alias in zip(evidence["claims"],evidence["targets"],strict=True):
+            require(alias==job["target"] and alias.startswith("Contrast."), "unbound classification theorem")
+            theorem=space+alias.removeprefix("Contrast.")
+            require(theorem not in paths,"repeated argument proof")
+            paths[theorem]="USCodeStatusArguments.lean"
+            jobs.append({**job,"target":theorem})
+        results[key]={"uses":schedules[key],"request":request,"request_sha256":evidence["request_sha256"],
+            "profile":evidence["profile"],"contexts":cases,"proofs":jobs,"input_sha256":sha(wire(p))}
+    require(bool(paths) and 0<len(results)<=18,"empty or invalid schedule")
+    return "\n".join(lines),paths,results

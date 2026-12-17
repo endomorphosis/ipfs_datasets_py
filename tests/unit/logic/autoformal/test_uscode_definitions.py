@@ -874,3 +874,55 @@ def test_construction_block_coverage_preserves_gaps_and_overlap(tmp_path):
     (tmp_path/"blocks.tsv").write_bytes(content[:-3])
     with pytest.raises(ValueError):
         list(d._construction_blocks(tmp_path,header,{},Counter()))
+
+
+def test_participant_and_collection_remain_separate():
+    src="The Administrator shall include a notice."
+    r=_status(src)
+    out=d._attribution_role(r,src)
+    assert out["role_ambiguous"] and not out["role_selected"]
+    assert "office_or_participant" in out["signals"]
+    alt=out["participant_reading"]
+    assert alt["category"]["text"]=="The Administrator" and alt["conduct"]["text"]=="include a notice"
+    assert not alt["action_observed"] and alt["readings"]==["required"]
+    other="The document shall include a notice."
+    assert not d._attribution_role(_status(other),other)["role_ambiguous"]
+    by="The President may apply a condition."
+    assert "meta_ontology" in d._attribution_role(_status(by),by)["signals"]
+    wrong=src.replace("notice","letter")
+    with pytest.raises(ValueError):
+        d._attribution_role(r,wrong)
+
+
+def test_the_same_words_can_defer_to_different_ancestors():
+    x=_status("This paragraph shall apply to oil.")
+    y=_status("This paragraph shall not apply to flour.",block=2)
+    a=dict(id=x["id"],role={"role_ambiguous":False},deictic={"type":"paragraph","node":4})
+    b=dict(a,id=y["id"],deictic={"type":"paragraph","node":5})
+    assert d._status_identity(x,y,a,b)["alignment"]=="different_enclosure"
+    b["deictic"]["node"]=4
+    report=d._status_identity(x,y,a,b)
+    assert report["alignment"]=="common_enclosure" and not report["lexical_identity_sufficient"]
+    b["deictic"]["node"]=None
+    assert d._status_identity(x,y,a,b)["alignment"]=="missing_enclosure"
+    b["role"]={"role_ambiguous":True}
+    assert d._status_identity(x,y,a,b)["alignment"]=="role_ambiguous"
+    with pytest.raises(ValueError):
+        d._status_identity(x,y,b,a)
+
+
+def test_prior_heads_keep_all_ties_and_preserve_distinct_questions():
+    def term(label,path):
+        return dict(owner=5,path=path,id=label,head={"text":"name"},frame="f")
+    values,closest=d._term_anchors([1,5,10,12],5,[term("a",[1,5,7]),term("b",[1,5,10,11]),
+                                               term("c",[1,5,10,14])])
+    assert len(values)==3 and closest==["b","c"]
+    x=_status("Such term shall include food.")
+    y=_status("Such term shall not include tools.",block=2)
+    a=dict(id=x["id"],role={"role_ambiguous":False},deictic=None,anaphor=True,deepest=closest)
+    b=dict(a,id=y["id"],deepest=["a"])
+    assert d._status_identity(x,y,a,b)["alignment"]=="different_antecedent_candidates"
+    b["deepest"].append("b")
+    assert d._status_identity(x,y,a,b)["alignment"]=="shared_antecedent_candidate"
+    b["deepest"]=[]
+    assert d._status_identity(x,y,a,b)["alignment"]=="open_antecedent"

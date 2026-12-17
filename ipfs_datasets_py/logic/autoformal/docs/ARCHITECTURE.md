@@ -2,6 +2,14 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_definitions.build_status_arguments` reopens the construction
+corpus and joins the repeated labels to source roles and XML addresses.
+`legal_relational_contrast.attribution_arguments` keeps identification
+of the two meanings as a named premise. `attribution_argument_proofs`
+shares the existing classification proof cache across these pairs.
+Only consistent subsets can support an answer. The Lean reader checks
+the table and its source bindings. The reference hints remain proposals.
+
 `uscode_uslm.construction_segment` consumes earlier open
 `constitutive_or_scope` records. `uscode_definitions.build_constructions`
 shares the term grouping and contrast machinery with the quoted

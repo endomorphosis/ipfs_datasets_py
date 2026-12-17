@@ -1315,6 +1315,58 @@ all bindings, groups and 182 model assignments. All 17 theorem
 reports were free of axiom dependencies. The earlier reader and
 theorem probe failures are retained with the results.
 
+## When do two arguments disagree?
+
+Use the `enrolled` array above with the original construction receipt.
+
+```bash
+attrib=("${enrolled[@]}" --constructions "$OUT/constructions"
+        --constructions-sha256 "$(file_pin "$OUT/constructions/receipt.json")")
+"${usc[@]}" status-arguments "${attrib[@]}" --out "$OUT/status-arguments"
+```
+
+Read `origins.jsonl` for the 11,097 occurrences. For 5,638 of
+them there is also a participant reading, such as a direction to
+an actor to include an item. The role heuristic flags 1,016 of
+those as ambiguous. It cannot select the meaning. The file keeps
+the actual enclosure, link candidates and nearby definitions,
+including prior candidates for 86 backward references.
+
+Join `pairs.jsonl` to `arguments.json` by comparison key. For
+one proposed object, give each rule its own status and condition.
+Check all four assignments of the two conditions, first separately
+and then with a removable premise equating the statuses. Also
+check missing facts, disjoint conditions and the available shared
+condition readings. Ask about the first status. Keep distinct
+consistent premise sets proving the answer and its negation.
+A conflict in the union permits no arbitrary conclusion. The
+recorded ways to restore consistency are hypothetical. None are
+applied. Counting proofs cannot resolve a choice of meaning.
+
+In the free-condition comparison, 7,248 pairs have alternative
+positive supports and 20,939 have alternative negative supports.
+Across 8,279 pairs there are 8,318 shared assignments with support
+on both sides. No separate-status assignment was inconsistent.
+Counts overlap. The 1,450 untested pairs stay open. Among the 17
+oppositions with the same owner and prefix, the source checks find
+
+| Strongest diagnostic recorded | Pairs |
+|---|---:|
+| Common enclosure | 5 |
+| Common address | 2 |
+| Same node only | 2 |
+| Same owner only | 2 |
+| Ambiguous role | 2 |
+| Different antecedent candidates | 4 |
+
+Lean 4.34.1 checked 400 theorem reports with empty axiom lists
+for eight proof templates. Its reader matched 48,935 source and
+pair observations, including the participant slots and the
+membership tables. Python computes the reference and role hints.
+Neither the premises identifying the meanings nor their legal
+applicability have been established. No human review is needed
+to regenerate the measurements. The pass adds no touched blocks.
+
 ## Training on coordinated actions
 
 Use the release arrays through `more` above in the same shell. Use a

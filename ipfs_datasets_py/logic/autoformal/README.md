@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Alternative arguments](docs/guides/uscode_source_coordinates.md#when-do-two-arguments-disagree)
+show which facts, rules and assumptions let two labels coexist or
+yield opposing answers. Inspect both proofs without choosing a winner.
+
 [Status and directions](docs/guides/uscode_source_coordinates.md#status-and-directions-to-assign-it)
 compare what holds with what an instrument directs. A permission
 cue leaves the corresponding membership question open.
