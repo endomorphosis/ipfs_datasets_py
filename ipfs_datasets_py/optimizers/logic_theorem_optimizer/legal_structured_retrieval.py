@@ -474,7 +474,15 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     opening = re.compile(r'"|\{(?=\s*")|\[(?=\s*(?:[\[{"]|(?:true|false|null|[-+0-9.eE]+)\s*[,\]]))')
     object_start = re.compile(r'\{\s*"\Z')
     quoted_start = re.compile(r'"\s*[\[{\\]')
+    reference_initials = set("0123456789abcdefABCDEFSs")
+    reference_initials.update(identity[0] for identity in identities if identity)
+    # Each character can occupy at most two JSON Unicode escapes.
+    max_reference_literal = 2 + 12 * max(len("sha256:") + 64, max(map(len, identities)))
     remaining = bound.MAX_BYTES
+
+    def reject_reference(item):
+        _require(item not in identities and item.lower().removeprefix("sha256:") not in digests,
+                 "heldout reference identity in rich producer context")
 
     def screen_text(text, depth):
         # Inspect every complete example in a TRAIN annotation without
@@ -508,6 +516,18 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                     offset = nested.start()
                 elif quoted_start.match(text, offset - 1):
                     offset -= 1
+                elif offset < len(text) and text[offset] in reference_initials:
+                    # A closing prose quote can also open a reference literal.
+                    # Probe only its bounded span, keeping the main cursor so
+                    # the probe cannot hide later objects or arrays.
+                    probe = text[offset - 1:offset - 1 + max_reference_literal]
+                    remaining -= len(probe)
+                    _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
+                    try:
+                        reference, _ = decoder.raw_decode(probe)
+                    except json.JSONDecodeError:
+                        continue
+                    reject_reference(reference)
 
     nodes = 0
 
@@ -517,8 +537,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         _require(nodes <= bound.MAX_NODES and depth <= bound.MAX_DEPTH,
                  "rich producer context JSON node/depth bound exceeded")
         if type(item) is str:
-            _require(item not in identities and item.lower().removeprefix("sha256:") not in digests,
-                     "heldout reference identity in rich producer context")
+            reject_reference(item)
             screen_text(item, depth)
         elif type(item) in (dict, list):
             _require(bound._guard(item).sha256 not in targets, "query target subtree in rich producer context")
@@ -642,8 +661,8 @@ def _consume_reviewed_contexts(binding, training_rows, *, split_manifest,
         _require(query["id"] not in seen, "unique rich query IDs required")
         seen.add(query["id"])
         enrolled = examples.get(query["id"])
-        _require(enrolled is not None and enrolled.content_hash == bound.splits._content_hash(query["source_text"]),
-                 "query source differs from enrolled split source")
+        _require(enrolled is not None, "query source differs from enrolled split source")
+        bound._check_split_example_source(enrolled, query["source_text"], manifest.metadata, reviewed=True)
 
     def construct(rows):
         # Only the existing consumer supplies these detached, revalidated rows.
@@ -1244,7 +1263,7 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
         ranking_scope="fresh_at_preparation_only_not_later_context_authority",
         candidate_sha256=joint.checkpoint_digest(candidate),
         current_index_handoff_sha256=candidate["current_index_handoff_sha256"],
-        checkpoint_sha256=joint.checkpoint_digest(retriever.checkpoint),
+        checkpoint_sha256=candidate["checkpoint_sha256"],
         context_payload_sha256=reviewed_context_inputs_sha256(payload),
         query_identity_bindings=identities, selected_endpoint_refs=endpoint_refs,
         decoder_context_admitted=False, legal_applicability_verified=False,
