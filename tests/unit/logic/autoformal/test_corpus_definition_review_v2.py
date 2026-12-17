@@ -871,3 +871,318 @@ def test_context_index_request_substitution_refused(owner, case, monkeypatch, st
     assert context_inputs[0] is replacement
     context_inputs[0] = genuine
     assert wire(prepare(**args)) == wire(expected)
+
+
+def inclusion_review_case(family):
+    report_raw, replay = _FIXTURE.inclusion_inputs(family)
+    record = adapter.adapt_inclusion_only_bytes_v2(report_raw, **replay)
+    inputs = {
+        "candidate_raw": canonical_dag_json_bytes(record),
+        "report_raw": report_raw,
+        "request_raw": replay["request_raw"],
+        "raw_html": replay["raw_html"],
+        "sampling_report_raw": wire(replay["sampling_report"]),
+        "descriptor_raw": wire(replay["descriptor"]),
+    }
+    pins = {
+        "candidate_sha256": sha(inputs["candidate_raw"]),
+        "candidate_cid": record["record_cid"],
+        "graph_cid": record["graph"]["record_cid"],
+        "request_sha256": sha(inputs["request_raw"]),
+        "report_sha256": sha(report_raw),
+        "raw_sha256": replay["expected_raw_sha256"],
+        "raw_bytes": replay["expected_raw_bytes"],
+        "extracted_sha256": record["source_version"]["extracted_view"]["sha256"],
+        "sampling_report_sha256": sha(inputs["sampling_report_raw"]),
+        "sampling_report_full_canonical_sha256": replay["expected_sampling_report_sha256"],
+        "descriptor_sha256": sha(inputs["descriptor_raw"]),
+        "descriptor_full_canonical_sha256": replay["expected_descriptor_sha256"],
+    }
+    return {"inputs": inputs, "pins": pins, "record": record, "replay": replay}
+
+
+def materialize_inclusion_review(owner, case):
+    args = arguments(case)
+    preparation = owner.prepare_inclusion_review_evidence_v2(**args)
+    manifest = dependencies.build_dependency_manifest(
+        preparation["artifacts"],
+        preparation["edges"],
+        expected_artifact_ids=preparation["expected_artifact_ids"],
+    )
+    subject = owner.build_inclusion_review_subject_v2(
+        preparation,
+        manifest,
+        **args,
+        expected_manifest_sha256=manifest["manifest_sha256"],
+        required_dependency_ids=preparation["expected_artifact_ids"],
+    )
+    return {
+        "arguments": args,
+        "preparation": preparation,
+        "manifest": manifest,
+        "subject": subject,
+    }
+
+
+@pytest.fixture(scope="module")
+def inclusion_review_materialized(owner):
+    return materialize_inclusion_review(owner, inclusion_review_case("fol"))
+
+
+@pytest.fixture
+def signed_inclusion_review(owner, signed, inclusion_review_materialized):
+    data = deepcopy(inclusion_review_materialized)
+    subject = data["subject"]
+    data.update(
+        registry=deepcopy(signed["registry"]),
+        policy=deepcopy(signed["policy"]),
+        reviews=deepcopy(signed["reviews"]),
+        signers=signed["signers"],
+        evidence=signed["evidence"].copy(),
+        **observations(data["manifest"]),
+    )
+    data["policy"].update(action=owner.INCLUSION_ACTION, audience=owner.INCLUSION_AUDIENCE)
+    for key in data["registry"]["keys"]:
+        key["scope_ids"] = [subject["scope_id"]]
+    for claim in data["reviews"]:
+        claim.update(
+            schema=owner.INCLUSION_CLAIM_SCHEMA,
+            action=owner.INCLUSION_ACTION,
+            audience=owner.INCLUSION_AUDIENCE,
+            subject=deepcopy(subject),
+        )
+        claim["interpretation"].update(
+            reviewed_graph_sha256=subject["graph_sha256"],
+            reviewed_ast_sha256=subject["ast_sha256"],
+        )
+        claim["context_closure"]["obligations"] = [
+            {
+                "slot_id": slot,
+                "disposition": "not_applicable",
+                "evidence_refs": [
+                    {"artifact_id": identity, "sha256": sha(raw)}
+                    for identity, raw in data["evidence"].items()
+                ],
+            }
+            for slot in subject["context_slot_ids"]
+        ]
+    refresh(data)
+    return data
+
+
+def assess_inclusion_review(owner, data):
+    args, kwargs = assessment_arguments(data)
+    return owner.assess_inclusion_reviews_v2(*args, **kwargs)
+
+
+@pytest.mark.parametrize("family", ["fol", "tdfol"])
+def test_inclusion_review_binds_the_exact_direction_and_all_physical_contexts(owner, family):
+    case = inclusion_review_case(family)
+    candidate = case["record"]
+    data = materialize_inclusion_review(owner, case)
+    preparation, subject = data["preparation"], data["subject"]
+    native = preparation["native_ast"]
+    assert preparation["schema"] == owner.INCLUSION_PREPARATION_SCHEMA
+    assert preparation["review_profile"] == owner.INCLUSION_PROFILE
+    assert subject["schema"] == owner.INCLUSION_SUBJECT_SCHEMA
+    assert subject["native_binding"] == preparation
+    assert preparation["candidate_pin"] == case["pins"]
+    assert preparation["family"] == family
+    assert native == candidate["ast_record"]["native_ast"]
+    assert native["quantifier"]["value"] == "∀"
+    assert native["formula"]["operator"]["value"] == "→"
+    assert preparation["source_bindings"] == candidate["source_bindings"]
+    assert preparation["source_occurrences"] == candidate["source_occurrences"]
+    bindings = {row["role"]: row["symbol"] for row in preparation["source_bindings"]}
+    assert native["formula"]["left"]["name"] == bindings["definition_body/0000"]
+    assert native["formula"]["right"]["name"] == bindings["definition_head"]
+    assert subject["graph_id"] == candidate["graph"]["record_cid"]
+    assert subject["scope_id"] == candidate["scope_record"]["record_cid"]
+    assert subject["ast_sha256"] == sha(canonical_dag_json_bytes(native))
+    assert [row["source_occurrence_cid"] for row in preparation["contexts"]] == [
+        row["record_cid"] for row in candidate["source_occurrences"]
+    ]
+    assert subject["context_slot_ids"] == [
+        slot["slot_id"]
+        for context in preparation["contexts"]
+        for slot in context["dependency_slots"]
+    ]
+    assert subject["context_slot_ids"]
+    assert owner.validate_inclusion_review_evidence_v2(
+        preparation, **data["arguments"]
+    ) == preparation
+
+
+def test_inclusion_review_replays_original_bytes_before_assessing(owner, inclusion_review_materialized):
+    data = inclusion_review_materialized
+    changed = deepcopy(data["preparation"])
+    changed["native_ast"]["formula"]["operator"]["value"] = "↔"
+    changed["ast_sha256"] = sha(canonical_dag_json_bytes(changed["native_ast"]))
+    with pytest.raises(ValueError):
+        owner.validate_inclusion_review_evidence_v2(reseal(changed), **data["arguments"])
+
+
+def test_inclusion_review_authenticates_fictional_roles_without_admission(owner, signed_inclusion_review):
+    data = signed_inclusion_review
+    result = assess_inclusion_review(owner, data)
+    assert result["schema"] == owner.INCLUSION_SCHEMA
+    assert result["review_profile"] == owner.INCLUSION_PROFILE
+    assert result["trust_mode"] == "synthetic_fixture"
+    assert result["evidence_assessment_status"] == "authenticated"
+    assert result["authenticated_evidence_count"] == 2
+    assert [row["role"] for row in result["reviews"]] == list(signatures.ROLES)
+    assert len({row["principal_id"] for row in result["reviews"]}) == 2
+    assert len({row["key_id"] for row in result["reviews"]}) == 2
+    assert all(row["signature_status"] == "valid" for row in result["reviews"])
+    assert all(row["signed_context_declaration_complete"] for row in result["reviews"])
+    assert "production_trust_registry_unavailable" in result["blockers"]
+    assert result["review_prerequisites_satisfied_under_selected_trust"] is False
+    assert result["accepted_view_eligible"] is False
+    assert all(result[flag] is False for flag in set(owner.FALSE_FLAGS) | set(signatures.FALSE_AUTHORITY))
+    args, kwargs = assessment_arguments(data)
+    assert owner.validate_inclusion_review_assessment_v2(result, *args, **kwargs) == result
+
+
+@pytest.mark.parametrize(
+    "damage,blocker",
+    [
+        ("unsigned_rationale", "signature_invalid"),
+        ("unrelated_signer", "authorized_principal_binding_differs"),
+        ("wrong_role", "unauthorized_review_role"),
+        ("wrong_scope", "unauthorized_legal_scope"),
+        ("signed_subject", "signed_subject_differs"),
+        ("principal_revoked", "principal_revoked"),
+    ],
+)
+def test_inclusion_review_rejects_unbound_or_revoked_authority(
+    owner, signed_inclusion_review, damage, blocker
+):
+    data = signed_inclusion_review
+    claim = data["reviews"][0]
+    key = data["registry"]["keys"][0]
+    if damage == "unsigned_rationale":
+        claim["interpretation"]["rationale"] += " unsigned change"
+    elif damage == "unrelated_signer":
+        data["signers"] = [
+            Ed25519Signer.generate("did:example:unrelated-inclusion-fixture"),
+            data["signers"][1],
+        ]
+        refresh(data)
+    else:
+        if damage == "wrong_role":
+            key["roles"] = ["formal_review"]
+        elif damage == "wrong_scope":
+            key["scope_ids"] = ["unrelated-scope"]
+        elif damage == "signed_subject":
+            claim["subject"]["scope_id"] = "unrelated-scope"
+        elif damage == "principal_revoked":
+            data["registry"]["revoked_principals"] = [
+                {"principal_id": key["principal_id"], "revoked_at_utc": NOW}
+            ]
+        refresh(data)
+    result = assess_inclusion_review(owner, data)
+    assert result["authenticated_evidence_count"] == 1
+    assert result["evidence_assessment_status"] == "rejected"
+    assert result["reviews"][0]["status"] == "rejected"
+    assert blocker in result["reviews"][0]["blockers"]
+    assert result["reviews"][1]["status"] == "authenticated"
+    assert result["accepted_view_eligible"] is False
+
+
+@pytest.mark.parametrize("target", ["inclusion", "definition"])
+def test_inclusion_review_refuses_genuinely_signed_claims_from_the_other_domain(
+    owner, signed, signed_inclusion_review, target
+):
+    inclusion_target = target == "inclusion"
+    selected, other = (
+        (signed_inclusion_review, signed) if inclusion_target else (signed, signed_inclusion_review)
+    )
+    assess_selected = assess_inclusion_review if inclusion_target else assess
+    assess_other = assess if inclusion_target else assess_inclusion_review
+    assert assess_other(owner, other)["authenticated_evidence_count"] == 2
+    for field in ("schema", "action", "audience"):
+        assert selected["reviews"][0][field] != other["reviews"][0][field]
+        selected["reviews"][0][field] = other["reviews"][0][field]
+    refresh(selected)
+    assert signatures._verify_signature(
+        selected["reviews"][0], selected["registry"]["keys"][0]
+    ) == "valid"
+    with pytest.raises(ValueError, match="signing domain differs"):
+        assess_selected(owner, selected)
+
+
+def test_inclusion_review_pinned_fictional_trust_requires_current_source_dependencies(
+    owner, signed_inclusion_review,
+):
+    data = signed_inclusion_review
+    # The fixture supplies explicitly pinned trust for two fictional roles.
+    data["registry"]["mode"] = data["policy"]["mode"] = "external_pinned_trust"
+    refresh(data)
+    result = assess_inclusion_review(owner, data)
+    assert result["authenticated_evidence_count"] == 2
+    assert result["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert result["implication_direction"] == "body_implies_head"
+    assert result["inclusion_assertion_cid"] == data["preparation"]["companion_cids"]["definition_record"]
+    assert result["accepted_view_eligible"] is False
+    assert result["admitted"] is False
+    assert result["proof_authority"] is False
+    assert result["training_qualified"] is False
+
+    source_artifact, = (
+        identity for identity in data["subject"]["required_dependency_ids"]
+        if identity.startswith("v2-inclusion-review-input:raw-html:")
+    )
+    data["observed_artifact_sha256s"][source_artifact] = None
+    stale = assess_inclusion_review(owner, data)
+    assert stale["authenticated_evidence_count"] == 2
+    assert stale["review_prerequisites_satisfied_under_selected_trust"] is False
+    assert "required_dependency_closure_not_current" in stale["blockers"]
+    assert stale["accepted_view_eligible"] is False
+
+
+@pytest.mark.parametrize("review_profile", ["definition", "inclusion"])
+@pytest.mark.parametrize("stage", ["preparation", "subject construction"])
+def test_official_review_refuses_same_length_candidate_replacement_after_replay(
+    owner, monkeypatch, review_profile, stage,
+):
+    if review_profile == "inclusion":
+        args = arguments(inclusion_review_case("fol"))
+        prepare = owner.prepare_inclusion_review_evidence_v2
+        build = owner.build_inclusion_review_subject_v2
+    else:
+        args = arguments(candidate("fol"))
+        prepare = owner.prepare_definition_review_evidence_v2
+        build = owner.build_definition_review_subject_v2
+
+    original = args["candidate_inputs"]["candidate_raw"]
+    substituted = b" " + original[1:]
+    assert len(original) == len(substituted) and original != substituted
+
+    if stage == "preparation":
+        operation = "_artifact_inventory"
+    else:
+        preparation = prepare(**args)
+        manifest = dependencies.build_dependency_manifest(
+            preparation["artifacts"], preparation["edges"],
+            expected_artifact_ids=preparation["expected_artifact_ids"],
+        )
+        operation = "_manifest_binding"
+    original_operation = getattr(owner, operation)
+
+    def replace_after_replay(*operation_args, **operation_kwargs):
+        result = original_operation(*operation_args, **operation_kwargs)
+        args["candidate_inputs"]["candidate_raw"] = substituted
+        return result
+
+    monkeypatch.setattr(owner, operation, replace_after_replay)
+    with pytest.raises(
+        ValueError, match=f"original byte or context inputs changed during {stage}",
+    ):
+        if stage == "preparation":
+            prepare(**args)
+        else:
+            build(
+                preparation, manifest, **args,
+                expected_manifest_sha256=manifest["manifest_sha256"],
+                required_dependency_ids=preparation["expected_artifact_ids"],
+            )

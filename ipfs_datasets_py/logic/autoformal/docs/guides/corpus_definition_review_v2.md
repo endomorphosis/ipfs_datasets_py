@@ -11,6 +11,29 @@ registry, reviewer, clock or network defaults. Authenticated statements under
 selected keys remain distinct from actual legal meaning, human independence,
 source applicability, corpus admission and Lean qualification.
 
+## One-way inclusion review
+
+Use `prepare_inclusion_review_evidence_v2` with an inclusion candidate and
+the same original byte, occurrence and context pins described below.
+`build_inclusion_review_subject_v2` binds the exact included-class-to-head
+implication, source scope, candidate graph and complete dependency manifest.
+The inclusion subject, signed claim, policy action and audience have their
+own fixed schemas. Definition-only and literal-parent signatures retain
+their original domains.
+
+`assess_inclusion_reviews_v2` replays that evidence and checks the supplied
+legal and formal review claims against the separately pinned registry,
+policy, context evidence and observations. Use
+`validate_inclusion_review_assessment_v2` to repeat the exact assessment.
+With trust unavailable, supply an empty registry, no reviews and a complete
+observation map with null entries for unavailable artifacts and pins.
+
+Successful authentication can meet the review-evidence prerequisites under
+the supplied trust. Semantic adoption, governing use, Lean proof and training
+eligibility still require their own qualification. A directional inclusion
+assessment supplies no equivalence declaration for the existing definition-use
+or alias path.
+
 ## Exact source contexts
 
 ```python

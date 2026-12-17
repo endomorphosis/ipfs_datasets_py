@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from ipfs_datasets_py.utils import cid_utils
@@ -26,6 +28,38 @@ ACTION = "record_v2_definition_review_evidence/v1"
 AUDIENCE = "legal-autoformalization-v2-definition-review/v1"
 SCHEMA = "legal-corpus-v2-definition-review-assessment/v1"
 PROFILE = "complete-v2-occurrence-typed-definition-only-review/v1"
+INCLUSION_PREPARATION_SCHEMA = "legal-corpus-v2-inclusion-review-evidence/v1"
+INCLUSION_SUBJECT_SCHEMA = "legal-corpus-v2-inclusion-review-subject/v1"
+INCLUSION_CLAIM_SCHEMA = "legal-corpus-v2-inclusion-review-signed-claim/v1"
+INCLUSION_ACTION = "record_v2_inclusion_review_evidence/v1"
+INCLUSION_AUDIENCE = "legal-autoformalization-v2-inclusion-review/v1"
+INCLUSION_SCHEMA = "legal-corpus-v2-inclusion-review-assessment/v1"
+INCLUSION_PROFILE = "complete-v2-occurrence-unary-inclusion-review/v1"
+
+
+@dataclass(frozen=True)
+class _OfficialReviewProfile:
+    evidence_namespace: str
+    review_profile: str
+    preparation_schema: str
+    subject_schema: str
+    claim_schema: str
+    action: str
+    audience: str
+    assessment_schema: str
+
+
+_DEFINITION_REVIEW = _OfficialReviewProfile(
+    "v2-definition-review", PROFILE, PREPARATION_SCHEMA, SUBJECT_SCHEMA,
+    CLAIM_SCHEMA, ACTION, AUDIENCE, SCHEMA,
+)
+_INCLUSION_REVIEW = _OfficialReviewProfile(
+    "v2-inclusion-review", INCLUSION_PROFILE, INCLUSION_PREPARATION_SCHEMA,
+    INCLUSION_SUBJECT_SCHEMA, INCLUSION_CLAIM_SCHEMA, INCLUSION_ACTION,
+    INCLUSION_AUDIENCE, INCLUSION_SCHEMA,
+)
+
+
 MAX_CONTEXT_OCCURRENCES = 256
 MAX_CONTEXT_OBLIGATIONS = 1536
 MAX_SAMPLING_BYTES = 32 * 1024**2
@@ -209,6 +243,8 @@ def _inputs(
     expected_context_population,
 ):
     contracts.require_keys(candidate_inputs, INPUT_FIELDS, "V2 original byte inputs")
+    candidate_bytes = candidate_inputs.copy()
+    contracts.require_keys(candidate_bytes, INPUT_FIELDS, "V2 original byte inputs")
     pins = contracts.clone_json(expected_candidate_pin)
     contracts.require_keys(pins, POPULATION_FIELDS, "independent V2 candidate pins")
     for field in POPULATION_FIELDS - {"candidate_cid", "graph_cid", "raw_bytes"}:
@@ -222,7 +258,7 @@ def _inputs(
         maximum=MAX_RAW_BYTES,
     )
     total = 0
-    for field, raw in candidate_inputs.items():
+    for field, raw in candidate_bytes.items():
         maximum = (
             MAX_SAMPLING_BYTES
             if field == "sampling_report_raw"
@@ -231,7 +267,7 @@ def _inputs(
         if type(raw) is not bytes or not 1 <= len(raw) <= maximum:
             _fail("bounded nonempty V2 original bytes required")
         total += len(raw)
-    if len(candidate_inputs["raw_html"]) != pins["raw_bytes"]:
+    if len(candidate_bytes["raw_html"]) != pins["raw_bytes"]:
         _fail("raw HTML length differs from independent commitment")
     if (
         type(context_inputs) is not list
@@ -264,7 +300,7 @@ def _inputs(
         if total > MAX_INPUT_BYTES:
             _fail("aggregate V2 original input byte bound exceeded; truncation refused")
         context_snapshot.append((raw, request_wire))
-    return pins, population, tuple(context_snapshot)
+    return pins, population, tuple(context_snapshot), candidate_bytes
 
 
 def _large_source_json(raw, expected_sha256):
@@ -301,7 +337,7 @@ def _large_source_json(raw, expected_sha256):
 
 
 def _artifact_inventory(
-    candidate, pins, contexts, producer_pins, native_pins, dependencies
+    candidate, pins, contexts, producer_pins, native_pins, dependencies, *, profile
 ):
     artifacts, seen = [], set()
 
@@ -322,7 +358,7 @@ def _artifact_inventory(
     policy_pins = [
         {"key": prefix + path, "sha256": value}
         for prefix, source in (
-            ("v2-review:", producer_pins),
+            ("v2-inclusion-review:" if profile is _INCLUSION_REVIEW else "v2-review:", producer_pins),
             ("native-definition:", native_pins),
         )
         for path, value in sorted(source.items())
@@ -340,7 +376,7 @@ def _artifact_inventory(
         ("descriptor-canonical", "descriptor_full_canonical_sha256"),
     ):
         add(
-            "v2-definition-review-input:" + label + ":sha256:" + pins[field],
+            profile.evidence_namespace + "-input:" + label + ":sha256:" + pins[field],
             pins[field],
         )
     for field in COMPANIONS:
@@ -354,7 +390,7 @@ def _artifact_inventory(
         add(record["record_cid"], _digest(record))
     for row in contexts:
         add(
-            "v2-definition-review-context:" + row["source_occurrence_cid"],
+            profile.evidence_namespace + "-context:" + row["source_occurrence_cid"],
             row["packet_sha256"],
         )
     identities = [row["artifact_id"] for row in artifacts]
@@ -374,7 +410,7 @@ def _preflight(
     context_inputs,
     expected_context_population,
 ):
-    pins, population, context_snapshot = _inputs(
+    pins, population, context_snapshot, candidate_bytes = _inputs(
         candidate_inputs,
         expected_candidate_pin,
         context_inputs,
@@ -388,7 +424,7 @@ def _preflight(
         ("sampling_report_raw", "sampling_report_sha256"),
         ("descriptor_raw", "descriptor_sha256"),
     ):
-        if _sha(candidate_inputs[field]) != pins[pin_field]:
+        if _sha(candidate_bytes[field]) != pins[pin_field]:
             _fail(
                 "V2 original input differs from independently expected transport SHA256"
             )
@@ -397,7 +433,7 @@ def _preflight(
             _fail("V2 context differs from independently expected transport SHA256")
     if _pure_pins() != _IMPORTED_PURE_PINS:
         _fail("V2 review pure owners changed since import")
-    return pins, population, context_snapshot
+    return pins, population, context_snapshot, candidate_bytes
 
 
 def prepare_definition_review_evidence_v2(
@@ -408,24 +444,42 @@ def prepare_definition_review_evidence_v2(
     expected_context_population,
 ):
     """Replay the complete V2 candidate and each distinct physical context."""
+    return _prepare_official_review_evidence(
+        candidate_inputs, expected_candidate_pin=expected_candidate_pin,
+        context_inputs=context_inputs, expected_context_population=expected_context_population,
+        profile=_DEFINITION_REVIEW,
+    )
+
+
+def prepare_inclusion_review_evidence_v2(candidate_inputs, **source_inputs):
+    """Replay the original inclusion and every physical context for review."""
+    return _prepare_official_review_evidence(
+        candidate_inputs, profile=_INCLUSION_REVIEW, **source_inputs,
+    )
+
+
+def _prepare_official_review_evidence(
+    candidate_inputs, *, expected_candidate_pin, context_inputs,
+    expected_context_population, profile,
+):
     before = _preflight(
         candidate_inputs,
         expected_candidate_pin,
         context_inputs,
         expected_context_population,
     )
-    pins, population, context_snapshot = before
+    pins, population, context_snapshot, candidate_bytes = before
     candidate = contracts.load_record_bytes(
-        candidate_inputs["candidate_raw"], expected_sha256=pins["candidate_sha256"]
+        candidate_bytes["candidate_raw"], expected_sha256=pins["candidate_sha256"]
     )
     sampling = _large_source_json(
-        candidate_inputs["sampling_report_raw"], pins["sampling_report_sha256"]
+        candidate_bytes["sampling_report_raw"], pins["sampling_report_sha256"]
     )
     descriptor = contracts.load_record_bytes(
-        candidate_inputs["descriptor_raw"], expected_sha256=pins["descriptor_sha256"]
+        candidate_bytes["descriptor_raw"], expected_sha256=pins["descriptor_sha256"]
     )
     report = contracts.load_record_bytes(
-        candidate_inputs["report_raw"], expected_sha256=pins["report_sha256"]
+        candidate_bytes["report_raw"], expected_sha256=pins["report_sha256"]
     )
     try:
         view_limits = sampling["document_view_report"]["limits"]
@@ -435,15 +489,19 @@ def prepare_definition_review_evidence_v2(
         raise contracts.CorpusContractError(
             "original V2 source/compiler limit declarations required"
         ) from error
-    candidate = adapter.validate_definition_only_candidate_v2(
+    validate_candidate = (
+        adapter.validate_inclusion_only_candidate_v2 if profile is _INCLUSION_REVIEW
+        else adapter.validate_definition_only_candidate_v2
+    )
+    candidate = validate_candidate(
         candidate,
-        candidate_inputs["report_raw"],
+        candidate_bytes["report_raw"],
         expected_report_sha256=pins["report_sha256"],
-        request_raw=candidate_inputs["request_raw"],
+        request_raw=candidate_bytes["request_raw"],
         expected_request_sha256=pins["request_sha256"],
         sampling_report=sampling,
         expected_sampling_report_sha256=pins["sampling_report_full_canonical_sha256"],
-        raw_html=candidate_inputs["raw_html"],
+        raw_html=candidate_bytes["raw_html"],
         descriptor=descriptor,
         expected_descriptor_sha256=pins["descriptor_full_canonical_sha256"],
         expected_raw_sha256=pins["raw_sha256"],
@@ -490,7 +548,7 @@ def prepare_definition_review_evidence_v2(
         try:
             selection = context_owner.source_selector_v2(
                 view_report,
-                candidate_inputs["raw_html"],
+                candidate_bytes["raw_html"],
                 char_start=occurrence["start_char"],
                 char_end=occurrence["end_char"],
                 **trusted,
@@ -504,7 +562,7 @@ def prepare_definition_review_evidence_v2(
             context_owner.validate_context_packet_v2(
                 packet,
                 view_report,
-                candidate_inputs["raw_html"],
+                candidate_bytes["raw_html"],
                 expected_selector=selection,
                 dependency_requests=requests,
                 **trusted,
@@ -542,14 +600,15 @@ def prepare_definition_review_evidence_v2(
             "complete distinct V2 context obligation population differs or exceeds profile"
         )
     artifacts, edges, artifact_ids = _artifact_inventory(
-        candidate, pins, contexts, producers, report["producer_pins"], dependencies
+        candidate, pins, contexts, producers, report["producer_pins"], dependencies,
+        profile=profile,
     )
     if _pins(owners) != producers:
         _fail("V2 review owners changed during preparation")
     result = contracts.seal_record(
         {
-            "schema": PREPARATION_SCHEMA,
-            "review_profile": PROFILE,
+            "schema": profile.preparation_schema,
+            "review_profile": profile.review_profile,
             "profile": candidate["profile"],
             "family": candidate["family"],
             "candidate_pin": pins,
@@ -587,7 +646,7 @@ def prepare_definition_review_evidence_v2(
     if _inputs(
         candidate_inputs, expected_candidate_pin, context_inputs, expected_context_population
     ) != before:
-        _fail("V2 context inputs changed during preparation")
+        _fail("V2 original byte or context inputs changed during preparation")
     return result
 
 
@@ -599,21 +658,42 @@ def validate_definition_review_evidence_v2(
     context_inputs,
     expected_context_population,
 ):
-    checked = contracts.validate_record(
-        preparation, schema=PREPARATION_SCHEMA, fields=FIELDS
+    return _validate_official_review_evidence(
+        preparation, candidate_inputs=candidate_inputs,
+        expected_candidate_pin=expected_candidate_pin, context_inputs=context_inputs,
+        expected_context_population=expected_context_population, profile=_DEFINITION_REVIEW,
     )
-    expected = prepare_definition_review_evidence_v2(
+
+
+def validate_inclusion_review_evidence_v2(preparation, **source_inputs):
+    """Regenerate the inclusion preparation from its independently pinned inputs."""
+    return _validate_official_review_evidence(
+        preparation, profile=_INCLUSION_REVIEW, **source_inputs,
+    )
+
+
+def _validate_official_review_evidence(
+    preparation, *, candidate_inputs, expected_candidate_pin, context_inputs,
+    expected_context_population, profile,
+):
+    checked = contracts.validate_record(
+        preparation, schema=profile.preparation_schema, fields=FIELDS
+    )
+    expected = _prepare_official_review_evidence(
         candidate_inputs,
         expected_candidate_pin=expected_candidate_pin,
         context_inputs=context_inputs,
         expected_context_population=expected_context_population,
+        profile=profile,
     )
     if checked != expected:
         _fail("V2 review evidence differs from independent regeneration")
     return checked
 
 
-def _manifest_binding(preparation, manifest, required_dependency_ids, owner):
+def _manifest_binding(
+    preparation, manifest, required_dependency_ids, owner, *, profile=_DEFINITION_REVIEW,
+):
     reachable, artifacts = owner._closure(
         manifest, preparation["graph_id"], preparation["graph_sha256"]
     )
@@ -639,7 +719,7 @@ def _manifest_binding(preparation, manifest, required_dependency_ids, owner):
             "reference": {
                 "artifact_id": row["artifact_id"],
                 "artifact_sha256": row["artifact_sha256"],
-                "role": "complete-v2-definition-review-evidence",
+                "role": f"complete-{profile.evidence_namespace}-evidence",
             },
         }
         for index, row in enumerate(preparation["artifacts"][1:], 1)
@@ -648,13 +728,15 @@ def _manifest_binding(preparation, manifest, required_dependency_ids, owner):
     return reachable, artifacts, refs
 
 
-def _subject(subject, manifest):
-    contracts.require_keys(subject, SUBJECT_FIELDS, "V2 definition review subject")
-    if subject["schema"] != SUBJECT_SCHEMA:
-        _fail("distinct V2 definition-only subject required")
+def _official_subject(subject, manifest, *, profile):
+    contracts.require_keys(subject, SUBJECT_FIELDS, "official V2 review subject")
+    if subject["schema"] != profile.subject_schema:
+        _fail("distinct official V2 review subject required for this domain")
     preparation = contracts.validate_record(
-        subject["native_binding"], schema=PREPARATION_SCHEMA, fields=FIELDS
+        subject["native_binding"], schema=profile.preparation_schema, fields=FIELDS
     )
+    if preparation["review_profile"] != profile.review_profile:
+        _fail("distinct official V2 review preparation profile required")
     for field in (
         "graph_id",
         "graph_sha256",
@@ -666,7 +748,7 @@ def _subject(subject, manifest):
             _fail("V2 subject differs from complete evidence binding")
     _, owner, _ = _owners()
     reachable, artifacts, refs = _manifest_binding(
-        preparation, manifest, subject["required_dependency_ids"], owner
+        preparation, manifest, subject["required_dependency_ids"], owner, profile=profile,
     )
     if (
         not reachable
@@ -688,22 +770,47 @@ def build_definition_review_subject_v2(
     expected_manifest_sha256,
     required_dependency_ids,
 ):
-    checked = validate_definition_review_evidence_v2(
+    return _build_official_review_subject(
+        preparation, dependency_manifest, candidate_inputs=candidate_inputs,
+        expected_candidate_pin=expected_candidate_pin, context_inputs=context_inputs,
+        expected_context_population=expected_context_population,
+        expected_manifest_sha256=expected_manifest_sha256,
+        required_dependency_ids=required_dependency_ids, profile=_DEFINITION_REVIEW,
+    )
+
+
+def build_inclusion_review_subject_v2(preparation, dependency_manifest, **source_inputs):
+    """Bind a distinct signing subject to the inclusion graph and its exact AST."""
+    return _build_official_review_subject(
+        preparation, dependency_manifest, profile=_INCLUSION_REVIEW, **source_inputs,
+    )
+
+
+def _build_official_review_subject(
+    preparation, dependency_manifest, *, candidate_inputs, expected_candidate_pin,
+    context_inputs, expected_context_population, expected_manifest_sha256,
+    required_dependency_ids, profile,
+):
+    before = _inputs(
+        candidate_inputs, expected_candidate_pin, context_inputs, expected_context_population
+    )
+    checked = _validate_official_review_evidence(
         preparation,
         candidate_inputs=candidate_inputs,
         expected_candidate_pin=expected_candidate_pin,
         context_inputs=context_inputs,
         expected_context_population=expected_context_population,
+        profile=profile,
     )
     dependencies, owner, _ = _owners()
     manifest = dependencies.validate_dependency_manifest(
         dependency_manifest, expected_manifest_sha256=expected_manifest_sha256
     )
     reachable, artifacts, refs = _manifest_binding(
-        checked, manifest, required_dependency_ids, owner
+        checked, manifest, required_dependency_ids, owner, profile=profile,
     )
     subject = {
-        "schema": SUBJECT_SCHEMA,
+        "schema": profile.subject_schema,
         **{
             field: checked[field]
             for field in (
@@ -720,7 +827,11 @@ def build_definition_review_subject_v2(
         "graph_declared_dependency_refs": refs,
         "native_binding": checked,
     }
-    _subject(subject, manifest)
+    _official_subject(subject, manifest, profile=profile)
+    if _inputs(
+        candidate_inputs, expected_candidate_pin, context_inputs, expected_context_population
+    ) != before:
+        _fail("V2 original byte or context inputs changed during subject construction")
     return contracts.clone_json(subject)
 
 
@@ -746,7 +857,38 @@ def assess_definition_reviews_v2(
     evidence_artifacts,
 ):
     """Replay the V2 subject, then delegate exact fixed-domain authentication."""
-    _preflight(
+    return _assess_official_reviews(
+        subject, registry, policy, reviews, dependency_manifest,
+        candidate_inputs=candidate_inputs, expected_candidate_pin=expected_candidate_pin,
+        context_inputs=context_inputs, expected_context_population=expected_context_population,
+        expected_subject_sha256=expected_subject_sha256,
+        expected_registry_sha256=expected_registry_sha256,
+        expected_policy_sha256=expected_policy_sha256,
+        expected_reviews_sha256=expected_reviews_sha256,
+        expected_manifest_sha256=expected_manifest_sha256, at_time_utc=at_time_utc,
+        observed_artifact_sha256s=observed_artifact_sha256s, observed_pins=observed_pins,
+        evidence_artifacts=evidence_artifacts, profile=_DEFINITION_REVIEW,
+    )
+
+
+def assess_inclusion_reviews_v2(
+    subject, registry, policy, reviews, dependency_manifest, **assessment_inputs,
+):
+    """Authenticate the replayed inclusion subject under its fixed signing domain."""
+    return _assess_official_reviews(
+        subject, registry, policy, reviews, dependency_manifest,
+        profile=_INCLUSION_REVIEW, **assessment_inputs,
+    )
+
+
+def _assess_official_reviews(
+    subject, registry, policy, reviews, dependency_manifest, *,
+    candidate_inputs, expected_candidate_pin, context_inputs, expected_context_population,
+    expected_subject_sha256, expected_registry_sha256, expected_policy_sha256,
+    expected_reviews_sha256, expected_manifest_sha256, at_time_utc,
+    observed_artifact_sha256s, observed_pins, evidence_artifacts, profile,
+):
+    before = _preflight(
         candidate_inputs,
         expected_candidate_pin,
         context_inputs,
@@ -756,7 +898,7 @@ def assess_definition_reviews_v2(
     producers = _pins(owners)
     checked = contracts.clone_json(subject)
     contracts.require_keys(checked, SUBJECT_FIELDS, "V2 definition review subject")
-    expected = build_definition_review_subject_v2(
+    expected = _build_official_review_subject(
         checked["native_binding"],
         dependency_manifest,
         candidate_inputs=candidate_inputs,
@@ -765,6 +907,7 @@ def assess_definition_reviews_v2(
         expected_context_population=expected_context_population,
         expected_manifest_sha256=expected_manifest_sha256,
         required_dependency_ids=checked["required_dependency_ids"],
+        profile=profile,
     )
     if checked != expected or checked["native_binding"]["producer_pins"] != producers:
         _fail("V2 subject or producer bindings differ from independent regeneration")
@@ -772,12 +915,12 @@ def assess_definition_reviews_v2(
         _fail("V2 review producers changed before authentication")
     _, owner, _ = owners
     domain = owner._ReviewDomain(
-        SUBJECT_SCHEMA,
-        CLAIM_SCHEMA,
-        ACTION,
-        AUDIENCE,
-        SCHEMA,
-        _subject,
+        profile.subject_schema,
+        profile.claim_schema,
+        profile.action,
+        profile.audience,
+        profile.assessment_schema,
+        partial(_official_subject, profile=profile),
         MAX_CONTEXT_OBLIGATIONS,
     )
     result = owner._assess_reviews(
@@ -801,7 +944,7 @@ def assess_definition_reviews_v2(
     body = {key: value for key, value in result.items() if key != "assessment_sha256"}
     body.update(
         {
-            "review_profile": PROFILE,
+            "review_profile": profile.review_profile,
             "native_profile": preparation["profile"],
             "native_family": preparation["family"],
             "candidate_cid": preparation["candidate_pin"]["candidate_cid"],
@@ -810,7 +953,7 @@ def assess_definition_reviews_v2(
             "preparation_cid": preparation["record_cid"],
             **{
                 field + "_cid": preparation["companion_cids"][field]
-                for field in ("source_version", "definition_record", "ast_record")
+                for field in ("source_version", "ast_record")
             },
             "original_input_binding": preparation["candidate_pin"],
             "context_population_sha256": _digest(
@@ -821,10 +964,19 @@ def assess_definition_reviews_v2(
             **FALSE_FLAGS,
         }
     )
+    assertion_cid = preparation["companion_cids"]["definition_record"]
+    if profile is _INCLUSION_REVIEW:
+        body.update(inclusion_assertion_cid=assertion_cid, implication_direction="body_implies_head")
+    else:
+        body["definition_record_cid"] = assertion_cid
     report = {**body, "assessment_sha256": owner.digest(body)}
     owner.wire(report)
     if _pins(owners) != producers:
         _fail("V2 review producers changed during authentication")
+    if _inputs(
+        candidate_inputs, expected_candidate_pin, context_inputs, expected_context_population
+    ) != before:
+        _fail("V2 original review inputs changed during authentication")
     return report
 
 
@@ -836,12 +988,26 @@ def validate_definition_review_assessment_v2(report, *args, **kwargs):
     return expected
 
 
+def validate_inclusion_review_assessment_v2(report, *args, **kwargs):
+    """Repeat inclusion authentication before accepting its assessment record."""
+    expected = assess_inclusion_reviews_v2(*args, **kwargs)
+    _, owner, _ = _owners()
+    if owner.wire(report) != owner.wire(expected):
+        _fail("V2 inclusion review assessment differs from exact regeneration")
+    return expected
+
+
 __all__ = [
     "prepare_definition_review_evidence_v2",
     "validate_definition_review_evidence_v2",
     "build_definition_review_subject_v2",
     "assess_definition_reviews_v2",
     "validate_definition_review_assessment_v2",
+    "prepare_inclusion_review_evidence_v2",
+    "validate_inclusion_review_evidence_v2",
+    "build_inclusion_review_subject_v2",
+    "assess_inclusion_reviews_v2",
+    "validate_inclusion_review_assessment_v2",
 ]
 
 
