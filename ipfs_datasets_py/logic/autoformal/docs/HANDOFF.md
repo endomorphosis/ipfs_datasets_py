@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+The [archive replay](guides/uscode_source_coordinates.md#reusing-the-archived-span-and-entity-caches)
+accounts for 1,232,806 distinct progress IDs using two counter hypotheses.
+Keep the 1,356 IDs with multiple positions unresolved. The range map
+covers 144,883 current blocks at enrolled coordinates. The old section
+index has no term records. Use the ordered address candidates for
+navigation only and keep the original release partitions for modeling.
+
 The [list library](guides/uscode_source_coordinates.md#coordinated-lists-and-opposing-conclusions)
 covers 35,347 introductions with 118,776 uses of 725 conditional templates.
 The final packaged run matched 272,530 rows after fixing a missing Lean

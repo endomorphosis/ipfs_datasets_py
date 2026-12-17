@@ -684,6 +684,76 @@ Default limits are 128 documents, 1 MiB per source text, 8 MiB total source text
 
 The coordinate origin is the exact supplied decoded `text` field. It is **not** a Parquet-file offset, raw HTML byte map, official-edition authentication or historical producer-occurrence decision. Source authenticity, meaning, review, model inference, training eligibility and Lean admission remain separate.
 
+## Reusing the archived span and entity caches
+
+After the release crosswalk and body build below, use the same Bash variables.
+Supply local files with exactly the [archived source](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/5016b86a273ce5e4ffd066c5ae9f5fe494dd417e),
+[progress](https://huggingface.co/datasets/justicedao/uscode-autoformal-span-cache/tree/1dfa35ff0818c463e059848e8e66077a38ea23b9)
+and [entity](https://huggingface.co/datasets/justicedao/uscode-autoformal-entity-cache/tree/79d54378c5d6a89ab56e7a27e0f0ba867e800e19)
+identities below. Set `LEGACY` to `uscode_parquet/laws.parquet`, `PROGRESS` to
+`autoformal/uscode/resume-checkpoint.parquet`, `ENTITIES` to the retained
+`autoformal/uscode/kg-logic-index.parquet` and `ENTITY_CENSUS` to the pinned
+local `entity-index-census.json`. These are regular files, including the
+original materialization used by the census. The replay used DuckDB 1.4.3
+and PyArrow 25.0.1. All stages work offline and write fresh directories.
+
+```bash
+old=(--source "$LEGACY" --source-sha256 4d26df1e3814279e4b4df3af0e454b4f64fc89a81879db926989862b6ad7d8b8)
+ledger=(--span "$PROGRESS" --span-sha256 3db70737df8bb50ac385a9d132452eb18fbd16c86e71aa0a1e40478307b6abff)
+"${usc[@]}" cache-links "${join[@]}" "${bodies[@]}" "${old[@]}" "${ledger[@]}" \
+  --span-revision 1dfa35ff0818c463e059848e8e66077a38ea23b9 \
+  --entity "$ENTITIES" --entity-revision 79d54378c5d6a89ab56e7a27e0f0ba867e800e19 \
+  --entity-sha256 f5f07379d4ca913cb2d8d98505a4ecb01e4d0658039a2f4ff84fb4fb585e8233 \
+  --census "$ENTITY_CENSUS" --census-sha256 b6d23ce2cffc942a83115a7d0837ee897c4c9db3bb1ac022585660f00c7f026a \
+  --census-seal 223b5e693635c8270650f6b15a7cbdfdbbe0a214382a5ed6e0d74ffed87dda0b \
+  --out "$OUT/cache-links"
+links=(--cache-links "$OUT/cache-links" --cache-links-sha256 "$(file_pin "$OUT/cache-links/manifest.json")")
+"${usc[@]}" cache-counters "${links[@]}" "${ledger[@]}" --out "$OUT/cache-counters"
+counters=(--counters "$OUT/cache-counters" --counters-sha256 "$(file_pin "$OUT/cache-counters/manifest.json")")
+"${usc[@]}" cache-overlaps "${links[@]}" "${counters[@]}" "${old[@]}" "${bodies[@]}" --out "$OUT/cache-overlaps"
+```
+
+The archive contains 60,068 nonempty documents and 3,840,988 sentence
+positions. The separate progress table has 1,232,806 distinct span IDs.
+The historical grouped counter alone matched 519,096 IDs. Replaying the
+existing per-document hypothesis as well recovered every ID with both
+digest and legal ID agreement. This gives 1,234,162 candidate pairs over
+1,231,152 positions in the first 20,480 source rows. Keep all matches.
+There are 1,356 IDs with multiple positions and 3,010 positions with
+different ID candidates. Only 1,226,955 pairs are unique in both directions.
+These counts do not identify the original producing code.
+
+| Current unit | Total | Full archived slot by hash and address | Literal inside archived text | Literal with every intersected position enrolled | Multiple enrolled occurrences |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Block | 692,662 | 1,125 | 341,982 | 144,883 | 933 |
+| Sentence | 426,884 | 14,326 | 193,496 | 83,924 | 1,133 |
+| Fragment | 345,024 | 10 | 181,450 | 76,195 | 662 |
+
+Rows overlap. The sentence and fragment views partition nonblank block
+content along with unreported whitespace. Both the whole-slot and range
+lookups require a unique literal current parent and the same legal ID.
+The range lookup trims only outside whitespace (zero changes here).
+It checks every candidate, including overlaps, against raw text.
+9,438 covered blocks cross old sentence boundaries. Only 92,984 archived
+positions with 93,059 candidate IDs touch the current literals. Positions
+can also be headings, notes, footers, repeated phrases or very short text.
+
+Use `units.parquet` for the denominator and join `overlaps.parquet` on
+`unit`. A position in `assignments.parquet` belongs to the candidate if its
+`row` equals `source_row` and its `position` falls between `first_position`
+and `last_position`, inclusive. Follow both keys to `occurrences.parquet`.
+Source character and UTF-8 ranges are half-open in the decoded legacy
+field. Block offsets are in current normalized characters. Recompute
+digests before use. A complete recipe match gives no cross-edition authority.
+
+The ordered entity stream has 1,960,876 observations, including 88,243
+section nodes and zero term rows. Of the section nodes, 59,520 have empty
+node identifiers. Follow a current parent in `addresses.jsonl` to the
+physical ordinals in `entities.jsonl`. All 62,931 parents have address hits
+and 27,448 have multiple. No identity merge, status import, semantic
+qualification, independent review or training decision occurs here.
+A counter match, a cache record and a proof are three separate observations.
+
 ## Explicit cache transport profile
 
 The explicit cache transport profile is installed with the same source bytes tested in immutable private candidate copies. The [candidate qualification](../../../../../workspace/test-logs/federal-corpus-audits/coordinate-cache-20261020-01/candidate-validation-retry/qualification.json) records **36 passed cases / 108 passed phases** and 75 hash-checked sealed files, with original source/native/storage release. Its receipt remains explicitly candidate-only: installation binds those tested byte identities, without claiming a separate runtime test of the installed checkout. The earlier 31-case qualification below covers the supplied-text inventory and replay API.

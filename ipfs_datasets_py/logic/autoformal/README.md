@@ -1,5 +1,9 @@
 # Legal autoformalization
 
+[Archived spans and entity nodes](docs/guides/uscode_source_coordinates.md#reusing-the-archived-span-and-entity-caches)
+can be navigated from current block and sentence coordinates. This replay
+retains multiple matches and does not use old flags as labels.
+
 ## Self-supervised U.S. Code formalization
 
 Start with the [existing release CLI](docs/guides/uscode_source_coordinates.md#whole-us-code-release-and-self-supervised-experiments).

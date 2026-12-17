@@ -383,7 +383,10 @@
       "required": true,
       "status": "focused_tests_qualified",
       "apis": [
-        "build_uslm_index"
+        "build_uslm_index",
+        "recover_uslm_caches",
+        "compare_uslm_counters",
+        "bridge_uslm_cache_occurrences"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definition_index.py"

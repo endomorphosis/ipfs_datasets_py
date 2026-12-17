@@ -98,3 +98,147 @@ def test_modal_mention_requires_exact_range_source_case_and_scope():
     heads[c["id"]]["frame"] = a["frame"]
     with pytest.raises(ValueError):
         ci._modal_candidates(fields, block, heads, labels)
+
+
+
+def _legacy_doc(section):
+    return {"title":"1", "section":section, "entry_cid":"cid"+section, "legal_id":"usc:us:1:"+section,
+            "canonical_citation":"1 U.S.C. "+section, "text":"  É\t hi. É hi. "}
+
+
+def test_complete_group_matches_standalone_source_coordinates():
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legacy_span_intake as intake
+
+    docs = [_legacy_doc("1"), _legacy_doc("2")]
+    slots = list(ci._source_slots([(7,docs[0]),(9,docs[1])]))
+    report = ingest.inventory_uscode_source_coordinates(docs, query="ipfs_uscode", release_id=intake.DEFAULT_RELEASE_ID)
+    assert len(slots) == 4 and [r["row"] for r in slots] == [7,7,9,9]
+    assert len({r["source_span_id"] for r in slots}) == 4
+    for a, b in zip(slots, report["spans"], strict=True):
+        assert a["characters"] == [b["source_char_start"],b["source_char_end"]]
+        assert a["utf8"] == [b["source_utf8_byte_start"],b["source_utf8_byte_end"]]
+        assert a["source_span_id"] == b["source_span_id"] and a["sha256"] == b["span_text_sha256"]
+        assert a["raw_sha256"] == b["source_text_sha256"]
+    with pytest.raises(ValueError):
+        list(ci._source_slots([(0,docs[0])]*65))
+
+
+def test_archived_entity_ordinals_preserve_duplicates_and_ignore_authority(tmp_path):
+    import io
+    import json
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from ipfs_datasets_py.logic.autoformal import legal_entity_index_intake as li
+
+    fields = {k: True if k in li.BOOLEAN_FIELDS else "" for k in li.FIELDS}
+    fields.update(record_kind="node",graph_kind="section",legal_id="A")
+    fp, census, rev = tmp_path/"entities.parquet", tmp_path/"census.json", "1"*40
+    pq.write_table(pa.Table.from_pylist([fields,dict(fields,record_kind="term"),fields]),fp,row_group_size=2)
+    report = li.census_parquet(fp, expected_rows=3, expected_file_sha256=u.file_sha(fp), revision=rev, max_rows=10, batch_size=2)
+    census.write_bytes(u.wire(report))
+    sink = io.BytesIO()
+    opts = dict(entity_sha256=u.file_sha(fp), entity_revision=rev, census_sha256=u.file_sha(census),
+                census_seal=report["census_sha256"], target=sink)
+    groups, replay = ci._entity_sections(fp, census, **opts)
+    assert groups == {"A":[0,2]} and replay["counts"]["missing_node_id"] == 2
+    nodes = [json.loads(line) for line in sink.getvalue().splitlines()]
+    assert [n["row_group"] for n in nodes] == [0,1] and "admitted" not in nodes[0]
+    census.write_bytes(census.read_bytes()+b"\n")
+    with pytest.raises(ValueError, match="wrong census"):
+        ci._entity_sections(fp, census, **opts)
+
+
+def test_replay_both_recipes_and_ignore_legacy_completion(tmp_path, monkeypatch):
+    import duckdb
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legacy_span_intake as intake
+
+    base, out = tmp_path/"links", tmp_path/"observations"
+    base.mkdir()
+    a, b, c = (_legacy_doc(str(i)) for i in range(1,4))
+    source, cache = tmp_path/"docs.parquet", tmp_path/"progress.parquet"
+    pq.write_table(pa.Table.from_pylist([{"title_number":doc["title"],"section_number":doc["section"],
+        "text":doc["text"],"ipfs_cid":doc["entry_cid"]} for doc in (a,b,c)]),source)
+    grouped = list(ci._source_slots([(0,a),(1,b),(2,c)]))
+    document = list(ci._source_slots([(1,b)]))
+    ids = [grouped[0],grouped[2],document[0],document[1],dict(grouped[3],legal_id="x"),
+           dict(grouped[4],sha256="0"*64)]
+    records = [{"record_kind":"span","dataset_id":"ipfs_uscode","source_span_id":d["source_span_id"],
+                "source_sha256":d["sha256"],"legal_id":d["legal_id"],"admitted":True} for d in ids]
+    records.append(dict(records[0],record_kind="meta"))
+    pq.write_table(pa.Table.from_pylist(records),cache)
+    revision = "e"*40
+    with duckdb.connect(":memory:",config={"threads":1}) as db:
+        ledger = intake.prepare_progress_index(db,cache,expected_sha256=u.file_sha(cache),repository_revision=revision)
+        summary = ci._historical_matches(db,ledger,source,u.file_sha(source),base)
+        assert summary["matched"] == 2 and summary["hash_mismatch"] == summary["section_mismatch"] == 1
+        current = ci._cache_lookup(db,[{"unit":"usc01.xml:9:0","kind":"s","member":"usc01.xml","block":9,
+                           "offset":0, "sha256":grouped[2]["sha256"],"legal_id":b["legal_id"],"split":"train",
+                           "parent":"p","status":"unique_literal"}],out=base)
+        assert current["s:one"] == 1
+    receipt = {"schema":ci._USLM_REUSE, "span":{"revision":revision, "sha256":u.file_sha(cache), "recovered":summary},
+               "source":{"batch":64, "historical_release":intake.DEFAULT_RELEASE_ID}, "current":current,
+               "cross_edition_equivalence":False,"legacy_outputs_imported":False,
+               "inventory_sha256":"1"*64,"crosswalk_sha256":"2"*64,"bodies_sha256":"3"*64,
+               "files":{p.name:u.file_sha(p) for p in base.iterdir()}}
+    (base/"manifest.json").write_bytes(u.wire(receipt))
+    opts = dict(cache_links=base,cache_links_sha256=u.file_sha(base/"manifest.json"),
+                span=cache,span_sha256=u.file_sha(cache))
+    result = ci.compare_uslm_counters(out=out,**opts)
+    counts = result["summary"]["counts"]
+    assert counts["missing"] == 2 and counts["candidates"] == counts["recovered_ids"] == 4
+    assert result["summary"]["coordinate_outcomes"] == dict(same=1,different=1,document_only=1,neither=3)
+    assert result["current"]["s:multiple"] == 1 and result["current"]["edges"] == 3
+    assert result["legacy_outputs_imported"] is False and result["cross_edition_equivalence"] is False
+    assert [s["alternatives_per_position"] for s in pq.read_table(out/"assignments.parquet").to_pylist()] == [1,2,2,1]
+    # The complete substring join projects every archived position, including aliases.
+    source_text = b["text"].strip()
+    body_root = tmp_path/"bodies"
+    body_root.mkdir()
+    (body_root/"receipt.json").write_bytes(u.wire({"verified_fixture":True}))
+    def mock_body(_path, _input):
+        assert _input == {"verified_fixture":True}
+        yield "usc01.xml",1,source_text,[(1,1,1,0,0,0,0,"f",source_text)]
+    monkeypatch.setattr(u,"body_blocks",mock_body)
+    targets = [{"unit":"usc01.xml:1"+s,"kind":k,"member":"usc01.xml","block":1,"offset":0,
+                "sha256":u.sha(source_text.encode()),"legal_id":b["legal_id"],"parent":"p","split":"train",
+                "status":"unique_literal"} for s,k in (("","block"),(":0","f"))]
+    pq.write_table(pa.Table.from_pylist(targets),base/"body-targets.parquet")
+    receipt.update(bodies_sha256=u.file_sha(body_root/"receipt.json"), current={"block":1,"f":1})
+    receipt["files"]["body-targets.parquet"] = u.file_sha(base/"body-targets.parquet")
+    receipt["source"]["sha256"] = u.file_sha(source)
+    (base/"manifest.json").write_bytes(u.wire(receipt))
+    observed = tmp_path/"second"
+    opts["cache_links_sha256"] = u.file_sha(base/"manifest.json")
+    ci.compare_uslm_counters(out=observed,**opts)
+    res = ci.bridge_uslm_cache_occurrences(cache_links=base, cache_links_sha256=opts["cache_links_sha256"],
+              counters=observed, counters_sha256=u.file_sha(observed/"manifest.json"),
+              source=source, source_sha256=u.file_sha(source), bodies=body_root,
+              bodies_sha256=receipt["bodies_sha256"], out=tmp_path/"ranges")
+    assert res["counts"]["touched_positions"]==2 and res["counts"]["touched_ids"]==3
+    assert res["counts"]["block:composite"]==res["counts"]["f:aliases"]==1
+    assert res["counts"]["literals"]==2 and not res["source_semantics_verified"]
+    (base/"sections.jsonl").write_bytes(b"")
+    with pytest.raises(ValueError):
+        ci.compare_uslm_counters(out=tmp_path/"tampered",**opts)
+
+
+
+def test_archived_literal_spans_partial_aliases_and_repeated_unicode():
+    a = _legacy_doc("1")
+    slots = list(ci._source_slots([(7,a)]))
+    first, second, joined = ci._section_hits(a["text"],slots,{0:2},[
+        ("x:0","f","É",3),("x","block","É\t hi. É hi.",0)])
+    assert (first["coverage"],first["id_candidates"],first["source_start_utf8"],first["source_end_utf8"]) == (
+        "full",2,2,4)
+    assert second["coverage"]=="none" and second["source_start"]>first["source_end"]
+    assert joined["coverage"]=="partial" and joined["first_position"]==0 and joined["last_position"]==1
+    assert joined["whole_slot"] is False and joined["covered_positions"]==1
+    with pytest.raises(ValueError):
+        list(ci._section_hits(a["text"],slots[:1],{},[]))
+    with pytest.raises(ValueError):
+        list(ci._section_hits(a["text"],slots,{2:2},[]))
+    with pytest.raises(ValueError):
+        list(ci._section_hits(a["text"],slots,{},[("key","f"," ",0)]))

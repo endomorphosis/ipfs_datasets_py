@@ -1,5 +1,197 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "archived_navigation": {
+    "purpose": "source navigation only; no imported review, completion, training or semantic authority",
+    "schema": "legal-uslm-archived-source-observations/v1",
+    "links_sha256": "d963ce36cd5e7929bf2cf2727786f6724f7a5b3773d42b425dd0c8ae4eaf1680",
+    "source": {
+      "batch": 64,
+      "historical_release": "ipfs-uscode-5016b86a",
+      "path": "uscode_parquet/laws.parquet",
+      "repository": "justicedao/ipfs_uscode",
+      "revision": "5016b86a273ce5e4ffd066c5ae9f5fe494dd417e",
+      "sha256": "4d26df1e3814279e4b4df3af0e454b4f64fc89a81879db926989862b6ad7d8b8"
+    },
+    "progress": {
+      "ledger": {
+        "duplicate_span_count": 0,
+        "ignored_nonspan_row_count": 1232808,
+        "ledger_row_count": 2465614,
+        "record_kind_counts": {
+          "agent": 1,
+          "board": 1232806,
+          "meta": 1,
+          "span": 1232806
+        },
+        "span_row_count": 1232806,
+        "unique_span_count": 1232806
+      },
+      "method": "historical-64-document-ordinal/v1",
+      "path": "autoformal/uscode/resume-checkpoint.parquet",
+      "recovered": {
+        "groups": 939,
+        "matched": 519096,
+        "matched_ids": 519096,
+        "max_group": 41120,
+        "missing_ids": 713710,
+        "occurrences": 3840988,
+        "raw_differs": 10579,
+        "repeated_in_source": 0,
+        "unlisted": 3321892,
+        "valid_documents": 60068
+      },
+      "repository": "justicedao/uscode-autoformal-span-cache",
+      "revision": "1dfa35ff0818c463e059848e8e66077a38ea23b9",
+      "sha256": "3db70737df8bb50ac385a9d132452eb18fbd16c86e71aa0a1e40478307b6abff"
+    },
+    "entity": {
+      "census_seal": "223b5e693635c8270650f6b15a7cbdfdbbe0a214382a5ed6e0d74ffed87dda0b",
+      "census_sha256": "b6d23ce2cffc942a83115a7d0837ee897c4c9db3bb1ac022585660f00c7f026a",
+      "counts": {
+        "ambiguous_keys": 26537,
+        "distinct_keys": 61706,
+        "missing_node_id": 59520,
+        "row:category": 9,
+        "row:classification_rule": 14,
+        "row:edge": 1722395,
+        "row:logical_relation": 6,
+        "row:node": 238452,
+        "rows": 1960876,
+        "section_nodes": 88243
+      },
+      "current_parents": {
+        "legal_ids": 59520,
+        "multiple": 27448,
+        "one": 35483,
+        "total": 62931
+      },
+      "file_sha256": "f5f07379d4ca913cb2d8d98505a4ecb01e4d0658039a2f4ff84fb4fb585e8233",
+      "ordered_stream_sha256": "b6f9ab124b3ed7793d23e0c44b9e0d84c2fe0a1b908069ffa6c11547bc1ac8be",
+      "repository": "justicedao/uscode-autoformal-entity-cache",
+      "revision": "79d54378c5d6a89ab56e7a27e0f0ba867e800e19"
+    },
+    "counters_sha256": "48d326a3401ed234f81d8e86278c3103bc6bac50bfe66de901e1ae5f4f9a6d0f",
+    "counters": {
+      "by_recipe": {
+        "both": 18833,
+        "document": 715066,
+        "grouped": 500263
+      },
+      "coordinate_outcomes": {
+        "different": 3010,
+        "document_only": 712056,
+        "grouped_only": 497253,
+        "same": 18833
+      },
+      "counts": {
+        "ambiguous_ids": 1356,
+        "bijective_candidates": 1226955,
+        "both_replayed": 1231152,
+        "candidates": 1234162,
+        "missing": 0,
+        "positions": 1231152,
+        "recovered_ids": 1232806,
+        "source_occurrences": 3840988,
+        "unchanged": 18833
+      },
+      "document": "per-document-span-ordinal-hypothesis/v1",
+      "grouped": "historical-64-document-ordinal/v1"
+    },
+    "literal_sha256": "5810519c3868373fe1f3d1bd7d69eee29152232f07e2d0e124c84469f374a4d7",
+    "literal_counts": {
+      "assigned_coordinates": 1231152,
+      "block": 692662,
+      "block:aliases": 90,
+      "block:composite": 9438,
+      "block:covered_one": 143950,
+      "block:covered_several": 933,
+      "block:edges": 344530,
+      "block:eligible": 402524,
+      "block:empty": 872,
+      "block:full_slot": 1125,
+      "block:no_address": 164448,
+      "block:no_parent": 124818,
+      "block:one": 339615,
+      "block:partial": 0,
+      "block:several": 2367,
+      "block:trimmed": 0,
+      "enrolled_documents": 20480,
+      "f": 345024,
+      "f:aliases": 33,
+      "f:composite": 223,
+      "f:covered_one": 75533,
+      "f:covered_several": 662,
+      "f:edges": 183401,
+      "f:eligible": 207885,
+      "f:full_slot": 10,
+      "f:no_address": 87838,
+      "f:no_parent": 49301,
+      "f:one": 179913,
+      "f:partial": 0,
+      "f:several": 1537,
+      "f:trimmed": 0,
+      "ids_at_positions": 1234162,
+      "literals": 724756,
+      "s": 426884,
+      "s:aliases": 69,
+      "s:composite": 447,
+      "s:covered_one": 82791,
+      "s:covered_several": 1133,
+      "s:edges": 196825,
+      "s:eligible": 229125,
+      "s:full_slot": 14326,
+      "s:no_address": 90167,
+      "s:no_parent": 107592,
+      "s:one": 190750,
+      "s:partial": 0,
+      "s:several": 2746,
+      "s:trimmed": 0,
+      "touched_ids": 93059,
+      "touched_positions": 92984
+    },
+    "baseline": {
+      "block": 692662,
+      "block:absent": 566812,
+      "block:multiple": 1,
+      "block:no_current_parent": 125690,
+      "block:one": 159,
+      "edges": 4792,
+      "f": 345024,
+      "f:absent": 295722,
+      "f:no_current_parent": 49301,
+      "f:one": 1,
+      "s": 426884,
+      "s:absent": 314739,
+      "s:multiple": 68,
+      "s:no_current_parent": 107592,
+      "s:one": 4485
+    },
+    "both": {
+      "block": 692662,
+      "block:absent": 565847,
+      "block:multiple": 2,
+      "block:no_current_parent": 125690,
+      "block:one": 1123,
+      "edges": 15960,
+      "f": 345024,
+      "f:absent": 295713,
+      "f:no_current_parent": 49301,
+      "f:one": 10,
+      "s": 426884,
+      "s:absent": 304966,
+      "s:multiple": 262,
+      "s:no_current_parent": 107592,
+      "s:one": 14064
+    },
+    "environment": [
+      "1.4.3",
+      "25.0.1"
+    ],
+    "failed_before_seal": [
+      "file type at final progress recheck",
+      "reserved identifier during unit export"
+    ]
+  },
   "coordinated_lists": {
     "initial_manifest_sha256": "72269671e9a31ba18a0af123679d898e84daf9529c0f8490cdfb2826494baf64",
     "manifest_sha256": "b6b4f4c663c2bb3e7cc7c996778016316ee7b2690c469c0cb8aded945c940eca",

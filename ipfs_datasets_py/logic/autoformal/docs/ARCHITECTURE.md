@@ -2,6 +2,12 @@
 
 ## Alternative readings and proofs without review
 
+For [archive navigation](guides/uscode_source_coordinates.md#reusing-the-archived-span-and-entity-caches),
+`corpus_index` reuses `legacy_span_intake`, `uscode_identity_recovery`,
+`uscode_ingest`, `legal_parent_text_views` and `legal_entity_index_intake`.
+The grouped counter and the local counter remain separate hypotheses.
+Neither an entity address nor a progress ID is an eligibility decision.
+
 For [numbered lists](guides/uscode_source_coordinates.md#coordinated-lists-and-opposing-conclusions),
 `uscode_uslm.list_structure` retains actual child order and text boundaries.
 `uscode_definitions` rejoins the original residuals and `corpus_index`

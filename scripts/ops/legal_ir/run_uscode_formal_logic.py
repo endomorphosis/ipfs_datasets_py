@@ -558,6 +558,23 @@ def release_main(argv: list[str]) -> int:
         return {**joint_options(), **list_options(), **{k: getattr(args, k)
             for k in ("lists", "lists_sha256", "templates", "templates_sha256")}}
     coordinated_inputs(coordinated)
+    archives = commands.add_parser("cache-links", help="join retained source, span queue and entity observations")
+    for name in ("inventory", "crosswalk", "bodies", "span", "source", "entity", "census"):
+        archives.add_argument("--"+name, type=Path, required=True)
+        archives.add_argument("--"+name+"-sha256", required=True)
+    for name in ("entity-revision", "span-revision", "census-seal"):
+        archives.add_argument("--"+name, required=True)
+    archives.add_argument("--out", type=Path, required=True)
+    counters = commands.add_parser("cache-counters", help="replay archived span ID alternatives")
+    for name in ("cache-links", "span"):
+        counters.add_argument("--"+name, type=Path, required=True)
+        counters.add_argument("--"+name+"-sha256", required=True)
+    counters.add_argument("--out", type=Path, required=True)
+    overlaps = commands.add_parser("cache-overlaps", help="compare physical literals across sentence boundaries")
+    for name in ("cache-links", "counters", "bodies", "source"):
+        overlaps.add_argument("--"+name, type=Path, required=True)
+        overlaps.add_argument("--"+name+"-sha256", required=True)
+    overlaps.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -988,6 +1005,35 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"sha256": uslm.file_sha(args.out/"receipt.json"),
                        **{k: result[k] for k in ("counts", "axiom_reports", "passed", "native_seconds", "dispatch")}}))
                 return 0 if result["passed"] else 1
+        if args.command == "cache-links":
+            from ipfs_datasets_py.logic.autoformal import corpus_index as navigation
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=8400,
+                                        child_process_slots=0, timeout=180):
+                options = {k: getattr(args, k) for s in ("inventory", "crosswalk", "bodies", "span", "source",
+                          "entity", "census") for k in (s, s+"_sha256")}
+                result = navigation.recover_uslm_caches(out=args.out, entity_revision=args.entity_revision,
+                        span_revision=args.span_revision, census_seal=args.census_seal, **options)
+                print(json.dumps({"sha256": uslm.file_sha(args.out/"manifest.json"), "current": result["current"],
+                        "occurrences": result["span"]["recovered"], "parents": result["entity"]["current_parents"]}))
+                return 0
+        if args.command == "cache-counters":
+            from ipfs_datasets_py.logic.autoformal import corpus_index as navigation
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=8700,
+                                        child_process_slots=0, timeout=180):
+                result = navigation.compare_uslm_counters(out=args.out, cache_links=args.cache_links,
+                        cache_links_sha256=args.cache_links_sha256, span=args.span, span_sha256=args.span_sha256)
+                print(json.dumps({"sha256": uslm.file_sha(args.out/"manifest.json"), "current": result["current"],
+                        "summary": result["summary"]}))
+                return 0
+        if args.command == "cache-overlaps":
+            from ipfs_datasets_py.logic.autoformal import corpus_index as navigation
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=6400,
+                                        child_process_slots=0, timeout=180):
+                options = {k: getattr(args, k) for s in ("cache_links", "counters", "bodies", "source")
+                           for k in (s, s+"_sha256")}
+                result = navigation.bridge_uslm_cache_occurrences(out=args.out, **options)
+                print(json.dumps({"sha256": uslm.file_sha(args.out/"manifest.json"), "counts": result["counts"]}))
+                return 0
     raise ValueError("unknown release command")
 
 

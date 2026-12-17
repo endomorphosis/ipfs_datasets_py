@@ -521,3 +521,704 @@ def _modal_rows(bodies, body_report, navigation, nav):
         for p in pieces:
             if len(p) == 12:
                 yield member, p, sha(text.encode()), _modal_candidates(p, block, heads, labels)
+
+
+_USLM_REUSE = "legal-uslm-archived-source-observations/v1"
+
+
+def _entity_sections(path, census, *, entity_sha256, entity_revision, census_sha256, census_seal, target):
+    """Verify the saved census, then replay its ordered stream and retain physical section candidates."""
+    import hashlib
+    import json
+    from collections import Counter, defaultdict
+    from . import legal_entity_index_intake as owner
+    from .uscode_uslm import require, sha, wire
+
+    raw = census.read_bytes()
+    require(sha(raw) == census_sha256 and re.fullmatch(r"[a-f0-9]{40}", entity_revision), "wrong census or revision")
+    report = json.loads(raw)
+    limits = report["limits"]
+    parent = owner.validate_census_bindings(report, path, expected_census_sha256=census_seal,
+        expected_file_sha256=entity_sha256, expected_rows=report["rows"], revision=entity_revision,
+        endpoint_details=report["schema"] == owner.DETAILED_SCHEMA, **limits)
+    require(parent["status"] == "pinned_prior_census_custody_verified", "unverified materialized census")
+    telemetry, counts, candidates = {}, Counter(), defaultdict(list)
+    with owner._source(path, entity_sha256, report["rows"], entity_revision, limits) as (parquet, source):
+        h = hashlib.sha256(b"legal-materialized-entity-index-ordered-stream/v1\x00"+owner._wire(source))
+        for ordinal, group, local, row, data in owner._rows(parquet, source, limits, telemetry):
+            h.update(ordinal.to_bytes(8, "big")+len(data).to_bytes(8, "big")+data)
+            counts["row:"+str(row["record_kind"])] += 1
+            if row["record_kind"] == "node" and row["graph_kind"] == "section":
+                name = row["legal_id"]
+                entry = {"ordinal": ordinal, "row_group": group, "row_group_ordinal": local,
+                         "legal_id": name, "node_id": row["node_id"], "raw_row_sha256": sha(data)}
+                counts["section_nodes"] += 1
+                counts["missing_node_id"] += not row["node_id"]
+                if name:
+                    candidates[name].append(ordinal)
+                target.write(wire(entry))
+    require(h.hexdigest() == report["ordered_stream_sha256"] and telemetry["rows"] == report["rows"],
+            "different entity observation stream")
+    counts.update(rows=telemetry["rows"], distinct_keys=len(candidates),
+                  ambiguous_keys=sum(len(v) > 1 for v in candidates.values()))
+    return candidates, {"repository": "justicedao/uscode-autoformal-entity-cache",
+            "file_sha256": entity_sha256, "revision": entity_revision, "census_sha256": census_sha256,
+            "census_seal": census_seal, "ordered_stream_sha256": h.hexdigest(), "counts": counts}
+
+
+def _source_pages(source, *, source_sha256):
+    """Retain the incumbent grouping by valid documents, including the last partial group."""
+    from ...optimizers.logic_theorem_optimizer import legacy_span_intake as intake
+    from ...optimizers.logic_theorem_optimizer.uscode_dataset import USCodeParquetRecord
+    from .uscode_uslm import require
+
+    identity = intake._file_identity(source, source_sha256, max_bytes=512 << 20)
+    pq = intake._parquet(identity["path"], max_rows=100_000, max_row_group_bytes=2 << 30)
+    required = {"ipfs_cid", "title_number", "section_number", "text"}
+    require(required.issubset(pq.schema_arrow.names), "unexpected physical section schema")
+    cols = sorted(required | ({"normalized_citation", "citation_text"} & set(pq.schema_arrow.names)))
+    offset, group, total = 0, [], 0
+    for batch in pq.iter_batches(batch_size=64, columns=cols, use_threads=False):
+        require(batch.nbytes <= 32 << 20, "large section group")
+        intake._unchanged(identity)
+        for row in batch.to_pylist():
+            rec = USCodeParquetRecord.from_row(row)
+            pos, offset = offset, offset+1
+            if not rec.ipfs_cid:
+                require(not row["text"], "nonempty section without a source identifier")
+                continue
+            text = row["text"]
+            require(type(text) is str and text.strip() and text.strip() == rec.text
+                    and len(text.encode()) <= 8 << 20, "unsupported text or legacy fallback")
+            doc = dict(entry_cid=rec.ipfs_cid, legal_id=f"usc:us:{rec.title_number}:{rec.section_number}",
+                       section=rec.section_number, title=rec.title_number, text=text, canonical_citation=rec.citation)
+            total += len(text.encode())
+            require(total <= 32 << 20, "source group exceeds complete-text limit")
+            group.append((pos, doc))
+            if len(group) == intake.HISTORICAL_DOCUMENT_BATCH_SIZE:
+                yield group
+                group, total = [], 0
+    if group:
+        yield group
+    require(offset == pq.metadata.num_rows, "physical section count")
+    intake._unchanged(identity)
+
+
+def _source_slots(group):
+    """Use the legacy identity generator and the existing sparse boundary mapper on complete groups."""
+    from collections import defaultdict
+    from . import uscode_ingest as ingest
+    from .legal_parent_text_views import _byte_positions
+    from .uscode_uslm import require, sha
+    from ...optimizers.logic_theorem_optimizer import legacy_span_intake as intake
+
+    require(0 < len(group) <= intake.HISTORICAL_DOCUMENT_BATCH_SIZE, "wrong source batch")
+    docs = [doc for _,doc in group]
+    inventory = ingest.inventory_uscode_documents(docs, query="ipfs_uscode", release_id=intake.DEFAULT_RELEASE_ID)
+    require(len(docs) == len(inventory["documents"]) and len(inventory["spans"]) <= 131072,
+            "unsupported empty, missing or oversized group")
+    by_doc = defaultdict(list)
+    for index, span in enumerate(inventory["spans"]):
+        by_doc[span["document_ordinal"]].append((index,span))
+    require(set(by_doc) == set(range(len(docs))), "missing document")
+    for j, (pos, doc) in enumerate(group):
+        text = doc["text"]
+        norm = inventory["documents"][j]["text"]
+        require(ingest._clean(text) == norm and norm, "normalization drift")
+        selected, ends, cursor = by_doc[j], [], 0
+        for _, span in selected:
+            end = cursor+len(span["text"])
+            require(norm[cursor:end] == span["text"] and span["legal_id"] == doc["legal_id"]
+                    and sha(span["text"].encode()) == span["span_text_sha256"]
+                    and (end == len(norm) or norm[end] == " "), "legacy span order")
+            ends.extend([cursor, end])
+            cursor = end+1
+        require(cursor == len(norm)+1, "legacy omitted suffix")
+        positions = ingest._source_coordinates_boundaries(text, ends)
+        byte = _byte_positions(text, positions.values())
+        for i, (index, span) in enumerate(selected):
+            a, b = positions[ends[2*i]], positions[ends[2*i+1]]
+            raw = text[a:b]
+            require(ingest._clean(raw) == span["text"], "reconstruction mismatch")
+            yield {"row": pos, "position": i, "ordinal": index, "source_span_id": span["source_span_id"],
+                   "legal_id": span["legal_id"], "sha256": span["span_text_sha256"], "raw_sha256": sha(raw.encode()),
+                   "characters": [a,b], "utf8": [byte[a],byte[b]]}
+
+
+def _cache_parents(crosswalk, checking, candidates, target):
+    import json
+    from collections import Counter
+    from .uscode_uslm import require, wire
+
+    parents, counts = {}, Counter()
+    with (crosswalk/"parents.jsonl").open("rb") as stream:
+        for row in map(json.loads, stream):
+            key, legal_id = row["entry_cid"], row["legal_id"]
+            require(key not in parents and legal_id and row["split"] in ("train","validation","canary","holdout"),
+                    "wrong physical parent")
+            parents[key] = legal_id, row["split"]
+            hits = candidates.get(legal_id, [])
+            counts["multiple" if len(hits)>1 else "one" if hits else "absent"] += 1
+            target.write(wire({"entry_cid": key, "legal_id": legal_id, "section_ordinals": hits}))
+    require(len(parents) == checking["counts"]["source_rows"], "missing release entries")
+    counts["total"] = len(parents)
+    counts["legal_ids"] = len(set(k for k,_ in parents.values()))
+    return parents, counts
+
+
+def _historical_matches(db, led, source, source_sha256, out):
+    """One bounded caller-owned join across full groups, preserving duplicate occurrences."""
+    from collections import Counter
+    from pathlib import Path
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from .uscode_uslm import require, wire, sha, file_sha
+    from ...optimizers.logic_theorem_optimizer import legacy_span_intake as intake
+
+    counts = Counter()
+    fields = pa.schema([("source_span_id", pa.string()), ("legal_id", pa.string()), ("sha256", pa.string()),
+        ("raw_sha256", pa.string()), ("row", pa.int64()), ("position", pa.int64()), ("ordinal", pa.int64()),
+        ("characters", pa.list_(pa.int64(), 2)), ("utf8", pa.list_(pa.int64(), 2)), ("batch", pa.int64())])
+    # Restrict to the four identity and coordinate families. No legacy model output,
+    # claim state, status or store credential can enter the records or the join.
+    def compare(rows):
+        db.register("slots", pa.Table.from_pylist(rows, schema=fields))
+        try:
+            joined = db.execute(f"""
+                SELECT s.*, CASE WHEN p.source_span_id IS NULL THEN 'unlisted'
+                    WHEN p.source_sha256<>s.sha256 THEN 'hash_mismatch'
+                    WHEN p.legal_id<>s.legal_id THEN 'section_mismatch' ELSE 'matched' END AS disposition
+                FROM slots AS s LEFT JOIN {led.table} AS p USING (source_span_id)
+                ORDER BY batch, ordinal
+            """).fetch_arrow_table()
+            require(joined.num_rows == len(rows), "duplicate progress identity")
+            counts.update(joined["disposition"].to_pylist())
+            return joined
+        finally:
+            db.unregister("slots")
+    writer = None
+    path = out/"occurrences.parquet"
+    try:
+        with (out/"sections.jsonl").open("xb") as docs:
+            for i, group in enumerate(_source_pages(source, source_sha256=source_sha256)):
+                for pos, document in group:
+                    docs.write(wire({"batch": i, "row": pos, "physical_text_sha256": sha(document["text"].encode()),
+                                     **{k:v for k,v in document.items() if k != "text"}}))
+                ordered = [dict(item, batch=i) for item in _source_slots(group)]
+                batch = compare(ordered)
+                if writer is None:
+                    writer = pq.ParquetWriter(path, batch.schema, compression="zstd")
+                writer.write_table(batch)
+                counts["groups"] += 1
+                counts["valid_documents"] += len(group)
+                counts["occurrences"] += len(ordered)
+                counts["max_group"] = max(counts["max_group"],len(ordered))
+                counts["raw_differs"] += sum(o["sha256"] != o["raw_sha256"] for o in ordered)
+    finally:
+        if writer is not None:
+            writer.close()
+    require(counts["occurrences"] > 0 and counts["occurrences"] == sum(counts[k] for k in (
+        "unlisted","hash_mismatch","section_mismatch","matched")), "incomplete history")
+    intake._unchanged(led.progress)
+    require(file_sha(source) == source_sha256 and file_sha(Path(led.progress["path"])) == led.progress["sha256"],
+            "input bytes changed")
+    db.read_parquet(str(path)).create_view("all_occurrences")
+    db.execute("CREATE TEMP VIEW hits AS SELECT * FROM all_occurrences WHERE disposition='matched'")
+    saved = dict(db.execute("SELECT disposition,count(*) FROM all_occurrences GROUP BY 1").fetchall())
+    require(sum(saved.values()) == counts["occurrences"] and all(v == counts[k] for k,v in saved.items()),
+            "inconsistent saved join")
+    db.execute("CREATE TEMP TABLE ids AS SELECT source_span_id, count(*) AS multiplicity FROM hits GROUP BY 1")
+    unique, multiple = db.execute("SELECT count(*),count(*) FILTER (WHERE multiplicity>1) FROM ids").fetchone()
+    unresolved = db.execute(f"""SELECT p.source_span_id, p.legal_id, p.source_sha256 FROM {led.table} p
+        ANTI JOIN ids USING (source_span_id) ORDER BY p.source_span_id""").fetch_arrow_table()
+    require(unique+unresolved.num_rows == led.stats["unique_span_count"], "missing archived span ID")
+    counts.update(matched_ids=unique, repeated_in_source=multiple, missing_ids=unresolved.num_rows)
+    pq.write_table(unresolved, out/"missing.parquet", compression="zstd")
+    return counts
+
+
+def _cache_targets(directory, manifest, crosswalk, checking, bodies, body, parents):
+    from . import uscode_uslm as u
+
+    parts = iter(u.body_blocks(bodies,body))
+    for entry, links in zip(manifest["members"], checking["members"], strict=True):
+        for ctx, link in u.joined_contexts(directory, entry, crosswalk, links):
+            member, block, text, pieces = next(parts)
+            u.require(member == ctx.member and block == ctx.row["block"] and ctx.row["text"] == text,
+                      "different body")
+            legal, split = None, None
+            if link["result"] == "unique_literal":
+                legal, split = parents[link["parent"]]
+                u.require(link["split"] == split, "different source split")
+            def emit(kind, key, start, phrase):
+                return {"unit": key, "kind": kind, "member": member, "block": block, "offset": start,
+                        "sha256": u.sha(phrase.encode()), "legal_id": legal, "split": split,
+                        "parent": link.get("parent"), "status": link["result"]}
+            yield emit("block", ctx.key, 0, text)
+            for p in pieces:
+                if p[7] in ("s","f"):
+                    yield emit(p[7], ctx.key+":"+str(p[5]), p[5], "".join(p[8:11]))
+    u.require(next(parts,None) is None, "additional body")
+
+
+def _cache_lookup(db, targets, *, out):
+    """Equality of a hash and a citation preserves every candidate across editions."""
+    from collections import Counter
+    from itertools import islice
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    fields = pa.schema([("unit",pa.string()),("kind",pa.string()),("member",pa.string()),("block",pa.int64()),
+                    ("offset",pa.int64()),("sha256",pa.string()),("legal_id",pa.string()),("split",pa.string()),
+                    ("parent",pa.string()),("status",pa.string())])
+    path = out/"body-targets.parquet"
+    stream, totals = iter(targets), Counter()
+    with pq.ParquetWriter(path, fields, compression="zstd") as writer:
+        while batch := list(islice(stream, 16384)):
+            writer.write_table(pa.Table.from_pylist(batch,schema=fields))
+            totals.update(s["kind"] for s in batch)
+    db.read_parquet(str(path)).create_view("body_targets")
+    return _compare_addresses(db, totals, out)
+
+
+def _compare_addresses(db, totals, out):
+    from collections import Counter
+    import pyarrow.parquet as pq
+    from .uscode_uslm import require
+
+    # Export both a physical address inventory and an all-edges projection. Exact
+    # repeated wording can map to multiple occurrences even at a single address.
+    db.execute("""CREATE TEMP TABLE match_sizes AS SELECT legal_id,sha256,count(*) n
+                  FROM hits GROUP BY legal_id,sha256""")
+    result = Counter()
+    for k,name,n in db.execute("""SELECT t.kind,
+             CASE WHEN t.legal_id IS NULL THEN 'no_current_parent' WHEN s.n IS NULL THEN 'absent'
+                  WHEN s.n>1 THEN 'multiple' ELSE 'one' END, count(*)
+             FROM body_targets t LEFT JOIN match_sizes s USING(legal_id,sha256) GROUP BY 1,2""").fetchall():
+        result[k+":"+name] = n
+        result[k] += n
+    require(all(result[k] == v for k,v in totals.items()), "lost target")
+    n = db.execute("""SELECT coalesce(sum(n),0) FROM body_targets t JOIN match_sizes s USING(legal_id,sha256)""").fetchone()[0]
+    require(n <= 20_000_000, "cross-edition occurrence fanout")
+    result["edges"] = n
+    db.sql("""SELECT t.unit, h.source_span_id, h.row AS source_row, h.position, h.batch, h.ordinal,
+                     h.characters, h.utf8 FROM body_targets t JOIN hits h USING(legal_id,sha256)
+              ORDER BY t.member,t.block,t.kind,t.offset,h.batch,h.ordinal,h.source_span_id""").write_parquet(
+                  str(out/"candidates.parquet"), compression="zstd")
+    require(pq.ParquetFile(out/"candidates.parquet").metadata.num_rows == n, "lost candidate")
+    return result
+
+
+def recover_uslm_caches(*, inventory, inventory_sha256, crosswalk, crosswalk_sha256, bodies, bodies_sha256,
+                       span, span_revision, span_sha256, source, source_sha256,
+                       entity, entity_sha256, entity_revision, census, census_sha256, census_seal, out):
+    """Read the pinned local progress ledger, source and materialized index. No model or queue writes."""
+    import json
+    from pathlib import Path
+    import duckdb
+    import pyarrow
+    from . import legal_entity_index_intake as owner, uscode_uslm as u, uscode_ingest as ingest
+    from ...optimizers.logic_theorem_optimizer import legacy_span_intake as intake, uscode_dataset as data
+
+    manifest = u.open_inventory(inventory, manifest_sha256=inventory_sha256)
+    checked = u.open_crosswalk(crosswalk, inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256)
+    raw = (bodies/"receipt.json").read_bytes()
+    u.require(u.sha(raw) == bodies_sha256 and all(p.absolute().resolve() == p.absolute()
+              and p.is_file() for p in (span, source, entity, census)), "wrong body or aliased input")
+    body = json.loads(raw)
+    u.require(body["schema"] == u.BODY_SCHEMA and body["passed"] and body["inventory_sha256"] == inventory_sha256
+              and body["archive_sha256"] == manifest["archive_sha256"]
+              and body["crosswalk_sha256"] == crosswalk_sha256, "unrelated book")
+    out.mkdir(parents=True, exist_ok=False)
+    with (out/"entities.jsonl").open("xb") as target:
+        candidates, er = _entity_sections(entity, census, entity_sha256=entity_sha256, entity_revision=entity_revision,
+                                           census_sha256=census_sha256, census_seal=census_seal, target=target)
+    with (out/"addresses.jsonl").open("xb") as target:
+        parents, pc = _cache_parents(crosswalk, checked, candidates, target)
+    with duckdb.connect(":memory:", config={"threads":1, "memory_limit":"3900MB",
+                        "max_temp_directory_size":"0B"}) as db:
+        ledger = intake.prepare_progress_index(db, span, expected_sha256=span_sha256,
+                repository_revision=span_revision, max_rows=3_000_000)
+        matches = _historical_matches(db, ledger, source, source_sha256, out)
+        targets = _cache_targets(inventory, manifest, crosswalk, checked, bodies, body, parents)
+        current = _cache_lookup(db, targets, out=out)
+    u.require(current["block"] == checked["counts"]["blocks"], "incomplete physical coverage")
+    er["current_parents"] = pc
+    result = {"schema": _USLM_REUSE, "inventory_sha256": inventory_sha256, "crosswalk_sha256": crosswalk_sha256,
+              "bodies_sha256": bodies_sha256, "archive": manifest["archive_sha256"],
+              "source": {"sha256": source_sha256, "revision": intake.SOURCE_REVISION,
+                         "repository": intake.SOURCE_REPOSITORY, "path": "uscode_parquet/laws.parquet",
+                         "historical_release": intake.DEFAULT_RELEASE_ID, "batch": intake.HISTORICAL_DOCUMENT_BATCH_SIZE},
+              "span": {"sha256": span_sha256, "revision": span_revision, "repository": intake.PROGRESS_REPOSITORY,
+                       "path": ledger.progress["path_in_repo"], "ledger": ledger.stats, "recovered": matches,
+                       "method": intake.IDENTITY_RECONSTRUCTION}, "entity": er, "current": current,
+              "producer": u.file_sha(Path(__file__)),
+              "dependencies": {m.__name__: u.file_sha(Path(m.__file__)) for m in (u,owner,ingest,intake,data)},
+              "duckdb": duckdb.__version__, "pyarrow": pyarrow.__version__,
+              "files": {p.name: u.file_sha(p) for p in out.iterdir()},
+              "scope": "Physical coordinates address decoded legacy text. Current candidates share a legal ID and"
+                       " exact normalized text digest with a recovered occurrence. Entity nominations use address only.",
+              "cross_edition_equivalence": False, "legacy_outputs_imported": False,
+              "source_authority_authenticated": False, "training_executed": False, **_USLM_LIMITS}
+    (out/"manifest.json").write_bytes(u.wire(result))
+    return result
+
+
+_CACHE_COUNTERS = "legal-uslm-span-counters/v1"
+
+
+def _counter_candidates(db, ledger, base, release, out):
+    """Recompute both documented counters without assuming one producing recipe per ID."""
+    import json
+    from collections import Counter
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from .uscode_uslm import require
+    from ...optimizers.logic_theorem_optimizer import uscode_identity_recovery as ordinal
+
+    db.execute(f"CREATE TEMP TABLE cache_addresses AS SELECT DISTINCT legal_id FROM {ledger.table}")
+    db.read_parquet(str(base/"occurrences.parquet")).create_view("historical")
+    with (base/"sections.jsonl").open("rb") as f:
+        docs = {}
+        for doc in map(json.loads,f):
+            require(doc["row"] not in docs and doc["legal_id"], "duplicate historical section")
+            docs[doc["row"]] = doc
+    # Only legal IDs in the progress table can have a complete three-key match.
+    # Scan every occurrence at those addresses, even if already matched by one recipe.
+    names = {r[0] for r in db.execute("SELECT * FROM cache_addresses").fetchall()}
+    requested = Counter()
+    def predict(rows):
+        records = []
+        for slot in rows:
+            doc = docs[slot["row"]]
+            require(doc["batch"] == slot["batch"] and slot["legal_id"] == doc["legal_id"], "unbound slot")
+            if doc["legal_id"] not in names:
+                require(slot["disposition"] != "matched", "absent section matched")
+                continue
+            record = {**doc, "citation": doc["canonical_citation"], "source_sha256": slot["sha256"],
+                      "source_section_span_ordinal": slot["position"]}
+            require(ordinal._span_id(record,slot["ordinal"],release) == slot["source_span_id"],
+                    "cannot reproduce original grouping")
+            alt = ordinal._hypothesis_id(record,release)
+            records.append({"row": slot["row"], "position": slot["position"], "document_id": alt})
+            requested["both_replayed"] += 1
+            requested["unchanged"] += alt == slot["source_span_id"]
+        return records
+    fp = out/"local-ordinals.parquet"
+    schema = pa.schema([("row",pa.int64()), ("position",pa.int64()), ("document_id",pa.string())])
+    with pq.ParquetWriter(fp,schema,compression="zstd") as writer:
+        for batch in pq.ParquetFile(base/"occurrences.parquet").iter_batches(batch_size=16384,use_threads=False):
+            requested["source_occurrences"] += batch.num_rows
+            rows = predict(batch.to_pylist())
+            if rows:
+                writer.write_table(pa.Table.from_pylist(rows, schema=schema))
+    db.read_parquet(str(fp)).create_view("ordinals")
+    db.execute(f"""CREATE TEMP TABLE qualified AS
+        SELECT a.row,a.position,a.source_span_id AS grouped,b.document_id,
+               a.disposition='matched' AS grouped_match,
+               p.source_span_id IS NOT NULL AS document_match, g.source_span_id IS NOT NULL AS confirmed_grouped
+        FROM historical a JOIN ordinals b USING (row,position)
+        LEFT JOIN {ledger.table} p ON b.document_id=p.source_span_id AND
+                         a.legal_id=p.legal_id AND a.sha256=p.source_sha256
+        LEFT JOIN {ledger.table} g ON a.source_span_id=g.source_span_id AND
+                         a.legal_id=g.legal_id AND a.sha256=g.source_sha256""")
+    require(not db.execute("SELECT 1 FROM qualified WHERE grouped_match<>confirmed_grouped LIMIT 1").fetchone(),
+            "archived observations did not replay")
+    counts = dict(db.execute("""SELECT CASE
+        WHEN grouped_match AND document_match AND grouped=document_id THEN 'same'
+        WHEN grouped_match AND document_match THEN 'different'
+        WHEN grouped_match THEN 'grouped_only' WHEN document_match THEN 'document_only'
+        ELSE 'neither' END AS label,count(*) FROM qualified GROUP BY 1""").fetchall())
+    require(sum(counts.values()) == requested["both_replayed"], "duplicated occurrence")
+    db.execute("""CREATE TEMP TABLE alternatives AS
+        SELECT row,position,grouped AS source_span_id,
+               CASE WHEN document_match AND grouped=document_id THEN 'both' ELSE 'grouped' END AS recipe
+        FROM qualified WHERE grouped_match UNION ALL
+        SELECT row,position,document_id AS source_span_id,'document' AS recipe
+        FROM qualified WHERE document_match AND (NOT grouped_match OR grouped<>document_id)""")
+    db.execute("""CREATE TEMP TABLE assignment AS
+        SELECT *, count(*) OVER (PARTITION BY row,position) AS alternatives_per_position,
+                  count(*) OVER (PARTITION BY source_span_id) AS positions_per_id
+        FROM alternatives""")
+    db.sql("SELECT * FROM assignment ORDER BY row,position,recipe").write_parquet(
+        str(out/"assignments.parquet"),compression="zstd")
+    id_sizes = db.execute("""SELECT count(distinct source_span_id),count(*),
+               count(distinct (row,position)),count(*) filter(where alternatives_per_position=1 and positions_per_id=1),
+               count(distinct source_span_id) filter(where positions_per_id>1)
+               FROM assignment""").fetchone()
+    requested.update(recovered_ids=id_sizes[0], candidates=id_sizes[1], positions=id_sizes[2],
+                     bijective_candidates=id_sizes[3], ambiguous_ids=id_sizes[4])
+    missing = db.execute(f"""SELECT p.source_span_id,p.legal_id,p.source_sha256 FROM {ledger.table} p ANTI JOIN
+                     assignment a USING (source_span_id) ORDER BY p.source_span_id""").fetch_arrow_table()
+    requested["missing"] = missing.num_rows
+    pq.write_table(missing,out/"missing.parquet",compression="zstd")
+    require(requested["missing"]+requested["recovered_ids"] == ledger.stats["unique_span_count"],
+            "counter population mismatch")
+    counts_by_recipe = dict(db.execute("SELECT recipe,count(*) FROM assignment GROUP BY 1").fetchall())
+    db.execute("DROP TABLE qualified")
+    db.execute("DROP TABLE alternatives")
+    db.execute("""CREATE TEMP VIEW hits AS SELECT o.* EXCLUDE(source_span_id,disposition),a.source_span_id,
+                   a.recipe,a.positions_per_id,a.alternatives_per_position
+                FROM assignment a JOIN historical o USING(row,position)""")
+    return {"counts": requested, "coordinate_outcomes": counts, "grouped": ordinal.PROFILE,
+            "document": ordinal.HYPOTHESIS, "by_recipe": counts_by_recipe}
+
+
+def _sealed_cache(directory, pin, schema):
+    import json
+    from . import uscode_uslm as u
+
+    raw = (directory/"manifest.json").read_bytes()
+    u.require(u.sha(raw) == pin, "cache manifest pin")
+    prior = json.loads(raw)
+    u.require(prior["schema"] == schema and prior["cross_edition_equivalence"] is False
+              and prior["legacy_outputs_imported"] is False, "wrong archived observation type")
+    u._stage_checked_files(directory, prior["files"], keep=False)
+    return prior
+
+
+def compare_uslm_counters(*, cache_links, cache_links_sha256, span, span_sha256, out):
+    """Compare archived counter hypotheses against all eligible records, with no preference for either."""
+    from pathlib import Path
+    import duckdb
+    import pyarrow
+    from . import uscode_uslm as u
+    from ...optimizers.logic_theorem_optimizer import legacy_span_intake as intake, uscode_identity_recovery as ordinal
+
+    base = _sealed_cache(cache_links, cache_links_sha256, _USLM_REUSE)
+    u.require(base["span"]["sha256"] == span_sha256 and span.absolute()==span.resolve(strict=True)
+              and base["source"]["batch"] == intake.HISTORICAL_DOCUMENT_BATCH_SIZE
+              and base["source"]["historical_release"] == intake.DEFAULT_RELEASE_ID, "different source or progress")
+    out.mkdir(parents=True, exist_ok=False)
+    with duckdb.connect(":memory:", config={"threads":1, "memory_limit":"4200MB",
+                        "max_temp_directory_size":"0B"}) as db:
+        ledger = intake.prepare_progress_index(db, span, expected_sha256=span_sha256,
+                repository_revision=base["span"]["revision"], max_rows=3_000_000)
+        summary = _counter_candidates(db, ledger, cache_links, base["source"]["historical_release"], out)
+        baseline, counts, recipes = base["span"]["recovered"], summary["counts"], summary["by_recipe"]
+        u.require(counts["source_occurrences"] == baseline["occurrences"]
+                  and recipes.get("grouped",0)+recipes.get("both",0) == baseline["matched"],
+                  "different original observations")
+        db.execute(f"DROP TABLE {ledger.table}")
+        db.read_parquet(str(cache_links/"body-targets.parquet")).create_view("body_targets")
+        totals = {k: base["current"].get(k,0) for k in ("block","s","f")}
+        current = _compare_addresses(db, totals, out)
+        intake._unchanged(ledger.progress)
+    u.require(u.file_sha(span) == span_sha256, "progress changed")
+    _sealed_cache(cache_links, cache_links_sha256, _USLM_REUSE)
+    result = {"schema": _CACHE_COUNTERS, "cache_links_sha256": cache_links_sha256, "span_sha256": span_sha256,
+              "inventory_sha256": base["inventory_sha256"], "crosswalk_sha256": base["crosswalk_sha256"],
+              "bodies_sha256": base["bodies_sha256"], "summary": summary, "current": current,
+              "duckdb": duckdb.__version__, "pyarrow": pyarrow.__version__, "producer": u.file_sha(Path(__file__)),
+              "dependencies": {m.__name__: u.file_sha(Path(m.__file__)) for m in (u,intake,ordinal)},
+              "files": {p.name: u.file_sha(p) for p in out.iterdir()},
+              "scope": "Counter candidates agree on complete ID, normalized text digest and legal ID."
+                       " Positions and IDs can each admit multiple candidates. No choice of producing code.",
+              "historical_producer_authenticated": False, "legacy_outputs_imported": False,
+              "cross_edition_equivalence": False, "training_executed": False, **_USLM_LIMITS}
+    (out/"manifest.json").write_bytes(u.wire(result))
+    return result
+
+
+_USLM_SUBSTRINGS = "legal-uslm-archived-substrings/v1"
+
+
+def _ordered_rows(path, columns=None):
+    import pyarrow.parquet as pq
+
+    for batch in pq.ParquetFile(path).iter_batches(batch_size=16384, columns=columns, use_threads=False):
+        yield from batch.to_pylist()
+
+
+def _body_candidates(bodies, body, targets, addresses):
+    """Bind each current text selector back to the pinned body and the original unique-literal crosswalk."""
+    from collections import Counter, defaultdict
+    from . import uscode_uslm as u
+
+    by_label, totals = defaultdict(list), Counter()
+
+    def pieces():
+        for member, block, text, ps in u.body_blocks(bodies, body):
+            key = f"{member}:{block}"
+            yield member, block, key, "block", 0, text
+            for p in ps:
+                if p[7] in ("s","f"):
+                    yield member, block, key+":"+str(p[5]), p[7], p[5], "".join(p[8:11])
+
+    for (member, block, key, kind, offset, raw), record in zip(pieces(), targets, strict=True):
+        u.require((member,block,key,kind,offset,u.sha(raw.encode())) ==
+                  tuple(record[k] for k in ("member","block","unit","kind","offset","sha256")),
+                  "body selector changed")
+        label = record["legal_id"]
+        u.require(bool(label) == (record["status"] == "unique_literal"), "unbound parent")
+        totals[kind] += 1
+        phrase = raw.strip()
+        if not phrase:
+            totals[kind+":empty"] += 1
+        elif not label:
+            totals[kind+":no_parent"] += 1
+        elif label not in addresses:
+            totals[kind+":no_address"] += 1
+        else:
+            lo = offset+len(raw)-len(raw.lstrip())
+            totals[kind+":eligible"] += 1
+            totals[kind+":trimmed"] += raw != phrase
+            by_label[label].append((key, kind, phrase, lo))
+    return by_label, totals
+
+
+def _section_hits(text, slots, counts, targets):
+    """Use the complete overlapping occurrence owner. Include all covered sentence ordinals."""
+    from bisect import bisect_right, bisect_left
+    from .legal_parent_text_views import _ranges, _byte_positions, DEFAULT_LIMITS
+    from .uscode_uslm import require, sha
+
+    starts, ends, run = [], [], [0]
+    for i, item in enumerate(slots):
+        a,b = item["characters"]
+        require(item["position"] == i and (ends[-1] if i else 0) <= a < b <= len(text)
+                and not text[(ends[-1] if i else 0):a].strip()
+                and sha(text[a:b].encode()) == item["raw_sha256"], "lost or changed legacy slot")
+        starts.append(a)
+        ends.append(b)
+        run.append(run[-1]+counts.get(i,0))
+    require(ends and not text[ends[-1]:].strip() and all(0<=i<len(ends) for i in counts), "legacy suffix or key")
+    hits = []
+    for key, kind, phrase, lo in targets:
+        require(phrase and phrase.strip() == phrase, "empty or untrimmed body selector")
+        for a,b in _ranges(text,phrase,DEFAULT_LIMITS["max_occurrences"]):
+            i,j = bisect_right(ends,a), bisect_left(starts,b)-1
+            require(0<=i<=j<len(ends) and starts[i]<=a and b<=ends[j], "uncovered literal")
+            hits.append((key,kind,lo,lo+len(phrase),a,b,i,j))
+            require(len(hits)<=1_000_000,"complete physical section exceeds occurrence bound")
+    offsets = _byte_positions(text, [x for h in hits for x in h[4:6]])
+    for key,kind,lo,hi,a,b,i,j in hits:
+        covered = sum(p in counts for p in range(i,j+1))
+        yield {"unit":key, "kind":kind, "block_start":lo, "block_end":hi,
+               "source_start":a, "source_end":b, "source_start_utf8":offsets[a], "source_end_utf8":offsets[b],
+               "first_position":i, "last_position":j, "whole_slot":a==starts[i] and b==ends[j] and i==j,
+               "covered_positions":covered, "id_candidates":run[j+1]-run[i],
+               "coverage":"none" if not covered else "full" if covered==j-i+1 else "partial"}
+
+
+def _archived_ranges(source, source_sha256, cache_links, counters, by_label, totals):
+    from collections import Counter
+    from itertools import groupby
+    from operator import itemgetter
+    import json
+    from .uscode_uslm import require, sha
+
+    projections = _ordered_rows(cache_links/"occurrences.parquet", ["row","position","characters","raw_sha256"])
+    assignments = _ordered_rows(counters/"assignments.parquet", ["row","position"])
+    slots = groupby(projections, key=itemgetter("row"))
+    enrolled = groupby(assignments, key=itemgetter("row"))
+    key, candidates = next(enrolled, (None,None))
+    with (cache_links/"sections.jsonl").open("rb") as stream:
+        docs = map(json.loads,stream)
+        for batch, group in enumerate(_source_pages(source, source_sha256=source_sha256)):
+            for number, doc in group:
+                text = doc["text"]
+                observed = next(docs)
+                p, spans = next(slots)
+                require(p==number==observed["row"] and observed["batch"]==batch
+                        and observed["legal_id"]==doc["legal_id"] and observed["entry_cid"]==doc["entry_cid"]
+                        and observed["physical_text_sha256"]==sha(text.encode()), "different archived section")
+                counts = Counter()
+                if key==number:
+                    counts.update(r["position"] for r in candidates)
+                    totals["ids_at_positions"] += sum(counts.values())
+                    totals["assigned_coordinates"] += len(counts)
+                    totals["enrolled_documents"] += 1
+                    key, candidates = next(enrolled,(None,None))
+                for hit in _section_hits(text, spans, counts, by_label.get(doc["legal_id"],())):
+                    totals["literals"] += 1
+                    require(totals["literals"]<=20_000_000, "complete inventory exceeds occurrence bound")
+                    yield dict(hit, source_row=number)
+        require(key is None and next(slots,None) is next(docs,None) is None, "unbound archived input")
+
+
+def bridge_uslm_cache_occurrences(*, cache_links, cache_links_sha256, counters, counters_sha256,
+                                  source, source_sha256, bodies, bodies_sha256, out):
+    """Export current-to-archive navigation coordinates. No training examples or policy imports."""
+    from itertools import islice
+    from pathlib import Path
+    import json
+    import duckdb
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from . import uscode_uslm as u, legal_parent_text_views as views
+
+    base = _sealed_cache(cache_links, cache_links_sha256, _USLM_REUSE)
+    comp = _sealed_cache(counters, counters_sha256, _CACHE_COUNTERS)
+    raw = (bodies/"receipt.json").read_bytes()
+    u.require(comp["cache_links_sha256"] == cache_links_sha256
+              and u.sha(raw)==base["bodies_sha256"]==comp["bodies_sha256"]==bodies_sha256
+              and source_sha256==base["source"]["sha256"] and source.resolve(strict=True)==source.absolute(),
+              "different current or archived population")
+    body = json.loads(raw)
+    with (cache_links/"sections.jsonl").open("rb") as f:
+        addresses = {r["legal_id"] for r in map(json.loads,f)}
+    targets = _ordered_rows(cache_links/"body-targets.parquet")
+    by_label, totals = _body_candidates(bodies,body,targets,addresses)
+    u.require(all(totals[k]==base["current"].get(k,0) for k in ("s","f","block")), "target count")
+    out.mkdir(parents=True,exist_ok=False)
+    schema = pa.schema([(k,pa.string()) for k in ("unit","kind","coverage")]+[("whole_slot",pa.bool_())]+[
+        (k,pa.int64()) for k in ("source_row","block_start","block_end","source_start","source_end",
+              "source_start_utf8","source_end_utf8","first_position","last_position","covered_positions","id_candidates")])
+    rows = _archived_ranges(source,source_sha256,cache_links,counters,by_label,totals)
+    path = out/"overlaps.parquet"
+    with pq.ParquetWriter(path,schema,compression="zstd") as writer:
+        while batch := list(islice(rows,16384)):
+            writer.write_table(pa.Table.from_pylist(batch,schema=schema))
+    summary = comp["summary"]["counts"]
+    u.require(totals["ids_at_positions"]==summary["candidates"]
+              and totals["assigned_coordinates"]==summary["positions"]
+              and totals["literals"]==pq.ParquetFile(path).metadata.num_rows, "incomplete coordinate table")
+    del by_label
+    with duckdb.connect(":memory:",config={"threads":1,"memory_limit":"2200MB","max_temp_directory_size":"0B"}) as db:
+        db.read_parquet(str(path)).create_view("hits")
+        db.read_parquet(str(cache_links/"body-targets.parquet")).create_view("targets")
+        db.read_parquet(str(counters/"assignments.parquet")).create_view("assignment")
+        db.execute("""CREATE TEMP TABLE amounts AS SELECT unit,kind,count(*) n,
+            count(*) filter(where coverage='full') m, count(*) filter(where coverage='partial') partial_matches,
+            count(*) filter(where coverage='full' and last_position>first_position) composites,
+            count(*) filter(where coverage='full' and whole_slot) aligned,
+            count(*) filter(where coverage='full' and id_candidates>covered_positions) aliases
+            FROM hits GROUP BY 1,2""")
+        db.sql("""SELECT t.unit,t.kind,t.split,t.status,t.parent, coalesce(a.n,0) AS occurrences,
+                    coalesce(a.m,0) AS covered, coalesce(a.partial_matches,0) AS partial_matches,
+                    coalesce(a.composites,0) AS composites, coalesce(a.aligned,0) AS aligned,
+                    coalesce(a.aliases,0) AS aliases
+                    FROM targets t LEFT JOIN amounts a USING(unit,kind)
+                    ORDER BY t.member,t.block,t.kind,t.offset""").write_parquet(str(out/"units.parquet"),compression="zstd")
+        db.read_parquet(str(out/"units.parquet")).create_view("pop")
+        for k,n,a,b,c,d,e,f,g,h,j in db.execute("""SELECT kind,count(*),count(*) filter(where occurrences=1),
+                count(*) filter(where occurrences>1),count(*) filter(where covered=1),count(*) filter(where covered>1),
+                count(*) filter(where partial_matches>0), count(*) filter(where composites>0),
+                count(*) filter(where aligned>0),count(*) filter(where aliases>0),sum(occurrences)
+                FROM pop GROUP BY 1""").fetchall():
+            u.require(n==totals[k] and a+b<=totals[k+":eligible"], "unit denominator")
+            totals.update({k+":one":a,k+":several":b,k+":covered_one":c,k+":covered_several":d,
+                           k+":partial":e,k+":composite":f,k+":full_slot":g,k+":aliases":h,k+":edges":j})
+        u.require(totals["literals"]==sum(totals[k+":edges"] for k in ("block","s","f")), "lost address")
+        # Explicit coverage of each enrolled archive position, without inflating counts for aliases or siblings.
+        db.execute("""CREATE TEMP TABLE spans AS SELECT DISTINCT source_row,unnest(range(first_position,last_position+1))
+                     AS pos FROM hits WHERE coverage<>'none'""")
+        totals["touched_positions"],totals["touched_ids"] = db.execute("""SELECT count(distinct (a.row,a.position)),
+                    count(distinct a.source_span_id) FROM assignment a SEMI JOIN spans s
+                    ON s.source_row=a.row AND s.pos=a.position""").fetchone()
+    u.require(u.file_sha(source)==source_sha256, "changed archived text")
+    _sealed_cache(cache_links,cache_links_sha256,_USLM_REUSE)
+    _sealed_cache(counters,counters_sha256,_CACHE_COUNTERS)
+    report = {"schema":_USLM_SUBSTRINGS, "cache_links_sha256":cache_links_sha256, "counters_sha256":counters_sha256,
+              "bodies_sha256":bodies_sha256, "source_sha256":source_sha256, "counts":totals,
+              "duckdb":duckdb.__version__,"pyarrow":pa.__version__, "producer":u.file_sha(Path(__file__)),
+              "dependencies":{m.__name__:u.file_sha(Path(m.__file__)) for m in (u,views)},
+              "files":{p.name:u.file_sha(p) for p in out.iterdir()},
+              "scope":"Literal interior selector after trimming outer whitespace only, at the same legal ID."
+                      " Offsets in characters and UTF-8 are half-open. First/last positions are inclusive."
+                      " Full means every intersected archived position has at least one candidate ID.",
+              "legacy_outputs_imported":False, "cross_edition_equivalence":False,
+              "historical_producer_authenticated":False, "training_executed":False, **_USLM_LIMITS}
+    (out/"manifest.json").write_bytes(u.wire(report))
+    return report
