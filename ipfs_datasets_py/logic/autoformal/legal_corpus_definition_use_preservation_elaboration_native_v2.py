@@ -14,8 +14,18 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 
 BUILD_SCHEMA = "legal-corpus-v2-preservation-elaboration-native-build/v1"
+_MANAGED_MODAL_CAPTURE_SCHEMA = "legal-corpus-source-bound-physical-modal-native-type-capture/v1"
+_MANAGED_MODAL_CAPTURE_FIELDS = frozenset((
+    "planned_request_sha256", "probe_preparation_sha256", "observer_report_sha256",
+    "original_receipt_sha256", "original_packet_sha256", "declaration", "alias", "command", "binary_sha256",
+    "returncode", "native_lifecycle", "resource_observation", "capture_transport", "probe_input_fits_release_cli",
+    "evidence_files", "omitted_output_groups", "compiled_artifact_sha256", "executed_source_sha256",
+    "type_capture_sha256", "capture_passed", "refusal", "fixture_only", "proof_receipt_issued", "authority",
+    "training_mask", "evaluation_gold_mask",
+))
 PROFILE = "clean-native-corpus-theorem-type-elaboration/v1"
 TYPE_CHECK_SCHEMA = "legal-corpus-v2-native-theorem-type-check/v1"
 MAX_RECORD_BYTES = 1024 * 1024
@@ -414,7 +424,8 @@ def _axiom_observations(stdout, stderr, manifest):
     })
 
 
-def _persist_build(checked, output, owners, artifacts, executed_sources, logs, receipt, *, type_capture_raw=None):
+def _persist_build(checked, output, owners, artifacts, executed_sources, logs, receipt, *, type_capture_raw=None,
+                   maximum_modules=MAX_MODULES, maximum_files=MAX_FILES):
     transport, shared = owners[5], owners[6]
     _need(sum(len(body.encode("utf-8")) for _, body in checked.files) <= MAX_PROJECT_BYTES
           and len(checked.manifest_json.encode("utf-8")) <= MAX_RECORD_BYTES,
@@ -429,7 +440,8 @@ def _persist_build(checked, output, owners, artifacts, executed_sources, logs, r
               "complete canonical bounded standalone type capture required")
     shared._write_frozen_project(checked, output / "project")
     compiled = {name.removeprefix(".lake/build/lib/lean/"): body for name, body in artifacts.items()}
-    for directory, contents, maximum in (("compiled", compiled, MAX_MODULES), ("executed-inputs", executed_sources, MAX_FILES)):
+    for directory, contents, maximum in (("compiled", compiled, maximum_modules),
+                                         ("executed-inputs", executed_sources, maximum_files)):
         shared._write_compiled(output / directory, contents)
         _need(transport._read_files(output / directory, set(contents), maximum_files=maximum) == contents,
               "retained elaboration artifacts failed exact readback")
@@ -1174,3 +1186,427 @@ def read_retained_source_bound_modal_type_capture_v2(
 
 
 __all__ += ["read_retained_source_bound_modal_type_capture_v2"]
+
+
+def _physical_modal_probe_lake(binaries, native):
+    """Select the exact pair already version-checked in the original live build."""
+    _need(type(binaries) is dict and len(binaries) == 2 and all(type(name) is str for name in binaries),
+          "independently pinned Lake and Lean pair required")
+    lake_paths = [Path(name) for name in binaries if Path(name).name == "lake"]
+    _need(len(lake_paths) == 1, "independently pinned Lake and Lean pair required")
+    lake, = lake_paths
+    lean = lake.with_name("lean")
+    for path in (lake, lean):
+        _need(str(path) in binaries and path.is_absolute() and not path.is_symlink() and path.is_file(),
+              "independently pinned Lake and Lean sibling executables required")
+        with path.open("rb") as binary:
+            _need(binary.read(4) == b"\x7fELF", "independently pinned Lake and Lean ELF executables required")
+    _need(native._binary_recheck(binaries), "independently pinned Lake and Lean binaries changed")
+    return lake
+
+
+def _physical_modal_probe_result(run, invocation, native, process, bounds):
+    from ..backends.kernel.lean import _lean_error_diagnostics
+
+    _need(run.interface_version == process.BOUNDED_TOOL_RUNNER_VERSION
+          and run.runtime is process.ToolRuntime.NATIVE and type(run.returncode) is int and run.ok
+          and run.termination_reason in ("", "completed") and run.command == invocation.argv
+          and not (run.error or run.output_truncated or run.workspace_limit_exceeded),
+          "successful bounded Lake exit required for a modal type capture")
+    lifecycle, resources = run.native_lifecycle, run.resource_observation
+    _need(native._observed_process_scope(lifecycle, run.pid, process)
+          and lifecycle.cleanup_confirmed is True and run.workspace_cleaned is True,
+          "complete admitted Lake process custody and cleanup required")
+    _need(type(resources) is process.ToolResourceObservation and resources.dispatched is True
+          and resources.admission_requested_limits == process._tool_resource_limit_envelope(invocation.limits),
+          "exact original Lake resource admission observation required")
+    outputs = run.output_files
+    _need(set(outputs) == set(invocation.output_paths)
+          and all(type(raw) is bytes for raw in outputs.values())
+          and all(outputs[path] == source for path, source in invocation.input_files.items())
+          and all(outputs[path] for path in outputs if path not in invocation.input_files),
+          "exact compiled artifact or executed source closure differs")
+    stream_sizes = tuple(len(stream.encode("utf-8")) for stream in (run.stdout, run.stderr))
+    _need(max(stream_sizes) <= MAX_CAPTURE_BYTES, "physical modal probe exceeds the log byte ceiling")
+    returned_bytes = sum(stream_sizes) + sum(map(len, outputs.values()))
+    _need(returned_bytes <= invocation.limits.max_output_bytes,
+          "physical modal probe exceeds its selected aggregate output byte ceiling")
+    _check_managed_modal_resources(resources.to_dict(), bounds, returned_bytes, len(outputs))
+    _need(not _lean_error_diagnostics(run.stdout, run.stderr),
+          "Lean error or malformed diagnostic in the augmented modal probe")
+
+
+def _managed_modal_run_limits(process, bounds, wall, memory, output_files):
+    return process.ToolRunLimits(
+        timeout_seconds=wall, cpu_seconds=wall, resident_memory_bytes=memory,
+        max_output_bytes=min(MAX_PROJECT_BYTES, bounds.max_output_bytes),
+        max_input_bytes=MAX_PROJECT_BYTES, max_workspace_bytes=128 * MAX_RECORD_BYTES,
+        max_output_files=output_files)
+
+
+def build_source_bound_physical_modal_type_capture_native_v2(
+        handle, packet_files, realization, preservation, graph, admission, *review_args,
+        modal_planned_request, expected_modal_request_sha256, expected_preparation_sha256,
+        parent_lease, output_directory, timeout_seconds=60, cancellation=None, **review_inputs):
+    """Build the regenerated V7 probe under an existing same-process reservation.
+
+    Reopen the original live component before and after the separate Lake run.
+    The caller owns the parent reservation. The shared admitted tool runner owns
+    the validation child and process cleanup. A capture remains engineering
+    evidence with zero proof, legal and training authority.
+    """
+    from . import corpus_contracts as contracts
+    from . import legal_release_coordinator_v1 as release
+    from ..backends.resource_admission import ResourceAdmittedToolRunner
+    from ...optimizers.logic_theorem_optimizer.resource_scheduler import ResourceLease, ResourceSchedulerError
+
+    def check_parent():
+        _need(type(parent_lease) is ResourceLease and parent_lease.owner_pid == os.getpid()
+              and type(parent_lease.cpu_slots) is int and parent_lease.cpu_slots >= 1
+              and type(parent_lease.memory_mb) is int and parent_lease.memory_mb > 0
+              and type(parent_lease.child_process_slots) is int and parent_lease.child_process_slots >= 2
+              and not parent_lease.released and not parent_lease.cancelled,
+              "live parent resource lease for a Lake build with compiler children required")
+
+    _pin(expected_modal_request_sha256, "selected physical modal request")
+    _pin(expected_preparation_sha256, "selected physical modal preparation")
+    _need(type(timeout_seconds) in (int, float) and 0 < timeout_seconds <= 60,
+          "finite physical modal timeout in (0,60] required")
+    check_parent()
+    owners = _owners()
+    preparer, _, _, _, native, transport, _, _, process = owners
+    output = transport._path(output_directory)
+    transport._check_directories(output.parent, allow_missing=True)
+    _need(not output.exists() and not output.is_symlink(), "fresh physical modal capture output required")
+
+    def observe():
+        return release.observe_reviewed_source_bound_native_component_v1(
+            handle, packet_files, realization, preservation, graph, admission, *review_args,
+            modal_planned_request=modal_planned_request, expected_modal_request_sha256=expected_modal_request_sha256,
+            **review_inputs)
+
+    report = observe()
+    report_raw = _wire(report)
+    originals = realization.files
+    prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
+        modal_planned_request, originals, expected_request_sha256=expected_modal_request_sha256)
+    _need(preparer.preparation_sha256(prepared) == expected_preparation_sha256,
+          "independent physical modal preparation pin differs")
+    state = prepared.to_dict()
+    whole = report["checked_whole_project_observation"]
+    binaries = whole["compiler_binary_sha256"]
+    lake = _physical_modal_probe_lake(binaries, native)
+    probe_input_raw = _wire({
+        "schema": "physical-type-probe-caller-input/v1",
+        "request": modal_planned_request.to_dict(), "request_sha256": expected_modal_request_sha256,
+        "original_files": dict(originals), "retained_receipt_sha256": whole["retained_receipt_sha256"],
+        "retained_packet_sha256": whole["retained_packet_sha256"],
+    }, MAX_INPUT_BYTES)
+    bounds = modal_planned_request.bounds
+    wall = min(timeout_seconds, bounds.timeout_ms / 1000)
+    files = {name: body.encode("utf-8") for name, body in prepared.files}
+    compiled_paths = tuple(".lake/build/lib/lean/" + module.replace(".", "/") + ".olean"
+                           for module in state["expected_modules"])
+    invocation = process.ToolRunRequest(
+        argv=(str(lake), "--offline", "--no-cache", "build", "legal"),
+        input_files=files, output_paths=(*compiled_paths, *files), owned_process_observation=True,
+        environment={"ELAN_TOOLCHAIN": state["toolchain"], "LEAN_NUM_THREADS": "1"},
+        limits=_managed_modal_run_limits(
+            process, bounds, wall, min(2 * 1024**3, bounds.max_memory_bytes, parent_lease.memory_mb * 1024**2),
+            len(compiled_paths) + len(files)))
+
+    def file_pins(contents):
+        return {name: {"bytes": len(raw), "sha256": _sha(raw)} for name, raw in contents.items()}
+
+    def persist(run=None, capture=None, *, refusal):
+        logs = {"observer-report.json": report_raw, "probe-input.json": probe_input_raw}
+        artifacts, executed, omitted = {}, {}, {}
+        if run is not None:
+            logs.update({"stdout.txt": run.stdout.encode("utf-8"), "stderr.txt": run.stderr.encode("utf-8"),
+                         "runner-error.txt": run.error.encode("utf-8")})
+            artifacts = {path: run.output_files[path] for path in compiled_paths if path in run.output_files}
+            executed = {path: run.output_files[path] for path in files if path in run.output_files}
+            # A refused oversized group must not prevent retention of the
+            # bounded streams and the failure receipt.
+            for group, contents in (("compiled_artifacts", artifacts), ("executed_inputs", executed)):
+                if sum(map(len, contents.values())) > MAX_PROJECT_BYTES:
+                    omitted[group] = file_pins(contents)
+                    contents.clear()
+        lifecycle = run.native_lifecycle if run is not None else None
+        resources = run.resource_observation if run is not None else None
+        receipt = contracts.seal_record({
+            "schema": _MANAGED_MODAL_CAPTURE_SCHEMA,
+            "planned_request_sha256": expected_modal_request_sha256,
+            "probe_preparation_sha256": expected_preparation_sha256,
+            "observer_report_sha256": _sha(report_raw),
+            "original_receipt_sha256": whole["retained_receipt_sha256"],
+            "original_packet_sha256": whole["retained_packet_sha256"],
+            "declaration": state["original_theorem"], "alias": state["alias_theorem"],
+            "command": list(invocation.argv), "binary_sha256": binaries,
+            "returncode": run.returncode if run is not None else None,
+            "native_lifecycle": lifecycle.to_dict() if type(lifecycle) is process.NativeToolLifecycleObservation else None,
+            "resource_observation": resources.to_dict() if type(resources) is process.ToolResourceObservation else None,
+            "capture_transport": "exact retained UTF-8 from the bounded runner",
+            "probe_input_fits_release_cli": len(probe_input_raw) <= contracts.MAX_RECORD_BYTES,
+            "evidence_files": file_pins(logs), "omitted_output_groups": omitted,
+            "compiled_artifact_sha256": {path: _sha(raw) for path, raw in artifacts.items()},
+            "executed_source_sha256": {path: _sha(raw) for path, raw in executed.items()},
+            "type_capture_sha256": _sha(capture) if capture is not None else None,
+            "capture_passed": capture is not None, "refusal": refusal, "fixture_only": report["fixture_only"],
+            "proof_receipt_issued": False, "authority": dict(AUTHORITY),
+            "training_mask": 0, "evaluation_gold_mask": 0,
+        })
+        _persist_build(prepared, output, owners, artifacts, executed, logs, receipt, type_capture_raw=capture,
+                       maximum_modules=len(compiled_paths), maximum_files=len(files))
+        return receipt
+
+    check_parent()
+    _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN, "physical modal capture owner changed before dispatch")
+    runner = ResourceAdmittedToolRunner(
+        parent_lease=parent_lease, cpu_slots=1, child_process_slots=parent_lease.child_process_slots)
+    try:
+        run = runner.run(invocation, cancellation=cancellation)
+    except process.OwnedToolCleanupError as error:
+        try:
+            persist(refusal="owned native cleanup error: " + str(error)[:1600])
+        except (OSError, TypeError, ValueError) as persistence_error:
+            error.add_note("Physical modal cleanup refusal also failed retention: " + type(persistence_error).__name__)
+        raise
+
+    _need(type(run) is process.ToolRunResult, "exact admitted bounded Lake result required")
+    capture, refusal = None, None
+    try:
+        _physical_modal_probe_result(run, invocation, native, process, bounds)
+        _need(native._binary_recheck(binaries), "physical modal compiler pair changed during build")
+        check_parent()
+        _need(_wire(observe()) == report_raw, "original signed component changed during the modal probe")
+        stdout, stderr = run.stdout.encode("utf-8"), run.stderr.encode("utf-8")
+        captured = read_retained_source_bound_modal_type_capture_v2(
+            modal_planned_request, originals, stdout, stderr, observer_report_raw=report_raw,
+            expected_observer_report_sha256=_sha(report_raw),
+            expected_request_sha256=expected_modal_request_sha256,
+            expected_retained_receipt_sha256=whole["retained_receipt_sha256"],
+            expected_retained_packet_sha256=whole["retained_packet_sha256"],
+            expected_preparation_sha256=expected_preparation_sha256,
+            expected_stdout_sha256=_sha(stdout), expected_stderr_sha256=_sha(stderr))
+        check_parent()
+        _need(not process._is_cancelled(cancellation) and native._binary_recheck(binaries)
+              and _sha(Path(__file__).read_bytes()) == _SELF_PIN,
+              "physical modal source, cancellation or compiler custody changed before retention")
+        capture = captured["type_capture"]
+    except (KeyError, OSError, TypeError, ValueError, ResourceSchedulerError) as error:
+        refusal = str(error)[:2048]
+    return persist(run, capture, refusal=refusal)
+
+
+__all__ += ["build_source_bound_physical_modal_type_capture_native_v2"]
+
+
+def _read_managed_modal_member(root_fd, name, limit, transport):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(name, flags, dir_fd=root_fd), "rb") as stream:
+        before = os.fstat(stream.fileno())
+        _need(stat.S_ISREG(before.st_mode) and before.st_size <= limit,
+              "bounded regular managed modal packet file required")
+        raw = stream.read(limit + 1)
+        after = os.fstat(stream.fileno())
+        named = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+        _need(len(raw) == before.st_size and transport._stable_stat(before)
+              == transport._stable_stat(after) == transport._stable_stat(named),
+              "managed modal packet file changed during read")
+        return raw
+
+
+def _check_managed_modal_resources(resources, bounds, returned_bytes, output_files):
+    """Check the admitted observation both on completion and on offline replay."""
+    from dataclasses import replace
+    from ..backends import process
+
+    _need(type(resources) is dict and resources.get("schema") == "native-tool-resource-observation/v1"
+          and resources.get("dispatched") is True and resources.get("cause_known") is True
+          and resources.get("observed_trigger") == "completed" and resources.get("trigger_stage") == "process_exit"
+          and "signal_number" in resources
+          and resources["signal_number"] is None,
+          "exact historical managed Lake resource observation required")
+    admission, effective = resources.get("admission"), resources.get("effective_limits")
+    _need(type(admission) is dict and type(effective) is dict
+          and type(admission.get("ambient_operation_present")) is bool
+          and type(admission.get("shared_deadline_monotonic")) in (int, float)
+          and 0 < admission["shared_deadline_monotonic"] < math.inf
+          and type(admission.get("requested_limits")) is dict,
+          "exact historical managed Lake resource observation required")
+    requested = admission["requested_limits"]
+    wall, memory = requested.get("wall_seconds"), requested.get("resident_memory_bytes")
+    file_limit = effective.get("file_bytes")
+    effective_wall, effective_cpu = effective.get("wall_seconds"), effective.get("cpu_seconds_configured")
+    _need(type(wall) in (int, float) and 0 < wall <= min(60, bounds.timeout_ms / 1000)
+          and type(memory) is int and 0 < memory <= min(2 * 1024**3, bounds.max_memory_bytes)
+          and type(effective_wall) in (int, float) and 0 < effective_wall <= wall
+          and type(effective_cpu) in (int, float) and 0 < effective_cpu <= wall
+          and effective_cpu == (effective_wall if admission["ambient_operation_present"] else wall),
+          "historical managed Lake resource limits contradict the selected request")
+    requested_limits = _managed_modal_run_limits(process, bounds, wall, memory, output_files)
+    # The runner preserves a tighter inherited POSIX file ceiling. Replay the
+    # observed ceiling without consulting the current host's limits.
+    _need(type(file_limit) is int and 0 < file_limit <= requested_limits.max_workspace_bytes,
+          "managed Lake resource limit for a file exceeds the request")
+    effective_limits = replace(requested_limits, timeout_seconds=effective_wall, cpu_seconds=effective_cpu)
+    _need(_wire(requested) == _wire(dict(process._tool_resource_limit_envelope(requested_limits)))
+          and _wire(effective) == _wire(dict(process._tool_resource_limit_envelope(
+              effective_limits, file_size_limit=file_limit))),
+          "historical managed Lake resource limit shape differs from the retained invocation")
+    rss = resources.get("rss")
+    _need(type(rss) is dict and set(rss) == {"current_bytes", "peak_sampled_bytes", "cap_bytes"}
+          and type(rss["cap_bytes"]) is int and rss["cap_bytes"] == memory,
+          "managed Lake resident memory observation differs from the selected cap")
+    current, peak = rss["current_bytes"], rss["peak_sampled_bytes"]
+    _need((current is None and peak is None)
+          or (type(current) is int and type(peak) is int and 0 <= current <= peak <= memory),
+          "managed Lake resident memory samples contradict a successful build")
+    _need(returned_bytes <= requested_limits.max_output_bytes,
+          "historical managed Lake output envelope differs from the retained files")
+
+
+def _managed_modal_packet_inventory(directory_fd, groups, expected_names, transport):
+    inventory = {}
+    with os.scandir(directory_fd) as entries:
+        for entry in entries:
+            info = entry.stat(follow_symlinks=False)
+            _need(entry.name in expected_names
+                  and (stat.S_ISDIR(info.st_mode) if entry.name in groups else stat.S_ISREG(info.st_mode)),
+                  "exact managed modal packet root required")
+            inventory[entry.name] = transport._stable_stat(info)
+    _need(inventory.keys() == expected_names, "exact managed modal packet root required")
+    return inventory
+
+
+def validate_retained_managed_modal_type_capture_v2(
+        directory, planned_request, original_files, *,
+        expected_managed_receipt_sha256, expected_probe_input_sha256, capture_provenance):
+    """Bind a replayed V7 projection to one independently pinned managed packet.
+
+    Check retained native observations and artifacts offline. The caller's
+    expected terminal receipt pin selects the packet. This does not reopen
+    leases, recheck the installed runtime, or confer proof authority.
+    """
+    from . import corpus_contracts as contracts
+    from . import legal_corpus_definition_use_preservation_elaboration_v2 as preparer
+    from . import legal_corpus_definition_use_preservation_packet_v2 as packets
+    from . import legal_corpus_lake as transport
+    from ..backends.kernel.lean import _lean_error_diagnostics
+
+    _pin(expected_managed_receipt_sha256, "independent managed modal receipt")
+    _pin(expected_probe_input_sha256, "independently selected managed probe input")
+    prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
+        planned_request, original_files, expected_request_sha256=capture_provenance["planned_request_sha256"])
+    state = prepared.to_dict()
+    prepared_pin = preparer.preparation_sha256(prepared)
+    _need(prepared_pin == capture_provenance["probe_preparation_sha256"],
+          "managed modal probe preparation differs from the replayed capture")
+
+    limits = {"observer-report.json": MAX_RECORD_BYTES, "probe-input.json": MAX_INPUT_BYTES,
+              "stdout.txt": MAX_CAPTURE_BYTES, "stderr.txt": MAX_CAPTURE_BYTES, "runner-error.txt": 0}
+    groups = {"project", "compiled", "executed-inputs"}
+    expected_names = groups | {*limits, "build-receipt.json", "type-checks.json"}
+    root = transport._path(directory)
+    transport._check_directories(root)
+    dir_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        transport._check_directories(root, dir_fd)
+        root_stat = transport._stable_stat(os.fstat(dir_fd))
+        receipt_raw = _read_managed_modal_member(dir_fd, "build-receipt.json", MAX_RECORD_BYTES, transport)
+        receipt = contracts.validate_record(
+            contracts.load_record_bytes(receipt_raw, expected_sha256=expected_managed_receipt_sha256),
+            schema=_MANAGED_MODAL_CAPTURE_SCHEMA, fields=_MANAGED_MODAL_CAPTURE_FIELDS)
+        _need(receipt["capture_passed"] is True and type(receipt["returncode"]) is int
+              and receipt["returncode"] == 0 and receipt["refusal"] is None and receipt["omitted_output_groups"] == {}
+              and receipt["proof_receipt_issued"] is False and receipt["authority"] == AUTHORITY
+              and all(value is False for value in receipt["authority"].values())
+              and all(type(receipt[field]) is int and receipt[field] == 0
+                      for field in ("training_mask", "evaluation_gold_mask")),
+              "successful managed modal capture receipt with zero authority required")
+        identities = {
+            "planned_request_sha256": capture_provenance["planned_request_sha256"],
+            "probe_preparation_sha256": prepared_pin,
+            "observer_report_sha256": capture_provenance["observer_report_sha256"],
+            "original_receipt_sha256": capture_provenance["retained_receipt_sha256"],
+            "original_packet_sha256": capture_provenance["retained_packet_sha256"],
+            "declaration": state["original_theorem"], "alias": state["alias_theorem"],
+            "capture_transport": "exact retained UTF-8 from the bounded runner",
+        }
+        _need(all(receipt[key] == value for key, value in identities.items())
+              and receipt["fixture_only"] is capture_provenance["fixture_only"],
+              "managed capture receipt identities differ from the selected modal claim")
+
+        inventory = _managed_modal_packet_inventory(dir_fd, groups, expected_names, transport)
+        evidence = {name: _read_managed_modal_member(dir_fd, name, bound, transport)
+                    for name, bound in limits.items()}
+        _need(_wire(receipt["evidence_files"]) == _wire({
+            name: {"bytes": len(raw), "sha256": _sha(raw)} for name, raw in evidence.items()}),
+              "managed modal evidence file pins differ")
+        _need(_sha(evidence["probe-input.json"]) == expected_probe_input_sha256
+              and receipt["probe_input_fits_release_cli"] is (
+                  len(evidence["probe-input.json"]) <= contracts.MAX_RECORD_BYTES),
+              "independently selected managed probe input differs")
+        for name, pin_field in (("observer-report.json", "observer_report_sha256"),
+                                ("stdout.txt", "probe_stdout_sha256"), ("stderr.txt", "probe_stderr_sha256")):
+            _need(_sha(evidence[name]) == capture_provenance[pin_field],
+                  "managed modal evidence file pins differ from the replayed capture")
+        _need(not _lean_error_diagnostics(evidence["stdout.txt"].decode("utf-8"), evidence["stderr.txt"].decode("utf-8")),
+              "Lean error contradicts the retained managed success")
+        type_raw = _read_managed_modal_member(dir_fd, "type-checks.json", MAX_RECORD_BYTES, transport)
+        _need(_sha(type_raw) == receipt["type_capture_sha256"] == capture_provenance["type_capture_sha256"],
+              "managed sidecar differs from the exact replayed type capture")
+
+        observer = contracts.load_record_bytes(evidence["observer-report.json"],
+                                              expected_sha256=receipt["observer_report_sha256"])
+        binaries = receipt["binary_sha256"]
+        names = packets._binary_map(binaries)
+        _need(binaries == observer["checked_whole_project_observation"]["compiler_binary_sha256"]
+              and receipt["command"] == [names["lake"], "--offline", "--no-cache", "build", "legal"],
+              "managed compiler pair or Lake command differs from the original observation")
+        lifecycle = receipt["native_lifecycle"]
+        _need(type(lifecycle) is dict and type(lifecycle.get("leader")) is dict,
+              "complete retained managed lifecycle required")
+        packets._historical_lifecycle(lifecycle, lifecycle["leader"].get("pid"))
+
+        sources = {name: source.encode("utf-8") for name, source in prepared.files}
+        project = {**sources, transport.MANIFEST_FILE: prepared.manifest_json.encode("utf-8")}
+        retained_project, project_stats = transport._read_files(
+            "project", set(project), maximum_files=len(project), parent_fd=dir_fd, capture_stats=True)
+        _need(retained_project == project,
+              "managed regenerated project differs from the retained source files")
+        executed, executed_stats = transport._read_files(
+            "executed-inputs", set(sources), maximum_files=len(sources), parent_fd=dir_fd, capture_stats=True)
+        _need(executed == sources and receipt["executed_source_sha256"] == {
+            name: _sha(raw) for name, raw in executed.items()}, "managed executed source closure differs")
+        compiled_names = {module.replace(".", "/") + ".olean" for module in state["expected_modules"]}
+        compiled, compiled_stats = transport._read_files(
+            "compiled", compiled_names, maximum_files=len(compiled_names), parent_fd=dir_fd, capture_stats=True)
+        _need(all(compiled.values()) and receipt["compiled_artifact_sha256"] == {
+            ".lake/build/lib/lean/" + name: _sha(raw) for name, raw in compiled.items()},
+            "managed compiled artifact closure differs")
+        returned_bytes = (sum(map(len, executed.values())) + sum(map(len, compiled.values()))
+                          + len(evidence["stdout.txt"]) + len(evidence["stderr.txt"]))
+        _check_managed_modal_resources(receipt["resource_observation"], planned_request.bounds,
+                                       returned_bytes, len(executed) + len(compiled))
+        _need(all(transport._file_group_stats_match(name, snapshot, parent_fd=dir_fd) for name, snapshot in (
+            ("project", project_stats), ("executed-inputs", executed_stats), ("compiled", compiled_stats),
+        )), "managed modal packet member changed during replay")
+        _need(root_stat == transport._stable_stat(os.fstat(dir_fd))
+              and inventory == _managed_modal_packet_inventory(dir_fd, groups, expected_names, transport),
+              "managed modal packet root changed during replay")
+        transport._check_directories(root, dir_fd)
+    finally:
+        os.close(dir_fd)
+
+    return {
+        "receipt_sha256": expected_managed_receipt_sha256, "receipt_cid": receipt["record_cid"],
+        "type_capture_sha256": receipt["type_capture_sha256"],
+        "compiled_artifact_count": len(compiled), "executed_source_count": len(executed),
+        "returned_output_bytes": returned_bytes, "historical_lifecycle_consistency_checked": True,
+        "fresh_native_execution_performed": False, "live_admission_revalidated": False,
+    }
+
+
+__all__ += ["validate_retained_managed_modal_type_capture_v2"]
