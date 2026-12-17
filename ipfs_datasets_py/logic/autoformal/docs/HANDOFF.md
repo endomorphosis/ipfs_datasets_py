@@ -7883,3 +7883,16 @@ cache empty. A healthy retry can establish the cache entry.
 The three fictional faults reproduced incorrect proof acceptance on
 the baseline. The combined kernel and proof-cache suites passed 891
 local tests with nine installed-Lean cases skipped.
+
+### Verify the complete saved retrieval context inventory
+
+The V4 retrieval scorer recomputes the exact union of the source and
+formal endpoint scopes through the existing context validation.
+Index-conditioned counts require that inventory and its independently
+selected commitment. A re-pinned incomplete context inventory had
+previously passed the evaluation boundary.
+
+Three fictional discrepancies reproduced that acceptance. All 351
+semantic metric cases passed locally. The tests evaluate saved source
+and candidate evidence with authored rankings. Model performance and
+legal relevance remain unmeasured.

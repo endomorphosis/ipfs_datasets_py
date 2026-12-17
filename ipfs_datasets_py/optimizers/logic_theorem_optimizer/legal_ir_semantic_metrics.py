@@ -2720,7 +2720,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     This compares literal structure/custody; it authenticates no producer,
     reference, legal relationship, syntax family, split or governing definition.
     V4 requires one shared reviewed context-set commitment and checks the
-    selected endpoint scopes against the independent formal payloads.
+    selected endpoint scopes against the independent formal payloads. The
+    complete index handoff must carry the exact source/formal context union.
     Index-conditioned availability requires the complete V4 handoff and its
     independently selected checkpoint-wire digest. Without the handoff,
     availability is measured relative to the supplied candidate bank.
@@ -2801,6 +2802,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
              and type(index.get('formal_row_count')) is int
              and index['formal_row_count'] == len(endpoints),
              'complete index endpoint roster required')
+        sources = index.get('source_endpoints')
+        need(type(sources) is list and type(index.get('source_row_count')) is int
+             and index['source_row_count'] == len(sources),
+             'complete index source endpoint roster required for context verification')
         for endpoint in endpoints:
             need(type(endpoint) is dict and identity(endpoint.get('id'))
                  and endpoint['id'] in bank and endpoint['id'] not in indexed_endpoints,
@@ -2810,6 +2815,13 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                  'index endpoint formal payload differs from independent candidate')
             check_v4_context(endpoint, bank[key], 'index endpoint')
             indexed_endpoints[key] = endpoint
+        from ...logic.formalization.autoencoder import alignment_relation_declarations as relations
+
+        context_pin = relations._reviewed_context_set_sha256(
+            index.get('context_set'), {'source': sources, 'formal': endpoints},
+        )
+        need(context_pin == index['context_set_sha256'],
+             'index context-set digest differs from complete endpoint scopes')
 
     pair_cases=[dict(case_id='pair:'+str(i)+':'+str(j),reference=ref,candidate=candidate,outcome='complete')
                 for i,ref in enumerate(refs.values()) for j,candidate in enumerate(bank.values())]

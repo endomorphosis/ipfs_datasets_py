@@ -1272,6 +1272,77 @@ def test_retrieved_payload_metrics_require_an_independent_index_handoff_pair(mis
         owner.evaluate_complete_norm_retrieval_rankings(rankings, references, bank, **options(), **offered)
 
 
+@pytest.fixture(scope="module")
+def reviewed_context_index_comparison():
+    import json
+
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_declarations as declarations
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as masks
+
+    case = declarations.reviewed_pair_fixture_v4()
+    index = masks.reviewed_mask_compile_v4(case)
+    assert index["reviewed_objective_mask_ready"] is True
+    assert len(index["context_set"]) == 2
+    candidates = [
+        {"id": row["id"], "canonical_ir": json.loads(row["encoder_text"])}
+        for row in case["preparation_inputs"]["formal_lane"]["rows"]
+    ]
+    return index, candidates, masks.subject._digest
+
+
+@pytest.mark.parametrize("damage", [None, "omitted-context", "unlisted-source-scope", "wrong-context-pin"])
+def test_retrieved_payload_metrics_check_v4_index_context_set(reviewed_context_index_comparison, damage):
+    import hashlib
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+
+    saved_index, candidates, digest = reviewed_context_index_comparison
+    index = deepcopy(saved_index)
+    if damage == "omitted-context":
+        index["context_set"].pop()
+        index["context_set_sha256"] = digest(index["context_set"])
+    elif damage == "unlisted-source-scope":
+        endpoint = index["source_endpoints"][0]
+        endpoint["scope"]["interpretation_id"] = "fixture:unlisted-source-context"
+        endpoint["context_sha256"] = digest(endpoint["scope"])
+        index["ordered_endpoint_sha256"] = digest({
+            "source": index["source_endpoints"], "formal": index["formal_endpoints"],
+        })
+    elif damage == "wrong-context-pin":
+        index["context_set_sha256"] = "0" * 64
+    index["content_sha256"] = digest({key: value for key, value in index.items() if key != "content_sha256"})
+
+    # Saved ordinary abstention DATA allows checking the provenance scorer
+    # independently of the retriever's numerical execution.
+    def pin(value):
+        return hashlib.sha256(owner._complete_norm_payload_wire(value)).hexdigest()
+
+    index_pin = pin(index)
+    references = [{"id": "query", "canonical_ir": deepcopy(candidates[0]["canonical_ir"])}]
+    rankings = {"raw": {
+        "schema": "legal-joint-retrieval-result/v4", "status": "retrieval_completed", "mode": "raw",
+        "checkpoint_sha256": "a" * 64, "query_input_sha256": "b" * 64, "query_lane_bundle_sha256": "c" * 64,
+        "current_index_handoff_sha256": index_pin, "context_set_sha256": index["context_set_sha256"],
+        "endpoint_admission_version": "v3", "query_split_guard_verified": True,
+        "query_target_access": False, "inference_reference_content_forwarded": False,
+        "legal_applicability_verified": False, "controlling_authority": False,
+        "rows": [{"id": "query", "status": "abstained", "retrieved_ids": [],
+                  "excluded_examples": [], "eligible_rows": len(candidates)}],
+    }}
+    options = dict(expected_rankings_sha256=pin(rankings), expected_reference_rows_sha256=pin(references),
+                   expected_candidate_rows_sha256=pin(candidates), ranking_depth=len(candidates) + 1, cutoffs=(1,),
+                   current_index_handoff=index, expected_current_index_handoff_sha256=index_pin)
+    if damage is not None:
+        with pytest.raises(ValueError, match="context"):
+            owner.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates, **options)
+        return
+
+    report = owner.evaluate_complete_norm_retrieval_rankings(rankings, references, candidates, **options)
+    assert report["candidate_bank_bound_to_producer_index"] is True
+    assert report["producer_authenticity_verified"] is False
+    assert report["methods"]["raw"]["cutoffs"]["1"]["eligible_index_match_counts"]["full_nine_payload_exact"] == 1
+
+
 def _paired_rule_window_fixture(window_kind="deadline", different_scope="subject"):
     from copy import deepcopy
 
