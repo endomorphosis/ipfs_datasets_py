@@ -9272,3 +9272,14 @@ proof interchange carries that error with the preserved evidence.
 The seven Boolean evidence fields use the same checks as policy flags.
 A string or list cannot take the place of a proof or trust verdict, even
 when conversion to a Boolean would preserve the package fingerprint.
+
+### Keep the review subject tied to the pinned graph and context
+
+Graph review subject construction replays detached copies of the exact
+graph and context bytes checked against the caller's independent pins.
+A late caller edit cannot pair a different scope, packet ID, or slot ID
+with those pins. The subject remains a request for review.
+The same entry check selects the regenerated dependency manifest and
+compares the ordered list of required IDs before context replay. Later
+edits cannot substitute a missing dependency or reorder the selected
+list. Coverage remains limited to the declared graph.

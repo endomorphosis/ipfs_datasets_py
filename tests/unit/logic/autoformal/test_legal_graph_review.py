@@ -421,3 +421,100 @@ def test_review_report_uses_one_snapshot_through_all_signatures(case, monkeypatc
     assert result["trust_mode"] == "synthetic_fixture"
     assert result["review_prerequisites_satisfied_under_selected_trust"] is False
     assert result["accepted_view_eligible"] is False
+
+
+@pytest.mark.parametrize("changed_input", ["none", "scope", "packet_id", "slot_id"])
+def test_review_subject_uses_the_pinned_graph_and_context_through_replay(
+    case, monkeypatch, changed_input
+):
+    graph, packet = case["graph"], case["packet"]
+    builder = case["builder"]
+    pinned_subject = deepcopy(case["subject"])
+    real_validate_context = contexts.validate_context_packet
+    replays = []
+
+    def replay_then_edit_caller(checked_packet, *args, **kwargs):
+        validation = real_validate_context(checked_packet, *args, **kwargs)
+        assert validation["source_geometry_verified"] is True
+        assert validation["packet_id"] == pinned_subject["context_packet_id"]
+        assert review.digest(graph) == builder["expected_graph_sha256"]
+        assert review.digest(checked_packet) == builder["expected_context_sha256"]
+        replays.append(validation["packet_id"])
+        if changed_input == "scope":
+            graph["scope"]["scope_id"] = "fixture:updated-scope"
+        elif changed_input == "packet_id":
+            packet["packet_id"] = "fixture:updated-context-packet"
+        elif changed_input == "slot_id":
+            packet["dependency_slots"][0]["slot_id"] = "fixture:updated-context-slot"
+        return validation
+
+    monkeypatch.setattr(contexts, "validate_context_packet", replay_then_edit_caller)
+    result = review.build_review_subject(graph, packet, case["manifest"], **builder)
+
+    assert replays == [pinned_subject["context_packet_id"]]
+    assert (review.digest(graph) != builder["expected_graph_sha256"]) is (changed_input == "scope")
+    assert (review.digest(packet) != builder["expected_context_sha256"]) is (
+        changed_input in {"packet_id", "slot_id"}
+    )
+    assert result == pinned_subject
+
+
+@pytest.mark.parametrize("entry", ["valid", "omitted", "wrong-order"])
+def test_review_subject_captures_independent_dependency_ids_before_replay(case, monkeypatch, entry):
+    builder = case["builder"]
+    chosen = builder["required_dependency_ids"]
+    original = chosen.copy()
+    assert len(original) >= 2
+    if entry == "omitted":
+        chosen.pop()
+    if entry == "wrong-order":
+        chosen.reverse()
+    validate = contexts.validate_context_packet
+
+    def replay_and_change_selection(*args, **kwargs):
+        result = validate(*args, **kwargs)
+        chosen[:] = [] if entry == "valid" else original
+        return result
+
+    monkeypatch.setattr(contexts, "validate_context_packet", replay_and_change_selection)
+    args = (case["graph"], case["packet"], case["manifest"])
+    if entry == "valid":
+        assert review.build_review_subject(*args, **builder) == case["subject"]
+        assert chosen == []
+    else:
+        with pytest.raises(ValueError, match="independent required dependency population"):
+            review.build_review_subject(*args, **builder)
+
+
+@pytest.mark.parametrize("valid_at_entry", [True, False])
+def test_review_subject_selects_the_pinned_dependency_manifest_before_replay(
+        case, monkeypatch, valid_at_entry):
+    manifest = case["manifest"]
+    pinned = manifest["manifest_sha256"]
+    wrong = "0" * 64
+    assert pinned != wrong
+    if not valid_at_entry:
+        manifest["manifest_sha256"] = wrong
+    validate = contexts.validate_context_packet
+
+    def replay_and_swap_manifest(*args, **kwargs):
+        result = validate(*args, **kwargs)
+        manifest["manifest_sha256"] = wrong if valid_at_entry else pinned
+        return result
+
+    monkeypatch.setattr(contexts, "validate_context_packet", replay_and_swap_manifest)
+    args = (case["graph"], case["packet"], manifest)
+    if valid_at_entry:
+        assert review.build_review_subject(*args, **case["builder"]) == case["subject"]
+        assert manifest["manifest_sha256"] == wrong
+    else:
+        with pytest.raises(ValueError, match="dependency manifest differs"):
+            review.build_review_subject(*args, **case["builder"])
+
+
+def test_graph_replay_rejects_missing_identity_before_dependency_lookup(case):
+    graph = deepcopy(case["graph"])
+    del graph["graph_id"]
+    options = dict(case["builder"], expected_graph_sha256=review.digest(graph))
+    with pytest.raises(ValueError):
+        review.build_review_subject(graph, case["packet"], case["manifest"], **options)

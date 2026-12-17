@@ -145,18 +145,27 @@ def build_review_subject(graph, context_packet, dependency_manifest, *, expected
     completeness of the supplied graph, never exhaustive legal dependencies.
     """
     for value in (expected_graph_sha256, expected_context_sha256, expected_manifest_sha256): _sha(value)
-    require(digest(graph) == expected_graph_sha256 and digest(context_packet) == expected_context_sha256,
+    graph_bytes, context_bytes = wire(graph), wire(context_packet)
+    require(hashlib.sha256(graph_bytes).hexdigest() == expected_graph_sha256
+            and hashlib.sha256(context_bytes).hexdigest() == expected_context_sha256,
             "independently pinned graph or context differs")
+    graph, context_packet = json.loads(graph_bytes), json.loads(context_bytes)
+    # Resolve the caller's selection before replaying the graph or context.
+    # The manifest validator returns a newly reconstructed dependency graph.
+    require(type(required_dependency_ids) is list, "independent required dependency population differs")
+    selected_ids = wire(required_dependency_ids)
+    manifest = dependencies.validate_dependency_manifest(dependency_manifest,
+        expected_manifest_sha256=expected_manifest_sha256)
     ast = graphs.graph_to_ast(graph)
+    reachable, artifacts = _closure(manifest, graph["graph_id"], expected_graph_sha256)
+    require(selected_ids == wire(reachable),
+            "independent required dependency population differs")
     require(type(raw_html) is bytes and len(raw_html) <= MAX_BYTES, "bounded exact rawHTML bytes required")
     source = graphs.bind_source_occurrence(document, raw_html, selector=graph["source"]["selector"],
                                           document_revision=graph["source"]["document_revision"])
     require(wire(source) == wire(graph["source"]), "graph source differs from original document")
     contexts.validate_context_packet(context_packet, document, raw_html,
         expected_selector=source["selector"], dependency_requests=context_dependency_requests)
-    manifest = dependencies.validate_dependency_manifest(dependency_manifest,
-        expected_manifest_sha256=expected_manifest_sha256)
-    reachable, artifacts = _closure(manifest, graph["graph_id"], expected_graph_sha256)
     declared_refs = [{"origin": "/dependency_refs/" + str(i), "reference": deepcopy(ref)}
                      for i, ref in enumerate(graph["dependency_refs"])]
     for index, assertion in enumerate(graph["assertions"]):
@@ -164,8 +173,6 @@ def build_review_subject(graph, context_packet, dependency_manifest, *, expected
                               "reference": deepcopy(ref)}
                              for i, ref in enumerate(assertion["declaration"]["dependency_refs"]))
     _check_declared_dependencies(declared_refs, reachable, artifacts)
-    require(type(required_dependency_ids) is list and wire(required_dependency_ids) == wire(reachable),
-            "independent required dependency population differs")
     body = {"schema": SUBJECT_SCHEMA, "graph_id": graph["graph_id"], "graph_sha256": expected_graph_sha256,
         "ast_sha256": digest(ast), "source_binding_sha256": source["source_binding_sha256"],
         "source_occurrence_id": source["selector"]["occurrence_id"], "source_text_sha256": source["selector"]["text_sha256"],
