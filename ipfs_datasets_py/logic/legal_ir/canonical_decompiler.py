@@ -303,7 +303,12 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
         )
     if not sentence.strip():
         raise CanonicalContractError("rule cannot produce a nonblank sentence")
-    rendered = sentence[0].upper() + sentence[1:] + "."
+    initial = sentence[0]
+    uppercase_initial = initial.upper()
+    # Non-reversible casing can turn an opaque actor into another one.
+    if uppercase_initial.lower() != initial.lower():
+        uppercase_initial = initial
+    rendered = uppercase_initial + sentence[1:] + "."
     # An action ending in punctuation can split from the following object.
     _require_sentence_count(rendered, 1)
     return rendered

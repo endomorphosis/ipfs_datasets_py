@@ -75,6 +75,47 @@ def _calendar_request(ir: CanonicalRoundTripIR) -> DecompilerRequest:
     return DecompilerRequest(ir, "named-calendar-conformance", config=CALENDAR_DATE_DECOMPILER_CONFIG)
 
 
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("actor", "changed_actor"), [
+    ("ß_amt", "SS_amt"), ("ﬃ_bureau", "FFI_bureau"), ("ı_authority", "I_authority"),
+], ids=("sharp-s", "ligature", "dotless-i"))
+def test_initial_actor_casing_preserves_the_opaque_actor(calendar_profile, actor, changed_actor):
+    from ipfs_datasets_py.logic.bridge.decompiler import detect_surface_semantic_differences
+
+    ir = CanonicalRoundTripIR((CanonicalRule("O", actor, "file", "notice"),))
+    changed_ir = CanonicalRoundTripIR((CanonicalRule("O", changed_actor, "file", "notice"),))
+    assert ir.ir_cid != changed_ir.ir_cid
+    request = _calendar_request(ir) if calendar_profile else _request(*ir.rules)
+    changed_request = _calendar_request(changed_ir) if calendar_profile else _request(*changed_ir.rules)
+    owner = SourceWithheldCanonicalDecompiler(profile=request.profile)
+    result, receipt = owner.decompile_with_receipt(request)
+    changed, changed_receipt = owner.decompile_with_receipt(changed_request)
+    assert result.status is changed.status is OperationStatus.SUCCESS
+    assert receipt is not None and changed_receipt is not None
+    assert receipt["input_attribution"]["canonical_ir_cid"] == ir.ir_cid
+    assert changed_receipt["input_attribution"]["canonical_ir_cid"] == changed_ir.ir_cid
+    if result.text == changed.text:
+        assert detect_surface_semantic_differences(ir, changed.text) == ()
+    assert result.text == actor.replace("_", " ") + " must file notice."
+    assert changed.text == changed_actor.replace("_", " ") + " must file notice."
+    assert result.text_cid != changed.text_cid
+    assert detect_surface_semantic_differences(ir, result.text) == ()
+    differences = detect_surface_semantic_differences(ir, changed.text)
+    assert any(row["kind"] == "dropped_facet" and row["facet"] == "actor" for row in differences)
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("actor", "expected"), [
+    ("agency", "Agency"), ("élan_commission", "Élan commission"),
+])
+def test_initial_reversible_actor_casing_keeps_sentence_case(calendar_profile, actor, expected):
+    rule = CanonicalRule("O", actor, "file", "notice")
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == expected + " must file notice."
+
+
 @pytest.mark.parametrize("direction", ["before", "after"])
 def test_calendar_round_trip_uses_exact_inclusive_ir_and_profile_evidence(direction):
     from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler

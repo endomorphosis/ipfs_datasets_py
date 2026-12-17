@@ -7896,3 +7896,15 @@ Three fictional discrepancies reproduced that acceptance. All 351
 semantic metric cases passed locally. The tests evaluate saved source
 and candidate evidence with authored rankings. Model performance and
 legal relevance remain unmeasured.
+
+### Preserve actor identity during sentence-initial capitalization
+
+The canonical decompiler preserves the authored initial of an opaque
+actor when uppercasing would change its lowercase identity. In both
+the standard and named-calendar profiles, spellings containing sharp
+s, ligatures and dotless i had collapsed into different actor names
+with the same rendered text and content identifier.
+
+Six controls reproduced the collisions. The corrected reconstruction
+keeps those actors distinct and preserves ordinary reversible
+capitalization. All 346 compiler and decompiler checks passed locally.
