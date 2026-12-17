@@ -47,6 +47,14 @@ requested partitions must share the declared release, edition and applicability
 reference. Query document/scope and explicit external target must belong to that
 declared route.
 
+An explicit scope limits definitions and alias targets to that scope before
+candidate selection. When the query names the target document, definitions and
+aliases share the supplied partitions that contain that document's requested
+scope. Moving an alias chain between those partitions preserves its result.
+Multiple matches within the scope remain ambiguous, and an empty scope yields
+an unresolved lookup. Queries without an explicit scope retain local scope
+inheritance and document-level search.
+
 The exact Unicode literal remains in the query. The existing matching policy
 extracts lower-case ASCII alphanumeric words; its versioned policy label is
 recorded explicitly. A normalized spelling match does not establish semantic
@@ -66,6 +74,11 @@ tentative match.
 complete bytes and policy/owner pins. Retain independent registry/lookup CIDs and
 query hashes when transporting records. A seal or a self-supplied hash alone
 does not authenticate the original population.
+
+Saved lookup and registry records retain the resolver digest of their original
+producer. Use that archived producer for historical replay, or regenerate the
+records from the retained tables and query before validating them on a newer
+resolver.
 
 ## Incremental dependencies
 

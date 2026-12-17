@@ -252,3 +252,27 @@ def test_parent_query_cannot_escape_explicit_supplied_partition_or_target_scope(
     ):
         with pytest.raises(contracts.CorpusContractError):
             lookup(value, request)
+
+
+def test_parent_lookup_ignores_same_spelling_outside_the_selected_section():
+    kind = symbols.LegalIRSymbolKind.DEFINED_TERM
+    builder = symbols.LegalIRSymbolTableBuilder(symbol_table_id="authored-parent-distinct-definition-sections")
+    document = builder.add_document_scope("doc-B")
+    for section_id in ("requested", "unrelated"):
+        section = builder.add_scope(
+            "section:" + section_id, symbols.LegalIRScopeKind.SECTION,
+            parent_scope_id=document.scope_id, document_id="doc-B",
+        )
+        builder.add_definition(
+            "covered filer", kind, symbol_id="term:" + section_id,
+            scope_id=section.scope_id, document_id="doc-B",
+        )
+    local, donor = partition("local"), partition("donor", "doc-B")
+    donor["table_raw"] = wire(builder.to_symbol_table().to_dict())
+    value = registry(local, donor)
+    request = query(["local", "donor"], target_document="doc-B", explicit_scope="section:requested")
+    result = lookup(value, request)
+    assert result["status"] == "resolved" and result["selected_symbol_id"] == "term:requested"
+    assert result["owner_resolution"]["symbol_ids"] == ["term:requested"]
+    assert all(result[key] is False for key in owner.PARENT_FALSE_FLAGS)
+    assert owner.validate_parent_definition_lookup_v1(result, value, wire(request), sha(wire(request))) == result

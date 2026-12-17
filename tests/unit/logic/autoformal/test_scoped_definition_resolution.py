@@ -666,10 +666,11 @@ def test_explicit_external_scope_cannot_fall_back_to_a_matching_definition_in_an
         symbols.LegalIRSymbolReference.from_dict(request["reference"]),
         external_symbol_tables=(builder.to_symbol_table(),),
     )
-    assert native_result.resolved
-    assert native_result.symbol_ids == ("term:outside-requested-scope",)
-    with pytest.raises(contracts.CorpusContractError):
-        lookup(owner, registry(owner, local, external), request)
+    assert native_result.status is symbols.LegalIRResolutionStatus.UNRESOLVED
+    assert native_result.symbol_ids == ()
+    result = lookup(owner, registry(owner, local, external), request)
+    assert result["owner_resolution"] == native_result.to_dict()
+    assert result["selected_symbol_id"] is None
 
 
 def test_unavailable_external_target_retains_unknown_source_identity_without_guessing_scope(owner):
@@ -940,3 +941,129 @@ def test_named_alias_scope_survives_pinned_external_lookup(
         assert result["owner_resolution"]["alias_ids"] == ["alias:covered-filer"]
     assert all(result[key] is False for key in owner.FALSE_FLAGS)
     assert owner.validate_definition_lookup(result, value, wire(request), sha(wire(request))) == result
+
+
+@pytest.mark.parametrize(
+    ("query_scope", "section_count", "decoy_kind", "expected_status", "expected_ids"),
+    [
+        ("external-section", 1, "sibling", "resolved", ("term:requested-0",)),
+        ("external-section", 0, "sibling", "unresolved", ()),
+        ("external-section", 2, "sibling", "ambiguous", ("term:requested-0", "term:requested-1")),
+        ("external-section", 1, "alias", "resolved", ("term:requested-0",)),
+        ("external-document", 1, "sibling", "ambiguous", ("term:requested-0", "term:decoy")),
+        ("local-section", 0, "parent", "unresolved", ()),
+        ("implicit-local", 0, "parent", "resolved", ("term:decoy",)),
+    ],
+)
+def test_lookup_honors_selected_definition_section_in_complete_candidate_tables(
+    owner, query_scope, section_count, decoy_kind, expected_status, expected_ids,
+):
+    kind = symbols.LegalIRSymbolKind.DEFINED_TERM
+    external = query_scope.startswith("external-")
+    document = "doc-B" if external else "doc-A"
+    builder = symbols.LegalIRSymbolTableBuilder(symbol_table_id="authored-competing-definition-sections")
+    parent = builder.add_document_scope(document)
+    requested = builder.add_scope(
+        f"section:{document}:requested", symbols.LegalIRScopeKind.SECTION,
+        parent_scope_id=parent.scope_id, document_id=document,
+    )
+    other = builder.add_scope(
+        f"section:{document}:other", symbols.LegalIRScopeKind.SECTION,
+        parent_scope_id=parent.scope_id, document_id=document,
+    )
+    for index in range(section_count):
+        builder.add_definition(
+            "covered filer", kind, symbol_id=f"term:requested-{index}",
+            scope_id=requested.scope_id, document_id=document,
+        )
+    decoy_scope = parent if decoy_kind == "parent" else other
+    builder.add_definition(
+        "another category" if decoy_kind == "alias" else "covered filer", kind,
+        symbol_id="term:decoy", scope_id=decoy_scope.scope_id, document_id=document,
+    )
+    if decoy_kind == "alias":
+        builder.add_alias(
+            "covered filer", alias_id="alias:decoy", target_symbol_id="term:decoy",
+            symbol_kind=kind, scope_id=requested.scope_id, document_id=document,
+        )
+    local = partition("local", "doc-A")
+    target = partition("external", document) if external else local
+    target["table_raw"] = wire(builder.to_symbol_table().to_dict())
+    value = registry(owner, local, target) if external else registry(owner, local)
+    request = query(
+        ["local", "external"] if external else ["local"],
+        target_document=document if external else "",
+        explicit_scope=requested.scope_id if query_scope.endswith("-section") else "",
+    )
+    if not external:
+        request["reference"]["scope_id"] = requested.scope_id
+
+    result = lookup(owner, value, request)
+    assert result["status"] == expected_status
+    assert set(result["owner_resolution"]["symbol_ids"]) == set(expected_ids)
+    assert result["selected_symbol_id"] == (expected_ids[0] if expected_status == "resolved" else None)
+    assert all(result[key] is False for key in owner.FALSE_FLAGS)
+    assert owner.validate_definition_lookup(result, value, wire(request), sha(wire(request))) == result
+
+
+@pytest.mark.parametrize(
+    "second_payload", [
+        "definition", "alias-id", "alias-name", "alias-name-conflict", "alias-name-parent",
+        "alias-name-no-document", "alias-name-chain",
+    ],
+)
+def test_explicit_definition_section_searches_all_supplied_partitions_of_target_document(
+    owner, second_payload,
+):
+    kind = symbols.LegalIRSymbolKind.DEFINED_TERM
+    requested_scope = "section:doc-A:shared"
+    rows = []
+    for partition_id in ("first", "second"):
+        builder = symbols.LegalIRSymbolTableBuilder(symbol_table_id="authored-" + partition_id)
+        document = builder.add_document_scope("doc-A")
+        builder.add_scope(
+            requested_scope, symbols.LegalIRScopeKind.SECTION,
+            parent_scope_id=document.scope_id, document_id="doc-A",
+        )
+        if partition_id == "second" and second_payload != "definition":
+            if second_payload in {"alias-name-conflict", "alias-name-parent"}:
+                builder.add_definition(
+                    "registered member", kind, symbol_id="term:second",
+                    scope_id=document.scope_id if second_payload == "alias-name-parent" else requested_scope,
+                    document_id="doc-A",
+                )
+            builder.add_alias(
+                "linked member" if second_payload == "alias-name-chain" else "covered filer",
+                alias_id="alias:second",
+                target_symbol_id="term:first" if second_payload in {"alias-id", "alias-name-chain"} else "",
+                target_name="" if second_payload in {"alias-id", "alias-name-chain"} else "registered member",
+                target_document_id="" if second_payload == "alias-name-no-document" else "doc-A",
+                target_scope_id=requested_scope,
+                symbol_kind=kind, scope_id=requested_scope, document_id="doc-A",
+            )
+        else:
+            builder.add_definition(
+                "covered filer" if second_payload == "definition" else "registered member",
+                kind, symbol_id="term:" + partition_id,
+                scope_id=requested_scope, document_id="doc-A",
+            )
+        if partition_id == "first" and second_payload == "alias-name-chain":
+            builder.add_alias(
+                "covered filer", alias_id="alias:first", target_name="linked member",
+                target_document_id="doc-A", target_scope_id=requested_scope,
+                symbol_kind=kind, scope_id=requested_scope, document_id="doc-A",
+            )
+        row = partition(partition_id)
+        row["table_raw"] = wire(builder.to_symbol_table().to_dict())
+        rows.append(row)
+    request = query(["first", "second"], target_document="doc-A", explicit_scope=requested_scope)
+    result = lookup(owner, registry(owner, *rows), request)
+    if second_payload in {"definition", "alias-name-conflict"}:
+        assert result["status"] == "ambiguous"
+        assert result["selected_symbol_id"] is None
+        assert set(result["owner_resolution"]["symbol_ids"]) == {"term:first", "term:second"}
+    else:
+        assert result["status"] == "resolved"
+        assert result["selected_symbol_id"] == "term:first"
+        expected_chain = ["alias:first", "alias:second"] if second_payload == "alias-name-chain" else ["alias:second"]
+        assert result["owner_resolution"]["alias_ids"] == expected_chain
