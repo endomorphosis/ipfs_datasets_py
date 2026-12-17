@@ -815,11 +815,21 @@ def _native_registry_kernel(tmp_path):
     os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
     reason="explicit native Lean resource authorization required",
 )
-def test_lean_native_audit_checks_complete_generated_registry(tmp_path):
+def test_lean_native_audit_checks_complete_generated_registry(tmp_path, monkeypatch):
     from ipfs_datasets_py.logic.modal.leanstral_theorems import generate_legal_semantics_theorem_registry
     from tests.unit.logic.modal.test_leanstral_audit_verifier import _audit, _verify, _lean_check
 
     backend, bounds = _native_registry_kernel(tmp_path)
+    kernel_receipts = {}
+    kernel_run = backend.run
+
+    def observe(bound_request):
+        outcome = kernel_run(bound_request)
+        assert bound_request.obligation_id not in kernel_receipts
+        kernel_receipts[bound_request.obligation_id] = outcome.receipt.to_dict()
+        return outcome
+
+    monkeypatch.setattr(backend, "run", observe)
     sample, request, response = _audit("The agency shall disclose records.")
     registry = generate_legal_semantics_theorem_registry(sample)
     report = _verify(sample, request, response, kernel_options={
@@ -832,6 +842,17 @@ def test_lean_native_audit_checks_complete_generated_registry(tmp_path):
     assert set(receipts) == set(registry.theorem_ids())
     assert len({r["receipt_id"] for r in receipts.values()}) == registry.theorem_count == 9
     assert {r["toolchain_hash"] for r in receipts.values()} == {check.details["lean_toolchain_hash"]}
+    assert set(kernel_receipts) == set(receipts)
+    for theorem, wire in kernel_receipts.items():
+        receipt = LeanKernelReceipt.from_dict(wire)
+        assert receipt.accepted and receipt.expected_proposition_checked
+        assert receipt.receipt_id == receipts[theorem]["receipt_id"]
+        assert receipt.request_digest == receipts[theorem]["request_digest"]
+        assert receipt.axiom_report is not None and receipt.axiom_report.axioms == ()
+    (tmp_path / "registry-kernel-receipts.json").write_text(json.dumps({
+        "registry": registry.to_dict(), "receipts": kernel_receipts,
+        "fictional_fixture_only": True,
+    }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
 @pytest.mark.skipif(
@@ -868,6 +889,31 @@ def test_lean_native_registry_target_matches_only_its_generated_proposition(tmp_
     refused = backend.run(wrong)
     assert not refused.receipt.accepted
     assert refused.result.status is ResultStatus.ERROR
+    assert any("type mismatch" in message.lower() for message in refused.receipt.diagnostics)
+
+    for text, symbol, template in (
+        ("The agency may disclose records.", "P", "permission_semantics_preserved"),
+        ("The agency may not disclose records.", "F", "prohibition_semantics_preserved"),
+    ):
+        sample = build_us_code_sample(title="5", section="552", text=text)
+        assert [formula.operator.symbol for formula in sample.modal_ir.formulas] == [symbol]
+        registry = generate_legal_semantics_theorem_registry(sample)
+        theorem = next(row for row in registry.theorems if row.template_id == template)
+        outcome = backend.run(registry.kernel_request(theorem.theorem_id, bounds=bounds))
+        assert outcome.receipt.accepted and outcome.receipt.expected_proposition_checked
+        assert outcome.receipt.axiom_report is not None and outcome.receipt.axiom_report.axioms == ()
+
+    sample = build_us_code_sample(title="5", section="552", text="The agency shall disclose records.")
+    registry = generate_legal_semantics_theorem_registry(sample)
+    theorem = next(row for row in registry.theorems
+                   if row.template_id == "compiler_decompiler_round_trip_preserved")
+    request = registry.kernel_request(theorem.theorem_id, bounds=bounds)
+    source = request.payload["source"]
+    assert source.count("compilerRoundTripOk := true") == 2
+    changed = replace(request, payload={**request.payload.to_dict(),
+                     "source": source.replace("compilerRoundTripOk := true", "compilerRoundTripOk := false")})
+    refused = backend.run(changed)
+    assert not refused.receipt.accepted and refused.result.status is ResultStatus.ERROR
     assert any("type mismatch" in message.lower() for message in refused.receipt.diagnostics)
 
 

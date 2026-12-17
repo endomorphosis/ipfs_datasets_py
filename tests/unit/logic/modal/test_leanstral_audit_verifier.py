@@ -336,6 +336,28 @@ def test_bound_audit_checks_every_owned_theorem_with_canonical_lean_backend():
     )
 
 
+def test_owned_registry_digest_equalities_use_reflexivity_and_keep_the_claim():
+    sample, _, _ = _audit(_ONE_FORMULA_TEXT)
+    registry = leanstral_theorems.generate_legal_semantics_theorem_registry(sample)
+    leaves = {
+        "compiler_decompiler_round_trip_preserved": "⟨rfl, rfl, rfl⟩",
+        "source_provenance_preserved": "⟨rfl, rfl, rfl, by decide, by decide⟩",
+    }
+    assert leaves.keys() <= {theorem.template_id for theorem in registry.theorems}
+
+    for theorem in registry.theorems:
+        if theorem.template_id not in leaves:
+            continue
+        request = registry.kernel_request(theorem.theorem_id, bounds=_BOUND_LIMITS)
+        assert request.payload["expected_proposition"] == theorem.kernel_statement
+        assert request.payload["expected_declaration"] == "LegalIR." + theorem.theorem_name
+        assert f": {theorem.statement} := " in request.payload["source"]
+        assert f", {leaves[theorem.template_id]}⟩\n" in request.payload["source"]
+
+        supplied = registry.render_lean_source({theorem.theorem_id: "by decide"})
+        assert f": {theorem.statement} := by decide\n" in supplied
+
+
 @pytest.mark.parametrize("report_mode", ["missing", "wrong_declaration", "unapproved_axiom"])
 def test_bound_audit_requires_valid_dependency_report_for_every_theorem(report_mode):
     sample, request, response = _audit(_ONE_FORMULA_TEXT)
