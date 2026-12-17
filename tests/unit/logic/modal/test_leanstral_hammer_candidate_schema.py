@@ -205,6 +205,32 @@ def test_proposal_keeps_receipt_coverage_when_caller_mutates_proof_map(monkeypat
     assert reward["proof_utf8_bytes"] == 2 * len("by decide".encode("utf-8"))
 
 
+@pytest.mark.parametrize("changed_input", ["sample", "task"])
+def test_direct_proposal_withholds_stale_acceptance_after_kernel_check(monkeypatch, changed_input):
+    task, sample = _task(), _sample()
+    backend, inputs, _ = _bound_registry_backend()
+    run = backend.run
+
+    def change_input_after_check(request):
+        outcome = run(request)
+        if changed_input == "sample":
+            object.__setattr__(sample, "text", sample.text + " Changed during checking.")
+        else:
+            task.modal_formula["formula_id"] = "changed-during-checking"
+        return outcome
+
+    monkeypatch.setattr(backend, "run", change_input_after_check)
+    validation = validate_leanstral_proposal(
+        task, _proposal(task), proof_sample=sample,
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+
+    assert len(inputs) == len(validation.kernel_receipts) == 1
+    assert not validation.accepted
+    assert validation.proof_reward is None
+    assert validation.reasons == ("lean_proposal_inputs_changed_during_checking",)
+
+
 def test_verified_proof_reward_favors_shorter_bodies_for_the_same_obligations():
     task = _task()
     theorem_id = task.theorem_registry["theorems"][0]["theorem_id"]
@@ -419,6 +445,34 @@ def test_shadow_runner_passes_its_original_sample_to_the_bound_kernel():
 
     assert result.llm_called and result.validation.accepted and result.guidance.trusted
     assert inputs and targets == [f"LegalIR.{result.task.theorem_name}"]
+
+
+def test_shadow_runner_withholds_guidance_when_checked_sample_changes(monkeypatch):
+    sample = _sample()
+    backend, inputs, _ = _bound_registry_backend()
+    run = backend.run
+
+    def change_sample_after_check(request):
+        outcome = run(request)
+        object.__setattr__(sample, "text", sample.text + " Changed during checking.")
+        return outcome
+
+    def generate(prompt, **kwargs):
+        task = LegalIRLeanTask(**json.loads(prompt)["task"])
+        return json.dumps(_proposal(task).to_dict())
+
+    monkeypatch.setattr(backend, "run", change_sample_after_check)
+    runner = owner.LeanstralShadowRunner(
+        owner.LeanstralConfig(enabled=True), llm_generate=generate,
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+    autoencoder = SimpleNamespace(compiler_guidance_for_sample=lambda sample: {})
+    result = runner.run(sample, autoencoder=autoencoder)
+
+    assert len(inputs) == len(result.validation.kernel_receipts) == 1
+    assert not result.validation.accepted
+    assert result.guidance.report_only
+    assert result.guidance.validation_reasons == ("lean_proposal_inputs_changed_during_checking",)
 
 
 def test_leanstral_prompt_exposes_legal_ir_proof_obligations_and_hammer_candidate_shape() -> None:

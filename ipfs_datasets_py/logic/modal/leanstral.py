@@ -1109,6 +1109,17 @@ def validate_leanstral_proposal(
     )
 
 
+def _leanstral_proposal_input_identity(
+    task: LegalIRLeanTask, proof_sample: LegalSample,
+) -> tuple[str, str] | None:
+    from ..integration.reasoning.legal_ir_proof_feedback import _sample_identity_digest
+
+    try:
+        return stable_digest(task.to_dict()), _sample_identity_digest(proof_sample)
+    except (AttributeError, RecursionError, TypeError, ValueError):
+        return None
+
+
 def _validate_leanstral_proposal(
     task: LegalIRLeanTask,
     proposal: Optional[LeanstralProposal],
@@ -1153,6 +1164,12 @@ def _validate_leanstral_proposal(
         return refuse("lean_proposal_kernel_binding_unavailable")
     if not isinstance(proof_sample, LegalSample):
         return refuse("lean_proposal_source_binding_unavailable")
+    selected_inputs = None
+    # Ranked verification and training recheck their own shared run inputs.
+    if kernel_run is None:
+        selected_inputs = _leanstral_proposal_input_identity(task, proof_sample)
+        if selected_inputs is None:
+            return refuse("lean_proposal_input_identity_unavailable")
     if (
         proof_sample.sample_id != task.sample_id
         or proof_sample.modal_ir.canonical_hash() != task.modal_ir_hash
@@ -1227,8 +1244,14 @@ def _validate_leanstral_proposal(
             return refuse("lean_proposal_" + failure, receipts=receipts)
 
     patch_validation = validate_python_patch_proposal(task, proposal.python_patch, repo_root=repo_root)
+    accepted = patch_validation.accepted
+    reasons = () if accepted else tuple(patch_validation.reasons)
+    if (accepted and selected_inputs is not None
+            and _leanstral_proposal_input_identity(task, proof_sample) != selected_inputs):
+        accepted = False
+        reasons = ("lean_proposal_inputs_changed_during_checking",)
     reward = None
-    if patch_validation.accepted:
+    if accepted:
         proof_bodies = (proposal.proof, *proposal.theorem_proofs.values())
         reward = LeanstralProofReward(
             comparison_sha256=stable_digest({
@@ -1243,8 +1266,8 @@ def _validate_leanstral_proposal(
             proof_utf8_bytes=sum(len(body.strip().encode("utf-8")) for body in proof_bodies),
         )
     return LeanstralProofValidation(
-        accepted=patch_validation.accepted,
-        reasons=() if patch_validation.accepted else tuple(patch_validation.reasons),
+        accepted=accepted,
+        reasons=reasons,
         proof_sha256=proof_sha256,
         python_patch_validation=patch_validation,
         kernel_receipts=tuple(receipts),

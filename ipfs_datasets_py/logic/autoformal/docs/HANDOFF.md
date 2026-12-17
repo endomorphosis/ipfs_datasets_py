@@ -1,5 +1,17 @@
 # Current handoff
 
+## Recheck direct Leanstral guidance before accepting
+
+The direct validator now binds the selected task and proof sample before
+checking and compares those identities again before returning acceptance.
+A change during backend or patch validation leaves the verification
+receipts available for audit and withholds the length reward. The shadow
+runner reports that guidance as untrusted. Three controls reproduced
+the stale acceptance on the original code. All 77 cases in the owning
+suite then passed with the existing fictional kernel fixture.
+
+[Direct-validator regression and qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/leanstral-direct-currentness-myUG58S1/CLOSED-direct-Leanstral-currentness-ordinary77.json)
+
 ## Complete the measured official source plan and read counted NEXT back from Lean
 
 The pinned OLRC release-point 119-102 writer completed all 4,993 measured
