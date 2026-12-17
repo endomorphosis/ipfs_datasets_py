@@ -5797,6 +5797,14 @@ preparation replays the supplied trust and verifies the staged package
 identity before tokenization. Omitted or revoked trust blocks preparation.
 The fixtures preserve the typed targets and zero production masks.
 
+The next validation follows current trust across a direct successor and
+readmission after withdrawal. Four signed-fixture comparisons reproduced
+acceptance of a missing package, an older registry, a lower revocation
+generation, and a changed registry at the same generation. Staging now
+checks the prior positive stage's package. Decoder replay checks that
+lineage again before tokenization, including archives formed by the
+earlier staging code. All 18 selected local controls passed.
+
 
 ## Reviewed-evaluation supervisor final CLI source check
 

@@ -216,6 +216,17 @@ packet, independent compiler and compiled-module pins, and current review
 inputs. Saved JSON cannot replace a live handle. An observed conditional
 build leaves proof qualification pending.
 
+The current definition-expansion theorem assumes the original source
+definition at the selected time. A head within an opaque modal child
+requires a separate preservation contract. For example, take one object
+and let the head hold only at time one while its proposed replacement is
+always false. They agree at time zero. A permission operator that evaluates
+its body one step later distinguishes them. A future profile would need
+the source definition at the times used by the operator and an explicit
+congruence premise. Both [retained §7214 drafts](../../../../../docs/autoformalization/evidence/legal-ir-title10-7214-pending-compositions-20261024.json)
+place their candidate `Officer` predicate inside permission, with the
+governing-definition choice still unset.
+
 When a reviewer changes a governing definition, keep the prior receipt
 with the prior interpretation. Supply the revised signed inputs and
 recompute the graph, preservation and realization pins even if every

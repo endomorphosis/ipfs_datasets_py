@@ -138,6 +138,15 @@ fresh stage. A revoked reviewer or missing required package stops
 preparation before tokenization. Stages prepared without a package keep
 their existing replay path.
 
+For a mixed V3 successor, the prior positive stage supplies the trust floor
+for each continuing component. An intervening withdrawal retains that
+floor through its positive predecessor. The successor must retain the
+trust process, mode and policy identity and supply nondecreasing registry
+and revocation generations. When both counters are unchanged, the registry
+digest must match. Decoder preparation checks both the saved stage's
+lineage and the fresh trust replay. A component without an archived trust
+package keeps its existing path.
+
 ## Held-out evaluation with reviewed TRAIN examples
 
 The reviewed retrieval profiles have a separate contract from the

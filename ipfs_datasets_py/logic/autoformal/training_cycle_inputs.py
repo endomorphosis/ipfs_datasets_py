@@ -582,6 +582,45 @@ def _reviewed_archived_assessment_pins(stage, read_artifact, admission, require)
     return clocks, trust_pins
 
 
+def _reviewed_archived_current_trust(stage, pins, read_artifact, admission, require):
+    """Recover just the closed JSON trust packages, without source byte leaves."""
+    if not pins:
+        return {}
+    from . import legal_graph_review as auth
+
+    transport = _reviewed_json(read_artifact(stage["admission_transport_artifact"]))
+    require(type(transport) is dict and transport.get("schema") == _REVIEWED_ADMISSION_TRANSPORT_SCHEMA
+            and type(transport.get("skeleton")) is dict, "archived admission trust transport required")
+    result = {}
+    for component_id, pin in pins.items():
+        admitted = transport["skeleton"].get(component_id)
+        trust = admitted.get("current_trust") if type(admitted) is dict else None
+        require(type(trust) is dict and set(trust) == {
+                    "registry", "policy", "expected_registry_sha256", "expected_policy_sha256"}
+                and auth.digest(trust) == pin, "archived current trust differs from its reviewed assessment")
+        auth._trust(trust["registry"], trust["policy"], trust["expected_registry_sha256"],
+                    trust["expected_policy_sha256"], action=admission.REVIEWED_ACTION,
+                    audience=admission.REVIEWED_AUDIENCE)
+        result[component_id] = trust
+    return result
+
+
+def _reviewed_check_trust_successor(previous, selected, require):
+    if previous is None:
+        return
+    require(type(selected) is dict, "current trust is required for a previously qualified component")
+    old_registry, new_registry = previous["registry"], selected["registry"]
+    require(new_registry["process_id"] == old_registry["process_id"]
+            and new_registry["mode"] == old_registry["mode"]
+            and selected["policy"]["policy_id"] == previous["policy"]["policy_id"],
+            "current trust process, mode or policy identity differs from the previous stage")
+    counters = ("generation", "revocation_generation")
+    require(all(new_registry[name] >= old_registry[name] for name in counters)
+            and (any(new_registry[name] > old_registry[name] for name in counters)
+                 or selected["expected_registry_sha256"] == previous["expected_registry_sha256"]),
+            "current trust registry is not a comparable generation of the previous stage")
+
+
 def _reviewed_withdrawal(value, expected_sha256, parent_ref, transition, history_sha, lineage, *, transition_sha=None, lineage_sha=None):
     import hashlib
     _reviewed_need(value is not None and expected_sha256 is not None,
@@ -968,6 +1007,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
     parent_is_v3 = False
     withdrawn_at = None
     parent_assessment_times = {}
+    parent_trust = {}
     if transition_kind == "bootstrap":
         _reviewed_need(allow_bootstrap and parent_artifact is None and expected_parent_sha256 is None,
                        "explicit bootstrap opt-in, null parent and null parent commitment required")
@@ -1053,6 +1093,11 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                            "historical withdrawal cannot contain positive transitions")
             _reviewed_transition(parent["transition"], prior_rows, [], {}, {}, registry,
                                  read_reason=read_historical_artifact)
+            if _admission_version == "v3" and not withdrawal:
+                _, trust_pins = _reviewed_archived_assessment_pins(
+                    prior, read_historical_artifact, admission, _reviewed_need)
+                parent_trust = _reviewed_archived_current_trust(
+                    prior, trust_pins, read_historical_artifact, admission, _reviewed_need)
         else:
             _reviewed_need(parent["transition_kind"] in {"bootstrap", "successor"} and bool(parent_rows)
                            and parent["withdrawal_provenance"] is None
@@ -1082,8 +1127,10 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
             _reviewed_ref(parent["admission_assessment_artifact"])
             _reviewed_ref(parent["admission_transport_artifact"])
             if not withdrawal:
-                parent_assessment_times, _ = _reviewed_archived_assessment_pins(
+                parent_assessment_times, trust_pins = _reviewed_archived_assessment_pins(
                     parent, read_historical_artifact, admission, _reviewed_need)
+                parent_trust = _reviewed_archived_current_trust(
+                    parent, trust_pins, read_historical_artifact, admission, _reviewed_need)
         parent_manifest_sha = hashlib.sha256(_reviewed_wire(parent_manifest)).hexdigest()
         _reviewed_need(any(entry.get("sha256") == parent_manifest_sha
                           and entry.get("manifest") == parent_manifest
@@ -1174,6 +1221,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                        and receipt["admission_assessment_sha256"] == admission.norm_content_adjudication_sha256(assessment)
                        and assessment["semantic_use_eligible"] is True and not assessment["blockers"],
                        "fresh complete current reviewed admission required")
+        _reviewed_check_trust_successor(parent_trust.get(component_id), admitted.get("current_trust"), _reviewed_need)
         return receipt, assessment
 
     def check_current_inputs():
@@ -1953,6 +2001,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
 
     parent_rows, parent_records, previous_history = [], {}, None
     withdrawn_at = None
+    trust_predecessor = None
     replay_history = history
     if stage["transition_kind"] == "bootstrap":
         _reviewed_decoder_need(stage["parent_artifact"] is None and history.get("parent_history_artifact") is None,
@@ -1966,6 +2015,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
             replay_history = dict(history, split_manifests=[])
     else:
         parent, parent_source_bound = read_parent(stage["parent_artifact"])
+        trust_predecessor = parent
         parent_rows = _reviewed_json(read_current_artifact(parent["rows_artifact"]))
         previous_history = _reviewed_json(read_current_artifact(parent["history_artifact"]))
         _reviewed_decoder_need(history.get("parent_history_artifact") == parent["history_artifact"]
@@ -1977,13 +2027,14 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
         parent_records = {record["id"]: record for record in previous_history["records"]}
         _reviewed_decoder_need(len(parent_records) == len(previous_history["records"]),
                        "duplicate decoder historical parent identity")
-        if _source_bound and parent["transition_kind"] == "withdrawal":
+        if _admission_version == "v3" and parent["transition_kind"] == "withdrawal":
             _reviewed_decoder_need(not parent_rows and parent["consumer_receipt"] == _reviewed_na_consumer()
                                    and parent["admission_transport_artifact"] is None
                                    and parent["admission_assessment_artifact"] is None
                                    and (not parent_source_bound or parent["bound_component_transport_artifact"] is None),
                                    "historical withdrawal must have no active decoder inputs")
             prior, prior_source_bound = read_parent(parent["parent_artifact"])
+            trust_predecessor = prior
             prior_rows = _reviewed_json(read_current_artifact(prior["rows_artifact"]))
             _reviewed_decoder_need((parent_source_bound or not prior_source_bound)
                                    and prior["transition_kind"] in {"bootstrap", "successor"}
@@ -2072,6 +2123,17 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
 
     staged_assessment_times, staged_trust_pins = _reviewed_archived_assessment_pins(
         stage, read_current_artifact, admission, _reviewed_decoder_need)
+    if _admission_version == "v3" and trust_predecessor is not None:
+        _, previous_trust_pins = _reviewed_archived_assessment_pins(
+            trust_predecessor, read_current_artifact, admission, _reviewed_decoder_need)
+        previous_trust = _reviewed_archived_current_trust(
+            trust_predecessor, previous_trust_pins, read_current_artifact, admission, _reviewed_decoder_need)
+        if previous_trust:
+            selected_trust = _reviewed_archived_current_trust(
+                stage, staged_trust_pins, read_current_artifact, admission, _reviewed_decoder_need)
+            for component_id in dict.fromkeys(memberships.values()):
+                _reviewed_check_trust_successor(previous_trust.get(component_id),
+                                                selected_trust.get(component_id), _reviewed_decoder_need)
     oldest_staged_assessment = min(staged_assessment_times.values())
 
     def bind_training(selected, exposed, admitted, rows_sha, exposed_sha, admitted_sha, bound_kwargs, *, component_id=None):
