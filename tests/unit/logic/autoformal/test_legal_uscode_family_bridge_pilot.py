@@ -651,7 +651,8 @@ def test_no_external_text_or_unchecked_family_can_choose_the_spelling(issue):
     ("one_and_partial", "multiple_alignments"), ("other_split", None),
     ("mismatch", None), ("query_order", None), ("discarded_query", None), ("route", None), ("alias_conflict", None),
 ])
-def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_path, monkeypatch, scenario, expected):
+@pytest.mark.parametrize("guarded", [False, True])
+def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_path, monkeypatch, scenario, expected, guarded):
     from types import SimpleNamespace
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
@@ -661,15 +662,19 @@ def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_pat
     monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
     calls = []
 
+    expected_quotes = (["The agency " + cue + " retain the records" + sep + "if the agency agrees."
+                        for cue in ("must", "shall") for sep in (" ", ", ")] if guarded else
+                       ["The agency must retain records.", "The agency shall retain records."])
+
     def search(quotes, **options):
         assert options["revision"] == revision and options["train_partitions"] is parts
         assert options["release_root"] == tmp_path and options["locate_spans"] is True
         assert "insert_phrases" not in options
-        assert list(quotes) == ["The agency must retain records.", "The agency shall retain records."]
+        assert list(quotes) == expected_quotes
         calls.append(quotes)
         locs, queries = [], []
         for i, text in enumerate(quotes):
-            hits = (0 if scenario == "empty" or i == 1 and scenario not in {"both", "one_and_partial", "alias_conflict"}
+            hits = (0 if i > 1 or scenario == "empty" or i == 1 and scenario not in {"both", "one_and_partial", "alias_conflict"}
                     else 2 if scenario == "two_copies" else 1)
             status = ("no_match" if not hits else "multiple_alignments" if hits > 1 else
                       "not_whole_span" if scenario == "partial" or i and scenario == "one_and_partial" else "unique_span")
@@ -698,18 +703,23 @@ def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_pat
 
     monkeypatch.setattr(ingest, "retrieve_uscode_quotes", search)
     options = dict(release_root=tmp_path, partitions=parts, revision=revision)
-    terms = [_ground_terms("shall"), _ground_terms("must")]
+    if guarded:
+        recover = pilot.recover_guarded_wording
+        terms = [_guard_terms("if", "shall"), _guard_terms("if", "must", comma=True)]
+    else:
+        recover = pilot.recover_indexed_wording
+        terms = [_ground_terms("shall"), _ground_terms("must")]
     if expected is None:
         with pytest.raises(ValueError):
-            pilot.recover_indexed_wording(terms, **options)
+            recover(terms, **options)
         return
-    answer = pilot.recover_indexed_wording(terms, **options)
-    assert len(calls) == 1 and answer["unique_queries"] == 2
+    answer = recover(terms, **options)
+    assert len(calls) == 1 and answer["unique_queries"] == len(expected_quotes)
     assert answer["rows"][0] == answer["rows"][1]
     for row in answer["rows"]:
         assert row["status"] == expected and row["terms_sha256"] == pilot._digest(terms[0])
         if expected == "unique_span":
-            assert row["text"] == "The agency must retain records." and row["selector"]["source_span_id"]
+            assert row["text"] == expected_quotes[0] and row["selector"]["source_span_id"]
         else:
             assert row["text"] is None and row["selector"] is None
     assert answer["index_accessed"] and not answer["source_withheld"]
@@ -1049,3 +1059,111 @@ def test_guarded_index_never_invents_a_payload_or_repairs_the_predicted_span(cha
     with pytest.raises(pilot.Refusal):
         pilot.indexed_guard_request_for_prediction(src, pred, "c"*64)
     assert (src, pred) == before
+
+
+def _guard_terms(word="if", cue="shall", *, comma=False):
+    src, guess = _guard_prediction(word, cue, comma=comma)
+    bound = pilot.indexed_guard_request_for_prediction(src, guess, "c"*64)
+    return [_as_term(pilot.bridge.prepare_source_family(**bound, family=f)) for f in ("deontic_fol", "tdfol")]
+
+
+def _as_term(report):
+    return {k: report[k] for k in ("family", "lean_body", "symbol_table")}
+
+
+@pytest.mark.parametrize("word", ["if", "unless"])
+@pytest.mark.parametrize("cue,choices", [
+    ("shall", ["must", "shall"]), ("may", ["may"]), ("must not", ["must not", "shall not", "may not"]),
+])
+def test_guard_inverse_enumerates_every_cue_and_comma_without_position_hints(word, cue, choices):
+    terms = _guard_terms(word, cue)
+    assert _guard_terms(word, cue, comma=True) == terms
+    assert pilot.guard_wording_options(terms) == [
+        f"The agency {option} retain the records{sep}{word} the agency agrees."
+        for option in choices for sep in (" ", ", ")]
+    with pytest.raises(ValueError):
+        pilot.ground_wording_options(terms)
+
+
+@pytest.mark.parametrize("change", ["first", "order", "polarity", "duplicate", "extra", "family",
+                                     "empty", "nonliteral", "source", "ground"])
+def test_guard_inverse_refuses_wrong_or_disagreeing_terms(change):
+    terms = _guard_terms()
+    if change == "first":
+        terms.pop()
+    elif change == "order":
+        terms.reverse()
+    elif change == "polarity":
+        terms[1] = _guard_terms("unless")[1]
+    elif change == "duplicate":
+        terms[1] = terms[0]
+    elif change == "extra":
+        terms.append(_ground_terms()[-1])
+    elif change == "family":
+        terms[1]["family"] = "dcec"
+    elif change == "empty":
+        terms.clear()
+    elif change == "nonliteral":
+        terms[0]["symbol_table"][0]["value"] = "new payload"
+    elif change == "source":
+        terms[0]["source_id"] = "explicit clue"
+    elif change == "ground":
+        terms = _ground_terms()[:2]
+    with pytest.raises(ValueError):
+        pilot.guard_wording_options(terms)
+
+
+def test_guard_pair_preserves_all_input_positions_and_legacy_path(tmp_path, monkeypatch):
+    examples = [_guard_prediction("unless", "shall", comma=True),
+                _literal_prediction("The agency", "must", "retain", "the records unless the agency agrees"),
+                example(), _guard_prediction("if", "may")]
+    src = [dict(s, query_indices=[i], id=f"source-{i}") for i, (s, _) in enumerate(examples)]
+    frozen = _inference_example([v for _, v in examples])
+    legacy, orig = pilot._indexed_decisions(src, frozen, "a"*64)
+    assert [r["status"] for r in legacy] == ["refused", "surface_only", "surface_only", "refused"]
+    assert len(orig) == 6
+    decisions, rows = pilot._indexed_decisions(src, frozen, "a"*64, trailing_guard=True)
+    assert [r["source_id"] for r in decisions] == [s["id"] for s in src]
+    assert [r["status"] for r in decisions] == ["surface_only", "refused", "refused", "surface_only"]
+    assert [r["family"] for r in rows] == ["deontic_fol", "tdfol"]*2
+    groups = pilot._indexed_comparisons(tmp_path, rows, TOOLCHAIN, trailing_guard=True)
+    assert len(groups) == 1 and groups[0]["request_count"] == 4
+    report = pilot.evaluation.read(groups[0]["report"])
+    assert [c["guard_field"] for c in report["comparisons"]] == ["exceptions", "conditions"]
+    seen = []
+    def recovery(pairs, **kwargs):
+        seen.extend(pairs)
+        return {"rows": [{"status": "no_match"} for _ in pairs]}
+    monkeypatch.setattr(pilot, "recover_guarded_wording", recovery)
+    answer = pilot._review_wording(tmp_path, rows, groups, {"release_root": tmp_path, "revision": "b"*40},
+                                   object(), trailing_guard=True)
+    assert answer["counts"] == {"no_match": 2}
+    assert seen == [_guard_terms("unless", "shall"), _guard_terms("if", "may")]
+
+
+@pytest.mark.parametrize("which", ["--quote", "--legal-id"])
+def test_guard_argument_is_an_explicit_local_option(tmp_path, monkeypatch, which):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+    monkeypatch.setattr(cli, "_load_train_split", lambda *_: object())
+    flags = []
+    fn = "prepare_indexed_review" if which == "--quote" else "prepare_indexed_section_review"
+    monkeypatch.setattr(pilot, fn, lambda *_, **kw: flags.append((kw["trailing_guard"], kw["recover_wording"])) or {})
+    common = ["--output", str(tmp_path), "--toolchain", TOOLCHAIN]
+    args = common + [which, "x", "--graphrag-root", str(tmp_path), "--train-split", "a", "1"*64, "b",
+                     "2"*64, "--graphrag-revision", "3"*40, "--grounded-checkpoint", "x", "4"*64]
+    assert pilot.main(args) == 0
+    assert pilot.main(args + ["--trailing-guard"]) == 0
+    assert pilot.main(args + ["--trailing-guard", "--recover-wording"]) == 0
+    assert flags == [(False, False), (True, False), (True, True)]
+    with pytest.raises(SystemExit):
+        pilot.main(common + ["--evaluation-summary", "x", "--lake-executable", "lake", "--trailing-guard"])
+
+
+@pytest.mark.parametrize("unexpected", [1, 0, None, "false", object()])
+@pytest.mark.parametrize("section", [True, False])
+def test_guard_input_is_strict_boolean_before_output(tmp_path, unexpected, section):
+    mode = pilot.prepare_indexed_section_review if section else pilot.prepare_indexed_review
+    with pytest.raises(pilot.Refusal, match="guard_flag"):
+        mode("x", tmp_path / "out", revision="b"*40, release_root=tmp_path, partitions=None,
+             checkpoint=None, checkpoint_sha256="c"*64, toolchain=TOOLCHAIN, trailing_guard=unexpected)
+    assert not (tmp_path / "out").exists()
