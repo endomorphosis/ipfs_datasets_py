@@ -287,6 +287,25 @@ def _check_profiled_qwen_evaluation_outputs(cycle, request, evaluation, generati
                        or (item["outcome"] != "complete" and item["candidate"] is not None)
                        for row, item in zip(rows, raw, strict=True))):
             raise ValueError("Qwen2 evaluation dispositions differ from the ordered generation evidence")
+        scope = request["schema"].rsplit("/", 1)[1]
+        receipt = last.get("input_receipt")
+        tokenizer = receipt.get("tokenizer_contract") if type(receipt) is dict else None
+        if type(tokenizer) is not dict or tokenizer.get("schema") != "reviewed-decoder-tokenizer-contract/v2":
+            raise ValueError(f"{scope} saved generation tokenizer contract required")
+        vocab, bos, eos = (tokenizer.get(key) for key in ("vocab_size", "bos_token_id", "eos_token_id"))
+        if (type(vocab) is not int or not 3 <= vocab <= 2**31
+                or type(bos) is not int or type(eos) is not int
+                or not (0 <= bos < vocab and 0 <= eos < vocab) or bos == eos):
+            raise ValueError(f"{scope} saved tokenizer vocabulary and BOS/EOS differ")
+        expected_tokens = {"vocab_size": vocab, "bos_token_id": bos, "eos_token_id": eos}
+        decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope)
+        for item in raw:
+            _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
+                max_output_tokens=request["max_output_tokens"], scope=scope, time_limit_supported=True)
+            _replay_reviewed_generation_text(
+                item, decoder, assets=request["assets"], expected_tokens=expected_tokens, scope=scope,
+            )
+            _check_reviewed_full_generation_body(item, scope=scope)
     elif last.get("producer_outputs") is not None:
         raise ValueError("Qwen2 failed generation cannot contain successful producer outputs")
 
@@ -625,16 +644,20 @@ def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope):
     options = recipe.get("tokenizer") if type(recipe) is dict else None
     keys = ("bos_token", "eos_token", "unk_token", "pad_token", "model_max_length",
             "clean_up_tokenization_spaces")
-    recipe_schema = (worker.REVIEWED_DIGEST_OMITTED_RECIPE_SCHEMA if scope == "v11"
-                     else "reviewed-local-decoder-recipe/v1")
+    profiled_qwen = scope in ("v9", "v10")
+    recipe_schemas = (("reviewed-local-decoder-recipe/v2", "reviewed-local-decoder-recipe/v3") if profiled_qwen else
+                        (worker.REVIEWED_DIGEST_OMITTED_RECIPE_SCHEMA,) if scope == "v11" else
+                        ("reviewed-local-decoder-recipe/v1",))
     if (type(options) is not dict or set(options) != set(keys)
-            or recipe.get("schema") != recipe_schema
+            or recipe.get("schema") not in recipe_schemas
             or (scope == "v11" and recipe.get("target_codec") != worker.REVIEWED_DIGEST_OMITTED_TARGET_CODEC)
             or type(options["model_max_length"]) is not int
             or not 3 <= options["model_max_length"] <= 65536
             or options["model_max_length"] != recipe.get("max_sequence_tokens")
             or options["clean_up_tokenization_spaces"] is not False
-            or any(type(options[key]) is not str or not 0 < len(options[key]) <= 512 for key in keys[:3])
+            or any(not (profiled_qwen and key == "unk_token" and options[key] is None)
+                   and (type(options[key]) is not str or not 0 < len(options[key]) <= 512)
+                   for key in keys[:3])
             or (options["pad_token"] is not None
                 and (type(options["pad_token"]) is not str or not 0 < len(options["pad_token"]) <= 512))):
         raise ValueError(f"{scope} requires the request-pinned lossless tokenizer recipe")
@@ -671,6 +694,24 @@ def _replay_reviewed_generation_text(item, decoder, *, assets, expected_tokens, 
         if transport_error or decoded != item["generated_text"]:
             raise ValueError(f"{scope} saved text differs from the request-pinned tokenizer output")
     return decoder
+
+
+def _check_reviewed_full_generation_body(item, *, scope):
+    """Bind the saved full target to its verified emitted text."""
+    from . import autoencoder_training_worker as worker
+
+    text = item["generated_text"]
+    canonical = None
+    if text is not None:
+        try:
+            canonical = worker._reviewed_decoder_complete_norm_output(text)
+        except (ValueError, TypeError, UnicodeError, RecursionError):
+            pass
+    if item["outcome"] == "complete":
+        if canonical is None or worker._json_bytes(canonical) != worker._json_bytes(item["candidate"]):
+            raise ValueError(f"{scope} saved complete output differs from its canonical generated body")
+    elif item["candidate"] is not None or canonical is not None:
+        raise ValueError(f"{scope} saved noncomplete output contradicts generated body or candidate evidence")
 
 
 def _check_source_bound_generation_rows(generation, request, rows, contexts_sha256):
@@ -727,21 +768,10 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
         # Authenticate even empty EOS outputs before interpreting their boundary.
         if decoder is None:
             decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope="v12")
-        text = item["generated_text"]
-        decoder = _replay_reviewed_generation_text(
+        _replay_reviewed_generation_text(
             item, decoder, assets=request["assets"], expected_tokens=expected_tokens, scope="v12",
         )
-        canonical = None
-        if text is not None:
-            try:
-                canonical = worker._reviewed_decoder_complete_norm_output(text)
-            except (ValueError, TypeError, UnicodeError, RecursionError):
-                pass
-        if item["outcome"] == "complete":
-            if canonical is None or worker._json_bytes(canonical) != worker._json_bytes(item["candidate"]):
-                raise ValueError("v12 saved complete output differs from its canonical generated body")
-        elif item["candidate"] is not None or canonical is not None:
-            raise ValueError("v12 saved noncomplete output contradicts generated body or candidate evidence")
+        _check_reviewed_full_generation_body(item, scope="v12")
 
 
 def _check_source_bound_evaluation_outputs(cycle, request, outputs):

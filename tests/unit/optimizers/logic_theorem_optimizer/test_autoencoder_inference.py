@@ -2844,7 +2844,7 @@ def test_reviewed_inference_Qwen2_context_transport_matches_explicit_budget(dama
         with pytest.raises(ValueError):inference._check_reviewed_context_transport_policy(context,policy)
 
 
-def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None):
+def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, complete=False, recipe_version=2):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluator
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
 
@@ -2859,6 +2859,18 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None):
         path.write_bytes(worker._json_bytes(value))
         return {"path": str(path), "bytes": path.stat().st_size, "sha256": _sha(path)}
 
+    def put(name, raw):
+        path = tmp_path / name
+        path.write_bytes(raw)
+        return {"path": str(path), "bytes": len(raw), "sha256": _sha(path)}
+
+    assets, native, special = _reviewed_saved_text_assets(put, qwen_recipe_version=recipe_version)
+    request["assets"].update(assets)
+    policy["assets"] = [request["assets"][key] for key in (
+        "recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact",
+    )]
+    if complete:
+        request["max_output_tokens"] = policy["max_output_tokens"] = 4096
     rows = [{"id": f"query-{i}", "unit_id": f"unit-{i}", "source_text": f"Fictional source {i}",
              "canonical_ir": evaluator._producer_complete_norm()} for i in range(3)]
     request["rows_artifact"] = save(tmp_path / "rows.json", rows)
@@ -2870,18 +2882,29 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None):
                                                   else "empty_permitted_and_retrieved_only")}
     commitment_sha = worker._digest(worker._json_bytes(commitment))
     outputs = [{"id": row["id"], "candidate": None, "outcome": "error" if failure else "incomplete"} for row in rows]
-    raw = [{**item, "unit_id": row["unit_id"], "generated_token_ids": [1, 3], "generated_text": None,
+    bos, eos = special["bos_token_id"], special["eos_token_id"]
+    raw = [{**item, "unit_id": row["unit_id"], "generated_token_ids": [bos, 3], "generated_text": None,
             "reason": "generation_time_limit_without_eos"} for row, item in zip(rows, outputs, strict=True)]
+    if complete:
+        candidate = rows[0]["canonical_ir"]
+        text = worker._json_bytes(candidate).decode("ascii")
+        body = native.encode(text, add_special_tokens=False).ids
+        assert native.decode(body, skip_special_tokens=False) == text
+        outputs[0].update(outcome="complete", candidate=candidate)
+        raw[0].update(outputs[0], generated_token_ids=[bos, *body, eos], generated_text=text, reason=None)
+        outputs[1]["outcome"] = "abstained"
+        raw[1].update(outcome="abstained", generated_token_ids=[bos, eos], reason="empty_output")
+    receipt = {"tokenizer_contract": {"schema": "reviewed-decoder-tokenizer-contract/v2", **special}}
     call = dict(completed=failure is None, entry_pair_match=failure != "setup", exit_pair_match=True,
         exception_type="ValueError" if failure else None, raw_generation_outputs=None if failure else raw,
-        producer_outputs=None if failure else outputs, input_receipt=None,
+        producer_outputs=None if failure else outputs, input_receipt=None if failure else receipt,
         source_arguments_sha256=worker._digest(worker._json_bytes(arguments)))
     if failure == "setup":
         call.pop("source_arguments_sha256")
     generation = dict(schema="reviewed-decoder-source-producer-observation/v4", input_commitment=commitment,
         input_commitment_sha256=commitment_sha, input_profile_id="reviewed-decoder-qwen2-profiled-producer/v1:" + commitment_sha,
         calls=1, last_call=call)
-    reports = [dict(case_id=row["id"], reference=row["canonical_ir"], candidate=None, outcome=item["outcome"])
+    reports = [dict(case_id=row["id"], reference=row["canonical_ir"], candidate=item["candidate"], outcome=item["outcome"])
                for row, item in zip(rows, outputs, strict=True)]
     comparison = metrics.evaluate_complete_norm_payloads(reports)
     payload = dict(configuration={"checkpoint_declarations": request["checkpoint_declarations"]},
@@ -2948,6 +2971,46 @@ def test_reviewed_inference_Qwen2_keeps_every_incomplete_or_failed_row(tmp_path,
     inference._check_reviewed_evaluation_outputs(write(), request)
     observed = evaluation["metrics"]["complete_norm_payload"]
     assert observed["denominator"] == observed["outcome_counts"]["error" if failure else "incomplete"] == 3
+
+
+@pytest.mark.parametrize("rich", [False, True], ids=["source-v9", "rich-v10"])
+@pytest.mark.parametrize("damage", [None, "missing-eos", "substituted-tokens", "candidate-not-decoded",
+                                    "changed-tokenizer", "wrong-abstention-boundaries"])
+def test_reviewed_inference_Qwen2_saved_complete_outputs_replay_token_evidence(tmp_path, rich, damage):
+    worker, request, generation, _, write = _reviewed_Qwen2_saved_output_case(
+        tmp_path, rich=rich, complete=True, recipe_version=3 if rich else 2,
+    )
+    call = generation["last_call"]
+    item = call["raw_generation_outputs"][0]
+    tokens = item["generated_token_ids"]
+    if damage == "missing-eos":
+        tokens.pop()
+    elif damage == "substituted-tokens":
+        item["generated_token_ids"] = [tokens[0], tokens[1], tokens[-1]]
+    elif damage == "candidate-not-decoded":
+        from tokenizers import Tokenizer
+        native = Tokenizer.from_file(request["assets"]["tokenizer_artifact"]["path"])
+        different = dict(item["candidate"], interpretation_id="fixture:different")
+        text = worker._json_bytes(different).decode("ascii")
+        body = native.encode(text, add_special_tokens=False).ids
+        assert native.decode(body, skip_special_tokens=False) == text
+        item.update(generated_token_ids=[tokens[0], *body, tokens[-1]], generated_text=text)
+    elif damage == "changed-tokenizer":
+        path = Path(request["assets"]["tokenizer_artifact"]["path"])
+        original = path.read_bytes()
+        changed = original.replace(b"ByteLevel", b"ByteLeveL", 1)
+        assert changed != original
+        path.write_bytes(changed)
+    elif damage == "wrong-abstention-boundaries":
+        call["raw_generation_outputs"][1]["generated_token_ids"] = [3, 4]
+
+    cycle = write()
+    if damage is None:
+        inference._check_reviewed_evaluation_outputs(cycle, request)
+    else:
+        with pytest.raises(ValueError, match="v9|v10|reviewed decoder artifact changed"):
+            inference._check_reviewed_evaluation_outputs(cycle, request)
+    assert all(_sha(Path(ref["path"])) == ref["sha256"] for ref in cycle["output_artifacts"].values())
 
 
 @pytest.mark.parametrize("rich", [False, True])
@@ -4296,7 +4359,7 @@ def test_reviewed_inference_v12_original_owner_ack_commits_four_current_roles(tm
             inference._source_bound_evaluation_commitment(request, live)
 
 
-def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_x=False):
+def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_x=False, qwen_recipe_version=None):
     """Build a lossless local tokenizer fixture without a model or checkpoint."""
     from tokenizers import Tokenizer, decoders, models, pre_tokenizers
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
@@ -4312,6 +4375,10 @@ def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_x=False):
                "model_max_length": 4096, "clean_up_tokenization_spaces": False}
     tokens = {"vocab_size": len(vocabulary), "bos_token_id": 1, "eos_token_id": 2}
     recipe = {"schema": "reviewed-local-decoder-recipe/v1", "max_sequence_tokens": 4096, "tokenizer": options}
+    if qwen_recipe_version is not None:
+        assert qwen_recipe_version in (2, 3) and not digest_omitted
+        options["unk_token"] = None  # Qwen supports the exact native mapping without a fallback token.
+        recipe["schema"] = f"reviewed-local-decoder-recipe/v{qwen_recipe_version}"
     if digest_omitted:
         recipe.update(schema=worker.REVIEWED_DIGEST_OMITTED_RECIPE_SCHEMA,
                       target_codec=worker.REVIEWED_DIGEST_OMITTED_TARGET_CODEC)
