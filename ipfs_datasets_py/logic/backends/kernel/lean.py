@@ -732,6 +732,13 @@ class LeanKernelOutcome:
             or stable_digest(metadata.get("source_binding")) != stable_digest(self.source_binding.to_dict())
         ):
             raise LeanKernelError("outcome result metadata does not match its proof evidence")
+        if (
+            self.capability.kernel_id != LeanKernelBackend.backend_id
+            or self.capability.kernel_id != self.receipt.toolchain.kernel_id
+        ):
+            raise LeanKernelError("outcome capability kernel ID does not match the Lean toolchain")
+        if self.receipt.accepted and not self.capability.native_available:
+            raise LeanKernelError("accepted Lean outcomes require native availability")
         witness = self.result.witness.to_dict()
         if (
             witness.get("receipt_id") != self.receipt.receipt_id

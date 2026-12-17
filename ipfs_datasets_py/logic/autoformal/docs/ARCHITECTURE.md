@@ -598,6 +598,13 @@ success. The verifier requires one bound dependency report on stdout and
 checks decoded diagnostics on both streams. LF and CRLF delimit records.
 Unicode separators in JSON strings remain data.
 
+When rebuilding a `LeanKernelOutcome`, keep the capability record for
+the same kernel as the receipt. Accepted proofs require an available
+native Lean capability. An unavailable observation can still explain a
+failed attempt. The capability probe can report a different executable
+alias or version string. The bound native identity in the checked
+receipt determines the actual executable and compiler version.
+
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
 history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v6`. See [current acceptance rules](HANDOFF.md#one-lean-version-observation-per-proof) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).

@@ -464,6 +464,17 @@ calls during cache learning. Both new native cases and managed SQL remain
 unrun in this qualification. The pending statutory worksheets and their
 independent review requirements are unchanged.
 
+## Match the reported native capability to the Lean result
+
+LIR-14 and LIR-22. A reconstructed success previously survived three
+contradictory capability records when the result metadata echoed the
+same change. The [kernel owner](ARCHITECTURE.md#current-lean-verifier-profile)
+now refuses a different kernel, an unavailable native backend or an
+unprobed one. All five local controls passed, including a matching
+capability with an advisory version label and a valid unavailable
+failure. These tests reconstruct fictional records. They do not run
+Lean or change existing receipt or cache identities.
+
 ## One Lean version observation per proof
 
 LIR-14 and LIR-15 use `lean-kernel-verification/v8` for new proofs and
