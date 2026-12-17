@@ -22,6 +22,16 @@ TRAIN records, proof receipts and current verifier profile. See the
 [held-out token results](docs/TRAINING_HISTORY.md#proof-length-and-held-out-generation)
 for the limits of the earlier experiment.
 
+## Reconstruct calendar rules from compiled Lean
+
+The [calendar build and readback API](docs/HANDOFF.md#read-back-compiled-calendar-rules)
+can retain checked Lean modules and reconstruct normalized clauses from their
+definitions alone. The supported profile covers deontic rules with an inclusive
+Gregorian effective date and a closed response window after a named event.
+Readback verifies every reconstructed formula in Lean and reports unsupported
+modules explicitly. Keep the original source record for exact wording and clause
+order.
+
 ## Authenticated checkpoint continuation — local software implementation
 
 The existing recovery CLI accepts `--checkpoint-input --expected-checkpoint-sha256` to use a saved checkpoint directly for the next observation or owned-operation event. It authenticates the exact bytes, validates the saved state, and retains the consumed checkpoint reference. Automation no longer needs to manually extract `next_frontier`.

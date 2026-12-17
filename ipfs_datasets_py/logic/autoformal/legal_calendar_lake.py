@@ -144,9 +144,15 @@ def validate_preparation(preparation):
         raise ValueError("candidate, interpretation, files or import coverage changed")
 
 
-def build_qualified_legal(rows, *, toolchain, lake_executable, timeout_seconds=60, output_directory=None):
+def build_qualified_legal(
+    rows, *, toolchain, lake_executable, timeout_seconds=60, output_directory=None,
+    retain_compiled_modules=False,
+):
+    """Build the legal project and optionally retain its complete compiled module inventory."""
     if type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= 60:
         raise ValueError("timeout_seconds must be in (0, 60]")
+    if type(retain_compiled_modules) is not bool or (retain_compiled_modules and output_directory is None):
+        raise ValueError("compiled module retention requires an explicit output_directory")
     output = Path(output_directory).resolve() if output_directory is not None else None
     if output is not None and output.exists():
         raise ValueError("fresh output_directory required")
@@ -155,6 +161,13 @@ def build_qualified_legal(rows, *, toolchain, lake_executable, timeout_seconds=6
     receipt = preparation.to_dict()
     receipt.update(build_passed=False, manifest_coverage_passed=False, compiled_modules=[],
                    command=None, returncode=None)
+    compiled_files = {}
+    output_limit = 262_144
+    if retain_compiled_modules:
+        from ._legal_calendar_readback import _MAX_ARTIFACT_BYTES
+
+        output_limit = _MAX_ARTIFACT_BYTES
+        receipt["compiled_module_artifacts_retained"] = False
     if receipt["all_candidates_supported"]:
         executable, binaries, probes = old._installed_toolchain(lake_executable, toolchain)
         command = (str(executable), "build", "legal")
@@ -164,7 +177,7 @@ def build_qualified_legal(rows, *, toolchain, lake_executable, timeout_seconds=6
             argv=command, input_files=dict(preparation.files), output_paths=paths,
             environment={"ELAN_TOOLCHAIN": toolchain, "LEAN_NUM_THREADS": "2"},
             limits=process.ToolRunLimits(timeout_seconds=timeout_seconds, cpu_seconds=timeout_seconds,
-                resident_memory_bytes=2 * 1024**3, max_output_bytes=262_144, max_input_bytes=8 * 1024**2,
+                resident_memory_bytes=2 * 1024**3, max_output_bytes=output_limit, max_input_bytes=8 * 1024**2,
                 max_workspace_bytes=128 * 1024**2, max_output_files=MAX_ROWS + 2)))
         validate_preparation(preparation)
         binary_match = all(_sha(Path(name).read_bytes()) == digest for name, digest in binaries.items())
@@ -172,6 +185,9 @@ def build_qualified_legal(rows, *, toolchain, lake_executable, timeout_seconds=6
         coverage = set(artifacts) == set(paths)
         passed = (result.ok and not result.output_truncated and not result.workspace_limit_exceeded
                   and coverage and binary_match and not re.search(r"\b(?:sorry|sorryAx)\b", result.stdout + result.stderr))
+        if retain_compiled_modules and passed:
+            compiled_files = result.output_files
+            receipt["compiled_module_artifacts_retained"] = True
         receipt.update(status="passed" if passed else "failed", backend_executed=result.pid is not None,
             build_passed=passed, manifest_coverage_passed=coverage,
             compiled_modules=[name for name, path in zip(modules, paths) if path in artifacts],
@@ -189,6 +205,11 @@ def build_qualified_legal(rows, *, toolchain, lake_executable, timeout_seconds=6
     receipt["receipt_sha256"] = _sha(_json(receipt))
     if output is not None:
         output.mkdir(parents=True, exist_ok=False)
+        for name, raw in compiled_files.items():
+            path = output / "compiled" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as stream:
+                stream.write(raw)
         files = dict(preparation.files) | {"qualified-manifest.json": preparation.manifest_json + "\n",
                                           "qualified-receipt.json": _json(receipt) + "\n"}
         for name, body in files.items():
@@ -199,5 +220,20 @@ def build_qualified_legal(rows, *, toolchain, lake_executable, timeout_seconds=6
     return QualifiedReceipt(_json(receipt))
 
 
-__all__ = ["prepare_qualified_legal", "validate_preparation", "build_qualified_legal",
+def readback_compiled_calendar(
+    compiled_modules, *, expected_artifact_sha256, lake_executable, toolchain, timeout_seconds=60,
+):
+    """Read normalized typed rules from the trusted Lean build artifact mapping.
+
+    Mapping keys are the relative artifact paths in the successful build
+    receipt's `artifact_sha256`, and values are the retained binary contents.
+    Supply the independently selected receipt digests as `expected_artifact_sha256`.
+    """
+    from ._legal_calendar_readback import readback_compiled_calendar as readback
+
+    return readback(compiled_modules, expected_artifact_sha256=expected_artifact_sha256,
+                    lake_executable=lake_executable, toolchain=toolchain, timeout_seconds=timeout_seconds)
+
+
+__all__ = ["prepare_qualified_legal", "validate_preparation", "build_qualified_legal", "readback_compiled_calendar",
            "QualifiedPreparation", "QualifiedReceipt", "PROFILE", "SCHEMA", "MAX_ROWS"]

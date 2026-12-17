@@ -1,10 +1,12 @@
 """Gregorian deadlines are explicit absolute dates, never guessed durations."""
 from copy import deepcopy
 from dataclasses import replace
+from datetime import date
 import hashlib
 import json
 import os
 from pathlib import Path
+from shutil import rmtree
 import subprocess
 
 import pytest
@@ -268,6 +270,8 @@ def test_real_calendar_gate_builds_exact_legal_and_covers_mixed_candidates(tmp_p
     assert len(receipt["compiled_modules"]) == 5
     assert receipt["all_logic_families_supported"] is False
     assert {row["profile"] for row in receipt["candidates"]} == {calendar.PROFILE, "canonical-explicit-qualified/v1"}
+    assert "compiled_module_artifacts_retained" not in receipt
+    assert not (tmp_path / "build" / "compiled").exists()
 
 
 _EFFECTIVE_DATE = "2000-02-29"
@@ -667,12 +671,13 @@ def test_quoted_effective_date_markers_keep_structural_route(literal):
 
 
 _COMPOSED_EVENT = 'within 4 calendar days after event "notice_received"'
-_COMPOSED_TRIGGER = 'event "notice_received"'
 _COMPOSED_PREFIX = _EFFECTIVE_NORM + ' Conditions: "requested". Exceptions: "emergency". Temporal: '
 _COMPOSED_SOURCE = _COMPOSED_PREFIX + _EFFECTIVE_LITERAL + "; " + _COMPOSED_EVENT + "."
 
 
 def _composed_declaration(row):
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import parse_temporal_deadline
+
     value = calendar.interpretation_skeleton(row)
     source = row["source_text"]
     starts = [0]
@@ -683,23 +688,152 @@ def _composed_declaration(row):
         declaration.update(activation_scope="all_conditions_at_evaluation_origin", exception_scope="activation_time_waiver")
         for binding in declaration["conditions"] + declaration["exceptions"]:
             binding["expression"] = {"op": "atom", "predicate": {"name": binding["source_text"], "arguments": []}}
-        declaration["effective_from"].update(
-            date=_EFFECTIVE_DATE, date_ordinal=_EFFECTIVE_ORDINAL,
+        effective = declaration["effective_from"]
+        start_date = date.fromisoformat(effective["source_text"].removeprefix("effective from "))
+        effective.update(
+            date=start_date.isoformat(), date_ordinal=start_date.toordinal(),
             placement="activation_at_evaluation_origin_before_modality", lower_inclusive=True)
         temporal = declaration["temporal"]
-        start = source.index(_COMPOSED_EVENT, starts[statement_index])
-        end = start + len(_COMPOSED_EVENT)
-        temporal.update(temporal_kind="within_after_event", quantity=4, unit="day",
+        deadline_text = temporal["source_text"]
+        deadline = parse_temporal_deadline(deadline_text)
+        trigger_text = temporal["trigger"]["source_text"]
+        start = source.index(deadline_text, starts[statement_index])
+        end = start + len(deadline_text)
+        temporal.update(temporal_kind="within_after_event", quantity=deadline.offset, unit="day",
             time_domain="discrete_nat_days", origin="matched_trigger_tick",
             lower_inclusive=True, upper_inclusive=True,
             source_span={"char_start": start, "char_end": end},
-            trigger={"source_text": _COMPOSED_TRIGGER,
-                     "source_span": {"char_start": end - len(_COMPOSED_TRIGGER), "char_end": end},
-                     "expression": {"op": "atom", "predicate": {"name": "notice_received", "arguments": []}}},
+            trigger={"source_text": trigger_text,
+                     "source_span": {"char_start": end - len(trigger_text), "char_end": end},
+                     "expression": {"op": "atom", "predicate": {"name": deadline.anchor, "arguments": []}}},
             trigger_scope="each_trigger_at_or_after_evaluation_origin",
             modal_scope="modal_at_trigger_with_fixed_window",
             response_reuse="allowed_within_each_trigger_window")
     return value
+
+
+def test_real_calendar_readback_recovers_compiled_semantics_and_refuses_unsupported_trigger(tmp_path):
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    lake = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
+    if not lake:
+        pytest.skip("set explicit installed Lake executable")
+    toolchain = "leanprover/lean4:v4.34.1"
+    reverse_order = _COMPOSED_PREFIX + _COMPOSED_EVENT + "; " + _EFFECTIVE_LITERAL + "."
+    source = reverse_order.replace('"record"', '"récord"', 1)
+    row = effective_calendar_candidate(source)
+    sidecar = _composed_declaration(row)
+    # The lowering translates this source label to an independently named
+    # atom. The normalized text must use the name preserved by compilation.
+    sidecar["formulas"][0]["conditions"][0]["expression"]["predicate"]["name"] = "application_submitted"
+
+    later_norm = _COMPOSED_SOURCE.replace('"agency"', '"zeta"', 1).replace(
+        _EFFECTIVE_LITERAL, "effective from 2000-03-01", 1).replace(
+        _COMPOSED_EVENT, 'within 7 calendar days after event "report_filed"', 1)
+    other_source = _COMPOSED_SOURCE + "\n" + later_norm.replace(" must ", " may ", 1)
+    other = calendar.candidate_from_effective_date_prose(other_source, candidate_id="calendar:boolean-trigger")
+    other_sidecar = _composed_declaration(other)
+    assert other_sidecar["canonical_to_source_statement_index"] == [0, 1]
+    trigger = other_sidecar["formulas"][1]["temporal"]["trigger"]
+    trigger["expression"] = {"op": "not", "operand": trigger["expression"]}
+
+    multiple = calendar.candidate_from_effective_date_prose(
+        later_norm + "\n" + _COMPOSED_SOURCE, candidate_id="calendar:two-rules")
+    multiple_sidecar = _composed_declaration(multiple)
+    assert multiple_sidecar["canonical_to_source_statement_index"] == [1, 0]
+
+    build = tmp_path / "build"
+    receipt = gate.build_qualified_legal(
+        [{"candidate": row, "interpretation": sidecar}, {"candidate": other, "interpretation": other_sidecar},
+         {"candidate": multiple, "interpretation": multiple_sidecar}],
+        toolchain=toolchain, lake_executable=lake, output_directory=build, retain_compiled_modules=True,
+    ).to_dict()
+    assert receipt["build_passed"] and receipt["manifest_coverage_passed"]
+    assert receipt["compiled_module_artifacts_retained"] is True
+    artifacts = {
+        path.relative_to(build / "compiled").as_posix(): path.read_bytes()
+        for path in (build / "compiled").rglob("*") if path.is_file()
+    }
+    assert set(artifacts) == {
+        ".lake/build/lib/lean/" + module.replace(".", "/") + ".olean" for module in receipt["compiled_modules"]
+    }
+    assert {path: hashlib.sha256(raw).hexdigest() for path, raw in artifacts.items()} == receipt["artifact_sha256"]
+    # Any successful inverse after this point has only the compiled modules
+    # and their selected identities, even though the forward build kept text.
+    rmtree(build)
+    result = gate.readback_compiled_calendar(artifacts, expected_artifact_sha256=receipt["artifact_sha256"],
+                                             lake_executable=lake, toolchain=toolchain)
+    assert result["status"] == "partial"
+    assert result["source_text_staged"] is False
+    assert result["source_semantics_verified"] is False
+    assert result["proof_authority"] is False
+    assert result["admitted"] is False
+    observation = result["execution"]["observation"]
+    equivalence = result["execution"]["equivalence"]
+    assert len(set(equivalence["axiom_free_theorems"])) == len(equivalence["axiom_free_theorems"]) == 3
+    for operation in (observation, equivalence):
+        assert operation["returncode"] == 0
+        assert operation["lifecycle"]["leader_reaped"] and operation["lifecycle"]["cleanup_confirmed"]
+    reconstructed, refused, both = result["rows"]
+    assert reconstructed["module"] == "LegalCalendar.Candidate0000"
+    assert reconstructed["status"] == "reconstructed" and reconstructed["reason"] is None
+    assert reconstructed["formula_count"] == 1
+    normalized = _COMPOSED_SOURCE.replace('"record"', '"récord"', 1).replace('"requested"', '"application_submitted"', 1)
+    assert reconstructed["normalized_prose"] == normalized
+    assert reconstructed["typed_ir"] == compile_extended(normalized, profile=EFFECTIVE_DATE_PROSE_PROFILE).to_dict()
+    assert refused["module"] == "LegalCalendar.Candidate0001"
+    assert refused["status"] == "unsupported" and refused["reason"]
+    assert refused["normalized_prose"] is None and refused["typed_ir"] is None
+    assert both["module"] == "LegalCalendar.Candidate0002"
+    assert both["status"] == "reconstructed" and both["formula_count"] == 2
+    normalized_both = _COMPOSED_SOURCE + "\n" + later_norm
+    assert both["normalized_prose"] == normalized_both
+    assert both["typed_ir"] == compile_extended(normalized_both, profile=EFFECTIVE_DATE_PROSE_PROFILE).to_dict()
+    # A self-consistent subset of the files and digests still cannot satisfy
+    # the complete import inventory of the compiled aggregate.
+    omitted = ".lake/build/lib/lean/LegalCalendar/Candidate0002.olean"
+    incomplete_artifacts = {path: raw for path, raw in artifacts.items() if path != omitted}
+    incomplete_identities = {path: sha for path, sha in receipt["artifact_sha256"].items() if path != omitted}
+    with pytest.raises(RuntimeError, match=r"ReadCalendar\.lean"):
+        gate.readback_compiled_calendar(
+            incomplete_artifacts, expected_artifact_sha256=incomplete_identities,
+            lake_executable=lake, toolchain=toolchain,
+        )
+
+
+@pytest.mark.parametrize(("mutation", "reason"), [
+    ("changed_bytes", "SHA-256 differs"),
+    ("unselected_artifact", "exact compiled calendar artifact inventory"),
+    ("missing_aggregate", "exact compiled calendar artifact inventory"),
+    ("source_path", "exact compiled calendar artifact inventory"),
+])
+def test_calendar_readback_refuses_unbound_or_noncompiled_artifacts_before_launch(monkeypatch, mutation, reason):
+    prefix = ".lake/build/lib/lean/"
+    aggregate = prefix + "LegalCalendar.olean"
+    candidate_module = prefix + "LegalCalendar/Candidate0000.olean"
+    artifacts = {
+        aggregate: b"fixture aggregate",
+        prefix + "LegalCalendar/Prelude.olean": b"fixture prelude",
+        candidate_module: b"fixture candidate",
+    }
+    if mutation == "missing_aggregate":
+        del artifacts[aggregate]
+    elif mutation == "source_path":
+        artifacts[prefix + "LegalCalendar/Source.lean"] = b"unexpected source"
+    identities = {path: hashlib.sha256(raw).hexdigest() for path, raw in artifacts.items()}
+    if mutation == "changed_bytes":
+        artifacts[candidate_module] += b" altered"
+    elif mutation == "unselected_artifact":
+        del identities[candidate_module]
+
+    def unexpected_toolchain(*args, **kwargs):
+        pytest.fail("unbound artifact reached the native toolchain")
+
+    monkeypatch.setattr(gate.old, "_installed_toolchain", unexpected_toolchain)
+    with pytest.raises(ValueError, match=reason):
+        gate.readback_compiled_calendar(artifacts, expected_artifact_sha256=identities,
+                                        lake_executable="/unused/lake", toolchain="leanprover/lean4:v4.34.1")
 
 
 @pytest.mark.parametrize(("source", "modality"), [

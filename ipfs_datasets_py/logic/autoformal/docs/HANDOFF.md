@@ -5915,6 +5915,51 @@ fixtures with all statutory review and release boundaries intact.
 [Qualification](/tmp/LegalIR-8bd2-effective-date-routing-KbnkvPdN/actual-current-effective-date-routing-310-native2-closed.json)
 
 
+### Read back compiled calendar rules
+
+Pass `retain_compiled_modules=True` and a fresh `output_directory` to
+`legal_calendar_lake.build_qualified_legal`. On success the output directory
+contains each relative path from the receipt's `artifact_sha256` under
+`compiled/`. Keep the successful build receipt and select its digests
+independently when handing the bytes to another worker.
+
+```python
+from ipfs_datasets_py.logic.autoformal.legal_calendar_lake import readback_compiled_calendar
+
+pins = trusted_build_receipt["artifact_sha256"]
+artifacts = {
+    path: (build_directory / "compiled" / path).read_bytes()
+    for path in pins
+}
+readback = readback_compiled_calendar(
+    artifacts,
+    expected_artifact_sha256=pins,
+    lake_executable=installed_lake,
+    toolchain=trusted_build_receipt["toolchain"],
+)
+```
+
+Readback selects the complete module inventory from the compiled root and
+checks every rule in each supported module. It reconstructs named semantic
+predicates, actor and object constants, deontic modality, simple activation
+guards and waivers, inclusive effective dates, and closed event response
+windows on the Gregorian day clock. The reverse worker uses compiled Lean
+module bytes. A second Lean invocation checks the formula recovered by
+reparsing normalized prose. Modules with unsupported shapes return an
+explicit refusal and no partial clause list.
+
+The isolated integration replayed 24 previously qualified fixture modules
+through the public API. All 24 recovered the saved typed rules and normalized
+prose, and all 24 passed axiom-free equivalence. The owning suite passed
+132 tests with installed Lean 4.34.1. Its native test recovered a module
+containing two distinct rules, rejected a module with an unsupported
+second rule, and refused a reduced artifact set whose compiled root still
+imported the omitted module. The emitter can produce
+identical Lean for two source clauses that differ in temporal-clause order.
+Original wording, legal interpretation, and corpus admission require their
+own evidence.
+
+
 ### Check reviewed V2 retrieval inputs after the callback
 
 Reviewed V2 retrieval shares the V3 callback exit checks for the current
