@@ -4917,6 +4917,17 @@ identified by SHA-256 23fd9dbf4cc2ed2327c5d294f92e1ec320dcfcd9bfe6ac53884c64e432
 3e9f1b5348ccacbd5a4d969257fe7b6f37c0eaf3e842b9314b3196520fea1383 and
 fd810f1393c7887d36128162c82d25d11dce4260ed1a1899870f39cebbf95ab0.
 
+The official V2 context packet builder and validator now retain the original
+canonical inputs throughout source replay and packet assembly. Validation
+refuses late changes to the packet, independently selected occurrence or
+dependency requests. Five fictional cases reproduced late substitutions
+before the correction. All 263 selected source-context, document-view,
+sampling-handoff and source-scope cases passed after it. Three stable
+original inputs still produced byte-identical packets and validation
+results. This qualifies context custody only. The source producer identity
+changes for fresh pinned review preparations. Historical signed evidence
+retains its original identity.
+
 The retained Title 10 source replay preserved all four original requests from
 three documents and kept both tracked interpretation alternatives unselected.
 All four groups stayed pending, with 28 deferred questions, zero authenticated

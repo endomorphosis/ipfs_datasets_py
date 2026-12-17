@@ -427,3 +427,63 @@ assert not any(m in sys.modules for m in ('torch', 'transformers', 'tensorflow')
         timeout=30,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("changed", ["selector", "packet", "dependency_requests"])
+def test_v2_validation_refuses_context_inputs_replaced_during_source_replay(
+    source_inputs, changed
+):
+    report, raw, inputs, _, last = source_inputs
+    first_selector = selector(source_inputs)
+    offered = packet(source_inputs)
+    dependency_requests = requests()
+    if changed == "selector":
+        offered = contexts.build_context_packet_v2(report, raw, **last, **inputs)
+        new_selector = selector(source_inputs, last=True)
+    elif changed == "packet":
+        offered = contexts.build_context_packet_v2(report, raw, **last, **inputs)
+        replacement_packet = packet(source_inputs)
+    else:
+        replacement_requests = deepcopy(dependency_requests)
+        replacement_requests[0]["locator"] = "Different governing-definition locator"
+        offered = packet(source_inputs, replacement_requests)
+    replay = views.validate_official_document_view
+    replayed = []
+
+    def replace_after_replay(*args, **kwargs):
+        checked = replay(*args, **kwargs)
+        replayed.append(checked["status"])
+        if changed == "selector":
+            first_selector.clear()
+            first_selector.update(new_selector)
+        elif changed == "packet":
+            offered.clear()
+            offered.update(replacement_packet)
+        else:
+            dependency_requests[:] = replacement_requests
+        return checked
+
+    with patch.object(views, "validate_official_document_view", replace_after_replay):
+        with pytest.raises(ValueError, match="inputs changed during"):
+            validation(offered, source_inputs, dependency_requests, first_selector)
+    assert replayed == ["comparison_view_extracted"]
+
+
+@pytest.mark.parametrize("stage", ["source_replay", "packet_assembly"])
+def test_v2_builder_refuses_dependency_request_replacement(source_inputs, stage):
+    supplied = requests()
+    target = views if stage == "source_replay" else contexts
+    name = "validate_official_document_view" if stage == "source_replay" else "_build_packet"
+    operation = getattr(target, name)
+    calls = []
+
+    def change_after_operation(*args, **kwargs):
+        result = operation(*args, **kwargs)
+        supplied[0]["locator"] = "Different governing-definition locator"
+        calls.append(stage)
+        return result
+
+    with patch.object(target, name, change_after_operation):
+        with pytest.raises(ValueError, match="inputs changed during"):
+            packet(source_inputs, supplied)
+    assert calls == [stage]

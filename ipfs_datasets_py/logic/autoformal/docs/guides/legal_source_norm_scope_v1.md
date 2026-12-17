@@ -32,6 +32,11 @@ Independent expected hashes come from the retained input manifest. Computing new
 
 The bridge checks original request/declaration transport bytes before operation imports, replays the full sampling population, and resolves the selected source version, occurrence and context through their sealed references. The caller's `source_text` must equal the entire selected paragraph. Every source-origin anchor is mapped from local Unicode code points to exact document characters and UTF8 bytes using the original normalized view. Raw HTML offsets are a different coordinate system.
 
+The official V2 context replay commits the canonical packet, independently
+selected occurrence and dependency requests at entry. It rejects changes
+to those inputs during replay, even when two occurrences contain identical
+text. Stable inputs retain the same context packet and open obligations.
+
 This first profile preserves the sampler's original required-unavailable context observation. The scope request has empty `required_unavailable` context, partial or unassessed semantic coverage, and explicit unresolved meaning records. Coverage segments must account for every source character, including unsupported material and suffixes. Complete literal accounting is a custody/geometry check; it does not establish complete meaning or an exhaustive dependency inventory. Separate contextual nominations remain available evidence and are not applied or adjudicated by this bridge.
 
 The legacy `actor` and `object` fields carry caller-proposed lexical slot attachments. In a passive clause, placing the grammatical subject in that slot does not identify the agent performing the action. A four-slot lexical declaration is not a compositional interpretation of the law. Necessary versus sufficient approval, action coordination, direction, counting frame, purpose, pronoun referent, plural identity and applicability stay explicit unresolved issues wherever required by the caller's interpretation.
