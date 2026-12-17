@@ -479,7 +479,8 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     Captured rows must be exactly ``{id, source_text, embedding}``. Gold remains
     detached from rendering, which receives ``(predicted_ir, request_id)`` only.
     A supplied renderer is a caller-owned boundary, not authenticated model or
-    source-free behavior. The built-in opt-in renderer is deterministic and has
+    source-free behavior. Its task is reported as caller-supplied text even
+    when the returned bytes match the source. The built-in renderer is deterministic and has
     no learned prose head. Missing/duplicate/invalid outputs receive zero credit
     in all selected-row accuracy denominators, with coverage recorded separately.
     Completed candidates must match their retained lexical tokens. A selected
@@ -506,7 +507,7 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
              and (not measure_rendering_collisions or render_canonical),
              "rendering collision measurement requires explicit rendering selection")
     inverse = recompiler
-    render = renderer or _render_predicted_ir
+    render = _render_predicted_ir if renderer is None else renderer
     if rendering_profile is not None:
         _require(type(rendering_profile) is str and render_canonical and renderer is None and recompiler is None,
                  "an explicit rendering profile requires the built-in renderer and inverse")
@@ -696,6 +697,9 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
             "mean_distance_on_scored_rows": sum(scored) / len(scored) if scored else None,
             "scored_coverage_fraction": len(scored) / total,
             "mean_excludes_unrendered_and_budget_exhausted_rows": True}
+    rendering_task = "not_requested"
+    if render_canonical:
+        rendering_task = "deterministic_canonical_text" if renderer is None else "caller_supplied_text"
     scored = {"schema": SCHEMA, "corpus_pin": pin, "source_embeddings_metadata_sha256": _digest(corpus["source_embeddings"]),
         "captured_inputs_sha256": _digest(inputs), "candidate_report_sha256": _digest(report),
         "coverage": {"valid": coverage_ok, "expected_count": total, "prediction_count": len(predictions),
@@ -715,7 +719,7 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
             "scope": "global character and whitespace-token Levenshtein cells; exhausted distances stay null"},
         "edit_metrics": edits,
         "surface_information": _collisions(gold), "rows": results,
-        "rendering_task": "deterministic_canonical_text" if render_canonical else "not_requested",
+        "rendering_task": rendering_task,
         "renderer_boundary": "detached_predicted_ir_and_non_source_request_id_only" if render_canonical else None,
         "renderer_is_caller_supplied": renderer is not None, "renderer_behavior_authenticated": False,
         "renderer_uses_model": False if render_canonical and renderer is None else None,

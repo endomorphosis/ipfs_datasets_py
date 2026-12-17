@@ -5379,6 +5379,8 @@ The cache treats unrepresentable duration values and nonfinite totals as cache m
 
 ## Evidence621 — Unambiguous modal polarity in source-withheld prose
 
+Reverse evaluation reports built-in canonical rendering under its deterministic route. Text returned by a supplied renderer has a separate route label, including when the renderer reproduces the original words. Literal UTF-8 recovery and structure after reparsing remain separately measured.
+
 Leading action negation in an opaque atom now abstains with an explicit action diagnostic. Before the change, an obligation using not_file emitted the same controlled sentence as an explicit prohibition. The existing inverse read that sentence as a prohibition. [Exact qualification evidence](/tmp/Guide620-current-verified-integration-ut8jf6gp/actual-composed-qualification-Evidence621.json)
 
 

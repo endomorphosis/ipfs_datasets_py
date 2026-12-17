@@ -114,6 +114,34 @@ def test_rendering_and_surface_collision_are_separate_from_perfect_ir(bundle):
     assert result["renderer_uses_model"] is None
 
 
+@pytest.mark.parametrize("truthy", [True, False], ids=["ordinary", "falsey"])
+def test_callback_copying_distinct_originals_is_not_canonical_rendering(bundle, truthy):
+    originals = [row["source_text"] for row in bundle["corpus"]["rows"]]
+    retained_text = iter(originals)
+    seen = []
+
+    class Renderer:
+        def __bool__(self):
+            return truthy
+
+        def __call__(self, predicted, request_id):
+            seen.append((clone(predicted), request_id))
+            return {"status": "rendered", "text": next(retained_text), "reason": None}
+
+    result = score(bundle, render_canonical=True, renderer=Renderer(), recompile_rendered=True,
+                   recompiler=lambda text, request_id: _recompiled())
+
+    assert seen == [(rule(), "legal-original-text-roundtrip")] * 2
+    assert len(set(originals)) == 2
+    assert result["counts"]["exact_original_utf8"] == 2
+    assert result["surface_information"]["semantic_ir_only_single_output_exact_source_ceiling_count"] == 1
+    assert result["prose_recompilation"]["counts"]["exact_reference_ir"] == 2
+    assert result["prose_recompilation"]["hidden_source_or_target_copying_ruled_out"] is False
+    assert result["retained_source_restoration_evaluated"] is False
+    assert result["renderer_behavior_authenticated"] is False
+    assert result["rendering_task"] == "caller_supplied_text"
+
+
 def test_renderer_gets_only_detached_predicted_ir_and_constant_non_source_id(bundle):
     before = raw((bundle["pin"], bundle["inputs"], bundle["report"], bundle["corpus"]))
     calls = []
@@ -1658,6 +1686,7 @@ def test_rendering_collision_and_quoted_prose_preserve_complete_literal_slots(bu
     for field in ("renderer_is_caller_supplied", "renderer_uses_model", "model_inference_executed_by_scorer",
             "retained_source_restoration_evaluated", "semantic_correctness_qualified", "proof_authority"):
         assert quoted[field] is False
+    assert quoted["rendering_task"] == "deterministic_canonical_text"
     assert cycle["native_compiler_or_model_execution_authenticated"] is False
     assert cycle["semantic_equivalence"] is cycle["legal_source_faithfulness"] is cycle["proof_validity"] is None
 
