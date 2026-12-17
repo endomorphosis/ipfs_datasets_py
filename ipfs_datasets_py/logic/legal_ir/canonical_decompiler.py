@@ -214,24 +214,35 @@ def _require_unambiguous_predicate_exception(action: str, object_surface: str) -
             )
 
 
-def _require_unambiguous_subject_to(sentence: str, parts: list[tuple[str, str]]) -> None:
-    """Refuse an opaque phrase that recompilation extracts as a condition."""
-    if "subject to" not in sentence.casefold():
-        return
+def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str, str]]) -> None:
+    """Refuse a condition or exception introduced by an opaque predicate."""
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        extract_condition_details,
+        extract_exception_details,
+    )
 
-    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_condition_details
-
-    for clause in extract_condition_details(sentence):
-        if clause["clause_type"] != "subject_to":
-            continue
+    conditions = {"when", "whenever", "where", "provided_that", "subject_to", "in_case"}
+    exceptions = {"absent", "excluding", "other_than", "with_exception_of"}
+    clauses = [
+        *((clause, "condition") for clause in extract_condition_details(sentence)
+          if clause["clause_type"] in conditions),
+        *((clause, "exception") for clause in extract_exception_details(sentence)
+          if clause["clause_type"] in exceptions),
+    ]
+    for clause, qualifier in clauses:
+        kind = clause["clause_type"]
         offset = clause["clause_span"][0]
         start = 0
         for facet, surface in parts:
             end = start + len(surface)
             if start <= offset < end:
-                raise _UnsupportedQualifierSurface(
-                    facet, "subject_to", message="opaque subject-to clause requires a separate typed condition",
-                )
+                # "Subject to" also changes the scope of already typed clauses.
+                if kind == "subject_to" or facet in {"actor", "action", "object"}:
+                    cue = kind.replace("_", "-")
+                    raise _UnsupportedQualifierSurface(
+                        facet, kind, message=f"opaque {cue} clause requires a separate typed {qualifier}",
+                    )
+                break
             start = end + 1
 
 
@@ -356,7 +367,7 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
     rendered = uppercase_initial + sentence[1:] + "."
     # An action ending in punctuation can split from the following object.
     _require_sentence_count(rendered, 1)
-    _require_unambiguous_subject_to(sentence + ".", parts)
+    _require_unambiguous_clause_boundaries(rendered, parts)
     return rendered
 
 
