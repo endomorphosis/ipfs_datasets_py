@@ -695,6 +695,116 @@ def test_external_benchmark_requires_each_cited_provision_in_one_split_cluster()
     assert evaluate_external_legal_expert_benchmark([both], [_prediction(both)]).accepted
 
 
+@pytest.mark.parametrize("change", [
+    {"source_id": "fictional-different-revision"},
+    {"source_document_id": "fictional-different-revision"},
+    {"jurisdiction": "fictional-other-jurisdiction"},
+    {"url": "https://example.invalid/different-release"},
+    {"span": {"start": 1, "end": 151}},
+    {"source_span": {"start": False, "end": 151}},
+], ids=["source", "source-alias", "jurisdiction", "url", "span", "typed-offset-alias"])
+def test_external_benchmark_citation_claim_must_match_its_source_anchor(change):
+    packet, control = _packets()
+    anchor = packet.citations[0].to_dict()
+    prediction = {**_prediction(packet), "citations": [{**anchor, **change}]}
+
+    result, retained = evaluate_external_legal_expert_benchmark(
+        [packet, control], [prediction, _prediction(control)],
+    ).packet_results
+
+    assert not result.accepted
+    assert result.scores["citations"] == 0.0
+    assert result.block_reasons == ("missing_required_citation", "citation_provenance_mismatch")
+    assert retained.accepted
+
+
+def test_external_benchmark_accepts_matching_citation_provenance_aliases():
+    packet = _packets()[0]
+    anchor = packet.citations[0]
+    claim = {
+        "text": anchor.citation,
+        "source_document_id": anchor.source_id,
+        "jurisdiction": anchor.jurisdiction,
+        "source_url": anchor.url,
+        "source_span": dict(reversed(tuple(anchor.span.items()))),
+    }
+    prediction = {**_prediction(packet), "citation": claim}
+    del prediction["citations"]
+    assert evaluate_external_legal_expert_benchmark([packet], [prediction]).accepted
+
+
+@pytest.mark.parametrize("separate_alias", [False, True], ids=["same-list", "singular-alias"])
+def test_external_benchmark_matching_citation_cannot_clear_conflicting_provenance(separate_alias):
+    packet = _packets()[0]
+    anchor = packet.citations[0].to_dict()
+    wrong_source = {**anchor, "source_id": "fictional-different-source"}
+    prediction = {**_prediction(packet), "citations": [anchor]}
+    if separate_alias:
+        prediction["citation"] = wrong_source
+    else:
+        prediction["citations"].append(wrong_source)
+
+    result = evaluate_external_legal_expert_benchmark([packet], [prediction]).packet_results[0]
+
+    assert not result.accepted
+    assert result.scores["citations"] == 1.0
+    assert result.block_reasons == ("citation_provenance_mismatch",)
+
+
+def test_external_benchmark_citation_label_cannot_hide_a_conflicting_text_alias():
+    packet = _packets()[0]
+    anchor = packet.citations[0].to_dict()
+    concealed = {"citation": "Fictional Procedure Act 99", "text": anchor["citation"],
+                 "source_id": "fictional-different-source"}
+    prediction = {**_prediction(packet), "citations": [anchor, concealed]}
+
+    result = evaluate_external_legal_expert_benchmark([packet], [prediction]).packet_results[0]
+
+    assert not result.accepted
+    assert result.scores["citations"] == 1.0
+    assert result.block_reasons == ("citation_provenance_mismatch",)
+
+
+def test_external_benchmark_accepts_equivalent_citation_label_aliases():
+    packet = _packets()[0]
+    anchor = packet.citations[0].to_dict()
+    prediction = {**_prediction(packet), "citations": [{**anchor, "text": "5 USC § 552a (e)(4)"}]}
+    assert evaluate_external_legal_expert_benchmark([packet], [prediction]).accepted
+
+
+@pytest.mark.parametrize("difference", ["source", "span"])
+def test_external_benchmark_keeps_distinct_anchors_for_one_citation_label(difference):
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    first = packet.citations[0]
+    change = {"source_id": "fictional-second-release"} if difference == "source" else {
+        "span": {"start": 1, "end": first.span["end"]},
+    }
+    second = replace(first, **change)
+    selected = replace(packet, citations=(first, second))
+    prediction = _prediction(packet)
+
+    unbound = evaluate_external_legal_expert_benchmark([selected], [prediction]).packet_results[0]
+    assert not unbound.accepted
+    assert unbound.scores["citations"] == 0.0
+
+    prediction["citations"] = [first.to_dict()]
+    partial = evaluate_external_legal_expert_benchmark([selected], [prediction]).packet_results[0]
+    assert not partial.accepted
+    assert partial.scores["citations"] == 0.5
+    anchors = partial.detail["citations"]["repeated_label_anchors"]
+    assert [(row["source_id"], row["span"], row["matched"]) for row in anchors] == [
+        (first.source_id, first.span, True),
+        (second.source_id, second.span, False),
+    ]
+
+    prediction["citations"].append(second.to_dict())
+    assert evaluate_external_legal_expert_benchmark([selected], [prediction]).accepted
+
+    repeated = replace(packet, citations=(first, first))
+    assert evaluate_external_legal_expert_benchmark([repeated], [_prediction(packet)]).accepted
+
 
 @pytest.mark.parametrize(
     ("required", "output", "accepted"),

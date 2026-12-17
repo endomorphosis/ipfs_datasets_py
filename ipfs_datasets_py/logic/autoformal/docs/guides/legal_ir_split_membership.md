@@ -81,6 +81,15 @@ obligation matching and semantic comparison therefore use the same answer.
 A missing prediction still counts against the selected population. Keep the
 original source text intact, including trailing whitespace on typed packets.
 
+When a prediction reports a citation's source ID, jurisdiction, URL
+or span, each reported value must agree with the selected reference.
+A matching row cannot clear a conflicting declaration for that label.
+A row supplying both `citation` and `text` must identify the same
+citation in each field.
+A label by itself can match an unambiguous reference. If the selected
+packet repeats a label for different sources or spans, provide enough
+provenance to identify each reference separately.
+
 Give each expected proof obligation a unique ID. The evaluator reports a
 conflict when a declaration on the prediction or its selected candidate IR
 gives that ID a different statement or family. A duplicate matching claim

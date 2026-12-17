@@ -48,6 +48,12 @@ _ADJUDICATION_STATUSES: Final = frozenset(
     {"accepted", "adjudicated", "expert_authored", "reviewed"}
 )
 _TRAINING_BLOCKED_OPERATIONS: Final = frozenset({TRAINING_OPERATION, HPARAM_SELECTION_OPERATION})
+_CITATION_PROVENANCE_FIELDS: Final = {
+    "source_id": ("source_id", "source_document_id"),
+    "jurisdiction": ("jurisdiction",),
+    "url": ("url", "source_url"),
+    "span": ("span", "source_span"),
+}
 
 
 class LegalIRExternalBenchmarkError(ValueError):
@@ -889,34 +895,87 @@ def _citation_score(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any],
 ) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
-    predicted = _prediction_citation_identities(prediction)
-    required = tuple(
-        dict.fromkeys(_citation_identity(citation.citation) for citation in packet.citations)
-    )
-    matched = tuple(identity for identity in required if identity in predicted)
-    score = len(matched) / len(required) if required else 1.0
-    missing = tuple(identity for identity in required if identity not in predicted)
-    return (
-        score,
-        {"matched": list(matched), "missing": list(missing), "required": list(required)},
-        ("missing_required_citation",) if missing else (),
-    )
+    required = {}
+    by_label = {}
+    for citation in packet.citations:
+        label = _citation_identity(citation.citation)
+        fields = {
+            name: _citation_value_key(getattr(citation, name))
+            for name in _CITATION_PROVENANCE_FIELDS
+        }
+        key = (label, *fields.values())
+        if key not in required:
+            required[key] = (citation, fields)
+            by_label.setdefault(label, []).append(key)
+
+    matched = set()
+    conflicts = set()
+    for label, claimed_fields, conflicting_labels in _prediction_citation_claims(prediction):
+        anchors = by_label.get(label)
+        if not anchors:
+            continue
+        if conflicting_labels:
+            conflicts.add(label)
+            continue
+        candidates = [
+            key for key in anchors
+            if all(value is not None and value == required[key][1][name]
+                   for name, value in claimed_fields)
+        ]
+        if len(candidates) == 1:
+            matched.add(candidates[0])
+        elif not candidates and claimed_fields:
+            conflicts.add(label)
+
+    missing = [key[0] for key in required if key not in matched]
+    detail = {
+        "matched": [key[0] for key in required if key in matched],
+        "missing": missing,
+        "required": [key[0] for key in required],
+    }
+    if len(by_label) != len(required):
+        detail["repeated_label_anchors"] = [
+            {"citation": citation.citation, "source_id": citation.source_id,
+             "jurisdiction": citation.jurisdiction, "url": citation.url,
+             "span": dict(citation.span), "matched": key in matched}
+            for key, (citation, _) in required.items() if len(by_label[key[0]]) > 1
+        ]
+    blocks = []
+    if missing:
+        blocks.append("missing_required_citation")
+    if conflicts:
+        detail["provenance_mismatches"] = sorted(conflicts)
+        blocks.append("citation_provenance_mismatch")
+    return len(matched) / len(required) if required else 1.0, detail, tuple(blocks)
 
 
-def _prediction_citation_identities(prediction: Mapping[str, Any]) -> set[str]:
-    raw = prediction.get("citations") or prediction.get("citation") or ()
-    values: list[str] = []
-    if isinstance(raw, Mapping):
-        values.extend(_strings(raw.get("citation") or raw.get("text")))
-    elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)):
-        for item in raw:
-            if isinstance(item, Mapping):
-                values.extend(_strings(item.get("citation") or item.get("text")))
-            else:
-                values.extend(_strings(item))
-    else:
-        values.extend(_strings(raw))
-    return {_citation_identity(item) for item in values} - {""}
+def _citation_value_key(value: Any) -> str | None:
+    # JSON comparison preserves offset types such as 0 versus False.
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        return None
+
+
+def _citation_labels(value: Any) -> set[str]:
+    return {_citation_identity(item) for item in _strings(value)} - {""}
+
+
+def _prediction_citation_claims(prediction: Mapping[str, Any]):
+    for raw in (prediction.get("citations"), prediction.get("citation")):
+        rows = raw if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)) else (raw,)
+        for item in rows:
+            fields = _mapping(item)
+            labels = _citation_labels(fields.get("citation") if isinstance(item, Mapping) else item)
+            aliases = _citation_labels(fields.get("text"))
+            conflicting_labels = bool(labels and aliases and labels != aliases)
+            provenance = tuple(
+                (name, _citation_value_key(fields[alias]))
+                for name, aliases in _CITATION_PROVENANCE_FIELDS.items()
+                for alias in aliases if alias in fields
+            )
+            for label in labels | aliases:
+                yield label, provenance, conflicting_labels
 
 
 def _proof_score(

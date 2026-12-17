@@ -7421,3 +7421,16 @@ Five regression cases reproduced the defect and the reported-empty
 control passed. After the fix, the two owning modules passed 487 local
 tests. The comparisons use reported scenarios and supply no independent
 execution or legal review of those scenarios.
+
+## Bind reported citations to their selected source anchors
+
+The external evaluator previously accepted a correct citation label
+with a different source, jurisdiction, URL or span. It also counted
+one label as full coverage of distinct source anchors. A cited label
+now earns credit for one unambiguous reference whose reported
+provenance agrees. Conflicting declarations for a required label
+block acceptance, and the result identifies separately matched
+anchors when a label repeats. This compares reported citations to
+the selected packet. Eleven false acceptances reproduced before the fix.
+The local suites passed 691 evaluation, semantic scoring, split and
+promotion cases.
