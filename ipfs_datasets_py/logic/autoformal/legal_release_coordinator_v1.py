@@ -397,7 +397,9 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
     import pyarrow.parquet as pq
     from . import corpus_contracts as contracts, legal_corpus_definition_use_lake_v2 as wire
     from ...processors.legal_data import uscode_hf_release as hf
-    from ...processors.legal_data.uscode_release_schema import AdmissionStatus
+    from ...processors.legal_data.uscode_release_schema import (
+        AdmissionStatus, UscodeReleaseSchemaError, validate_entry_cid,
+    )
 
     # The opening byte closure already validated the complete package and
     # joined its metadata to the independent coordinate request.
@@ -440,9 +442,13 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
                         type(payload_id) is not str or payload_id not in selected_ids
                     ):
                         continue
+                    try:
+                        canonical_entry_cid = validate_entry_cid(entry_cid)
+                    except UscodeReleaseSchemaError as exc:
+                        raise ReleaseCoordinatorError(error + ": invalid entry CID") from exc
+                    _need(canonical_entry_cid == entry_cid, error + ": invalid entry CID")
                     _need(row["family"] == body.get("family") == "corpus"
                           and hashlib.sha256(raw).hexdigest() == row["record_sha256"]
-                          and type(entry_cid) is str and bool(entry_cid)
                           and body.get("entry_cid") == entry_cid
                           and payload_id == row["legal_id"]
                           and type(body.get("source_cid")) is str, error)

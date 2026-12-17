@@ -1172,7 +1172,7 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                 **source_options, **control["kwargs"])
 
     corpus_rows = [dict(entry_cid=(unit["source_version"]["raw_artifact"]["cid"]
-                        if material["official_dual_view"] else law["ipfs_cid"]),
+                        if material["official_dual_view"] else cid("viewer-entry:" + law["ipfs_cid"])),
         legal_id=document["legal_id"], text=law["text"],
         source_cid=unit["source_version"]["raw_artifact"]["cid"],
         release_point=hf.DEFAULT_APPROVED_RELEASE_POINT)
@@ -1181,6 +1181,16 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         corpus_rows[0]["text"] += "\nA different fictional viewer text."
     elif packaged_corpus_variant == "wrong-source":
         corpus_rows[0]["source_cid"] = cid("unrelated-fictional-viewer-source")
+    elif packaged_corpus_variant in ("positional-entry-cid", "mutable-entry-cid", "invalid-entry-cid"):
+        corpus_rows[0]["entry_cid"] = {
+            "positional-entry-cid": "row-12",
+            "mutable-entry-cid": "main",
+            "invalid-entry-cid": "not-a-content-digest",
+        }[packaged_corpus_variant]
+    elif packaged_corpus_variant == "noncanonical-entry-cid":
+        entry_cid = corpus_rows[0]["entry_cid"]
+        corpus_rows[0]["entry_cid"] = entry_cid.upper()
+        assert entry_cid != corpus_rows[0]["entry_cid"]
     elif packaged_corpus_variant == "wrong-release-point":
         corpus_rows[0]["release_point"] = "us/pl/117/263"
     elif packaged_corpus_variant == "mutable-release-point":
@@ -4760,6 +4770,21 @@ def test_physical_v4_viewer_corpus_may_include_unselected_sources(physical_closu
     context = control["preparation"].to_dict()["physical_context"]
     assert context["physical_source_bindings"]["counts"]["reviewed_units"] == 3
     assert context["native_execution_performed"] is context["release_ready"] is False
+
+
+@pytest.mark.parametrize("variant", [
+    "positional-entry-cid", "mutable-entry-cid", "invalid-entry-cid", "noncanonical-entry-cid",
+])
+def test_physical_v4_requires_durable_selected_viewer_entry_cid(physical_closure_material_v3, variant):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    request = reviewed_physical_whole_norm_control_v2(
+        physical_closure_material_v3, packaged_corpus_variant=variant, derive_realization=False,
+    )
+    with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ.*invalid entry CID"):
+        release.validate_uscode_release_closure_v4(
+            request["physical_request_raw"], expected_request_sha256=request["physical_request_sha256"],
+        )
 
 
 @pytest.mark.parametrize("variant", [
