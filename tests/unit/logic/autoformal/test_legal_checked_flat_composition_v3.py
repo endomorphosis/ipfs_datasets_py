@@ -169,3 +169,143 @@ def test_numeric_alias_cannot_replace_boolean_authority():
     with pytest.raises(ValueError, match='authoritative regeneration'):
         checked.validate_checked_flat(report, source, plan, predictions,
             expected_plan_sha256=plan['plan_sha256'])
+
+
+def _copy_facet(prediction, text, field, atoms, *, start=0):
+    atoms = sorted(atoms)
+    if isinstance(prediction['rule'][field], str):
+        atom, = atoms
+        prediction['rule'][field] = atom
+    else:
+        prediction['rule'][field] = atoms
+    pointers = []
+    for atom in atoms:
+        begin = text.index(atom, start)
+        pointers.append({'char_start': begin, 'char_end': begin + len(atom)})
+    prediction['attachments'][field] = pointers
+
+
+def _assert_predicted_facet_deferral(report, positive, expected_mismatches):
+    assert positive['status'] == 'composed'
+    assert report['status'] == 'deferred'
+    assert report['reason'] == 'predicted_normative_facets_differ_from_recognized_source'
+    assert report['composition'] is report['canonical_ir'] is None
+    assert report['source_only_dependency_check'] is True
+    assert report['dependency_evidence'] == positive['dependency_evidence']
+    assert report['dependency_evidence']['allows_flat_composition'] is True
+    if 'predicted_facet_mismatches' in report:
+        assert report['predicted_facet_mismatches'] == expected_mismatches
+
+
+@pytest.mark.parametrize(
+    'text,modality,conditions,exceptions,time_inside_atom',
+    [
+        ('Registry shall file if the permit is active.', 'O', ('the permit is active',), (), False),
+        ('Unless the permit is inactive, Registry may file.', 'P', (), ('the permit is inactive',), False),
+        ('Registry shall not file if the zoning permit is active when the appeal expires '
+         'unless the district is exempt unless the board is inactive.',
+         'F', ('the zoning permit is active', 'the appeal expires'),
+         ('the district is exempt', 'the board is inactive'), False),
+        ('Registry is permitted to file when the notice arrives before 2099-01-01.',
+         'P', ('the notice arrives before 2099-01-01',), (), True),
+    ],
+    ids=('local-condition', 'prefix-waiver', 'canonical-sort', 'time-within-condition'),
+)
+def test_exact_local_facets_preserve_the_complete_composition(
+        text, modality, conditions, exceptions, time_inside_atom):
+    source, plan, predictions = example(text)
+    predictions[0]['rule']['modality'] = modality
+    _copy_facet(predictions[0], text, 'conditions', conditions)
+    _copy_facet(predictions[0], text, 'exceptions', exceptions)
+    report = invoke(source, plan, predictions)
+    assert report['status'] == 'composed'
+    expected = composition.compose_rule_list(plan, predictions, expected_plan_sha256=plan['plan_sha256'])
+    assert report['composition'] == expected
+    assert report['canonical_ir']['rules'] == [predictions[0]['rule']]
+    kinds = {edge['kind'] for edge in report['dependency_evidence']['dependency_edges']}
+    assert ('time_inside_atom' in kinds) is time_inside_atom
+    assert report['canonical_ir']['rules'][0]['temporal'] == []
+    assert checked.validate_checked_flat(report, source, plan, predictions,
+        expected_plan_sha256=plan['plan_sha256'])
+
+
+@pytest.mark.parametrize(
+    'cue,facet,mutation,fields',
+    [
+        ('if', 'conditions', 'omit', ['conditions']),
+        ('unless', 'exceptions', 'omit', ['exceptions']),
+        ('if', 'conditions', 'move', ['conditions', 'exceptions']),
+        ('unless', 'exceptions', 'move', ['conditions', 'exceptions']),
+    ],
+    ids=('drop-condition', 'drop-waiver', 'condition-as-waiver', 'waiver-as-condition'),
+)
+def test_v3_defers_omitted_or_reclassified_local_atoms(cue, facet, mutation, fields):
+    atom = 'the permit is active'
+    text = f'Registry shall file {cue} {atom}.'
+    source, plan, predictions = example(text)
+    _copy_facet(predictions[0], text, facet, (atom,))
+    positive = invoke(source, plan, predictions)
+    broken = deepcopy(predictions)
+    _copy_facet(broken[0], text, facet, ())
+    if mutation == 'move':
+        other = 'exceptions' if facet == 'conditions' else 'conditions'
+        _copy_facet(broken[0], text, other, (atom,))
+    report = invoke(source, plan, broken)
+    _assert_predicted_facet_deferral(report, positive, [{'clause_id': 'one', 'fields': fields}])
+    assert checked.validate_checked_flat(report, source, plan, broken,
+        expected_plan_sha256=plan['plan_sha256'])
+
+
+def test_quote_occurrence_cannot_stand_in_for_same_text_as_the_local_condition():
+    atom = 'the notice arrives'
+    text = f'Registry shall file "{atom}" when {atom}.'
+    source, plan, predictions = example(text)
+    _copy_facet(predictions[0], text, 'object', (atom,))
+    _copy_facet(predictions[0], text, 'conditions', (atom,), start=text.index(' when '))
+    positive = invoke(source, plan, predictions)
+    broken = deepcopy(predictions)
+    broken[0]['rule']['object'] = ''
+    broken[0]['attachments']['object'] = []
+    _copy_facet(broken[0], text, 'conditions', (atom,))
+    report = invoke(source, plan, broken)
+    _assert_predicted_facet_deferral(report, positive, [{'clause_id': 'one', 'fields': ['conditions']}])
+
+
+def test_first_rule_condition_cannot_substitute_for_same_condition_on_second_rule():
+    atom = 'the permit is active'
+    clause = f'Registry shall file if {atom}.'
+    text = clause + '\n' + clause
+    source = {'candidate_id': 'repeated-condition', 'source_text': text,
+              'source_sha256': composition.text_sha256(text)}
+    starts = (0, len(clause) + 1)
+    plan = composition.prepare_source_plan(source, [
+        {'clause_id': identity, 'char_start': start, 'char_end': start + len(clause),
+         'scope': deepcopy(composition.FLAT_SCOPE)}
+        for identity, start in zip(('first', 'second'), starts, strict=True)
+    ])
+    _, _, template = example(clause)
+    predictions = []
+    for row, start in zip(plan['clauses'], starts, strict=True):
+        prediction = deepcopy(template[0])
+        prediction['clause_id'] = row['clause_id']
+        for field in ('actor', 'action'):
+            _copy_facet(prediction, text, field, (prediction['rule'][field],), start=start)
+        _copy_facet(prediction, text, 'conditions', (atom,), start=start)
+        predictions.append(prediction)
+    positive = invoke(source, plan, predictions)
+    assert [pointer['clause_id'] for occurrence in positive['composition']['occurrences']
+            for pointer in occurrence['attachments']['conditions']] == ['first', 'second']
+    broken = deepcopy(predictions)
+    _copy_facet(broken[1], text, 'conditions', ())
+    report = invoke(source, plan, broken)
+    _assert_predicted_facet_deferral(report, positive, [{'clause_id': 'second', 'fields': ['conditions']}])
+
+
+def test_lexical_permission_cannot_be_emitted_as_an_obligation():
+    source, plan, predictions = example('Registry may file.')
+    predictions[0]['rule']['modality'] = 'P'
+    positive = invoke(source, plan, predictions)
+    broken = deepcopy(predictions)
+    broken[0]['rule']['modality'] = 'O'
+    report = invoke(source, plan, broken)
+    _assert_predicted_facet_deferral(report, positive, [{'clause_id': 'one', 'fields': ['modality']}])

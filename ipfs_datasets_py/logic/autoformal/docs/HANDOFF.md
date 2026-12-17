@@ -1,5 +1,33 @@
 # Current handoff
 
+## Check qualifiers before flat-rule compilation
+
+The [checked-flat composer](../legal_checked_flat_composition_v3.py)
+joins each recognized condition or waiver to the prediction's exact
+source occurrence, facet, and character offsets. It also checks the
+predicted obligation, permission, or prohibition against the recognized
+modal. Missing, added, or reassigned recognized facets defer the
+whole composition and leave no IR for the compiler. A repeated
+qualifier in another clause or a quote cannot fill a missing one.
+
+The [source-only dependency recognizer](../legal_flat_scope_dependencies_v3.py)
+defers unquoted alternatives joined by `or` or `nor` under this flat
+profile. Quoted text and exact editorial captions use their existing
+protection. Conditions containing a temporal subphrase keep that
+subphrase inside the condition. Standalone deadlines and general
+statutory scope still require their own typed interpretation.
+
+Five fictional predictions previously passed composition and built
+in Lean despite omitting or moving a qualifier, changing a modal, or
+reducing an alternative action. The updated composition deferred all
+five. Three corrected predictions built and matched independently
+stated propositions. The original short proof failed in four
+comparisons against the old mismatched compiled declarations.
+The focused suite passed 389 cases. The exact source-withheld CI
+step passed 2,418 cases locally with one skip. Hosted CI remains
+unverified.
+[Exact source, compiler, kernel, and test evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/flat-scope-attachment-validation-xdnp500f/HANDOFF-flat-scope-attachment-validation.json)
+
 ## Compose multiple independent calendar rules
 
 Use the [existing rule-list composer](../legal_rule_list_composition.py)

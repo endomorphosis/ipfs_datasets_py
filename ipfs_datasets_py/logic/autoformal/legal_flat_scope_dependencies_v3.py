@@ -28,6 +28,7 @@ CAPTION = re.compile(r'(?<!\S)Editorial[ \t]+cross-reference:[ \t]+section[ \t]+
                      rf'(?P<locator>{LOCATOR})\.(?=$|\s)', re.I)
 GOVERNED_CAPTION = re.compile(r'\b(?:under|pursuant\s+to|subject\s+to|in\s+accordance\s+with|'
                               r'as\s+(?:provided|defined)\s+(?:in|by))(?:\s+the)?\s*$', re.I)
+DISJUNCTION = re.compile(r'\b(?:or|nor)\b', re.I)
 MAX_SOURCE_BYTES = 40000
 MAX_TOKENS = 512
 MAX_NORMS = 8
@@ -299,7 +300,8 @@ def prepare_flat_scope_dependencies(source, source_plan, *, expected_plan_sha256
     captions = [p for p in structure['protected_spans'] if p['kind'] == 'editorial_cross_reference']
     quoted = [p for p in structure['protected_spans'] if p['kind'] == 'quoted_literal']
     masked = _mask(text, quoted + captions)
-    cue_findings = [_node(text, reason, *m.span()) for reason, pattern in previous_v2.UNCLASSIFIED
+    cue_patterns = (*previous_v2.UNCLASSIFIED, ('unclassified_disjunction', DISJUNCTION))
+    cue_findings = [_node(text, reason, *m.span()) for reason, pattern in cue_patterns
                     for m in pattern.finditer(masked)]
     governed = []
     for caption in captions:
@@ -322,6 +324,6 @@ def prepare_flat_scope_dependencies(source, source_plan, *, expected_plan_sha256
         previous_deferral_recovered=not old['allows_flat_composition'] and not reasons,
         monotone_veto_over_v2=False, scope_or_clause_model_changed=False,
         claim='Declared editorial-caption protection and unchanged local-predicate grammar; no verified statutory scope or source semantics.',
-        coverage_limit='Only the exact caption marker with bounded locator is protected. Governed references, malformed captions, nested norms and ambiguous qualifier/time attachment defer.')
+        coverage_limit='Only the exact caption marker with bounded locator is protected. Governed references, malformed captions, nested norms, unquoted disjunction and ambiguous qualifier/time attachment defer.')
     result['evidence_sha256'] = digest(result)
     return deepcopy(result)

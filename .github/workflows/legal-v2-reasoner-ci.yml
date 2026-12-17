@@ -769,6 +769,9 @@ jobs:
           tests/unit/logic/autoformal/test_legal_canonical_calendar.py::test_effective_calendar_checks_phrasal_qualifiers_against_their_own_statement \
           tests/unit/logic/autoformal/test_legal_rule_list_composition.py \
           --deselect tests/unit/logic/autoformal/test_legal_rule_list_composition.py::test_real_lake_recovers_each_composed_effective_event_rule_from_compiled_artifacts \
+          tests/unit/logic/autoformal/test_legal_flat_scope_dependencies_v3.py \
+          tests/unit/logic/autoformal/test_legal_checked_flat_composition_v3.py \
+          tests/unit/logic/test_evaluate_legal_flat_scope_dependencies_v3.py \
           tests/unit/logic/legal_ir/test_canonical_explicit_qualifiers.py \
           tests/unit/logic/legal_ir/test_canonical_source_grounding.py \
           tests/unit/logic/test_deontic_ir.py \

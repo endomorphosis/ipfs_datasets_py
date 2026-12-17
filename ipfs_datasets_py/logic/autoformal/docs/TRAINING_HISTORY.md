@@ -1,5 +1,34 @@
 # Training and experiment history
 
+## Refit the existing clause-boundary decoder
+
+The original local protocol used 192 training and 48 tuning documents.
+It ran 600 CPU updates and selected the step-200 checkpoint on tuning
+results. On the existing 96-document fictional benchmark, the selected
+checkpoint recovered 72 of 72 supported document boundary sets,
+including all 192 rule occurrences, and abstained on 24 of 24
+unsupported inputs. The untrained control reached 24 of 96 correct
+document decisions. A punctuation-only baseline recovered 32 of 72
+supported document boundary sets.
+
+The downstream span decoder rejected all 192 proposed rules because
+its copied facet spans overlapped. The trained path produced zero
+complete semantic documents and zero Lean builds. The span decoder
+reused a validated source-only checkpoint through the existing
+dimensional initialization with zero additional span updates.
+
+On a separate source-only panel of 20 independently authored fictional
+documents, the frozen checkpoint segmented 6 of 10 supported documents
+exactly and passed 5 of 10 unsupported documents. The current source
+dependency check deferred all five false passes and kept all six
+exact segmentations. The five deferrals covered two shared preambles,
+two quote-only modals, and one unquoted alternative action. Four
+supported documents still abstained. The new panel had no normalized
+document-text overlap with the original training, tuning, or evaluation
+sets. The corrected scorer joined the reference IDs to the retained
+source bytes after the predictions and veto decisions were frozen.
+[Training, checkpoint, and independent evaluation evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/flat-scope-attachment-validation-xdnp500f/HANDOFF-boundary-fit-and-fresh-evaluation.json)
+
 ## Composing calendar rules with frozen weights
 
 Compared each frozen width-48 encoder with and without its existing

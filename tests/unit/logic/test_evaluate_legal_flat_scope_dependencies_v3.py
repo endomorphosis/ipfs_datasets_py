@@ -71,7 +71,8 @@ def test_cache_binds_exact_predictions_and_plan_not_reference_label():
     changed['rows'][0]['composition'] = q.composition.compose_rule_list(value['source_plan'], value['clause_predictions'], expected_plan_sha256=value['source_plan_sha256'])
     third, counts = apply(changed, source, cache, evidence)
     assert counts['wrapper_calls'] == 1 and len(evidence) == 1 and len(cache) == 2
-    assert third['rows'][0]['composition']['source_rule_list'][0]['modality'] == 'P'
+    assert third['rows'][0]['composition'] is None
+    assert third['rows'][0]['reason'] == 'predicted_normative_facets_differ_from_recognized_source'
 
 
 def test_guard_receives_source_and_plan_only(monkeypatch):

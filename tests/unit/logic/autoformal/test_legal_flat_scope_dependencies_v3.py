@@ -147,3 +147,85 @@ def test_plain_source_and_inputs_are_unchanged():
     result=dep.prepare_flat_scope_dependencies(source,plan,expected_plan_sha256=plan['plan_sha256'])
     assert (source,plan)==before and result['allows_flat_composition']
     assert not result['previous_deferral_recovered']
+
+
+@pytest.mark.parametrize(('text', 'cue'), [
+    ('The Board must record, file, or index returns.', 'or'),
+    ('Élan Registry shall not index returns NOR certify copies.', 'NOR'),
+])
+def test_unquoted_disjunction_defers_single_modal_with_exact_source_offset(text, cue):
+    result = evaluate(text)
+
+    start = text.index(f' {cue} ') + 1
+    assert result['status'] == 'deferred'
+    assert not result['allows_flat_composition']
+    assert len(result['modal_nodes']) == 1
+    assert 'unclassified_disjunction' in result['reasons']
+    assert [item for item in result['unclassified_cue_findings']
+            if item['kind'] == 'unclassified_disjunction'] == [
+        {'kind': 'unclassified_disjunction', 'char_start': start,
+         'char_end': start + len(cue), 'source_text': cue}
+    ]
+
+
+def test_only_unprotected_disjunction_is_retained_in_a_two_clause_plan():
+    first = 'Registry shall publish “copy or certify”.'
+    second = 'The Board may archive abstracts or release reports.'
+    text = first + '\n' + second
+
+    result = evaluate(text, [len(first)])
+
+    start = len(first) + 1 + second.index(' or ') + 1
+    assert not result['allows_flat_composition']
+    assert len(result['modal_nodes']) == 2
+    assert 'unclassified_disjunction' in result['reasons']
+    assert [item for item in result['unclassified_cue_findings']
+            if item['kind'] == 'unclassified_disjunction'] == [
+        {'kind': 'unclassified_disjunction', 'char_start': start,
+         'char_end': start + len('or'), 'source_text': 'or'}
+    ]
+
+
+@pytest.mark.parametrize('literal', [
+    '“Record or Index, nor certify”',
+    '"Record OR Index, NOR certify"',
+])
+def test_standalone_disjunction_inside_a_quoted_literal_stays_opaque(literal):
+    result = evaluate(f'Order Registry shall publish {literal}.')
+
+    assert result['allows_flat_composition'], result['reasons']
+    assert len(result['modal_nodes']) == 1
+    assert not result['unclassified_cue_findings']
+    assert [span['source_text'] for span in result['protected_spans']
+            if span['kind'] == 'quoted_literal'] == [literal]
+
+
+def test_disjunction_spelling_inside_an_editorial_locator_stays_protected():
+    caption = 'Editorial cross-reference: section 731.9(or)(nor).'
+
+    result = evaluate(f'{caption} Order Registry shall file notice.')
+
+    assert result['allows_flat_composition'], result['reasons']
+    assert not result['unclassified_cue_findings']
+    assert len(result['explicit_caption_spans']) == 1
+    assert result['explicit_caption_spans'][0]['source_text'] == caption
+    assert result['explicit_caption_spans'][0]['locator'] == '731.9(or)(nor)'
+
+
+def test_modal_inside_a_quote_without_an_operative_rule_stays_unclassified():
+    result = evaluate('The notice reads “Registry shall file records”.')
+
+    assert not result['allows_flat_composition']
+    assert result['modal_nodes'] == []
+    assert 'segment_without_explicit_norm' in result['reasons']
+
+
+def test_shared_preamble_is_not_detached_into_independent_rule_intervals():
+    first = 'If a permit is suspended, the following apply: (1) the Board must retain reports.'
+    second = '(2) the Clerk may release abstracts.'
+
+    result = evaluate(f'{first} {second}', [len(first)])
+
+    assert not result['allows_flat_composition']
+    assert len(result['modal_nodes']) == 2
+    assert 'shared_preamble_or_unclassified_colon' in result['reasons']
