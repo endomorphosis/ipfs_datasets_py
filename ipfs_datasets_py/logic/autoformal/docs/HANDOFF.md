@@ -159,6 +159,17 @@ recovered the original component in a fresh process after fixture cleanup.
 The 20 obligations in that retained packet remain uncompiled. The fixture
 has no authority for training, corpus admission or publication.
 
+### Match the selected modal request to an observed project
+
+For LIR-14 and LIR-21, the [physical component observer](guides/legal_corpus_graph_exchange.md#compare-a-planned-modal-request-with-an-observed-physical-project)
+can correlate a separately pinned whole-norm request with its checked
+declaration and artifact. Thirty local cases cover selector, review,
+source-history and sibling evidence checks. A separate signed fictional
+replay with authored compiler records refused a substituted proposition,
+duplicate coverage and a foreign unit. These checks supplied no live
+compiler handle or proof receipt. The elaborated type and statutory
+review remain separate checks.
+
 ### Replay a signed physical project with conditional modal assumptions
 
 LIR-09, LIR-14 and LIR-21. [The physical receipt reader](guides/legal_corpus_definition_use_native_v2.md#signed-physical-applications-inside-a-permission)

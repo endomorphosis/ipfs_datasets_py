@@ -227,6 +227,23 @@ transport before decoding. The success receipt includes
 Keep the source material and review files under their existing custody.
 The optional current review can veto historical claims. A successful local
 
+### Compare a planned modal request with an observed physical project
+
+Pass `modal_planned_request` and its independently selected
+`expected_modal_request_sha256` together to
+`observe_reviewed_source_bound_native_component_v1`. Select
+`reviewed-source-use/v1` and `modal-whole-norm-definition-expansion/v1`
+with the original physical request. Supply the current review and
+independent source, packet, binary and artifact pins as usual.
+
+The observer regenerates the request from the selected definition
+and use. It checks the complete source and import lists, the selected
+declaration and its compiled module, and the declaration's empty
+axiom dependency list. Both the all-times definition and pointwise
+modal congruence remain hypotheses. A matching source proposition
+does not verify the elaborated type. The separate type check must
+compare the two premises and conclusion before proof selection.
+
 ### Check viewer and Native observations separately
 replay leaves proof, admission and publication decisions with their owners.
 
