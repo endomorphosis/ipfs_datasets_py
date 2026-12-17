@@ -304,7 +304,7 @@ def validate_definition_norm_corpus(preparation, *, candidate_inputs, expected_p
     return preparation
 
 
-def _read_files(directory, expected_names, *, maximum_files=MAX_FILES, parent_fd=None):
+def _read_files(directory, expected_names, *, maximum_files=MAX_FILES, parent_fd=None, capture_stats=False):
     """Read the closed two-level generated project without following symlinks."""
     if parent_fd is None:
         root = _path(directory)
@@ -343,7 +343,7 @@ def _read_files(directory, expected_names, *, maximum_files=MAX_FILES, parent_fd
                         _fail("unexpected or linked corpus project entry")
             if observed != expected_by_directory[name]:
                 _fail("incomplete corpus project entries")
-        total, result = 0, {}
+        total, result, file_stats = 0, {}, {}
         for name in sorted(expected_names):
             directory_name, _, basename = name.rpartition("/")
             fd = os.open(basename, flags, dir_fd=descriptors[directory_name])
@@ -357,6 +357,8 @@ def _read_files(directory, expected_names, *, maximum_files=MAX_FILES, parent_fd
                 if (_stable_stat(before) != _stable_stat(after) or _stable_stat(before) != _stable_stat(current)
                         or len(raw) != before.st_size):
                     _fail("generated file changed while reading")
+                if capture_stats:
+                    file_stats[name] = _stable_stat(before)
             total += len(raw)
             if total > MAX_PROJECT_BYTES + contracts.MAX_RECORD_BYTES:
                 _fail("complete corpus project byte bound exceeded")
@@ -370,10 +372,38 @@ def _read_files(directory, expected_names, *, maximum_files=MAX_FILES, parent_fd
                 _fail("corpus directory changed during operation")
         if parent_fd is None:
             _check_directories(root, root_fd)
-        return result
+        return (result, (directory_stats, file_stats)) if capture_stats else result
     finally:
         for fd in reversed(list(descriptors.values())):
             os.close(fd)
+
+
+def _file_group_stats_match(directory, snapshot, *, parent_fd):
+    """Recheck members read earlier without reopening any data files."""
+    directory_stats, file_stats = snapshot
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | os.O_NONBLOCK
+    descriptors = {}
+    try:
+        root_fd = os.open(directory, flags, dir_fd=parent_fd)
+        descriptors[""] = root_fd
+        for name in directory_stats:
+            if name:
+                descriptors[name] = os.open(name, flags, dir_fd=root_fd)
+        for name, before in file_stats.items():
+            dirname, _, basename = name.rpartition("/")
+            current = os.stat(basename, dir_fd=descriptors[dirname], follow_symlinks=False)
+            if _stable_stat(current) != before:
+                return False
+        for name, descriptor in descriptors.items():
+            current = os.stat(name or directory, dir_fd=root_fd if name else parent_fd, follow_symlinks=False)
+            if _stable_stat(current) != directory_stats[name] or _stable_stat(os.fstat(descriptor)) != directory_stats[name]:
+                return False
+        return True
+    except OSError:
+        return False
+    finally:
+        for descriptor in reversed(list(descriptors.values())):
+            os.close(descriptor)
 
 
 def load_definition_norm_corpus(directory, *, expected_manifest_sha256,

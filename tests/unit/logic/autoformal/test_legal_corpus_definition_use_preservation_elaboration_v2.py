@@ -1787,8 +1787,7 @@ def test_managed_modal_claim_cli_refuses_incomplete_or_rebound_custody(physical_
     assert not destination.exists() and f.calls["runner"] == 1
 
 
-def test_managed_modal_packet_refuses_member_added_during_replay(physical_modal_managed_fixture, monkeypatch):
-    f = physical_modal_managed_fixture
+def _managed_modal_terminal_replay_inputs(f):
     _, managed = _managed_modal_replay_args(f)
     report_raw, probe_raw, stdout, stderr = (
         (f.output / name).read_bytes()
@@ -1803,6 +1802,16 @@ def test_managed_modal_packet_refuses_member_added_during_replay(physical_modal_
         expected_retained_packet_sha256=probe["retained_packet_sha256"],
         expected_preparation_sha256=owner.preparation_sha256(case["prepared"]),
         expected_stdout_sha256=sha(stdout), expected_stderr_sha256=sha(stderr))
+    return (f.output, case["request"], case["files"]), {
+        "expected_managed_receipt_sha256": managed[-1],
+        "expected_probe_input_sha256": sha(probe_raw),
+        "capture_provenance": capture["provenance"],
+    }
+
+
+def test_managed_modal_packet_refuses_member_added_during_replay(physical_modal_managed_fixture, monkeypatch):
+    f = physical_modal_managed_fixture
+    args, kwargs = _managed_modal_terminal_replay_inputs(f)
     check_resources = elaboration_native._check_managed_modal_resources
 
     def add_member_after_read(*args):
@@ -1811,9 +1820,40 @@ def test_managed_modal_packet_refuses_member_added_during_replay(physical_modal_
 
     monkeypatch.setattr(elaboration_native, "_check_managed_modal_resources", add_member_after_read)
     with pytest.raises(ValueError, match="managed modal packet root changed"):
-        elaboration_native.validate_retained_managed_modal_type_capture_v2(
-            f.output, case["request"], case["files"], expected_managed_receipt_sha256=managed[-1],
-            expected_probe_input_sha256=sha(probe_raw), capture_provenance=capture["provenance"])
+        elaboration_native.validate_retained_managed_modal_type_capture_v2(*args, **kwargs)
+
+
+@pytest.mark.parametrize("change", ["root-file", "group-file", "nested-file", "nested-directory"])
+def test_managed_modal_packet_refuses_late_change_to_read_members(physical_modal_managed_fixture, monkeypatch, change):
+    f = physical_modal_managed_fixture
+    args, kwargs = _managed_modal_terminal_replay_inputs(f)
+    nested = sorted((f.output / "compiled").glob("*/*.olean"))[0]
+    target = {
+        "root-file": f.output / "stdout.txt",
+        "group-file": f.output / "executed-inputs/PhysicalWholeNormElaboration.lean",
+        "nested-file": nested,
+        "nested-directory": nested.parent / "late.txt",
+    }[change]
+    check_resources = elaboration_native._check_managed_modal_resources
+
+    def change_after_read(*args):
+        check_resources(*args)
+        if change == "nested-directory":
+            target.write_bytes(b"unexpected retained input")
+            return
+        previous = target.stat()
+        with target.open("r+b") as stream:
+            byte = stream.read(1)
+            assert byte
+            stream.seek(0)
+            stream.write(b"x" if byte != b"x" else b"y")
+        current = target.stat()
+        assert current.st_ino == previous.st_ino and current.st_size == previous.st_size
+        assert current.st_ctime_ns != previous.st_ctime_ns
+
+    monkeypatch.setattr(elaboration_native, "_check_managed_modal_resources", change_after_read)
+    with pytest.raises(ValueError, match="managed modal packet.*changed"):
+        elaboration_native.validate_retained_managed_modal_type_capture_v2(*args, **kwargs)
 
 
 @pytest.mark.parametrize(("mode", "reason"), [

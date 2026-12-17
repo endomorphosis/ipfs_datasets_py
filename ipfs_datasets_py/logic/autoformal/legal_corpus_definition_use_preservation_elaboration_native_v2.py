@@ -1887,19 +1887,26 @@ def validate_retained_managed_modal_type_capture_v2(
 
         sources = {name: source.encode("utf-8") for name, source in prepared.files}
         project = {**sources, transport.MANIFEST_FILE: prepared.manifest_json.encode("utf-8")}
-        _need(transport._read_files("project", set(project), maximum_files=len(project), parent_fd=dir_fd) == project,
+        retained_project, project_stats = transport._read_files(
+            "project", set(project), maximum_files=len(project), parent_fd=dir_fd, capture_stats=True)
+        _need(retained_project == project,
               "managed regenerated project differs from the retained source files")
-        executed = transport._read_files("executed-inputs", set(sources), maximum_files=len(sources), parent_fd=dir_fd)
+        executed, executed_stats = transport._read_files(
+            "executed-inputs", set(sources), maximum_files=len(sources), parent_fd=dir_fd, capture_stats=True)
         _need(executed == sources and receipt["executed_source_sha256"] == {
             name: _sha(raw) for name, raw in executed.items()}, "managed executed source closure differs")
         compiled_names = {module.replace(".", "/") + ".olean" for module in state["expected_modules"]}
-        compiled = transport._read_files("compiled", compiled_names, maximum_files=len(compiled_names), parent_fd=dir_fd)
+        compiled, compiled_stats = transport._read_files(
+            "compiled", compiled_names, maximum_files=len(compiled_names), parent_fd=dir_fd, capture_stats=True)
         _need(all(compiled.values()) and receipt["compiled_artifact_sha256"] == {
             ".lake/build/lib/lean/" + name: _sha(raw) for name, raw in compiled.items()},
             "managed compiled artifact closure differs")
         returned_bytes = (sum(map(len, executed.values())) + sum(map(len, compiled.values()))
                           + len(evidence["stdout.txt"]) + len(evidence["stderr.txt"]))
         _check_managed_modal_resources(receipt, planned_request.bounds, returned_bytes, len(executed) + len(compiled))
+        _need(all(transport._file_group_stats_match(name, snapshot, parent_fd=dir_fd) for name, snapshot in (
+            ("project", project_stats), ("executed-inputs", executed_stats), ("compiled", compiled_stats),
+        )), "managed modal packet member changed during replay")
         _need(root_stat == transport._stable_stat(os.fstat(dir_fd))
               and inventory == _managed_modal_packet_inventory(dir_fd, groups, expected_names, transport),
               "managed modal packet root changed during replay")
