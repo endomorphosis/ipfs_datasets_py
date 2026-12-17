@@ -434,7 +434,8 @@ def _require_disjoint_heldout_near_duplicates(queries, training_rows, metadata):
 
 
 def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_rows):
-    """Refuse exact heldout identities and target subtrees anywhere in context."""
+    """Refuse heldout identities and recoverable exact targets in context."""
+    from ...logic.syntax_core.ast import TypedExpression
     from . import legal_span_consumer_binding as bound
 
     group = heldout_evaluation["dependency_group"]
@@ -445,11 +446,15 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                               "ir_artifact_id")
     identities.update(unit[field] for unit in group["source_units"] for field in source_identity_fields)
     targets = set()
+    typed_targets = {}
     for row in reference_rows:
         canonical_ir = row["canonical_ir"]
         expression = canonical_ir["typed_expression"]
         targets.update((bound._guard(canonical_ir).sha256, bound._guard(expression).sha256))
         if type(expression) is dict and "content_digest" in expression:
+            expression_id = expression.get("expression_id")
+            if type(expression_id) is str and type(expression["content_digest"]) is str:
+                typed_targets.setdefault(expression_id, set()).add(expression["content_digest"])
             # The digest-omitted decoder codec can recover this one computed field.
             model_expression = {key: child for key, child in expression.items() if key != "content_digest"}
             targets.add(bound._guard(model_expression).sha256)
@@ -532,7 +537,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     nodes = 0
 
     def screen(item, depth=0):
-        nonlocal nodes
+        nonlocal nodes, remaining
         nodes += 1
         _require(nodes <= bound.MAX_NODES and depth <= bound.MAX_DEPTH,
                  "rich producer context JSON node/depth bound exceeded")
@@ -541,6 +546,21 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
             screen_text(item, depth)
         elif type(item) in (dict, list):
             _require(bound._guard(item).sha256 not in targets, "query target subtree in rich producer context")
+            if type(item) is dict:
+                expression_id = item.get("expression_id")
+                if (type(expression_id) is str and expression_id in typed_targets
+                        and type(item.get("root")) is dict and type(item.get("signature")) is dict):
+                    # Match the existing typed reader, which can reconstruct
+                    # the exact target even if the serialized object has notes.
+                    remaining -= len(bound._preflight(item))
+                    _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
+                    try:
+                        decoded = TypedExpression.from_dict(item)
+                    except (TypeError, ValueError):
+                        pass
+                    else:
+                        _require(decoded.content_digest not in typed_targets[expression_id],
+                                 "query target subtree in rich producer context")
             for child in (*item.keys(), *item.values()) if type(item) is dict else item:
                 screen(child, depth + 1)
 

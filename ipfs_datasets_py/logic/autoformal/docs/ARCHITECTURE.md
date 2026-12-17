@@ -66,6 +66,28 @@ artifact. A sparse run retains both the manifest and the reconstructed
 checkpoint identities. Compaction determines which one the registry
 stores. Either way the worker and coordinator must agree on both.
 
+## Check proof configuration and expanded predicates
+
+For current reuse the authority configuration in the proved result must
+match the digest of the selected context. Validate and compare a single
+snapshot of the dependency revisions. The coverage projection uses
+`bound-v2-coherent-coverage/v7`. A retained receipt can still be opened
+under its original identity. A missing or different configuration earns
+no current coverage, including after migration.
+
+After a whole-norm substitution, the original head predicate may have
+no remaining occurrences. The [preservation witness](../legal_native_ast_preservation.py)
+retains its signature, ordered argument carriers and roles. The generated
+equality checks the expanded expression and its role table. This allowance
+for unused declarations applies only to the expanded side. A fresh input
+formula must continue to account for its declarations.
+
+The reviewed retrieval filter traverses the supplied context including
+JSON in text. For a matching expression identifier it also checks the
+typed reader's content digest so that an ignored annotation cannot hide
+a held-out reference. This is an exact-target test. Independent split and
+legal dependency checks remain necessary.
+
 ## Check saved dispositions before scoring
 
 The held-out comparison uses the same terminal check for ordinary
@@ -757,7 +779,7 @@ receipt determines the actual executable and compiler version.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v6`. See [current acceptance rules](HANDOFF.md#one-lean-version-observation-per-proof) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v7` and a result authority configuration digest matching the exact proof context. See [current acceptance rules](HANDOFF.md#one-lean-version-observation-per-proof) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
 
 The Lean request reader passes translation fields to
 `KernelTranslationBinding` with their original JSON types. When supplied,

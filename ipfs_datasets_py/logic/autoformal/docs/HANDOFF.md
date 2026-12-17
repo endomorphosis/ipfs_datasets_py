@@ -603,10 +603,28 @@ capability with an advisory version label and a valid unavailable
 failure. These tests reconstruct fictional records. They do not run
 Lean or change existing receipt or cache identities.
 
+## Check current proof coverage and the expanded signature
+
+LIR-14, LIR-17 and LIR-20. Use the [configuration and expansion checks](ARCHITECTURE.md#check-proof-configuration-and-expanded-predicates)
+when qualifying current results. The cache refuses a missing or foreign
+configuration. The dependency map could previously change between the
+digest check and use. The same selected dependency values now govern both.
+Reviewed held-out evaluation also refuses an exact target carried inside
+an annotated TRAIN example before a producer can receive it.
+
+The separate fictional Lean 4.34.1 run checked ten modules and 30
+obligations with empty axiom reports. Changes to a retained role or an
+unused declaration's carrier broke the expansion equality. A concurrent
+cache check failed on scheduler configuration. Its isolated rerun used
+three cold commands and none on reuse or mismatch. The earlier SQL
+harness address-space failure also remains on record. These observations
+belong to their original fixtures. Integrated software tests confer
+no new native qualification, managed SQL approval or statutory review.
+
 ## One Lean version observation per proof
 
 LIR-14 and LIR-15 use `lean-kernel-verification/v8` for new proofs and
-`bound-v2-coherent-coverage/v6` for current whole-artifact proof coverage.
+`bound-v2-coherent-coverage/v7` for current whole-artifact proof coverage.
 The generic adapter requires one complete version banner before dispatch
 and checks the same observation when replaying an accepted receipt.
 Four software controls previously let conflicting or split observations

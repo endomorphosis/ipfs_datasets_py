@@ -1533,7 +1533,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the verifier-v6 archival fixture: dd3b5d19cf8537f3c61ae904e51e556c94aaa44b7505897c91d6ac53f355200a
 # Before index generation and publication durability tests: 6e1b2be33bf690273e5885b02cee326abaf033038df1f620167f1b095e75f9cb
 # Before the verifier-v7 archival fixture: 95b536a8f2b9c3768a030ca7661acd7228024b2ccdb1bf2233fc8527a031ef57
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "e82fcc5a148dec4c900f6de2c9c3d560d8da73d473bdfc9c56f342fe2a96b438"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "7782b857f0798b203f0231214292b73316d40b6c41b9ca1af62c003387b77fea"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -2104,6 +2104,43 @@ def test_lean_interpolated_expected_proposition_is_not_a_complete_literal():
 ])
 def test_lean_interpolation_policy_preserves_noninterpolating_token_contexts(prefix):
     assert scan_lean_incomplete_or_unsafe(prefix + "\ntheorem wanted : True := True.intro\n") == ()
+
+
+@pytest.mark.parametrize("archived", ["fixed", "other", "mutable"])
+def test_checked_receipt_reuse_consumes_the_validated_dependency_snapshot(archived):
+    """An edited context must not substitute a different proof after validation."""
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofIntegrityError, LegalProofRecord
+
+    revisions = {"fixed": "c" * 64, "other": "d" * 64, "mutable": "current"}
+    # The pinned unit fixture constructs ordinary authored protocol evidence.
+    # No backend is launched and no real proof authority is conferred.
+    fixture = _load_native_proof_cache_fixture_owner()
+    artifact, receipt, binding, context = fixture._bound_fixture(
+        reuse_context_overrides={"dependency_versions": {"definition": revisions[archived]}},
+        retained_wire=True,
+    )
+    record = LegalProofRecord.build(
+        artifact, profile="fictional-bound", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,),
+    )
+
+    class ChangingDependencies(dict):
+        reads = 0
+
+        def items(self):
+            self.reads += 1
+            if self.reads > 1:
+                self["definition"] = revisions[archived]
+            return super().items()
+
+    selected = ChangingDependencies(definition=revisions["fixed"])
+    expected = dict(context, dependency_versions=selected)
+    if archived == "fixed":
+        assert record.theorem_receipt_results(expected_context=expected) == (receipt,)
+    else:
+        with pytest.raises(LegalProofIntegrityError, match="no proved obligation"):
+            record.theorem_receipt_results(expected_context=expected)
+    assert selected.reads == 1
 
 
 def test_native_cache_fixture_loader_uses_pinned_current_owner_without_invoking_helpers():

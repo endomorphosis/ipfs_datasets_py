@@ -8215,32 +8215,35 @@ def test_modal_source_bound_installed_lean_checks_unused_expanded_role(
     module = manifest["expected_modules"][-2].replace(".", "/") + ".lean"
     source = files[module]
     table = f'def expandedNormRoles_{unit["ordinal"]} '
-    role_row = next(line for line in source.splitlines() if line.startswith(table))
-    old_role = '⟨"CoveredOfficer", ["officer"]⟩'
-    assert role_row.count(old_role) == 1
-    changed_row = role_row.replace(old_role, '⟨"CoveredOfficer", ["recipient"]⟩')
-    files[module] = source.replace(role_row, changed_row, 1)
-
-    # Replay the successful invocation envelope with the one mutated source
-    # line. The diagnostic is not submitted as validated review evidence.
-    invocation = receipt["reviewed_execution_evidence"]["invocation"]
-    refusal = process.BoundedToolRunner().run(process.ToolRunRequest(
-        argv=tuple(invocation["argv"]), input_files=files,
-        environment=invocation["environment"],
-        output_paths=tuple(invocation["output_paths"]),
-        limits=process.ToolRunLimits(**invocation["limits"]),
-        owned_process_observation=invocation["owned_process_observation"],
-    ))
-    (tmp_path / "mutated-role-stdout.txt").write_text(refusal.stdout)
-    (tmp_path / "mutated-role-stderr.txt").write_text(refusal.stderr)
-    assert native._binary_recheck(binary_pins)
-    assert refusal.returncode == 1 and refusal.workspace_cleaned and not refusal.timed_out
-    assert native._observed_process_scope(refusal.native_lifecycle, refusal.pid, process)
-    assert refusal.output_files[module] == files[module].encode()
+    predicates = f'def expandedNormPredicates_{unit["ordinal"]} '
+    mutations = (
+        ("role", table, '⟨"CoveredOfficer", ["officer"]⟩', '⟨"CoveredOfficer", ["recipient"]⟩'),
+        ("declaration-sort", predicates, '⟨"CoveredOfficer", [.object]⟩', '⟨"CoveredOfficer", [.event]⟩'),
+    )
     proof_line = next(index + 2 for index, line in enumerate(source.splitlines())
                       if line.startswith(f'theorem unit_{unit["ordinal"]}_expansion_source_exact '))
-    diagnostics = refusal.stdout + "\n" + refusal.stderr
-    assert f"{module}:{proof_line}:" in diagnostics and "rfl" in diagnostics
+    # Replay the successful invocation envelope for each isolated source
+    # mutation. Neither diagnostic is submitted as validated review evidence.
+    invocation = receipt["reviewed_execution_evidence"]["invocation"]
+    for label, prefix, exact, changed in mutations:
+        row = next(line for line in source.splitlines() if line.startswith(prefix))
+        assert row.count(exact) == 1 and source.count(row) == 1
+        files[module] = source.replace(row, row.replace(exact, changed), 1)
+        refusal = process.BoundedToolRunner().run(process.ToolRunRequest(
+            argv=tuple(invocation["argv"]), input_files=files,
+            environment=invocation["environment"],
+            output_paths=tuple(invocation["output_paths"]),
+            limits=process.ToolRunLimits(**invocation["limits"]),
+            owned_process_observation=invocation["owned_process_observation"],
+        ))
+        (tmp_path / f"mutated-{label}-stdout.txt").write_text(refusal.stdout)
+        (tmp_path / f"mutated-{label}-stderr.txt").write_text(refusal.stderr)
+        assert native._binary_recheck(binary_pins)
+        assert refusal.returncode == 1 and refusal.workspace_cleaned and not refusal.timed_out
+        assert native._observed_process_scope(refusal.native_lifecycle, refusal.pid, process)
+        assert refusal.output_files[module] == files[module].encode()
+        diagnostics = refusal.stdout + "\n" + refusal.stderr
+        assert f"{module}:{proof_line}:" in diagnostics and "rfl" in diagnostics
 
 
 def test_source_bound_nested_receipt_refuses_resigned_governing_correction(

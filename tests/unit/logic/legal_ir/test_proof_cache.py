@@ -731,6 +731,65 @@ def _bound_record(*, extra_obligation: bool = False, native_resource_profile: di
     return record, artifact, receipt, binding, context
 
 
+@pytest.mark.parametrize("configuration", ("missing", "other"))
+@pytest.mark.parametrize("boundary", ("new", "reopen", "coverage"))
+def test_legal_proof_requires_authority_for_the_selected_context(tmp_path, configuration, boundary):
+    artifact, old_receipt, wire, context = _bound_fixture()
+    old_result = ProofResult.from_dict(wire["result"])
+    selected_digest = stable_digest(context)
+    assert old_result.authority.configuration_digest == selected_digest
+    differing_digest = "" if configuration == "missing" else stable_digest({
+        **context, "interpretation_digest": stable_digest({"interpretation": "superseded"}),
+    })
+    result = replace(old_result, authority=replace(
+        old_result.authority, configuration_digest=differing_digest,
+    ))
+    claim = IRClaim.from_dict(wire["claim"])
+    request = BackendRequest.from_dict(wire["request"])
+    attempt = BackendAttempt.from_dict(wire["attempt"])
+    receipt = ProofReceipt.issue(claim, request, attempt, result,
+        receipt_id=old_receipt.receipt_id, verifier=old_receipt.verifier)
+    assert receipt.request_digest == old_receipt.request_digest
+    assert receipt.digest != old_receipt.digest
+    assert result.payload["kernel_receipt"] == old_result.payload["kernel_receipt"]
+
+    if boundary == "new":
+        with pytest.raises(LegalProofIntegrityError, match="result authority configuration"):
+            build_legal_proof_binding(artifact, receipt, claim=claim, request=request,
+                attempt=attempt, result=result, context=context)
+        return
+
+    retained_wire = {**wire, "receipt_digest": receipt.digest, "result": result.to_dict()}
+    record = LegalProofRecord.build(artifact, profile="fictional-archived-configuration",
+        jurisdiction="fictional", theorem_receipts=(receipt,), proof_bindings=(retained_wire,))
+    cache = LegalProofCache(root=tmp_path / "cache")
+    spy = _ShadowObservation()
+    cache.bind_shadow_repository(spy)
+    cache.put(record)
+
+    if boundary == "reopen":
+        reopened = LegalProofCache(root=cache.root).get(record.content_cid)
+        assert reopened.to_dict() == record.to_dict()
+        with pytest.raises(LegalProofIntegrityError, match="no proved obligation"):
+            reopened.theorem_receipt_results(expected_context=context)
+        return
+
+    from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
+        ProofCacheFamily, RawLegacyRecord, normalize_legacy_record,
+    )
+
+    row, = spy.writes
+    assert row["status"] == "unknown"
+    assert row["kernel_accepted"] is False
+    assert row["legacy_payload"] == record.to_dict()
+    entry = normalize_legacy_record(
+        RawLegacyRecord(record_index=1, line_number=1, payload=record.to_dict()),
+        family=ProofCacheFamily.LEGAL_IR,
+    )
+    assert entry.status.value == "candidate"
+    assert entry.result_payload["complete_proof_contexts"] == []
+
+
 def _bound_feedback_fixture(
     sample: LegalSample, obligation_id: str, *, artifact: FormalizationArtifact | None = None,
 ) -> tuple[LegalSample, LegalProofRecord, ProofObligation, dict[str, Any]]:
@@ -1514,6 +1573,7 @@ def test_artifact_coverage_requires_one_proof_context(variant, projection):
     ("bound-v2-coherent-coverage/v2", True), ("bound-v2-coherent-coverage/v3", True),
     ("bound-v2-coherent-coverage/v4", True),
     ("bound-v2-coherent-coverage/v5", True),
+    ("bound-v2-coherent-coverage/v6", True),
 ])
 def test_old_aggregate_cache_authority_is_unusable_but_retained(legacy_version, had_complete_context):
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (

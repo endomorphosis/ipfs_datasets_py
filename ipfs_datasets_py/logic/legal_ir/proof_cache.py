@@ -293,13 +293,17 @@ def _proof_context(value: Any, *, retain_unpinned: bool = False) -> dict[str, An
                  "interpretation_digest", "axiom_policy_digest"):
         _require_text(raw[name], name)
     _require_jurisdiction(raw["jurisdiction"])
-    dependencies = _as_mapping(raw["dependency_versions"], "dependency versions")
+    # Check and publish the same dependency revisions even if a
+    # caller-owned mapping would return a different view on a later read.
+    dependencies = dict(_as_mapping(raw["dependency_versions"], "dependency versions").items())
+    raw["dependency_versions"] = dependencies
     for name, version in dependencies.items():
         _require_text(name, "dependency name")
         _require_text(version, "immutable dependency version")
     if not retain_unpinned and not _context_has_digest_pins(raw):
         raise LegalProofIntegrityError("proof interpretation and dependency versions require immutable SHA-256 digests")
-    if not _as_mapping(raw["toolchain"], "toolchain profile"):
+    raw["toolchain"] = _json_ready(_as_mapping(raw["toolchain"], "toolchain profile"))
+    if not raw["toolchain"]:
         raise LegalProofIntegrityError("an explicit toolchain profile is required")
     normalized = _json_ready(raw)
     _canonical_bytes(normalized)  # Reject non-finite or non-JSON context data.
@@ -314,6 +318,13 @@ def _wire(value: Any, label: str) -> dict[str, Any]:
 def _verification_profile(context: Mapping[str, Any]) -> Any:
     metadata = context["toolchain"].get("metadata")
     return metadata.get("verification_profile") if isinstance(metadata, Mapping) else None
+
+
+def _binding_authority_matches_context(
+    binding: Mapping[str, Any], context: Mapping[str, Any],
+) -> bool:
+    """Require the result to name the configuration selected for this proof."""
+    return binding["result"]["authority"].get("configuration_digest") == stable_digest(context)
 
 
 def _validate_proof_binding(
@@ -348,6 +359,8 @@ def _validate_proof_binding(
         raise LegalProofIntegrityError("proof claim/request/attempt/result replay failed") from exc
     if reissued != receipt:
         raise LegalProofIntegrityError("theorem receipt does not match its complete evidence chain")
+    if not retain_archived_profile and not _binding_authority_matches_context(binding, context):
+        raise LegalProofIntegrityError("result authority configuration differs from the exact proof context")
     if claim.declaration_id != artifact.declaration_id or claim.domain != "legal":
         raise LegalProofIntegrityError("proof claim declaration/domain differs from artifact")
     if (claim.metadata.get("artifact_digest") != artifact.digest
@@ -632,6 +645,7 @@ class LegalProofRecord:
         matches = tuple(receipt for receipt in headers
                         if (obligation_id is None or receipt.obligation_id == obligation_id)
                         and _verification_profile(bindings[receipt.digest]["context"]) == _CURRENT_LEAN_VERIFICATION_PROFILE
+                        and _binding_authority_matches_context(bindings[receipt.digest], context)
                         and _canonical_bytes(_json_ready(bindings[receipt.digest]["context"])) == _canonical_bytes(context))
         if not matches:
             raise LegalProofIntegrityError("no proved obligation matches the expected reuse context")
@@ -650,7 +664,8 @@ class LegalProofRecord:
         for binding in self.proof_bindings:
             context = _json_ready(binding["context"])
             if (_verification_profile(context) != _CURRENT_LEAN_VERIFICATION_PROFILE
-                    or not _context_has_digest_pins(context)):
+                    or not _context_has_digest_pins(context)
+                    or not _binding_authority_matches_context(binding, context)):
                 continue
             # The declaration and proposition are checked per receipt. All
             # other context identities must agree for their proofs to combine.

@@ -2248,7 +2248,7 @@ def _reviewed_definition_realization_callbacks(owners, *, definition_application
         from ..syntax_core import algebra, ast
         functions += (_reviewed_definition_application_copy,
             _reviewed_definition_application_at, _reviewed_definition_application_indices, _reviewed_definition_application_role_map,
-            _reviewed_definition_application_nodes, _reviewed_definition_application_mixed_source,
+            _reviewed_definition_application_nodes,
             _reviewed_definition_application_expand, _reviewed_definition_application_expression,
             _reviewed_definition_application_rows, _reviewed_application_targets, _reviewed_expanded_definition,
             _reviewed_definition_application_prepare_rows, _reviewed_definition_application_lean_helpers,
@@ -2257,7 +2257,7 @@ def _reviewed_definition_realization_callbacks(owners, *, definition_application
             _reviewed_definition_application_lean,
             algebra.free_variables, algebra.substitute, algebra.LogicExpressionAlgebra.substitute,
             ast.TypedExpression.from_dict, ast.TypedExpression.to_dict, ast.LogicNode.from_dict,
-            ast.LogicNode.to_dict, native._mixed_source_witness,
+            ast.LogicNode.to_dict, native._mixed_source_witness, native._counted_json_value,
             contracts.require_text, contracts.require_int)
     return tuple((function, getattr(function, "__code__", None)) for function in functions)
 
@@ -2621,26 +2621,6 @@ def _reviewed_definition_application_nodes(root, path="/root"):
     return result, identifiers, binders
 
 
-def _reviewed_definition_application_mixed_source(expression, roles, native):
-    """Render the exact root using a canonical, used-declaration-only view.
-
-    The existing renderer deliberately rejects unused declarations. Expansion
-    removes H while the retained full signature/role union must keep H. Only
-    this ephemeral rendering view drops unused declarations, receives a fresh
-    valid content digest, and contributes the returned root source string.
-    Its signature, role, identity and digest outputs are never substituted for
-    the full canonical expanded expression or its retained union role table.
-    """
-    from ..syntax_core.ast import TypedExpression
-    used = {node["symbol"] for _, node in _reviewed_definition_application_nodes(expression["root"])[0]
-            if node["kind"] == "predicate"}
-    view = _reviewed_definition_application_copy(expression)
-    view["signature"]["symbols"] = [row for row in view["signature"]["symbols"] if row["name"] in used]
-    view.pop("content_digest", None)
-    view = TypedExpression.from_dict(view).to_dict()
-    return native._mixed_source_witness(view, [row for row in roles if row["symbol"] in used])["source"]
-
-
 def _reviewed_definition_application_expand(original, original_roles, definition, definition_roles,
         selection, unit, definition_unit, *, allow_modal=False):
     from ..syntax_core import algebra, ast
@@ -2734,7 +2714,7 @@ def _reviewed_definition_application_expand(original, original_roles, definition
     expanded = ast.TypedExpression.from_dict(expanded).to_dict()
     _reviewed_definition_application_nodes(expanded["root"])
     if unit["relational_profile"] == "authored-many-sorted-relational-deontic/v1":
-        _reviewed_definition_application_mixed_source(expanded, expanded_roles, native)
+        native._mixed_source_witness(expanded, expanded_roles, allow_unused_declarations=True)
     else:
         native._relational_source_syntax(expanded["root"], _reviewed_definition_application_role_map(expanded_roles))
     return expanded, expanded_roles, records
@@ -3308,10 +3288,16 @@ def _reviewed_definition_application_lean(selection, units, applications, native
         expanded = _reviewed_definition_application_expression(row, "expanded")
         roles = _reviewed_definition_application_role_map(row["expanded_argument_roles"])
         if is_mixed:
-            ast_source = _reviewed_definition_application_mixed_source(expanded, row["expanded_argument_roles"], native)
-            append("def expandedNormAst_", n, " : ", mix, ".MixedFormula := ", ast_source, "\n")
-            role_source = "[" + ", ".join("⟨" + native._string(value["symbol"]) + ", " + native._lean_list(value["roles"]) + "⟩" for value in row["expanded_argument_roles"]) + "]"
-            append("def expandedNormRoles_", n, " : List ", mix, ".MixedRoleRow := ", role_source, "\n")
+            # Expansion removes uses of the head but retains its declaration
+            # and argument roles in the complete typed expression.
+            witness = native._mixed_source_witness(
+                expanded, row["expanded_argument_roles"], allow_unused_declarations=True)
+            append("def expandedNormAst_", n, " : ", mix, ".MixedFormula := ", witness["source"], "\n")
+            append("def expandedNormSorts_", n, " : List ", mix, ".CountedSort := ", witness["sorts"], "\n")
+            append("def expandedNormPredicates_", n, " : List ", mix, ".MixedPredicate := ", witness["predicates"], "\n")
+            append("def expandedNormRoles_", n, " : List ", mix, ".MixedRoleRow := ", witness["roles"], "\n")
+            append("noncomputable def actualExpandedNormValue_", n, " : ", mix, ".NativeValue := ",
+                   native._counted_json_value(expanded), "\n")
         else:
             append("def expandedNormAst_", n, " : ", obj, ".RoleFormula := ",
                 native._relational_source_syntax(expanded["root"], roles), "\n")
@@ -3333,11 +3319,13 @@ def _reviewed_definition_application_lean(selection, units, applications, native
         statement = ": " + source + " [" + ", ".join(targets) + "] = some expandedNormAst_" + n
         proof = "rfl"
         if is_mixed:
-            # The denotation skips unused predicates. Check the complete emitted
-            # role table separately against the selected application ledger.
-            statement += (" ∧ " + mix + ".mixedRoleRowsValue expandedNormRoles_" + n + " = "
+            header = " ".join(witness[key] for key in ("expression_id", "signature_id", "content_digest"))
+            statement += (" ∧ " + mix + ".mixedTypedExpressionValue " + header
+                          + " expandedNormSorts_" + n + " expandedNormPredicates_" + n + " expandedNormAst_" + n
+                          + " = actualExpandedNormValue_" + n
+                          + " ∧ " + mix + ".mixedRoleRowsValue expandedNormRoles_" + n + " = "
                           + native._counted_json_value(row["expanded_argument_roles"]))
-            proof = "exact ⟨rfl, rfl⟩"
+            proof = "exact ⟨rfl, rfl, rfl⟩"
         append("theorem ", exact_name, " ", statement, " := by\n  ", proof, "\n#print axioms ", exact_name, "\n")
         names.append(module + "." + exact_name)
         bindings.append({"theorem": names[-1], "binding": {"kind": "whole_norm_expansion_source_exact", "unit_id": unit["unit_id"],
