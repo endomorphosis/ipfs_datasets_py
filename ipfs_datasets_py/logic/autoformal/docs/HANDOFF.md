@@ -62,6 +62,22 @@ one day late. The source-withheld renderer recovered the authored
 controlled prose from the typed result. These fictional checks do not
 settle statutory applicability or the truth of an event.
 
+### Decode unseen dates and named events
+
+The [span adapter](../../../optimizers/logic_theorem_optimizer/legal_span_effective_event.py)
+provides the opt-in `source-span-typed-effective-event/v1` profile. Apply
+`project_training_example` to controlled source and its complete labelled
+rule, then fit the existing source-span decoder. At inference,
+`expand_prediction` requires the model to copy the complete contiguous
+temporal clause and match the other normative fields. An incomplete
+copy or wrong field yields an abstention. A valid copy expands into the
+two original qualifier strings with their exact source offsets, ready
+for the same calendar bridge. Existing single-span checkpoints and
+their numerical owner are unchanged.
+
+The first [local comparison](TRAINING_HISTORY.md#copying-unseen-effective-dates-and-event-deadlines)
+measures exact output on independently authored controlled prose.
+
 ## Checked nested definitions on a fictional source component
 
 LIR-09, LIR-14 and LIR-21. The existing source-bound V2 realization
