@@ -105,6 +105,31 @@ bytes. A valid file for another unit, another graph or a different profile
 cannot substitute. The returned claim retains both hypotheses. Proof is
 pending and both the training and evaluation masks remain zero.
 
+## Retain a managed V7 type check
+
+The original caller can use
+`build_source_bound_physical_modal_type_capture_native_v2` while it still
+holds the live reviewed component and its admitted parent lease. Select the
+original request, preparation, Lake and Lean independently. The existing
+admitted runner builds the project with the type probe once. The observer
+checks the original evidence on both sides of that build. A saved report
+alone cannot authorize this operation.
+
+For offline verification, add both `--managed-capture DIRECTORY` and
+`--managed-receipt-sha256 SHA` to the V7 command above. Pin the
+`build-receipt.json` digest independently and keep the output handoff
+outside the packet. Use the same selection when reopening it. The reader
+regenerates the probe, compares the project, executed inputs, compiled
+modules, type report and both streams, and rechecks the opened files and
+directories for changes before returning. The original portable V7 and
+V4 inputs still use their own paths.
+
+The live and saved checks enforce the selected limits and reject
+contradictory completion, memory or process observations. Retained limits
+include any tighter inherited file ceiling. They describe the earlier
+run and grant no resources on the replay host. An eligible conditional
+type still needs a separate proof check and legal review.
+
 ## CLI4 physical-R controls preserve native and corpus gates — 2026-11-15
 
 The explicit CLI4 profile uses exactly 15 physical-R bodies, one real backends namespace metadata record, original Source42 mapping and the unchanged source-exact importer. Guarded real-parent imports, memory-only pregrant evidence, strict actual child frames and request/plan/profile/guard/PID-birth health joins retain legacy refusals and resource authority.

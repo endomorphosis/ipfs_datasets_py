@@ -159,6 +159,18 @@ recovered the original component in a fresh process after fixture cleanup.
 The 20 obligations in that retained packet remain uncompiled. The fixture
 has no authority for training, corpus admission or publication.
 
+### Verify a managed modal type capture offline
+
+LIR-14 and LIR-21. The original admitted caller can retain a V7 type
+probe and its observed project for the
+[managed capture check](guides/legal_corpus_definition_use_native_v2.md#retain-a-managed-v7-type-check).
+The CLI accepts the directory and an independent receipt digest together
+and checks the same evidence again on reload. The reader refuses nested
+replacements after the first read and resource samples inconsistent with
+successful completion. The tests exercise local scheduler admission with
+authored Lake observations. A fresh native capture, proof acceptance and
+any statutory use remain pending.
+
 ### Transfer a retained conditional claim between processes
 
 LIR-14 and LIR-21. The [retained type command](guides/legal_corpus_definition_use_native_v2.md#save-and-replay-a-conditional-modal-claim)

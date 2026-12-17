@@ -1408,3 +1408,563 @@ def test_elaboration_report_requires_physical_line(preparations, no_execution, k
     assert parse("note\r\n" + log.replace("\n", "\r\n"), "", document)[2]
     assert not parse("note\u2028" + log, "", document)[2]
     assert not parse(log.rstrip("\n") + "\r", "", document)[2]
+
+
+@pytest.fixture
+def physical_modal_managed_fixture(tmp_path, monkeypatch):
+    """Run real isolated child admission with an authored Lake result."""
+    import os
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import resource_scheduler as leases
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.proof_resource_safety import ProofHostResources
+
+    if not sys.platform.startswith("linux"):
+        pytest.skip("managed physical modal capture requires Linux process observation")
+    from tests.unit.logic.autoformal import test_legal_corpus_definition_use_preservation_kernel_claims_v2 as claims
+
+    case, _, _ = claims._modal_projection_input(mixed=True)
+    binaries = {}
+    for filename in ("lake", "lean"):
+        path = tmp_path / filename
+        raw = b"\x7fELF authored binary " + filename.encode()
+        path.write_bytes(raw)
+        path.chmod(0o700)
+        binaries[str(path)] = sha(raw)
+    report = case["modal_report"]
+    compiled = report["checked_whole_project_observation"]
+    previous_cid = compiled["record_cid"]
+    compiled = seal({**compiled, "compiler_binary_sha256": binaries})
+    report["checked_whole_project_observation"] = compiled
+    modal = report["modal_whole_norm_request_observation"]
+    report["modal_whole_norm_request_observation"] = seal({**modal, "checked_whole_project_cid": compiled["record_cid"]})
+    declared = report["declared_qualification"]
+    for dimension in declared["dimensions"].values():
+        if dimension["evidence_cids"] == [previous_cid]:
+            dimension["evidence_cids"] = [compiled["record_cid"]]
+    from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
+    declared = seal(declared)
+    report["declared_qualification"] = declared
+    report["declared_eligibility"] = qualification.derive_eligibility(
+        declared, artifact_cid=declared["artifact_cid"], profile=declared["profile"])
+
+    scheduler = leases.GlobalResourceScheduler(leases.ResourceSchedulerConfig.for_proof_host(
+        state_path=tmp_path / "fixture-resource.json",
+        proof_resource_sampler=lambda: ProofHostResources(
+            8, 8192, 8192, pid_task_limit=8192, available_pid_tasks=8192),
+        total_cpu_slots=2, total_memory_mb=1024, total_child_process_slots=2, proof_memory_headroom_mb=64,
+        lane_reservations={}, auto_renew_leases=False, poll_interval_seconds=0.002))
+    parent = scheduler.acquire("orchestration", cpu_slots=1, memory_mb=768, child_process_slots=2, timeout=0)
+    handle = object()
+    packet = (("build-receipt.json", b"authored observer fixture"),)
+    realization = SimpleNamespace(files=case["files"])
+    calls = {"observer": 0, "runner": 0, "damage": None}
+    output = tmp_path / "capture"
+
+    def observe(selected_handle, selected_packet, selected_realization, *_args, **kwargs):
+        assert (selected_handle, selected_packet, selected_realization) == (handle, packet, realization)
+        assert kwargs["modal_planned_request"] == case["request"]
+        assert kwargs["expected_modal_request_sha256"] == case["request"].digest
+        calls["observer"] += 1
+        if calls["observer"] == 2 and calls["damage"] == "replay-drift":
+            return {**report, "fixture_only": False}
+        return deepcopy(report)
+
+    def run(self, request, *, cancellation=None):
+        calls["runner"] += 1
+        assert request.argv == (str(tmp_path / "lake"), "--offline", "--no-cache", "build", "legal")
+        assert request.environment == {"ELAN_TOOLCHAIN": "leanprover/lean4:v4.34.1", "LEAN_NUM_THREADS": "1"}
+        assert request.owned_process_observation
+        expected_inputs = {name: body.encode() for name, body in case["prepared"].files}
+        assert {name: raw if isinstance(raw, bytes) else raw.encode()
+                for name, raw in request.input_files.items()} == expected_inputs
+        assert not any(path.endswith(".olean") for path in request.input_files)
+        assert request.limits.resident_memory_bytes == case["request"].bounds.max_memory_bytes
+        assert request.limits.max_output_bytes <= min(case["request"].bounds.max_output_bytes,
+                                                       elaboration_native.MAX_PROJECT_BYTES)
+        children = [row for row in scheduler.active_leases() if row["parent_lease_id"] == parent.lease_id]
+        child, = children
+        assert child["owner_pid"] == os.getpid() and child["child_process_slots"] == 2
+        assert not cancellation.is_set()
+        outputs = {path: expected_inputs.get(path, b"authored compiled artifact") for path in request.output_paths}
+        pid = 12345
+        parent_identity, _ = process._linux_owned_identity(os.getpid())
+        assert type(parent_identity) is process.NativeProcessIdentity
+        lifetime = process.NativeToolLifecycleObservation(
+            parent_pid=parent_identity.pid, parent_birth_ticks=parent_identity.birth_ticks,
+            leader=process.NativeProcessIdentity(pid, parent_identity.birth_ticks + 1, os.getpid(), pid, pid),
+            observed_descendants=(
+                process.NativeProcessIdentity(pid + 1, parent_identity.birth_ticks + 2, pid, pid, pid),
+            ),
+            leader_reaped=True, descendant_tracking_complete=True, group_scan_complete=True,
+            remaining_group_members=(), remaining_tracked_descendants=(), readers_started=2, readers_joined=2,
+            stdin_writer_started=0, stdin_writer_joined=0,
+            workspace_device=10, workspace_inode=20, workspace_removed=True)
+        stdout = "ℹ [2/2] Built PhysicalWholeNormElaboration (1ms)\n" + case["stdout"].decode()
+        stdout += "Build completed successfully (2 jobs).\n"
+        stderr = "info: fixture: no previous manifest, creating one from scratch\n"
+        fields = {}
+        match calls["damage"]:
+            case "missing-compiled":
+                del outputs[".lake/build/lib/lean/PhysicalWholeNormElaboration.olean"]
+            case "changed-source":
+                outputs["PhysicalWholeNormElaboration.lean"] += b"\n-- mutated\n"
+            case "wrong-stream":
+                stdout = ""
+            case "foreign-diagnostic":
+                stderr += "error: AnotherModule.lean:1:0: elaboration failed\n"
+            case "cleanup":
+                lifetime = replace(lifetime, readers_joined=1)
+            case "nonzero":
+                fields["returncode"] = 1
+            case "boolean-return":
+                fields["returncode"] = False
+            case "version":
+                fields["interface_version"] = "foreign-runner/v1"
+            case "wrong-reason":
+                fields["termination_reason"] = "timeout"
+            case "truncated":
+                fields["output_truncated"] = True
+            case "binary-drift":
+                (tmp_path / "lean").write_bytes(b"\x7fELF changed")
+            case "large-ordinary":
+                outputs[".lake/build/lib/lean/PhysicalWholeNormElaboration.olean"] = (
+                    b"x" * (elaboration_native.MAX_CAPTURE_BYTES + 1))
+            case "over-budget":
+                outputs[".lake/build/lib/lean/PhysicalWholeNormElaboration.olean"] = (
+                    b"x" * request.limits.max_output_bytes)
+            case "unretainable-artifacts":
+                compiled = [path for path in outputs if path.endswith(".olean")]
+                for path in compiled[:2]:
+                    outputs[path] = b"x" * (elaboration_native.MAX_PROJECT_BYTES // 2 + 1)
+            case "over-stream-cap":
+                stdout += "\n" + "x" * elaboration_native.MAX_CAPTURE_BYTES
+        result = process.ToolRunResult(process.BOUNDED_TOOL_RUNNER_VERSION, process.ToolRuntime.NATIVE,
+            request.argv, 0, stdout, stderr, 0.01, outputs, pid=pid,
+            native_lifecycle=lifetime,
+            resource_observation=process._tool_resource_observation(request.limits, dispatched=True, returncode=0))
+        resources = result.resource_observation
+        if calls["damage"] == "resource-signal":
+            fields["resource_observation"] = replace(resources, signal_number=9)
+        elif calls["damage"] == "resource-stop":
+            fields["resource_observation"] = replace(resources, observed_trigger="resident_memory_limit")
+        elif calls["damage"] == "resource-ceiling":
+            limits = dict(resources.effective_limits)
+            limits["output_bytes"] += 1
+            fields["resource_observation"] = replace(resources, effective_limits=tuple(limits.items()))
+        elif calls["damage"] in {"file-cap", "file-increase"}:
+            limits = dict(resources.effective_limits)
+            limits["file_bytes"] += -1 if calls["damage"] == "file-cap" else 1
+            fields["resource_observation"] = replace(resources, effective_limits=tuple(limits.items()),
+                rss_current_bytes=0, rss_peak_sampled_bytes=request.limits.resident_memory_bytes)
+        elif calls["damage"] == "sampled-peak":
+            fields["resource_observation"] = replace(resources, rss_current_bytes=1,
+                rss_peak_sampled_bytes=request.limits.resident_memory_bytes + 1)
+        return replace(result, **fields)
+
+    monkeypatch.setattr(release, "observe_reviewed_source_bound_native_component_v1", observe)
+    monkeypatch.setattr(process.BoundedToolRunner, "run", run)
+
+    def build(**changes):
+        return elaboration_native.build_source_bound_physical_modal_type_capture_native_v2(
+            handle, packet, realization, None, None, None, **{
+                "modal_planned_request": case["request"],
+                "expected_modal_request_sha256": case["request"].digest,
+                "expected_preparation_sha256": owner.preparation_sha256(case["prepared"]),
+                "parent_lease": parent, "output_directory": output, **changes,
+            })
+
+    try:
+        yield SimpleNamespace(build=build, case=case, parent=parent, output=output,
+                              calls=calls, scheduler=scheduler)
+    finally:
+        parent.release()
+
+
+def test_managed_physical_modal_capture_uses_original_observer_and_exact_retained_streams(physical_modal_managed_fixture):
+    f = physical_modal_managed_fixture
+    observation = f.build()
+    assert observation["capture_passed"] is True, observation["refusal"]
+    assert f.calls == {"observer": 2, "runner": 1, "damage": None}
+    assert not f.parent.released and len(f.scheduler.active_leases()) == 1
+    assert observation["proof_receipt_issued"] is False
+    assert not any(observation["authority"].values())
+    assert observation["training_mask"] == observation["evaluation_gold_mask"] == 0
+    authored = f.case
+    assert (f.output / "type-checks.json").read_bytes() == canonical({
+        authored["request"].declaration_id: authored["row"]})
+    evidence = observation["evidence_files"]
+    for path in ("observer-report.json", "probe-input.json", "stdout.txt", "stderr.txt", "runner-error.txt"):
+        raw = (f.output / path).read_bytes()
+        assert evidence[path] == {"sha256": sha(raw), "bytes": len(raw)}
+    assert b"no previous manifest" in (f.output / "stderr.txt").read_bytes()
+    assert (f.output / "executed-inputs/PhysicalWholeNormElaboration.lean").read_bytes() == (
+        f.output / "project/PhysicalWholeNormElaboration.lean").read_bytes()
+    assert observation["probe_input_fits_release_cli"] is True
+    from tests.unit.logic.autoformal.test_corpus_release_cli import run_cli
+
+    context = authored["request"].to_dict()["payload"]["context"]
+    argv = ["retained-type-eligibility", "--profile", "source-bound-physical-modal-v7",
+            "--preparation-sha256", observation["probe_preparation_sha256"],
+            "--graph-sha256", context["graph_sha256"], "--unit-id", context["unit"]["unit_id"]]
+    for flag, path in (("checked-report", "observer-report.json"), ("probe-input", "probe-input.json"),
+                       ("stdout", "stdout.txt"), ("stderr", "stderr.txt")):
+        argv.extend(("--" + flag, str(f.output / path), "--" + flag + "-sha256", evidence[path]["sha256"]))
+    handoff_path = f.output.parent / "selected-modal-claim.json"
+    command, cli_receipt = run_cli([*argv, "--output", str(handoff_path)], cwd=f.output.parent)
+    assert command.returncode == 0, cli_receipt
+    handoff = json.loads(handoff_path.read_bytes())
+    assert cli_receipt["kernel_claim_projection_sha256"] == handoff["kernel_claim_projection_sha256"]
+    assert handoff["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    assert handoff["kernel_claim_projection"]["proof_usable"] is False
+    assert f.calls["runner"] == 1
+    with pytest.raises(ValueError, match="fresh physical modal"):
+        f.build()
+    assert f.calls["runner"] == 1
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("missing-compiled", "compiled artifact or executed source closure"),
+    ("changed-source", "compiled artifact or executed source closure"),
+    ("wrong-stream", "missing exact physical theorem type"),
+    ("foreign-diagnostic", "Lean error"),
+    ("cleanup", "process custody"),
+    ("nonzero", "successful bounded Lake exit"),
+    ("boolean-return", "successful bounded Lake exit"),
+    ("version", "successful bounded Lake exit"),
+    ("wrong-reason", "successful bounded Lake exit"),
+    ("resource-signal", "managed Lake resource observation"),
+    ("resource-stop", "managed Lake resource observation"),
+    ("resource-ceiling", "managed Lake resource limit"),
+    ("file-increase", "managed Lake resource limit"),
+    ("sampled-peak", "managed Lake resident memory"),
+    ("truncated", "successful bounded Lake exit"),
+    ("binary-drift", "compiler"),
+    ("over-budget", "output byte ceiling"),
+    ("unretainable-artifacts", "output byte ceiling"),
+    ("over-stream-cap", "log byte ceiling"),
+    ("replay-drift", "signed component changed"),
+])
+def test_managed_physical_modal_capture_retains_refusal_without_promoting_it(physical_modal_managed_fixture, damage, reason):
+    f = physical_modal_managed_fixture
+    f.calls["damage"] = damage
+    receipt = f.build()
+    assert receipt["capture_passed"] is False
+    assert reason in receipt["refusal"]
+    assert f.calls["runner"] == 1
+    assert not f.parent.released and len(f.scheduler.active_leases()) == 1
+    assert json.loads((f.output / "build-receipt.json").read_bytes()) == receipt
+    assert (f.output / "stdout.txt").exists()
+    assert not (f.output / "type-checks.json").exists()
+    if damage == "unretainable-artifacts":
+        assert not list((f.output / "compiled").rglob("*.olean"))
+        assert receipt["omitted_output_groups"]["compiled_artifacts"]
+
+
+def test_managed_physical_modal_capture_keeps_aggregate_budget_separate_from_log_ceiling(physical_modal_managed_fixture):
+    f = physical_modal_managed_fixture
+    f.calls["damage"] = "large-ordinary"
+    receipt = f.build()
+    assert receipt["capture_passed"] is True, receipt["refusal"]
+    artifact = f.output / "compiled/PhysicalWholeNormElaboration.olean"
+    assert artifact.stat().st_size == elaboration_native.MAX_CAPTURE_BYTES + 1
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("preparation", "independent physical modal preparation"),
+    ("parent", "live parent resource lease"),
+    ("binary", "independently pinned Lake and Lean"),
+    ("producer", "capture owner changed before dispatch"),
+])
+def test_managed_physical_modal_capture_refuses_before_dispatch(physical_modal_managed_fixture, monkeypatch, damage, reason):
+    f = physical_modal_managed_fixture
+    options = {}
+    if damage == "preparation":
+        options["expected_preparation_sha256"] = "0" * 64
+    elif damage == "parent":
+        f.parent.cancel()
+    elif damage == "producer":
+        monkeypatch.setattr(elaboration_native, "_SELF_PIN", "0" * 64)
+    else:
+        (f.output.parent / "lean").write_bytes(b"\x7fELF different")
+    with pytest.raises(ValueError, match=reason):
+        f.build(**options)
+    assert f.calls["runner"] == 0
+    assert not f.output.exists()
+
+
+def _managed_modal_replay_args(fixture):
+    package = fixture.output
+    receipt = fixture.build()
+    assert receipt["capture_passed"] is True
+    inputs = package.parent / "independently-selected"
+    inputs.mkdir()
+    context = fixture.case["request"].to_dict()["payload"]["context"]
+    args = ["retained-type-eligibility", "--profile", "source-bound-physical-modal-v7",
+            "--preparation-sha256", receipt["probe_preparation_sha256"],
+            "--graph-sha256", context["graph_sha256"], "--unit-id", context["unit"]["unit_id"]]
+    for flag, name in (("checked-report", "observer-report.json"), ("probe-input", "probe-input.json"),
+                       ("stdout", "stdout.txt"), ("stderr", "stderr.txt")):
+        path = inputs / name
+        raw = (package / name).read_bytes()
+        path.write_bytes(raw)
+        args.extend(["--" + flag, str(path), "--" + flag + "-sha256", sha(raw)])
+    return args, ["--managed-capture", str(package), "--managed-receipt-sha256",
+                  sha((package / "build-receipt.json").read_bytes())]
+
+
+@pytest.mark.parametrize("profile", [None, "file-cap"], ids=["ordinary", "tighter-file-limit"])
+def test_managed_modal_claim_cli_replays_the_terminal_packet(physical_modal_managed_fixture, profile):
+    from tests.unit.logic.autoformal.test_corpus_release_cli import run_cli
+
+    f = physical_modal_managed_fixture
+    f.calls["damage"] = profile
+    portable, managed = _managed_modal_replay_args(f)
+    portable_output = f.output.parent / "portable.json"
+    process, portable_summary = run_cli([*portable, "--output", str(portable_output)], cwd=f.output.parent)
+    assert process.returncode == 0, portable_summary
+    destination = f.output.parent / "managed.json"
+    argv = [*portable, *managed]
+    process, summary = run_cli([*argv, "--output", str(destination)], cwd=f.output.parent)
+    assert process.returncode == 0, summary
+    assert summary["validation_scope"] == "managed-v7-modal-claim-local-replay"
+    artifact = json.loads(destination.read_bytes())
+    custody = artifact["managed_capture_packet"]
+    report = json.loads((f.output / "build-receipt.json").read_bytes())
+    assert custody["receipt_sha256"] == managed[-1]
+    assert custody["receipt_cid"] == report["record_cid"]
+    assert custody["type_capture_sha256"] == report["type_capture_sha256"]
+    assert custody["compiled_artifact_count"] == len(report["compiled_artifact_sha256"])
+    assert custody["executed_source_count"] == len(report["executed_source_sha256"])
+    assert custody["fresh_native_execution_performed"] is custody["live_admission_revalidated"] is False
+    assert artifact["proof_usable"] is False and not any(artifact["kernel_claim_projection"]["authority"].values())
+    assert artifact["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    assert artifact["kernel_claim_projection"] == json.loads(portable_output.read_bytes())["kernel_claim_projection"]
+    assert "managed_capture_packet" not in json.loads(portable_output.read_bytes())
+    assert summary["managed_receipt_sha256"] == managed[-1]
+    raw = destination.read_bytes()
+    saved = ["--saved", str(destination), "--saved-sha256", sha(raw)]
+    process, replay = run_cli([*argv, *saved], cwd=f.output.parent)
+    assert process.returncode == 0 and replay == {**summary, "mode": "reload"}
+    process, refused = run_cli([*portable, *saved], cwd=f.output.parent)
+    assert process.returncode != 0 and "exact retained eligibility replay" in refused["error"]
+    assert destination.read_bytes() == raw and f.calls["runner"] == 1
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("receipt-pin", "SHA256"),
+    ("refusal", "successful managed modal capture receipt"),
+    ("exit-boolean", "successful managed modal capture receipt"),
+    ("lifecycle", "incomplete historical lifecycle"),
+    ("no-admission", "managed Lake resource observation"),
+    ("partial-admission", "managed Lake resource limit"),
+    ("wrong-output-count", "managed Lake resource limit"),
+    ("peak-beyond-limit", "managed Lake resident memory"),
+    ("wrong-rss-cap", "managed Lake resident memory"),
+    ("false-ambient-time", "managed Lake resource limit"),
+    ("missing-peak", "managed Lake resident memory"),
+    ("inverted-samples", "managed Lake resident memory"),
+    ("boolean-peak", "managed Lake resident memory"),
+    ("boolean-byte-count", "managed modal evidence file pins"),
+    ("numeric-authority", "successful managed modal capture receipt"),
+    ("foreign-error", "Lean error contradicts the retained managed success"),
+    ("wrong-observer", "managed capture receipt identities"),
+    ("other-stream", "managed modal evidence file pins"),
+    ("other-probe", "independently selected managed probe input"),
+    ("type-sidecar-repinned", "exact replayed type capture"),
+    ("executed-source", "managed executed source"),
+    ("frozen-project", "managed regenerated project"),
+    ("compiled-artifact", "managed compiled artifact"),
+    ("missing-compiled", "incomplete corpus project entries"),
+    ("extra-file", "exact managed modal packet root"),
+    ("symlink", "unexpected or linked corpus project entry"),
+])
+def test_managed_modal_claim_cli_refuses_incomplete_or_rebound_custody(physical_modal_managed_fixture, damage, reason):
+    from tests.unit.logic.autoformal.test_corpus_release_cli import run_cli
+
+    f = physical_modal_managed_fixture
+    portable, managed = _managed_modal_replay_args(f)
+    root = f.output
+    receipt_path = root / "build-receipt.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    compiled = next((root / "compiled").rglob("*.olean"))
+    edit_receipt = True
+    if damage == "receipt-pin":
+        managed[-1] = "a" * 64
+        edit_receipt = False
+    elif damage == "refusal":
+        receipt.update(capture_passed=False, refusal="authored failed build")
+    elif damage == "exit-boolean":
+        receipt["returncode"] = False
+    elif damage == "lifecycle":
+        receipt["native_lifecycle"]["leader_reaped"] = False
+    elif damage == "no-admission":
+        del receipt["resource_observation"]["admission"]
+    elif damage == "partial-admission":
+        limits = receipt["resource_observation"]["admission"]["requested_limits"]
+        del limits["input_bytes"]
+    elif damage == "wrong-output-count":
+        receipt["resource_observation"]["effective_limits"]["output_files"] += 1
+    elif damage == "peak-beyond-limit":
+        rss = receipt["resource_observation"]["rss"]
+        rss.update(current_bytes=1, peak_sampled_bytes=rss["cap_bytes"] + 1)
+    elif damage == "false-ambient-time":
+        resources = receipt["resource_observation"]
+        resources["admission"]["ambient_operation_present"] = True
+        resources["effective_limits"]["wall_seconds"] /= 2
+    elif damage == "wrong-rss-cap":
+        receipt["resource_observation"]["rss"]["cap_bytes"] += 1
+    elif damage == "missing-peak":
+        del receipt["resource_observation"]["rss"]["peak_sampled_bytes"]
+    elif damage == "inverted-samples":
+        receipt["resource_observation"]["rss"].update(current_bytes=2, peak_sampled_bytes=1)
+    elif damage == "boolean-peak":
+        receipt["resource_observation"]["rss"].update(current_bytes=0, peak_sampled_bytes=True)
+    elif damage == "boolean-byte-count":
+        receipt["evidence_files"]["runner-error.txt"]["bytes"] = False
+    elif damage == "numeric-authority":
+        receipt["authority"]["proof"] = 0
+    elif damage == "foreign-error":
+        name = "stderr.txt"
+        path = root / name
+        raw = path.read_bytes() + b"error: UnrelatedModule.lean:1:0: failed\n"
+        path.write_bytes(raw)
+        Path(portable[portable.index("--stderr") + 1]).write_bytes(raw)
+        portable[portable.index("--stderr-sha256") + 1] = sha(raw)
+        receipt["evidence_files"][name] = {"bytes": len(raw), "sha256": sha(raw)}
+    elif damage == "wrong-observer":
+        receipt["observer_report_sha256"] = "b" * 64
+    elif damage in ("other-stream", "other-probe"):
+        name = "stdout.txt" if damage == "other-stream" else "probe-input.json"
+        path = root / name
+        raw = path.read_bytes() + b"\n"
+        path.write_bytes(raw)
+        if damage == "other-probe":
+            receipt["evidence_files"][name] = {"bytes": len(raw), "sha256": sha(raw)}
+        else:
+            edit_receipt = False
+    elif damage == "type-sidecar-repinned":
+        raw = (root / "type-checks.json").read_bytes() + b"\n"
+        (root / "type-checks.json").write_bytes(raw)
+        receipt["type_capture_sha256"] = sha(raw)
+    else:
+        edit_receipt = False
+        if damage in ("executed-source", "frozen-project", "compiled-artifact"):
+            paths = {"executed-source": root / "executed-inputs/PhysicalWholeNormElaboration.lean",
+                     "frozen-project": root / "project/PhysicalWholeNormElaboration.lean",
+                     "compiled-artifact": compiled}
+            path = paths[damage]
+            path.write_bytes(path.read_bytes() + b"\n")
+        elif damage == "missing-compiled":
+            compiled.unlink()
+        elif damage == "extra-file":
+            (root / "foreign.json").write_bytes(b"{}")
+        elif damage == "symlink":
+            raw = compiled.read_bytes()
+            copy = root.parent / "outside.olean"
+            copy.write_bytes(raw)
+            compiled.unlink()
+            compiled.symlink_to(copy)
+        else:
+            raise AssertionError(damage)
+    if edit_receipt:
+        raw = canonical(seal(receipt))
+        receipt_path.write_bytes(raw)
+        managed[-1] = sha(raw)
+
+    destination = root.parent / "must-not-exist.json"
+    tool, refused = run_cli([*portable, *managed, "--output", str(destination)], cwd=root.parent)
+    assert tool.returncode != 0 and reason in refused["error"], refused
+    assert not destination.exists() and f.calls["runner"] == 1
+
+
+def _managed_modal_terminal_replay_inputs(f):
+    _, managed = _managed_modal_replay_args(f)
+    report_raw, probe_raw, stdout, stderr = (
+        (f.output / name).read_bytes()
+        for name in ("observer-report.json", "probe-input.json", "stdout.txt", "stderr.txt")
+    )
+    case = f.case
+    probe = json.loads(probe_raw)
+    capture = elaboration_native.read_retained_source_bound_modal_type_capture_v2(
+        case["request"], case["files"], stdout, stderr, observer_report_raw=report_raw,
+        expected_observer_report_sha256=sha(report_raw), expected_request_sha256=case["request"].digest,
+        expected_retained_receipt_sha256=probe["retained_receipt_sha256"],
+        expected_retained_packet_sha256=probe["retained_packet_sha256"],
+        expected_preparation_sha256=owner.preparation_sha256(case["prepared"]),
+        expected_stdout_sha256=sha(stdout), expected_stderr_sha256=sha(stderr))
+    return (f.output, case["request"], case["files"]), {
+        "expected_managed_receipt_sha256": managed[-1],
+        "expected_probe_input_sha256": sha(probe_raw),
+        "capture_provenance": capture["provenance"],
+    }
+
+
+def test_managed_modal_packet_refuses_member_added_during_replay(physical_modal_managed_fixture, monkeypatch):
+    f = physical_modal_managed_fixture
+    args, kwargs = _managed_modal_terminal_replay_inputs(f)
+    check_resources = elaboration_native._check_managed_modal_resources
+
+    def add_member_after_read(*args):
+        check_resources(*args)
+        (f.output / "late.json").write_bytes(b"{}")
+
+    monkeypatch.setattr(elaboration_native, "_check_managed_modal_resources", add_member_after_read)
+    with pytest.raises(ValueError, match="managed modal packet root changed"):
+        elaboration_native.validate_retained_managed_modal_type_capture_v2(*args, **kwargs)
+
+
+@pytest.mark.parametrize("change", ["root-file", "group-file", "nested-file", "nested-directory"])
+def test_managed_modal_packet_refuses_late_change_to_read_members(physical_modal_managed_fixture, monkeypatch, change):
+    f = physical_modal_managed_fixture
+    args, kwargs = _managed_modal_terminal_replay_inputs(f)
+    nested = sorted((f.output / "compiled").glob("*/*.olean"))[0]
+    target = {
+        "root-file": f.output / "stdout.txt",
+        "group-file": f.output / "executed-inputs/PhysicalWholeNormElaboration.lean",
+        "nested-file": nested,
+        "nested-directory": nested.parent / "late.txt",
+    }[change]
+    check_resources = elaboration_native._check_managed_modal_resources
+
+    def change_after_read(*args):
+        check_resources(*args)
+        if change == "nested-directory":
+            target.write_bytes(b"unexpected retained input")
+            return
+        previous = target.stat()
+        with target.open("r+b") as stream:
+            byte = stream.read(1)
+            assert byte
+            stream.seek(0)
+            stream.write(b"x" if byte != b"x" else b"y")
+        current = target.stat()
+        assert current.st_ino == previous.st_ino and current.st_size == previous.st_size
+        assert current.st_ctime_ns != previous.st_ctime_ns
+
+    monkeypatch.setattr(elaboration_native, "_check_managed_modal_resources", change_after_read)
+    with pytest.raises(ValueError, match="managed modal packet.*changed"):
+        elaboration_native.validate_retained_managed_modal_type_capture_v2(*args, **kwargs)
+
+
+@pytest.mark.parametrize(("mode", "reason"), [
+    ("missing-digest", "must be supplied together"),
+    ("v4", "requires the V7 modal profile"),
+    ("output-inside-packet", "outside the managed capture packet"),
+])
+def test_managed_modal_claim_cli_refuses_invalid_selection_without_writes(physical_modal_managed_fixture, mode, reason):
+    from tests.unit.logic.autoformal.test_corpus_release_cli import run_cli
+
+    f = physical_modal_managed_fixture
+    portable, managed = _managed_modal_replay_args(f)
+    destination = f.output.parent / "must-not-exist.json"
+    if mode == "missing-digest":
+        managed = managed[:2]
+    elif mode == "v4":
+        del portable[1:3]
+    else:
+        destination = f.output / "must-not-appear.json"
+    tool, refused = run_cli([*portable, *managed, "--output", str(destination)], cwd=f.output.parent)
+    assert tool.returncode != 0 and reason in refused["error"], refused
+    assert not destination.exists()
