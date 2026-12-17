@@ -193,6 +193,27 @@ def _phrase_in_text(text: str, phrase: str) -> bool:
     return f" {phrase.casefold()} " in f" {text.casefold()} "
 
 
+def _require_unambiguous_predicate_exception(action: str, object_surface: str) -> None:
+    """Refuse a parser-recognized suffix exception hidden in the predicate."""
+    predicate = f"{action} {object_surface}".rstrip()
+    if "except" not in predicate.casefold():
+        return
+
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _EXCEPTION_PATTERNS
+
+    for kind, pattern in _EXCEPTION_PATTERNS:
+        if kind != "except":
+            continue
+        # Only a suffix can replace the typed exception boundary here. Scan
+        # both roles together since the introducer can end the action atom.
+        clause = re.compile(pattern, re.IGNORECASE).search(predicate, pos=1)
+        if clause is not None:
+            facet = "action" if clause.start() < len(action) else "object"
+            raise _UnsupportedQualifierSurface(
+                facet, "except", message="opaque exception requires a separate typed exception facet",
+            )
+
+
 def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
     """Refuse a typed temporal facet hidden in an opaque predicate surface.
 
@@ -220,6 +241,19 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
         raise _UnsupportedQualifierSurface(
             "temporal", "opaque_minimum_duration",
             message="opaque minimum duration requires a separate typed temporal facet",
+        )
+    # Match only the parser's complete numeric comparators. Their clause
+    # boundary also keeps a label like "no later than 10 days guidance" opaque.
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _TEMPORAL_PATTERNS
+
+    if any(
+        kind in {"no_later_than", "not_later_than"}
+        and re.search(pattern, rendered_prior, flags=re.IGNORECASE)
+        for _, kind, pattern in _TEMPORAL_PATTERNS
+    ):
+        raise _UnsupportedQualifierSurface(
+            "temporal", "opaque_later_than_deadline",
+            message="opaque comparative deadline requires a separate typed temporal facet",
         )
     return rule.temporal
 
@@ -268,10 +302,11 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
         )
     _require_unambiguous_qualifier_surface(action, "action")
     parts = [actor, _MODAL_PHRASES[rule.modality], action]
+    object_surface = _readable_atom(rule.object)
     if rule.object:
-        object_surface = _readable_atom(rule.object)
         _require_unambiguous_qualifier_surface(object_surface, "object")
         parts.append(object_surface)
+    _require_unambiguous_predicate_exception(action, object_surface)
 
     sentence = " ".join(parts)
     temporal = _temporal_not_already_in_object(rule)
@@ -290,7 +325,12 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
         )
     if not sentence.strip():
         raise CanonicalContractError("rule cannot produce a nonblank sentence")
-    rendered = sentence[0].upper() + sentence[1:] + "."
+    initial = sentence[0]
+    uppercase_initial = initial.upper()
+    # Non-reversible casing can turn an opaque actor into another one.
+    if uppercase_initial.lower() != initial.lower():
+        uppercase_initial = initial
+    rendered = uppercase_initial + sentence[1:] + "."
     # An action ending in punctuation can split from the following object.
     _require_sentence_count(rendered, 1)
     return rendered
