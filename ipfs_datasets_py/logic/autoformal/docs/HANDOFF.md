@@ -293,10 +293,74 @@ calls during cache learning. Both new native cases and managed SQL remain
 unrun in this qualification. The pending statutory worksheets and their
 independent review requirements are unchanged.
 
+## One Lean version observation per proof
+
+LIR-14 and LIR-15 use `lean-kernel-verification/v8` for new proofs and
+`bound-v2-coherent-coverage/v6` for current whole-artifact proof coverage.
+The generic adapter requires one complete version banner before dispatch
+and checks the same observation when replaying an accepted receipt.
+Four software controls previously let conflicting or split observations
+reach compilation. A fifth replayed an ambiguous banner in a resealed
+receipt. Fresh proof and cache acceptance now refuse those observations.
+
+The [fictional v7 record](../../../../tests/fixtures/legal_ir/proof_cache/verifier_v7/fictional_bound_proof_record.json)
+preserves the earlier accepted banner. It remains readable under its
+recorded verifier identity. Current reuse requires a new proof under v8.
+The interpretation, dependency, source and formal-obligation checks still
+apply to every accepted proof.
+
+Eight selected tests passed with installed Lean 4.34.1, including the
+declaration and proposition checks, warm proof-cache readback, and cold
+proof-strategy reuse. The full nine-test run failed on the existing
+generated registry case. A separate capture showed the compiler stopped
+after reaching 541,462,528 bytes under its 512 MiB resident limit. The
+unchanged checkout passed that case in a separate run under the same
+limits. Registry qualification on v8 remains open.
+
+The composed proof, split and feedback suites passed 1,808 local
+software cases, with nine installed-Lean tests separated from that run.
+The [Publicus v8 release](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/f507e8015bf69ef4601b8c7794f942a2d598e306/releases/20261217-native-proof-cache-verifier-v8-e0559f8f)
+retains five physical proof-cache records with four distinct CIDs. These
+proofs and the feedback controls use fictional inputs.
+
+## Keep derivatives of an omitted parent in one split
+
+The four existing split builders group a derivative and a paraphrase
+when their explicit references name the same upstream record, including
+when the parent is outside the selected population. Manifests retain
+the original sibling keys. Replay refuses assignments across protected
+splits when those keys establish a shared parent. Five baseline controls
+reproduced the leak through builders and saved-manifest replay. The
+qualification includes the external benchmark and promotion reader.
+
+## Reject null typed feedback before learning
+
+An explicit `proof_feedback_record` field selects the typed feedback
+contract. The trainer, legacy guidance paths and proof ablation refuse a
+null record instead of interpreting its guidance as legacy approval.
+Feedback with the field absent remains eligible under the existing legacy
+rules. Seven baseline controls reached an update or clone boundary using
+an explicit null. The selected tests intercept those boundaries before
+weights change.
+
+## Preserve review revocations across ordinary registry rotation
+
+When the revocation generation stays fixed, a higher ordinary registry
+generation must preserve the prior stage's key and principal revocations
+at their recorded times or earlier. A separately pinned snapshot may
+add restrictions. Staging and saved decoder preparation independently
+enforce the same rule against the archived registry.
+
+Four signed fictional regression cases cover removal of a scheduled key
+revocation and postponement of a principal revocation at both boundaries.
+All four passed with seven existing trust-lineage and source-bound
+successor cases. The result preserves the effect of an existing review
+decision. It supplies no new statutory review.
+
 ## Lean policy and independent review evidence
 
-LIR-14 and LIR-15 use `lean-kernel-verification/v7` and
-`bound-v2-coherent-coverage/v5` for new proof credit. Previously a capability
+The preceding LIR-14 and LIR-15 release used `lean-kernel-verification/v7`
+and `bound-v2-coherent-coverage/v5` for proof credit. Previously a capability
 probe could change the policy used to check the submitted source. A runner
 could also withdraw an approval while a proof was in flight and still
 receive a successful result. The backend snapshots one policy before the

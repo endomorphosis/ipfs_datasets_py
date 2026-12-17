@@ -2,7 +2,9 @@
 
 ## Current Lean verifier profile
 
-New proof receipts and cache reuse require `lean-kernel-verification/v7`.
+New proof receipts and cache reuse require `lean-kernel-verification/v8`.
+The generic kernel requires one unambiguous Lean version banner before
+compilation and checks the same observation during current receipt replay.
 The backend fixes the approved axioms and imports before observing the
 toolchain. It checks that policy again before dispatch and before returning
 success. The verifier requires one bound dependency report on stdout and
@@ -14,8 +16,8 @@ A successful theorem receipt supports at most independently checkable
 evidence. A caller can retain a lower evidence ceiling.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
-`LeanKernelBackend@1`. Verifier v2 through v6 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v5`. See [current acceptance rules](docs/HANDOFF.md#lean-policy-and-independent-review-evidence) and [the earlier v3 qualification](docs/HANDOFF.md#evidence610--current-lean-verifier-profile).
+`LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v6`. See [current acceptance rules](docs/HANDOFF.md#one-lean-version-observation-per-proof) and [the earlier v3 qualification](docs/HANDOFF.md#evidence610--current-lean-verifier-profile).
 
 ## Checked proof feedback
 
