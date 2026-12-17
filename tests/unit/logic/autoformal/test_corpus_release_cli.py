@@ -3774,6 +3774,92 @@ def test_source_bound_physical_v4_joins_current_review_and_exact_viewer(
     assert result["release_ready"] is result["admitted"] is result["proof_verified"] is False
 
 
+
+@pytest.mark.parametrize(("selection", "expected_error"), [
+    ("current", None),
+    ("revoked", "current_trust_principal_revoked"),
+    ("wrong-wire-pin", "parent replay payload SHA256 mismatch"),
+    ("wrong-input-commitment", "independent bound component inputs pin differs"),
+    ("missing-path", "must be supplied together"),
+    ("missing-wire-pin", "must be supplied together"),
+    ("missing-input-commitment", "must be supplied together"),
+    ("legacy-profile", "bound component inputs require the physical V4 profile"),
+])
+def test_source_bound_physical_v4_cli_replays_independent_source_selection(
+        source_bound_physical_context_packet, tmp_path, capsys, selection, expected_error):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+    packet = source_bound_physical_context_packet
+    source_options = packet["source_options"]
+    inputs = source_options["bound_component_inputs"]
+    commitment = source_options["expected_bound_component_inputs_sha256"]
+    request = tmp_path / "physical-v4.request"
+    request.write_bytes(packet["raw"])
+    inputs_path = tmp_path / "bound-component-inputs.replay"
+    inputs_raw = wire.encode_parent_replay_value_v1(inputs)
+    inputs_path.write_bytes(inputs_raw)
+    wire_pin = hashlib.sha256(inputs_raw).hexdigest()
+    assert wire_pin != commitment
+
+    kwargs = packet["control"]["kwargs"]
+    current = _physical_v4_review_observation_inputs(packet["control"])
+    current["current_source_binding_trust"] = _lir02_current_source_trust(
+        inputs, kwargs["at_time_utc"], revoked=selection == "revoked")
+    current_path = tmp_path / "current-review.json"
+    current_bytes = json.dumps(current, sort_keys=True).encode("utf-8")
+    current_path.write_bytes(current_bytes)
+
+    profile = release.CLOSURE_PROFILE_V4
+    if selection == "legacy-profile":
+        profile = "reviewed-norm-v3-direct"
+    args = ["validate-closure", "--profile", profile,
+        "--request", str(request), "--request-sha256", packet["request_sha256"]]
+    if selection != "legacy-profile":
+        args += ["--current-review", str(current_path), "--current-review-sha256",
+                 hashlib.sha256(current_bytes).hexdigest(), "--include-declared-eligibility"]
+    if selection != "missing-path":
+        args += ["--bound-component-inputs", str(inputs_path)]
+    if selection != "missing-wire-pin":
+        args += ["--bound-component-inputs-sha256", "0" * 64 if selection == "wrong-wire-pin" else wire_pin]
+    if selection != "missing-input-commitment":
+        args += ["--bound-component-inputs-commitment-sha256",
+                 "0" * 64 if selection == "wrong-input-commitment" else commitment]
+
+    code = cli.main(args)
+    captured = capsys.readouterr()
+    receipt = json.loads(captured.out)
+    assert captured.err == ""
+    if expected_error is not None:
+        assert code == 1 and receipt["status"] == "error" and expected_error in receipt["error"], receipt
+        assert "closure" not in receipt
+        return
+
+    assert code == 0 and receipt["status"] == "success", receipt
+    assert receipt["validation_scope"] == "selected-component-local-replay-not-release-admission"
+    closure = receipt["closure"]
+    observation = closure["current_review_observation"]
+    assert closure["request_sha256"] == packet["request_sha256"]
+    assert closure["local_source_cache_entity_bindings_verified"] is True
+    assert closure["independent_reviewed_crosswalk_verified"] is True
+    assert closure["fixture_only"] is True
+    assert closure["admitted"] is closure["release_ready"] is closure["proof_verified"] is False
+    assert closure["native_receipt_replayed"] is closure["remote_readback_verified"] is False
+    assert closure["training_mask"] == closure["evaluation_gold_mask"] == 0
+    assert closure["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    identity = packet["control"]["graph"]["admission_record"]["bound_component_identity"]
+    for item in (closure, observation, closure["declared_eligibility_evidence"]):
+        assert item["bound_component_inputs_sha256"] == commitment
+        assert item["bound_component_identity"] == identity
+    assert observation["current_source_binding_trust"]["registry_sha256"] == (
+        current["current_source_binding_trust"]["expected_registry_sha256"])
+    assert request.read_bytes() == packet["raw"]
+    assert inputs_path.read_bytes() == inputs_raw
+    assert current_path.read_bytes() == current_bytes
+
+
 def test_source_bound_physical_v4_does_not_accept_the_legacy_checked_native_handle():
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
 
