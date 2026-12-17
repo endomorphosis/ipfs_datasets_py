@@ -8855,6 +8855,43 @@ The mixed-sort whole-norm definition expansion theorem now checks the complete e
 
 The fictional modal fixture supplied a fresh project for the before-and-after check. Before the change, a single altered role for the removed CoveredOfficer predicate compiled with all 30 obligations reporting no axioms. After the change, the unchanged project compiled and the same one-row alteration failed at the new equality proof. The installed Lean 4.34.1 case and two offline modal and retained-packet cases passed. The fictional checks preserve the pending Title 10 legal and formal review requirements.
 
+### Join independent comparison results to the same evidence
+
+Frozen lexical, raw-vector and aligned-vector rankings now agree on
+the original source and any recorded input, vector, split, sample and
+exposure identities for a shared query. Rank order and scores remain
+method-specific. Older records that omit the optional identities
+together and source-only abstentions retain their existing evaluation
+behavior. Seven inconsistent records scored on the baseline. The
+corrected metrics and V4 ranking producer suites passed 360 cases.
+
+Proof feedback for the held-out partition remains available to
+evaluation. Auxiliary training now requires its training-partition
+filter even when a caller supplies the existing override. A baseline
+call could disable the filter and select held-out feedback. The
+corrected proof-head and integration suites passed 45 cases.
+
+A round-trip result now verifies the completed stage prefix, the
+preceding successful stages and its terminal status and error before
+evaluation can use the result. A resealed outer failure previously
+retained successful L2 evidence and earned exactness credit. The
+corrected evaluator also retains the L1 measurement from a genuine L2
+abstention. The round-trip and evaluation suites passed 104 cases.
+Nineteen more parity and schema cases passed in an isolated checkout
+after restoring their exact tracked fixtures and distribution files.
+
+Physical V4 release checks now use the corpus reader's canonical
+entry CID validation for selected viewer rows. The existing exact
+duplicate count still covers every default-viewer corpus shard,
+including rows outside the reviewed selection. Positional, mutable
+and malformed selected identifiers passed on the baseline. The
+corrected tests also reject uppercase selected identifiers and
+preserve ordinary unrelated rows. Twenty-five viewer cases and
+two signed fictional official-format dual-view cases passed locally.
+
+These qualifications cover software behavior and authored evidence.
+They carry no new statutory interpretations or corpus release.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against
