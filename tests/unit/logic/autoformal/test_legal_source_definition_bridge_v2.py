@@ -25,7 +25,7 @@ def authored_request(
     edition=2024,
     cue="means",
     scope_literal="In this title:",
-    inclusion_clause='(1) The term "café filer" {cue} a licensed applicant.',
+    inclusion_member="registered filer",
 ):
     if mode in {"repeated", "gap"}:
         middle = (
@@ -37,8 +37,9 @@ def authored_request(
             + '<p class="statutory-body-2em">(A) registered.</p>'
         )
     elif mode == "inclusion":
-        inclusion_clause = inclusion_clause.format(cue=cue)
-        definition = f'<p class="statutory-body-1em">{inclusion_clause}</p>'
+        definition = (
+            f'<p class="statutory-body-1em">(1) The term "café filer" {cue} a {inclusion_member}.</p>'
+        )
     else:
         definition = (
             f'<p class="statutory-body-1em">(1) The term "café filer" {cue} '
@@ -114,12 +115,9 @@ def authored_request(
         return {"char_start": at, "char_end": at + len(literal), "text": literal}
 
     scope = next(u for u in units if unit_text(u) == f"(a) {scope_literal}")
-    if mode == "inclusion":
-        head = next(u for u in units if unit_text(u) == inclusion_clause)
-    else:
-        head = next(
-            u for u in units if unit_text(u).startswith('(1) The term "café filer"')
-        )
+    head = next(
+        u for u in units if unit_text(u).startswith('(1) The term "café filer"')
+    )
     contributors = [head]
     if mode in {"repeated", "gap"}:
         contributors.append(next(u for u in units if unit_text(u) == "(A) registered."))
@@ -131,7 +129,7 @@ def authored_request(
             ],
         }
     elif mode == "inclusion":
-        body = {"op": "atom", "span": span("licensed applicant")}
+        body = {"op": "atom", "span": span(inclusion_member)}
     else:
         body = {
             "op": "all",
@@ -161,7 +159,7 @@ def authored_request(
             "contributor_unit_refs": [full_ref(u) for u in contributors],
             "scope_unit_ref": full_ref(scope),
             "scope_span": span(scope_literal),
-            "head": span("café filer"),
+            "head": span('"café filer"' if mode == "inclusion" else "café filer"),
             "definition_cue": span(cue),
             "body": body,
             "applicability": {
@@ -210,126 +208,6 @@ def evaluate(ast, values, environment=None):
         "↔": left == right,
         "→": not left or right,
     }[ast["operator"]["value"]]
-
-
-def inclusion_request(family="fol", *, cue="includes", **fixture):
-    request, inputs = authored_request(family, mode="inclusion", cue=cue, **fixture)
-    request.update(
-        schema="legal-source-definition-inclusion-request/v1",
-        profile="declared-scope-v2-source-unary-inclusion/v1",
-    )
-    return request, inputs
-
-
-@pytest.mark.parametrize("family", ["fol", "tdfol"])
-def test_explicit_source_inclusion_preserves_subset_direction(family):
-    fixture = {}
-    if family == "tdfol":
-        fixture["inclusion_clause"] = "(2) The term “café filer” {cue} a licensed applicant."
-    request, inputs = inclusion_request(family, **fixture)
-    report = bridge.prepare_definition_inclusion_v1(request, **inputs)
-    symbols = {row["source_literal"]: row["symbol"] for row in report["symbols"]}
-    head, included = symbols["café filer"], symbols["licensed applicant"]
-    ast = report["native_ast"]
-    formula = ast["formula"]
-    assert report["schema"] == "legal-source-definition-inclusion/v1"
-    assert report["profile"] == request["profile"]
-    assert ast["quantifier"]["value"] == "∀"
-    assert formula["operator"]["value"] == "→"
-    assert (formula["left"]["name"], formula["right"]["name"]) == (included, head)
-    assert report["native"]["exact_native_ast_roundtrip"] is True
-    assert "∀ v0 : Entity" in report["lean_body"]
-    assert report["lean_body"].index(included) < report["lean_body"].index(head)
-    assert "↔" not in report["lean_body"]
-    for bits in itertools.product((False, True), repeat=4):
-        members = {head: bits[:2], included: bits[2:]}
-        expected = all(not member or wider for member, wider in zip(bits[2:], bits[:2]))
-        assert evaluate(ast, members) is expected
-
-    # Entity 1 is in the wider class without being in the included subclass.
-    members = {head: (True, True), included: (True, False)}
-    reversed_ast = deepcopy(ast)
-    reversed_formula = reversed_ast["formula"]
-    reversed_formula["left"], reversed_formula["right"] = formula["right"], formula["left"]
-    equivalence = deepcopy(ast)
-    equivalence["formula"]["operator"]["value"] = "↔"
-    assert evaluate(ast, members) is True
-    assert evaluate(reversed_ast, members) is False
-    assert evaluate(equivalence, members) is False
-    assert report["explicit_universal_biconditional"] is False
-    assert report["explicit_universal_inclusion"] is True
-    assert report["definition_lexical_coverage_complete"] is False
-    assert all(value is False for value in report["authority"].values())
-    assert report["declaration"] == request["declaration"]
-    assert bridge.validate_definition_inclusion_v1(report, request, **inputs)
-
-    for mutated_ast in (reversed_ast, equivalence):
-        offered = deepcopy(report)
-        offered["native_ast"] = mutated_ast
-        offered.pop("report_sha256")
-        offered["report_sha256"] = bridge.digest(offered)
-        with pytest.raises(ValueError, match="authoritative regeneration"):
-            bridge.validate_definition_inclusion_v1(offered, request, **inputs)
-
-
-@pytest.mark.parametrize("damage", ["means", "different_role", "embedded_cue", "boolean_body"])
-def test_explicit_inclusion_refuses_unsupported_or_unbound_source(damage):
-    cue = {"means": "means", "embedded_cue": "preincludes"}.get(damage, "includes")
-    request, inputs = inclusion_request(cue=cue)
-    declaration = request["declaration"]
-    if damage == "different_role":
-        # A literal cue in a different source block does not authorize this definition.
-        source = inputs["sampling_report"]["document_view_report"]["document"]["document_text"]
-        start = source.rindex("includes")
-        declaration["definition_cue"].update(char_start=start, char_end=start + len("includes"))
-    elif damage == "embedded_cue":
-        declaration["definition_cue"]["char_start"] += len("pre")
-        declaration["definition_cue"]["text"] = "includes"
-    elif damage == "boolean_body":
-        declaration["body"] = {"op": "not", "operand": declaration["body"]}
-    with pytest.raises(ValueError, match={
-        "means": "includes cue",
-        "different_role": "declared original block",
-        "embedded_cue": "standalone includes cue",
-        "boolean_body": "inclusion atom",
-    }[damage]):
-        bridge.prepare_definition_inclusion_v1(request, **inputs)
-
-
-@pytest.mark.parametrize(("clause", "select_tail"), [
-    ('(1) The term "café filer" {cue} a licensed applicant only if a board approves.', False),
-    ('(1) The term "café filer" {cue} a licensed applicant only if a board approves.', True),
-    ('(1) The term "café filer" never {cue} a licensed applicant.', False),
-    ('(1) The term "café filer" {cue} no licensed applicant.', False),
-    ('(1) Except after approval, the term "café filer" {cue} a licensed applicant.', False),
-])
-def test_source_inclusion_refuses_omitted_or_opaque_qualifiers(clause, select_tail):
-    request, inputs = inclusion_request(inclusion_clause=clause)
-    if select_tail:
-        atom = request["declaration"]["body"]["span"]
-        suffix = " only if a board approves"
-        atom["text"] += suffix
-        atom["char_end"] += len(suffix)
-    with pytest.raises(ValueError, match="complete standalone unary inclusion clause"):
-        bridge.prepare_definition_inclusion_v1(request, **inputs)
-
-
-def test_source_inclusion_cannot_enter_legacy_definition_adapter():
-    from ipfs_datasets_py.logic.autoformal import corpus_definition_adapter_v2 as corpus
-
-    request, inputs = inclusion_request()
-    report = bridge.prepare_definition_inclusion_v1(request, **inputs)
-    request_raw, report_raw = bridge.wire(request), bridge.wire(report)
-    with pytest.raises(ValueError, match="explicit V2 definition request profile"):
-        bridge.validate_definition_v2(report, request, **inputs)
-    with pytest.raises(ValueError, match="failed authoritative regeneration"):
-        corpus.adapt_definition_only_bytes_v2(
-            report_raw,
-            expected_report_sha256=hashlib.sha256(report_raw).hexdigest(),
-            request_raw=request_raw,
-            expected_request_sha256=hashlib.sha256(request_raw).hexdigest(),
-            **inputs,
-        )
 
 
 @pytest.mark.parametrize("family", ["fol", "tdfol"])
@@ -601,21 +479,17 @@ def test_exact_declared_title_and_section_scope_literals_preserve_applicability(
     assert all(v is False for v in report["authority"].values())
 
 
-def test_authored_continuation_keeps_its_legacy_owner_and_separate_v2_source_identity():
+def test_authored_continuation_refused_by_legacy_document_maps_without_relabeling_in_v2():
     from ipfs_datasets_py.logic.autoformal import legal_statutory_context
 
     request, inputs = authored_request()
-    legacy = legal_statutory_context.extract_document(
-        inputs["raw_html"],
-        url=inputs["descriptor"]["url"],
-        edition=2024,
-        legal_id="usc:us:10:1",
-    )
-    continuation, = [row for row in legacy["paragraphs"] if row.get("continuation_of") is not None]
-    labeled = legacy["paragraphs"][continuation["continuation_of"]]
-    assert labeled["subsection_path"] == continuation["subsection_path"] == "(a)(1)"
-    assert continuation["text"] == "Such term includes a condition."
-    assert legacy["html_sha256"] == inputs["expected_raw_sha256"]
+    with pytest.raises(ValueError):
+        legal_statutory_context.extract_document(
+            inputs["raw_html"],
+            url=inputs["descriptor"]["url"],
+            edition=2024,
+            legal_id="usc:us:10:1",
+        )
     report = bridge.prepare_definition_v2(request, **inputs)
     assert (
         report["source_version"]["extracted_view"]["extraction_profile"]
@@ -625,3 +499,105 @@ def test_authored_continuation_keeps_its_legacy_owner_and_separate_v2_source_ide
         report["source_version"]["record_cid"]
         == request["declaration"]["source_version_ref"]["record_cid"]
     )
+
+
+def authored_inclusion(family="fol", *, cue="includes", member="registered filer"):
+    request, inputs = authored_request(family, mode="inclusion", cue=cue, inclusion_member=member)
+    request["schema"] = "legal-source-inclusion-request/v1"
+    request["profile"] = "declared-scope-v2-source-unary-category-inclusion/v1"
+    return request, inputs
+
+
+@pytest.mark.parametrize("family", ["fol", "tdfol"])
+def test_source_inclusion_is_only_member_to_category(family):
+    request, inputs = authored_inclusion(family)
+    report = bridge.prepare_inclusion_v2(request, **inputs)
+    assert bridge.validate_inclusion_v2(report, request, **inputs)
+    assert report["schema"] == "legal-source-inclusion-bridge/v1"
+    assert report["profile"] == request["profile"]
+    assert report["explicit_body_to_head_implication"] is True
+    assert report["explicit_universal_biconditional"] is False
+    assert not any(report["authority"].values())
+    assert report["native"]["exact_native_ast_roundtrip"]
+    names = {row["source_literal"]: row["symbol"] for row in report["symbols"]}
+    member, category = names["registered filer"], names['"café filer"']
+    tree = report["native_ast"]
+    formula = tree["formula"]
+    assert tree["quantifier"]["value"] == "∀"
+    assert (formula["operator"]["value"], formula["left"]["name"], formula["right"]["name"]) == (
+        "→", member, category,
+    )
+    for bits in itertools.product((False, True), repeat=4):
+        expected = all(not included or category_holds
+                       for included, category_holds in zip(bits[:2], bits[2:], strict=True))
+        assert evaluate(tree, {member: bits[:2], category: bits[2:]}) == expected
+    assert evaluate(tree, {member: (False, False), category: (True, False)})
+    assert not evaluate(tree, {member: (True, False), category: (False, False)})
+
+
+def test_source_inclusion_cannot_enter_the_existing_definition_graph_adapter():
+    from ipfs_datasets_py.logic.autoformal.corpus_contracts import CorpusContractError
+    from ipfs_datasets_py.logic.autoformal.corpus_definition_adapter_v2 import (
+        adapt_definition_only_bytes_v2,
+    )
+
+    request, inputs = authored_inclusion()
+    report = bridge.prepare_inclusion_v2(request, **inputs)
+    raw_request, raw_report = bridge.wire(request), bridge.wire(report)
+    with pytest.raises(CorpusContractError, match="authoritative regeneration"):
+        adapt_definition_only_bytes_v2(
+            raw_report,
+            expected_report_sha256=hashlib.sha256(raw_report).hexdigest(),
+            request_raw=raw_request,
+            expected_request_sha256=hashlib.sha256(raw_request).hexdigest(),
+            **inputs,
+        )
+    legacy_request = dict(request, schema=bridge.REQUEST_SCHEMA, profile=bridge.PROFILE)
+    with pytest.raises(ValueError, match="explicit means cue"):
+        bridge.prepare_definition_v2(legacy_request, **inputs)
+
+
+@pytest.mark.parametrize("mutation", ["reversed", "biconditional"])
+def test_source_inclusion_replay_refuses_recommitted_strengthening(mutation):
+    from ipfs_datasets_py.logic.autoformal.legal_family_routes import prepare_native_fragment
+    from ipfs_datasets_py.logic.intent_ir.formalize.modal_projections import _ast
+    from ipfs_datasets_py.logic.TDFOL import tdfol_core as t
+
+    request, inputs = authored_inclusion()
+    report = bridge.prepare_inclusion_v2(request, **inputs)
+    variable = t.Variable("x")
+    native_formula = report["native_ast"]["formula"]
+    member = t.Predicate(native_formula["left"]["name"], (variable,))
+    category = t.Predicate(native_formula["right"]["name"], (variable,))
+    changed = (t.BinaryFormula(t.LogicOperator.IMPLIES, category, member) if mutation == "reversed"
+               else t.BinaryFormula(t.LogicOperator.IFF, member, category))
+    quantified = t.QuantifiedFormula(t.Quantifier.FORALL, variable, changed)
+    native = prepare_native_fragment(
+        family=report["family"], formula=quantified.to_string(), expected_ast=_ast(quantified),
+    )
+    report.update(native=native, native_ast=native["native_ast"], lean_body=native["lean_body"])
+    report["report_sha256"] = bridge.digest({k: v for k, v in report.items() if k != "report_sha256"})
+    with pytest.raises(ValueError, match="complete authoritative regeneration"):
+        bridge.validate_inclusion_v2(report, request, **inputs)
+
+
+@pytest.mark.parametrize("damage", ["means", "short_member", "short_head", "compound_member", "reviewed"])
+def test_source_inclusion_requires_a_complete_simple_clause(damage):
+    request, inputs = authored_inclusion(
+        cue="means" if damage == "means" else "includes",
+        member="registered and active filers" if damage == "compound_member" else "registered filer",
+    )
+    declaration = request["declaration"]
+    if damage == "short_member":
+        member = declaration["body"]["span"]
+        member["text"] = "filer"
+        member["char_start"] = member["char_end"] - len(member["text"])
+    elif damage == "short_head":
+        head = declaration["head"]
+        head["text"] = "filer"
+        head["char_end"] -= 1
+        head["char_start"] = head["char_end"] - len(head["text"])
+    elif damage == "reviewed":
+        declaration["interpretation_status"] = "reviewed"
+    with pytest.raises(ValueError):
+        bridge.prepare_inclusion_v2(request, **inputs)

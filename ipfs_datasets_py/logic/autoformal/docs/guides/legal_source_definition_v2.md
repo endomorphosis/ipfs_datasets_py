@@ -102,6 +102,25 @@ arity and implicit external definitions are outside this profile. The bridge
 does not infer Boolean connectives from legal text or assert complete definition
 coverage. Unsupported declarations refuse rather than silently weakening them.
 
+## One-way category inclusion
+
+Use `prepare_inclusion_v2` and `validate_inclusion_v2` for a separate unsigned
+inclusion declaration. Set the request schema to `INCLUSION_REQUEST_SCHEMA`
+and the profile to `INCLUSION_PROFILE`. Supply the same independently pinned
+sampler, original HTML and acquisition descriptor used for a definition.
+The sole contributor must contain the complete quoted category, `includes`
+cue and one article-marked member phrase. Use an `atom` for the entire member
+phrase, excluding its article. Compound or qualified members require a
+different profile.
+
+The compiler emits `forall x, member(x) → category(x)` with the member as
+antecedent. Other category members remain possible. The report has its own
+schema and replays through the inclusion validator. The equivalence-based
+definition graph, alias and reviewed-use routes retain their existing
+requirements. Symbol alignment across declarations and statutory applicability
+remain subject to independent review. The inclusion report carries zero
+training and gold masks.
+
 ## Occurrences, contexts and graph
 
 Whole contributor and scope-block refs preserve exact membership in the sampler
@@ -145,27 +164,6 @@ reviews must use that signing domain; the old definition-plus-norm domain and
 blank review packets are not compatible submissions. A real definition-use
 binding, complete supported norm, scoped lookup evidence, native build and downstream admission remain
 separate work.
-
-## Explicit unary inclusion
-
-Use `prepare_definition_inclusion_v1` with the same pinned V2 sampler inputs
-and a request with `schema=INCLUSION_REQUEST_SCHEMA` and
-`profile=INCLUSION_PROFILE`. `validate_definition_inclusion_v1` regenerates
-the report against those original inputs.
-
-This profile supports one complete contributor containing a standalone quoted
-term clause of the form `The term “Head” includes an Included Class.`. The
-head, literal `includes` cue and one included class are exact source spans.
-The supported grammar allows a bounded list label and an optional article.
-Clauses with qualifiers, extra words between the selected roles or additional
-contributor text remain unsupported.
-
-The generated relation is `forall x, included(x) → head(x)`. Its distinct
-report schema and producer pins keep it outside the legacy `means`
-biconditional adapter. It retains source occurrences and open context
-requirements. Governing scope, cross-declaration symbol identity, legal
-review, Lean execution and corpus or training eligibility remain separate
-qualification requirements.
 
 ## Plaintext parent definitions
 

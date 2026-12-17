@@ -18,9 +18,14 @@ from . import legal_definition_boolean as boolean
 REQUEST_SCHEMA = "legal-source-definition-request/v2"
 SCHEMA = "legal-source-definition-bridge/v2"
 PROFILE = "declared-scope-v2-source-unary-predicate-definition/v1"
-INCLUSION_REQUEST_SCHEMA = "legal-source-definition-inclusion-request/v1"
-INCLUSION_SCHEMA = "legal-source-definition-inclusion/v1"
-INCLUSION_PROFILE = "declared-scope-v2-source-unary-inclusion/v1"
+INCLUSION_REQUEST_SCHEMA = "legal-source-inclusion-request/v1"
+INCLUSION_SCHEMA = "legal-source-inclusion-bridge/v1"
+INCLUSION_PROFILE = "declared-scope-v2-source-unary-category-inclusion/v1"
+_CATEGORY_WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
+_COMPOUND_OR_QUALIFIED = {
+    "and", "or", "either", "nor", "not", "but", "if", "unless", "except",
+    "when", "whenever", "provided", "subject", "who", "which", "that",
+}
 PARENT_REQUEST_SCHEMA = "legal-parent-definition-request/v1"
 PARENT_SCHEMA = "legal-parent-definition-bridge/v1"
 PARENT_PROFILE = "declared-literal-parent-unary-predicate-definition/v1"
@@ -89,12 +94,6 @@ _APPLICABILITY_FIELDS = {
     "source_edition",
     "source_release_id",
 }
-_INCLUSION_CLAUSE_WORDS = frozenset(
-    "a an the and or if only unless except excluding not no never subject to "
-    "when whenever where whether while after before during until since without "
-    "under by for as in on at of with from pursuant provided who whom whose "
-    "which that".split()
-)
 _SELF_PIN = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 _BOOLEAN_PIN = hashlib.sha256(Path(boolean.__file__).read_bytes()).hexdigest()
 
@@ -264,9 +263,8 @@ def _applicability(value, document, version):
             raise ValueError("valid declared civil date required") from error
 
 
-def _encode_unary_definition(
-    declaration, *, scope_key, atom_span, bounds, family, routes, inclusion=False
-):
+def _encode_unary_definition(declaration, *, scope_key, atom_span, bounds, family, routes,
+                             inclusion=False):
     """Shared ordered unary Boolean lowering; each source profile validates spans."""
     head_text = declaration["head"]["text"]
     from ..intent_ir.formalize.modal_projections import _ast
@@ -312,11 +310,8 @@ def _encode_unary_definition(
         not in {row["symbol"] for row in symbol_occurrences if row["role"] == "body"},
         "self-referential or vacuous head definition unsupported",
     )
-    relation = (
-        t.BinaryFormula(t.LogicOperator.IMPLIES, body, head)
-        if inclusion
-        else t.BinaryFormula(t.LogicOperator.IFF, head, body)
-    )
+    relation = (t.BinaryFormula(t.LogicOperator.IMPLIES, body, head) if inclusion
+                else t.BinaryFormula(t.LogicOperator.IFF, head, body))
     typed = t.QuantifiedFormula(t.Quantifier.FORALL, x, relation)
     native = routes.prepare_native_fragment(
         family=family, formula=typed.to_string(), expected_ast=_ast(typed)
@@ -325,31 +320,32 @@ def _encode_unary_definition(
     return native, symbols, symbol_occurrences, head
 
 
-def _check_standalone_inclusion(text, contributor, head, cue, included):
-    """Accept a complete quoted-term clause with a plain included class."""
-    opening = text[contributor["char_start"]:head["char_start"]]
-    match = re.fullmatch(
-        r'\s*(?:\([A-Za-z0-9]{1,4}\)\s+)?The term\s+(["“])',
-        opening,
-        flags=re.IGNORECASE,
-    )
-    error = "complete standalone unary inclusion clause required"
-    _need(match is not None, error)
-    closing_quote = '"' if match.group(1) == '"' else "”"
+def _validate_simple_inclusion(declaration, *, text, first, span):
+    """Require the complete single-clause shape before assigning unary types."""
+    body = declaration["body"]
+    _closed(body, {"op", "span"}, "single included category")
+    _need(body["op"] == "atom", "one explicit included category atom required")
+    member = body["span"]
+    member_text = span(member, block=first, body=True)
+    head = declaration["head"]
+    cue = declaration["definition_cue"]
+    quoted = head["text"]
     _need(
-        re.fullmatch(re.escape(closing_quote) + r"\s+", text[head["char_end"]:cue["char_start"]])
-        and re.fullmatch(r"\s+(?:(?:a|an|the)\s+)?", text[cue["char_end"]:included["char_start"]])
-        and re.fullmatch(r"\s*\.\s*", text[included["char_end"]:contributor["char_end"]]),
-        error,
+        re.fullmatch(r"(?:\([0-9]+\) )?The term ", text[first["char_start"]:head["char_start"]])
+        and quoted.startswith('"') and quoted.endswith('"')
+        and text[head["char_end"]:cue["char_start"]] == " "
+        and text[cue["char_end"]:member["char_start"]] in {" a ", " an "}
+        and text[member["char_end"]:first["char_end"]] == ".",
+        "complete quoted term and included category required in one clause",
     )
-    _need(
-        all(
-            re.fullmatch(r"[^\W\d_]+(?:\s+[^\W\d_]+)*", literal)
-            and _INCLUSION_CLAUSE_WORDS.isdisjoint(literal.casefold().split())
-            for literal in (head["text"], included["text"])
-        ),
-        error,
-    )
+    category = quoted[1:-1]
+    for phrase in (category, member_text):
+        _need(
+            all(_CATEGORY_WORD.fullmatch(word) and word.casefold() not in _COMPOUND_OR_QUALIFIED
+                for word in phrase.split(" ")),
+            "compound or qualified included categories are unsupported",
+        )
+    _need(category.casefold() != member_text.casefold(), "included category must differ from its head")
 
 
 def prepare_definition_v2(
@@ -366,85 +362,49 @@ def prepare_definition_v2(
     sampling_limits=None,
     limits=None,
 ):
-    """Replay complete V2 source custody and encode one unary means declaration."""
-    return _prepare_definition(
-        request,
-        inclusion=False,
-        sampling_report=sampling_report,
-        expected_sampling_report_sha256=expected_sampling_report_sha256,
-        raw_html=raw_html,
-        descriptor=descriptor,
-        expected_descriptor_sha256=expected_descriptor_sha256,
-        expected_raw_sha256=expected_raw_sha256,
-        expected_raw_bytes=expected_raw_bytes,
-        view_limits=view_limits,
-        sampling_limits=sampling_limits,
-        limits=limits,
-    )
-
-
-def prepare_definition_inclusion_v1(request, **inputs):
-    """Prepare one declared subset from an exact standalone ``includes`` cue.
-
-    Use the same source inputs as prepare_definition_v2. The distinct report
-    represents an unreviewed implication from the included class to the head.
-    """
-    return _prepare_definition(request, inclusion=True, **inputs)
-
-
-def _prepare_definition(
-    request,
-    *,
-    inclusion,
-    sampling_report,
-    expected_sampling_report_sha256,
-    raw_html,
-    descriptor,
-    expected_descriptor_sha256,
-    expected_raw_sha256,
-    expected_raw_bytes,
-    view_limits=None,
-    sampling_limits=None,
-    limits=None,
-):
-    """Replay the source sampler and preserve the selected unary relation.
+    """Replay complete V2 source custody and encode one caller declaration.
 
     All full report hashes are canonical hashes, distinct from retained original
     JSON file hashes. Original reports remain separate explicit replay inputs;
     no complete sampling report or HTML is embedded in the compact result.
     """
-    if inclusion:
-        request_schema, schema, profile = INCLUSION_REQUEST_SCHEMA, INCLUSION_SCHEMA, INCLUSION_PROFILE
-        cue = "includes"
-        profile_error = "explicit V2 source inclusion request profile required"
-        interpretation = (
-            "For each entity in one caller-interpreted carrier, the declared included "
-            "class implies membership in the head class at the evaluation point. "
-            "Applicability remains an unreviewed declaration."
-        )
-        semantic_limit = (
-            "This unary includes profile supplies only the declared one-way implication. "
-            "It does not establish term identity across declarations or resolve governing uses."
-        )
-    else:
-        request_schema, schema, profile = REQUEST_SCHEMA, SCHEMA, PROFILE
-        cue = "means"
-        profile_error = "explicit V2 definition request profile required"
-        interpretation = "For each entity in one caller-interpreted carrier, the declared head holds iff the explicit Boolean body holds at the evaluation point; applicability remains an unreviewed declaration."
-        semantic_limit = "Only unary means/Boolean categories are encoded; includes, legal sorts, identity, general references and normative uses need supported separate profiles."
+    return _prepare_official_declaration_v2(
+        request, inclusion=False, sampling_report=sampling_report,
+        expected_sampling_report_sha256=expected_sampling_report_sha256,
+        raw_html=raw_html, descriptor=descriptor, expected_descriptor_sha256=expected_descriptor_sha256,
+        expected_raw_sha256=expected_raw_sha256, expected_raw_bytes=expected_raw_bytes,
+        view_limits=view_limits, sampling_limits=sampling_limits, limits=limits,
+    )
+
+
+def prepare_inclusion_v2(request, **inputs):
+    """Encode a complete simple includes clause as member-to-category implication.
+
+    This is an unsigned source-bound declaration. It does not enter the
+    equivalence-based definition, reviewed-use, or substitution contracts.
+    """
+    return _prepare_official_declaration_v2(request, inclusion=True, **inputs)
+
+
+def _prepare_official_declaration_v2(
+    request, *, inclusion, sampling_report, expected_sampling_report_sha256,
+    raw_html, descriptor, expected_descriptor_sha256, expected_raw_sha256,
+    expected_raw_bytes, view_limits=None, sampling_limits=None, limits=None,
+):
     bounds = _limits(limits)
-    _closed(request, _REQUEST_FIELDS, "V2 definition request")
-    request_raw = _canonical(request, bounds["max_report_bytes"])
-    request = json.loads(request_raw)
+    request_schema = INCLUSION_REQUEST_SCHEMA if inclusion else REQUEST_SCHEMA
+    profile = INCLUSION_PROFILE if inclusion else PROFILE
     _closed(request, _REQUEST_FIELDS, "V2 definition request")
     _need(
         request["schema"] == request_schema and request["profile"] == profile,
-        profile_error,
+        "explicit V2 definition request profile required",
     )
     _need(
         type(request["family"]) is str and request["family"] in FAMILIES,
         "V2 definition requires FOL or its TDFOL subset",
     )
+    request_raw = _canonical(request, bounds["max_report_bytes"])
+    request = json.loads(request_raw)
     declaration = request["declaration"]
     _closed(declaration, _DECLARATION_FIELDS, "V2 unary definition declaration")
     _text(declaration["declaration_id"], "declaration identity", 256)
@@ -452,9 +412,6 @@ def _prepare_definition(
         declaration["interpretation_status"] == "unreviewed_caller_declaration",
         "explicit unreviewed caller interpretation required",
     )
-    if inclusion:
-        _closed(declaration["body"], ("op", "span"), "unary inclusion atom")
-        _need(declaration["body"]["op"] == "atom", "one declared inclusion atom required")
     for value, label in (
         (expected_sampling_report_sha256, "independent complete sampling report"),
         (expected_descriptor_sha256, "independent acquisition descriptor"),
@@ -564,7 +521,8 @@ def _prepare_definition(
         if body:
             _need(
                 start >= declaration["definition_cue"]["char_end"],
-                f"definition-body atom must follow {cue} cue",
+                "definition-body atom must follow includes cue" if inclusion
+                else "definition-body atom must follow means cue",
             )
             _need(
                 first["char_start"] <= start < end <= blocks[ordinals[-1]]["char_end"],
@@ -588,27 +546,22 @@ def _prepare_definition(
         "exact declared title/section scope literal required",
     )
     span(declaration["head"], block=first)
-    cue_span = declaration["definition_cue"]
-    _need(span(cue_span, block=first) == cue, f"explicit {cue} cue required")
-    if inclusion:
-        start, end = cue_span["char_start"], cue_span["char_end"]
-        _need(
-            start > 0 and end < len(text) and text[start - 1].isspace() and text[end].isspace(),
-            "standalone includes cue bounded by source whitespace required",
-        )
+    expected_cue = "includes" if inclusion else "means"
+    _need(
+        span(declaration["definition_cue"], block=first) == expected_cue,
+        f"explicit {expected_cue} cue required",
+    )
     _need(
         declaration["scope_span"]["char_end"] <= declaration["head"]["char_start"],
         "declared scope must precede its defined term",
     )
     _need(
         declaration["head"]["char_end"] <= declaration["definition_cue"]["char_start"],
-        f"defined head must precede {cue} cue",
+        f"defined head must precede {expected_cue} cue",
     )
     if inclusion:
-        _need(len(ordinals) == 1, "complete standalone unary inclusion clause required")
-        included = declaration["body"]["span"]
-        span(included, block=first, body=True)
-        _check_standalone_inclusion(text, first, declaration["head"], cue_span, included)
+        _need(len(ordinals) == 1, "one complete inclusion contributor required")
+        _validate_simple_inclusion(declaration, text=text, first=first, span=span)
     scope_key = digest(
         {
             "profile": profile,
@@ -725,7 +678,7 @@ def _prepare_definition(
         record["record_cid"] in original_occurrences for record in occurrences
     )
     report = {
-        "schema": schema,
+        "schema": INCLUSION_SCHEMA if inclusion else SCHEMA,
         "profile": profile,
         "family": request["family"],
         "declaration_id": declaration["declaration_id"],
@@ -782,18 +735,28 @@ def _prepare_definition(
         "explicit_universal_biconditional": not inclusion,
         "declared_native_profile_encoded": True,
         "definition_lexical_coverage_complete": False,
-        "interpretation_contract": interpretation,
+        "interpretation_contract": "For each entity in one caller-interpreted carrier, the declared head holds iff the explicit Boolean body holds at the evaluation point; applicability remains an unreviewed declaration.",
         "limitations": [
             "This is a caller interpretation, not a reviewed statutory definition or governing source selection.",
             "Whole contributor custody and exact atom spans do not establish complete meaning or attachment.",
-            semantic_limit,
+            "Only unary means/Boolean categories are encoded; includes, legal sorts, identity, general references and normative uses need supported separate profiles.",
             "Original source/context evidence remains externally retained; no raw-HTML offset mapping or context closure is inferred.",
             "No model, native Lean build, signature, review, training target or semantic admission is executed.",
         ],
         "authority": dict(AUTHORITY),
     }
     if inclusion:
-        report["explicit_universal_inclusion"] = True
+        report["explicit_body_to_head_implication"] = True
+        report["training_mask"] = 0
+        report["evaluation_gold_mask"] = 0
+        report["interpretation_contract"] = (
+            "The declared member predicate implies the category predicate for the same entity "
+            "and evaluation point. Other ways to satisfy category membership remain open."
+        )
+        report["limitations"][2] = (
+            "This profile covers one quoted category and one article-marked member atom. "
+            "Statutory use, symbol alignment and governing applicability require independent bindings."
+        )
     report["report_sha256"] = digest(report)
     _need(
         len(wire(report)) <= bounds["max_report_bytes"],
@@ -805,24 +768,21 @@ def _prepare_definition(
 
 def validate_definition_v2(report, request, **inputs):
     """Regenerate the complete candidate; outer hashes never replace replay."""
-    bounds = _limits(inputs.get("limits"))
-    offered = _canonical(report, bounds["max_report_bytes"])
-    expected = prepare_definition_v2(request, **inputs)
-    _need(
-        offered == wire(expected),
-        "V2 definition differs from complete authoritative regeneration",
-    )
-    return True
+    return _validate_official_declaration_v2(report, request, prepare_definition_v2, "definition", inputs)
 
 
-def validate_definition_inclusion_v1(report, request, **inputs):
-    """Regenerate the distinct inclusion report against independent source inputs."""
+def validate_inclusion_v2(report, request, **inputs):
+    """Replay the original custody and complete ordered implication."""
+    return _validate_official_declaration_v2(report, request, prepare_inclusion_v2, "inclusion", inputs)
+
+
+def _validate_official_declaration_v2(report, request, prepare, label, inputs):
     bounds = _limits(inputs.get("limits"))
     offered = _canonical(report, bounds["max_report_bytes"])
-    expected = prepare_definition_inclusion_v1(request, **inputs)
+    expected = prepare(request, **inputs)
     _need(
         offered == wire(expected),
-        "source inclusion differs from complete authoritative regeneration",
+        f"V2 {label} differs from complete authoritative regeneration",
     )
     return True
 
@@ -841,8 +801,8 @@ __all__ = [
     "producer_pins",
     "prepare_definition_v2",
     "validate_definition_v2",
-    "prepare_definition_inclusion_v1",
-    "validate_definition_inclusion_v1",
+    "prepare_inclusion_v2",
+    "validate_inclusion_v2",
 ]
 
 
