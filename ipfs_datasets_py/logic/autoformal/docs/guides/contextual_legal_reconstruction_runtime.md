@@ -97,6 +97,22 @@ inputs to that owner. Its rendered text is a measurable baseline, not a trained
 original-prose decoder. The semantic checkpoint is not relabelled as a prose
 checkpoint.
 
+The flat source compiler withholds a rule when its subject contains
+coordination the single-actor field cannot preserve. An exact title such as
+“Department of Parks and Recreation” can remain one actor when the conjunction
+falls within a recognized institutional naming pattern. The lexical match
+supplies no independent evidence of identity. A combined vocabulary alias
+alone cannot establish a single actor. In explicit partial mode, the affected rule is
+omitted in full, its source span is reported, and independent supported rules
+remain eligible for reconstruction.
+
+The same flat path withholds a rule when the typed action contains a
+recognized additional predicate under one modal. It keeps complete document
+names and conjunctions inside quoted titles. Explicitly separate operative
+modal clauses can still produce separate typed rules with their original
+actions and objects. Shared-modal coordination remains available in the
+source for review rather than being decomposed by this lexical guard.
+
 ## Explicit interfaces and original asset selection
 
 `ipfs_datasets_py.logic.formalization.autoencoder.contextual_legal_ir_runtime`
