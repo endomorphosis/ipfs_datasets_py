@@ -1537,7 +1537,9 @@ def assert_parent_incremental_physical_drift_warm_refusal(control, monkeypatch):
 def assert_parent_incremental_resigned_revocation_warm_refusal(control, monkeypatch):
     lake, support = control["lake"], control["support"]
     original_data = control["data"]
-    signed = deepcopy(original_data["signed"])
+    original_signed = original_data["signed"]
+    signed = deepcopy({key: value for key, value in original_signed.items() if key != "signers"})
+    signed["signers"] = original_signed["signers"]
     old_reviews = deepcopy(signed["reviews"])
     signed["registry"]["keys"][0]["revoked_at_utc"] = support.signing.NOW
     # The existing real signing owner refreshes registry/policy bindings and
@@ -2190,7 +2192,7 @@ def test_reviewed_incremental_v3_complete_unit_contract_survives_self_resealed_c
     assert not (runtime["directory"] / "contract-refused").exists()
 
 
-def test_reviewed_incremental_v4_receipt_keeps_opening_pinned_assumptions_after_late_caller_mutation(
+def test_reviewed_incremental_v4_late_caller_mutation_refuses_new_receipt_and_cache(
         reviewed_incremental_runtime_v3, reviewed_incremental_component_v3, monkeypatch):
     runtime, control = reviewed_incremental_runtime_v3, reviewed_incremental_component_v3
     cold = build_reviewed_incremental_v3(runtime, control, "assumptions-snapshot-cold")
@@ -2208,15 +2210,17 @@ def test_reviewed_incremental_v4_receipt_keeps_opening_pinned_assumptions_after_
         return pins
     monkeypatch.setattr(incremental, "_owner_pins", mutate_after_closing_replay)
     try:
-        warm = build_reviewed_incremental_v3(runtime, control, "assumptions-snapshot-warm", previous=cold)
-        assert len(calls) == 2
+        output = runtime["directory"] / "assumptions-snapshot-warm"
+        with pytest.raises(ValueError):
+            build_reviewed_incremental_v3(runtime, control, output.name, previous=cold)
+        assert len(calls) == 3
         assert control["owner"].norm_content_adjudication_sha256(control["admission"]) != control["admission_sha"]
-        assert warm[0]["build_passed"] is cache(warm)["qualified"] is True
-        assert warm[0]["reviewed_admission_sha256"] == control["admission_sha"]
-        assert warm[0]["formal_assumptions"] == assumptions
-        assert warm[0]["formal_assumptions"] != control["admission"]["formal_assumptions"]
-        assert warm[0]["compiled_modules"] == [] and artifacts(warm) == artifacts(cold)
-        assert warm[0]["fresh_proof_for_reused_modules"] is False
+        assert cold[0]["reviewed_admission_sha256"] == control["admission_sha"]
+        assert cold[0]["formal_assumptions"] == assumptions
+        for module, relative in cold[0]["artifact_files"].items():
+            assert (output / relative).read_bytes() == artifacts(cold)[module]
+        assert not (output / "cache.json").exists()
+        assert not (output / "build-receipt.json").exists()
     finally:
         control["admission"].clear(); control["admission"].update(original_admission)
 
@@ -2249,7 +2253,7 @@ def test_reviewed_incremental_v4_recipes_keep_the_validated_graph_during_tempora
     monkeypatch.setattr(incremental, "_reviewed_replay", restore_before_fresh_closing_review)
     try:
         warm = build_reviewed_incremental_v3(runtime, control, "graph-snapshot-warm", previous=cold)
-        assert len(pins_seen) == len(replays_seen) == 2
+        assert len(pins_seen) == len(replays_seen) == 3
         assert len(mutation_seen) == 1 and mutation_seen[0] != control["graph_sha"]
         assert graph == original_graph
         assert warm[0]["build_passed"] is cache(warm)["qualified"] is True
@@ -2817,7 +2821,9 @@ def test_reviewed_incremental_realization_v1_late_retention_callback_cannot_publ
     with pytest.raises(ValueError):
         build_reviewed_incremental_realization_v1(runtime, control, "realization-late-input-refused")
     assert seen == [True]
-    assert not (runtime["directory"] / "realization-late-input-refused" / "build-receipt.json").exists()
+    output = runtime["directory"] / "realization-late-input-refused"
+    assert not (output / "build-receipt.json").exists()
+    assert not (output / "cache.json").exists()
 
 
 @pytest.mark.parametrize("field", ["MAX_REVIEWED_PRESERVATION_FILES", "MAX_REVIEWED_PRESERVATION_MODULES",
@@ -3600,3 +3606,88 @@ def test_incremental_realization_callback_snapshot_covers_report_parser(monkeypa
     monkeypatch.setattr(incremental.shared.joint_owner, "_empty_axiom_observations",
                         lambda *args, **kwargs: parser(*args, **kwargs))
     assert incremental._realization_callbacks() != before
+
+
+@pytest.mark.parametrize("warm", [False, True], ids=["cold", "warm"])
+def test_reviewed_incremental_final_cancellation_poll_replays_current_graph(
+        reviewed_incremental_runtime_v3, reviewed_incremental_component_v3, warm):
+    runtime, original = reviewed_incremental_runtime_v3, reviewed_incremental_component_v3
+    previous = build_reviewed_incremental_v3(runtime, original, "late-reviewed-prior") if warm else None
+    before = len(runtime["compiler"].calls)
+    control = dict(original, graph=deepcopy(original["graph"]))
+    output = runtime["directory"] / "changed-current-reviewed-graph"
+    changed = []
+
+    def poll():
+        if not changed and (output / "module-executions.jsonl").exists():
+            control["graph"]["definition_use_records"][0]["use_unit_id"] += ":after-retention"
+            changed.append(True)
+        return False
+
+    with pytest.raises(ValueError):
+        build_reviewed_incremental_v3(runtime, control, output.name, previous=previous, cancellation=poll)
+    assert changed == [True]
+    assert len(runtime["compiler"].calls) - before == (0 if warm else 8)
+    assert (output / "project").is_dir() and (output / "compiled").is_dir()
+    assert not (output / "cache.json").exists()
+    assert not (output / "build-receipt.json").exists()
+
+
+def test_parent_incremental_final_cancellation_poll_replays_current_physical_source(
+        genuine_parent_incremental_refusal_runtime):
+    control = genuine_parent_incremental_refusal_runtime
+    descriptor = control["arguments"]["component_inputs"][0]["review_inputs"]["use_inputs"][
+        "donor_evidence_inputs"]["parent_inputs"]["replay_inputs"]["parent_text_views_inputs"][
+            "parent_descriptor"]
+    physical = Path(descriptor["local_path"])
+    initial = physical.read_bytes()
+    output = control["directory"] / "late-parent-physical-source-refusal"
+    before = control["runtime_counts"]()
+    changed = []
+
+    def poll():
+        if not changed and (output / "module-executions.jsonl").exists():
+            physical.write_bytes(initial + b"\nlate authored source drift")
+            changed.append(True)
+        return False
+
+    try:
+        with pytest.raises(ValueError):
+            control["incremental"].build_incremental_parent_shared_corpus_v1(control["preparation"],
+                **genuine_parent_refusal_warm_arguments(control), output_directory=output, cancellation=poll)
+        assert changed == [True]
+        assert control["runtime_counts"]() == (before[0], before[1] + 1)
+        assert (output / "project").is_dir() and (output / "compiled").is_dir()
+        assert not (output / "cache.json").exists()
+        assert not (output / "build-receipt.json").exists()
+    finally:
+        if changed:
+            physical.write_bytes(initial)
+
+
+@pytest.mark.parametrize("kind", ["compiled", "project"])
+def test_reviewed_incremental_final_readback_refuses_mutation_after_artifact_retention(
+        reviewed_incremental_runtime_v3, reviewed_incremental_component_v3, kind):
+    runtime, control = reviewed_incremental_runtime_v3, reviewed_incremental_component_v3
+    previous = build_reviewed_incremental_v3(runtime, control, "late-byte-change-prior")
+    before = len(runtime["compiler"].calls)
+    output = runtime["directory"] / ("late-retained-byte-change-" + kind)
+    changed = []
+
+    def poll():
+        if not changed and (output / "module-executions.jsonl").exists():
+            if kind == "compiled":
+                target = next((output / "compiled").rglob("*.olean"))
+            else:
+                target = output / "project" / "corpus-manifest.json"
+            raw = target.read_bytes()
+            target.write_bytes(bytes((raw[0] ^ 1,)) + raw[1:])
+            changed.append(target)
+        return False
+
+    with pytest.raises(ValueError, match=r"retained .* differ(?:s)? on exact readback"):
+        build_reviewed_incremental_v3(runtime, control, output.name, previous=previous, cancellation=poll)
+    assert len(changed) == 1 and changed[0].is_file()
+    assert len(runtime["compiler"].calls) == before
+    assert not (output / "cache.json").exists()
+    assert not (output / "build-receipt.json").exists()

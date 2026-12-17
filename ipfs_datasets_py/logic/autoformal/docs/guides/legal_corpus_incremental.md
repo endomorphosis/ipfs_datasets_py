@@ -346,3 +346,18 @@ conflicting stderr claim or a report under another source location fails
 the module and leaves the build unqualified for reuse. Source and owner
 pins remain part of the recipe. Preserve old caches under their original
 pins and regenerate affected modules under the current owners.
+
+## Final replay before qualifying retained outputs
+
+The parent and reviewed incremental profiles retain the project, compiled
+artifacts and execution observations before their final publication check.
+A successful build replays the original caller's current sources and review
+inputs after the last cooperative cancellation poll. The builder then
+compares the retained project, compiler artifacts and observation bytes with
+the validated build before writing the cache and receipt.
+
+A late source, review or retained-byte change can leave these diagnostic
+files available for inspection. It prevents the new qualified cache and
+build receipt from being written. A previous valid cache remains available
+under its original inputs and independent digest. Ordinary failed
+compilations continue to record their unqualified results.

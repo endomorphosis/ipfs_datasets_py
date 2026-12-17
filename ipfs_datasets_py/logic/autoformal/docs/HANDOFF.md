@@ -8163,3 +8163,18 @@ realization and each application's theorem and ABI text. The existing
 final check still counts imports, Lake files and the binding manifest.
 Fictional controls exercise the exact byte limit and refusal one byte
 over it. Twelve accepted proof terms match their previous bytes.
+
+### Publish incremental evidence after the final source and byte checks
+
+Parent and reviewed incremental builds recheck the original source and
+review inputs after retaining the project, compiled artifacts and execution
+observations. They also verify the retained bytes after the last cooperative
+cancellation poll. A late change leaves the diagnostic files available and
+prevents a qualified cache or build receipt from being written.
+
+Seven controls reproduced the old behavior across cold and warm reviewed
+builds, warm parent builds, retained output changes and the realization
+profile. The final software scope covers 23 distinct selected cases. One
+retained revocation test required copying the fixture records without
+copying the signer. A second assertion was corrected to match the plural
+readback diagnostic. Both corrected cases passed on rerun.

@@ -625,7 +625,7 @@ def _build_incremental_corpus(preparation, *, candidate_inputs=None, component_i
         _fail("fresh incremental output directory required")
     prior = _previous(previous_cache_raw, expected_previous_cache_sha256, previous_artifacts, parent=parent, reviewed=reviewed,
         instance_identity_profile=instance_identity_profile, **_realization_application_keywords(definition_application_profile)) if strict else None
-    def replay(offered):
+    def replay(offered, *, final=False):
         _deadline(operation_deadline, cancellation)
         if reviewed:
             if (reviewed_inputs.get("instance_identity_profile") != instance_identity_profile
@@ -640,7 +640,9 @@ def _build_incremental_corpus(preparation, *, candidate_inputs=None, component_i
         else:
             result = shared.validate_shared_definition_corpus(offered, candidate_inputs=candidate_inputs,
                 expected_population=expected_population, toolchain=toolchain)
-        _deadline(operation_deadline, cancellation)
+        # The final poll must precede replay so it cannot change the
+        # supplied evidence after the last validation.
+        _deadline(operation_deadline, None if final else cancellation)
         return result
     checked = replay(preparation)
     if reviewed:
@@ -669,6 +671,17 @@ def _build_incremental_corpus(preparation, *, candidate_inputs=None, component_i
         deadline = min(operation_deadline, time.monotonic() + timeout_seconds)
     else:
         prior = _previous(previous_cache_raw, expected_previous_cache_sha256, previous_artifacts, **_realization_application_keywords(definition_application_profile))
+    def check_strict_replay(offered, stage):
+        if reviewed:
+            if (type(offered) is not shared.ReviewedPreservationCorpusPreparation
+                    or offered != checked
+                    or shared.reviewed_preservation_corpus_sha256(offered) != expected_preparation_sha256):
+                _fail(stage + " reviewed replay differs from frozen executed preparation")
+        elif (type(offered) is not shared.ParentSharedCorpusPreparation
+                or offered != checked
+                or _parent_native().parent_shared_preparation_sha256(offered) != expected_preparation_sha256):
+            _fail(stage + " parent replay differs from frozen executed preparation")
+
     incremental, passes, native = _owners()
     owner_pins = _owner_pins(incremental, passes, parent=parent, reviewed=reviewed, manifest=checked.to_dict(),
                 instance_identity_profile=instance_identity_profile, **_realization_application_keywords(definition_application_profile)) if strict else _owner_pins(incremental, passes, **_realization_application_keywords(definition_application_profile))
@@ -830,18 +843,8 @@ def _build_incremental_corpus(preparation, *, candidate_inputs=None, component_i
         _deadline(deadline, cancellation)
         replay_started = time.monotonic()
         after_preparation = replay(preparation if strict else checked)
-        if reviewed:
-            if (type(after_preparation) is not shared.ReviewedPreservationCorpusPreparation
-                    or after_preparation != checked
-                    or shared.reviewed_preservation_corpus_sha256(after_preparation) != expected_preparation_sha256):
-                _fail("closing reviewed replay differs from frozen executed preparation")
-            deadline = min(operation_deadline, deadline + time.monotonic() - replay_started)
-        elif parent:
-            if (type(after_preparation) is not shared.ParentSharedCorpusPreparation
-                    or after_preparation.manifest_json != checked.manifest_json
-                    or after_preparation.files != checked.files
-                    or _parent_native().parent_shared_preparation_sha256(after_preparation) != expected_preparation_sha256):
-                _fail("closing parent replay differs from frozen executed preparation")
+        if strict:
+            check_strict_replay(after_preparation, "closing")
             deadline = min(operation_deadline, deadline + time.monotonic() - replay_started)
         after_closure, after_raw = _toolchain_closure(executable, deadline, cancellation)
         if closure != after_closure or closure_raw != after_raw or (_owner_pins(incremental, passes, parent=parent, reviewed=reviewed, manifest=checked.to_dict(),
@@ -932,56 +935,68 @@ def _build_incremental_corpus(preparation, *, candidate_inputs=None, component_i
     shared._write_frozen_project(checked, output / "project")
     compiled = {name.replace(".", "/") + ".olean": raw for name, raw in retained.items()}
     shared._write_compiled(output / "compiled", compiled)
-    if strict:
-        _deadline(operation_deadline, cancellation)
-        observed = shared.joint_owner._read_files(output / "compiled", set(compiled), maximum_files=shared.MAX_REVIEWED_PRESERVATION_MODULES if reviewed else 34)
-        if observed != compiled:
-            _fail("retained parent compiler artifacts differ on exact readback")
-    for name, raw in (("cache.json", cache_raw), ("toolchain-closure.jsonl", closure_raw),
-                      ("module-executions.jsonl", observation_raw)):
+    observations_to_retain = (("toolchain-closure.jsonl", closure_raw),
+                              ("module-executions.jsonl", observation_raw))
+    records = observations_to_retain if strict else (("cache.json", cache_raw), *observations_to_retain)
+    for name, raw in records:
         if strict:
             _deadline(operation_deadline, cancellation)
         with (output / name).open("xb") as stream:
             stream.write(raw)
-        if (output / name).read_bytes() != raw:
+        if not strict and (output / name).read_bytes() != raw:
             _fail("retained native build evidence differs on readback")
-    # Publish the receipt only after all referenced compiler evidence exists.
-    if strict:
-        _deadline(operation_deadline, cancellation)
+
     receipt_raw = canonical_dag_json_bytes(receipt)
-    if realization_fence is not None:
-        # All extensible serialization/writes have completed. Replay original
-        # caller inputs once more before publishing the detached receipt.
-        final_checked = replay(preparation)
-        if contract_fence is not None:
-            contract_fence()
-            contract_fence(cache["execution_contract"])
-            if prior_contract_fence is not None:
-                prior_contract_fence()
-        if (type(final_checked) is not shared.ReviewedPreservationCorpusPreparation
-                or final_checked != checked
-                or shared.reviewed_preservation_corpus_sha256(final_checked) != expected_preparation_sha256
-                or _owner_pins(incremental, passes, reviewed=reviewed, manifest=checked.to_dict(),
-                    instance_identity_profile=instance_identity_profile, **_realization_application_keywords(definition_application_profile)) != owner_pins):
-            _fail("final realization replay or producer differs from executed snapshot")
-        closed_receipt = json.loads(receipt_raw)
-        _deadline(operation_deadline, cancellation)
-        realization_fence()
-        # Do not re-enter caller cancellation after the final input/policy fence.
+    closed_receipt = json.loads(receipt_raw) if realization_fence is not None else receipt
+    if strict:
+        if qualified or realization_fence is not None:
+            # Replay the original caller inputs after retaining the diagnostic
+            # files, before either the cache or the receipt can qualify reuse.
+            if contract_fence is not None:
+                contract_fence()
+                contract_fence(cache["execution_contract"])
+                if prior_contract_fence is not None:
+                    prior_contract_fence()
+            if _owner_pins(incremental, passes, parent=parent, reviewed=reviewed, manifest=checked.to_dict(),
+                    instance_identity_profile=instance_identity_profile,
+                    **_realization_application_keywords(definition_application_profile)) != owner_pins:
+                _fail("final incremental producer differs from executed snapshot")
+            check_strict_replay(replay(preparation, final=True), "final")
+        else:
+            _deadline(operation_deadline, cancellation)
+            if reviewed:
+                _reviewed_policy(**_reviewed_identity_keywords(instance_identity_profile))
+        if realization_fence is not None:
+            realization_fence()
+
+        # Check the persisted files after the last caller-controlled poll
+        # and replay. Publication and return only consult the deadline clock.
+        _deadline(operation_deadline, None)
+        expected_project = {name: body.encode("utf-8") for name, body in checked.files}
+        expected_project[shared.joint_owner.MANIFEST_FILE] = checked.manifest_json.encode("utf-8")
+        if shared.joint_owner._read_files(output / "project", set(expected_project),
+                maximum_files=shared.MAX_FILES) != expected_project:
+            _fail("retained project differs on exact readback")
+        observed = shared.joint_owner._read_files(output / "compiled", set(compiled),
+            maximum_files=shared.MAX_REVIEWED_PRESERVATION_MODULES if reviewed else 34)
+        if observed != compiled:
+            _fail("retained compiler artifacts differ on exact readback")
+        for name, raw in observations_to_retain:
+            if (output / name).read_bytes() != raw:
+                _fail("retained native build evidence differs on readback")
+        _deadline(operation_deadline, None)
+        with (output / "cache.json").open("xb") as stream:
+            stream.write(cache_raw)
+        if (output / "cache.json").read_bytes() != cache_raw:
+            _fail("retained native build cache differs on readback")
         _deadline(operation_deadline, None)
     with (output / "build-receipt.json").open("xb") as stream:
         stream.write(receipt_raw)
     if (output / "build-receipt.json").read_bytes() != receipt_raw:
         _fail("retained native build receipt differs on readback")
-    if realization_fence is not None:
-        _deadline(operation_deadline, None)
-        # No caller callback follows the final input/policy fence.
-        return closed_receipt
     if strict:
-        _deadline(operation_deadline, cancellation)
-    if reviewed:
-        _reviewed_policy(**_reviewed_identity_keywords(instance_identity_profile))
-    return receipt
+        _deadline(operation_deadline, None)
+    return closed_receipt
 
 
 def build_incremental_shared_corpus(preparation, *, candidate_inputs, expected_population, toolchain,
