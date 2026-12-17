@@ -271,6 +271,7 @@ def _content(identity, expected_raw_sha256, expected_canonical_sha256, evidence,
                 "pending_questions_sha256", "considered_answer_variants_sha256",
                 "considered_candidate_proposals_sha256", "source_review_population_sha256")
         }
+        input_sha256s.update(norm_content_adjudication_sha256(claim) for claim in source_reviews)
         for choice in record["decisions"]:
             for ref in choice["evidence_refs"]:
                 raw = evidence.get(ref["artifact_id"])
@@ -780,13 +781,16 @@ def _definition_use_relation(use, label, *, allow_directional=False):
 _REVIEW_DRAFT_SCHEMAS = frozenset({
     norm.PREPARATION_SCHEMA,
     norm.SUBJECT_SCHEMA,
+    norm.CLAIM_SCHEMA,
     norm.SCHEMA,
     norm.COUNTED_PREPARATION_SCHEMA,
     norm.PARENT_PREPARATION_SCHEMA,
     norm.MIXED_PARENT_PREPARATION_SCHEMA,
     norm.PARENT_CANDIDATE_SUBJECT_SCHEMA,
+    norm.PARENT_CANDIDATE_CLAIM_SCHEMA,
     norm.PARENT_CANDIDATE_SCHEMA,
     norm.MIXED_PARENT_CANDIDATE_SUBJECT_SCHEMA,
+    norm.MIXED_PARENT_CANDIDATE_CLAIM_SCHEMA,
     norm.MIXED_PARENT_CANDIDATE_SCHEMA,
     content.TEMPLATE_SCHEMA,
     content.RESPONSE_SCHEMA,
@@ -816,6 +820,7 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
     "legal-mixed-parent-norm-response-population/v1",
     TEMPLATE_SCHEMA,
     DECLARATION_SCHEMA,
+    CLAIM_SCHEMA,
     AUTHORITY_SCHEMA,
     ASSESSMENT_SCHEMA,
     PARENT_TEMPLATE_SCHEMA,

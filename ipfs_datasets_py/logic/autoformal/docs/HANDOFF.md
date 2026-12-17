@@ -7297,6 +7297,9 @@ support. A typed assessment or an unapplied common declaration could also
 serve as the sole process attachment in reviewed V2 and V3 admission.
 Seven cases reproduced those false prerequisites. The fixed checks
 preserve the supplemental-evidence controls and reject those substitutions.
+A separate check also excludes individual signed source claims, including
+claims reattached under a different artifact ID. Four more cases reproduced
+false prerequisites from a sole claim in parent adjudication and V2/V3 admission.
 Five fictional parent-choice cases verify both signing domains, current
 evidence removal, foreign signatures, and support aliases. The existing
 [adjudication guide](guides/legal_norm_content_adjudication_v1.md) describes

@@ -195,8 +195,9 @@ regenerate an assessment, pass the saved report first to the matching
 `validate_mixed_parent_norm_content_adjudication_v1` with the independent
 `expected_report_sha256` and original inputs.
 
-Typed responses, machine reports and their re-encoded projections cannot
-supply independent evidence for a common choice. V2/V3 admission also
+Typed responses, individual signed source claims, machine reports and
+re-encoded bound inputs cannot supply independent evidence for a common
+choice. V2/V3 admission also
 requires an independent process record. Common choices preserve dissent
 and record custody while interpretation, applicability, proof and training
 decisions remain pending.

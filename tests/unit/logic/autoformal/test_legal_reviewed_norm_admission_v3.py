@@ -1907,11 +1907,12 @@ def legacy_typed_custody_documents():
     assert declaration["schema"] == legacy.DECLARATION_SCHEMA
     assert any(choice["decision"] == "select_existing_variant" for choice in declaration["decisions"])
     assert declaration["selected_interpretation"] is declaration["accepted_interpretation"] is None
-    return {"typed-assessment": norm._wire(typed), "common-declaration": norm._wire(declaration)}
+    return {"typed-assessment": norm._wire(typed), "common-declaration": norm._wire(declaration),
+            "signed-source-claim": norm._wire(source["reviews"][0])}
 
 
 @pytest.mark.parametrize("domain", ["v2", "v3"])
-@pytest.mark.parametrize("document", ["typed-assessment", "common-declaration"])
+@pytest.mark.parametrize("document", ["typed-assessment", "common-declaration", "signed-source-claim"])
 @pytest.mark.parametrize("placement", ["sole-review-attachment", "supplemental"])
 def test_legacy_typed_custody_is_not_independent_norm_process_evidence(
     sibling, v2_saved, mixed_case, legacy_typed_custody_documents, domain, document, placement,

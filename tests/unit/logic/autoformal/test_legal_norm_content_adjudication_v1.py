@@ -2489,3 +2489,24 @@ def test_parent_common_choice_refuses_reencoded_source_answer_as_independent_sup
     assert report["adjudication_prerequisites_satisfied_under_selected_trust"] is False
     assert report["content_blockers"]
     assert_unapplied(report)
+
+
+@pytest.mark.parametrize("profile", ["parent", "mixed_parent"])
+def test_signed_source_claim_cannot_supply_its_own_common_choice_evidence(
+        owner, parent_common_choice_sources, profile):
+    source = parent_common_choice_sources[profile]
+    offered = choices(source)
+    raw = wire(source["reviews"][0])
+    identity = "fixture:source-review-claim-support-alias"
+    selected = next(row for row in offered if row["decision"] == "select_existing_variant")
+    selected["evidence_refs"] = [{"artifact_id": identity, "sha256": sha(raw)}]
+    record = parent_common_choice_declaration(owner, profile, source, offered)
+    case = signed_case(parent_common_choice_domain(owner, profile), source, record=record)
+    case["adjudication"]["evidence_artifacts"][identity] = raw
+    args, kwargs = parent_common_choice_assessment_inputs(case)
+    assess_choice = getattr(owner, f"assess_{profile}_norm_content_adjudication_v1")
+    report = assess_choice(*args, **kwargs)
+    assert report["raw_adjudication_authority_assessment"]["authenticated_evidence_count"] == 2
+    assert report["current_source_prerequisites_satisfied"] is True
+    assert report["common_body_content_status"] == "rejected"
+    assert report["adjudication_prerequisites_satisfied_under_selected_trust"] is False
