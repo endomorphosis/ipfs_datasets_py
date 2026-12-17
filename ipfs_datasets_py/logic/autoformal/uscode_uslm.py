@@ -818,3 +818,378 @@ def routed_contexts(directory: Path, crosswalk: Path, routes: Path, *,
                 require((record["block"], record["sha256"]) == (ctx.row["block"], ctx.row["sha256"]),
                         "route block mismatch")
                 yield ctx, link, record
+
+
+# Lean keeps the entire source view, including empty occurrences and open obligations.
+# Tab fields never hold XML or executable Lean. Only our fixed templates run.
+BODY_SCHEMA = "legal-uslm-lean-bodies/v1"
+_BODY_KINDS = {"raw_whitespace_gap": "g", "lexical_sentence_boundary_candidate": "s",
+               "unresolved_fragment": "f", "blank": "b"}
+_BODY_FLAGS = ("surrounding_list_or_qualification", "structured_fragment", "markup_or_references",
+               "status_or_owner", "uncertain_boundary", "open_dependency", "profile_blocker",
+               "representability_error", "uncertain_literal")
+_MODES = {"shall": "O", "must": "O", "is required to": "O",
+          "may": "P", "is permitted to": "P", "is allowed to": "P",
+          "shall not": "ON", "must not": "ON", "may not": "PN"}
+
+
+def _body_parts(ctx, routing):
+    """Reversible lens. One modal means one *candidate split*, never a resolved norm."""
+    from . import legal_flat_scope_dependencies_v3 as scope
+
+    row = ctx.row
+    text = row["text"]
+    require((routing["block"], routing["sha256"]) == (row["block"], row["sha256"])
+            and sha(text.encode()) == row["sha256"] and not re.search(r"[\0\t\r\n]", text),
+            "source body mismatch or unsafe delimiter")
+    common = set(routing["context"])
+    if routing["boundary_errors"]:
+        common.add("uncertain_boundary")
+    parts = routing["parts"]
+    if routing.get("blank"):
+        require(not parts and not text, "inconsistent blank")
+        parts = [{"kind": "blank", "range": [0, 0]}]
+    offset, utf8 = 0, row["utf8"]
+    for part in parts:
+        lo, hi = part["range"]
+        kind = _BODY_KINDS[part["kind"]]
+        segment = text[lo:hi]
+        require(lo == offset and lo <= hi <= len(text) and (kind == "b") == (lo == hi)
+                and (kind in ("b", "g")) == (not segment.strip()), "invalid body partition")
+        flags = common.copy()
+        for attr, reason in (("dependencies", "open_dependency"), ("blockers", "profile_blocker"),
+                             ("error", "representability_error")):
+            if part.get(attr):
+                flags.add(reason)
+        fields = (segment,)
+        if (kind == "s" and not common and not part.get("error") and segment.endswith(".")
+                and len(segment.encode()) <= scope.MAX_SOURCE_BYTES and scope.MODAL.search(segment)):
+            protected, problems = scope._protect(segment)
+            if problems:
+                flags.add("uncertain_literal")
+            else:
+                masked = scope._mask(segment, protected)
+                matches = list(scope.MODAL.finditer(masked))
+                if len(matches) == 1:
+                    start, end = matches[0].span()
+                    cue = segment[start:end]
+                    left, right = segment[:start], segment[end:]
+                    # Month names ("May 2000") and title-case headings are ambiguous.
+                    if cue != cue.lower():
+                        flags.add("uncertain_literal")
+                    elif (left.endswith(" ") and left.strip() and right.startswith(" ")
+                          and right[:-1].strip() and cue in _MODES):
+                        fields = (left, cue, right, _MODES[cue])
+        mask = sum(1 << _BODY_FLAGS.index(f) for f in flags)
+        coords = (row["block"], row["node"], row["owner"] or 0, row["char"] + lo, utf8, lo)
+        require(all(type(v) is int and v >= 0 for v in coords) and row["node"], "invalid coordinates")
+        yield (*coords, mask, kind, *fields)
+        offset = hi
+        utf8 += len(segment.encode())
+    require(parts and offset == len(text), "incomplete body partition")
+
+
+def _encode_body(items, entry):
+    totals, data, view = Counter(), io.StringIO(), hashlib.sha256()
+    for ctx, _, routing in items:
+        require(ctx.member == entry["member"] and ctx.row["block"] == totals["blocks"] + 1,
+                "out of order body")
+        totals["blocks"] += 1
+        for fields in _body_parts(ctx, routing):
+            data.write("\t".join(map(str, fields)) + "\n")
+            totals["rows"] += 1
+            totals[fields[7]] += 1
+            if len(fields) == 12:
+                totals["modal"] += 1
+                totals[fields[-1]] += 1
+                totals["modal_open"] += int(bool(fields[6]))
+            for number, reason in enumerate(_BODY_FLAGS):
+                if (fields[6] >> number) & 1:
+                    totals[reason] += 1
+        view.update(ctx.row["text"].encode() + b"\n")
+    require(view.hexdigest() == entry["view_sha256"] and
+            totals["blocks"] == entry["counts"].get("blocks", 0), "incomplete member view")
+    return data.getvalue(), totals
+
+
+_STRUCTURE_CHECKS = ["reconstruct","blank_closed","fragment_closed","mayNot_alternatives"]
+_BOOK = r'''set_option autoImplicit false
+namespace USCodeBody
+
+inductive Mode where
+  | obligation | permission | negObligationCue | negPermissionCue
+  deriving DecidableEq, Repr
+
+inductive Reading where
+  | required | allowed | forbidden | requiredOmission | noPermission | allowedOmission
+  deriving DecidableEq, Repr
+
+def alternatives : Mode → List Reading
+  | .obligation => [.required]
+  | .permission => [.allowed]
+  | .negObligationCue => [.forbidden, .requiredOmission]
+  | .negPermissionCue => [.forbidden, .noPermission, .allowedOmission]
+
+inductive Shape (α : Type) where
+  | blank
+  | gap (surface : α)
+  | fragment (surface : α)
+  | sentence (surface : α)
+  | candidate (before cue after : α) (mode : Mode)
+  deriving Repr
+
+def Shape.pieces {α : Type} : Shape α → List α
+  | .blank => []
+  | .gap s | .fragment s | .sentence s => [s]
+  | .candidate a m b _ => [a, m, b]
+
+abbrev Form := Shape String
+
+def Shape.source (f : Form) : String := String.join f.pieces
+
+def Shape.choices {α : Type} : Shape α → List Reading
+  | .candidate _ _ _ m => alternatives m
+  | .blank => []
+  | .gap _ => []
+  | .fragment _ => []
+  | .sentence _ => []
+
+structure Part where
+  block : Nat
+  node : Nat
+  owner : Nat
+  charPos : Nat
+  bytePos : Nat
+  offset : Nat
+  flags : Nat
+  form : Form
+  deriving Repr
+
+structure Book where
+  member : String
+  rawSha : String
+  viewSha : String
+  rows : String
+  blocks : Nat
+  parts : Nat
+  candidates : Nat
+
+def decodeMode (m : String) : Option (Mode × String) :=
+  match m with
+  | "shall" | "must" | "is required to" => some (.obligation, "O")
+  | "may" | "is permitted to" | "is allowed to" => some (.permission, "P")
+  | "shall not" | "must not" => some (.negObligationCue, "ON")
+  | "may not" => some (.negPermissionCue, "PN")
+  | _ => none
+
+def decodeForm (flags : Nat) (fs : List String) : Option Form := do
+  match fs with
+  | ["b", ""] => return .blank
+  | ["g", s] =>
+    guard (!s.isEmpty && s.trimAscii.isEmpty)
+    return .gap s
+  | ["f", s] =>
+    guard (!s.trimAscii.isEmpty)
+    return .fragment s
+  | ["s", s] =>
+    guard (!s.trimAscii.isEmpty)
+    return .sentence s
+  | ["s", a, c, b, tag] =>
+    let (m, k) ← decodeMode c
+    guard (tag == k && flags % 32 == 0 && flags < 128 && a.endsWith " " &&
+           !a.trimAscii.isEmpty && b.startsWith " " && b.endsWith "." &&
+           !(b.dropEnd 1).trimAscii.isEmpty)
+    return .candidate a c b m
+  | _ => none
+
+def decode (line : String) : Option Part := do
+  let b :: n :: o :: c :: u :: x :: f :: rest := line.splitOn "\t" | none
+  let block ← b.toNat?
+  let node ← n.toNat?
+  let owner ← o.toNat?
+  let flags ← f.toNat?
+  guard (block > 0 && node > 0 && flags < 512)
+  let form ← decodeForm flags rest
+  return ⟨block, node, owner, ← c.toNat?, ← u.toNat?, ← x.toNat?, flags, form⟩
+
+theorem reconstruct {α : Type} (a c b : α) (m : Mode) :
+    (Shape.candidate a c b m).pieces = [a, c, b] := rfl
+
+theorem blank_closed {α : Type} (k : Reading) : k ∉ (@Shape.blank α).choices := by
+  intro h
+  cases h
+
+theorem fragment_closed {α : Type} (s : α) (k : Reading) : k ∉ (Shape.fragment s).choices := by
+  intro h
+  cases h
+
+theorem mayNot_alternatives {α : Type} (a c b : α) :
+    (Shape.candidate a c b .negPermissionCue).choices =
+      [.forbidden, .noPermission, .allowedOmission] := rfl
+
+structure Cursor where
+  block : Nat := 0
+  node : Nat := 0
+  owner : Nat := 0
+  chars : Nat := 0
+  bytes : Nat := 0
+  offset : Nat := 0
+  count : Nat := 0
+  candidates : Nat := 0
+  blank : Bool := false
+
+def step (s : Cursor) (p : Part) : Option (Cursor × Bool) := do
+  let newBlock := p.block == s.block + 1
+  let lf := if newBlock && s.block > 0 then 1 else 0
+  guard (p.charPos == s.chars + lf && p.bytePos == s.bytes + lf)
+  let txt := p.form.source
+  if newBlock then
+    guard (p.offset == 0)
+  else
+    guard (p.block == s.block && p.node == s.node && p.owner == s.owner &&
+           p.offset == s.offset && !s.blank && !txt.isEmpty)
+  return (⟨p.block, p.node, p.owner, p.charPos + txt.length, p.bytePos + txt.utf8ByteSize,
+           p.offset + txt.length, s.count + 1, s.candidates + (if p.form.choices.isEmpty then 0 else 1),
+           txt.isEmpty⟩, lf == 1)
+
+def Book.foldM {α : Type} (book : Book) (init : α)
+    (consume : α → Part → Bool → IO α) : IO α := do
+  let mut s : Cursor := {}
+  let mut state := init
+  let mut last := false
+  for piece in book.rows.toSlice.split '\n' do
+    if last then throw (IO.userError "unexpected row")
+    if piece.isEmpty then
+      last := true
+      continue
+    let some p := decode piece.toString | throw (IO.userError s!"{book.member} row {s.count+1}")
+    let some (next, lf) := step s p | throw (IO.userError s!"{book.member} position {s.count+1}")
+    state ← consume state p lf
+    s := next
+  unless last && book.blocks == s.block && book.parts == s.count &&
+         book.candidates == s.candidates do
+    throw (IO.userError "incomplete book")
+  return state
+
+def Book.reconstruct (book : Book) (out : IO.FS.Handle) : IO Unit := do
+  book.foldM () fun _ p lf => do
+    if lf then out.putStr "\n"
+    out.putStr p.form.source
+  if book.blocks > 0 then out.putStr "\n"
+
+end USCodeBody
+'''
+
+def _book_files(items, members, toolchain):
+    from itertools import islice
+    from . import legal_pilot_lake as pilot
+
+    theorems = {"USCodeBody."+name: "USCodeBody.lean" for name in _STRUCTURE_CHECKS}
+    files = {"USCodeBody.lean": _BOOK + "".join(f"#print axioms {key}\n" for key in theorems)}
+    bindings, totals, imports, books = [], Counter(), [], []
+    stream = iter(items)
+    for entry in members:
+        member = entry["member"]
+        require(member in member_names() and all(re.fullmatch("[a-f0-9]{64}", entry[k])
+                for k in ("xml_sha256", "view_sha256")), "unsafe member")
+        t = "T" + member[3:-4]
+        data, counts = _encode_body(islice(stream, entry["counts"].get("blocks", 0)), entry)
+        totals.update(counts)
+        bindings.append({"member": member, "xml_sha256": entry["xml_sha256"], "counts": counts,
+                         "view_sha256": entry["view_sha256"], "data_sha256": sha(data.encode())})
+        files[f"USCodeBooks/{t}.tsv"] = data
+        files[f"USCodeBooks/{t}.lean"] = (
+            "import USCodeBody\nnamespace USCodeBody\n"
+            f'def {t} : Book := ⟨"{member}", "{entry["xml_sha256"]}", "{entry["view_sha256"]}",\n'
+            f'  include_str "{t}.tsv", {counts["blocks"]}, {counts["rows"]}, {counts["modal"]}⟩\n'
+            "end USCodeBody\n")
+        imports.append(f"import USCodeBooks.{t}\n")
+        books.append(t)
+    require(books and next(stream, None) is None, "unexpected extra body")
+    files["USCodeBooks.lean"] = "".join(imports)
+    files["USCodeCorpus.lean"] = ("import USCodeBooks\nnamespace USCodeBody\n"
+        "def books : List Book := [" + ", ".join(books) + "]\nend USCodeBody\n")
+    files["lakefile.toml"] = ('name = "uscodebooks"\nversion = "0.1.0"\n\n[[lean_lib]]\n'
+                              'name = "legal"\nroots = ["USCodeBody", "USCodeCorpus", "USCodeBooks"]\n')
+    files["lean-toolchain"] = toolchain + "\n"
+    require(len(files) <= 128 and sum(len(s.encode()) for s in files.values()) <= 320 << 20 and
+            all(not pilot._REFUSED.search(v) for k, v in files.items() if k.endswith(".lean")),
+            "invalid source project")
+    return files, theorems, bindings, totals
+
+
+_RECONSTRUCT = r'''import USCodeCorpus
+open USCodeBody
+def main : IO Unit := do
+  for book in books do
+    IO.FS.withFile (book.member ++ ".view") .write book.reconstruct
+    IO.println book.member
+'''
+
+
+def _reconstruct_books(out, build, members, lake_executable):
+    from ..backends import process
+
+    inputs = {}
+    for name, digest in build["objects"].items():
+        path = "compiled/" + name.removeprefix(".lake/build/lib/lean/")
+        inputs[path] = (out/path).read_bytes()
+        require(sha(inputs[path]) == digest, "compiled corpus changed")
+    lean = Path(lake_executable).expanduser().absolute().parent/"lean"
+    script = "Reconstruct.lean"
+    (out/script).write_bytes(_RECONSTRUCT.encode())
+    command = (str(lean), "--run", script)
+    targets = [entry["member"]+".view" for entry in members]
+    result = process.BoundedToolRunner().run(process.ToolRunRequest(
+        argv=command, input_files={**inputs, script: _RECONSTRUCT}, output_paths=(script, *targets),
+        owned_process_observation=True, environment={"LEAN_PATH": "compiled", "LEAN_NUM_THREADS": "1"},
+        limits=process.ToolRunLimits(timeout_seconds=2700, cpu_seconds=2700, resident_memory_bytes=6 << 30,
+                max_input_bytes=512 << 20, max_workspace_bytes=3 << 30, max_output_bytes=128 << 20)))
+    from dataclasses import replace
+    observed = replace(result, output_files={}).to_dict()
+    observed.pop("output_files", None)
+    (out/"readback.json").write_bytes(wire(observed))
+    views = {k: sha(result.output_files[k]) for k in targets if k in result.output_files}
+    exact = sum(views.get(e["member"]+".view") == e["view_sha256"] for e in members)
+    clean = bool(build["passed"] and result.ok and result.pid and result.returncode == 0
+        and result.workspace_cleaned and result.runtime is process.ToolRuntime.NATIVE
+        and result.native_lifecycle.cleanup_confirmed and tuple(result.command) == command
+        and not result.output_truncated and not result.error and not result.workspace_limit_exceeded
+        and not result.stderr and result.stdout == "".join(e["member"]+"\n" for e in members)
+        and str(lean) in build["binaries"] and result.output_files.get(script) == _RECONSTRUCT.encode()
+        and (out/script).read_bytes() == _RECONSTRUCT.encode()
+        and all(file_sha(Path(k)) == v for k, v in build["binaries"].items()))
+    return {"passed": clean and exact == len(members), "clean": clean, "exact": exact, "views": views,
+            "script_sha256": sha(_RECONSTRUCT.encode()), "native_seconds": observed["elapsed_seconds"],
+            "process_sha256": file_sha(out/"readback.json")}
+
+
+def build_bodies(directory, crosswalk, routes, *, inventory_sha256, crosswalk_sha256, routes_sha256,
+                 lake_executable, toolchain, out):
+    """Compile the complete folded views. Modal boundaries are proposals, not gold labels."""
+    from . import uscode_definitions as definitions, legal_flat_scope_dependencies_v3 as scope
+
+    pins = dict(inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256,
+                routes_sha256=routes_sha256)
+    manifest = open_inventory(directory, manifest_sha256=inventory_sha256)
+    out.mkdir(parents=True, exist_ok=False)
+    items = routed_contexts(directory, crosswalk, routes, **pins)
+    files, paths, bindings, totals = _book_files(items, manifest["members"], toolchain)
+    require(totals["blocks"] == manifest["counts"]["blocks"] and len(bindings) == len(member_names()),
+            "incomplete USLM coverage")
+    (out/"theorems.json").write_bytes(wire(paths))
+    check = definitions._build_files(files, paths, lake_executable=lake_executable, toolchain=toolchain,
+                                     out=out, body_views=True)
+    del files
+    verified = (_reconstruct_books(out, check, bindings, lake_executable) if check["passed"]
+                else {"passed": False, "exact": 0})
+    result = {"schema": BODY_SCHEMA, **pins, "archive_sha256": manifest["archive_sha256"],
+              "normalization": manifest["normalization"], "toolchain": toolchain, "flags": _BODY_FLAGS,
+              "dependencies": {m.__name__: file_sha(Path(m.__file__)) for m in (scope, definitions)},
+              "producer_sha256": file_sha(Path(__file__)), "theorems_sha256": sha(wire(paths)),
+              "members": bindings, "counts": totals, "lake": check, "reconstruction": verified,
+              "passed": check["passed"] and verified["passed"], **_AUTHORITY,
+              "human_review_required": False, "meaning_selected": False, "model_inference": False,
+              "source_semantics_verified": False}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result

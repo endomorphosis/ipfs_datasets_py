@@ -311,7 +311,10 @@ def release_main(argv: list[str]) -> int:
     definitions = commands.add_parser("definitions", help="scope the quoted definition candidates")
     graphs = commands.add_parser("definition-graphs", help="project quoted definitions and compare readings")
     dlake = commands.add_parser("definition-lake", help="build the shared definition and contrast corpus")
-    for command in (pairs, definitions, graphs, dlake):
+    bodies = commands.add_parser("body-lake", help="compile all body views and replay them through Lean")
+    bodies.add_argument("--lake", type=Path, required=True)
+    bodies.add_argument("--toolchain", required=True)
+    for command in (pairs, definitions, graphs, dlake, bodies):
         command.add_argument("--routes", type=Path, required=True)
         command.add_argument("--routes-sha256", required=True)
     fit = commands.add_parser("fit", help="train the existing small LegalIR bidirectional copy model")
@@ -363,10 +366,10 @@ def release_main(argv: list[str]) -> int:
     contrast = commands.add_parser("contrast", help="check alternative readings and countermodels")
     contrast.add_argument("--lake", type=Path, required=True)
     contrast.add_argument("--toolchain", required=True)
-    for command in (route, contrast, pairs, definitions, graphs, dlake):
+    for command in (route, contrast, pairs, definitions, graphs, dlake, bodies):
         command.add_argument("--crosswalk", type=Path, required=True)
         command.add_argument("--crosswalk-sha256", required=True)
-    for command in (audit, align, route, contrast, pairs, definitions, graphs, dlake):
+    for command in (audit, align, route, contrast, pairs, definitions, graphs, dlake, bodies):
         command.add_argument("--inventory", type=Path, required=True)
         command.add_argument("--inventory-sha256", required=True)
         command.add_argument("--out", type=Path, required=True)
@@ -709,6 +712,16 @@ def release_main(argv: list[str]) -> int:
                     print(json.dumps({"sha256": uslm.file_sha(args.out/"report.json"),
                           "validation": result["arms"]["validation"]["counts"], "seconds": result["total_seconds"]}))
                 return 0
+        if args.command == "body-lake":
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=3, memory_mb=8400,
+                                        child_process_slots=4, timeout=90):
+                result = uslm.build_bodies(args.inventory, args.crosswalk, args.routes,
+                    inventory_sha256=args.inventory_sha256, crosswalk_sha256=args.crosswalk_sha256,
+                    routes_sha256=args.routes_sha256, lake_executable=args.lake, toolchain=args.toolchain,
+                    out=args.out)
+            print(json.dumps({"sha256": uslm.file_sha(args.out/"receipt.json"), "passed": result["passed"],
+                "counts": result["counts"], "checked": result["reconstruction"]["exact"]}, sort_keys=True))
+            return 0 if result["passed"] else 1
     raise ValueError("unknown release command")
 
 

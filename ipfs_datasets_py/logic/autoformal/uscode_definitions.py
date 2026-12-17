@@ -835,7 +835,7 @@ def _prepare_project(rows, toolchain, *, batch_size=80):
     return files, paths, {"bindings": index, "instances": instances}
 
 
-def _build_files(files, paths, *, lake_executable, toolchain, out):
+def _build_files(files, paths, *, lake_executable, toolchain, out, body_views=False):
     from . import legal_pilot_lake as pilot, legal_corpus_lake as corpus
     from ..backends import process
 
@@ -854,9 +854,11 @@ def _build_files(files, paths, *, lake_executable, toolchain, out):
         argv=command, input_files=files, output_paths=tuple([*files, *obj]),
         owned_process_observation=True, environment={"ELAN_TOOLCHAIN": toolchain, "LEAN_NUM_THREADS": "1"},
         limits=process.ToolRunLimits(timeout_seconds=2400, cpu_seconds=2400, resident_memory_bytes=6 << 30,
-               max_output_bytes=24 << 20, max_input_bytes=64 << 20, max_workspace_bytes=3 << 30,
+               max_output_bytes=(128 if body_views else 24) << 20, max_workspace_bytes=3 << 30,
+               max_input_bytes=(320 if body_views else 64) << 20,
                max_output_files=740)))
-    observed = result.to_dict()
+    from dataclasses import replace
+    observed = replace(result, output_files={}).to_dict()
     observed.pop("output_files", None)
     (out/"process.json").write_bytes(wire(observed))
     dependencies, problems, clean = corpus._empty_axiom_observations(

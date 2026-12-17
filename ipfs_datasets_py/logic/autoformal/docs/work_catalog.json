@@ -419,7 +419,8 @@
         "ingest",
         "verify_inventory",
         "crosswalk",
-        "routed_contexts"
+        "routed_contexts",
+        "build_bodies"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_uslm.py"

@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+The [Lean source library](guides/uscode_source_coordinates.md#importing-the-normalized-bodies-into-lean)
+covers the normalized views of all 58 members including an empty appendix.
+Compiled readback matched the 692,662 original body blocks. Of 121,548
+modal split proposals, 77,671 carry an explicit dependency or profile
+warning. Source reconstruction and checked semantic coverage are separate
+measurements. Use the original partitions for model experiments.
+
 The [conditional definition experiment](TRAINING_HISTORY.md#conditional-definition-decoder)
 is complete for the original 9,815 readings. On the locked holdout,
 244 of 248 were exact in both directions with the free learned decoder,

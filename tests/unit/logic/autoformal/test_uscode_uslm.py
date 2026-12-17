@@ -80,3 +80,74 @@ def test_exact_occurrence_only():
     assert match("An   item")["result"] == "only_after_removing_whitespace"
     row["status_in_path"] = True
     assert match("An item")["result"] == "xml_status_in_path"
+
+
+def body_row(s, index=1, char=0, byte=0):
+    row = dict(text=s, block=index, sha256=u.sha(s.encode()), node=2, owner=2, char=char,
+               utf8=byte, flags=[], status_in_path=None, container="content", part="p", links=[])
+    ctx = u.Context("usc01.xml", row, ())
+    return ctx, {}, u._candidates(ctx, "1"*64, {})
+
+
+@pytest.mark.parametrize("phrase,mode", [
+    ("Each trader shall file.", "O"), ("A grower may not sell tomatoes.", "PN"),
+    ("The inspector must not harvest.", "ON"), ("A farmer is allowed to rest.", "P"),
+    ("“The grower may sell it.”", None), ("During May 12, 2000, crops grew.", None),
+    ("Payment in May 2000.", None), ("A person May File.", None),
+    ("An agent may buy and must report.", None), ("A fragment shall", None),
+    ("He says “fruit shall be excluded.", None)])
+def test_proposed_split_preserves_words(phrase, mode):
+    ctx, _, routing = body_row(phrase)
+    rows = list(u._body_parts(ctx, routing))
+    assert "".join("".join(r[8:11]) for r in rows) == phrase
+    assert [r[-1] for r in rows if len(r) == 12] == ([mode] if mode else [])
+
+
+def test_body_context_offsets_and_damaged_partition():
+    text = "Anyone may choose fruit. An élève must select a tomato."
+    ctx, _, route = body_row(text)
+    route["context"] = ["surrounding_list_or_qualification"]
+    rows = list(u._body_parts(ctx, route))
+    assert all(len(r) == 9 and r[6] & 1 for r in rows)
+    for r in rows:
+        assert r[4] == len(text[:r[5]].encode()) and r[3] == r[5]
+    route["parts"].pop()
+    with pytest.raises(ValueError, match="incomplete"):
+        list(u._body_parts(ctx, route))
+
+
+def test_body_books_hash_bindings_and_native_reconstruction(tmp_path):
+    import os
+    from pathlib import Path
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as library
+
+    rows, data, start = [], b"", 0
+    for text in ("A grower may not sell fruit. A trader may buy.", "",
+                 "🍅 sells in May 2000.", 'A label "#eval" or "sorry" is data.'):
+        rows.append(body_row(text, len(rows)+1, start, len(data)))
+        data += text.encode()+b"\n"
+        start += len(text)+1
+    entry = {"member": "usc01.xml", "counts": {"blocks": len(rows)},
+             "view_sha256": u.sha(data), "xml_sha256": "a"*64}
+    empty = dict(entry, member="usc50A.xml", counts={}, view_sha256=u.sha(b""))
+    tc = "leanprover/lean4:v4.34.1"
+    files, paths, books, counts = u._book_files(rows, [entry, empty], tc)
+    assert counts["blocks"] == 4 and counts["b"] == 1 and counts["modal"] == 2
+    assert all("#eval" not in v and "sorry" not in v for k, v in files.items() if k.endswith(".lean"))
+    with pytest.raises(ValueError, match="unexpected extra"):
+        u._book_files(rows+rows, [entry], tc)
+    with pytest.raises(ValueError, match="incomplete member"):
+        u._book_files(rows, [dict(entry, view_sha256=u.sha(b""))], tc)
+    with pytest.raises(ValueError, match="unsafe member"):
+        u._book_files(rows, [dict(entry, member="../../foo")], tc)
+    if not os.environ.get("LEGAL_USLM_TEST_LEAN"):
+        pytest.skip("explicit native lean path required")
+    lake = Path(os.environ["LEGAL_USLM_TEST_LEAN"]).parent/"lake"
+    result = library._build_files(files, paths, lake_executable=lake, toolchain=tc,
+                                  out=tmp_path, body_views=True)
+    assert result["passed"] and result["axiom_reports"] == len(paths) > 0
+    checked = u._reconstruct_books(tmp_path, result, books, lake)
+    assert checked["passed"] and checked["exact"] == 2
+    (tmp_path/"compiled/USCodeCorpus.olean").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="changed"):
+        u._reconstruct_books(tmp_path, result, books, lake)

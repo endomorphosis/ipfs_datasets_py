@@ -1,5 +1,101 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "body_views": {
+    "archive_sha256": "55c8d19543c4a972a33e33532b592ac3984c83fdcb04de9f5a64ef1f8483d300",
+    "counts": {
+      "O": 79654,
+      "ON": 8473,
+      "P": 28753,
+      "PN": 4668,
+      "b": 872,
+      "blocks": 692662,
+      "f": 345024,
+      "g": 80118,
+      "markup_or_references": 158464,
+      "modal": 121548,
+      "modal_open": 77671,
+      "open_dependency": 697054,
+      "profile_blocker": 533881,
+      "representability_error": 1,
+      "rows": 852898,
+      "s": 426884,
+      "status_or_owner": 271,
+      "structured_fragment": 148350,
+      "surrounding_list_or_qualification": 448182,
+      "uncertain_boundary": 3751,
+      "uncertain_literal": 130
+    },
+    "crosswalk_sha256": "55178750477c48d80ddc4e3d3e889414c458900195eed9338847b298bf6fc0f5",
+    "dependencies": {
+      "ipfs_datasets_py.logic.autoformal.legal_flat_scope_dependencies_v3": "fb3736935274f2b73aacbf778fc9ba4c50ae2918aba39007e1ef576bd854f5ff",
+      "ipfs_datasets_py.logic.autoformal.uscode_definitions": "80c02d9ff1f811f5968e9661805406c3cf5fd9e3646509c16e9ebe887390c778"
+    },
+    "edition_admitted": false,
+    "flags": [
+      "surrounding_list_or_qualification",
+      "structured_fragment",
+      "markup_or_references",
+      "status_or_owner",
+      "uncertain_boundary",
+      "open_dependency",
+      "profile_blocker",
+      "representability_error",
+      "uncertain_literal"
+    ],
+    "formalized": false,
+    "governing_meaning_reviewed": false,
+    "human_review_required": false,
+    "inventory_sha256": "e786a10ef792bad054034603a21234744a3163382877c6c41a2de2d7c274e3eb",
+    "meaning_selected": false,
+    "model_inference": false,
+    "normalization": "USLM-body-except-footnote-markers-fold-whitespace-LF/v2",
+    "passed": true,
+    "producer_sha256": "e030069bf5b86a39d6e0631cf7014062118e99de08f3cd9eabf356b2eaf9328f",
+    "routes_sha256": "6450cd1f00692a6c46302ed7c00b2ef852860aa49105a7bed3af98bac98a4092",
+    "schema": "legal-uslm-lean-bodies/v1",
+    "source_authenticated": false,
+    "source_semantics_verified": false,
+    "theorems_sha256": "adfa60831588451dc7bb9627e340d07299259a5254ab2c935bd0980c3826fb95",
+    "toolchain": "leanprover/lean4:v4.34.1",
+    "receipt_sha256": "d34f03c6eba78c8ad1b327726f6e97ffed11ea00e0d8f6b3453fc99ddd2119cf",
+    "members": 58,
+    "replayed_views": 58,
+    "reconstructed_bytes": 147187673,
+    "readback_script": "7d28b5a3213ec3eb6e1fcf76f900bac6986d25149c6e67bf7483eebe6f292b58",
+    "readback_process": "f78d68a917ac5c492c820c210c3ebda6b10519861e04a731af24b5d597c9180d",
+    "build_process": "ecb98588f37f0228fec780dcbc5890e47adc55cdf2f7329c27d3040d8dbd6f60",
+    "build_seconds": 14.399357874994166,
+    "readback_seconds": 43.84902468509972,
+    "objects_sha256": "676f14681888b2a0bcb87dad7da3fca57222956adca9cdcd5cbfe2064140bee4",
+    "members_sha256": "53b11091dbca820049829855d46a19825469c60411cbfcee2a2509da892ecd8f",
+    "modules": 61,
+    "axiom_reports": 4,
+    "binaries": {
+      "lake": "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
+      "lean": "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085"
+    },
+    "previous": {
+      "receipt_sha256": "3fa3021c0d18c4133622381f9cd07a2cc1ea67d8d1d7ce2020ae052eeda17e5a",
+      "capitalized_candidates_removed": 15,
+      "modal": 121563,
+      "reason": "Month names and headings can be capitalized. Keep them unresolved.",
+      "same_views": true
+    },
+    "pilots": [
+      {
+        "lake_passed": false,
+        "process_sha256": "77bf3caab113721d49aff07661d346c453f6f323eeed34434ff37e5747fe53e2"
+      },
+      {
+        "lake_passed": false,
+        "process_sha256": "a1e542aede37c3c3b85e815f3fa67912c3de387c6788d179ec9c6c59eb12c0fa"
+      },
+      {
+        "lake_passed": true,
+        "process_sha256": "c8d80e33fa8766040e1700b9a8d274e6edc724186ff619ec91aa2681902ca065"
+      }
+    ]
+  },
   "definition_arguments": {
     "admitted": false,
     "applicability_verified": false,

@@ -87,6 +87,40 @@ inputs. The hashes verify identity. They do not make arbitrary imports safe.
 The saved [model results](../TRAINING_HISTORY.md#conditional-definition-decoder)
 also report cases where increasing reward reduced exact reconstruction.
 
+## Importing the normalized bodies into Lean
+
+Run `body-lake` in the release sequence below. This is a **source** library.
+Its 58 members include the empty 50A appendix. The first two Title 1 pilots
+had incorrect Lake roots. The third compiled, then the first complete build
+exposed 15 ambiguous capitalized cues, including month names. The current
+reader keeps these in the original text without inferring permission.
+
+The current build imports all books with `import USCodeCorpus`. Each member
+can be used alone, for example `import USCodeBooks.T01`. The trusted templates
+embed data with `include_str`, keeping statute text out of Lean syntax. Use
+`USCodeBody.Book.foldM` to traverse typed parts. The generated
+`Reconstruct.lean` demonstrates the reader. Each cursor step checks the
+ordered block number, node and owner within a block, character and UTF-8
+positions, local offset, the mode of a split cue and the final row counts.
+The bounded runner reads the compiled objects and reconstructs one LF per
+block, even for blank occurrences. Compare every resulting SHA-256 to
+the original inventory. The digest check is an executed observation.
+The four theorems about pieces, unavailable fragment/blank readings and
+alternatives for negative permission have separate empty axiom reports.
+
+The representation contains 426,884 sentence candidates, 345,024 fragments,
+80,118 whitespace gaps and 872 blank blocks. All 147,187,673 bytes including
+LFs round-trip. This uses residual strings, with no learned compression.
+The view excludes markup and supplemental text. See the pinned XML and
+occurrence rows for context, annotations and provenance. In each TSV, seven
+decimal coordinates (block, node, owner or zero, character position, byte
+position, local character offset, flags) precede kind and surface. Flags are
+a bit set in receipt order. A proposed split stores exact left text, cue,
+right text and mode in place of surface. Read each cue as a hypothesis.
+Even the 43,877 splits without an open-dependency or profile flag may be
+definitional, referential, negated elsewhere, or otherwise ambiguous. No
+term, obligation or compliance conclusion follows from a split alone.
+
 ## Whole U.S. Code release and self-supervised experiments
 
 The command below uses the same repository checkout, source lease, resource
@@ -149,6 +183,7 @@ join=("${inv[@]}" --crosswalk "$OUT/crosswalk" --crosswalk-sha256 "$(file_pin "$
 "${usc[@]}" contrast "${join[@]}" "${native[@]}" --out "$OUT/contrasts"
 "${usc[@]}" route "${join[@]}" --out "$OUT/routes"
 routes=("${join[@]}" --routes "$OUT/routes" --routes-sha256 "$(file_pin "$OUT/routes/manifest.json")")
+"${usc[@]}" body-lake "${routes[@]}" "${native[@]}" --out "$OUT/bodies"
 "${usc[@]}" definitions "${routes[@]}" --out "$OUT/definitions"
 defs=(--definitions "$OUT/definitions" --definitions-sha256 "$(file_pin "$OUT/definitions/manifest.json")")
 "${usc[@]}" definition-graphs "${routes[@]}" "${defs[@]}" --out "$OUT/graphs"
