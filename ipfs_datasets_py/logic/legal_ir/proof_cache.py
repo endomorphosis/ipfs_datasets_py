@@ -316,6 +316,13 @@ def _verification_profile(context: Mapping[str, Any]) -> Any:
     return metadata.get("verification_profile") if isinstance(metadata, Mapping) else None
 
 
+def _binding_authority_matches_context(
+    binding: Mapping[str, Any], context: Mapping[str, Any],
+) -> bool:
+    """Require the result to name the configuration selected for this proof."""
+    return binding["result"]["authority"].get("configuration_digest") == stable_digest(context)
+
+
 def _validate_proof_binding(
     artifact: FormalizationArtifact,
     receipt: ProofReceipt,
@@ -348,6 +355,8 @@ def _validate_proof_binding(
         raise LegalProofIntegrityError("proof claim/request/attempt/result replay failed") from exc
     if reissued != receipt:
         raise LegalProofIntegrityError("theorem receipt does not match its complete evidence chain")
+    if not retain_archived_profile and not _binding_authority_matches_context(binding, context):
+        raise LegalProofIntegrityError("result authority configuration differs from the exact proof context")
     if claim.declaration_id != artifact.declaration_id or claim.domain != "legal":
         raise LegalProofIntegrityError("proof claim declaration/domain differs from artifact")
     if (claim.metadata.get("artifact_digest") != artifact.digest
@@ -632,6 +641,7 @@ class LegalProofRecord:
         matches = tuple(receipt for receipt in headers
                         if (obligation_id is None or receipt.obligation_id == obligation_id)
                         and _verification_profile(bindings[receipt.digest]["context"]) == _CURRENT_LEAN_VERIFICATION_PROFILE
+                        and _binding_authority_matches_context(bindings[receipt.digest], context)
                         and _canonical_bytes(_json_ready(bindings[receipt.digest]["context"])) == _canonical_bytes(context))
         if not matches:
             raise LegalProofIntegrityError("no proved obligation matches the expected reuse context")
@@ -650,7 +660,8 @@ class LegalProofRecord:
         for binding in self.proof_bindings:
             context = _json_ready(binding["context"])
             if (_verification_profile(context) != _CURRENT_LEAN_VERIFICATION_PROFILE
-                    or not _context_has_digest_pins(context)):
+                    or not _context_has_digest_pins(context)
+                    or not _binding_authority_matches_context(binding, context)):
                 continue
             # The declaration and proposition are checked per receipt. All
             # other context identities must agree for their proofs to combine.
