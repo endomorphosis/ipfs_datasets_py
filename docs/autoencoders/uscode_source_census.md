@@ -63,6 +63,19 @@ For archive-level replay, run the command with the original archive pin and
 the saved `selectors.json` into a fresh directory. Compare the original XML,
 custody record, review inputs and preparation before using the requests.
 
+Hand the saved export to the existing packet builder with
+`census_uscode_sources.py official-xml-review-packets`. Supply
+`--review-directory`, `--expected-review-inputs-sha256`,
+`--expected-source-custody-sha256`,
+`--expected-preparation-manifest-sha256` and a fresh `--output-directory`.
+The first two pins cover the saved JSON bytes. The preparation pin covers
+the canonical full preparation manifest. The command checks the numbered
+XML files and the selected XML byte ranges, then replays the existing V2
+preparation and packet builder. The `packet` field of the resulting
+`review-packets.json` contains the complete source views, original request
+references and unsigned blank response guides. The artifact is classified
+as a documentary review input.
+
 The retained 119-102 Title 10 pilot prepared five requests using three
 original XML provision files. It keeps the two definition paragraphs, the
 two provision bodies and the §7214 notes separately addressable. Governing

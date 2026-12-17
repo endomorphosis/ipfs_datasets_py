@@ -40,6 +40,7 @@ from .leanstral_theorems import (
     LEGAL_IR_THEOREM_LEAN_KERNEL,
     LeanstralTheoremRegistry,
     _BoundLeanKernelRun,
+    _MAX_LEANSTRAL_PROOF_BYTES,
     _kernel_request,
     _validate_kernel_binding,
     generate_legal_semantics_theorem_registry,
@@ -1395,13 +1396,13 @@ def train_leanstral_proof_policy_from_cache(
         body, target, feedback = item
         if type(body) is not str or not body.strip():
             raise ValueError("an explicit proof body is required")
-        if len(body) > 12000:
+        if len(body) > _MAX_LEANSTRAL_PROOF_BYTES:
             raise ValueError("cached proof body exceeds the proof byte limit")
         # One checked module must have one length. Mirror the renderer's
         # splitlines-and-LF normalization before measuring the proof.
         body = "\n".join(body.strip().splitlines())
         body_bytes = len(body.encode("utf-8"))
-        if body_bytes > 12000:
+        if body_bytes > _MAX_LEANSTRAL_PROOF_BYTES:
             raise ValueError("cached proof body exceeds the proof byte limit")
         if (
             type(target) is not ProofFeedbackTrainingTarget
@@ -1766,7 +1767,8 @@ def _proposal_rejection_reasons(
         reasons.append("proposal_attempted_theorem_statement_override")
     if not proposal.proof.startswith("by"):
         reasons.append("proof_must_start_with_by")
-    if len(proposal.proof) > 12000:
+    # The direct renderer strips the body before submitting these UTF-8 bytes.
+    if len(proposal.proof.strip().encode("utf-8")) > _MAX_LEANSTRAL_PROOF_BYTES:
         reasons.append("proof_too_large")
     if _LEANSTRAL_PROOF_FORBIDDEN.search(proposal.proof):
         reasons.append("forbidden_proof_construct")

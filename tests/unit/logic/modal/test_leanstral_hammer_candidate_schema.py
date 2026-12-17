@@ -231,6 +231,32 @@ def test_verified_proof_reward_favors_shorter_bodies_for_the_same_obligations():
     assert long_reward["length_penalty"] + long_reward["reward"] == pytest.approx(1)
 
 
+@pytest.mark.parametrize("supplemental", [False, True], ids=["main", "supplemental"])
+@pytest.mark.parametrize("extra_byte", [0, 1], ids=["fits", "exceeds"])
+def test_proof_body_limit_uses_unicode_bytes_before_dispatch(supplemental, extra_byte):
+    task = _task()
+    theorem_id = task.theorem_registry["theorems"][0]["theorem_id"]
+    template = "by\n  -- {}\n  decide"
+    space = 12_000 - len(template.format("").encode("utf-8"))
+    body = template.format("é" * (space // 2) + "a" * (space % 2 + extra_byte))
+    assert len(body) < 12_000 and len(body.encode("utf-8")) == 12_000 + extra_byte
+    proposal = (_proposal(task, theorem_proofs={theorem_id: body}) if supplemental
+                else replace(_proposal(task), proof=body))
+    backend, inputs, _ = _bound_registry_backend()
+    result = validate_leanstral_proposal(
+        task, proposal, proof_sample=_sample(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+    if extra_byte:
+        assert not result.accepted
+        assert result.reasons == (("theorem_proof_too_large" if supplemental else "proof_too_large"),)
+        assert result.proof_reward is None and not inputs
+    else:
+        assert result.accepted
+        assert len(inputs) == (2 if supplemental else 1)
+        assert result.proof_reward.proof_utf8_bytes == 12_000 + (len(b"by decide") if supplemental else 0)
+
+
 def test_proof_policy_learns_from_one_exact_checked_comparison(monkeypatch):
     task = _task()
     theorem_id = task.theorem_registry["theorems"][0]["theorem_id"]

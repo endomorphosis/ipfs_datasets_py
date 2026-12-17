@@ -34,6 +34,7 @@ from .decompiler import decode_modal_ir_document
 
 
 LEANSTRAL_THEOREM_SCHEMA_VERSION = "legal-ir-leanstral-theorems-v1"
+_MAX_LEANSTRAL_PROOF_BYTES = 12_000
 _SAFE_LEAN_IDENTIFIER = re.compile(r"[^A-Za-z0-9_]+")
 _TEMPORAL_PREFIXES = frozenset(
     {
@@ -428,7 +429,7 @@ def lean_theorem_proof_rejection_reasons(
     theorem_proofs: Mapping[str, str],
     *,
     forbidden_pattern: re.Pattern[str],
-    max_proof_bytes: int = 12000,
+    max_proof_bytes: int = _MAX_LEANSTRAL_PROOF_BYTES,
 ) -> List[str]:
     """Validate theorem proof-map boundaries without invoking Lean."""
 

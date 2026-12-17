@@ -110,6 +110,100 @@ def _document(main, *, identifier="/us/usc/t1", release=RELEASE, after_main=""):
     ).encode("utf-8")
 
 
+@pytest.fixture
+def saved_official_review(tmp_path):
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+
+    provision = (
+        f'<section identifier="{SECTION_ID}"><content>Régler &amp; vérifier.</content>'
+        "<notes><note>Fictional annotation.</note></notes></section>"
+    )
+    source = _write_inputs(tmp_path, [("usc01.xml", _document(provision))])
+    occurrence = inventory_official_xml_archive(**source)["member_inventory"][0]["sections"][0]
+    selectors = [
+        {"member": "usc01.xml", "occurrence_id": occurrence["occurrence_id"],
+         "child_path": [{"element": part, "identifier": None}]}
+        for part in ("content", "notes")
+    ]
+    selected = tmp_path / "selection.json"
+    selected.write_text(json.dumps(selectors), encoding="utf-8")
+    review_dir = tmp_path / "review"
+    script = Path(__file__).resolve().parents[3] / "scripts/ops/legal_ir/census_uscode_sources.py"
+    main = runpy.run_path(str(script))["main"]
+    main(["official-xml-review", "--release-point", RELEASE_POINT,
+          "--xml-archive", str(source["xml_archive"]), "--expected-archive-sha256", source["expected_archive_sha256"],
+          "--selectors-json", str(selected), "--expected-selection-sha256",
+          corpus_source_review.olrc_xml_selection_sha256(selectors), "--output-directory", str(review_dir)])
+    preparation = json.loads((review_dir / "review-preparation.json").read_bytes())["preparation"]
+    flags = ["official-xml-review-packets", "--review-directory", str(review_dir),
+             "--expected-review-inputs-sha256", sha256((review_dir / "review-inputs.json").read_bytes()).hexdigest(),
+             "--expected-source-custody-sha256", sha256((review_dir / "source-custody.json").read_bytes()).hexdigest(),
+             "--expected-preparation-manifest-sha256", sha256(canonical_dag_json_bytes(preparation["manifest"])).hexdigest()]
+    return main, review_dir, preparation, flags
+
+
+def test_review_packets_cli_delivers_exact_original_requests_and_blank_guides(tmp_path, saved_official_review):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_review_packets
+
+    main, review_dir, preparation, flags = saved_official_review
+    output = tmp_path / "packets"
+    main([*flags, "--output-directory", str(output)])
+    raw = (output / "review-packets.json").read_bytes()
+    delivery = json.loads(raw)
+    packet = delivery["packet"]
+    assert legal_norm_content_adjudication_v1._is_review_input(raw, set())
+    assert delivery["source_custody_sha256"] == sha256((review_dir / "source-custody.json").read_bytes()).hexdigest()
+    assert delivery["source_preparation_manifest_sha256"] == packet["manifest"]["source_preparation_ref"]["sha256"]
+    assert [row["source_review_request_ref"]["record_cid"] for row in packet["unit_packets"]] == [
+        request["record_cid"] for request in preparation["requests"]
+    ]
+    assert packet["manifest"]["counts"]["response_guides"] == 2
+    assert packet["manifest"]["counts"]["blank_active_answers"] == 18
+    assert packet["manifest"]["counts"]["recorded_reviews"] == 0
+    assert all(guide["status"] == "blank_not_a_review" and guide["reviewer_declaration"]["principal_id"] is None
+               and all(answer["disposition"] is None for answer in guide["answers"])
+               for guide in packet["response_guides"])
+    inputs = json.loads((review_dir / "review-inputs.json").read_bytes())["inputs"]
+    for document in inputs["document_inputs"]:
+        document["raw_bytes"] = (review_dir / document.pop("raw_xml_file")).read_bytes()
+    replayed = corpus_source_review_packets.validate_source_review_packets(
+        packet, expected_preparation_manifest_sha256=delivery["source_preparation_manifest_sha256"], **inputs)
+    assert replayed == packet
+
+
+@pytest.mark.parametrize("change, message", [
+    ("untrusted_inputs", "independently pinned review digest differs"),
+    ("wrong_manifest", "independently pinned source preparation manifest differs"),
+    ("document_changed", "independently pinned review digest differs"),
+    ("escaped_filename", "exact original XML filename required"),
+    ("forged_selection", "XML selection digest differs from original source bytes"),
+])
+def test_review_packets_cli_refuses_replay_drift_before_output(
+        tmp_path, saved_official_review, change, message):
+    main, review_dir, _, flags = saved_official_review
+    if change == "wrong_manifest":
+        flags[flags.index("--expected-preparation-manifest-sha256") + 1] = "0" * 64
+    elif change in ("untrusted_inputs", "document_changed"):
+        path = review_dir / ("review-inputs.json" if change == "untrusted_inputs" else "document-000.xml")
+        path.write_bytes(path.read_bytes() + b" ")
+    else:
+        if change == "escaped_filename":
+            path, option = review_dir / "review-inputs.json", "--expected-review-inputs-sha256"
+            value = json.loads(path.read_bytes())
+            value["inputs"]["document_inputs"][0]["raw_xml_file"] = "../document-000.xml"
+        else:
+            path, option = review_dir / "source-custody.json", "--expected-source-custody-sha256"
+            value = json.loads(path.read_bytes())
+            value["selections"][0]["raw_sha256"] = "0" * 64
+        raw = json.dumps(value).encode("utf-8")
+        path.write_bytes(raw)
+        flags[flags.index(option) + 1] = sha256(raw).hexdigest()
+    output = tmp_path / "packets"
+    with pytest.raises(ValueError, match=message):
+        main([*flags, "--output-directory", str(output)])
+    assert not output.exists()
+
+
 def _write_inputs(tmp_path: Path, members, *, title_codes=("01",), index_release=RELEASE):
     codes = ("All", *title_codes)
     anchors = "".join(

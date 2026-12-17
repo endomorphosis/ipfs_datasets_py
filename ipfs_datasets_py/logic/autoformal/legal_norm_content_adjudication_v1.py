@@ -514,6 +514,7 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
     "legal-olrc-uslm-source-review-custody/v1",
     "legal-olrc-uslm-source-review-inputs/v1",
     "legal-olrc-uslm-source-review-preparation/v1",
+    "legal-olrc-uslm-source-review-packet-delivery/v1",
     "legal-corpus-source-review-blank-response-guide/v1",
     "unsigned-title10-related-definition-review-addendum/v1",
     "legal-source-sampling-review-blank-guide/v1",

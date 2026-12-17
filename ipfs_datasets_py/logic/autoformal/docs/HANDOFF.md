@@ -1,5 +1,32 @@
 # Current handoff
 
+## Deliver pending Title 10 source review packets
+
+The existing source-census command now replays pinned XML review exports
+into V2 source views, request references and blank guides. The Title 10
+delivery keeps five original requests, five blank guides, 45 unanswered
+source-context slots and 35 deferred questions. The saved packet remains a
+documentary review input. Independent review and governing-source adoption
+are pending.
+
+[Source review packet and qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-xml-source-review-packets-BoLE0J09/CLOSED-actual-title10-review-packets.json)
+
+## Apply the same UTF-8 limit to every Leanstral proof body
+
+Main, supplemental and cached proof proposals share a 12,000-byte body
+limit. Previously the main proposal counted Unicode code points. A
+12,001-byte main body reached the fixture kernel even though the same
+supplemental body was refused. The current check measures the bytes emitted
+by the renderer. This preserves the length reward for bodies within the limit.
+
+The software cohort passed 70 cases. The installed Lean 4.34.1 cold-cache
+comparison passed and replayed without additional Lean calls during
+learning. Two live comparisons exhausted their 512 MiB RSS limit, including
+a serial retry. The resource records preserve those refusals and confirm
+process cleanup.
+
+[Proof-byte boundary, cache replay, and native resource evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/proof-byte-budget-and-review-delivery-EMNUX7oC/CLOSED-proof-byte-budget-and-title10-review-delivery.json)
+
 ## Prepare exact USLM source occurrences for review
 
 The existing source-census command can prepare V2 source review requests
