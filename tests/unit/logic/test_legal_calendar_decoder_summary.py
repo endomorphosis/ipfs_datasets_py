@@ -50,7 +50,7 @@ def test_invalid_gregorian_date_is_rejected():
         summary.expected_interpretation(candidate)
 
 
-def test_compiled_equality_alone_does_not_earn_authored_reference_credit(tmp_path):
+def test_compiled_equality_alone_does_not_earn_authored_reference_credit(tmp_path, monkeypatch):
     from ipfs_datasets_py.logic.autoformal import legal_calendar_lake as gate
 
     lake = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
@@ -99,6 +99,54 @@ def test_compiled_equality_alone_does_not_earn_authored_reference_credit(tmp_pat
     assert [row["normalized_prose_token_loss"] for row in measured["rows"]] == pytest.approx([0., 1/7])
     assert measured["normalized_prose"]["mean_token_loss"] == pytest.approx(1/14)
     assert measured["normalized_prose"]["rows"] == 2
+
+    missing_source, missing_ir, _ = example("within 2 days")
+    missing_source["id"] = "no-build"
+    selected = [
+        {"id": row["candidate_id"], "source_text": row["source_text"], "source_sha256": row["source_sha256"]}
+        for row in (correct, wrong)
+    ]
+    panel = [selected[1], missing_source, selected[0]]
+    full_targets = [
+        {"id": row["id"], "source_sha256": row["source_sha256"], "canonical_ir": ir,
+         "canonical_target_sha256": summary.digest(ir, ascii=True)}
+        for row, ir in ((selected[0], correct["canonical_ir"]), (selected[1], correct["canonical_ir"]),
+                        (missing_source, missing_ir["canonical_ir"]))
+    ]
+    full_target_ref = save("complete-targets.json", {"targets": full_targets})
+    panel_ref = save("panel.json", {"challenge": panel})
+    whole = summary.score_flat_compiled_reference_batch(
+        build_ref, readback_ref, full_target_ref, source_panel_ref=panel_ref,
+        measure_normalized_prose=True, measure_typed_facets=True)
+    assert [row["id"] for row in whole["rows"]] == [row["id"] for row in panel]
+    assert [row["exact_authored_reference_match"] for row in whole["rows"]] == [False, False, True]
+    assert whole["rows"][1]["readback_status"] == "not_built"
+    assert whole["rows"][1]["module"] is None
+    assert whole["totals"]["built"] == 2 and whole["totals"]["not_built"] == 1
+    assert whole["typed_facets"]["rows"] == 3
+    source_loss = [summary.normalized_prose_token_loss(row["normalized_prose"], correct["source_text"])
+                   for row in reversed(readback["rows"])]
+    assert [row["original_source_token_loss"] for row in whole["rows"]] == pytest.approx(
+        [source_loss[0], 1., source_loss[1]])
+    assert whole["original_source_prose"]["mean_token_loss"] == pytest.approx((sum(source_loss) + 1.) / 3)
+    assert whole["original_source_prose"]["rendered_rows"] == 2
+    assert whole["normalized_prose"]["mean_token_loss"] == pytest.approx((1. + 1/7) / 3)
+
+    wrong_source = {**selected[0], "source_text": "Agency may retain records within 1 day."}
+    wrong_source["source_sha256"] = hashlib.sha256(wrong_source["source_text"].encode()).hexdigest()
+    with pytest.raises(ValueError, match="compiled source binding differs"):
+        summary.score_flat_compiled_reference_batch(
+            build_ref, readback_ref, save("rebased-targets.json", {"targets": [
+                {**full_targets[0], "source_sha256": wrong_source["source_sha256"]}, *full_targets[1:],
+            ]}), source_panel_ref=save("rebased-panel.json", {"challenge": [wrong_source, *panel[:2]]}))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(summary, "_ORIGINAL_PROSE_MAX_EDIT_CELLS", 1)
+        exhausted = summary.score_flat_compiled_reference_batch(
+            build_ref, readback_ref, full_target_ref, source_panel_ref=panel_ref)
+    assert exhausted["original_source_prose"]["edit_budget_exhausted_rows"] == 2
+    assert exhausted["original_source_prose"]["unavailable_rendering_rows"] == 1
+    assert exhausted["original_source_prose"]["mean_token_loss"] == 1.
 
     def changed_readback(name, changed):
         changed.pop("receipt_sha256")
@@ -279,3 +327,41 @@ def test_normalized_prose_loss_uses_casefolded_unicode_tokens_and_counts_edits()
     assert summary.normalized_prose_token_loss("ＦＩＬＥ  Straße.\n", "file STRASSE.") == 0.
     assert summary.normalized_prose_token_loss("Board must file now", "Board may file") == .5
     assert summary.normalized_prose_token_loss("", "Board may file.") == 1.
+
+
+def test_entire_source_panel_retains_a_zero_build_run_and_checks_source_custody(tmp_path):
+    def save(name, value):
+        path = tmp_path / name
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return {"path": str(path), "sha256": summary.sha(path)}
+
+    source, prediction, _ = example("within 1 day")
+    ir = prediction["canonical_ir"]
+    target = {"id": source["id"], "source_sha256": source["source_sha256"], "canonical_ir": ir,
+              "canonical_target_sha256": summary.digest(ir, ascii=True)}
+    panel_ref = save("panel.json", {"challenge": [source]})
+    target_ref = save("targets.json", {"targets": [target]})
+    result = summary.score_flat_compiled_reference_batch(
+        None, None, target_ref, source_panel_ref=panel_ref, measure_normalized_prose=True)
+    assert result["totals"] == {"built": 0, "not_built": 1, "readback_reconstructed": 0,
+                               "emitted_ir_preserved": 0, "exact_reference": 0, "preserved_but_wrong": 0,
+                               "readback_differs_from_emitted": 0}
+    assert result["original_source_prose"]["mean_token_loss"] == 1
+    assert result["original_source_prose"]["rendered_rows"] == 0
+    assert result["normalized_prose"]["mean_token_loss"] == 1
+    assert result["rows"][0]["original_source_utf8_exact"] is False
+    assert result["references_opened_after_readback_verification"] is False
+    assert result["source_semantics_verified"] is result["admitted"] is result["proof_authority"] is False
+
+    for index, roster in enumerate(([{**source, "source_text": source["source_text"] + " changed"}],
+                                    [source, source], [])):
+        with pytest.raises(ValueError, match="source panel"):
+            summary.score_flat_compiled_reference_batch(
+                None, None, target_ref, source_panel_ref=save(f"invalid-panel-{index}.json", {"challenge": roster}))
+    with pytest.raises(ValueError, match="authored target coverage"):
+        summary.score_flat_compiled_reference_batch(
+            None, None, save("empty-targets.json", {"targets": []}), source_panel_ref=panel_ref)
+    with pytest.raises(ValueError, match="authored target binding"):
+        summary.score_flat_compiled_reference_batch(
+            None, None, save("wrong-targets.json", {"targets": [{**target, "source_sha256": "1" * 64}]}),
+            source_panel_ref=panel_ref)

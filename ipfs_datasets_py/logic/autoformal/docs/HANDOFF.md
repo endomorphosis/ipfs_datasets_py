@@ -1,5 +1,34 @@
 # Current handoff
 
+## Score reconstruction against every selected source
+
+The compiled flat-rule comparison now accepts a separately pinned
+prepared source panel. It verifies the emitted rules and the compiled
+readback before opening the authored references. The scorer measures
+normalized token edit loss against original source text and keeps exact
+UTF-8 and typed-reference agreement separate. Rows without a build or
+usable rendering stay in the selected denominator with unit loss. An
+edit-budget refusal is reported separately and also receives unit loss.
+
+On the existing 12 fictional held-out sources, the frozen first candidate
+arm built and read back six rules, two of which matched the authored
+targets. The frozen checked-reward arm built and read back all 12 rules,
+seven of which matched the authored targets. Full-panel source token loss
+was 0.64120 and 0.08653 respectively. Five checked-reward rows matched both
+the authored target and the original surface bytes. The successful replay
+reissued three checked clause plans from the same source, boundaries,
+attachments, and producer contents under the current checkout. The first
+replay refused those plans because they referenced their original
+checkout. The original plan and refusal evidence remain available.
+
+Both new scoring controls reproduced the missing full-panel comparison.
+All 227 selected cases passed with installed Lean where required. The
+replay used frozen predictions and established fictional comparison
+accuracy under the selected flat profile.
+
+[Full-panel replay and score](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/compiled-source-panel-scoring-3n35saOm/CLOSED-frozen-decoder-two-arm-full-panel-replay.json)
+[Owning tests and round-trip retention](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/compiled-source-panel-scoring-3n35saOm/green.xml)
+
 ## Recheck direct Leanstral guidance before accepting
 
 The direct validator now binds the selected task and proof sample before

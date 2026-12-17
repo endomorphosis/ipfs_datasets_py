@@ -19,6 +19,7 @@ from scripts.ops.legal_ir.compare_legal_decoder_architectures import write
 
 POLICY = "synthetic-activation-waiver-gregorian-calendar/v1"
 _FLAT_REPLAY_PROFILE = "compiled-flat-deontic-prose-replay/v1"
+_ORIGINAL_PROSE_MAX_EDIT_CELLS = 4_000_000
 
 
 def expected_interpretation(candidate):
@@ -186,8 +187,16 @@ def _completed_flat_readback(build, readback):
 def normalized_prose_token_loss(predicted, reference):
     """Return normalized word edit distance on deterministic rendered prose."""
     require(type(predicted) is str and type(reference) is str, "prose loss requires exact strings")
-    output, target = [unicodedata.normalize("NFKC", text).casefold().split()
-                      for text in (predicted, reference)]
+    return _token_edit_loss(_prose_tokens(predicted), _prose_tokens(reference))
+
+
+def _prose_tokens(text):
+    return unicodedata.normalize("NFKC", text).casefold().split()
+
+
+def _token_edit_loss(output, target):
+    if output == target:
+        return 0.
     if len(output) < len(target):
         output, target = target, output
     previous = list(range(len(target) + 1))
@@ -220,8 +229,39 @@ def _render_flat_ir(ir, *, allow_unavailable=False):
         return None
 
 
+def _selected_source_panel(reference):
+    roster = read_ref(reference).get("challenge")
+    require(type(roster) is list and roster, "nonempty prepared source panel required")
+    sources = {}
+    for row in roster:
+        require(type(row) is dict and type(row.get("id")) is str and row["id"] and row["id"] not in sources
+                and type(row.get("source_text")) is str and row["source_text"].strip(),
+                "unique source panel identities and original text required")
+        try:
+            raw = row["source_text"].encode("utf-8")
+        except UnicodeError as error:
+            raise ValueError("valid UTF-8 source panel text required") from error
+        require(row.get("source_sha256") == hashlib.sha256(raw).hexdigest(), "source panel text hash differs")
+        sources[row["id"]] = row
+    return sources
+
+
+def _original_prose_score(observed, source, remaining_cells):
+    exact = observed == source
+    if observed is None:
+        return "unavailable_rendering", 1., exact, remaining_cells
+    actual, expected = _prose_tokens(observed), _prose_tokens(source)
+    if actual == expected:
+        return "scored", 0., exact, remaining_cells
+    cells = len(actual) * len(expected)
+    if cells > remaining_cells:
+        return "edit_budget_exhausted", 1., exact, remaining_cells
+    return "scored", _token_edit_loss(actual, expected), exact, remaining_cells - cells
+
+
 def score_flat_compiled_reference_batch(
-        build_ref, readback_ref, target_ref, *, measure_normalized_prose=False, measure_typed_facets=False):
+        build_ref, readback_ref, target_ref, *, measure_normalized_prose=False, measure_typed_facets=False,
+        source_panel_ref=None):
     """Join three independently pinned reports for authored-reference evaluation.
 
     The trusted runner's build and readback references must be selected before
@@ -233,36 +273,56 @@ def score_flat_compiled_reference_batch(
     Failed or non-preserving readback and unavailable plain renderings in
     the controlled profile receive unit loss. Optional typed-facet scoring
     compares exact field values in declaration order on every built row.
-    Failed or non-preserving readback receives no facet credit. Missing
-    candidates outside the build roster are the caller's responsibility.
+    Failed or non-preserving readback receives no facet credit.
+
+    An independently pinned prepared source panel selects the full
+    ``challenge`` roster and measures normalized token loss against original
+    source text in addition to the authored target. Open it only after checking
+    any selected build and its source-withheld readback. Rows without a build
+    remain in every selected denominator, with unit prose loss. Both build
+    references may be absent to explicitly score a zero-build panel.
+    Only checked, emitted-IR-preserving renderings can earn prose credit.
     """
     require(type(measure_normalized_prose) is bool, "normalized prose measurement requires a Boolean")
     require(type(measure_typed_facets) is bool, "typed facet measurement requires a Boolean")
-    build, readback = read_ref(build_ref), read_ref(readback_ref)
-    candidates, recovered_rows = _completed_flat_readback(build, readback)
-    controlled = readback["profile"] == _FLAT_REPLAY_PROFILE
-    source_ids = {row["candidate_id"] for row in candidates}
-    require(len(source_ids) == len(candidates), "duplicate compiled candidate identity")
+    if build_ref is None or readback_ref is None:
+        require(source_panel_ref is not None and build_ref is None and readback_ref is None,
+                "compiled build and readback required together, or a selected zero-build source panel")
+        candidates, recovered_rows, controlled = (), (), False
+    else:
+        build, readback = read_ref(build_ref), read_ref(readback_ref)
+        candidates, recovered_rows = _completed_flat_readback(build, readback)
+        controlled = readback["profile"] == _FLAT_REPLAY_PROFILE
+    compiled = {built["candidate_id"]: (built, recovered)
+                for built, recovered in zip(candidates, recovered_rows, strict=True)}
+    require(len(compiled) == len(candidates), "duplicate compiled candidate identity")
+    sources = None if source_panel_ref is None else _selected_source_panel(source_panel_ref)
+    selected_ids = compiled if sources is None else sources
+    require(compiled.keys() <= selected_ids.keys(), "compiled candidate outside the selected source panel")
     references = read_ref(target_ref)["targets"]
     gold = {row["id"]: row for row in references}
-    require(len(gold) == len(references) and set(gold) == source_ids, "authored target coverage differs")
+    require(len(gold) == len(references) and gold.keys() == selected_ids.keys(), "authored target coverage differs")
     counts = Counter()
     results = []
+    remaining_cells = _ORIGINAL_PROSE_MAX_EDIT_CELLS
     unavailable_renderings = 0
-    for built, recovered in zip(candidates, recovered_rows, strict=True):
-        identity = built["candidate_id"]
+    for identity in selected_ids:
+        built, recovered = compiled.get(identity, (None, None))
         target = gold[identity]
         expected = target["canonical_ir"]
-        require(target["source_sha256"] == built["source_sha256"] and
+        source_sha = built["source_sha256"] if sources is None else sources[identity]["source_sha256"]
+        require(target["source_sha256"] == source_sha and
                 digest(expected, ascii=True) == target["canonical_target_sha256"], "authored target binding differs")
-        ir = recovered["typed_ir"]
+        require(built is None or built["source_sha256"] == source_sha, "compiled source binding differs from source panel")
+        ir = None if recovered is None else recovered["typed_ir"]
         preserves = ir is not None and digest(ir) == built["canonical_ir_sha256"]
         exact = preserves and ir == expected
         counts.update(readback_reconstructed=int(ir is not None), emitted_ir_preserved=int(preserves),
                       exact_reference=int(exact), preserved_but_wrong=int(preserves and not exact),
                       readback_differs_from_emitted=int(ir is not None and not preserves))
-        row = {"id": identity, "module": built["module"], "source_sha256": built["source_sha256"],
-               "readback_status": recovered["status"], "emitted_ir_preserved": preserves,
+        row = {"id": identity, "module": None if built is None else built["module"], "source_sha256": source_sha,
+               "readback_status": "not_built" if recovered is None else recovered["status"],
+               "emitted_ir_preserved": preserves,
                "exact_authored_reference_match": exact}
         if measure_typed_facets:
             require([rule.to_dict() for rule in _flat_rules(expected)] == expected["rules"],
@@ -273,23 +333,30 @@ def score_flat_compiled_reference_batch(
             comparison = compare_ir(ir if preserves else None, expected)
             del comparison["exact_authored_reference_match"]
             row.update(comparison)
-        if measure_normalized_prose:
-            target_prose = _render_flat_ir(expected, allow_unavailable=controlled)
-            observed_prose = recovered.get("normalized_prose")
+        if measure_normalized_prose or sources is not None:
+            observed_prose = None if recovered is None else recovered.get("normalized_prose")
             canonical_prose = None if ir is None else _render_flat_ir(ir, allow_unavailable=controlled)
             require(observed_prose == canonical_prose, "compiled prose differs from reconstructed typed IR")
             if controlled and ir is not None:
                 require(bool(recovered.get("normalized_prose_reason")) == (canonical_prose is None),
                         "compiled prose availability reason differs from rendering")
+        if measure_normalized_prose:
+            target_prose = _render_flat_ir(expected, allow_unavailable=controlled or built is None)
             unavailable_renderings += target_prose is None or (ir is not None and observed_prose is None)
             row["normalized_prose_token_loss"] = (
                 normalized_prose_token_loss(observed_prose, target_prose)
                 if preserves and observed_prose is not None and target_prose is not None else 1.)
+        if sources is not None:
+            status, loss, source_exact, remaining_cells = _original_prose_score(
+                observed_prose if preserves else None, sources[identity]["source_text"], remaining_cells)
+            row.update(original_source_prose_status=status, original_source_token_loss=loss,
+                       original_source_utf8_exact=source_exact,
+                       joint_authored_ir_original_source_utf8_exact=exact and source_exact)
         results.append(row)
     report = {"schema": "legal-flat-compiled-reference-comparison/v1", "rows": results,
               "totals": {"built": len(candidates), **dict(counts)}, "build": build_ref,
               "readback": readback_ref, "target_reference": target_ref,
-              "references_opened_after_readback_verification": True,
+              "references_opened_after_readback_verification": build_ref is not None,
               "source_semantics_verified": False, "admitted": False, "proof_authority": False}
     if measure_typed_facets:
         report["typed_facets"] = {
@@ -306,6 +373,22 @@ def score_flat_compiled_reference_batch(
                                                unavailable_rendering_loss=1.)
     if controlled:
         report["controlled_prose_recompiled"] = True
+    if sources is not None:
+        statuses = Counter(row["original_source_prose_status"] for row in results)
+        report["totals"]["not_built"] = len(sources) - len(compiled)
+        report["original_source_prose"] = {
+            "source_panel": source_panel_ref, "rows": len(results),
+            "rendered_rows": len(results) - statuses["unavailable_rendering"],
+            "scored_rows": statuses["scored"], "unavailable_rendering_rows": statuses["unavailable_rendering"],
+            "edit_budget_exhausted_rows": statuses["edit_budget_exhausted"],
+            "maximum_edit_cells": _ORIGINAL_PROSE_MAX_EDIT_CELLS,
+            "used_edit_cells": _ORIGINAL_PROSE_MAX_EDIT_CELLS - remaining_cells,
+            "unavailable_or_unscored_loss": 1.,
+            "mean_token_loss": fsum(row["original_source_token_loss"] for row in results) / len(results),
+            "original_utf8_exact": sum(row["original_source_utf8_exact"] for row in results),
+            "joint_authored_ir_original_utf8_exact": sum(
+                row["joint_authored_ir_original_source_utf8_exact"] for row in results),
+        }
     return report
 
 
