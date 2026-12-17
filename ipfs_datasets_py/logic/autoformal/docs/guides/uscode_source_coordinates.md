@@ -115,4 +115,12 @@ These half-open ranges address the decoded `text` field of the named physical ro
 | Officer-use candidate | §7213 / 1 | [431, 624) | [432, 625) |
 | Officer-use candidate | §7214 / 2 | [407, 570) | [408, 571) |
 
+The December restart verification reproduced the raw and normalized
+SHA-256 values for all three retained HTML files and the four ranges in
+this table. The two [retained §7214 alternatives](../../../../../docs/autoformalization/evidence/legal-ir-title10-7214-pending-compositions-20261024.json)
+match that occurrence. Their typed-expression hashes were reproduced
+and both remain unselected. Recreating the November review packet still
+requires its authenticated worksheet input records, original unanswered
+question IDs and independently pinned alternative inventory.
+
 Each selected unit lies inside one inventory span. The two §101 units share a containing span, so four unit selectors link to three spans; none is identical to its entire containing span. Preserve the full overlap population and each original USC ID, source-version/unit/occurrence CID, context reference, blank-guide reference and unanswered review question. The selected labels do not resolve their source roles, governing definition, meaning or applicability. Coordinates establish no encoded-HTML or Parquet-file byte mapping, registered occurrence alias, historical Hugging Face join, entity annotation, semantic graph edge or Lean admission; training/evaluation masks remain zero. This data worker observed ten ordinary project origins, twelve checked compile buffers and four initializer bypasses, with multiformats 0.3.1 from the trusted installed runtime; Arrow and NumPy remained absent. These runtime observations do not attest whole third-party binaries or qualify a model/profile.

@@ -7959,3 +7959,22 @@ in the evaluation denominator. Canonical reconstruction withholds a
 sentence when an opaque action or object would recompile as a separate
 typed exception. Explicit typed exceptions and ordinary words such as
 `excepted` still round-trip in the local tests.
+
+### Carry direct official evidence through bound norm preparation
+
+The source-binding owner replays the complete official history and
+verifies each signed declaration against the exact original source
+version, occurrence and context. Applicability evidence may refer to
+another occurrence in the independently supplied official population.
+The binding keeps the actual cited record and independently checks the
+signed role, civil date and current review authority.
+
+Bound norm preparation checks the original raw bytes and extracted
+view. It retains complete official contexts. Resolving an unavailable
+context requires a distinct complete context reference in the signed
+binding and preserves the existing references. A replacement citation
+under the same purpose requires a new signed declaration.
+The existing mixed-sort admission still requires separate signed
+meaning and permitted uses. The official Title 10 cohort remains
+pending independent decisions about governing edition, applicability,
+and meaning.

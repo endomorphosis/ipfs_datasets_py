@@ -707,6 +707,213 @@ def bind_reviewed_occurrences(case, source_bindings):
         use["use_occurrence_cid"] = source_bindings[use["use_unit_id"]]["occurrence"]["record_cid"]
 
 
+def _official_bound_source_inputs(case, source_fixture):
+    arguments = source_fixture.official_occurrence_case()
+    scope_document = arguments["document_inputs"][0]
+    scope_only = arguments["occurrence_inputs"][0]
+    scope_ref = {"record_cid": scope_only["source_occurrence"]["record_cid"],
+                 "record_kind": "source_occurrence", "purpose": "title scope"}
+    arguments.update(document_inputs=[], occurrence_inputs=[])
+    units = case["declaration"]["units"]
+    contexts = []
+    for ordinal, unit in enumerate(units):
+        version, occurrence = unit["source_version"], unit["occurrence"]
+        arguments["document_inputs"].append({
+            "source_version": version, **case["source_inputs"][unit["unit_id"]],
+            "expected_raw_sha256": version["raw_artifact"]["sha256"],
+            "expected_extracted_sha256": version["extracted_view"]["sha256"],
+        })
+        original = {"availability": "none_required", "context_references": [], "missing_requirements": []}
+        if ordinal == 0:
+            original.update(availability="declared_context", context_references=[scope_ref])
+        if ordinal == 1:
+            original.update(availability="required_unavailable", context_references=[scope_ref],
+                            missing_requirements=["governing definition"])
+        context = sources.build_context_declaration(occurrence, expected_occurrence_cid=occurrence["record_cid"],
+            reason="Authored source context for the official transport fixture.", **original)
+        arguments["occurrence_inputs"].append({"source_occurrence": occurrence, "context": context,
+            "retained_unit_label": unit["unit_id"], "unanswered_question_ids": ["scope"]})
+        if ordinal == 1:
+            definition = {"record_cid": units[0]["occurrence"]["record_cid"],
+                          "record_kind": "source_occurrence", "purpose": "governing definition"}
+            context = sources.build_context_declaration(occurrence, expected_occurrence_cid=occurrence["record_cid"],
+                availability="declared_context", reason="Both authored context records are supplied.",
+                context_references=[scope_ref, definition])
+        contexts.append(context)
+    arguments["document_inputs"].append(scope_document)
+    arguments["occurrence_inputs"].append(scope_only)
+    source_fixture.repin_official_inputs(arguments)
+    return arguments, contexts
+
+
+@pytest.fixture(scope="module")
+def official_bound_mixed_case(mixed_base):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as binding_fixture
+
+    history_fixture = binding_fixture.helper()
+    application_fixture = history_fixture.helper()
+    adjudication_fixture = application_fixture.helper()
+    typed_fixture = adjudication_fixture.helper()
+    source_fixture = typed_fixture.helper()
+    source_args, supplied_contexts = _official_bound_source_inputs(mixed_base, source_fixture)
+    prep, registry, policy, groups, options, _ = source_fixture.official_pending_assessment(
+        binding_fixture.source_owner, source_args)
+    data = typed_fixture.official_v2_signed_typed_data.__wrapped__(dict(data={"arguments": source_args},
+        preparation=prep, registry=registry, policy=policy, groups=groups, at_time_utc=options["at_time_utc"]))
+    units = mixed_base["declaration"]["units"]
+    # Extend the existing signed source fixture to the two additional norm units.
+    for ordinal in range(1, len(units)):
+        group = data["groups"][ordinal]
+        group["reviews"] = deepcopy(data["groups"][0]["reviews"])
+        group["evidence_artifacts"] = deepcopy(data["groups"][0]["evidence_artifacts"])
+        for index, claim in enumerate(group["reviews"]):
+            subject = prep["subjects"][ordinal]
+            claim.update(review_id=f"fixture:official-mixed-review:{ordinal}:{index}", subject=deepcopy(subject))
+            claim["interpretation"].update(reviewed_graph_sha256=subject["graph_sha256"],
+                                           reviewed_ast_sha256=subject["ast_sha256"])
+    data = typed_fixture.signed_typed_case(binding_fixture.response_owner, data, trust_mode="external_pinned_trust")
+    typed = typed_fixture.assess(binding_fixture.response_owner, data)
+    reviewer = binding_fixture.adjudication_owner
+    data = adjudication_fixture.signed_case(reviewer, data, typed, mode="external_pinned_trust")
+    for ordinal in range(1, len(units)):
+        decision = adjudication_fixture.author(reviewer, data, adjudication_fixture.choices(data, ordinal), ordinal)
+        data["adjudication_groups"][ordinal] = adjudication_fixture.sign_group(reviewer, data, decision, ordinal)
+    data["adjudication_report"] = adjudication_fixture.assess(reviewer, data)
+    application_owner, history_owner = binding_fixture.genesis_owner, binding_fixture.history_owner
+    data = application_fixture.signed_case(application_owner, data)
+    data["genesis_report"] = application_fixture.assess(application_owner, data)
+    auth_inputs = history_fixture.clone_case(data)
+    auth_inputs["revision_registry"], auth_inputs["revision_policy"], auth_inputs["revision_signers"] = (
+        history_fixture.authority(history_owner, data))
+    step = history_fixture.revision_step(history_owner, data)
+    for ordinal in range(1, len(units)):
+        decision = history_fixture.author(history_owner, auth_inputs, ordinal,
+            previous_report=data["genesis_report"], descriptor=step["descriptor"], epoch_id=step["epoch_id"],
+            declared_at_utc=history_fixture.DECLARED)
+        step["revision_groups"][ordinal] = history_fixture.sign_group(history_owner, auth_inputs, decision, ordinal)
+    step["expected_revision_group_pins"] = history_fixture.group_pins(step["revision_groups"])
+    steps = [step]
+    history_report = history_fixture.assess(history_owner, data, steps)
+    data = binding_fixture.signed_case(bindings, data, history_report,
+        selected=binding_fixture.official_binding_choice(data))
+    data["binding_policy"]["max_review_age_seconds"] = 2 * 86400
+    context = mixed_base["declaration"]["governing_context"]
+    links = []
+    for ordinal, (unit, supplied) in enumerate(zip(units, supplied_contexts, strict=True)):
+        choice = binding_fixture.official_binding_choice(data, ordinal)
+        choice["applicability"].update(jurisdiction_id=context["jurisdiction"], instrument_id=context["instrument_id"])
+        scope = data["preparation"]["requests"][-1]["source_occurrence"]
+        choice["applicability"]["evidence_occurrence_refs"].append(binding_fixture.ref(scope))
+        if data["preparation"]["requests"][ordinal]["context_declaration"]["availability"] == "required_unavailable":
+            choice["resolved_context_ref"] = binding_fixture.ref(supplied)
+        declaration = binding_fixture.author(bindings, data, history_report, ordinal, selected=choice)
+        data["binding_groups"][ordinal] = binding_fixture.sign_group(
+            bindings, data, declaration, ordinal, expires=binding_fixture.BOUND_REVIEW_EXPIRES)
+        links.append({"unit_id": unit["unit_id"], "request_cid": data["preparation"]["requests"][ordinal]["record_cid"],
+            "binding_declaration_ref": binding_fixture.ref(declaration), "context_declaration": supplied,
+            "governing_context": context, "legal_as_of_civil_date": choice["applicability"]["legal_as_of_civil_date"]})
+    report = binding_fixture.assess(bindings, data, history_report, steps)
+    assert all(row["structured_source_binding_declared_under_selected_profile"] for row in report["records"][:3])
+    norm_inputs = {"declaration": mixed_base["declaration"], **prepare_args(mixed_base)}
+    return dict(binding_report=report, binding_replay_inputs=dict(history_report=history_report,
+        history_replay_inputs=binding_fixture.replay_inputs(data, steps), binding_registry=data["binding_registry"],
+        binding_policy=data["binding_policy"], binding_groups=data["binding_groups"],
+        **binding_fixture.assess_arguments(data, history_report)),
+        expected_binding_manifest_sha256=fixture.sha(binding_fixture.canonical_dag_json_bytes(report["manifest"])),
+        unit_bindings=links, expected_unit_bindings_sha256=bindings.bound_norm_component_inputs_sha256(links),
+        norm_preparation_inputs=norm_inputs,
+        expected_norm_preparation_inputs_sha256=bindings.bound_norm_component_inputs_sha256(norm_inputs))
+
+
+def test_direct_official_bound_norm_replays_exact_sources_context_and_current_reviews(official_bound_mixed_case):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+
+    arguments = official_bound_mixed_case
+    report = bindings.prepare_bound_norm_component_v2(**arguments)
+    assert [item["original_context_availability"] for item in report["context_bindings"]] == [
+        "declared_context", "required_unavailable", "none_required"]
+    assert [item["supplied_context_declaration"] for item in report["context_bindings"]] == [
+        item["context_declaration"] for item in arguments["unit_bindings"]]
+    assert report["semantic_use_eligible"] is report["governing_source_adoption_applied"] is False
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+    report_sha = norm.norm_review_sha256(report)
+    prepared = {"report": report, "expected_report_sha256": report_sha, "preparation_inputs": arguments}
+    admission_inputs = dict(preparation=report["norm_preparation"],
+        expected_preparation_sha256=report["norm_preparation_sha256"],
+        preparation_inputs=arguments["norm_preparation_inputs"], at_time_utc=fixture.EVALUATED)
+    identity, commitment = bindings.validate_bound_norm_component_for_admission_v1(
+        prepared, admission_inputs, admission_version="v3")
+    assert identity["bound_component_report_sha256"] == report_sha
+    assert commitment == bindings.bound_norm_component_inputs_sha256(prepared)
+
+
+def test_direct_official_bound_norm_refuses_resealed_context_without_prior_reference(official_bound_mixed_case):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+
+    arguments = deepcopy(official_bound_mixed_case)
+    occurrence = arguments["norm_preparation_inputs"]["declaration"]["units"][1]["occurrence"]
+    link = arguments["unit_bindings"][1]
+    link["context_declaration"] = sources.build_context_declaration(occurrence,
+        expected_occurrence_cid=occurrence["record_cid"], availability="declared_context",
+        reason="Omitted the original scope reference.", context_references=link["context_declaration"]["context_references"][1:])
+    arguments["expected_unit_bindings_sha256"] = bindings.bound_norm_component_inputs_sha256(arguments["unit_bindings"])
+    with pytest.raises(ValueError, match="official context migration removed an original explicit reference"):
+        bindings.prepare_bound_norm_component_v2(**arguments)
+
+
+def test_direct_official_bound_norm_refuses_context_resolution_substitution(official_bound_mixed_case):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+
+    arguments = deepcopy(official_bound_mixed_case)
+    units = arguments["norm_preparation_inputs"]["declaration"]["units"]
+    link = arguments["unit_bindings"][1]
+    replacement = deepcopy(link["context_declaration"]["context_references"])
+    replacement[1]["record_cid"] = units[2]["occurrence"]["record_cid"]
+    occurrence = units[1]["occurrence"]
+    link["context_declaration"] = sources.build_context_declaration(occurrence,
+        expected_occurrence_cid=occurrence["record_cid"], availability="declared_context",
+        reason="The replacement keeps every purpose but changes which source satisfies it.",
+        context_references=replacement)
+    arguments["expected_unit_bindings_sha256"] = bindings.bound_norm_component_inputs_sha256(arguments["unit_bindings"])
+    with pytest.raises(ValueError, match="official context resolution differs from signed declaration"):
+        bindings.prepare_bound_norm_component_v2(**arguments)
+
+
+def test_direct_official_signed_meaning_reaches_source_bound_graph_and_preservation(
+        sibling, mixed_base, official_bound_mixed_case
+):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation
+
+    inputs = official_bound_mixed_case
+    prepared = bindings.prepare_bound_norm_component_v2(**inputs)
+    handoff = {"report": prepared, "expected_report_sha256": norm.norm_review_sha256(prepared),
+               "preparation_inputs": inputs}
+    args, options = fixture.reviewed_assessment_arguments_v2(sibling, mixed_base)
+    reviewed = sibling.assess_reviewed_norm_admission_v3(*args, **options)
+    assert reviewed["fixture_only"] is reviewed["semantic_use_eligible"] is True
+    assert reviewed["permitted_uses"] == ["formalization", "training", "heldout_evaluation", "proof_obligation"]
+    assert_signatures_valid(mixed_base)
+    options.update(expected_admission_sha256=norm.norm_review_sha256(reviewed),
+                   bound_component_inputs=handoff,
+                   expected_bound_component_inputs_sha256=bindings.bound_norm_component_inputs_sha256(handoff))
+    graph = graphs.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **options)
+    assert graph["counts"]["definitions"] == 1 and graph["counts"]["definition_uses"] == 2
+    assert graph["source_occurrences"] == [unit["occurrence"] for unit in mixed_base["declaration"]["units"]]
+    identity = graph["admission_record"]["bound_component_identity"]
+    assert identity["source_history_manifest_ref"] == prepared["source_history_manifest_ref"]
+    assert identity["binding_manifest_sha256"] == prepared["binding_manifest_sha256"]
+    result = preservation.prepare_reviewed_source_bound_norm_preservation_corpus_v4(
+        graph, reviewed, *args, expected_graph_sha256=graphs.norm_definition_graph_sha256(graph),
+        toolchain="leanprover/lean4:v4.34.1", **options).to_dict()
+    assert [unit["unit_id"] for unit in result["units"]] == [unit["unit_id"] for unit in reviewed["units"]]
+    assert result["preparation_only"] is True
+    assert result["proof_status"] == result["lean_compilation_status"] == "not_executed"
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+
+
 def _reviewed_two_definition_fixture(case, *, recursive, identity="same"):
     declaration = case["declaration"]
     first, duty, permission = declaration["units"]

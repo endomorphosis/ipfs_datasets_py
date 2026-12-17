@@ -505,6 +505,155 @@ def test_signed_current_binding_preserves_all_history_components_without_applyin
     )
 
 
+def official_binding_choice(data, ordinal=0):
+    request = data["preparation"]["requests"][ordinal]
+    occurrence_ref = ref(request["source_occurrence"])
+    return {
+        "source_version_ref": ref(request["source_version"]),
+        "source_occurrence_ref": occurrence_ref,
+        "context_ref": ref(request["context_declaration"]),
+        "declared_region_role": "operative_body",
+        "applicability": {
+            "scope_id": "fixture:declared-official-binding-applicability",
+            "jurisdiction_id": "fixture:jurisdiction",
+            "instrument_id": "fixture:instrument",
+            "legal_as_of_civil_date": "2026-10-14",
+            "evidence_occurrence_refs": [occurrence_ref],
+        },
+    }
+
+
+@pytest.fixture(scope="module")
+def official_binding_history():
+    fixture = helper()
+    data = fixture.official_history_case.__wrapped__()
+    at_time = data["at_time_utc"]
+    step = fixture.revision_step(history_owner, data, declared=at_time, issued=at_time)
+    history = fixture.assess(history_owner, data, [step])
+    return data, step, history
+
+
+@pytest.fixture(scope="module")
+def official_signed_binding(official_binding_history):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
+
+    data, _, history = official_binding_history
+    return signed_case(corpus_source_bindings, data, history,
+                       selected=official_binding_choice(data))
+
+
+def test_signed_direct_official_binding_replays_current_history(
+        owner, official_binding_history, official_signed_binding):
+    data, step, history = official_binding_history
+    args = step["adjudication_replay_inputs"]
+    assert "alignment_corpus_bytes" not in args
+    assert "alignment_replay_inputs" not in args
+    request = data["preparation"]["requests"][0]
+    assert request["profile"] == source_owner.OFFICIAL_PROFILE
+    assert request["governing_edition"] is request["applicability"] is None
+    assert "declared_region_role" not in request
+    report = assess(owner, official_signed_binding, history, [step])
+    group = report["records"][0]
+    body = group["binding_declaration_record"]
+    assert report["manifest"]["profile"] == body["profile"] == owner.OFFICIAL_PROFILE
+    assert body["choice"] == official_binding_choice(data)
+    assert body["current_history_group_ref"] == ref(current_group(history))
+    assert body["selected_answer_variant_refs"] == current_group(history)["current_active_answer_variant_refs"]
+    assert len(body["selected_answer_variant_refs"]) == 9
+    assert group["authority_assessment"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert all(row["status"] == "authenticated" for row in group["authority_assessment"]["reviews"])
+    assert group["structured_source_binding_declared_under_selected_profile"] is True
+    assert group["declared_binding_refs"] == [ref(body)]
+    assert group["original_contexts_remain_required_unavailable"] is True
+    assert report["manifest"]["counts"]["declared_structured_bindings"] == 1
+    assert report["manifest"]["counts"]["physical_governing_bindings_applied"] == 0
+    for component, value in history.items():
+        assert report["history_" + component] == value
+    assert_narrow(owner, report)
+    assert validate(owner, report, official_signed_binding, history, [step]) == report
+
+
+@pytest.mark.parametrize("damage", ["source_version_ref", "source_occurrence_ref", "context_ref",
+                                     "mixed_alignment_shape"])
+def test_signed_direct_official_binding_rejects_mismatched_source_references(
+        owner, official_binding_history, official_signed_binding, damage):
+    original, step, history = official_binding_history
+    data = clone_case(official_signed_binding)
+    signed = data["binding_groups"][0]
+    original_body = json.loads(signed["evidence_artifacts"][signed["binding_artifact_id"]])
+    choice = original_body["choice"]
+    requests = original["preparation"]["requests"]
+    if damage == "mixed_alignment_shape":
+        choice.update(parent_ref=None, comparison_ref=None, document_observation_ref=None)
+    elif damage == "source_version_ref":
+        other = next(row for row in requests if row["source_version_cid"] != requests[0]["source_version_cid"])
+        choice[damage] = ref(other["source_version"])
+    else:
+        # These genuine references remain in the same document, but belong to
+        # another official occurrence. Geometry alone cannot authorize the swap.
+        other = next(row for row in requests[1:] if row["source_version_cid"] == requests[0]["source_version_cid"])
+        key = {"source_occurrence_ref": "source_occurrence", "context_ref": "context_declaration"}[damage]
+        choice[damage] = ref(other[key])
+    replace_body(data, reseal(original_body))
+
+    report = assess(owner, data, history, [step])
+    group = report["records"][0]
+    assert group["authority_assessment"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert group["binding_content_status"] == "rejected" and group["content_blockers"]
+    assert group["structured_source_binding_declared_under_selected_profile"] is False
+    assert group["declared_binding_refs"] == []
+    assert_narrow(owner, report)
+
+
+@pytest.mark.parametrize("effective", [True, False], ids=["revoked-at-current-time", "future-revocation"])
+def test_signed_direct_official_binding_applies_revocation_at_selected_history_time(
+        owner, official_binding_history, official_signed_binding, effective):
+    _, step, history = official_binding_history
+    data = clone_case(official_signed_binding)
+    data["binding_registry"]["revocation_generation"] += 1
+    data["binding_registry"]["keys"][0]["revoked_at_utc"] = (
+        history["manifest"]["evaluation_time_utc"] if effective else "2026-10-14T09:00:01Z"
+    )
+    refresh_signatures(data)
+
+    report = assess(owner, data, history, [step])
+    group = report["records"][0]
+    assert group["binding_content_status"] == "valid_declared_content"
+    assert group["authority_assessment"]["review_prerequisites_satisfied_under_selected_trust"] is (not effective)
+    assert group["structured_source_binding_declared_under_selected_profile"] is (not effective)
+    assert bool(group["declared_binding_refs"]) is (not effective)
+    assert report["history_manifest"] == history["manifest"]
+    assert_narrow(owner, report)
+
+
+@pytest.mark.parametrize("change_digest", [False, True], ids=["exact-evidence", "altered-evidence"])
+def test_direct_official_applicability_can_cite_another_exact_document(
+        owner, official_binding_history, official_signed_binding, change_digest
+):
+    original, step, history = official_binding_history
+    data = clone_case(official_signed_binding)
+    signed = data["binding_groups"][0]
+    body = json.loads(signed["evidence_artifacts"][signed["binding_artifact_id"]])
+    requests = original["preparation"]["requests"]
+    other = next(row for row in requests if row["source_version_cid"] != requests[0]["source_version_cid"])
+    evidence = ref(other["source_occurrence"])
+    if change_digest:
+        evidence["sha256"] = "0" * 64
+    body["choice"]["applicability"]["evidence_occurrence_refs"].append(evidence)
+    replace_body(data, reseal(body))
+
+    report = assess(owner, data, history, [step])
+    group = report["records"][0]
+    assert group["authority_assessment"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert group["structured_source_binding_declared_under_selected_profile"] is (not change_digest)
+    if change_digest:
+        assert group["binding_content_status"] == "rejected"
+    else:
+        assert group["binding_declaration_record"]["choice"]["applicability"]["evidence_occurrence_refs"][-1] == evidence
+        assert group["binding_declaration_record"]["choice"]["source_version_ref"] == ref(requests[0]["source_version"])
+    assert_narrow(owner, report)
+
+
 def test_authoring_is_structural_without_catalog_replay_or_authentication(
     owner, fixture_data, baseline_report, monkeypatch
 ):

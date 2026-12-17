@@ -1666,6 +1666,56 @@ def test_current_signed_v3_source_and_meaning_reach_existing_consumer(current_mi
 
 
 @pytest.fixture(scope="module")
+def direct_official_mixed_source_handoff():
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    current = fixture.mixed_base.__wrapped__(admission, None)
+    inputs = fixture.official_bound_mixed_case.__wrapped__(current)
+    report = sources.prepare_bound_norm_component_v2(**inputs)
+    assert inputs["binding_report"]["manifest"]["profile"] == sources.OFFICIAL_PROFILE
+    return current, {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
+                     "preparation_inputs": inputs}
+
+
+@pytest.mark.parametrize("operation", ("training", "heldout_evaluation", "hparam_selection"))
+def test_direct_official_history_reaches_only_permitted_consumer_uses(direct_official_mixed_source_handoff, operation):
+    current, handoff = direct_official_mixed_source_handoff
+    selected = "training" if operation == "hparam_selection" else operation
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(operation=selected, current=current)
+    if operation == "hparam_selection":
+        # Give the disallowed operation the proper split and exposure while
+        # retaining the original independent signatures and their use policy.
+        options["operation"] = operation
+        options["split_manifest"] = manifest_for(rows, "validation")
+        options["expected_split_manifest_sha256"] = digest(options["split_manifest"])
+        for exposure in options["exposure_records"]:
+            exposure["target_exposure"] = "declared_validation_scoring"
+        options["expected_exposure_sha256"] = digest(options["exposure_records"])
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options, bound_component_inputs=handoff)
+    receipt = binding.receipt()
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+    observed = []
+    validation = reviewed_validation_inputs(options)
+    consume = owner.consume_reviewed_source_span_binding_v3
+    if operation == "hparam_selection":
+        assert receipt["status"] == "blocked"
+        assert {row["reason"] for row in receipt["blockers"]} == {"operation_not_reviewed_permitted"}
+        with pytest.raises(owner.SourceSpanConsumerBindingError):
+            consume(binding, rows, **validation, bound_component_inputs=handoff, consumer=observed.append)
+        assert observed == []
+    else:
+        assert receipt["status"] == "ready"
+        assert receipt["bound_component_identity"]["bound_component_report_sha256"] == handoff["expected_report_sha256"]
+        assert receipt["bound_component_identity"]["source_history_manifest_ref"] == handoff["report"]["source_history_manifest_ref"]
+        assert len(rows) == receipt["ready_row_count"] == 3
+        consume(binding, rows, **validation, bound_component_inputs=handoff, consumer=observed.append)
+        assert observed == [rows]
+
+
+@pytest.fixture(scope="module")
 def nested_governing_correction(tmp_path_factory):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
     from tests.unit.logic.autoformal.test_corpus_source_bindings import (
