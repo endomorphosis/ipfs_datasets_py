@@ -1340,7 +1340,7 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
     def read_json(descriptor, *, artifact_registry=registry):
         raw = artifact_registry.read_artifact(descriptor, max_bytes=inputs.MAX_REVIEWED_ARTIFACT_BYTES)
         return worker._parse_json(raw)
-    def replay_admission(specification, acknowledge, artifact_registry):
+    def replay_admission(specification, acknowledge, artifact_registry, *, reuse_verified_commitment=False):
         expected = specification["admission_inputs_sha256"]
         acknowledged = acknowledge(expected)
         if acknowledged != expected:
@@ -1348,7 +1348,10 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
         transport = read_json(specification["admission_transport_artifact"], artifact_registry=artifact_registry)
         artifact_registry.bind_transport(transport)
         restored = inputs._reviewed_restore_admission(artifact_registry, transport)
-        if consumer.reviewed_admission_inputs_sha256(restored) != acknowledged:
+        # The typed restore has already hashed the hydrated bytes and checked this field.
+        restored_digest = (transport["admission_inputs_sha256"] if reuse_verified_commitment
+                           else consumer.reviewed_admission_inputs_sha256(restored))
+        if restored_digest != acknowledged:
             raise ValueError("pinned local admission transport differs from original parent snapshot")
         return restored
 
@@ -1439,7 +1442,8 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
                 return expected
 
         def current_training_replay():
-            admission = replay_admission(context, training_acknowledge, training_registry)
+            admission = replay_admission(context, training_acknowledge, training_registry,
+                                         reuse_verified_commitment=train_source_bound)
             if not train_source_bound:
                 return admission, {}
             transport = read_json(context["bound_component_transport_artifact"],
@@ -1447,7 +1451,12 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
             training_source_registry.bind_transport(transport)
             bound = inputs._reviewed_restore_bound_component_inputs(transport,
                 lambda reference: inputs._reviewed_read(training_source_registry, reference))
-            _train_source_evaluation_commitment(context, {"admission_inputs": admission, "bound_component_inputs": bound})
+            if (type(admission) is not dict or not admission or type(bound) is not dict
+                    or set(bound) != {"report", "expected_report_sha256", "preparation_inputs"}):
+                raise ValueError("closed original TRAIN review and source replay required")
+            # The typed source restore independently checks the commitment against the hydrated bytes.
+            if transport["bound_component_inputs_sha256"] != context["bound_component_inputs_sha256"]:
+                raise ValueError("current original TRAIN source replay differs: bound_component_inputs")
             return admission, {"bound_component_inputs": bound}
 
         training_rows, training_exposure, retrieval_rows = (read_json(context[name]) for name in

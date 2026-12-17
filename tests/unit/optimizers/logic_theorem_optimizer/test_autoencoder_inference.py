@@ -5180,6 +5180,28 @@ def test_reviewed_inference_v13_executes_pinned_train_history_through_the_child_
     request, write, put = fixture.request, fixture.write, fixture.put
     structural, query, live_train = fixture.structural, fixture.query, fixture.live_train
     train = request["training_context"]
+    original_digest = consumer.reviewed_admission_inputs_sha256
+    original_prepare = consumer.prepare_reviewed_source_span_consumer_binding_v3
+    replay_digests = []
+    counting_replay = False
+    first_train_binding = False
+
+    def count_digest(value):
+        digest = original_digest(value)
+        if counting_replay:
+            replay_digests.append(digest)
+        return digest
+
+    def check_train_digests(*args, **kwargs):
+        nonlocal counting_replay, first_train_binding
+        if kwargs["operation"] == "training" and not first_train_binding:
+            assert replay_digests == [train["admission_inputs_sha256"], train["bound_component_inputs_sha256"]]
+            first_train_binding = True
+            counting_replay = False
+        return original_prepare(*args, **kwargs)
+
+    monkeypatch.setattr(consumer, "reviewed_admission_inputs_sha256", count_digest)
+    monkeypatch.setattr(consumer, "prepare_reviewed_source_span_consumer_binding_v3", check_train_digests)
 
     class ParentClient:
         def __init__(self):
@@ -5194,6 +5216,7 @@ def test_reviewed_inference_v13_executes_pinned_train_history_through_the_child_
             return expected
 
         def current_training_admission_digest(self, expected):
+            nonlocal counting_replay
             # The original protocol hashes this typed mapping and sends only a digest.
             independently_supplied = {
                 "schema": "reviewed-train-source-evaluation-commitment/v1",
@@ -5204,6 +5227,9 @@ def test_reviewed_inference_v13_executes_pinned_train_history_through_the_child_
             actual = consumer.reviewed_admission_inputs_sha256(independently_supplied)
             assert expected == actual != train["admission_inputs_sha256"]
             self.train_pins.append(actual)
+            if not first_train_binding:
+                replay_digests.clear()
+                counting_replay = True
             return actual
 
         def context_policy_guard(self, accepted):
@@ -5229,12 +5255,22 @@ def test_reviewed_inference_v13_executes_pinned_train_history_through_the_child_
         corrected, put, "corrected-train-source", source=True)
     with pytest.raises(ValueError, match="current original TRAIN source replay differs: bound_component_inputs"):
         inference._execute_reviewed_evaluation_request(write(), parent_client=ParentClient())
+
+    other_transport = Path(train["bound_component_transport_artifact"]["path"])
+    forged_transport = json.loads(other_transport.read_bytes())
+    forged_transport["bound_component_inputs_sha256"] = train["bound_component_inputs_sha256"]
+    train["bound_component_transport_artifact"] = put("forged-train-source.json",
+                                                      inputs._reviewed_wire(forged_transport))
+    with pytest.raises(ValueError, match="restored type-separated admission commitment differs"):
+        inference._execute_reviewed_evaluation_request(write(), parent_client=ParentClient())
     assert loads == [] and structural.backend.calls == []
+    assert not first_train_binding
     assert not Path(request["output_directory"]).exists()
 
     train["bound_component_transport_artifact"] = hold
     client = ParentClient()
     cycle = inference._execute_reviewed_evaluation_request(write(), parent_client=client)
+    assert first_train_binding
     assert loads == [1] and len(structural.backend.calls) == 1
     assert len(client.train_pins) > 1 and len(set(client.train_pins)) == 1
     assert cycle["train_source_evaluation_inputs"] == {
