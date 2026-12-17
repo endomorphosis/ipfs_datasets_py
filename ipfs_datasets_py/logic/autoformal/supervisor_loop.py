@@ -4224,6 +4224,10 @@ def _agent_owned_operations_v1(task: Mapping[str, Any], observation: Mapping[str
     def digest(value: Any) -> bool:
         return type(value) is str and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
+    def typed_handle(value: Any) -> bool:
+        return (type(value) is dict and set(value) == {"kind", "id"}
+                and value["kind"] in ("scheduler_job", "exec_session", "native_run") and text(value["id"]))
+
     records = task.get("owned_operations", [])
     need(type(records) is list and len(records) <= 64, "bounded owned operation records required")
     if not records:
@@ -4232,7 +4236,9 @@ def _agent_owned_operations_v1(task: Mapping[str, Any], observation: Mapping[str
          "owned operations require an already charged original attempt")
     seen, handles, owners = set(), set(), set()
     for record in records:
-        need(type(record) is dict and set(record) == {"handoff", "closeout"}, "exact owned operation record required")
+        need(type(record) is dict and set(record) in (
+            {"handoff", "closeout"}, {"handoff", "closeout", "handle_observation"}),
+            "exact owned operation record required")
         handoff = record["handoff"]
         need(type(handoff) is dict and set(handoff) == {
             "schema", "operation_id", "generation", "task_id", "operation_key", "thread_id", "turn_id",
@@ -4251,9 +4257,18 @@ def _agent_owned_operations_v1(task: Mapping[str, Any], observation: Mapping[str
         need(len(owners) == 1 and (observation is None or owner == (observation["thread_id"], observation["turn_id"])),
              "owned operation must retain its original observed owner")
         handle = handoff["handle"]
-        need(handle is None or (type(handle) is dict and set(handle) == {"kind", "id"}
-             and handle["kind"] in ("scheduler_job", "exec_session", "native_run") and text(handle["id"])),
-             "owned operation requires a typed handle or explicit unknown")
+        need(handle is None or typed_handle(handle), "owned operation requires a typed handle or explicit unknown")
+        handoff_sha256 = hashlib.sha256(_handoff_reconciliation_bytes_v2(handoff)).hexdigest()
+        if "handle_observation" in record:
+            learned = record["handle_observation"]
+            need(handle is None and type(learned) is dict and set(learned) == {
+                "schema", "operation_id", "generation", "handoff_sha256", "handle"}
+                and learned["schema"] == "legal-ir-owned-operation-handle-observation/v1"
+                and learned["operation_id"] == identity[0] and type(learned["generation"]) is int
+                and learned["generation"] == identity[1] and learned["handoff_sha256"] == handoff_sha256
+                and typed_handle(learned["handle"]),
+                "observed handle must bind the original unknown-handle generation")
+            handle = learned["handle"]
         if handle is not None:
             handle_id = (handle["kind"], handle["id"])
             need(handle_id not in handles, "one handoff per owned handle required")
@@ -4272,7 +4287,7 @@ def _agent_owned_operations_v1(task: Mapping[str, Any], observation: Mapping[str
             need(closeout["schema"] == "legal-ir-owned-operation-closeout/v1"
                  and closeout["operation_id"] == identity[0] and type(closeout["generation"]) is int
                  and closeout["generation"] == identity[1]
-                 and closeout["handoff_sha256"] == hashlib.sha256(_handoff_reconciliation_bytes_v2(handoff)).hexdigest(),
+                 and closeout["handoff_sha256"] == handoff_sha256,
                  "closeout must bind the exact registered operation generation")
             receipt = closeout["receipt_ref"]
             need(type(receipt) is dict and set(receipt) == {"path", "schema", "bytes", "sha256"}
@@ -4300,7 +4315,18 @@ def _preserve_agent_owned_operations_v1(previous: Mapping[str, Any], following: 
         if (_handoff_reconciliation_bytes_v2(old["handoff"]) != _handoff_reconciliation_bytes_v2(new["handoff"])
                 or old["closeout"] is not None and _handoff_reconciliation_bytes_v2(old["closeout"]) != _handoff_reconciliation_bytes_v2(new["closeout"])):
             raise ValueError("original owned operation handoff or closeout cannot be rewritten")
-    if len(after) > len(before) and (observation["status"] != "inProgress"
+        old_handle, new_handle = old.get("handle_observation"), new.get("handle_observation")
+        if old_handle is not None and (
+                _handoff_reconciliation_bytes_v2(old_handle) != _handoff_reconciliation_bytes_v2(new_handle)):
+            raise ValueError("original handle observation cannot be dropped or rewritten")
+        if old_handle is None and new_handle is not None and (
+                old["closeout"] is not None or observation["status"] != "inProgress"
+                or current_observation is None or current_observation["status"] != "inProgress"):
+            raise ValueError("only a live original owner can first record an operation handle")
+    appended = after[len(before):]
+    if any("handle_observation" in record for record in appended):
+        raise ValueError("handle observation requires its prior registration")
+    if appended and (observation["status"] != "inProgress"
             or current_observation is not None and current_observation["status"] != "inProgress"):
         raise ValueError("a stopped owner cannot register another operation")
 
@@ -4407,13 +4433,17 @@ def plan_agent_turn_recovery_v1(snapshot: Mapping[str, Any]) -> dict[str, Any]:
             identity = (handoff["operation_id"], handoff["generation"])
             need(identity not in owned_identities, "owned operation identity already has another task owner")
             owned_identities.add(identity)
-            if handoff["handle"] is not None:
-                handle = (handoff["handle"]["kind"], handoff["handle"]["id"])
-                need(handle not in owned_handles, "owned handle already has another task owner")
-                owned_handles.add(handle)
+            learned = record.get("handle_observation")
+            handle = handoff["handle"] if learned is None else learned["handle"]
+            if handle is not None:
+                handle_identity = (handle["kind"], handle["id"])
+                need(handle_identity not in owned_handles, "owned handle already has another task owner")
+                owned_handles.add(handle_identity)
             owned_status.append({**{key: handoff[key] for key in (
                 "task_id", "operation_key", "operation_id", "generation", "thread_id", "turn_id",
-                "exclusive_keys", "handle", "closeout_ref")},
+                "exclusive_keys", "closeout_ref")}, "handle": handle,
+                **({"handle_observation_sha256": hashlib.sha256(
+                    _handoff_reconciliation_bytes_v2(learned)).hexdigest()} if learned is not None else {}),
                 "handoff_sha256": hashlib.sha256(_handoff_reconciliation_bytes_v2(handoff)).hexdigest(),
                 "custody_status": "closure_metadata_recorded" if record["closeout"] is not None else "unverified",
                 "receipt_ref": None if record["closeout"] is None else record["closeout"]["receipt_ref"]})
@@ -4640,6 +4670,10 @@ def plan_agent_turn_recovery_v2(snapshot: Mapping[str, Any]) -> dict[str, Any]:
                 retained[operation] = {"task": newer_task, "observation": observation}
             legacy["observations"].append(observation)
             current[task["task_id"]] = observation
+    for task in tasks:
+        if task["task_id"] not in retained_task_ids:
+            need(not any("handle_observation" in record for record in task.get("owned_operations", [])),
+                 "handle observation requires its prior registration")
     for item in observations:
         task = by_task[item["task_id"]]
         operation = task["operation_key"]
@@ -4833,6 +4867,11 @@ def plan_agent_turn_recovery_v2(snapshot: Mapping[str, Any]) -> dict[str, Any]:
                                              for row in report.get("owned_operation_status", [])),
             "selected_task_ids": list(report["selected_task_ids"]),
         }
+        observed_handles = [(row["handoff_sha256"], row["handle_observation_sha256"])
+                            for row in report.get("owned_operation_status", [])
+                            if "handle_observation_sha256" in row]
+        if observed_handles:
+            wake_state["handle_observations"] = sorted(observed_handles)
         report["lane_scheduling"] = {
             "schema": "legal-ir-agent-lane-scheduling/v1",
             "requesting_task_id": requester_id, "action": action, "reason": reason,
@@ -4946,7 +4985,9 @@ def prepare_agent_operation_checkpoint_v1(snapshot: Mapping[str, Any], event: Ma
 
     Register an exact operation/closeout locator while its original turn is
     live, before launching through the existing scheduler where possible.
-    Recording a closeout requires the caller to authenticate its receipt and
+    The live original owner can record the returned typed handle separately
+    when the original handoff had no handle. Recording a closeout requires
+    the caller to authenticate its receipt and
     all custody checks with the existing owner. This metadata adapter opens
     no reference, polls no process, and does not itself establish cleanup.
     The separate provider observation must still confirm aggregate cleanup.
@@ -4961,8 +5002,9 @@ def prepare_agent_operation_checkpoint_v1(snapshot: Mapping[str, Any], event: Ma
             raise ValueError(message)
 
     need(type(incoming) is dict and incoming.get("schema") == "legal-ir-agent-operation-event/v1"
-         and incoming.get("action") in ("register", "record_closeout"), "owned operation event required")
-    payload_key = "handoff" if incoming["action"] == "register" else "closeout"
+         and incoming.get("action") in ("register", "record_handle", "record_closeout"), "owned operation event required")
+    payload_key = {"register": "handoff", "record_handle": "handle_observation",
+                   "record_closeout": "closeout"}[incoming["action"]]
     need(set(incoming) == {"schema", "action", "task_id", "thread_id", "turn_id", payload_key},
          "exact owned operation event fields required")
     originals = {entry["task"]["task_id"]: entry for entry in prior["operation_history"]}
@@ -4985,6 +5027,18 @@ def prepare_agent_operation_checkpoint_v1(snapshot: Mapping[str, Any], event: Ma
         else:
             need(observation["status"] == "inProgress", "a stopped owner cannot register another operation")
             records.append({"handoff": payload, "closeout": None})
+    elif incoming["action"] == "record_handle":
+        need(len(matches) == 1, "handle observation requires the registered operation generation")
+        original = matches[0]
+        previous = original.get("handle_observation")
+        if previous is not None:
+            need(_handoff_reconciliation_bytes_v2(previous) == _handoff_reconciliation_bytes_v2(payload),
+                 "original handle observation cannot be rewritten")
+        else:
+            need(observation["status"] == "inProgress" and observation in frame["observations"]
+                 and original["closeout"] is None,
+                 "only a live original owner can first record an operation handle")
+            original["handle_observation"] = payload
     else:
         need(len(matches) == 1, "closeout requires the registered operation generation")
         need(matches[0]["closeout"] is None or _handoff_reconciliation_bytes_v2(matches[0]["closeout"])

@@ -661,6 +661,8 @@ Current qualification on the `af675c91` base passed 157 checkpoint unit tests an
 
 ## Requesting-lane recovery
 
+An operation registered before launch can keep its original null handle. After the runtime returns a typed handle, the same live owner can append a `record_handle` operation event using the existing checkpoint command. The first handle observation requires the original registration in retained history and the live owner's current observation in the input frontier. The event's `handle_observation` object uses `legal-ir-owned-operation-handle-observation/v1` and binds `operation_id`, `generation`, `handoff_sha256`, and the returned `handle` with its `kind` and `id`. The checkpoint retains the original handoff unchanged and exposes the returned handle in the existing operation status. A second agent can identify the recorded operation from that status. Exact event replay is idempotent, and a new handle changes the lane wake key. Independent closeout and owner cleanup still use their existing checks.
+
 The existing agent-turn recovery command can plan for a known requesting
 task. A lane with a live or unavailable owned operation gets its original
 observation target. A terminal lane with unresolved custody gets its cleanup
