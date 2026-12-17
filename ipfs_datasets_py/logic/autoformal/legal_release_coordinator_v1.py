@@ -964,8 +964,10 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
           "complete closed replay arguments required")
     selected_profiles = {}
     if reviewed_version == 4:
+        definition_profile = replay["definition_application_profile"]
         _need(replay["instance_identity_profile"] == "reviewed-source-use/v1"
-              and replay["definition_application_profile"] == "whole-norm-definition-expansion/v1",
+              and (definition_profile == "whole-norm-definition-expansion/v1"
+                   or (source_bound and definition_profile == "modal-whole-norm-definition-expansion/v1")),
               "explicit joint source-use whole-norm physical profile required")
         selected_profiles = {key: replay[key] for key in ("instance_identity_profile", "definition_application_profile")}
     _need(type(replay["admission_args"]) is list and type(replay["admission_kwargs"]) is dict,
@@ -2609,10 +2611,15 @@ def _physical_replay_context_snapshot(context):
     _need(type(selected_version) is int and selected_version in (3, 4), "closed physical context version required")
     selected_profiles = ()
     if selected_version == 4:
+        from . import corpus_norm_definition_adapter as graphs
+
         _release_v4_policy()
         fields |= {"instance_identity_profile", "definition_application_profile"}
+        definition_profile = context.get("definition_application_profile")
+        source_bound_modal = (definition_profile == "modal-whole-norm-definition-expansion/v1"
+            and type(context.get("graph")) is dict and context["graph"].get("schema") == graphs.REVIEWED_GRAPH_SCHEMA_V4)
         _need(context.get("instance_identity_profile") == "reviewed-source-use/v1"
-              and context.get("definition_application_profile") == "whole-norm-definition-expansion/v1"
+              and (definition_profile == "whole-norm-definition-expansion/v1" or source_bound_modal)
               and context.get("native") is None, "source-only joint physical V4 context required")
         selected_profiles = (context["instance_identity_profile"], context["definition_application_profile"])
     _need(set(context) == fields,
@@ -3730,7 +3737,9 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
         _need(physical.get("bound_component_inputs_sha256") == bound_pin,
               "physical replay does not bind the independently pinned source history")
         schema = "legal-reviewed-source-bound-physical-realization-context/v3"
-        profile = "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1"
+        profile = ("source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1"
+            if replay["definition_application_profile"] == "modal-whole-norm-definition-expansion/v1"
+            else "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1")
         source_custody = {"bound_component_identity": physical["bound_component_identity"],
             "bound_component_inputs_sha256": bound_pin}
     context = contracts.seal_record(dict(

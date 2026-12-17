@@ -74,6 +74,9 @@ def _parser():
     closure.add_argument("--paired-cache-archive-sha256")
     closure.add_argument("--current-review", metavar="PATH")
     closure.add_argument("--current-review-sha256", metavar="SHA")
+    closure.add_argument("--bound-component-inputs", metavar="PATH")
+    closure.add_argument("--bound-component-inputs-sha256", metavar="SHA")
+    closure.add_argument("--bound-component-inputs-commitment-sha256", metavar="SHA")
     retained = commands.add_parser(_RETAINED_TYPE_COMMAND, add_help=False)
     retained.add_argument("-h", "--help", action="store_true")
     for flag in _RETAINED_REPLAY_FLAGS:
@@ -283,6 +286,31 @@ def _current_review_for_closure(args):
     return contracts.load_record_bytes(raw, expected_sha256=digest)
 
 
+def _bound_component_inputs_for_closure(args):
+    """Load the pinned typed replay while preserving the independent input commitment."""
+    path = args.bound_component_inputs
+    wire_sha256 = args.bound_component_inputs_sha256
+    commitment = args.bound_component_inputs_commitment_sha256
+    if path is wire_sha256 is commitment is None:
+        return {}
+    if path is None or wire_sha256 is None or commitment is None:
+        raise CLIError("bound component inputs, transport SHA256 and input commitment SHA256 must be supplied together")
+    if args.profile != _WHOLE_NORM_V4_PROFILE:
+        raise CLIError("bound component inputs require the physical V4 profile")
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, legal_corpus_definition_use_lake_v2 as wire,
+    )
+
+    contracts.require_sha256(wire_sha256, "bound component transport SHA256")
+    contracts.require_sha256(commitment, "bound component input commitment SHA256")
+    raw = _read_regular_file(path, maximum_bytes=wire.MAX_PARENT_REPLAY_BYTES)
+    return {
+        "bound_component_inputs": wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=wire_sha256),
+        "expected_bound_component_inputs_sha256": commitment,
+    }
+
+
 def _retained_type_for_closure(args):
     flags = _RETAINED_REPLAY_FLAGS + ("saved", "saved-sha256")
     supplied = [getattr(args, flag.replace("-", "_")) is not None for flag in flags]
@@ -382,6 +410,10 @@ def main(argv=None):
                 result["current_review_usage"] = (
                     f"validate-closure --profile {_WHOLE_NORM_V4_PROFILE} --request PATH --request-sha256 SHA "
                     "--current-review PATH --current-review-sha256 SHA")
+                result["bound_component_inputs_usage"] = (
+                    f"validate-closure --profile {_WHOLE_NORM_V4_PROFILE} --request PATH --request-sha256 SHA "
+                    "--bound-component-inputs PATH --bound-component-inputs-sha256 SHA "
+                    "--bound-component-inputs-commitment-sha256 SHA")
                 result["declared_eligibility"] = {
                     "flag": "--include-declared-eligibility",
                     "supported_profiles": [_PHYSICAL_V3_PROFILE, _WHOLE_NORM_V4_PROFILE],
@@ -403,18 +435,18 @@ def main(argv=None):
                 if any(value is not None for value in paired_archive_args) and (
                         not all(paired_archive_args) or not args.replay_retained_artifacts):
                     raise CLIError("paired cache archive and its SHA256 require physical V4 retained replay")
+                validation_options = _bound_component_inputs_for_closure(args)
                 current_review = _current_review_for_closure(args)
                 from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
                     MAX_CLOSURE_REQUEST_BYTES, validate_uscode_release_closure_v1,
                 )
                 retained_handoff = _retained_type_for_closure(args)
-                eligibility_options = {}
                 if current_review is not None:
-                    eligibility_options["current_review"] = current_review
+                    validation_options["current_review"] = current_review
                 if args.include_declared_eligibility or retained_handoff is not None:
                     if args.profile not in (_PHYSICAL_V3_PROFILE, _WHOLE_NORM_V4_PROFILE):
                         raise CLIError("declared eligibility requires a supported physical V3 or V4 profile")
-                    eligibility_options["include_declared_eligibility"] = True
+                    validation_options["include_declared_eligibility"] = True
                 request_limit = MAX_CLOSURE_REQUEST_BYTES
                 if args.profile in ("reviewed-norm-v3-direct", _WHOLE_NORM_V4_PROFILE):
                     from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
@@ -444,7 +476,7 @@ def main(argv=None):
                     )
                     validator = validate_uscode_release_closure_v4
                 if args.replay_retained_artifacts:
-                    eligibility_options["replay_retained_artifacts"] = True
+                    validation_options["replay_retained_artifacts"] = True
                 if args.paired_cache_archive is not None:
                     from ipfs_datasets_py.logic.autoformal.legal_corpus_definition_use_lake_v2 import (
                         decode_parent_replay_value_v1,
@@ -454,9 +486,9 @@ def main(argv=None):
                         expected_payload_sha256=args.paired_cache_archive_sha256, max_bytes=request_limit)
                     if type(archive_files) is not dict or len(archive_files) != 3:
                         raise CLIError("exact three retained paired-cache tables required")
-                    eligibility_options["retained_paired_cache_files"] = archive_files
+                    validation_options["retained_paired_cache_files"] = archive_files
                 closure = validator(raw, expected_request_sha256=args.request_sha256,
-                    **eligibility_options)
+                    **validation_options)
                 result = _receipt(status="success", command=command,
                     validation_scope="selected-component-local-replay-not-release-admission",
                     closure=closure)

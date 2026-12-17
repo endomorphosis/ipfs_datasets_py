@@ -693,3 +693,138 @@ def test_causal_trainer_refuses_other_baseline_even_if_all_scores_match():
     assert update.applied_count == 0
     assert update.block_reasons == {"heldout_ablation_not_passed": 1}
     assert model.state.state_identity() == changed
+
+
+@pytest.mark.parametrize("transport", ["typed", "saved"])
+@pytest.mark.parametrize("change", ["exact", "relabeled_holdout", "changed_embedding"])
+def test_causal_trainer_requires_the_exact_measured_input(matched_feedback_controls, transport, change):
+    train, report = matched_feedback_controls
+    _, holdout = _samples()
+    offered = train
+    if change == "relabeled_holdout":
+        offered = replace(holdout, sample_id=train.sample_id)
+    elif change == "changed_embedding":
+        offered = replace(train, embedding_vector=[*train.embedding_vector, 0.25])
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.state_identity()
+    versions = _versions()
+
+    result = TrustedFeedbackTrainer(model, expected_versions=versions).train(
+        [_hammer(train.sample_id, versions)],
+        {train.sample_id: offered},
+        ablation_evidence=report if transport == "typed" else report.to_dict(),
+        production_weight_writes_enabled=True,
+    )
+
+    if change == "exact":
+        assert result.applied_count == 1
+        assert model.state.state_identity() != before
+    else:
+        assert result.applied_count == 0
+        assert result.block_reasons == {"ablation_sample_identity_mismatch": 1}
+        assert model.state.state_identity() == before
+
+
+@pytest.mark.parametrize("transport", ["typed", "saved"])
+def test_causal_report_cannot_authorize_writes_as_a_summary_only(matched_feedback_controls, transport):
+    train, report = matched_feedback_controls
+    evidence = report.to_trusted_feedback_ablation_evidence()
+    if transport == "saved":
+        evidence = evidence.to_dict()
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.state_identity()
+    versions = _versions()
+
+    result = TrustedFeedbackTrainer(model, expected_versions=versions).train(
+        [_hammer(train.sample_id, versions)], {train.sample_id: train},
+        ablation_evidence=evidence, production_weight_writes_enabled=True,
+    )
+
+    assert result.applied_count == 0
+    assert result.block_reasons == {"heldout_ablation_not_passed": 1}
+    assert model.state.state_identity() == before
+
+
+@pytest.mark.parametrize("change", ["missing_descriptor", "train_digest", "holdout_digest"])
+def test_saved_causal_report_rechecks_the_input_descriptor(matched_feedback_controls, change):
+    train, report = matched_feedback_controls
+    saved = report.to_dict()
+    if change == "missing_descriptor":
+        del saved["identity_descriptor"]
+    elif change == "train_digest":
+        saved["identity_descriptor"]["training_input_digests"][0] = "0" * 64
+    else:
+        saved["identity_descriptor"]["heldout_input_digests"][0] = "0" * 64
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.state_identity()
+    versions = _versions()
+
+    result = TrustedFeedbackTrainer(model, expected_versions=versions).train(
+        [_hammer(train.sample_id, versions)], {train.sample_id: train},
+        ablation_evidence=saved, production_weight_writes_enabled=True,
+    )
+
+    assert result.applied_count == 0
+    assert result.block_reasons == {"heldout_ablation_not_passed": 1}
+    assert model.state.state_identity() == before
+
+
+def test_causal_report_preserves_measurement_order_when_resolving_training_ids():
+    train, holdout = _samples()
+    other = build_us_code_sample(
+        title="5", section="ablation-alternate-train", text="The board must keep a permit register.",
+    )
+    # The stored roster is sorted, while the measured input sequence is not.
+    assert train.sample_id > other.sample_id
+    versions = _versions()
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    report = run_proof_feedback_ablation(
+        model, [train, other], [holdout], hammer_feedback=[_hammer(train.sample_id, versions)],
+        leanstral_feedback=[_leanstral(train.sample_id, versions)],
+        expected_versions=versions, metric_evaluator=_evaluator,
+    )
+    assert report.production_writes_allowed
+
+    result = TrustedFeedbackTrainer(model, expected_versions=versions).train(
+        [_hammer(train.sample_id, versions)], {train.sample_id: train},
+        ablation_evidence=report.to_dict(), production_weight_writes_enabled=True,
+    )
+
+    assert result.applied_count == 1
+
+
+@pytest.mark.parametrize(
+    ("minimum", "repeats"),
+    [
+        pytest.param(0.0200000000001, 2, id="minimum-wire-rounding"),
+        pytest.param(0.02, 2.0, id="integral-float-repeat-count"),
+        pytest.param(0.02, 2.75, id="fractional-repeat-count"),
+        pytest.param(0.02, 2.9999999999998, id="repeat-wire-rounding"),
+        pytest.param(0.02, "2", id="string-repeat-count"),
+        pytest.param(0.02, True, id="boolean-repeat-count"),
+    ],
+)
+@pytest.mark.parametrize("transport", ["typed", "saved"])
+def test_causal_input_custody_preserves_existing_config_projection(minimum, repeats, transport):
+    train, holdout = _samples()
+    versions = _versions()
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    report = run_proof_feedback_ablation(
+        model, [train], [holdout], hammer_feedback=[_hammer(train.sample_id, versions)],
+        leanstral_feedback=[_leanstral(train.sample_id, versions)],
+        expected_versions=versions, metric_evaluator=_evaluator,
+        config=ProofFeedbackAblationConfig(minimum_improvement=minimum, repeat_count=repeats),
+    )
+    assert report.minimum_improvement == minimum
+    saved = report.to_dict()
+    assert saved["minimum_improvement"] == round(minimum, 12)
+    assert len(saved["repeat_control_margins"]) == int(repeats)
+    assert report.production_writes_allowed
+
+    result = TrustedFeedbackTrainer(model, expected_versions=versions).train(
+        [_hammer(train.sample_id, versions)], {train.sample_id: train},
+        ablation_evidence=report if transport == "typed" else saved,
+        production_weight_writes_enabled=True,
+    )
+
+    assert result.applied_count == 1

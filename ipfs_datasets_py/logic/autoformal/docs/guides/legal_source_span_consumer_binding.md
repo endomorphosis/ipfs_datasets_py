@@ -163,6 +163,14 @@ digest must match. Decoder preparation checks both the saved stage's
 lineage and the fresh trust replay. A component without an archived trust
 package keeps its existing path.
 
+The V12 evaluator accepts this optional trust selection in its independently
+pinned query replay. V13 accepts it in the independently pinned TRAIN replay.
+At the V13 boundary the parent acknowledges the typed review and source
+commitments, and the child restores the separately pinned source bytes.
+A direct official-source binding follows the same path after the existing
+signed context-resolution and meaning checks. A revoked review or a
+different hydrated envelope stops the child before model loading.
+
 ## Held-out evaluation with reviewed TRAIN examples
 
 The reviewed retrieval profiles have a separate contract from the
