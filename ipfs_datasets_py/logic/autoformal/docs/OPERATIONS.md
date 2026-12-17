@@ -26,6 +26,13 @@ with `--quote` and the supplied `--insert-phrase` alternatives. Keep multiple
 alignments unresolved. `--locate-windows` supplies approximate lexical
 context and can cross a sentence boundary.
 
+For [conditional passages](guides/uscode_source_coordinates.md#review-one-trailing-condition-or-exception)
+retain the exact span and frozen prediction before any independent
+XML comparison. Record whether that review ran. Keep aliases and gaps
+visible. Verify both family terms and the active and inactive branches
+under the designated Lean toolchain. No status here authorizes inserting
+a missing reference, promoting a model or changing the published graph.
+
 For [section review](guides/uscode_source_coordinates.md#inspect-a-section-by-id),
 resolve ambiguous occurrences explicitly. Keep the revision, partition
 hashes, entry CID and zero-based page offset together. Run each page

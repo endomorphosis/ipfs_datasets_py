@@ -176,6 +176,81 @@ structural comparisons in 47 files. All named dependency reports
 were empty. These are literal and structural results. No semantic labels
 or legal conclusions follow from them.
 
+## Review one trailing condition or exception
+
+Use `--trailing-guard` on an indexed section or quotation to examine
+one lower-case “if” or “unless” after the main clause. The decoder must
+predict a complete set of matching intervals. The pilot leaves a missing
+field missing. It rejects competing markers, obvious time expressions
+and some interruptions. In particular it withholds a one-word phrase
+followed by a comma and more text, and an apparent guard with both a
+preceding comma and a following comma-space. This can also exclude lists.
+Keep the wider sentence and section available for review.
+
+From the same environment as [section review](#inspect-a-section-by-id),
+set `GUARD_CHECKPOINT` to the retained paired experimental model
+with the digest below. Set `HOUSE_ZIP` to the separate historical
+[House XML snapshot](https://uscode.house.gov/download/119-102not101.html)
+for `Online@119-102not101`, SHA-256
+`e03a4a5ed875a259e5fe759afa0b3c7be0ac9c447a3f93f84bed4fa0b0f502c4`.
+The extra source check is optional and accepts only this archive.
+
+```bash
+python -B scripts/ops/legal_ir/check_legal_uscode_family_bridge.py \
+  --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --train-split "$INVENTORY" "$INVENTORY_SHA256" "$PARTITIONS" "$PARTITIONS_SHA256" \
+  --grounded-checkpoint "$GUARD_CHECKPOINT" 20058044fbc1f34fff2a25e2c723c605be57e1334d77173e2967abe8bf7258d1 \
+  --legal-id usc:us:16:824o --span-offset 53 --span-limit 1 \
+  --trailing-guard --guard-uslm "$HOUSE_ZIP" --recover-wording \
+  --toolchain leanprover/lean4:v4.34.1 --output "$OUT/conditional"
+```
+
+The section lookup uses a train-only graph and source view. After
+decoding, `--guard-uslm` obtains all occurrences of the same section ID
+through a separate exact lookup. It compares just the selected entry
+with the historical XML. An alias, an unaligned section, an explicit
+status attribute or a missing reference touching the passage can
+withhold the entire pair. See `guard-review.json` for that comparison,
+including zero-length citation gaps in code points and UTF-8 bytes.
+No House label replaces indexed text. When the option is absent this
+source comparison has not run. No archive is downloaded.
+
+| Section and zero-based position | Observed result for the selected checkpoint |
+| --- | --- |
+| `usc:us:16:824o` at 53 | Condition and exact indexed wording |
+| `usc:us:22:6725` at 5 | Exception and exact indexed wording |
+| `usc:us:18:3663A` at 4 | A possible embedded phrase between commas |
+| `usc:us:18:229A` at 6 | A possible interruption after one word |
+| `usc:us:10:949c` at 3 | Contact with a citation gap |
+| `usc:us:33:908` at 51 | The full parent does not align |
+| `usc:us:40:8735` at 4 | The predicted modality disagrees with the cue |
+
+For a comparison, `IndexedLiteralHolds` represents the entire copied
+payload as one proposition. “If” activates a proposed modal rule when
+the proposition holds. “Unless” activates it when the proposition
+does not hold. In the inactive case the implication is vacuously true.
+A single token selected as the action can be a preposition or an
+auxiliary. Check actual syntax, cross-references, exceptions, parties
+and scope before interpreting these arguments.
+
+The pilot emits two views, deontic FOL and non-temporal TDFOL. It
+prepares a statement of equality plus the two activation cases. Run
+the existing native checker separately for a Lean result. The reverse
+search sees both Lean bodies and their literal symbol tables. It
+enumerates alternative modal spellings and both punctuation variants
+even if the attachment screen would have withheld a different variant.
+This prevents false uniqueness. A unique complete span is still only
+a retrieval observation.
+
+Evidence `ipfs-uscode-guarded-index-20261217` includes all 1,248 selected
+passages from 1,053 indexed training entries. The paired decoder matched
+1,234 literal layouts. After the separate review, 613 comparisons in 35
+files passed Lean 4.34.1 with empty named axiom reports. Indexed lookup
+recovered all 613 exact passages. Fixed wording recovered 437. All 635
+withheld positions count against coverage. These figures include
+previously seen training examples and replace the wider comparison
+on the same panel. They supply no legal labels or proof rewards.
+
 ## Review an indexed passage in Lean
 
 To inspect a quotation before running a model, add `--locate-quote-spans`

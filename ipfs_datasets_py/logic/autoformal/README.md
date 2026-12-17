@@ -15,6 +15,10 @@ Keep the original text, predicted fields and review decision together.
 The comparison checks a ground representation. Legal interpretation
 requires separate evidence.
 
+[Review a literal condition or exception](docs/guides/uscode_source_coordinates.md#review-one-trailing-condition-or-exception)
+to see the exact intervals behind a proposed rule, both branches
+of its Lean comparison and the reasons a passage was withheld.
+
 [Start with a section ID](docs/guides/uscode_source_coordinates.md#inspect-a-section-by-id)
 to review consecutive passages. Keep every occurrence of a repeated ID
 until a specific entry is selected. Reverse lookup can recover missing

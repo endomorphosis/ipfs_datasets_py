@@ -1,5 +1,15 @@
 # Current handoff
 
+## Inspect conditional proposals from the index
+
+[Run a guarded section review](guides/uscode_source_coordinates.md#review-one-trailing-condition-or-exception)
+with the recorded checkpoint and optional historical archive.
+`ipfs-uscode-guarded-index-20261217` includes the decoder, 1,248
+positions, 613 checked pairs and 635 refusals. The earlier 64 and 645
+pair runs overlap this evidence. Preserve their individual records.
+A syntactic attachment or action may still be wrong. Training and
+proof caches must keep structural checks separate from legal approval.
+
 ## Resume a section review
 
 [Use the pinned section lookup](guides/uscode_source_coordinates.md#inspect-a-section-by-id).
