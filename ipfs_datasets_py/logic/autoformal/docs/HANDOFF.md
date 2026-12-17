@@ -7383,6 +7383,15 @@ proof IDs from one answer and the semantics of another. Neither answer
 passed independently. Reading a declared digest twice could discard the
 stale value on the first read.
 
+If a prediction supplies both `candidate_ir` and `predicted_ir`, the
+evaluator requires the same canonical value for both populated fields.
+Proof-obligation collection and semantic scoring then share the selected
+IR. A fictional control paired a permitted prediction with a contradictory
+modality under the second field. The previous evaluator returned a report;
+the current evaluator refuses that prediction. Equal aliases and an empty
+primary field retain their existing behavior. The external benchmark and
+semantic metrics suites passed 503 local tests.
+
 The [external benchmark evaluator](../../../optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py)
 now copies the typed packet before any prediction lookup, checks the
 selected references again after the canary callbacks, and scores one

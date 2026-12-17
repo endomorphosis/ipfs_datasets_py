@@ -89,6 +89,28 @@ def test_external_packets_build_external_test_manifest_and_block_training_use() 
         )
 
 
+@pytest.mark.parametrize("alias", ["same", "empty", "different"])
+def test_external_benchmark_requires_one_unambiguous_predicted_ir(alias):
+    from copy import deepcopy
+
+    packet = _packets()[0]
+    prediction = _prediction(packet)
+    authored = deepcopy(prediction["candidate_ir"])
+    if alias == "empty":
+        prediction["candidate_ir"] = {}
+    elif alias == "different":
+        authored["rules"][0]["modality"] = "permission"
+        predicted_only = dict(prediction, predicted_ir=authored)
+        del predicted_only["candidate_ir"]
+        assert not evaluate_external_legal_expert_benchmark((packet,), [predicted_only]).accepted
+    prediction["predicted_ir"] = authored
+    if alias == "different":
+        with pytest.raises(LegalIRExternalBenchmarkError, match="conflicting predicted IR aliases"):
+            evaluate_external_legal_expert_benchmark((packet,), [prediction])
+    else:
+        assert evaluate_external_legal_expert_benchmark((packet,), [prediction]).accepted
+
+
 def test_external_validity_report_is_separate_from_internal_canary_metrics() -> None:
     packets = _packets()
     predictions = [_prediction(packet) for packet in packets]

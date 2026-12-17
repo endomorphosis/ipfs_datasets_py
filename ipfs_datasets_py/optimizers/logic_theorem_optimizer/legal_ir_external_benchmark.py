@@ -793,11 +793,15 @@ def _evaluate_packet(
             "prediction packet digest does not match the selected benchmark packet"
         )
 
+    primary_ir, alternate_ir = prediction.get("candidate_ir"), prediction.get("predicted_ir")
+    if primary_ir and alternate_ir and _stable_digest(primary_ir) != _stable_digest(alternate_ir):
+        raise LegalIRExternalBenchmarkError("conflicting predicted IR aliases")
+    candidate_ir = primary_ir or alternate_ir
     family_score, family_detail, family_blocks = _family_score(packet, prediction)
     citation_score, citation_detail, citation_blocks = _citation_score(packet, prediction)
-    proof_score, proof_detail, proof_blocks = _proof_score(packet, prediction)
+    proof_score, proof_detail, proof_blocks = _proof_score(packet, prediction, candidate_ir)
     decompiler_score, decompiler_detail, decompiler_blocks = _decompiler_score(packet, prediction)
-    semantic_score, semantic_detail, semantic_blocks = _semantic_score(packet, prediction)
+    semantic_score, semantic_detail, semantic_blocks = _semantic_score(packet, candidate_ir)
     scores = {
         "citations": citation_score,
         "decompiler_expectations": decompiler_score,
@@ -981,10 +985,11 @@ def _prediction_citation_claims(prediction: Mapping[str, Any]):
 def _proof_score(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any],
+    candidate_ir: Any,
 ) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
     required = packet.required_proof_obligation_ids
     expected = {item.obligation_id: item for item in packet.proof_obligations if item.required}
-    identifiers, declarations = _reported_proof_obligations(prediction)
+    identifiers, declarations = _reported_proof_obligations(prediction, candidate_ir)
     conflicts: set[str] = set()
     for row in declarations:
         ids = {
@@ -1037,6 +1042,7 @@ def _proof_declaration_conflicts(
 
 def _reported_proof_obligations(
     prediction: Mapping[str, Any],
+    candidate_ir: Any,
 ) -> tuple[set[str], list[Mapping[str, Any]]]:
     ids: set[str] = set()
     declarations: list[Mapping[str, Any]] = []
@@ -1063,7 +1069,6 @@ def _reported_proof_obligations(
             for child in item:
                 visit(child, in_proof_obligations=in_proof_obligations)
 
-    candidate_ir = prediction.get("candidate_ir") or prediction.get("predicted_ir")
     if isinstance(candidate_ir, Mapping):
         visit(candidate_ir)
     return ids, declarations
@@ -1121,9 +1126,8 @@ def _decompiler_score(
 
 def _semantic_score(
     packet: ExternalLegalExpertBenchmarkPacket,
-    prediction: Mapping[str, Any],
+    candidate_ir: Any,
 ) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
-    candidate_ir = prediction.get("candidate_ir") or prediction.get("predicted_ir")
     if not packet.reference_ir:
         return 1.0, {"available": False, "reason": "reference_ir_absent"}, ()
     if not isinstance(candidate_ir, Mapping) or not candidate_ir:
