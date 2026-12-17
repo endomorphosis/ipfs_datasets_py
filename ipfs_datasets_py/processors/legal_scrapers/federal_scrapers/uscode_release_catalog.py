@@ -2329,7 +2329,7 @@ def _is_footnote_reference(name, attributes):
 
 @dataclass
 class _XmlFootnoteSegments:
-    """Keep contiguous text on either side of linked, adjacent USLM footnotes."""
+    """Keep contiguous text around linked notes and exact repeat markers."""
 
     start: tuple
     segments: list = field(default_factory=list)
@@ -2339,6 +2339,12 @@ class _XmlFootnoteSegments:
     count: int = 0
     reference_id: str | None = None
     reference_end: int | None = None
+    reference_marker: bytes | None = None
+    repeated_marker: bytes | None = None
+    paired_markers: dict[str, tuple[int, int, bytes] | None] = field(default_factory=dict)
+    reused: set[str] = field(default_factory=set)
+    last_close_at_depth: dict[int, int] = field(default_factory=dict)
+    repeat_scope_clear: bool = True
     island: _XmlReviewRange | None = None
     island_depth: int = -1
 
@@ -2360,6 +2366,12 @@ class _XmlFootnoteSegments:
             # A reference marker is simple text. The body of its note may contain markup.
             if self.reference_end is None:
                 self.valid = False
+            elif name == _USLM + "note":
+                # A nested note can introduce another ID owner. Retain ordinary
+                # adjacent pairs, but this body cannot authorize standalone repeats.
+                self.repeat_scope_clear = False
+                if self.reused:
+                    self.valid = False
             return
         if self.reference_id is not None:
             if not (name == _USLM + "note" and attributes.get("type") == "footnote"
@@ -2367,6 +2379,8 @@ class _XmlFootnoteSegments:
                     and parser.CurrentByteIndex == self.reference_end):
                 self.valid = False
                 return
+            if attributes.keys() != {"type", "id"}:
+                self.reference_marker = None
         elif _is_footnote_reference(name, attributes):
             reference = attributes.get("idref")
             if not reference or attributes.get("status") is not None:
@@ -2374,6 +2388,15 @@ class _XmlFootnoteSegments:
                 return
             self._close_segment(parser.CurrentByteIndex, chars, utf8_bytes)
             self.reference_id = reference
+            if attributes.keys() == {"class", "idref"} and attributes["class"] == "footnoteRef":
+                self.reference_marker = b""
+            previous = self.paired_markers.get(reference)
+            if previous is not None and self.repeat_scope_clear:
+                previous_depth, previous_end, marker = previous
+                # Closing a parent ends its eligibility, even when the next
+                # sibling has the same XML depth, tag and identifier.
+                if depth == previous_depth and self.last_close_at_depth.get(depth - 1, -1) < previous_end:
+                    self.repeated_marker = marker
         elif (name in _USLM_NONOPERATIVE or name == _USLM + "section"
               or attributes.get("status") is not None):
             self.valid = False
@@ -2384,7 +2407,14 @@ class _XmlFootnoteSegments:
         self.island_depth = depth
 
     def data(self, raw, substantive):
-        if not self.valid or self.island is not None:
+        if not self.valid:
+            return
+        if self.island is not None:
+            if self.reference_end is None and self.reference_marker is not None:
+                if raw.isdigit() and len(self.reference_marker) + len(raw) <= 4:
+                    self.reference_marker += raw
+                else:
+                    self.reference_marker = None
             return
         if self.reference_id is not None:
             self.valid = False
@@ -2393,6 +2423,7 @@ class _XmlFootnoteSegments:
         self.substantive |= substantive
 
     def close(self, parser, depth, chars, utf8_bytes):
+        self.last_close_at_depth[depth] = parser.CurrentByteIndex
         if not self.valid or self.island is None or self.island_depth != depth:
             return
         self.island.finish(parser, chars, utf8_bytes)
@@ -2400,10 +2431,22 @@ class _XmlFootnoteSegments:
         self.island = None
         if self.reference_end is None:
             self.reference_end = end
-        else:
-            self.start = (end, chars, utf8_bytes)
-            self.count += 1
-            self.reference_id = self.reference_end = None
+            if self.repeated_marker is None:
+                return
+            if self.reference_marker != self.repeated_marker:
+                self.valid = False
+                return
+            self.reused.add(self.reference_id)
+        elif self.reference_id in self.paired_markers:
+            if self.reference_id in self.reused:
+                self.valid = False
+                return
+            self.paired_markers[self.reference_id] = None
+        elif len(self.paired_markers) < _MAX_REVIEW_SELECTORS:
+            self.paired_markers[self.reference_id] = (depth, end, self.reference_marker) if self.reference_marker else None
+        self.start = (end, chars, utf8_bytes)
+        self.count += 1
+        self.reference_id = self.reference_end = self.reference_marker = self.repeated_marker = None
 
     def finish(self, span):
         if not self.valid or self.reference_id is not None or not self.count:

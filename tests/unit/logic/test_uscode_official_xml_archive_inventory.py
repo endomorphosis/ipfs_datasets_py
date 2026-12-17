@@ -1052,6 +1052,75 @@ def test_operative_footnote_segments_bind_original_geometry_and_complete_populat
         )
 
 
+def test_repeated_footnote_marker_recovers_every_original_non_note_character(tmp_path):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    first_note = _footnote_xml()
+    alias = '<ref class="footnoteRef" idref="f1">1</ref>'
+    raw_pieces = ("<content><p>Régler &amp; vérifier.", " Conserver.", " Réviser.", " Agir.</p></content>")
+    text_pieces = ("Régler & vérifier.", " Conserver.", " Réviser.", " Agir.")
+    source = (f'<section identifier="{SECTION_ID}"><num>1</num>'
+              f"{raw_pieces[0]}{first_note}{raw_pieces[1]}{alias}"
+              f"{raw_pieces[2]}{alias}{raw_pieces[3]}</section>")
+    title = _document(source)
+    catalog_inputs = _write_inputs(tmp_path, [("usc01.xml", title)])
+    member, = inventory_official_xml_archive(**catalog_inputs, include_footnote_segments=True)["member_inventory"]
+    provision, = member["sections"]
+    roster, = member["operative_sections"]
+    inputs = {key: catalog_inputs[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")}
+    assert not roster["complete_body_selection"]
+    assert roster["complete_body_selection_with_footnote_segments"]
+    region, = roster["regions"]
+    selector = _review_selector(member, provision, ("content", None))
+    selector["child_path"][0]["xml_start_byte"] = title.index(b"<content>")
+    selectors = [{**selector, "footnote_segment": index} for index in range(len(raw_pieces))]
+    result = materialize_official_xml_review_sources(**inputs, selectors=selectors, require_operative=True)
+    document, = result["documents"]
+    assert document["raw_bytes"] == source.encode()
+    assert document["text"] == "1Régler & vérifier.11Annotation. Conserver.1 Réviser.1 Agir."
+    assert sha256(document["text"].encode()).hexdigest() == roster["view_sha256"]
+    for replayed, inventoried, raw_piece, text_piece in zip(
+        result["selections"], region["footnote_segments"], raw_pieces, text_pieces, strict=True,
+    ):
+        assert all(replayed[k] == value for k, value in inventoried.items() if k != "text_sha256")
+        assert title[replayed["xml_start_byte"]:replayed["xml_end_byte"]] == raw_piece.encode()
+        assert document["text"][replayed["start_char"]:replayed["end_char"]] == text_piece
+        assert document["text"].encode()[replayed["start_utf8"]:replayed["end_utf8"]] == text_piece.encode()
+        assert inventoried["text_sha256"] == sha256(text_piece.encode()).hexdigest()
+    with pytest.raises(UscodeReleaseCatalogError, match="complete.*segments"):
+        materialize_official_xml_review_sources(**inputs, selectors=selectors[:-1], require_operative=True)
+
+
+@pytest.mark.parametrize("inner", [
+    '<ref class="footnoteRef" idref="f1">1</ref> Before. ' + _footnote_xml(),
+    _footnote_xml() + ' Middle. <ref class="footnoteRef" idref="other">1</ref>',
+    _footnote_xml() + ' Middle. <ref class="footnoteRef" idref="f1">Substantive.</ref>',
+    _footnote_xml() + ' Middle. <ref class="footnoteRef" idref="f1">2</ref>',
+    _footnote_xml() + ' Middle. <ref class="footnoteRef" idref="f1"><span>1</span></ref>',
+    _footnote_xml() + ' Middle. <ref class="footnoteRef" idref="f1" status="repealed">1</ref>',
+    "<p>" + _footnote_xml() + '</p><p> Middle. <ref class="footnoteRef" idref="f1">1</ref></p>',
+    _footnote_xml() + ' Middle. <ref class="footnoteRef" idref="f1">1</ref> Again. ' + _footnote_xml(),
+], ids=("forward", "other-id", "substantive", "different-marker", "marked-up", "status",
+        "different-parent", "duplicate-owner"))
+def test_repeated_footnote_markers_refuse_uncertain_linkage(tmp_path, inner):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    title, inputs, member, provision = _review_fixture(tmp_path, (
+        f'<section identifier="{SECTION_ID}"><content>Before.{inner} After.</content></section>'
+    ))
+    selector = _review_selector(member, provision, ("content", None))
+    selector["child_path"][0]["xml_start_byte"] = title.index(b"<content>")
+    with pytest.raises(UscodeReleaseCatalogError, match="footnote"):
+        materialize_official_xml_review_sources(
+            **inputs, selectors=[{**selector, "footnote_segment": index} for index in range(4)],
+            require_operative=True,
+        )
+
+
 @pytest.mark.parametrize("inner", [
     _footnote_xml(note="wrong"),
     _footnote_xml(note_type="editorial"),
