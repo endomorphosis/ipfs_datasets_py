@@ -999,9 +999,10 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     graph = ordinary(component["graph"], "graph")
     if reviewed_version in (3, 4):
         version_fence()
-    graph_validator(graph, admission, *args,
-        expected_graph_sha256=pins["graph"], expected_admission_sha256=pins["admission"], **kwargs,
-        **(_bound_source_options or {}))
+    # Source-bound preservation regenerates and checks the same graph below.
+    if not source_bound:
+        graph_validator(graph, admission, *args,
+            expected_graph_sha256=pins["graph"], expected_admission_sha256=pins["admission"], **kwargs)
     preparation_raw = payload(component["preservation"], "preservation")
     saved = wire.decode_parent_replay_value_v1(preparation_raw,
         expected_payload_sha256=hashlib.sha256(preparation_raw).hexdigest(), max_bytes=MAX_CLOSURE_REQUEST_BYTES)

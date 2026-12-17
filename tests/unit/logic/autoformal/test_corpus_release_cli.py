@@ -3736,7 +3736,7 @@ def test_source_bound_physical_context_replays_both_independent_inputs(source_bo
     assert context["release_ready"] is context["proof_verified"] is context["native_execution_performed"] is False
 
 
-@pytest.mark.parametrize("damage", ["missing-inputs", "missing-pin", "wrong-pin", "native"])
+@pytest.mark.parametrize("damage", ["missing-inputs", "missing-pin", "wrong-pin", "native", "wrong-graph-pin"])
 def test_source_bound_physical_context_refuses_inexact_independent_inputs(source_bound_physical_context_packet, damage):
     from ipfs_datasets_py.logic.autoformal import (
         legal_corpus_definition_use_lake_v2 as wire, legal_release_coordinator_v1 as release,
@@ -3745,17 +3745,23 @@ def test_source_bound_physical_context_refuses_inexact_independent_inputs(source
     packet = source_bound_physical_context_packet
     raw, pin = packet["raw"], packet["request_sha256"]
     options = dict(packet["source_options"])
+    expected_error = None
     if damage == "missing-inputs":
         del options["bound_component_inputs"]
     elif damage == "missing-pin":
         del options["expected_bound_component_inputs_sha256"]
     elif damage == "wrong-pin":
         options["expected_bound_component_inputs_sha256"] = "0" * 64
+    elif damage == "wrong-graph-pin":
+        request = dict(packet["request"], pins=dict(packet["request"]["pins"], graph="0" * 64))
+        raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+        pin = hashlib.sha256(raw).hexdigest()
+        expected_error = "independent complete reviewed source-bound candidate graph pin differs"
     else:
         request = dict(packet["request"], native={})
         raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
         pin = hashlib.sha256(raw).hexdigest()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=expected_error):
         release.validate_reviewed_physical_realization_context_v2(raw, expected_request_sha256=pin, **options)
 
 
