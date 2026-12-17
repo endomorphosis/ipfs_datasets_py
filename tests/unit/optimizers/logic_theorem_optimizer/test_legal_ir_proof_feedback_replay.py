@@ -1259,3 +1259,103 @@ def test_current_replay_executor_checks_the_document_at_dispatch(tmp_path, direc
             assert report.outcomes[0].failure_class is ReplayFailureClass.RECEIPT_MISMATCH
             assert not list(coordinator.cache.entries.glob("*.json"))
     assert calls == ([1] if change in {"stable", "route-edit", "route-edit-repoint"} else [])
+
+
+@pytest.mark.parametrize("suffix", [".json", ".jsonl", ".ndjson"])
+def test_historical_replay_uses_the_hashed_file_after_path_replacement(tmp_path, monkeypatch, suffix):
+    from hashlib import sha256
+    from pathlib import Path
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        replay_content_digest,
+    )
+
+    source = tmp_path / f"history{suffix}"
+    replacement = tmp_path / f"amended{suffix}"
+    _write_cycle(source, [_obligation(statement="Original(Agency)")])
+    _write_cycle(replacement, [_obligation(statement="Amended(Court)")])
+    original_bytes = source.read_bytes()
+    amended_bytes = replacement.read_bytes()
+    expected_digest = sha256(original_bytes).hexdigest()
+    actual_open = Path.open
+    swapped = False
+
+    def open_then_replace(path, *args, **kwargs):
+        nonlocal swapped
+        handle = actual_open(path, *args, **kwargs)
+        if path == source and not swapped:
+            swapped = True
+            replacement.replace(source)
+        return handle
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", open_then_replace)
+        inventory = load_historical_hammer_obligations([source])
+
+    assert swapped and source.read_bytes() == amended_bytes
+    (obligation,) = inventory.obligations
+    assert inventory.source_file_digests == (expected_digest,)
+    assert obligation.statement == "Original(Agency)"
+    assert obligation.source_artifact_digests == (
+        replay_content_digest({
+            "file_sha256": expected_digest,
+            "json_pointer_sha256": replay_content_digest(["0", "hammer_obligations", "0"]),
+        }),
+    )
+
+
+@pytest.mark.parametrize("suffix", [".json", ".jsonl"])
+@pytest.mark.parametrize("fail_on_malformed", [True, False])
+def test_historical_replay_keeps_malformed_generation_after_path_replacement(
+        tmp_path, monkeypatch, suffix, fail_on_malformed):
+    from hashlib import sha256
+    from pathlib import Path
+
+    source = tmp_path / f"malformed{suffix}"
+    replacement = tmp_path / f"corrected{suffix}"
+    _write_cycle(replacement, [_obligation()])
+    corrected = replacement.read_bytes()
+    observed = b"{broken" if suffix == ".json" else corrected + b"\r\n{broken\r\n" + corrected
+    source.write_bytes(observed)
+    expected_digest = sha256(observed).hexdigest()
+    actual_open = Path.open
+    swapped = False
+
+    def open_then_replace(path, *args, **kwargs):
+        nonlocal swapped
+        handle = actual_open(path, *args, **kwargs)
+        if path == source and not swapped:
+            swapped = True
+            replacement.replace(source)
+        return handle
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", open_then_replace)
+        if fail_on_malformed:
+            with pytest.raises(HistoricalHammerInventoryError, match=expected_digest):
+                load_historical_hammer_obligations([source])
+        else:
+            skipped = load_historical_hammer_obligations([source], fail_on_malformed=False)
+            assert skipped.source_file_digests == (expected_digest,)
+            assert skipped.malformed_file_count == 1
+            assert skipped.unique_obligation_count == skipped.obligation_occurrence_count == 0
+
+    assert swapped and source.read_bytes() == corrected
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n", b"\r"])
+def test_historical_jsonl_digest_preserves_legacy_newlines_and_unicode(tmp_path, newline):
+    from hashlib import sha256
+
+    source = tmp_path / "history.jsonl"
+    first, second = "Statement(Agency)\u2028Supported(Agency)", "Statement(Court)"
+    rows = [
+        json.dumps({"proof_obligations": [_obligation(statement=statement)]},
+                   ensure_ascii=False).encode("utf-8")
+        for statement in (first, second)
+    ]
+    raw = newline.join((b"", rows[0], b" ", rows[1], b""))
+    source.write_bytes(raw)
+    inventory = load_historical_hammer_obligations([source])
+    assert {item.statement for item in inventory.obligations} == {first, second}
+    assert inventory.source_file_digests == (sha256(raw).hexdigest(),)

@@ -8163,3 +8163,19 @@ realization and each application's theorem and ABI text. The existing
 final check still counts imports, Lake files and the binding manifest.
 Fictional controls exercise the exact byte limit and refusal one byte
 over it. Twelve accepted proof terms match their previous bytes.
+
+### Bind historical Hammer occurrences to one cycle file generation
+
+LIR-22 inventory reads each JSON, JSONL or NDJSON input through a single
+open file. Its SHA-256 and occurrence references identify the bytes
+that supplied the parsed obligations. If another process replaces the
+path during the read, the open file still determines the inventory.
+When callers elect to skip malformed inputs, replay keeps the digest
+of the complete observed input and yields no obligations from it.
+Existing stable inputs retain their addresses and line handling.
+
+Seven local fixture cases reproduced stale digests paired with amended
+obligations or malformed inputs treated as corrected. All 191 owning
+cases and 171 related proof feedback and router cases passed after
+the fix. The cases exercise software custody and proof feedback
+contracts with controlled inputs.

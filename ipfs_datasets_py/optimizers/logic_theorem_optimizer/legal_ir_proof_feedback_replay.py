@@ -279,17 +279,6 @@ def replay_content_digest(value: Any) -> str:
     return hashlib.sha256(canonical_replay_json(value).encode("utf-8")).hexdigest()
 
 
-def _file_digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while True:
-            chunk = handle.read(1024 * 1024)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _safe_identifier(value: Any, *, fallback: str = "unknown", max_length: int = 240) -> str:
     text = str(getattr(value, "value", value) or "").strip()
     if text and len(text) <= max_length and _SAFE_IDENTIFIER_RE.fullmatch(text):
@@ -706,27 +695,45 @@ def discover_historical_cycle_files(
     return tuple(discovered[key] for key in sorted(discovered))
 
 
-def _payloads_from_file(path: Path) -> tuple[Any, ...]:
-    try:
-        if path.suffix.lower() in {".jsonl", ".ndjson"}:
-            payloads: list[Any] = []
-            with path.open("r", encoding="utf-8") as handle:
-                for line_number, line in enumerate(handle, start=1):
-                    if not line.strip():
-                        continue
-                    try:
-                        payloads.append(json.loads(line))
-                    except json.JSONDecodeError as exc:
-                        raise HistoricalHammerInventoryError(
-                            f"invalid JSONL record at line {line_number}"
-                        ) from exc
-            return tuple(payloads)
-        with path.open("r", encoding="utf-8") as handle:
-            return (json.load(handle),)
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise HistoricalHammerInventoryError(
-            f"cannot parse historical cycle file sha256={_file_digest(path)}"
-        ) from exc
+class _MalformedHistoricalCycle(HistoricalHammerInventoryError):
+    def __init__(self, message: str, digest: str) -> None:
+        super().__init__(f"{message} (sha256={digest})")
+        self.digest = digest
+
+
+def _payloads_from_file(path: Path) -> tuple[str, tuple[Any, ...]]:
+    """Hash exactly the bytes parsed, using one open file generation."""
+    with path.open("rb") as handle:
+        if path.suffix.lower() not in {".jsonl", ".ndjson"}:
+            raw = handle.read()
+            digest = hashlib.sha256(raw).hexdigest()
+            try:
+                return digest, (json.loads(raw.decode("utf-8")),)
+            except (UnicodeError, json.JSONDecodeError) as exc:
+                raise _MalformedHistoricalCycle("cannot parse historical cycle file", digest) from exc
+
+        digest = hashlib.sha256()
+        payloads: list[Any] = []
+        line_number = 0
+        try:
+            for raw_line in handle:
+                digest.update(raw_line)
+                # Match the original text reader's LF, CRLF and bare CR
+                # boundaries. Unicode separators inside JSON remain content.
+                for raw_record in raw_line.splitlines():
+                    line_number += 1
+                    record = raw_record.decode("utf-8")
+                    if record.strip():
+                        payloads.append(json.loads(record))
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            # Keep provenance for skipped malformed files, including bytes
+            # after the first invalid record, without reopening the path.
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+            raise _MalformedHistoricalCycle(
+                f"invalid JSONL record at line {line_number}", digest.hexdigest(),
+            ) from exc
+        return digest.hexdigest(), tuple(payloads)
 
 
 def load_historical_hammer_obligations(
@@ -743,15 +750,15 @@ def load_historical_hammer_obligations(
     malformed = 0
     file_digests: list[str] = []
     for path in files:
-        digest = _file_digest(path)
-        file_digests.append(digest)
         try:
-            payloads = _payloads_from_file(path)
-        except HistoricalHammerInventoryError:
-            malformed += 1
+            digest, payloads = _payloads_from_file(path)
+        except _MalformedHistoricalCycle as exc:
             if fail_on_malformed:
                 raise
+            malformed += 1
+            file_digests.append(exc.digest)
             continue
+        file_digests.append(digest)
         for payload_index, payload in enumerate(payloads):
             nested_artifact_count += _count_artifact_members(payload)
             for value, parent_key, pointer in _walk_mappings(
