@@ -11,6 +11,7 @@ import base64
 from collections import Counter
 from copy import deepcopy
 import hashlib
+import json
 import re
 
 from . import legal_graph_dependencies as dependencies
@@ -49,13 +50,17 @@ def _digest(value):
     return hashlib.sha256(_wire(value)).hexdigest()
 
 
-def proposal_inputs_sha256(row_inputs):
-    """Hash the entire explicit per-record input population, including null gaps."""
+def _proposal_inputs_wire(row_inputs):
     _need(type(row_inputs) is list and 0 < len(row_inputs) <= MAX_ROWS, "bounded complete proposal input population required")
     for value in row_inputs:
         _need(type(value) is dict and set(value) == INPUT_FIELDS, "closed explicit proposal input required")
         _need(type(value["record_sha256"]) is str and _SHA.fullmatch(value["record_sha256"]), "exact proposal record pin required")
-    return _digest(row_inputs)
+    return _wire(row_inputs)
+
+
+def proposal_inputs_sha256(row_inputs):
+    """Hash the entire explicit per-record input population, including null gaps."""
+    return hashlib.sha256(_proposal_inputs_wire(row_inputs)).hexdigest()
 
 
 def required_primary_artifacts(primary_binding, candidate_section):
@@ -115,7 +120,7 @@ def _review_request(graph, row, supplied, bridge_inputs, primary_refs):
         _need(ref["artifact_id"] in reachable and artifacts.get(ref["artifact_id"]) == ref["artifact_sha256"],
               "required_primary_anchor_or_relationship_omitted_or_changed:" + ref["role"])
     _need(all(value is not None for value in artifacts.values()), "required_dependency_target_missing")
-    current = dependencies.invalidate_dependencies(manifest, expected_manifest_sha256=supplied["expected_manifest_sha256"],
+    current = dependencies.invalidate_dependencies(manifest, expected_manifest_sha256=subject["dependency_manifest_sha256"],
         observed_artifact_sha256s=supplied["observed_artifact_sha256s"], observed_pins=supplied["observed_pins"])
     _need(not reachable.intersection(current["stale_artifact_ids"]), "required_dependency_closure_not_current")
     _need(not any(reachable.intersection(cycle) for cycle in current["cycles"]), "required_dependency_cycle_unresolved")
@@ -142,9 +147,12 @@ def prepare_source_graph_proposals(bridge, rows, *, expected_bridge_sha256, brid
           and type(bridge) is dict and bridge.get("bridge_sha256") == expected_bridge_sha256,
           "independent complete bridge pin differs")
     bridge = bridge_owner.validate_span_section_bridge(bridge, rows, **bridge_inputs)
-    _need(proposal_inputs_sha256(row_inputs) == expected_row_inputs_sha256, "independent proposal input population pin differs")
-    _need(type(expected_record_sha256s) in (list, tuple)
-          and list(expected_record_sha256s) == bridge["expected_record_sha256s"]
+    row_input_bytes = _proposal_inputs_wire(row_inputs)
+    _need(hashlib.sha256(row_input_bytes).hexdigest() == expected_row_inputs_sha256,
+          "independent proposal input population pin differs")
+    row_inputs = json.loads(row_input_bytes)
+    record_sha256s = list(expected_record_sha256s) if type(expected_record_sha256s) in (list, tuple) else None
+    _need(record_sha256s == bridge["expected_record_sha256s"]
           == [value["record_sha256"] for value in row_inputs]
           and len(row_inputs) == bridge["row_count"], "proposal membership, order, multiplicity or physical occurrence differs")
     _wire(bridge)
@@ -203,7 +211,7 @@ def prepare_source_graph_proposals(bridge, rows, *, expected_bridge_sha256, brid
             "issues": issues, "disposition": "review_request_prepared_context_open" if request else
                 "proposed_unreviewed_graph_with_open_obligations" if graph else "unresolved", "authority": dict(AUTHORITY)})
     report = {"schema": SCHEMA, "bridge_sha256": expected_bridge_sha256, "bridge": bridge,
-        "proposal_inputs_sha256": expected_row_inputs_sha256, "expected_record_sha256s": list(expected_record_sha256s),
+        "proposal_inputs_sha256": expected_row_inputs_sha256, "expected_record_sha256s": record_sha256s,
         "row_count": len(result_rows), "rows": result_rows,
         "disposition_counts": dict(Counter(value["disposition"] for value in result_rows)),
         "population_complete": True, "coverage_scope": "exact_independently_pinned_supplied_span_rows_only",

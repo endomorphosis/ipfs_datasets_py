@@ -9269,6 +9269,15 @@ Every carried proof evidence binding is checked against the summary
 reconstructed for its obligation. An exact repeat remains valid. A stale
 binding gives the same validation error anywhere in the artifact, and
 proof interchange carries that error with the preserved evidence.
+
+### Use one pinned input snapshot for source graph proposals
+
+Source graph proposals verify the complete population of row inputs and
+use the decoded bytes of that snapshot to build review requests, display
+open context obligations and retain the supplied inputs. The dependency
+invalidation assessment uses the manifest digest in the same review
+subject. Later caller edits cannot change the displayed slots or select a
+different dependency generation.
 The seven Boolean evidence fields use the same checks as policy flags.
 A string or list cannot take the place of a proof or trust verdict, even
 when conversion to a Boolean would preserve the package fingerprint.

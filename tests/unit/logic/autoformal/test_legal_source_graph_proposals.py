@@ -261,3 +261,56 @@ def test_declared_release_point_or_relationship_cannot_be_omitted_or_stale_in_re
         assert observed["source_scoped_graph"] is not None
         assert observed["review_request"] is None and observed["issues"]
         assert all(slot["open"] for slot in observed["context_obligations"])
+
+
+@pytest.mark.parametrize("changed_input", ["none", "context_slot", "dependency_manifest"])
+def test_proposal_request_keeps_the_pinned_inputs_after_subject_replay(tmp_path, monkeypatch, changed_input):
+    with open_index(tmp_path) as index:
+        bridge, rows, inputs = source_fixture(index)
+        supplied = inputs["row_inputs"][0]
+        original_input = deepcopy(supplied)
+        original_report = proposals.prepare_source_graph_proposals(bridge, rows, **inputs)
+        original_request = original_report["rows"][0]["review_request"]
+        assert original_request is not None
+        real_build_subject = review.build_review_subject
+        replays = []
+
+        def replay_then_edit_caller(*args, **kwargs):
+            subject = real_build_subject(*args, **kwargs)
+            assert subject == original_request["subject"]
+            replays.append(review.digest(subject))
+            if changed_input == "context_slot":
+                supplied["context_packet"]["dependency_slots"][0]["slot_id"] = "fixture:updated-context-slot"
+            elif changed_input == "dependency_manifest":
+                manifest = supplied["dependency_manifest"]
+                edge = {"dependent_id": "fixture:definition", "dependency_id": supplied["context_packet"]["packet_id"]}
+                replacement = dependencies.build_dependency_manifest(
+                    manifest["artifacts"], [*manifest["edges"], edge],
+                    expected_artifact_ids=manifest["expected_artifact_ids"],
+                )
+                current = dependencies.invalidate_dependencies(
+                    replacement, expected_manifest_sha256=replacement["manifest_sha256"],
+                    observed_artifact_sha256s=supplied["observed_artifact_sha256s"],
+                    observed_pins=supplied["observed_pins"],
+                )
+                assert not current["stale_artifact_ids"] and not current["cycles"]
+                assert current["invalidation_sha256"] != original_request["dependency_invalidation_sha256"]
+                manifest.clear()
+                manifest.update(replacement)
+                supplied["expected_manifest_sha256"] = replacement["manifest_sha256"]
+            return subject
+
+        monkeypatch.setattr(review, "build_review_subject", replay_then_edit_caller)
+        report = proposals.prepare_source_graph_proposals(bridge, rows, **inputs)
+
+        assert replays == [original_request["subject_sha256"]]
+        assert (supplied != original_input) is (changed_input != "none")
+        observed = report["rows"][0]
+        request = observed["review_request"]
+        assert request is not None
+        assert request["subject"] == original_request["subject"]
+        assert request["context_dependency_slots"] == original_request["context_dependency_slots"]
+        assert request["dependency_invalidation_sha256"] == original_request["dependency_invalidation_sha256"]
+        assert observed["context_obligations"] == original_request["context_dependency_slots"]
+        assert observed["proposal_input"] == original_input
+        assert report == original_report
