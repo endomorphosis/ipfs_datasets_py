@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
+import sys
 
 import pytest
 
@@ -75,6 +77,61 @@ def test_native_toolchain_observation_requires_one_complete_version_banner(tmp_p
     else:
         with pytest.raises(ValueError, match="version.*(?:differ|does not match)"):
             observe()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="owned lifecycle requires Linux")
+@pytest.mark.parametrize("cancel_after_lake", [False, True], ids=["both-cleaned", "cancel-second"])
+def test_admitted_toolchain_probes_observe_cleanup_and_cancellation(tmp_path, monkeypatch, cancel_after_lake):
+    python = Path(sys.executable).resolve()
+    paths = {name: tmp_path / name for name in ("lake", "lean")}
+    for path in paths.values():
+        shutil.copy2(python, path)
+    banner = f"Python {sys.version.split()[0]}"
+    memory_bytes = 128 * 1024**2
+    cancellation = pilot.process.CancellationToken()
+    observed = []
+    original_run = BoundedToolRunner.run
+
+    # Exercise subprocess custody using Python, while the test above covers Lean banners.
+    monkeypatch.setattr(pilot, "_installed_version_matches",
+                        lambda stdout, stderr, version: stdout.strip() == banner and not stderr)
+
+    def observe_run(runner, request, **kwargs):
+        assert request.owned_process_observation
+        assert request.limits.resident_memory_bytes == memory_bytes
+        assert kwargs["cancellation"] is cancellation
+        result = original_run(runner, request, **kwargs)
+        observed.append((request, result))
+        if cancel_after_lake and request.argv[0] == str(paths["lake"]):
+            cancellation.cancel()
+        return result
+
+    monkeypatch.setattr(BoundedToolRunner, "run", observe_run)
+    options = {"admitted_probe_memory_bytes": memory_bytes, "cancellation": cancellation}
+    if cancel_after_lake:
+        with pytest.raises(ValueError, match="requires observed cleanup"):
+            pilot._installed_toolchain(str(paths["lake"]), TOOLCHAIN, **options)
+    else:
+        executable, pins, probes = pilot._installed_toolchain(str(paths["lake"]), TOOLCHAIN, **options)
+        assert executable == paths["lake"]
+        assert pins == {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths.values()}
+        assert list(probes) == list(paths)
+        for name, probe in probes.items():
+            assert probe["command"] == [str(paths[name]), "--version"]
+            assert probe["returncode"] == 0
+
+    assert [request.argv for request, _ in observed] == [(str(path), "--version") for path in paths.values()]
+    completed = observed[:1] if cancel_after_lake else observed
+    for _, result in completed:
+        assert result.ok
+        assert result.resource_observation is not None and result.resource_observation.dispatched
+        assert result.native_lifecycle is not None
+        assert result.native_lifecycle.leader.pid == result.pid
+        assert result.native_lifecycle.cleanup_confirmed and result.workspace_cleaned
+    if cancel_after_lake:
+        cancelled = observed[-1][1]
+        assert cancelled.cancelled and cancelled.pid is None and cancelled.native_lifecycle is None
+        assert cancelled.resource_observation is None
 
 
 def candidate(identity="clerk", modality="O"):
