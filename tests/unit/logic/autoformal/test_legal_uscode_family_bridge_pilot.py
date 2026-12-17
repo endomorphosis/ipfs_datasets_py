@@ -813,3 +813,76 @@ def test_external_ground_terms_cannot_bypass_reviewer_cue_checks(operation, obje
         terms.append({k: report[k] for k in ("family", "lean_body", "symbol_table")})
     with pytest.raises(ValueError, match=reason):
         pilot.ground_wording_options(terms)
+
+
+@pytest.mark.parametrize("actor,suffix", [
+    ("The last Monday in", "is Memorial Day"),
+    ("The third Friday of", "as National Transportation Week"),
+    ("The term ends in the following", "or June"),
+    ("Officials in", "or June of any year"),
+    ("The second Sunday in", "is Mother’s Day"),
+    ("The fourth Tuesday of", "and September"),
+])
+def test_calendar_may_without_day_number(actor, suffix):
+    text = f"{actor} May {suffix}."
+    with pytest.raises(pilot.Refusal, match="calendar_month"):
+        pilot._validate_literal_cue(text, len(actor) + 1, len(actor) + 4, "P")
+
+
+@pytest.mark.parametrize("actor,suffix", [
+    ("The agency", "issue guidelines in June"),
+    ("The agency on Monday", "issue records"),
+    ("The council of Mayfield", "schedule its own meetings"),
+    ("The board", "and should release additional notices"),
+])
+def test_calendar_context_needs_a_real_date_pattern(actor, suffix):
+    text = f"{actor} may {suffix}."
+    pilot._validate_literal_cue(text, len(actor) + 1, len(actor) + 4, "P")
+
+
+def _literal_prediction(actor, cue, action, remainder):
+    s = f"{actor} {cue} {action} {remainder}."
+    src, pred = example()
+    src.update(source_text=s, source_sha256=hashlib.sha256(s.encode()).hexdigest())
+    pred["source_sha256"] = src["source_sha256"]
+    pred["canonical_ir"]["rules"][0].update(actor=actor, modality=pilot.CUES[cue.lower()],
+                                            action=action, object=remainder)
+    trigger = pred["grounding_diagnostics"]
+    i = 0
+    for field, value in [("actor", actor), ("modality", cue), ("action", action), ("object", remainder)]:
+        if field == "modality":
+            trigger["trigger"].update(text=value, char_start=i, char_end=i+len(value))
+            trigger.update(trigger_text=value, trigger_span=[i, i+len(value)])
+        else:
+            pred["span_diagnostics"]["facets"][field].update(text=value, char_start=i, char_end=i+len(value))
+        i += len(value) + 1
+    return src, pred
+
+
+@pytest.mark.parametrize("actor,cue,action,rest,reason", [
+    ("(b) When Compensation", "May", "Be", "Accepted .—\nSubsection (a) does not prevent use", "heading"),
+    ("Statements which", "may", "be", "filed.—\nThe court hears the application", "heading"),
+    ("(l)", "May", "make", "such loans and advances", "continuation"),
+    ("The Corporation—\n(a)", "Shall", "have", "succession in its name", "continuation"),
+    ("The following conditions apply or\n(2)(i)", "may", "be", "lawfully distributed", "continuation"),
+    ("Whoever acts as described—", "Shall", "be", "fined as provided", "continuation"),
+    ("Conduct subject to a fine—", "shall", "be", "reported", "continuation"),
+])
+def test_indexed_profile_withholds_headings_and_dependent_list_items(actor, cue, action, rest, reason):
+    src, pred = _literal_prediction(actor, cue, action, rest)
+    req = pilot.request_for_prediction(src, pred, "diagnostic")
+    with pytest.raises(pilot.Refusal, match=reason):
+        pilot.indexed_request_for_prediction(src, pred, "a"*64)
+    terms = []
+    for family in pilot.FAMILIES:
+        report = pilot.bridge.prepare_source_family(**req, family=family)
+        terms.append({k: report[k] for k in ("family", "lean_body", "symbol_table")})
+    with pytest.raises(pilot.Refusal, match=reason):
+        pilot.ground_wording_options(terms)
+
+
+@pytest.mark.parametrize("actor", ["(l) The Corporation", "Reports .—\n(a) The agency", "The person in paragraph (3)"])
+def test_indexed_context_check_does_not_drop_every_paragraph_marker(actor):
+    src, pred = _literal_prediction(actor, "may", "file", "a report")
+    req = pilot.indexed_request_for_prediction(src, pred, "a"*64)
+    assert req["candidate"]["source_text"] == src["source_text"]

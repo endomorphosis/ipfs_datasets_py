@@ -72,7 +72,13 @@ def _calendar_may(source, start, end):
     """Exclude date spellings at one known cue interval. No modal is inferred."""
     if source[start:end].lower() != "may":
         return False
-    return bool(not multiview._contextual_modal_cue_count(_CUE_PATTERN, source)
+    # A holiday may name a weekday in a month without a numeric day.
+    # Also exclude explicit month alternatives such as "May or June".
+    return bool(re.search(r"\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
+                          r"\s+(?:in|of)\s+\Z", source[:start], re.IGNORECASE)
+                or re.match(r"\s+(?:or|and)\s+(?:January|February|March|April|June|July|"
+                            r"August|September|October|November|December)\b", source[end:], re.IGNORECASE)
+                or not multiview._contextual_modal_cue_count(_CUE_PATTERN, source)
                 or re.match(r"\s+(?:of\s+)?\d{4}\b", source[end:], re.IGNORECASE)
                 or re.search(r"\b(?:on|by|after|before|until|from|as of|through|to)\s+(?:the\s+)?"
                              r"\d{1,2}(?:st|nd|rd|th)?(?:\s+day)?(?:\s+of)?\s+\Z",
@@ -283,6 +289,15 @@ def run(summary_path, output, *, toolchain, lake_executable):
             "No independent statutory reference annotations, model promotion or latent 8D/384D/768D qualification occurs."]})
 
 
+def _validate_indexed_context(text, start, end):
+    """Do not treat a heading's verb or a bare continuation as a new local norm."""
+    before = text[:start].rsplit("\n", 1)[-1].rstrip()
+    _require(before and not before.endswith("—") and not re.fullmatch(
+        r"\s*(?:\([A-Za-z0-9]{1,6}\)\s*)+", before), "list_continuation_requires_context")
+    _require(not re.match(r"[^\r\n.]{0,192}\.[ \t]*—[ \t]*(?:\r?\n|\Z)", text[end:]),
+             "heading_contains_modal_cue")
+
+
 def indexed_request_for_prediction(source, prediction, checkpoint_sha256):
     """Restrict the existing binding to a contiguous literal copy with a final period.
 
@@ -299,6 +314,8 @@ def indexed_request_for_prediction(source, prediction, checkpoint_sha256):
         parts.append(facet["source_text"])
     _require(not any(c.isspace() for c in parts[2]), "composite_action")
     _require(" ".join(parts) + "." == source["source_text"], "incomplete_literal_copy")
+    _validate_indexed_context(source["source_text"], facets["modality"]["start_char"],
+                              facets["modality"]["end_char"])
     return request
 
 
@@ -436,6 +453,7 @@ def ground_wording_options(terms):
         if modality == first["modality"]:
             option = " ".join((actor, cue, action, obj)) + "."
             _validate_literal_cue(option, start, start + len(cue), modality)
+            _validate_indexed_context(option, start, start + len(cue))
             options.append(option)
     _require(bool(options), "unsupported_ground_modality")
     return options
