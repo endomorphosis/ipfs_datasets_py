@@ -100,6 +100,25 @@ def test_dag_json_canonicalization_does_not_stringify_python_objects() -> None:
 
 
 @pytest.mark.parametrize(
+    ("value", "error_type", "diagnostic"),
+    [
+        ({"rows": [None, {"value": math.inf}], "later": object()}, ValueError,
+         "$.rows[1].value is not JSON compliant: non-finite number"),
+        ({"rows": [None, {"keys": {1: None}}]}, TypeError,
+         "$.rows[1].keys contains a non-string DAG-JSON map key"),
+        ({"rows": [None, {"value": (1, 2)}]}, TypeError,
+         "$.rows[1].value is not JSON serializable as DAG-JSON: tuple"),
+    ],
+)
+def test_dag_json_reports_exact_path_of_first_invalid_value(
+    value: object, error_type: type[Exception], diagnostic: str,
+) -> None:
+    with pytest.raises(error_type) as refusal:
+        canonical_dag_json_bytes(value)
+    assert str(refusal.value) == diagnostic
+
+
+@pytest.mark.parametrize(
     "value",
     [
         {1: "integer-key"},

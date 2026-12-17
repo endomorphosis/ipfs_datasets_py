@@ -5670,6 +5670,8 @@ The separate admission step collected the same 639 cases on the published CID re
 
 The shared CID validator still requires the library decoder and checks the exact canonical spelling. A decoded SHA-256 multihash with the exact full-size wire header and length reuses the decoder's length check. Other shapes continue through library unwrapping.
 
+Strict DAG-JSON serialization builds diagnostic paths only for rejected values. Accepted JSON retains its canonical bytes and CID. On the signed four-unit fictional fixture, median CPU time for bound-source replay fell from 8.34 to 8.09 seconds across three replays per producer. Both runs retained the same ordered source text and typed expressions. This source revision carries a new producer pin, and retained signed records continue to replay with their original producer revision.
+
 All 390 focused CID and cache tests and the 1,053 local proof/cache/storage workflow tests passed. The workflow retained four Native deselections. Median CPU time for 2,048 stock SHA-256 CID validations was 0.367 seconds versus 0.494 on the prior code. The same three signed V3 handoff cases passed in 271.35 seconds versus 282.72 on the prior code. The exact 639-case admission step collected the same roster and reached its existing resource limit with 538 progress markers and no final JUnit. [Qualification receipt](/tmp/LegalIR-a3fb-cid-validated-digest-advJni8u/actual-current-cid-digest-qualification-closed.json)
 
 

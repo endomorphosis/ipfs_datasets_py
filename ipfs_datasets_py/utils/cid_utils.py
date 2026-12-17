@@ -46,27 +46,37 @@ def canonical_dag_json_bytes(obj: Any) -> bytes:
 
 def _validate_dag_json_value(value: Any, *, path: str = "$") -> None:
     """Require one unambiguous JSON/IPLD data-model value recursively."""
+    error = _dag_json_value_error(value)
+    if error is not None:
+        error_type, suffix, reason = error
+        raise error_type(f"{path}{suffix}{reason}")
 
-    if value is None or type(value) in {str, bool, int}:
-        return
-    if type(value) is float:
+
+def _dag_json_value_error(value: Any) -> tuple[type[Exception], str, str] | None:
+    """Locate the first invalid value without allocating paths for valid nodes."""
+    kind = type(value)
+    if value is None or kind is str or kind is bool or kind is int:
+        return None
+    if kind is float:
         if not math.isfinite(value):
-            raise ValueError(f"{path} is not JSON compliant: non-finite number")
-        return
-    if type(value) is list:
+            return ValueError, "", " is not JSON compliant: non-finite number"
+    elif kind is list:
         for index, item in enumerate(value):
-            _validate_dag_json_value(item, path=f"{path}[{index}]")
-        return
-    if type(value) is dict:
+            error = _dag_json_value_error(item)
+            if error is not None:
+                error_type, suffix, reason = error
+                return error_type, f"[{index}]{suffix}", reason
+    elif kind is dict:
         for key, item in value.items():
             if type(key) is not str:
-                raise TypeError(f"{path} contains a non-string DAG-JSON map key")
-            _validate_dag_json_value(
-                item,
-                path=f"{path}.{key}",
-            )
-        return
-    raise TypeError(f"{path} is not JSON serializable as DAG-JSON: {type(value).__name__}")
+                return TypeError, "", " contains a non-string DAG-JSON map key"
+            error = _dag_json_value_error(item)
+            if error is not None:
+                error_type, suffix, reason = error
+                return error_type, f".{key}{suffix}", reason
+    else:
+        return TypeError, "", f" is not JSON serializable as DAG-JSON: {kind.__name__}"
+    return None
 
 
 @cache
