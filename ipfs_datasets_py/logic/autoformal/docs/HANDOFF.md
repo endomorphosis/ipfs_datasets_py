@@ -7835,3 +7835,17 @@ retain their existing handling.
 The signed fictional V2 and V4 conflicts both reproduced on the
 baseline and passed after the change. All 257 selected declaration
 and handoff tests passed locally. Model fitting remains unmeasured.
+
+### Verify saved V12 token boundaries with the pinned tokenizer
+
+Saved V12 replay obtains BOS and EOS from the request-pinned tokenizer
+before interpreting the recorded generation boundary. T5 configuration
+can omit a BOS default because the decoder passes explicit prefixes.
+The check also covers empty EOS outputs. Model vocabulary, exact
+decoded text and canonical output remain part of replay.
+
+The baseline rejected valid canonical and empty outputs with missing or
+null model BOS defaults and accepted a fabricated BOS when it matched
+the model configuration. All 80 selected local V11 and V12 tests passed
+after the correction. The whole-path fixture uses an offline tokenizer
+and an authored model stub.

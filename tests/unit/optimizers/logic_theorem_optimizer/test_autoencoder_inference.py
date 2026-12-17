@@ -4115,11 +4115,13 @@ def _source_bound_v12_request_data(tmp_path, live=None, *, backend=None):
     assets = {role: put(role, role.encode()) for role in (
         "recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact")}
     if backend is not None:
-        tokenizer = backend.tokenizer
-        assets["model_config_artifact"] = put("analytic-model-config.json", worker._json_bytes({
-            "vocab_size": tokenizer.vocab_size, "bos_token_id": tokenizer.bos_token_id,
-            "eos_token_id": tokenizer.eos_token_id,
-        }))
+        from transformers import PreTrainedTokenizerFast
+
+        tokenizer_assets, native, special = _reviewed_saved_text_assets(put)
+        options = json.loads(Path(tokenizer_assets["recipe_artifact"]["path"]).read_bytes())["tokenizer"]
+        frontend = PreTrainedTokenizerFast(tokenizer_object=native, **options)
+        backend.tokenizer = worker.ReviewedPretrainedTokenizer(frontend, **special)
+        assets.update(tokenizer_assets)
     assets.update(model_checkpoint=put("model_checkpoint", pair["model_state"]),
                   optimizer_checkpoint=put("optimizer_checkpoint", pair["optimizer_state"]))
     stage_child = put("stage-child.json", b"{}")
@@ -4322,7 +4324,8 @@ def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_x=False):
 
 
 @pytest.mark.parametrize("case", ["complete", "different_body", "invalid_json", "different_invalid_text",
-                                  "false_transport_error", "changed_pinned_asset"])
+    "false_transport_error", "changed_pinned_asset", "t5_missing_bos", "t5_null_bos_empty",
+    "model_defaults_fabricated_bos", "wrong_model_vocab"])
 def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path, case):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
     from tests.unit.optimizers.logic_theorem_optimizer.test_legal_ir_evaluation_artifacts import _producer_complete_norm
@@ -4346,6 +4349,23 @@ def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path,
         emitted = actual if case == "invalid_json" else "different"
         if case == "false_transport_error":
             emitted, reason = None, "invalid_output_transport"
+    elif case in ("t5_null_bos_empty", "model_defaults_fabricated_bos"):
+        candidate, emitted, actual = None, None, ""
+        outcome, reason = "abstained", "empty_output"
+
+    if case in ("t5_missing_bos", "t5_null_bos_empty"):
+        model_config = dict(model_type="t5", vocab_size=special["vocab_size"],
+                            eos_token_id=special["eos_token_id"])
+        if case == "t5_null_bos_empty":
+            model_config["bos_token_id"] = None
+        assets["model_config_artifact"] = put("t5-model-config.json", worker._json_bytes(model_config))
+    elif case == "model_defaults_fabricated_bos":
+        # Agreeing with a model default does not select the tokenizer's BOS.
+        special = dict(special, bos_token_id=3)
+        assets["model_config_artifact"] = put("other-model-config.json", worker._json_bytes(special))
+    elif case == "wrong_model_vocab":
+        model_config = dict(special, vocab_size=special["vocab_size"] + 1)
+        assets["model_config_artifact"] = put("other-model-config.json", worker._json_bytes(model_config))
 
     body = native.encode(actual, add_special_tokens=False).ids
     assert native.decode(body, skip_special_tokens=False) == actual
@@ -4365,7 +4385,7 @@ def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path,
         source_arguments_sha256="b" * 64, source_records_sha256="c" * 64, exception_type=None,
         input_receipt=input_receipt)
     request = dict(assets=assets, max_source_tokens=4096, max_output_tokens=4096)
-    if case in ("complete", "invalid_json"):
+    if case in ("complete", "invalid_json", "t5_missing_bos", "t5_null_bos_empty"):
         inference._check_source_bound_generation_rows({"last_call": call}, request, [row], scope)
     else:
         with pytest.raises(ValueError, match="v12 .*token|reviewed decoder artifact changed"):
@@ -4429,9 +4449,7 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
     from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_complete_case
-    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import (
-        _CompleteReviewedByteTokenizer, _CompleteReviewedSGDBackend,
-    )
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import _CompleteReviewedSGDBackend
     from tests.unit.optimizers.logic_theorem_optimizer.test_legal_span_consumer_binding import (
         reviewed_public_mixed_consumer_case,
     )
@@ -4468,7 +4486,6 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
                 "generated_text": None, "reason": "empty_output"} for row in records]
 
     backend = AnalyticBackend()
-    backend.tokenizer = _CompleteReviewedByteTokenizer()
     fixture = _source_bound_v12_request_data(tmp_path, live, backend=backend)
     request, consumer = fixture.request, fixture.consumer
     # The earlier consumer fixture uses an opaque stand-in policy digest. V12

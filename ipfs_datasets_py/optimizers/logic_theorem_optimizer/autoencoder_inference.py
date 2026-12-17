@@ -709,8 +709,7 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
     if (type(vocab) is not int or not 3 <= vocab <= 2**31
             or type(bos) is not int or type(eos) is not int or not (0 <= bos < vocab and 0 <= eos < vocab)
             or bos == eos or type(model_config) is not dict
-            or any(type(model_config.get(field)) is not int or model_config[field] != value
-                   for field, value in expected_tokens.items())):
+            or type(model_config.get("vocab_size")) is not int or model_config["vocab_size"] != vocab):
         raise ValueError("v12 saved tokenizer differs from the request-pinned model configuration")
 
     decoder = None
@@ -724,6 +723,11 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
         _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
             max_output_tokens=request["max_output_tokens"], scope="v12", time_limit_supported=False)
 
+        # V12 runs explicit decoder prefixes with the recipe tokenizer's
+        # special IDs. Model generation defaults need not supply those IDs.
+        # Authenticate even empty EOS outputs before interpreting their boundary.
+        if decoder is None:
+            decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope="v12")
         text = item["generated_text"]
         decoder = _replay_reviewed_generation_text(
             item, decoder, assets=request["assets"], expected_tokens=expected_tokens, scope="v12",
