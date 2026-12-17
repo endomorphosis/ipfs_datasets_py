@@ -3992,3 +3992,272 @@ def _exercise_cold_cache_policy(tmp_path, backend, bounds, version, *, fictional
             "resource_admission_scope": "caller-owned; not granted by this test",
         }, sort_keys=True, indent=2) + "\n", encoding="utf-8",
     )
+    return updated
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="explicit native Lean resource authorization required",
+)
+def test_lean_native_cold_cache_policy_orders_unseen_source_with_one_candidate(tmp_path):
+    from hashlib import sha256
+
+    from ipfs_datasets_py.logic.modal.leanstral import (
+        LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
+        LegalIRLeanTask,
+        LeanstralProposal,
+        validate_ranked_leanstral_proposals,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
+
+    training_directory = tmp_path / "training"
+    training_directory.mkdir()
+    backend, bounds = _native_registry_kernel(training_directory)
+    version = os.environ.get("IPFS_DATASETS_LEAN_VERSION", "4.34.1")
+    updated = _exercise_cold_cache_policy(training_directory, backend, bounds, version)
+    frozen_policy = copy.deepcopy(updated)
+    assert updated.probabilities()["direct"] > updated.probabilities()["redundant"]
+
+    # This authored engineering source is separate from the one source used
+    # for the real cold-cache comparison. It supplies no statutory approval.
+    holdout = build_us_code_sample(
+        title="0", section="9472", text="The clerk shall file a note.",
+    )
+    held_source_sha256 = sha256(holdout.text.encode("utf-8")).hexdigest()
+    assert held_source_sha256 not in updated.source_sha256s
+    task = LegalIRLeanTask.from_sample(holdout, autoencoder_guidance={})
+    supplement = next(
+        row["theorem_id"] for row in task.theorem_registry["theorems"]
+        if row["template_id"] == "modal_operator_preserved"
+    )
+    required_theorem_ids = (supplement,)
+    proofs = {
+        "redundant": "by\n  have witness : True := True.intro\n  decide",
+        "direct": "by decide",
+    }
+    # Deliberately offer the longer candidate first. Both calls see the same
+    # complete roster, required supplement and one-candidate checking budget.
+    proposals = {
+        strategy: LeanstralProposal.from_mapping({
+            "schema_version": LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
+            "task_id": task.task_id,
+            "target_modal_ir_hash": task.modal_ir_hash,
+            "compiler_change_spec_id": task.compiler_change_spec["spec_id"],
+            "proof": proof,
+            "theorem_proofs": {supplement: "by decide"},
+        })
+        for strategy, proof in proofs.items()
+    }
+    proposal_snapshot = {name: proposal.to_dict() for name, proposal in proposals.items()}
+    options = dict(
+        required_theorem_ids=required_theorem_ids,
+        proof_sample=holdout,
+        lean_kernel_backend=backend,
+        lean_kernel_bounds=bounds,
+        max_candidates=1,
+    )
+    caller_order = validate_ranked_leanstral_proposals(task, tuple(proposals.values()), **options)
+    ranked = validate_ranked_leanstral_proposals(
+        task, proposals, proof_policy=updated, **options,
+    )
+    assert len(caller_order) == len(ranked) == 1
+    baseline, selected = caller_order[0], ranked[0]
+    assert baseline.accepted and selected.accepted
+    assert baseline.proof_reward is not None and selected.proof_reward is not None
+    assert baseline.proof_reward.comparison_sha256 == selected.proof_reward.comparison_sha256
+    assert baseline.proof_reward.checked_proof_body_count == selected.proof_reward.checked_proof_body_count == 2
+    assert baseline.proof_reward.proof_utf8_bytes == sum(
+        len(body.strip().encode("utf-8")) for body in (proofs["redundant"], "by decide")
+    )
+    assert selected.proof_reward.proof_utf8_bytes == sum(
+        len(body.strip().encode("utf-8")) for body in (proofs["direct"], "by decide")
+    )
+    assert selected.proof_reward.proof_utf8_bytes < baseline.proof_reward.proof_utf8_bytes
+    assert selected.proof_reward.score > baseline.proof_reward.score
+    assert len(baseline.kernel_receipts) == len(selected.kernel_receipts) == 2
+    assert [row["theorem_name"] for row in baseline.kernel_receipts] == [
+        row["theorem_name"] for row in selected.kernel_receipts
+    ]
+    assert {row["toolchain_hash"] for check in (baseline, selected)
+            for row in check.kernel_receipts} == {updated.toolchain_hash}
+    assert {row["receipt_id"] for row in baseline.kernel_receipts}.isdisjoint(
+        row["receipt_id"] for row in selected.kernel_receipts
+    )
+    assert held_source_sha256 not in updated.source_sha256s
+    assert updated == frozen_policy
+    assert {name: proposal.to_dict() for name, proposal in proposals.items()} == proposal_snapshot
+    evidence = {
+        "scope": "cold-cache-trained recipe order on one separate authored engineering source",
+        "training_evidence": str(training_directory / "native-cold-cache-proof-policy.json"),
+        "held_source_sha256": held_source_sha256,
+        "held_source_unseen_by_training": True,
+        "task_id": task.task_id,
+        "required_theorem_ids": required_theorem_ids,
+        "offered_order": list(proposals),
+        "max_candidates_per_arm": 1,
+        "caller_order": baseline.to_dict(),
+        "policy_ranked": selected.to_dict(),
+        "policy_before_and_after": {
+            "strategies": updated.strategies,
+            "logits": updated.logits,
+            "probabilities": updated.probabilities(),
+            "source_sha256s": updated.source_sha256s,
+            "toolchain_hash": updated.toolchain_hash,
+        },
+        "policy_unchanged": True,
+        "fictional_fixture_only": True,
+        "statutory_meaning_or_corpus_admission": False,
+        "resource_admission_scope": "caller-owned; not granted by this test",
+    }
+    (tmp_path / "native-cold-cache-ranked-consumer.json").write_text(
+        json.dumps(evidence, sort_keys=True, indent=2) + "\n", encoding="utf-8",
+    )
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="explicit native Lean resource authorization required",
+)
+@pytest.mark.parametrize("repeat_first", [False, True], ids=["distinct", "repeat-first"])
+def test_lean_native_ranked_proposals_stop_after_second_checked_candidate(tmp_path, repeat_first):
+    """One fictional task; real rejected first proof, then two checked proofs.
+
+    Append to the existing kernel-backend owning module. Its admitted runner
+    and canonical task/registry validators remain the execution owners.
+    """
+    from dataclasses import replace
+    from hashlib import sha256
+
+    from ipfs_datasets_py.logic.modal.leanstral import (
+        LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
+        LegalIRLeanTask,
+        LeanstralProposal,
+        validate_ranked_leanstral_proposals,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import (
+        build_us_code_sample,
+    )
+
+    backend, bounds = _native_registry_kernel(tmp_path)
+    sample = build_us_code_sample(
+        title="0", section="947",
+        text="The fictional registrar shall retain a fictional docket.",
+    )
+    task = LegalIRLeanTask.from_sample(sample, autoencoder_guidance={})
+    supplement = next(
+        row for row in task.theorem_registry["theorems"]
+        if row["template_id"] == "modal_operator_preserved"
+    )
+    supplement_id = supplement["theorem_id"]
+    bodies = ("by -- candidate explanation\n  exact Nat.zero", "by decide", "by exact Nat.succ Nat.zero")
+    proposals = tuple(
+        LeanstralProposal.from_mapping({
+            "schema_version": LEANSTRAL_PROPOSAL_SCHEMA_VERSION,
+            "task_id": task.task_id,
+            "target_modal_ir_hash": task.modal_ir_hash,
+            "compiler_change_spec_id": task.compiler_change_spec["spec_id"],
+            "proof": body,
+            "theorem_proofs": {supplement_id: "by decide"},
+        })
+        for body in bodies
+    )
+    assert len(proposals) == 3 and all(proposal.python_patch is None for proposal in proposals)
+    if repeat_first:
+        proposals = (proposals[0], replace(proposals[0], proof=proposals[0].proof + "\n"), *proposals[1:])
+    candidate_budget = 2 if repeat_first else 3
+    frozen_proposals = copy.deepcopy([proposal.to_dict() for proposal in proposals])
+    frozen_task = copy.deepcopy(task.to_dict())
+    source_sha256 = sha256(sample.text.encode("utf-8")).hexdigest()
+    command_path = tmp_path / "commands.jsonl"
+    kwargs = dict(
+        required_theorem_ids=(supplement_id,), proof_sample=sample,
+        lean_kernel_backend=backend, lean_kernel_bounds=bounds, max_candidates=candidate_budget,
+    )
+
+    # Even a later malformed roster member must refuse before the first
+    # backend availability/version observation or candidate compilation.
+    missing_roster = (*proposals[:-1], replace(proposals[-1], theorem_proofs={}))
+    before_preflight = command_path.read_bytes() if command_path.exists() else b""
+    with pytest.raises(ValueError):
+        validate_ranked_leanstral_proposals(task, missing_roster, **kwargs)
+    assert (command_path.read_bytes() if command_path.exists() else b"") == before_preflight == b""
+
+    attempts = validate_ranked_leanstral_proposals(task, proposals, **kwargs)
+    assert type(attempts) is tuple and len(attempts) == 2
+    failed, checked = attempts
+    assert failed.accepted is False
+    assert failed.proof_sha256 == sha256(bodies[0].encode("utf-8")).hexdigest()
+    assert failed.reasons == ("lean_proposal_kernel_error",)
+    assert not failed.kernel_receipts
+    assert failed.proof_reward is None and "proof_reward" not in failed.to_dict()
+    assert checked.accepted is True and checked.reasons == ()
+    assert checked.proof_sha256 == sha256(bodies[1].encode("utf-8")).hexdigest()
+    assert len(checked.kernel_receipts) == 2
+    main, extra = checked.kernel_receipts
+    assert main["theorem_name"] == f"LegalIR.{task.theorem_name}"
+    assert extra["theorem_name"] == f"LegalIR.{supplement['theorem_name']}"
+    assert re.fullmatch(r"[0-9a-f]{64}", main["toolchain_hash"])
+    assert main["toolchain_hash"] == extra["toolchain_hash"]
+    assert main["receipt_id"] != extra["receipt_id"]
+    assert main["request_digest"] != extra["request_digest"]
+    assert checked.proof_reward is not None
+    assert checked.proof_reward.checked_proof_body_count == 2
+
+    commands = [json.loads(line) for line in command_path.read_text(encoding="utf-8").splitlines()]
+    version_commands = [row for row in commands if row["command"][-1:] == ["--version"]]
+    compilations = [row for row in commands if row["command"][-2:] == ["--json", "Main.lean"]]
+    assert len(commands) == 4 and len(version_commands) == 1 and len(compilations) == 3
+    assert [row["returncode"] for row in compilations] == [1, 0, 0]
+    assert all(not row["resource_exhausted"] and not row["timed_out"] for row in commands)
+    assert "type mismatch" in compilations[0]["stdout"].lower()
+    assert "Nat.zero" in compilations[0]["stdout"]
+    # One rejection and two accepted obligations leave no compile for the
+    # repeated first proof or the later distinct candidate.
+    assert [proposal.to_dict() for proposal in proposals] == frozen_proposals
+    assert task.to_dict() == frozen_task
+    assert sha256(sample.text.encode("utf-8")).hexdigest() == source_sha256
+    (tmp_path / "native-ranked-proposals-stop-after-pass.json").write_text(
+        json.dumps({
+            "scope": "fictional engineering task; no statutory meaning or corpus admission",
+            "task": task.to_dict(), "sample_source_sha256": source_sha256,
+            "required_theorem_ids": [supplement_id],
+            "sealed_ranked_proposals": frozen_proposals,
+            "max_candidates": candidate_budget,
+            "attempts": [result.to_dict() for result in attempts],
+            "actual_attempt_count": 2,
+            "offered_duplicate": repeat_first,
+            "repeat_or_later_distinct_candidate_executed": False,
+            "version_commands": len(version_commands),
+            "compile_returncodes": [row["returncode"] for row in compilations],
+            "missing_roster_refused_before_commands": True,
+            "resource_admission_scope": "caller-owned; not granted by this test",
+            "statutory_meaning_or_corpus_admission": False,
+        }, sort_keys=True, indent=2) + "\n", encoding="utf-8",
+    )
+
+
+def test_lean_type_mismatch_uses_tactic_after_quoted_delimiter():
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.backends.kernel.lean import _is_lean_proof_type_mismatch
+
+    source = 'theorem wanted : (" := by " = " := by ") := by\n  exact Nat.zero\n'
+    message = json.dumps({
+        "severity": "error", "data": "Type mismatch\n  Nat.zero",
+        "fileName": "Main.lean", "pos": {"line": 2, "column": 8},
+        "endPos": {"line": 2, "column": 16},
+    })
+    output = message + "\n" + _axiom_message(
+        "'fixture_guard' depends on axioms: [sorryAx]",
+        fileName="Main.lean", pos={"line": 8, "column": 0},
+    )
+    process = replace(_lean_output(output), command=("fixture-lean", "Main.lean"), returncode=1)
+    assert _is_lean_proof_type_mismatch(
+        process, source=source, declaration="wanted", guard="fixture_guard", axiom_line=8,
+    )
+
+    for fault in ({"workspace_cleaned": False}, {"workspace_limit_exceeded": True},
+                  {"process_tree_terminated": True}):
+        assert not _is_lean_proof_type_mismatch(
+            replace(process, **fault), source=source, declaration="wanted",
+            guard="fixture_guard", axiom_line=8,
+        )

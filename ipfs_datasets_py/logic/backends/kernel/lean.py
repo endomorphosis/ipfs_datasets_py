@@ -634,6 +634,7 @@ class LeanKernelOutcome:
     capability: DualPlaneCapability
     interface_version: str = LEAN_KERNEL_BACKEND_VERSION
     request: BackendRequest = field(kw_only=True, repr=False)
+    proof_type_mismatch: bool = field(default=False, kw_only=True, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -1342,6 +1343,82 @@ def parse_lean_axiom_report(
             source_column=position.get("column") if type(position) is dict else None)
     except LeanKernelError:
         return None
+
+
+def _is_lean_proof_type_mismatch(
+    process: ToolRunResult, *, source: str, declaration: str, guard: str, axiom_line: int,
+) -> bool:
+    """Identify a source-local type mismatch inside the selected tactic proof."""
+    if (
+        process.returncode != 1 or not process.command or process.error or process.stderr.strip()
+        or process.unavailable or process.timed_out or process.cancelled
+        or process.resource_exhausted or process.output_truncated
+        or process.workspace_limit_exceeded or process.process_tree_terminated or not process.workspace_cleaned
+        or (process.native_lifecycle is not None and not process.native_lifecycle.cleanup_confirmed)
+    ):
+        return False
+    lines = [line for line in _lean_diagnostic_lines(process.stdout) if line.strip(" \t")]
+    try:
+        records = tuple(_load_lean_json_line(line) for line in lines)
+    except (json.JSONDecodeError, ValueError):
+        return False
+    if len(records) != 2 or any(type(record) is not dict for record in records):
+        return False
+    errors = [record for record in records if record.get("severity") == "error"]
+    if len(errors) != 1:
+        return False
+    error = errors[0]
+    data = error.get("data")
+    path = process.command[-1]
+    if type(data) is not str or not data.startswith("Type mismatch\n") or error.get("fileName") != path:
+        return False
+
+    position = error.get("pos")
+    end = error.get("endPos")
+    if any(
+        type(point) is not dict or type(point.get("line")) is not int
+        or type(point.get("column")) is not int
+        for point in (position, end)
+    ) or position["line"] != end["line"]:
+        return False
+
+    offsets = [offset for name, offset in _declared_theorems(source) if name == declaration]
+    if len(offsets) != 1:
+        return False
+    offset, = offsets
+    header_line = source.count("\n", 0, offset) + 1
+    proof_line = position["line"]
+    if not header_line <= proof_line:
+        return False
+    # The proposition can contain quoted source text with its own ":= by".
+    # Mask opaque spans while retaining the compiler's source coordinates.
+    lines = _mask_lean_comments_and_strings(source).split("\n")
+    if proof_line > len(lines):
+        return False
+    header = lines[header_line - 1]
+    start = header.find(" := by")
+    if start < 0:
+        return False
+    tactic_start = start + len(" := by")
+    if proof_line == header_line:
+        if header[tactic_start:tactic_start + 1] != " ":
+            return False
+        tactic_start += 1
+    else:
+        # The canonical renderer ends this declaration at the first following
+        # unindented source command, usually its closing namespace.
+        if header[tactic_start:].strip() or any(
+            line.strip() and not line.startswith("  ") for line in lines[header_line:proof_line]
+        ):
+            return False
+        proof_text = lines[proof_line - 1]
+        tactic_start = len(proof_text) - len(proof_text.lstrip(" "))
+    if not tactic_start <= position["column"] < end["column"] <= len(lines[proof_line - 1]):
+        return False
+    report = parse_lean_axiom_report(
+        process.stdout, guard, expected_source_path=path, expected_source_line=axiom_line,
+    )
+    return report is not None and report.axioms == ("sorryAx",)
 
 
 def evaluate_lean_kernel_output(
@@ -2199,6 +2276,14 @@ class LeanKernelBackend:
             result=result,
             receipt=receipt,
             capability=capability,
+            proof_type_mismatch=(
+                status is ResultStatus.ERROR and bound_obligation and identity_unchanged and bool(guard)
+                and not aggregate_output_exhausted and not _tool_is_cancelled(cancellation)
+                and process.command == tool_request.argv and process.runtime is tool_request.runtime
+                and _is_lean_proof_type_mismatch(
+                    process, source=source, declaration=theorem_name, guard=guard, axiom_line=axiom_line,
+                )
+            ),
         )
         # Receipt, result and outcome validation all precede proof publication.
         if not outcome.receipt.accepted:

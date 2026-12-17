@@ -679,3 +679,188 @@ def test_policy_compares_distinct_rendered_modules_before_consuming_source(mode)
     else:
         assert a.submitted_source_sha256 == b.submitted_source_sha256
         assert updated is policy and updated.source_sha256s == ()
+
+
+@pytest.mark.parametrize(("logits", "preferred"), [((0.0, 0.0), "long"), ((-0.1, 0.1), "short")])
+def test_ranked_proposals_apply_policy_before_candidate_budget(logits, preferred):
+    task = _task()
+    backend, inputs, _ = _bound_registry_backend()
+    concise = _proposal(task)
+    verbose = replace(concise, proof="by\n  -- padding\n  decide")
+    args = dict(required_theorem_ids=(), proof_sample=_sample(), lean_kernel_backend=backend,
+                lean_kernel_bounds=_BOUND_LIMITS, max_candidates=1)
+    (baseline,) = owner.validate_ranked_leanstral_proposals(task, (verbose, concise), **args)
+    assert baseline.accepted
+    toolchain = baseline.kernel_receipts[0]["toolchain_hash"]
+    policy = owner.LeanstralProofPolicy(("long", "short"), logits, ("a" * 64,), toolchain)
+    proposals = {"short": concise, "long": verbose}
+    (selected,) = owner.validate_ranked_leanstral_proposals(task, proposals, proof_policy=policy, **args)
+    assert selected.accepted and len(inputs) == 2
+    assert selected.proof_sha256 == sha256(proposals[preferred].proof.encode()).hexdigest()
+    assert selected.proof_reward.comparison_sha256 == baseline.proof_reward.comparison_sha256
+    assert policy.logits == logits and policy.source_sha256s == ("a" * 64,)
+
+
+def test_ranked_proposals_refuse_the_first_toolchain_mismatch_without_reward():
+    task = _task()
+    backend, inputs, _ = _bound_registry_backend()
+    proposal = _proposal(task)
+    policy = owner.LeanstralProofPolicy(("first", "second"), (0.1, -0.1), ("a" * 64,), "b" * 64)
+    (checked,) = owner.validate_ranked_leanstral_proposals(
+        task, {"first": proposal, "second": proposal}, proof_policy=policy,
+        required_theorem_ids=(), proof_sample=_sample(), lean_kernel_backend=backend,
+        lean_kernel_bounds=_BOUND_LIMITS, max_candidates=2,
+    )
+    assert len(inputs) == 1
+    assert not checked.accepted and checked.proof_reward is None
+    assert checked.reasons == ("lean_proposal_toolchain_changed",)
+
+
+@pytest.mark.parametrize("failure", ["missing", "extra", "no_policy", "sequence", "untrained"])
+def test_ranked_proposals_refuse_unbound_or_mismatched_strategy_rosters(failure):
+    task = _task()
+    backend, inputs, _ = _bound_registry_backend()
+    proposal = _proposal(task)
+    policy = owner.LeanstralProofPolicy(("one", "two"), (0.1, -0.1), ("a" * 64,), "b" * 64)
+    proposals = {"one": proposal, "two": proposal}
+    if failure == "missing":
+        del proposals["two"]
+    elif failure == "extra":
+        proposals["three"] = proposal
+    elif failure == "no_policy":
+        policy = None
+    elif failure == "sequence":
+        proposals = tuple(proposals.values())
+    else:
+        policy = owner.LeanstralProofPolicy(("one", "two"))
+    with pytest.raises(ValueError, match="ranked proof|proof policy|strategy roster"):
+        owner.validate_ranked_leanstral_proposals(
+            task, proposals, proof_policy=policy,
+            required_theorem_ids=(), proof_sample=_sample(), lean_kernel_backend=backend,
+            lean_kernel_bounds=_BOUND_LIMITS, max_candidates=1,
+        )
+    assert not inputs
+
+
+@pytest.mark.parametrize(
+    ("fault", "expected_attempt_count"),
+    [
+        ("type_mismatch", 2),
+        ("duplicate_type_mismatch", 2),
+        ("setup_error", 1),
+        ("malformed_record", 1),
+        ("foreign_span", 1),
+        ("outside_proof_body", 1),
+        ("unapproved_dependency", 1),
+        ("cancelled", 1),
+        ("changed_toolchain", 2),
+    ],
+)
+def test_ranked_proposals_only_advance_on_bound_type_mismatch(fault, expected_attempt_count):
+    import json
+    import re
+
+    from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelBackend
+    from ipfs_datasets_py.logic.backends.process import BoundedToolRunner, RawProcessResult
+    from tests.integration.logic.backends.test_kernel_backends import (
+        _available_native,
+        _axiom_message,
+        _fictional_native_identity,
+    )
+
+    task = _task()
+    rejected = replace(_proposal(task), proof="by exact Nat.zero")
+    proposals = (rejected, _proposal(task))
+    if fault == "duplicate_type_mismatch":
+        proposals = (rejected, replace(rejected, proof=rejected.proof + "\n"), _proposal(task))
+    invocations = []
+
+    def execute(invocation, cancellation):
+        source = (invocation.cwd / "Main.lean").read_text(encoding="utf-8")
+        invocations.append(source)
+        guard = re.search(r"^#print axioms _root_\.(\w+)$", source, re.MULTILINE)[1]
+        location = dict(fileName="Main.lean", pos={"line": len(source.splitlines()), "column": 0})
+        if len(invocations) == 2:
+            return RawProcessResult(
+                returncode=0, stdout=_axiom_message(
+                    f"'{guard}' does not depend on any axioms", **location,
+                ),
+            )
+        if fault == "cancelled":
+            return RawProcessResult(returncode=None, cancelled=True, process_tree_terminated=True)
+        if fault == "setup_error":
+            return RawProcessResult(returncode=1, stdout="error: required object file does not exist\n")
+
+        proof_line, header = next(
+            (number, line) for number, line in enumerate(source.splitlines(), 1)
+            if line.startswith(f"theorem {task.theorem_name} ")
+        )
+        mismatch = json.dumps({
+            "severity": "error", "data": "Type mismatch\n  Nat.zero",
+            "fileName": "Main.lean",
+            "pos": {"line": proof_line, "column": header.index("Nat.zero")},
+            "endPos": {"line": proof_line, "column": len(header)},
+        })
+        if fault == "foreign_span":
+            mismatch = mismatch.replace('"fileName": "Main.lean"', '"fileName": "Other.lean"')
+        if fault == "outside_proof_body":
+            mismatch = mismatch.replace(f'"line": {proof_line}', f'"line": {proof_line + 1}')
+        if fault == "malformed_record":
+            mismatch += "\n{"
+        axioms = "sorryAx, RegistryFixture.unapproved" if fault == "unapproved_dependency" else "sorryAx"
+        return RawProcessResult(
+            returncode=1, stdout=f"{mismatch}\n" + _axiom_message(
+                f"'{guard}' depends on axioms: [{axioms}]", **location,
+            ),
+        )
+
+    fixture_identity = _fictional_native_identity()
+    observed_identity = fixture_identity
+    backend = LeanKernelBackend(
+        runner=BoundedToolRunner(executor=execute),
+        native_probe=lambda: _available_native("lean", "/fictional/lean"),
+        native_identity_probe=lambda: observed_identity,
+    )
+    run = backend.run
+
+    def observe_selected_identity(request):
+        nonlocal observed_identity
+        if invocations and fault == "changed_toolchain":
+            observed_identity = replace(fixture_identity, executable_sha256="a" * 64)
+        return run(request)
+
+    backend.run = observe_selected_identity
+    attempts = owner.validate_ranked_leanstral_proposals(
+        task, proposals, required_theorem_ids=(), proof_sample=_sample(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS, max_candidates=2,
+    )
+
+    assert len(invocations) == len(attempts) == expected_attempt_count
+    assert attempts[0].accepted is False
+    assert attempts[0].proof_reward is None
+    assert attempts[-1].accepted is (fault in {"type_mismatch", "duplicate_type_mismatch"})
+    if fault == "duplicate_type_mismatch":
+        assert "by exact Nat.zero" not in invocations[-1]
+    if fault == "changed_toolchain":
+        assert attempts[-1].reasons == ("lean_proposal_toolchain_changed",)
+
+
+def test_ranked_proposals_withhold_acceptance_if_the_sample_changes_during_checking():
+    task = _task()
+    backend, inputs, _ = _bound_registry_backend()
+    sample = _sample()
+    run = backend.run
+
+    def change_sample_after_check(request):
+        result = run(request)
+        object.__setattr__(sample, "text", sample.text + " Changed during checking.")
+        return result
+
+    backend.run = change_sample_after_check
+    (checked,) = owner.validate_ranked_leanstral_proposals(
+        task, (_proposal(task),), required_theorem_ids=(), proof_sample=sample,
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS, max_candidates=1,
+    )
+    assert len(inputs) == len(checked.kernel_receipts) == 1
+    assert not checked.accepted and checked.proof_reward is None
+    assert checked.reasons == ("lean_proposal_inputs_changed_during_checking",)

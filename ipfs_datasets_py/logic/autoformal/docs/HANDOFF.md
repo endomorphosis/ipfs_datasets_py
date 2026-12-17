@@ -1,5 +1,34 @@
 # Current handoff
 
+## Check ranked proofs under one kernel budget
+
+The ranked verifier now applies a fitted proof policy before the attempt
+limit and checks the selected proposal against the original task in Lean.
+It skips repeats of a proven-local rejection. A change to the task or
+sample withholds acceptance and length reward even if the compiled
+snapshot passed. Uncertain cleanup or failed verification outside the
+selected proof ends the search.
+
+In one fictional comparison with one attempt allowed per arm, the
+cache-trained order selected 18 submitted proof bytes where caller order
+selected 56. Lean accepted both against the same two required
+obligations. A separate native check submitted one failing body and then
+verified the next distinct body, with the same native command count when
+the first body was repeated.
+
+[Ranked verifier tests and native receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/current-ranked-proof-verifier-46b1N1ga/CLOSED-current-ranked-proof-verifier.json)
+
+## Distinguish the two pending §7214 readings through controlled prose
+
+The source-withheld renderer and inverse recovered each pending 2024
+draft's ordered typed structure and canonical prose fixed point. With
+either draft supplied as the reference, the other draft's reconstructed
+structure and prose differed. The serialized AST identities differed
+even on self-replay. Original wording was outside the measurement.
+Neither draft has a selected governing edition or independent review.
+
+[Exact pending requests and round-trip comparison](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/title10-7214-source-withheld-yvwhfhVK/CLOSED-7214-source-withheld-typed-inverse.json)
+
 ## Measure checked feedback on free proof generation
 
 The 21,432-parameter local proof model completed matched supervised and

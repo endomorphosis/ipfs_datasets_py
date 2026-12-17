@@ -313,10 +313,12 @@ class _BoundLeanKernelRun:
 
     backend: LeanKernelBackend
     bounds: ExecutionBounds
+    allow_type_mismatch_fallback: bool = False
     deadline: float = field(init=False)
     output_bytes: int = field(default=0, init=False)
     toolchain_hash: str = field(default="", init=False)
     available: bool = field(default=False, init=False)
+    last_candidate_rejected: bool = field(default=False, init=False)
 
     def __post_init__(self) -> None:
         self.deadline = time.monotonic() + self.bounds.timeout_ms / 1000
@@ -324,6 +326,7 @@ class _BoundLeanKernelRun:
     def check(
         self, prepare: Callable[[ExecutionBounds], BackendRequest], *, timeout: float
     ) -> tuple[ResultStatus, str, LeanKernelOutcome | None]:
+        self.last_candidate_rejected = False
         remaining_output = self.bounds.max_output_bytes - self.output_bytes
         if remaining_output < 1:
             return ResultStatus.UNAVAILABLE, "output_budget_exhausted", None
@@ -354,12 +357,19 @@ class _BoundLeanKernelRun:
             return ResultStatus.TIMEOUT, "budget_timeout", None
         if self.output_bytes > self.bounds.max_output_bytes:
             return ResultStatus.UNAVAILABLE, "output_budget_exhausted", None
-        if status is not ResultStatus.PROVED or not outcome.receipt.accepted:
+        proved = status is ResultStatus.PROVED and outcome.receipt.accepted
+        candidate_rejected = (
+            self.allow_type_mismatch_fallback and outcome.proof_type_mismatch
+            and not outcome.receipt.accepted and status is ResultStatus.ERROR
+        )
+        if proved or candidate_rejected:
+            toolchain_hash = stable_digest(outcome.receipt.toolchain.to_dict())
+            if self.toolchain_hash and toolchain_hash != self.toolchain_hash:
+                return ResultStatus.ERROR, "toolchain_changed", None
+            self.toolchain_hash = toolchain_hash
+        if not proved:
+            self.last_candidate_rejected = candidate_rejected
             return status, "kernel_" + status.value, None
-        toolchain_hash = stable_digest(outcome.receipt.toolchain.to_dict())
-        if self.toolchain_hash and toolchain_hash != self.toolchain_hash:
-            return ResultStatus.ERROR, "toolchain_changed", None
-        self.toolchain_hash = toolchain_hash
         return status, "", outcome
 
 

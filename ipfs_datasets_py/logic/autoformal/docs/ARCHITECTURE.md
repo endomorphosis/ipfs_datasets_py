@@ -74,6 +74,16 @@ the verified rewards in strategy order without an update or a prover
 call. Weights order future attempts. Every future proof still requires
 verification and any legal authority comes from independent review.
 
+`validate_ranked_leanstral_proposals` takes an ordered list or the exact
+strategy mapping of a fitted policy. It checks the caller's original
+sample and selected theorem roster under one deadline and output
+allowance. The search advances after a type mismatch localized to the
+selected proof by Lean's diagnostic and the bound dependency report.
+Cleanup failure, toolchain drift, malformed output and changed inputs
+stop the search. A repeated rejected body does not use another candidate
+slot. Any accepted alternative has fresh receipts for all required
+theorems. This path never updates the ranking policy.
+
 ## Temporal qualifiers and proof readiness
 
 For LIR-07 and LIR-23, the [deontic parser](../../deontic/utils/deontic_parser.py)

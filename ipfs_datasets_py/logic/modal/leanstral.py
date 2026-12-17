@@ -1251,6 +1251,103 @@ def _validate_leanstral_proposal(
     )
 
 
+def validate_ranked_leanstral_proposals(
+    task: LegalIRLeanTask,
+    proposals: Sequence[LeanstralProposal] | Mapping[str, LeanstralProposal],
+    *,
+    required_theorem_ids: Sequence[str],
+    proof_sample: LegalSample,
+    lean_kernel_backend: LeanKernelBackend,
+    lean_kernel_bounds: ExecutionBounds,
+    max_candidates: int,
+    proof_policy: LeanstralProofPolicy | None = None,
+) -> tuple[LeanstralProofValidation, ...]:
+    """Check caller-ranked proof proposals under one Lean deadline and output allowance.
+
+    Every attempted proposal supplies the exact required theorem roster. A
+    verified, source-local type mismatch inside the selected tactic proof permits
+    the next distinct submission. Other verification failures stop the search.
+
+    With a trained policy, supply one proposal for each strategy ID. Logits
+    order the attempts, with ties in policy roster order. The proof must still
+    pass the current kernel, and the observed toolchain must match the policy.
+    """
+    _validate_kernel_binding(lean_kernel_backend, lean_kernel_bounds)
+    if lean_kernel_backend is None or lean_kernel_bounds is None:
+        raise ValueError("ranked proof verification requires a bound Lean kernel")
+    if type(max_candidates) is not int or not 1 <= max_candidates <= 8:
+        raise ValueError("bounded ranked proof candidate limit required")
+    if proof_policy is None:
+        if type(proposals) not in (list, tuple) or not 1 <= len(proposals) <= 8:
+            raise ValueError("ranked proof verification requires an ordered sequence without a policy")
+        ordered = tuple(proposals)
+    else:
+        if type(proof_policy) is not LeanstralProofPolicy or not proof_policy.source_sha256s:
+            raise ValueError("ranked proof verification requires a trained proof policy")
+        if (not isinstance(proposals, Mapping) or len(proposals) != len(proof_policy.strategies)
+                or proposals.keys() != set(proof_policy.strategies)):
+            raise ValueError("proposals must match the exact proof policy strategy roster")
+        ranked = sorted(zip(proof_policy.strategies, proof_policy.logits, strict=True),
+                        key=lambda entry: -entry[1])
+        ordered = tuple(proposals[strategy] for strategy, _ in ranked)
+    if (type(required_theorem_ids) not in (list, tuple)
+            or any(type(theorem_id) is not str or not theorem_id for theorem_id in required_theorem_ids)
+            or len(set(required_theorem_ids)) != len(required_theorem_ids)):
+        raise ValueError("the required theorem roster must contain unique identifiers")
+    required_ids = tuple(required_theorem_ids)
+    required = set(required_ids)
+    candidates = []
+    for proposal in ordered:
+        if (type(proposal) is not LeanstralProposal or proposal.python_patch is not None
+                or not isinstance(proposal.theorem_proofs, Mapping)):
+            raise ValueError("ranked verification requires proof proposals without Python patches")
+        proofs = dict(proposal.theorem_proofs)
+        if proofs.keys() != required:
+            raise ValueError("every candidate must supply exactly the required theorem IDs")
+        candidates.append(replace(proposal, theorem_proofs=proofs))
+
+    from ..integration.reasoning.legal_ir_proof_feedback import proof_feedback_sample_digest
+
+    selected_task = stable_digest(task.to_dict())
+    selected_sample = proof_feedback_sample_digest(proof_sample)
+    run = _BoundLeanKernelRun(
+        lean_kernel_backend, lean_kernel_bounds, allow_type_mismatch_fallback=True,
+    )
+    if proof_policy is not None:
+        run.toolchain_hash = proof_policy.toolchain_hash
+    validations = []
+    rejected_bodies: set[tuple[str, ...]] = set()
+    for proposal in candidates:
+        bodies = (proposal.proof, *(proposal.theorem_proofs[key] for key in required_ids))
+        identity = tuple(body.strip() for body in bodies) if all(type(body) is str for body in bodies) else None
+        if identity in rejected_bodies and not _proposal_rejection_reasons(task, proposal):
+            continue
+        run.last_candidate_rejected = False
+        validation = _validate_leanstral_proposal(
+            task, proposal, timeout_seconds=lean_kernel_bounds.timeout_ms / 1000,
+            repo_root=None, proof_sample=proof_sample,
+            lean_kernel_backend=lean_kernel_backend, lean_kernel_bounds=lean_kernel_bounds,
+            kernel_run=run,
+        )
+        try:
+            inputs_current = (stable_digest(task.to_dict()) == selected_task
+                              and proof_feedback_sample_digest(proof_sample) == selected_sample)
+        except (TypeError, ValueError):
+            inputs_current = False
+        if not inputs_current:
+            validations.append(replace(
+                validation, accepted=False, proof_reward=None,
+                reasons=("lean_proposal_inputs_changed_during_checking",),
+            ))
+            break
+        validations.append(validation)
+        if validation.accepted or not run.last_candidate_rejected or len(validations) == max_candidates:
+            break
+        if identity is not None:
+            rejected_bodies.add(identity)
+    return tuple(validations)
+
+
 def train_leanstral_proof_policy(
     policy: LeanstralProofPolicy,
     task: LegalIRLeanTask,
@@ -3562,6 +3659,7 @@ __all__ = [
     "train_leanstral_proof_policy_from_cache",
     "validate_leanstral_projected_change",
     "validate_leanstral_proposal",
+    "validate_ranked_leanstral_proposals",
     "validate_leanstral_failure_branch_candidate",
     "validate_python_patch_proposal",
     "verify_leanstral_audit",
