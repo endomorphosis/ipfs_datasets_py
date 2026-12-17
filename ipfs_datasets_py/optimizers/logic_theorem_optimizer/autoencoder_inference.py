@@ -676,7 +676,6 @@ def _replay_reviewed_generation_text(item, decoder, *, assets, expected_tokens, 
 def _check_source_bound_generation_rows(generation, request, rows, contexts_sha256):
     """Join recorded V12 token evidence to the complete saved output population."""
     from . import autoencoder_training_worker as worker
-    from . import legal_ir_semantic_metrics as metrics
 
     call = generation["last_call"]
     raw = call.get("raw_generation_outputs")
@@ -735,9 +734,7 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
         canonical = None
         if text is not None:
             try:
-                payload = worker._parse_json(text.encode("utf-8"))
-                if worker._json_bytes(payload).decode("utf-8") == text and metrics._complete_norm_payload_shape(payload):
-                    canonical = payload
+                canonical = worker._reviewed_decoder_complete_norm_output(text)
             except (ValueError, TypeError, UnicodeError, RecursionError):
                 pass
         if item["outcome"] == "complete":

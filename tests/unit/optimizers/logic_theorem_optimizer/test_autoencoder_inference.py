@@ -4325,7 +4325,8 @@ def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_x=False):
 
 @pytest.mark.parametrize("case", ["complete", "different_body", "invalid_json", "different_invalid_text",
     "false_transport_error", "changed_pinned_asset", "t5_missing_bos", "t5_null_bos_empty",
-    "model_defaults_fabricated_bos", "wrong_model_vocab"])
+    "model_defaults_fabricated_bos", "wrong_model_vocab", "supplementary_unicode",
+    "invalid_lone_surrogate", "complete_lone_surrogate"])
 def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path, case):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
     from tests.unit.optimizers.logic_theorem_optimizer.test_legal_ir_evaluation_artifacts import _producer_complete_norm
@@ -4340,7 +4341,14 @@ def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path,
     emitted = worker._json_bytes(candidate).decode()
     actual = emitted
     outcome, reason = "complete", None
-    if case == "different_body":
+    if case in ("supplementary_unicode", "invalid_lone_surrogate", "complete_lone_surrogate"):
+        candidate["interpretation_id"] = (
+            "fictional:\U0001f4dc" if case == "supplementary_unicode" else "fictional:\ud800"
+        )
+        actual = emitted = worker._json_bytes(candidate).decode("ascii")
+        if case == "invalid_lone_surrogate":
+            candidate, outcome, reason = None, "invalid", "invalid_complete_norm_json"
+    elif case == "different_body":
         # Both strings are canonical JSON and describe different meanings.
         actual = worker._json_bytes(dict(candidate, interpretation_id="fixture:other")).decode()
     elif case in ("invalid_json", "different_invalid_text", "false_transport_error"):
@@ -4385,8 +4393,12 @@ def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path,
         source_arguments_sha256="b" * 64, source_records_sha256="c" * 64, exception_type=None,
         input_receipt=input_receipt)
     request = dict(assets=assets, max_source_tokens=4096, max_output_tokens=4096)
-    if case in ("complete", "invalid_json", "t5_missing_bos", "t5_null_bos_empty"):
+    if case in ("complete", "invalid_json", "t5_missing_bos", "t5_null_bos_empty",
+                "supplementary_unicode", "invalid_lone_surrogate"):
         inference._check_source_bound_generation_rows({"last_call": call}, request, [row], scope)
+    elif case == "complete_lone_surrogate":
+        with pytest.raises(ValueError, match="v12 saved complete output differs"):
+            inference._check_source_bound_generation_rows({"last_call": call}, request, [row], scope)
     else:
         with pytest.raises(ValueError, match="v12 .*token|reviewed decoder artifact changed"):
             inference._check_source_bound_generation_rows({"last_call": call}, request, [row], scope)

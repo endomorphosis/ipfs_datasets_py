@@ -8129,3 +8129,18 @@ interpretations checked without axioms. Removing the outer end guard
 made Lean reject that theorem. Boundary witnesses also distinguish the
 evaluation day from a modality-shifted witness day. This is an explicit
 fictional interpretation, with no admission or statutory review.
+
+### Keep malformed full-target outputs local to a decoder row
+
+The full-target decoder and saved V12 replay now use the existing
+canonical JSON transport check before classifying a candidate as complete.
+An escaped lone surrogate invalidates its row while preserving the
+generated text, token IDs and the rest of the batch. Valid supplementary
+characters still round-trip through the same wire. The separate
+digest-omitted target codec keeps its existing validation.
+
+Three focused baseline cases reproduced the defect. The composed
+generation and replay tests passed 34 cases and 23 subtests. Seven
+separate saved-retention controls passed. These scripted controls qualify
+the output contract and leave pretrained generation quality unmeasured
+for the current signed context path.

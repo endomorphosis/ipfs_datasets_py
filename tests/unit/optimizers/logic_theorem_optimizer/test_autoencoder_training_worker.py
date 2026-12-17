@@ -12970,7 +12970,8 @@ def make_fake_generation_fixture(worker, script, *, max_sequence_tokens=65536):
     def configuration():
         counters['configuration_calls'] += 1
         trace.append(('fictional.configuration',))
-        return {'tokenizer': dict(contract), 'model_config': {'vocab_size': 258}}
+        return {'tokenizer': dict(contract), 'model_config': {'vocab_size': 258},
+                'max_sequence_tokens': max_sequence_tokens}
 
     def assert_pipeline(expected):
         counters['fictional_pipeline_checks'] += 1
@@ -13197,6 +13198,34 @@ class AuthoredDigestOmittedStructuralCodecTests(_authored_codec_unittest.TestCas
                     _authored_codec_inputs.assemble_reviewed_decoder_digest_omitted_target(
                         wire, target_codec=codec,
                     )
+
+
+def test_full_norm_generation_keeps_order_and_classifies_non_scalar_json_as_invalid():
+    valid = _authored_digest_omitted_formula_target()
+    valid["interpretation_id"] = "fictional:\U0001f4dc"
+    invalid_value = dict(valid, interpretation_id="fictional:\ud800")
+    invalid_key = dict(valid, assumptions=[{"\udfff": "fictional"}])
+    targets = [invalid_value, valid, invalid_key]
+    bodies = [worker._json_bytes(target) for target in targets]
+    script = [token for body in bodies for token in [*body, 257]]
+    fixture = make_fake_generation_fixture(worker, script)
+    fixture.backend.target_codec = "complete-reviewed-norm-json/v2"
+    for index in (1, 2):
+        fixture.records.append(dict(fixture.records[0], id=f"fixture:row:{index}",
+                                    unit_id=f"fixture:unit:{index}"))
+
+    rows = fixture.backend.generate_batch(
+        fixture.records, max_output_tokens=max(map(len, bodies)) + 2,
+        execution_guard=fixture.execution_guard,
+    )
+    assert [row["id"] for row in rows] == [record["id"] for record in fixture.records]
+    assert [row["outcome"] for row in rows] == ["invalid", "complete", "invalid"]
+    assert [row["candidate"] for row in rows] == [None, valid, None]
+    assert [row["reason"] for row in rows] == ["invalid_complete_norm_json", None, "invalid_complete_norm_json"]
+    assert [row["generated_text"] for row in rows] == [body.decode("ascii") for body in bodies]
+    assert [row["generated_token_ids"] for row in rows] == [[256, *body, 257] for body in bodies]
+    assert _authored_codec_inputs._reviewed_json(_authored_codec_inputs._reviewed_wire(rows)) == rows
+    assert fixture.counters["readonly_exits"] == 1
 
 
 from types import SimpleNamespace as _CodecTerminalNamespace

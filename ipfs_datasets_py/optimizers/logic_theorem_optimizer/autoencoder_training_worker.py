@@ -4151,7 +4151,6 @@ class TorchReviewedDecoderBackend:
         from collections import OrderedDict
         from ...logic.autoformal.training_cycle_inputs import (
             ReviewedDecoderInputValidationError, _reviewed_wire, _reviewed_decoder_tokens, MAX_REVIEWED_ARTIFACT_BYTES)
-        from .legal_ir_semantic_metrics import _complete_norm_payload_shape
         def bounded_source_records():
             if (type(records) is not list or not 1 <= len(records) <= 32
                     or type(self.max_sequence_tokens) is not int or not 3 <= self.max_sequence_tokens <= 262144):
@@ -4455,17 +4454,12 @@ class TorchReviewedDecoderBackend:
                                         if self.target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC:
                                             from ...logic.autoformal.training_cycle_inputs import assemble_reviewed_decoder_digest_omitted_target
                                             value = assemble_reviewed_decoder_digest_omitted_target(text, target_codec=self.target_codec)
-                                            valid = True
                                         else:
-                                            value = _parse_json(text.encode("utf-8"))
-                                            valid = (_json_bytes(value).decode("utf-8") == text
-                                                     and _complete_norm_payload_shape(value))
+                                            value = _reviewed_decoder_complete_norm_output(text)
                                     except (ValueError, TypeError, UnicodeError, RecursionError):
-                                        valid = False
-                                    if valid:
-                                        reason, outcome, candidate = None, "complete", value
-                                    else:
                                         reason, outcome = "invalid_complete_norm_json", "invalid"
+                                    else:
+                                        reason, outcome, candidate = None, "complete", value
                             break
                     results.append({"id": row["id"], "unit_id": row["unit_id"], "outcome": outcome,
                                     "candidate": candidate, "generated_token_ids": list(generated),
@@ -4475,6 +4469,19 @@ class TorchReviewedDecoderBackend:
 
 
 __all__ += ["ReviewedPretrainedTokenizer", "TorchReviewedDecoderBackend"]
+
+
+def _reviewed_decoder_complete_norm_output(text):
+    """Decode the full target wire accepted by the existing producer transport."""
+    from ...logic.autoformal.training_cycle_inputs import _reviewed_json
+    from .legal_ir_semantic_metrics import _complete_norm_payload_shape
+
+    # A JSON escape can be lossless on the wire but decode to a non-scalar
+    # string. Validate it here before the candidate enters the batch receipt.
+    value = _reviewed_json(text.encode("utf-8"))
+    if not _complete_norm_payload_shape(value):
+        raise TrainingJobValidationError("complete reviewed norm output fields required")
+    return value
 
 
 def _reviewed_decoder_codec_terminal_body(model_wire, *, target_codec, terminal_profile):
