@@ -150,9 +150,9 @@ def _char_span(value, label):
     return start, end
 
 
-def _event_trigger(row, temporal, conditions, exceptions, literal_bindings):
+def _event_trigger(row, temporal, conditions, exceptions, literal_bindings, *, calendar_event=None):
     literal = temporal["source_text"]
-    parsed = parse_event_deadline_literal(literal)
+    parsed = parse_event_deadline_literal(literal) if calendar_event is None else calendar_event
     require(parsed is not None, "exact_within_after_deadline_literal_required")
     quantity, unit, trigger_text, trigger_offset = parsed
     require((quantity, unit) == (temporal["quantity"], temporal["unit"]),
@@ -183,7 +183,7 @@ def _event_trigger(row, temporal, conditions, exceptions, literal_bindings):
     return code
 
 
-def _formula(row, declaration, family, literal_bindings):
+def _formula(row, declaration, family, literal_bindings, *, calendar_event=None):
     base._closed(row, {"conditions", "exceptions", "formula_id", "metadata", "operator", "predicate", "provenance"}, "ModalIR_formula")
     base._text(row["formula_id"], "formula_id")
     require(row["metadata"] == {}, "uninterpreted_ModalIR_metadata")
@@ -210,6 +210,9 @@ def _formula(row, declaration, family, literal_bindings):
         base._text(literal, "qualifier_literal")
     temporal, quantity, unit, kind, temporal_index = declaration["temporal"], None, None, None, None
     trigger = None
+    require(calendar_event is None or
+            type(temporal) is dict and temporal.get("temporal_kind") == EVENT_DEADLINE_KIND,
+            "calendar_event_requires_explicit_event_interpretation")
     if temporal is not None:
         require(type(temporal) is dict, "temporal_interpretation_required")
         event = temporal.get("temporal_kind") == EVENT_DEADLINE_KIND
@@ -218,7 +221,8 @@ def _formula(row, declaration, family, literal_bindings):
         base._closed(temporal, temporal_fields | _EVENT_FIELDS if event else temporal_fields,
                      "temporal_interpretation")
         expected_origin = "matched_trigger_tick" if event else "caller_supplied_evaluation_time"
-        require(temporal["time_domain"] == "discrete_nat" and temporal["origin"] == expected_origin
+        time_domain = "discrete_nat" if calendar_event is None else "discrete_nat_days"
+        require(temporal["time_domain"] == time_domain and temporal["origin"] == expected_origin
                 and temporal["lower_inclusive"] is True and temporal["upper_inclusive"] is True,
                 "explicit_discrete_closed_interval_required")
         quantity, unit, kind = temporal["quantity"], temporal["unit"], temporal["temporal_kind"]
@@ -231,7 +235,8 @@ def _formula(row, declaration, family, literal_bindings):
         require(temporal["source_text"] == literal, "temporal_literal_kind_quantity_unit_differs")
         if event:
             require(family == "deontic", "event_deadline_requires_deontic_rule")
-            trigger = _event_trigger(row, temporal, conditions, exceptions, literal_bindings)
+            trigger = _event_trigger(row, temporal, conditions, exceptions, literal_bindings,
+                                     calendar_event=calendar_event)
         else:
             require(parse_duration_literal(literal, allow_bare_minimum=family == "deontic") == (kind, quantity, unit),
                     "temporal_literal_kind_quantity_unit_differs")
@@ -267,7 +272,8 @@ def _formula(row, declaration, family, literal_bindings):
     else:
         body = atom
     if family == "deontic":
-        annotation = "explicit-clock:" + (unit or "instantaneous")
+        annotation = ("explicit-calendar:proleptic-gregorian-day1" if calendar_event is not None
+                      else "explicit-clock:" + (unit or "instantaneous"))
         body = "(i.modal " + string("deontic:" + op["symbol"]) + " [] (some " + string(annotation) + ") " + body + ")"
     if trigger is not None:
         body = f"(fun t => ∀ triggerTick, t ≤ triggerTick → {trigger} → {body} triggerTick)"

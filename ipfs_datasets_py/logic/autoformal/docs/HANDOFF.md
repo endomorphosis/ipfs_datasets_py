@@ -31,10 +31,36 @@ dependencies. The initial selector and verifier tests reproduced the
 missing policy separately. This per-build result leaves the complete
 15-arm benchmark and statutory source review pending.
 
-The trigger predicate in this policy is an authored assumption. Multiple
-rules sharing one source occurrence, mixed calendar and event clocks, and
-the truth or legal applicability of any event remain outside this
-qualification.
+The trigger predicate in this policy is an authored assumption. This
+source-only policy still requires one rule per event-deadline candidate.
+
+### Combine a typed effective date with a named event
+
+The existing `candidate_from_effective_date_prose` in
+[the calendar bridge](../legal_canonical_calendar.py) supports the
+controlled qualifier pair
+`Temporal: effective from 2000-02-29; within 4 calendar days after event "notice_received".`
+on one norm. Fill the explicit calendar interpretation and pass the
+candidate to [the existing calendar Lake gate](../legal_calendar_lake.py).
+The bridge replays the complete typed source, then binds the event and
+trigger to their own source statement even if another statement names
+the same event. The source and output retain both temporal qualifiers.
+Typed deadlines in opaque condition or exception slots are rejected.
+
+Set the event declaration's `time_domain` to `discrete_nat_days`.
+Both clauses use Gregorian day ordinals starting at one. The effective
+date gates the caller's evaluation origin, while each later event sets
+its own inclusive response window. The declaration supplies the named
+event's predicate. The rule does not model business calendars or
+conversion from hours to dates.
+
+Installed Lean checked nine independently stated witness theorems,
+including the inclusive activation and response boundaries and the
+difference between an origin waiver and a trigger-only waiver. All nine
+reported empty axiom dependencies. Lean separately rejected a response
+one day late. The source-withheld renderer recovered the authored
+controlled prose from the typed result. These fictional checks do not
+settle statutory applicability or the truth of an event.
 
 ## Checked nested definitions on a fictional source component
 

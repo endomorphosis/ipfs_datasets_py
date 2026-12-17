@@ -664,3 +664,377 @@ def test_quoted_effective_date_markers_keep_structural_route(literal):
     sidecar = interpreted(row)
     assert sidecar["schema"] == previous.INTERPRETATION_SCHEMA
     assert calendar.prepare_canonical_qualified(row, sidecar) == previous.prepare_canonical_qualified(row, sidecar)
+
+
+_COMPOSED_EVENT = 'within 4 calendar days after event "notice_received"'
+_COMPOSED_TRIGGER = 'event "notice_received"'
+_COMPOSED_PREFIX = _EFFECTIVE_NORM + ' Conditions: "requested". Exceptions: "emergency". Temporal: '
+_COMPOSED_SOURCE = _COMPOSED_PREFIX + _EFFECTIVE_LITERAL + "; " + _COMPOSED_EVENT + "."
+
+
+def _composed_declaration(row):
+    value = calendar.interpretation_skeleton(row)
+    source = row["source_text"]
+    starts = [0]
+    for line in source.split("\n")[:-1]:
+        starts.append(starts[-1] + len(line) + 1)
+    for declaration, statement_index in zip(
+            value["formulas"], value["canonical_to_source_statement_index"], strict=True):
+        declaration.update(activation_scope="all_conditions_at_evaluation_origin", exception_scope="activation_time_waiver")
+        for binding in declaration["conditions"] + declaration["exceptions"]:
+            binding["expression"] = {"op": "atom", "predicate": {"name": binding["source_text"], "arguments": []}}
+        declaration["effective_from"].update(
+            date=_EFFECTIVE_DATE, date_ordinal=_EFFECTIVE_ORDINAL,
+            placement="activation_at_evaluation_origin_before_modality", lower_inclusive=True)
+        temporal = declaration["temporal"]
+        start = source.index(_COMPOSED_EVENT, starts[statement_index])
+        end = start + len(_COMPOSED_EVENT)
+        temporal.update(temporal_kind="within_after_event", quantity=4, unit="day",
+            time_domain="discrete_nat_days", origin="matched_trigger_tick",
+            lower_inclusive=True, upper_inclusive=True,
+            source_span={"char_start": start, "char_end": end},
+            trigger={"source_text": _COMPOSED_TRIGGER,
+                     "source_span": {"char_start": end - len(_COMPOSED_TRIGGER), "char_end": end},
+                     "expression": {"op": "atom", "predicate": {"name": "notice_received", "arguments": []}}},
+            trigger_scope="each_trigger_at_or_after_evaluation_origin",
+            modal_scope="modal_at_trigger_with_fixed_window",
+            response_reuse="allowed_within_each_trigger_window")
+    return value
+
+
+@pytest.mark.parametrize(("source", "modality"), [
+    (_COMPOSED_SOURCE, "O"),
+    (_COMPOSED_SOURCE.replace(" must ", " may ", 1), "P"),
+    (_COMPOSED_SOURCE.replace(" must ", " must not ", 1), "F"),
+    (_COMPOSED_PREFIX + _COMPOSED_EVENT + "; " + _EFFECTIVE_LITERAL + ".", "O"),
+    (_COMPOSED_SOURCE.replace('"record"', '"récord"', 1), "O"),
+])
+def test_typed_calendar_event_preserves_both_temporals_and_exact_clock(source, modality):
+    from ipfs_datasets_py.logic.legal_ir import extended_compiler, extended_decompiler
+    from ipfs_datasets_py.logic.legal_ir.extended_contracts import ExtendedEffectiveDateLegalIR
+
+    typed = extended_compiler.compile_extended(source, profile=extended_decompiler.EFFECTIVE_DATE_PROSE_PROFILE)
+    assert extended_decompiler.decompile_extended(typed, profile=extended_decompiler.EFFECTIVE_DATE_PROSE_PROFILE) == source
+    row = effective_calendar_candidate(source)
+    rule, = row["canonical_ir"]["rules"]
+    assert rule["temporal"] == [_EFFECTIVE_LITERAL, _COMPOSED_EVENT]
+    skeleton = calendar.interpretation_skeleton(row)
+    temporal = skeleton["formulas"][0]["temporal"]
+    assert temporal["source_span"] is None and temporal["trigger"]["expression"] is None
+    sidecar = _composed_declaration(row)
+    result = calendar.prepare_canonical_qualified(row, sidecar)
+    assert result["typed_source_ir"] == typed.to_dict()
+    detached = ExtendedEffectiveDateLegalIR.from_dict(result["typed_source_ir"])
+    assert extended_decompiler.decompile_extended(detached, profile=extended_decompiler.EFFECTIVE_DATE_PROSE_PROFILE) == source
+    assert result["schema"] == calendar.EFFECTIVE_SCHEMA
+    assert previous.reconstruct_canonical(result["native_projection"], result["reversible_mapping"]) == row["canonical_ir"]
+    assert result["lowering_details"]["event_deadline_source_spans_bound"] is True
+    assert result["lowering_details"]["clock_unit_conversion_verified"] is False
+    assert not result["admitted"] and not result["source_semantics_verified"]
+    lean = result["lean_body"]
+    assert "1 ≤ t ∧ (effectiveFromActive_0 t →" in lean and str(_EFFECTIVE_ORDINAL) in lean
+    assert f'"deontic:{modality}"' in lean and "explicit-calendar:proleptic-gregorian-day1" in lean
+    assert "t ≤ triggerTick" in lean
+    assert "triggerTick ≤ responseTick ∧ responseTick ≤ triggerTick + 4" in lean
+    prepared = gate.prepare_qualified_legal([{"candidate": row, "interpretation": sidecar}],
+                                            toolchain="leanprover/lean4:v4.34.1")
+    gate.validate_preparation(prepared)
+    assert prepared.to_dict()["all_candidates_supported"]
+
+
+def test_calendar_batch_preserves_an_independent_minimum_duration_rule():
+    dates = candidate()
+    duration = candidate("at least 10 days", identifier="calendar:duration")
+    rows = [{"candidate": row, "interpretation": interpreted(row)} for row in (dates, duration)]
+    temporal = rows[1]["interpretation"]["formulas"][0]["temporal"]
+    temporal["temporal_kind"] = "minimum_duration"
+    compiled = gate.prepare_qualified_legal(rows, toolchain="leanprover/lean4:v4.34.1")
+    assert compiled.to_dict()["all_candidates_supported"]
+    gate.validate_preparation(compiled)
+
+
+def test_typed_calendar_event_binds_identical_deadlines_to_their_own_source_statement():
+    source = _COMPOSED_SOURCE.replace('"agency"', '"zeta"', 1) + "\n" + _COMPOSED_SOURCE
+    row = effective_calendar_candidate(source)
+    sidecar = _composed_declaration(row)
+    assert sidecar["canonical_to_source_statement_index"] == [1, 0]
+    calendar.prepare_canonical_qualified(row, sidecar)
+    first, second = [value["temporal"] for value in sidecar["formulas"]]
+    first["source_span"] = second["source_span"]
+    first["trigger"]["source_span"] = second["trigger"]["source_span"]
+    with pytest.raises(ValueError, match="typed event.*source"):
+        calendar.prepare_canonical_qualified(row, sidecar)
+
+
+@pytest.mark.parametrize("mutate", [
+    ("time_domain", "discrete_nat"),
+    ("time_domain", "elapsed_hours"),
+    ("origin", "caller_supplied_evaluation_date_ordinal"),
+    ("quantity", 5),
+    ("lower_inclusive", False),
+    ("upper_inclusive", False),
+    ("trigger_scope", "first_trigger_only"),
+    ("response_reuse", "disjoint_responses_required"),
+    ("modal_scope", "modal_at_effective_date"),
+    ("temporal_kind", "within_duration"),
+])
+def test_typed_calendar_event_refuses_changed_clock_and_scope(mutate):
+    row = effective_calendar_candidate(_COMPOSED_SOURCE)
+    sidecar = _composed_declaration(row)
+    field, value = mutate
+    sidecar["formulas"][0]["temporal"][field] = value
+    with pytest.raises(ValueError):
+        calendar.prepare_canonical_qualified(row, sidecar)
+
+
+@pytest.mark.parametrize("deadline", [
+    'within 4 business days after event "notice_received"',
+    'less than 4 calendar days after event "notice_received"',
+    'within 4 calendar days from event "notice_received"',
+    'within 4 calendar days before event "notice_received"',
+    'within 0 calendar days after event "notice_received"',
+    'within 1000001 calendar days after event "notice_received"',
+    'on or before instant "deadline"',
+    json.dumps(_COMPOSED_EVENT),
+])
+def test_typed_calendar_event_keeps_out_of_profile_deadlines_explicitly_unsupported(deadline):
+    with pytest.raises(ValueError):
+        effective_calendar_candidate(_COMPOSED_PREFIX + _EFFECTIVE_LITERAL + "; " + deadline + ".")
+
+
+def test_typed_calendar_event_cannot_borrow_start_from_a_second_rule():
+    source = _COMPOSED_PREFIX + _COMPOSED_EVENT + ".\n" + _EFFECTIVE_SOURCE
+    with pytest.raises(ValueError, match="same rule"):
+        effective_calendar_candidate(source)
+
+
+_EFFECTIVE_EVENT_LEAN_WITNESSES = '''
+import LegalCalendar
+
+open LegalCalendar
+
+namespace EffectiveEventAudit
+
+/-- Formulation of the authored interpretation over an arbitrary interpretation.
+    Ordinals start at one, the date gate applies at the caller origin, and each
+    eligible event fixes a new modal evaluation tick and response window. -/
+def expected {Entity Agent : Type} (i : Interpretation Entity Agent) (origin : Nat) : Prop :=
+  1 ≤ origin ∧ ((1 ≤ origin ∧ 730179 ≤ origin) →
+    (i.atom "requested" [] origin ∧ ¬ i.atom "emergency" [] origin) →
+    ∀ trigger, origin ≤ trigger → i.atom "notice_received" [] trigger →
+      i.modal "deontic:O" [] (some "explicit-calendar:proleptic-gregorian-day1")
+        (fun _ => ∃ response, trigger ≤ response ∧ response ≤ trigger + 4 ∧
+          i.atom "retain" [i.constant "agency", i.constant "record"] response) trigger)
+
+theorem effectiveEventExactForAnyInterpretation (Entity Agent : Type)
+    (i : Interpretation Entity Agent) (origin : Nat) :
+    Candidate0000.qualifiedLegalFormula_0 i origin = expected i origin := by
+  rfl
+
+def toy (p : String → Nat → Prop) : Interpretation Unit Unit where
+  agent := fun _ => ()
+  cognitive := fun _ _ body => body
+  constant := fun _ => ()
+  function := fun _ _ => ()
+  atom := fun name _ t => p name t
+  modal := fun _ _ _ body => body
+  frame := fun _ _ _ => False
+  frameScalar := fun _ _ => ()
+  member := fun _ _ => False
+  subclass := fun _ _ => False
+
+private def trace
+    (requested emergency received completion modalAt : Nat → Prop) : Interpretation Unit Unit :=
+  { toy (fun
+      | "requested" => requested
+      | "emergency" => emergency
+      | "notice_received" => received
+      | "retain" => completion
+      | _ => fun _ => False) with
+    modal := fun mode _ clock body tick =>
+      mode = "deontic:O" ∧ clock = some "explicit-calendar:proleptic-gregorian-day1" ∧
+        modalAt tick ∧ body (tick + 100) }
+
+/-- A trigger occurring in March cannot retroactively activate the rule at the
+    February 28 caller origin. -/
+theorem effectiveEventBeforeDateWithLaterTrigger :
+    Candidate0000.qualifiedLegalFormula_0
+      (trace (fun t => t = 730178) (fun _ => False) (fun t => t = 730181)
+        (fun _ => False) (fun t => t = 730181)) 730178 := by
+  rw [effectiveEventExactForAnyInterpretation]
+  refine ⟨by decide, ?_⟩
+  intro active
+  exact False.elim ((by decide : ¬ (730179 ≤ 730178)) active.2)
+
+/-- February 29 is active. March 6 is four days after the March 2 trigger.
+    This response is too late for an origin-anchored four-day interval. -/
+theorem effectiveEventInclusiveAtDateAndTriggerPlusFour :
+    Candidate0000.qualifiedLegalFormula_0
+      (trace (fun t => t = 730179) (fun _ => False) (fun t => t = 730181)
+        (fun t => t = 730185) (fun t => t = 730181)) 730179 := by
+  rw [effectiveEventExactForAnyInterpretation]
+  refine ⟨by decide, ?_⟩
+  intro _ _ trigger _ occurrence
+  change trigger = 730181 at occurrence
+  subst trigger
+  exact ⟨rfl, rfl, rfl, 730185, by decide, by decide, rfl⟩
+
+theorem effectiveEventRejectsOneDayLate :
+    ¬ Candidate0000.qualifiedLegalFormula_0
+      (trace (fun t => t = 730179) (fun _ => False) (fun t => t = 730181)
+        (fun t => t = 730186) (fun t => t = 730181)) 730179 := by
+  rw [effectiveEventExactForAnyInterpretation]
+  intro rule
+  obtain ⟨_, _, _, response, _, upper, completed⟩ :=
+    rule.2 ⟨by decide, by decide⟩ ⟨rfl, fun never => never⟩ 730181 (by decide) rfl
+  change response = 730186 at completed
+  subst response
+  exact (by decide : ¬ (730186 ≤ 730181 + 4)) upper
+
+theorem effectiveEventRejectsPreTriggerResponse :
+    ¬ Candidate0000.qualifiedLegalFormula_0
+      (trace (fun t => t = 730179) (fun _ => False) (fun t => t = 730181)
+        (fun t => t = 730180) (fun t => t = 730181)) 730179 := by
+  rw [effectiveEventExactForAnyInterpretation]
+  intro rule
+  obtain ⟨_, _, _, response, lower, _, completed⟩ :=
+    rule.2 ⟨by decide, by decide⟩ ⟨rfl, fun never => never⟩ 730181 (by decide) rfl
+  change response = 730180 at completed
+  subst response
+  exact (by decide : ¬ (730181 ≤ 730180)) lower
+
+theorem effectiveEventIgnoresPreOriginTrigger :
+    Candidate0000.qualifiedLegalFormula_0
+      (trace (fun t => t = 730179) (fun _ => False) (fun t => t = 730178)
+        (fun _ => False) (fun t => t = 730178)) 730179 := by
+  rw [effectiveEventExactForAnyInterpretation]
+  refine ⟨by decide, ?_⟩
+  intro _ _ trigger lower occurrence
+  change trigger = 730178 at occurrence
+  subst trigger
+  exact False.elim ((by decide : ¬ (730179 ≤ 730178)) lower)
+
+theorem effectiveEventOriginWaiverSuppressesLaterTrigger :
+    Candidate0000.qualifiedLegalFormula_0
+      (trace (fun t => t = 730179) (fun t => t = 730179) (fun t => t = 730181)
+        (fun _ => False) (fun t => t = 730181)) 730179 := by
+  rw [effectiveEventExactForAnyInterpretation]
+  refine ⟨by decide, ?_⟩
+  intro _ guard
+  exact False.elim (guard.2 rfl)
+
+theorem effectiveEventTriggerOnlyWaiverDoesNotChangeOrigin :
+    ¬ Candidate0000.qualifiedLegalFormula_0
+      (trace (fun t => t = 730179) (fun t => t = 730181) (fun t => t = 730181)
+        (fun _ => False) (fun t => t = 730181)) 730179 := by
+  rw [effectiveEventExactForAnyInterpretation]
+  intro rule
+  obtain ⟨_, _, _, _, _, _, completed⟩ :=
+    rule.2 ⟨by decide, by decide⟩ ⟨rfl, (by decide : ¬ ((730179 : Nat) = 730181))⟩
+      730181 (by decide) rfl
+  exact completed
+
+theorem effectiveEventRejectsOrdinalZero :
+    ¬ Candidate0000.qualifiedLegalFormula_0 (toy (fun _ _ => True)) 0 := by
+  rw [effectiveEventExactForAnyInterpretation]
+  intro rule
+  exact (by decide : ¬ ((1 : Nat) ≤ 0)) rule.1
+
+#print axioms effectiveEventExactForAnyInterpretation
+#print axioms effectiveEventBeforeDateWithLaterTrigger
+#print axioms effectiveEventInclusiveAtDateAndTriggerPlusFour
+#print axioms effectiveEventRejectsOneDayLate
+#print axioms effectiveEventRejectsPreTriggerResponse
+#print axioms effectiveEventIgnoresPreOriginTrigger
+#print axioms effectiveEventOriginWaiverSuppressesLaterTrigger
+#print axioms effectiveEventTriggerOnlyWaiverDoesNotChangeOrigin
+#print axioms effectiveEventRejectsOrdinalZero
+
+end EffectiveEventAudit
+'''
+
+
+_FALSE_EVENT_DEADLINE = """
+namespace EffectiveEventAudit
+
+theorem falseEffectiveEventAcceptsLate :
+    Candidate0000.qualifiedLegalFormula_0
+      (trace (fun t => t = 730179) (fun _ => False) (fun t => t = 730181)
+        (fun t => t = 730186) (fun t => t = 730181)) 730179 := by
+  rw [effectiveEventExactForAnyInterpretation]
+  refine ⟨by decide, ?_⟩
+  intro _ _ trigger _ occurrence
+  change trigger = 730181 at occurrence
+  subst trigger
+  exact ⟨rfl, rfl, rfl, 730186, by decide, by decide, rfl⟩
+
+end EffectiveEventAudit
+"""
+
+
+@pytest.mark.parametrize("false_claim", [False, True], ids=["nine-witnesses", "one-day-late-refused"])
+def test_real_lake_typed_calendar_event_and_activation(tmp_path, false_claim):
+    import re
+
+    from ipfs_datasets_py.logic.autoformal.legal_pilot_lake import _installed_toolchain
+    from ipfs_datasets_py.logic.backends.process import ToolRunLimits, ToolRunRequest
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    lake = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
+    if not lake:
+        pytest.skip("set explicit installed Lake executable")
+    toolchain = "leanprover/lean4:v4.34.1"
+    row = effective_calendar_candidate(_COMPOSED_SOURCE)
+    preparation = gate.prepare_qualified_legal(
+        [{"candidate": row, "interpretation": _composed_declaration(row)}], toolchain=toolchain)
+    gate.validate_preparation(preparation)
+    files = dict(preparation.files)
+    files["lakefile.toml"] += '\n[[lean_lib]]\nname = "audit"\nroots = ["EffectiveEventAudit"]\n'
+    files["EffectiveEventAudit.lean"] = _EFFECTIVE_EVENT_LEAN_WITNESSES + (_FALSE_EVENT_DEADLINE if false_claim else "")
+    modules = ("LegalCalendar.Prelude", "LegalCalendar.Candidate0000", "LegalCalendar", "EffectiveEventAudit")
+    paths = tuple(".lake/build/lib/lean/" + name.replace(".", "/") + ".olean" for name in modules)
+    executable, binaries, versions = _installed_toolchain(lake, toolchain)
+    owner = ResourceAdmittedToolRunner(cpu_slots=1, child_process_slots=4, workspace_root=tmp_path / "worker")
+    result = owner.run(ToolRunRequest(argv=(str(executable), "build", "audit"),
+        input_files=files, output_paths=paths, environment={"ELAN_TOOLCHAIN": toolchain, "LEAN_NUM_THREADS": "1"},
+        limits=ToolRunLimits(timeout_seconds=45, cpu_seconds=40, resident_memory_bytes=2 * 1024**3,
+            max_output_bytes=262_144, max_input_bytes=1024**2, max_workspace_bytes=64 * 1024**2,
+            max_output_files=4), owned_process_observation=True))
+    terminal = result.to_dict()
+    terminal.update(binaries=binaries, version_probes=versions,
+                    input_sha256={key: hashlib.sha256(body.encode()).hexdigest() for key, body in files.items()},
+                    output_files={key: hashlib.sha256(body).hexdigest() for key, body in result.output_files.items()})
+    (tmp_path / "effective-event-terminal.json").write_text(json.dumps(terminal, sort_keys=True, indent=2) + "\n")
+    assert not result.output_truncated and not result.timed_out and result.workspace_cleaned
+    lifecycle = result.native_lifecycle
+    assert lifecycle.leader_reaped and lifecycle.cleanup_confirmed
+    assert not lifecycle.remaining_group_members and not lifecycle.remaining_tracked_descendants
+    assert all(hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest for path, digest in binaries.items())
+    gate.validate_preparation(preparation)
+    if false_claim:
+        assert result.returncode == 1
+        assert "EffectiveEventAudit.lean:" in result.stdout
+        assert "730186 ≤ 730181 + 4" in result.stdout
+        assert "decide" in result.stdout
+        return
+    assert result.ok, result.stdout + result.stderr
+    assert set(result.output_files) == set(paths)
+    names = re.findall(r"^#print axioms (\w+)$", _EFFECTIVE_EVENT_LEAN_WITNESSES, re.MULTILINE)
+    assert len(set(names)) == len(names) == 9
+    for theorem in names:
+        matches = re.findall(rf"'(?:EffectiveEventAudit\.)?{theorem}' ([^\r\n]+)", result.stdout)
+        assert matches == ["does not depend on any axioms"], result.stdout
+
+
+@pytest.mark.parametrize("facet", ["Conditions", "Exceptions"])
+@pytest.mark.parametrize("deadline", ["", "; " + _COMPOSED_EVENT])
+@pytest.mark.parametrize("opaque", [
+    'within 4 calendar days after event "report_filed"',
+    'within 4 business days after event "report_filed"',
+    'on or before instant "deadline"',
+])
+def test_typed_calendar_event_refuses_a_deadline_hidden_as_an_opaque_qualifier(facet, deadline, opaque):
+    source = (_EFFECTIVE_NORM + f" {facet}: {json.dumps(opaque)}."
+              + f" Temporal: {_EFFECTIVE_LITERAL}{deadline}.")
+    with pytest.raises(ValueError, match="typed deadline.*opaque qualifier"):
+        effective_calendar_candidate(source)
