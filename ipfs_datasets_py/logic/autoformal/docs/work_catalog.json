@@ -373,7 +373,9 @@
         "prepare_additional_modals",
         "local_term_contexts",
         "build_modal_extensions",
-        "local_modal_extensions"
+        "local_modal_extensions",
+        "prepare_enumerations",
+        "build_enumeration_corpus"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -462,7 +464,8 @@
         "list_structure",
         "list_boundaries",
         "nested_root",
-        "modal_segment"
+        "modal_segment",
+        "enumeration_boundaries"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_uslm.py"
@@ -621,7 +624,9 @@
         "meaning_proofs",
         "modal_options",
         "coordination_observations",
-        "modal_remainder_proofs"
+        "modal_remainder_proofs",
+        "enumeration_programs",
+        "enumeration_proofs"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

@@ -2745,10 +2745,11 @@ def _list_bits(model, program, arity):
     return not active or outcome, active
 
 
-def _list_trials(records, programs, arity, models, assumptions):
-    """Use the actual native and typed trees of all options, even when a surface has nine."""
-    names = [p[3]+"/"+p[2] for p in programs]
-    require(2 <= len(names) <= 9 and len(names) == len(set(names)), "invalid comparison")
+def _list_trials(records, programs, arity, models, assumptions, *, multiple_joins=False):
+    """Use both syntax trees. Separate alternative joins when an operator is unstated."""
+    names = [p[3]+"/"+p[2]+("/"+p[4] if multiple_joins and p[4] else "") for p in programs]
+    limit = 18 if multiple_joins else 9
+    require(2 <= len(names) <= limit and len(names) == len(set(names)), "invalid comparison")
     roster = [records[p] for p in programs]
     predicates = {role["symbol"]: ["Object"] for rec in roster for role in rec["request"]["argument_roles"]}
     observations = []
@@ -2821,7 +2822,7 @@ def _list_profiles(family, n):
                         "to the remaining items at both points. Vary its position and orientation.")
 
 
-def list_contrasts(records, groups):
+def list_contrasts(records, groups, *, multiple_joins=False):
     """Reuse observations by exact ordered formula tuple. Never pool distinct assumptions."""
     counts, responses, models, bindings = Counter(), {}, {}, {}
     demand = Counter()
@@ -2837,7 +2838,7 @@ def list_contrasts(records, groups):
             if label not in models:
                 models[label] = {"assumptions": assumptions, "frames": list(_list_models(family, n, profile))}
             frames = models[label]["frames"]
-            trials = _list_trials(records, options, n, frames, assumptions)
+            trials = _list_trials(records, options, n, frames, assumptions, multiple_joins=multiple_joins)
             pairs = trials["pairs"]
             if family == "definition":
                 evidence = _membership_support(frames, trials)
@@ -2970,6 +2971,14 @@ def list_semantics_source(records):
         lines.append("def "+group+" : Array String := #["+ ", ".join(labels)+"]\n")
     require(groups, "empty semantics")
     lines.append("def identifiers : Array String := "+" ++ ".join(groups)+"\n")
+    _class_witness_proofs(lines, values, records)
+    source = "".join(lines)
+    targets = {"USCodeCoordination."+t: "USCodeCoordination.lean"
+               for t in re.findall(r"^theorem (\w+)", source, re.M)}
+    return (source+"\nend USCodeCoordination\n"+"".join("#print axioms "+t+"\n" for t in targets), targets)
+
+
+def _class_witness_proofs(lines, values, records):
     for p, rec in values:
         if p[0] != "definition" or p[2] != "union":
             continue
@@ -3009,11 +3018,6 @@ theorem {prefix}Open :
   ⟨{force} (witness true) _ {u}.supportedBody rfl rfl,
    openHead (witness true) _ {v}.supportedBody rfl rfl⟩
 """)
-    source = "".join(lines)
-    targets = {"USCodeCoordination."+t: "USCodeCoordination.lean"
-               for t in re.findall(r"^theorem (\w+)", source, re.M)}
-    return (source+"\nend USCodeCoordination\n"+"".join("#print axioms "+t+"\n" for t in targets), targets)
-
 
 
 def _operand_bits(rule, names, truth, universe, head, present):
@@ -3121,26 +3125,35 @@ def local_connective(n, join):
 
 def branch_templates(demands, parents, *, toolchain, template_sources):
     """Reuse verified schemes by exact ordered program, checking only the additional signatures."""
+    return _extend_list_proofs(demands,parents,toolchain=toolchain,template_sources=template_sources)
+
+
+def _extend_list_proofs(demands,parents,*,toolchain,template_sources,enumerations=False):
     import re
     require(demands and all(type(n) is int and n > 0 for n in demands.values()), "empty branch demand")
     catalog = sorted(parents.items(), key=lambda t:t[1]["index"])
     require(all(j == r["index"] and r["program"] == list(key) for j,(key,r) in enumerate(catalog)),
             "misindexed parent template")
     added = sorted(set(demands) - set(parents))
-    require(0 < len(added) <= 4096, "invalid additional templates")
+    require((added or enumerations) and len(added)<=4096, "invalid additional templates")
     records = {p:r for p,r in catalog if p in demands}
     reserved = {r["instance"] for r in parents.values()}
-    targets, lines = {}, ["import USCode\nimport USCodeScoped\n"]
+    module = "USCodeEnumerations" if enumerations else "USCodeBranches"
+    dependency = "USCodeConjunctions" if enumerations else "USCodeScoped"
+    targets, lines = {}, ["import USCode\nimport "+dependency+"\n"]
     for j,p in enumerate(added, len(parents)):
         code, paths, record = _list_formula(j, _list_request(p), p, toolchain, template_sources)
         require(record["instance"] not in reserved and len(paths) == 7 and not targets.keys() & set(paths),
                 "non-unique branch proof")
         reserved.add(record["instance"])
         records[p] = record
-        targets.update(dict.fromkeys(paths,"USCodeBranches.lean"))
+        targets.update(dict.fromkeys(paths,module+".lean"))
         lines.append(code)
-    lines.append("\nnamespace USCodeBranches\nopen LegalRelationalAstPreservation\n")
-    bodies, names = ["USCodeLists.formulas"], ["USCodeCoordination.identifiers"]
+    lines.append("\nnamespace "+module+"\nopen LegalRelationalAstPreservation\n")
+    if enumerations:
+        bodies,names = ["USCodeBranches.terms"],["USCodeBranches.labels"]
+    else:
+        bodies,names = ["USCodeLists.formulas"],["USCodeCoordination.identifiers"]
     for start in range(0,len(added),24):
         part = added[start:start+24]
         labels = [":".join(map(str,p)) for p in part]
@@ -3151,7 +3164,7 @@ def branch_templates(demands, parents, *, toolchain, template_sources):
                      ",\n    ".join(records[p]["instance"]+".typedNativeAst" for p in part)+"]\n")
         lines.append("def "+names[-1]+" : Array String := #["+ ", ".join(map(json.dumps,labels)) +"]\n")
     lines.append("def terms : Array RelationalFOL := "+" ++ ".join(bodies)+"\n")
-    lines.append("def labels : Array String := "+" ++ ".join(names)+"\nend USCodeBranches\n")
+    lines.append("def labels : Array String := "+" ++ ".join(names)+"\nend "+module+"\n")
     require(records.keys() == demands.keys(), "missing branch alternative")
     return "".join(lines), targets, records
 
@@ -4069,3 +4082,82 @@ theorem separatedGuards {P A B : Prop} (disjoint : A → ¬ B)
     more = {module+"."+name:module+".lean" for name in re.findall(r"^theorem (\w+)",tail,re.M)}
     paths.update(more)
     return (code+tail+"\nend "+module+"\n"+"".join("#print axioms "+k+"\n" for k in more),paths,records)
+
+
+def enumeration_programs(row, *, control=False):
+    """Distinct choices in source order, without charging join-insensitive templates twice."""
+    n=len(row["children"])
+    p=row["program"]
+    joins=row["connector_options"]
+    require(len(row["pieces"])==1+n+bool(row["continuation"]) and
+            row["status"] in ("group","hypothesis") and 2<=n<=61 and
+            joins==([row["connective"]] if row["connective"] else ["and","or"]) and
+            (row["status"]=="group")== (row["mapping"]=="group"),"wrong enumeration arity or reading")
+    if row["mapping"] in ("group","description"):
+        require(p["family"]=="definition" and p["variants"]==["collective","union","intersection"]
+                and p["readings"]==[p["mode"]],"unexpected class mapping")
+    if row["mapping"]=="group":
+        require(p["mode"]=="equivalence" and "head" not in p,"named opaque group")
+    if control:
+        require(len(joins)==1,"cannot reverse a silent connector")
+        joins=["and" if joins==["or"] else "or"]
+    return tuple(dict.fromkeys(q for j in joins for q in list_programs(
+        dict(row,status="hypothesis",connective=j,pieces=row["pieces"][:1+n]))))
+
+
+def enumeration_proofs(demands,parents,*,toolchain,template_sources,flat_count):
+    """Extend the exact existing definition and deontic syntax catalogue. Scope is an explicit assumption."""
+    import re
+
+    code,targets,records=_extend_list_proofs(demands,parents,toolchain=toolchain,
+                                           template_sources=template_sources,enumerations=True)
+    for k,v in records.items():
+        require(sha(_list_request(k))==v["request_sha256"] and list(k)==v["program"],
+                "enumeration template request changed")
+    lines=[r'''
+namespace USCodeEnumerations
+open USCodeLists USCodeCoordination LegalRelationalAstPreservation
+set_option autoImplicit false
+
+def data : String := include_str "enumerations.tsv"
+
+-- All readings are conditional on a mapping of the words to predicates.
+-- A silent connector admits testing both joins, without asserting either one.
+def Tested (live : Prop) (f : Facts) (p : RelationalFOL) : Prop :=
+  live → holds f p
+
+theorem off {live : Prop} (h : ¬live) (f : Facts) (p : RelationalFOL) :
+    Tested live f p := fun z => False.elim (h z)
+
+theorem compared {live : Prop} (h : live) (f : Facts) (p : RelationalFOL) :
+    Tested live f p ↔ holds f p := ⟨fun z => z h, fun z _ => z⟩
+
+theorem both {live : Prop} (f : Facts) (p q : RelationalFOL)
+    (hp : supported p) (hq : supported q)
+    (xp : evaluate f p 0 = true) (xq : evaluate f q 0 = true) :
+    Tested live f p ∧ Tested live f q :=
+  ⟨fun _ => (coexist f p q hp hq xp xq).1, fun _ => (coexist f p q hp hq xp xq).2⟩
+
+theorem differ {live : Prop} (h : live) (f : Facts) (p q : RelationalFOL)
+    (hp : supported p) (hq : supported q)
+    (xp : evaluate f p 0 = true) (xq : evaluate f q 0 = false) :
+    Tested live f p ∧ ¬ Tested live f q :=
+  ⟨fun _ => (separates f p q hp hq xp xq).1, fun z => (separates f p q hp hq xp xq).2 (z h)⟩
+
+theorem incompatible {live : Prop} (h : live) (f : Facts) (p q : RelationalFOL)
+    (x : ∀ b : Bool, holds {f with head := b} p ↔ b = true)
+    (y : ∀ b : Bool, holds {f with head := b} q ↔ b = false) :
+    ∀ b : Bool, ¬ (Tested live {f with head := b} p ∧ Tested live {f with head := b} q) :=
+  fun b z => (oppositeSupports f p q x y).2.2 b ⟨z.1 h,z.2 h⟩
+''']
+    # The flat module already has witnesses for its union signatures. Nested imports
+    # may have only the subexpression, without the corresponding membership theorem.
+    require(type(flat_count) is int and 0 < flat_count <= len(parents),"unknown flat catalogue")
+    missing=[(p,v) for p,v in sorted(records.items()) if p[0]=="definition" and p[2]=="union"
+             and (p not in parents or parents[p]["index"]>=flat_count)]
+    _class_witness_proofs(lines,missing,records)
+    body="".join(lines)
+    names=["USCodeEnumerations."+name for name in re.findall(r"^theorem (\w+)",body,re.M)]
+    require(len(set(names))==len(names)>0 and targets.keys().isdisjoint(names),"repeated enumeration theorem")
+    targets.update(dict.fromkeys(names,"USCodeEnumerations.lean"))
+    return code+body+"\nend USCodeEnumerations\n"+"".join("#print axioms "+name+"\n" for name in names), targets, records

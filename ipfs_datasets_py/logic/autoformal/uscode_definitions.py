@@ -2252,7 +2252,7 @@ def _list_occurrence(ctx, outline, material, heads, at):
     return _list_details(u.list_structure(ctx, outline, material), material, heads, at)
 
 
-def _list_details(item, material, heads, at):
+def _list_details(item, material, heads, at, *, reading=None):
     """Share original source and glossary checks across connected and nested outlines."""
     from . import legal_flat_scope_dependencies_v3 as flat
 
@@ -2293,7 +2293,7 @@ def _list_details(item, material, heads, at):
                     references=len(refs["references"]) if refs else 0,
                     index_sha256=sha(wire(refs)) if refs else None)
         links.append(link)
-    options = _list_sense(item, material, heads, at)
+    options = _list_sense(item, material, heads, at) if reading is None else reading
     if options.get("prefix"):
         warnings.add("shared_prefix")
         if options["prefix"].startswith(","):
@@ -2323,7 +2323,7 @@ def _joint_section(links):
         a[k][1] <= b[k][0] for a, b in zip(links, links[1:]) for k in ("char_span", "utf8_span")))
 
 
-def _list_inputs(directory, crosswalk, bodies, navigation, *, nested=False, inventory_sha256,
+def _list_inputs(directory, crosswalk, bodies, navigation, *, nested=False, enumerations=False, inventory_sha256,
                  crosswalk_sha256, bodies_sha256, navigation_sha256):
     from . import corpus_index as index
 
@@ -2355,7 +2355,13 @@ def _list_inputs(directory, crosswalk, bodies, navigation, *, nested=False, inve
             if ctx.row["container"] == "chapeau":
                 total += 1
                 original = _list_occurrence(ctx, outline, material, heads, labels)
-                if not nested:
+                if enumerations:
+                    require(not nested, "use a single outline profile")
+                    child = None
+                    if original["status"]!="hypothesis" and original["gap"]!="nested_children":
+                        child = _enumeration_occurrence(ctx, outline, material, heads, labels, original)
+                    yield original, material, child
+                elif not nested:
                     yield original, material
                 else:
                     child = None
@@ -5316,3 +5322,549 @@ def local_modal_extensions(*,extensions,extensions_sha256,additional,additional_
                 index[item["source"]]=item
     require(len(index)==data["counts"]["profile:coordination"]>0,"lost action observation")
     return receipt,inputs,exe,records,groups,profiles,index
+
+
+_ENUM_SCHEMA = "legal-uslm-enumeration/v1"
+_ENUM_START = re.compile(r"^(if|when|unless|except when|except where|provided that)\b", re.I)
+_ENUM_DESCRIPTION = re.compile(
+    r"\b(does not include|do not include|does not apply to|do not apply to|is not|are not|"
+    r"means|mean|includes|include|applies to|apply to|consists of|consist of|is|are)\b", re.I)
+_ENUM_MEASURES = re.compile(
+    r"\b(?:sum|total|aggregate|amount|excess|lesser|greater|larger|smaller|difference|"
+    r"number|product|average|maximum|minimum) (?:of|by|between)$", re.I)
+_ENUM_EXCLUDE = ("does not include","do not include","does not apply to","do not apply to","is not","are not")
+_ENUM_EXTENT = ("means","mean","consists of","consist of","is","are")
+
+
+def _enumeration_description(s):
+    """A bare subject is not automatically a definition or the name of an authority."""
+    from . import legal_flat_scope_dependencies_v3 as flat
+    protected, reasons = flat._protect(s)
+    if reasons or _CUE.search(s):
+        return None
+    masked = flat._mask(s, protected)
+    cues = list(_ENUM_DESCRIPTION.finditer(masked))
+    if len(cues) != 1 or flat.MODAL.search(masked):
+        return None
+    m, = cues
+    a,b = m.span()
+    name = s[:a].rstrip()
+    word = m[0].lower()
+    prefix = s[b:]
+    if (not name or s[len(name):a]!=" " or (prefix and not prefix.startswith(" "))
+            or re.search(r'\b(no|none|not|neither|nothing|nor|except|unless|if|when|only|without|never)\b',
+                         masked, re.I) and
+            re.search(r'\b(no|none|not|neither|nothing|nor|except|unless|if|when|only|without|never)\b',
+                      masked[:a]+masked[b:], re.I)):
+        return None
+    # "is to", "is required" and restrictive "apply only" need separate logic.
+    if prefix and (word in ("is","are","is not","are not") or
+                   re.match(r" (?:not|never|only|unless|except|either)\b",prefix,re.I)):
+        return None
+    mode = "exclusion" if word in _ENUM_EXCLUDE else "equivalence" if word in _ENUM_EXTENT else "inclusion"
+    return dict(family="definition", mode=mode, head=_span(s,0,len(name)), cue=_span(s,a,b),
+                prefix=prefix, readings=[mode], variants=["collective","union","intersection"])
+
+
+def _continuation_rule(s,t):
+    """A preceding list can supply the explicit condition of a following duty."""
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_relational_contrast as contrast
+    protected,reasons=flat._protect(s)
+    masked=flat._mask(s,protected)
+    if reasons or flat.MODAL.search(masked):
+        return None
+    marker=_ENUM_START.match(masked)
+    if not marker or flat.QUALIFIER.search(masked,marker.end()):
+        return None
+    # Offsets of the subject and modal remain local to the actual continuation.
+    preamble=re.match(r"(?i:then) ",t)
+    start=preamble.end() if preamble else 0
+    body=t[start:]
+    out=list_lead(body)
+    if (out.get("family")!="modal" or not out["prefix"].strip(" ,") or
+            flat.QUALIFIER.search(body) or ". " in body):
+        return None
+    for k in ("subject","cue"):
+        item=out[k]
+        out[k]=_span(t,item["char_start"]+start,item["char_end"]+start)
+    out.update(family="qualified",marker=_span(s,*marker.span()),variants=list(contrast._SCOPE_VARIANTS),
+               qualifier="exception" if marker[1].lower().startswith(("unless","except")) else "condition",
+               condition_stem=s[marker.end():],preamble=t[:start])
+    return out
+
+
+def _enumeration_reading(item, material, heads, labels):
+    from . import corpus_index as index
+
+    def stem(k):
+        return material[item["pieces"][k]["block"]][0].row["text"][:item["pieces"][k]["stop"][0]]
+    s = stem(0)
+    if _ENUM_MEASURES.search(s):
+        return "aggregate", None
+    first = _list_sense(item,material,heads,labels)
+    if "gap" not in first:
+        return "intro",first
+    if first["gap"]=="missing_modal":
+        if item["continuation"]:
+            out=_continuation_rule(s,stem(-1))
+            if out:
+                left=out["subject"]
+                out["nominations"]=index._modal_candidates(
+                    (None,)*5+(left["char_start"],0,"",left["text"]),
+                    material[item["continuation"]][3],heads,labels)
+                return "continuation",out
+        desc=_enumeration_description(s)
+        if desc:
+            return "description",desc
+    return first["gap"], None
+
+
+def _enumeration_occurrence(ctx, outline, material, heads, labels, original):
+    """Retain structural alternatives separately when the rule or inherited scope is unknown."""
+    from . import legal_relational_contrast as contrast
+
+    row = u.list_structure(ctx,outline,material,enumeration=True)
+    require(original.get("gap") and original["id"]==row["id"],"different enumeration introduction")
+    row.update(prior_gap=original["gap"], prior_sha256=sha(wire(original)), **_LIMITS)
+    if row["status"]=="open":
+        return row
+    n=len(row["children"])
+    require(len(row["pieces"])==1+n+bool(row["continuation"]), "lost enumeration block")
+    if n>61:
+        return dict(row,status="open",gap="signature_bound")
+    method, reading = _enumeration_reading(row,material,heads,labels)
+    if reading is None:
+        reading=dict(family="definition",mode="equivalence",readings=["equivalence"],
+                     variants=["collective","union","intersection"],prefix="")
+        row.update(gap=method)
+        method="group"
+    row["mapping"]=method
+    row["connector_options"]=[row["connective"]] if row["connective"] else ["and","or"]
+    row=_list_details(row,material,heads,labels,reading=reading)
+    pending=set(row["warnings"])
+    pending.update(("outer_context","item_mapping"))
+    if not row["connective"]:
+        pending.add("unstated_connective")
+    if row["pieces"][0]["suffix"].strip() not in ("—","-",":"):
+        pending.add("unmarked_intro")
+    if row["pieces"][n]["suffix"].strip()!=".":
+        pending.add("inherited_ending")
+    if row["continuation"]:
+        pending.add("assumed_condition" if method=="continuation" else "unresolved_continuation")
+    if method=="description":
+        pending.add("descriptive_extension")
+    if method=="group":
+        pending.add("no_outer_rule")
+        row["status"]="group"
+    row.update(warnings=sorted(pending),programs=[list(p) for p in contrast.enumeration_programs(row)])
+    return row
+
+
+def _enumeration_sources(*,lists,lists_sha256,inventory,crosswalk,bodies,navigation,
+                         inventory_sha256,crosswalk_sha256,bodies_sha256,navigation_sha256):
+    pins=dict(inventory_sha256=inventory_sha256,crosswalk_sha256=crosswalk_sha256,
+              bodies_sha256=bodies_sha256,navigation_sha256=navigation_sha256)
+    manifest,rows=_list_records(lists,lists_sha256)
+    require(all(manifest[k]==v for k,v in pins.items()),"different enumeration source")
+    sequence=_list_inputs(inventory,crosswalk,bodies,navigation,enumerations=True,**pins)
+    for (base,material,r),prior in zip(sequence,rows,strict=True):
+        require(wire(base)==wire(prior),"altered original enumeration")
+        if prior["status"]!="hypothesis" and prior["gap"]!="nested_children":
+            require(r and r["id"]==prior["id"],"missing enumeration")
+            yield r,material
+        else:
+            require(r is None,"unexpected enumeration")
+
+
+def _enumeration_coverage(row, counts, assignments, groups):
+    from . import legal_relational_contrast as contrast
+    counts["enrolled"]+=1
+    state=row["status"]
+    require(all(row[k] is False for k in _LIMITS) and state in ("open","group","hypothesis"),
+            "invalid enumeration status")
+    counts[state]+=1
+    counts["prior:"+row["prior_gap"]]+=1
+    if state!="hypothesis":
+        counts["gap:"+row["gap"]]+=1
+    if state=="open":
+        require("program" not in row and "programs" not in row,"unexpected partial program")
+        return
+    options=contrast.enumeration_programs(row)
+    require(row["programs"]==[list(p) for p in options] and len(options)==len(set(options)),
+            "missing enumeration reading")
+    groups[options]+=1
+    kind=row["mapping"]
+    counts["mapping:"+kind]+=1
+    counts["warning:tail"]+=int(bool(row["continuation"]))
+    counts[state+":unstated"]+=int(not row["connective"])
+    counts[state+":uses"]+=len(options)
+    counts[state+":items"]+=len(row["children"])
+    counts[state+":max_items"]=max(len(row["children"]),counts[state+":max_items"])
+    if state=="hypothesis":
+        p=row["program"]
+        counts["rule:"+p["family"]]+=1
+        counts["rule:"+p["family"]+":"+p["mode"]]+=1
+        counts["rule:nominated_terms"]+=len(p.get("nominations",()))
+        counts["warning:surroundings"]+=int(bool(row["surroundings"]))
+    for q in row["pieces"]:
+        # A sibling included only to record an unresolved dependency is not attached.
+        tag="tail" if q["block"]==row["continuation"] and kind!="continuation" else kind
+        key=(row["member"],q["block"])
+        require(key not in assignments, "overlap in flat residual")
+        assignments[key]=tag
+
+
+def _enumeration_blocks(additional, additional_sha256, source, assignments, counts):
+    """Relate the distinct block union to the previous observation, including every blank and gap."""
+    m=_pinned_json(additional/"manifest.json",additional_sha256)
+    require(m["schema"]==_MODAL_REMAINDER and all(m[k] is False for k in _LIMITS) and
+            all(m[k]==v for k,v in _tree_pins(source).items()), "unrelated coverage inventory")
+    path=additional/"blocks.tsv"
+    require(file_sha(path)==m["files"]["blocks.tsv"],"old coverage changed")
+    manifest=u.open_inventory(source["inventory"],manifest_sha256=source["inventory_sha256"])
+    with path.open("rb") as stream:
+        for entry in manifest["members"]:
+            for b in range(1,entry["counts"].get("blocks",0)+1):
+                member,number,prior,old,more,events=stream.readline().decode().removesuffix("\n").split("\t")
+                require(member==entry["member"] and str(b)==number and old.isdigit() and more.isdigit(),
+                        "unbound block ledger")
+                was=bool(prior or int(more))
+                tag=assignments.pop((member,b),"")
+                new=tag in ("description","continuation","intro")
+                require(events or not (tag or was), "blank enumeration member")
+                counts["blocks"]+=1
+                counts["blank"]+=int(not events)
+                counts["previous_blocks"]+=int(was)
+                counts["attached_blocks"]+=int(was or new)
+                counts["untouched_nonempty"]+=int(bool(events) and not (was or new))
+                counts["gained"]+=int(new and not was)
+                counts["overlap"]+=int(new and was)
+                if tag:
+                    counts["blocks:"+tag]+=1
+                    counts["unattached:"+tag]+=int(not was and not new)
+                    counts["gained:"+tag]+=int(new and not was)
+                yield _tsv(member,b,int(was),tag,int(was or new),int(not events))
+        require(not stream.read(1) and not assignments and file_sha(path)==m["files"]["blocks.tsv"]
+                and counts["blocks"]==m["counts"]["blocks"] and counts["previous_blocks"]==m["counts"]["attached_blocks"]
+                and counts["blocks"]==counts["attached_blocks"]+counts["untouched_nonempty"]+counts["blank"]
+                and counts["gained"]+counts["untouched_nonempty"]==m["counts"]["untouched_nonempty"],
+                "incomplete enumeration coverage")
+
+
+def _enumeration_demand(groups):
+    return [{"programs":[list(p) for p in programs],"uses":n} for programs,n in sorted(groups.items())]
+
+
+def prepare_enumerations(*,additional,additional_sha256,out,**source):
+    """Rescan missed lists. Store every response and separately account for unbound list groupings."""
+    from . import corpus_index as index, legal_flat_scope_dependencies_v3 as flat, legal_relational_contrast as contrast
+
+    out.mkdir(parents=True,exist_ok=False)
+    counts,assignments,groups=Counter(),{},Counter()
+    with (out/"inventory.jsonl").open("xb") as stream:
+        for row,_ in _enumeration_sources(**source):
+            _enumeration_coverage(row,counts,assignments,groups)
+            stream.write(wire(row))
+    with (out/"blocks.tsv").open("xb") as stream:
+        stream.writelines(_enumeration_blocks(additional,additional_sha256,source,assignments,counts))
+    require(counts["enrolled"]==counts["group"]+counts["hypothesis"]+counts["open"] and
+            sum(groups.values())==counts["group"]+counts["hypothesis"],"missing enumerations")
+    (out/"groups.json").write_bytes(wire(_enumeration_demand(groups)))
+    result={"schema":_ENUM_SCHEMA,**_LIMITS,**_tree_pins(source),"additional_sha256":additional_sha256,
+            "counts":counts,"files":{k:file_sha(out/k) for k in ("inventory.jsonl","blocks.tsv","groups.json")},
+            "producer":file_sha(Path(__file__)),
+            "dependencies":{m.__name__:file_sha(Path(m.__file__)) for m in (u,index,flat,contrast)},
+            "scope":"An anonymous grouping and an unresolved continuation provide no new rule coverage. "
+                    "A candidate assumes predicate identity, context, scope and applicability. "
+                    "Each source part and every candidate connector remain distinct."}
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+_ENUM_READBACK = _LIST_READBACK.split("def recoverRow")[0].replace(
+    "import USCodeCoordination","import USCodeEnumerations").replace(
+    "formulas.size","USCodeEnumerations.terms.size").replace(
+    "← formulas[id]?","← USCodeEnumerations.terms[id]?").replace(
+    "xs.length ≤ 9","xs.length ≤ 18") + r'''
+open USCodeEnumerations
+
+def recoverDescription (s : String) (a b c d e f : Nat) : Option Lead := do
+  guard (a == 0 && b > 0 && c == b+1 && sliceRole s b c == " " && c < d && d ≤ s.length &&
+         e == 0 && f == 0)
+  let cue := (sliceRole s c d).toLower
+  let mode ← match cue with
+    | "is" | "are" | "consists of" | "consist of" | "means" | "mean" => some "equivalence"
+    | "includes" | "include" | "applies to" | "apply to" => some "inclusion"
+    | "does not include" | "do not include" | "does not apply to" | "do not apply to"
+    | "is not" | "are not" => some "exclusion"
+    | _ => none
+  return ⟨"definition",mode,"",[mode],["collective","union","intersection"],(s.drop d).toString⟩
+
+def recoverPost (s t : String) (a b c d e f : Nat) : Option Lead := do
+  guard (a < b && b+1 == c && sliceRole t b c == " " && c < d && d < t.length &&
+         e == 0 && f > 0 && f ≤ s.length && (a == 0 || (t.take a).toString.toLower == "then "))
+  let (m,mode) ← decodeMode (sliceRole t a b) (sliceRole t c d)
+  let q ← USCodeQualification.qualifierOf (sliceRole s e f)
+  let qual := match q with | .exception => "exception" | .condition => "condition"
+  let names := (alternatives m).map readingName
+  guard (!names.isEmpty)
+  return ⟨"qualified",mode,qual,names,["gate","conditional","joint"],(t.drop d).toString⟩
+
+def innerMarker (tail : String) : Option String := do
+  let word := tail.trimAsciiStart.toString
+  if ["",",",".",";"].contains word then return ""
+  if ["and","; and",", and",". and"].contains word then return "and"
+  if ["or","; or",", or",". or"].contains word then return "or"
+  none
+
+def lastMarker (tail : String) : Bool :=
+  let word := tail.trimAsciiStart.toString
+  let terms := ["and","or","but","plus","minus"]
+  let punctuation := [";",",","."]
+  word.isEmpty || terms.contains word || punctuation.contains word ||
+    punctuation.any (fun v => terms.any (fun w => word == v++" "++w))
+
+def recoverEnumeration (parts : Array Segment) (line : List String) : Option String := do
+  let "L" :: member :: base :: label :: ids :: sizes :: count :: method :: coordinates := line | none
+  let start ← base.toNat?
+  let n ← count.toNat?
+  let limits := (← (sizes.splitOn ",").mapM String.toNat?).toArray
+  let [a,b,c,d,e,f] ← coordinates.mapM String.toNat? | none
+  guard (2 ≤ n && n ≤ 61 && 0 < start && (limits.size == n+1 || limits.size == n+2))
+  let first ← parts[start-1]?
+  let top ← limits[0]?
+  let s := (first.words.take top).toString
+  let mut stem := ""
+  let mut leadIn := ""
+  let mut t := s
+  let mut tails := #[]
+  let mut segments := ""
+  for j in [:limits.size] do
+    let block ← parts[start+j-1]?
+    let stop ← limits[j]?
+    let text := (block.words.take stop).toString
+    let tail := (block.words.drop stop).toString
+    guard (block.owner == first.owner && first.owner != 0 && stop ≤ block.words.length &&
+      !text.isEmpty && !text.endsWith " " && !text.endsWith "," && !text.endsWith ";" && !text.endsWith "—")
+    if j == 0 then
+      guard (["","—",":","-"].contains tail.trimAsciiStart.toString)
+    else if j < n then
+      guard (block.node != first.node)
+      tails := tails.push (← innerMarker tail)
+    else
+      guard (lastMarker tail && (block.node == first.node) == (j > n))
+      if j > n && method == "continuation" then t := text
+    segments := segments ++ "\n" ++ String.intercalate "\t" ["B",s!"{member}:{start+j}",toString block.node,
+            toString block.owner,toString block.pos,toString block.bytePos,toString stop,
+            toString text.utf8ByteSize,text,tail]
+  let join ← tails.back?
+  guard (tails.all (fun w => w == "" || w == join))
+  let lead ← match method with
+    | "group" => do
+      guard ([a,b,c,d,e,f].all (· == 0))
+      some (⟨"definition","equivalence","",["equivalence"],["collective","union","intersection"],""⟩ : Lead)
+    | "intro" => recoverLead s a b c d e f
+    | "description" => recoverDescription s a b c d e f
+    | "continuation" => do
+      guard (limits.size == n+2)
+      recoverPost s t a b c d e f
+    | _ => none
+  if method == "continuation" then
+    stem := (s.drop f).toString
+    leadIn := (t.take a).toString
+  let joins := if join.isEmpty then ["and","or"] else [join]
+  let keys ← (← formulaIds ids).mapM fun i => USCodeEnumerations.labels[i]?
+  guard (keys == (joins.flatMap (lead.labels n)).eraseDups)
+  let out := String.intercalate "\t"
+    (["L",member++":"++base,label,ids,join,lead.family,lead.mode,lead.qual] ++
+     role t a b ++ role t c d ++ role s e f ++ [lead.wording,method,stem,leadIn])
+  return out ++ segments
+''' + _LIST_READBACK[_LIST_READBACK.index("def main"):].replace(
+    "identifiers.size == formulas.size","USCodeEnumerations.labels.size == USCodeEnumerations.terms.size").replace(
+    "USCodeCoordination.data","USCodeEnumerations.data").replace("recoverRow parts","recoverEnumeration parts")
+
+
+def _enumeration_line(row, material, group, indices):
+    from . import legal_relational_contrast as contrast
+    require(indices and len(set(indices))==len(indices)==len(contrast.enumeration_programs(row))
+            and row["mapping"] in ("group","intro","continuation","description"),
+            "invalid enumeration bindings")
+    line,read=_binding_rows(dict(row,connective=row["connective"] or ""),material,group,indices)
+    head,sep,payload=read.partition(b"\n")
+    require(sep and payload.count(b"\n")==len(row["pieces"]),"missing body line")
+    p=row["program"]
+    k=row["mapping"]
+    elements=line[:-1].split(b"\t")
+    return (b"\t".join(elements[:6])+b"\t"+_tsv(len(row["children"]),k,*[int(x) for x in elements[6:]]),
+            head+b"\t"+_tsv(k,p.get("condition_stem",""),p.get("preamble",""))+payload)
+
+
+def _enumeration_plans(directory,pin,local):
+    from . import legal_relational_contrast as contrast
+
+    header=_pinned_json(directory/"manifest.json",pin)
+    require(header["schema"]==_ENUM_SCHEMA and all(header[k] is False for k in _LIMITS)
+            and set(header["files"])=={"inventory.jsonl","blocks.tsv","groups.json"} and
+            all(header[k+"_sha256"]==local[k+"_sha256"] for k in
+                ("inventory","lists","crosswalk","navigation","bodies","additional")),
+            "incompatible enumeration inputs")
+    u._stage_checked_files(directory,header["files"],keep=False)
+    groups=_pinned_json(directory/"groups.json",header["files"]["groups.json"])
+    interpreted={tuple(map(tuple,r["programs"])):r["uses"] for r in groups}
+    require(groups==_enumeration_demand(interpreted) and sum(interpreted.values())==
+            header["counts"]["hypothesis"]+header["counts"]["group"], "different enumeration groups")
+    demands=Counter()
+    for sig,n in interpreted.items():
+        require(type(n) is int and n>0 and 3<=len(sig)<=18 and len(sig)==len(set(sig)) and
+                all(len(v)==6 and v[0] in ("modal","definition","qualified") for v in sig),
+                "wrong enumeration program")
+        demands.update({q:n for q in sig})
+    return header,interpreted,demands
+
+
+def _enumeration_library(demands,local):
+    from . import legal_relational_contrast as contrast
+    prior={}
+    for name in ("templates","branches"):
+        folder=local[name]
+        receipt=_pinned_json(folder/"receipt.json",local[name+"_sha256"])
+        inputs=(folder/"formulas.jsonl").read_bytes()
+        require(sha(inputs)==receipt["formulas_sha256"],"wrong enumeration proof library")
+        seen=set()
+        for line in inputs.split(b"\n"):
+            if not line:
+                continue
+            row=json.loads(line)
+            key=tuple(row["program"])
+            row.pop("uses")
+            require(key not in seen and (key not in prior or prior[key]==row),"inconsistent parent catalogue")
+            prior[key]=row
+            seen.add(key)
+        require(len(seen)==receipt["counts"]["templates"],"truncated proof library")
+        if name=="templates":
+            flat_count=len(prior)
+    inputs=_pinned_json(local["unified"]/"receipt.json",local["unified_sha256"])
+    shared=_pinned_json(local["unified"]/"templates"/"receipt.json",
+                        inputs["files"]["templates/receipt.json"])["sources"]
+    return contrast.enumeration_proofs(demands,prior,toolchain=local["toolchain"],
+            template_sources=shared,flat_count=flat_count),len(prior)
+
+
+_ENUM_CORPUS = "legal-uslm-enumeration-corpus/v1"
+
+
+def _enumeration_summary(programs, entry):
+    """Keep conflicts over a shared answer separate from disagreement on free truth assignments."""
+    profiles=entry["profiles"]
+    families={}
+    for name,e in profiles.items():
+        pairs=e["pairs"]
+        choices=tuple(tuple(q) for q in programs)
+        # Hold the operator and its scope fixed while switching just the shared connector.
+        pivots=[]
+        for i,q in enumerate(choices):
+            if q[4]!="and":
+                continue
+            flipped=(*q[:4],"or",q[5])
+            if flipped in choices:
+                wanted={e["hypotheses"][i],e["hypotheses"][choices.index(flipped)]}
+                pivot,=[p for p in pairs if set(p["alternatives"])==wanted]
+                pivots.append(pivot)
+        families[name]={
+            "compatible":bool(e["all_active_true"]),
+            "divergent":any(p["both_active_separation_witnessed"] for p in pairs),
+            "activation":any(p["activation_differs"] for p in pairs),
+            "opposing":bool(e.get("membership",{}).get("counts",{}).get("conflicting_contexts")),
+            "join_divergent":any(p["both_active_separation_witnessed"] for p in pivots),
+            "join_activation":any(p["activation_differs"] for p in pivots)}
+    return {k:any(v[k] for v in families.values()) for k in next(iter(families.values()))}
+
+
+def _enumeration_sweep(directory,header,groups,records,local,out):
+    """Check the input joins, aggregate counts and exact information carried by each interpretation."""
+    from . import legal_relational_contrast as contrast, corpus_index as index
+
+    summary,labels=contrast.list_contrasts(records,groups,multiple_joins=True)
+    status={s:_enumeration_summary(s,summary["groups"][i]) for s,i in labels.items()}
+    table,expected=bytearray(),bytearray()
+    for line,answer in _observation_rows(summary):
+        table.extend(line)
+        expected.extend(answer)
+    require(table.count(b"\n")==summary["counts"]["frames"],"wrong comparison count")
+    counts,assignments,demand,observed=Counter(),{},Counter(),Counter()
+    source={k:local[k] for name in ("inventory","lists","crosswalk","navigation","bodies")
+            for k in (name,name+"_sha256")}
+    with (directory/"inventory.jsonl").open("rb") as saved,(out/"links.jsonl").open("xb") as links:
+        for (r,material),stored in zip(_enumeration_sources(**source),saved,strict=True):
+            require(wire(r)==stored,"unbound enumeration or gap")
+            _enumeration_coverage(r,counts,assignments,demand)
+            if r["status"]=="open":
+                continue
+            sig=contrast.enumeration_programs(r)
+            name=labels[sig]
+            ids=[records[k]["index"] for k in sig]
+            require(all(ids==v["indices"] for v in summary["groups"][name]["profiles"].values()),
+                    "wrong enumeration options")
+            group=r["mapping"]
+            for field,flag in status[sig].items():
+                observed[group+":"+field]+=int(flag)
+                if group!="group":
+                    observed["hypothesis:"+field]+=int(flag)
+            observed["pieces"]+=len(r["pieces"])
+            observed["bindings"]+=1
+            line,answer=_enumeration_line(r,material,name,ids)
+            table.extend(line)
+            expected.extend(answer)
+            links.write(wire({"id":r["id"],"mapping":group,"group":name,"indices":ids,
+                "connector_options":r["connector_options"],"record_sha256":sha(stored),
+                "line_sha256":sha(line),"readback_sha256":sha(answer),"governing_scope_selected":False,
+                "outer_hypothesis":r["status"]=="hypothesis","meaning_selected":False}))
+    with (directory/"blocks.tsv").open("rb") as entries:
+        for row,prior in zip(_enumeration_blocks(local["additional"],local["additional_sha256"],source,
+                                                assignments,counts),entries,strict=True):
+            require(row==prior,"changed enumeration coverage")
+    require(counts==header["counts"] and groups==demand and observed["bindings"]==summary["counts"]["bindings"]
+            and observed["bindings"]+summary["counts"]["frames"]==table.count(b"\n")
+            and observed["pieces"]+table.count(b"\n")==expected.count(b"\n"),"incomplete enumeration readback")
+    u._stage_checked_files(directory,header["files"],keep=False)
+    observed["observed_rows"]=expected.count(b"\n")
+    observed["templates"]=len(records)
+    observed["comparisons"]=summary["counts"]["frames"]
+    observed["evaluations"]=summary["counts"]["observations"]
+    with (out/"formulas.jsonl").open("xb") as formulas:
+        for k,r in sorted(records.items(),key=lambda t:t[1]["index"]):
+            formulas.write(wire(index._formula_selector(k,r)))
+    (out/"comparisons.json").write_bytes(wire(summary))
+    (out/"enumerations.tsv").write_bytes(table)
+    files={k:file_sha(out/k) for k in ("links.jsonl","formulas.jsonl","comparisons.json","enumerations.tsv")}
+    return files,bytes(table),bytes(expected),observed
+
+
+def build_enumeration_corpus(*,enumerations,enumerations_sha256,out,**local):
+    """Extend the ordered library and check lexical bindings, scoped alternatives and executable truth tables."""
+    from . import legal_relational_contrast as contrast, corpus_index as index
+    from ..formalization.autoencoder import native_family_lean_emitters as emit
+
+    parent,inputs,exe,*_=local_modal_extensions(**local)
+    header,groups,demands=_enumeration_plans(enumerations,enumerations_sha256,local)
+    (code,paths,records),prior=_enumeration_library(demands,local)
+    out.mkdir(parents=True,exist_ok=False)
+    files,table,expected,counts=_enumeration_sweep(enumerations,header,groups,records,local,out)
+    counts["new_templates"]=sum(v["index"]>=prior for v in records.values())
+    counts["reused_templates"]=len(records)-counts["new_templates"]
+    imported=_import_local({**inputs,"enumerations.tsv":table},code,paths,executable=exe,
+                           binaries=parent["binaries"],module="USCodeEnumerations",out=out)
+    replay=(_compiled_replay(inputs,receipt=imported,script_source=_ENUM_READBACK,expected=expected,
+                             out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_ENUM_CORPUS,**_tree_pins(local),"enumerations_sha256":enumerations_sha256,
+            **_LIMITS,**imported,"counts":counts,"files":files,"objects":len(inputs),"imports_include_data":True,
+            "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+            "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast,index,emit)},
+            "scope":"Groupings are unnamed predicates. A definition, description or duty is conditional on a "
+                    "mapping and applicable scope. Observations of opposite forced answers vary one head. "
+                    "Unresolved continuations are preserved. No governing interpretation is assigned.",
+            "import_passed":imported["passed"],"dispatch":replay,
+            "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result

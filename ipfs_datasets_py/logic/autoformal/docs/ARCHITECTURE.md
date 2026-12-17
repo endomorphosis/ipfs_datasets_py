@@ -2,6 +2,15 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_uslm.enumeration_boundaries` and
+`uscode_definitions.prepare_enumerations` retain residual flat
+groupings and continuations. `legal_relational_contrast` reuses
+the numbered clause proof library for comparable assignments and
+extends its signatures as needed. `build_enumeration_corpus` checks
+the lexical bindings and the finite answers against the captured
+Lean library. Only a mapped rule can increase the conditional block
+count. Opposite answers on an anonymous head are structural controls.
+
 `uscode_roundtrip.prepare_action_pairs` and `evaluate_action_models`
 bind the original action slots to an ordered Lean term. The existing
 paired-copy trainer handles three reversible alphabets. The

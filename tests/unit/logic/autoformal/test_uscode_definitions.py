@@ -715,3 +715,106 @@ def test_pair_sweep_separates_disjunctions_from_inconsistent_conjunctions(tmp_pa
         d._extended_binding(dict(r,readings=r["readings"][:1]),s,profiles)
     with pytest.raises(ValueError,match="unrelated"):
         d._remainder_counts(Counter(),9,before=[],existing=0,events=[("hypothesis",r)],templates=Counter())
+
+
+def _extra_list(tmp_path, lead, body, trailing="", *, status=""):
+    raw=f"""<uscDoc xmlns="http://xml.house.gov/schemas/uslm/1.0" identifier="/us/usc/t1">
+    <meta><docNumber>1</docNumber><docPublicationName>Online@119-102</docPublicationName></meta>
+    <main><title><section identifier="/us/usc/t1/s1"><num value="1">§1.</num>
+    <chapeau>{lead}</chapeau>
+    <paragraph{status}><content>fruït{body}</content></paragraph>
+    <paragraph><content>a vegetable.</content></paragraph>
+    {trailing}
+    </section></title></main></uscDoc>""".encode()
+    path=tmp_path/"usc01.xml.jsonl"
+    doc=b"".join(u.wire(r) for r in u.parse_member(raw,member="usc01.xml",release="119-102",inventory=Counter()))
+    path.write_bytes(doc)
+    e={"member":"usc01.xml","rows_sha256":u.sha(doc),"xml_sha256":u.sha(raw),
+       "counts":{"blocks":3+bool(trailing)}}
+    xs={r.row["block"]:(r,{"result":"unresolved"},[],{}) for r in u.contexts(tmp_path,e)}
+    terms={}
+    if lead.startswith("The term “item”"):
+        terms={"usc01.xml:1:10":{"member":"usc01.xml","block":1,"head":d._span(lead,10,14),
+                "readings":[],"gaps":["structural_fragment"],"frame":"a"*64,
+                "scope_status":"literal_scope_hypothesis","hypothesis_sha256":"b"*64}}
+    args=(xs[1][0],u._list_contexts(tmp_path,e),xs,terms,{})
+    prior=d._list_occurrence(*args)
+    return d._enumeration_occurrence(*args,prior),xs
+
+
+def test_silent_readings_deduplicate_only_connector_invariant_formulas(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+
+    r,xs=_extra_list(tmp_path,"A merchant may not export:",".")
+    assert r["prior_gap"]=="no_final_connective"
+    assert r["mapping"]=="intro" and r["connective"] is None
+    options=c.enumeration_programs(r)
+    assert len(options)==len(set(options))==12
+    assert {k[3] for k in options}=={"allowedOmission","noPermission","forbidden"}
+    assert {k[4] for k in options if k[2]=="whole"}=={"and","or"}
+    with pytest.raises(ValueError,match="silent"):
+        c.enumeration_programs(r,control=True)
+    counts,assignments,groups=Counter(),{},Counter()
+    d._enumeration_coverage(r,counts,assignments,groups)
+    assert counts["hypothesis:unstated"]==1 and set(assignments.values())=={"intro"}
+    with pytest.raises(ValueError,match="overlap"):
+        d._enumeration_coverage(r,counts,assignments,groups)
+    row=deepcopy(r)
+    row["programs"].pop()
+    with pytest.raises(ValueError,match="missing enumeration reading"):
+        d._enumeration_coverage(row,Counter(),{},Counter())
+    ids=list(range(len(options)))
+    _,answer=d._enumeration_line(r,xs,"g0",ids)
+    assert "fruït" in answer.decode() and answer.count(b"\n")==4
+    xs[2][0].row["text"]="apple."
+    with pytest.raises(ValueError,match="piece link"):
+        d._enumeration_line(r,xs,"g0",ids)
+
+
+@pytest.mark.parametrize("start,qualifier", [("If","condition"),("Unless","exception")])
+def test_original_continuation_has_separate_offsets_and_retains_both_scopes(tmp_path,start,qualifier):
+    r,xs=_extra_list(tmp_path,start+" the goods are—","; or",
+                     "<continuation>then the seller shall report.</continuation>")
+    p=r["program"]
+    assert r["mapping"]=="continuation" and p["family"]=="qualified" and p["qualifier"]==qualifier
+    assert p["subject"]==d._span(xs[4][0].row["text"],5,15)
+    assert p["condition_stem"]==" the goods are" and p["marker"]["text"]==start
+    assert r["connector_options"]==["or"] and p["variants"]==["gate","conditional","joint"]
+    assert not r["meaning_selected"] and not r["human_review_required"]
+    line,read=d._enumeration_line(r,xs,"g",list(range(3)))
+    assert line.decode().split("\t")[6:8]==["2","continuation"] and read.count(b"\n")==5
+    assert read.decode().splitlines()[0].endswith("\tcontinuation\t the goods are\tthen ")
+    assert not r["split"]
+
+
+@pytest.mark.parametrize("lead,word,mode",[
+    ("The term “item” means—","intro","equivalence"),
+    ("Goods include—","description","inclusion"),
+    ("These limits do not apply to—","description","exclusion"),
+    ("The permitted purposes are—","description","equivalence"),
+    ("The sum of—","group","equivalence"),
+    ("The term “item” is defined—","group","equivalence"),
+    ("Eligible if either is—","group","equivalence"),
+    ("The conditions—","group","equivalence"),
+    ("No aid is—","group","equivalence")])
+def test_anonymous_groups_do_not_supply_outer_meanings(tmp_path,lead,word,mode):
+    row,_=_extra_list(tmp_path,lead,".")
+    assert row["mapping"]==word and row["program"]["mode"]==mode
+    assert ("head" not in row["program"])==(word=="group")
+    assert ("no_outer_rule" in row["warnings"])==(word=="group")
+    assert row["status"]==("group" if word=="group" else "hypothesis")
+    assert len(row["programs"])==3 and not row["formalized"]
+
+
+def test_an_independent_tail_does_not_become_a_condition_or_get_credit(tmp_path):
+    row,_=_extra_list(tmp_path,"The officer shall inspect—","; and",
+                      "<continuation>The court may rule.</continuation>")
+    assert row["mapping"]=="intro" and "unresolved_continuation" in row["warnings"]
+    positions={}
+    d._enumeration_coverage(row,Counter(),positions,Counter())
+    assert positions["usc01.xml",4]=="tail"
+    assert all(k[1]==2 for k in row["programs"])
+    bad,_=_extra_list(tmp_path,"The officer shall inspect—","; and","<proviso>Only once.</proviso>")
+    assert bad["status"]=="open" and bad["gap"]=="nonterminal_continuation"
+    closed,_=_extra_list(tmp_path,"The officer shall inspect—",".",status=' status="repealed"')
+    assert closed["gap"]=="owner_or_status" and not closed.get("program")

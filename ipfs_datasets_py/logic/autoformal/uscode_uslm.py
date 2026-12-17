@@ -1738,8 +1738,8 @@ def _list_contexts(directory, entry):
     return nodes, children, blocks
 
 
-def list_structure(ctx, outline, material):
-    """Identify only flat, uninterrupted, explicitly closed coordinations.
+def list_structure(ctx, outline, material, *, enumeration=False):
+    """Identify flat, uninterrupted lists. Require explicit closure by default.
 
     A failure still returns an outline record. The full input retains notes,
     extra tails, higher lead-ins and child nodes with no body text.
@@ -1760,8 +1760,18 @@ def list_structure(ctx, outline, material):
     def gap(reason):
         return {**item, "gap": reason}
 
+    tail = None
     if item["siblings"]:
-        return gap("additional_parent_text")
+        if not enumeration or len(item["siblings"]) != 1:
+            return gap("additional_parent_text")
+        tail = material[item["siblings"][0]][0]
+        require(tail.member == ctx.member and tail.path == ctx.path and tail.row["node"] == key,
+                "foreign continuation")
+        if (tail.row["part"] != "continuation" or tail.row["container"] != "continuation"
+                or tail.row["block"] != row["block"]+len(kids)+1):
+            return gap("nonterminal_continuation")
+        if (not tail.row["text"] or tail.row["owner"] != row["owner"] or tail.row["status_in_path"]):
+            return gap("unavailable_continuation")
     if len(kids) < 2:
         return gap("fewer_than_two_children")
     if any(children.get(v) for v in kids):
@@ -1786,12 +1796,24 @@ def list_structure(ctx, outline, material):
         return gap("mixed_child_levels")
     if len(kids) > 64:
         return gap("arity_bound")
-    join, parsed = list_boundaries([r["text"] for r in all_rows])
+    split = enumeration_boundaries if enumeration else list_boundaries
+    join, parsed = split([r["text"] for r in all_rows])
     if parsed is None:
         return gap(join)
+    if tail:
+        all_rows.append(tail.row)
+        text = tail.row["text"]
+        stop = _ENUM_END.search(text)
+        stem = text[:stop.start()].rstrip() if stop else text
+        if not stem or stem.endswith((",", ";", "—")):
+            return gap("open_continuation")
+        parsed.append((stem, text[len(stem):]))
     parts = [{"block": r["block"], "node": r["node"], "sha256": r["sha256"],
               "begin": [r["char"],r["utf8"]], "stop": [len(stem),len(stem.encode())], "suffix":suffix}
              for r,(stem,suffix) in zip(all_rows,parsed,strict=True)]
+    if enumeration:
+        return {**item, "status": "enumeration", "connective": join, "pieces": parts,
+                "continuation": tail.row["block"] if tail else None}
     return {**item, "status": "coordinated", "connective": join, "pieces": parts}
 
 
@@ -2052,3 +2074,36 @@ def modal_segment(text, *, key, flags, kind, container, labels=()):
     return {**record,"status":"hypothesis","profile":profile, "roles":{**a,"actions":roles,"joins":joins,
         "end":list(ending.span())},"readings":[list(contrast._CUE_READINGS[k]) for k in a["modes"]],
         "assumptions":assumptions}
+
+
+_ENUM_MIDDLE = re.compile(r"([,;.]?)(?: (and|or))?$")
+_ENUM_END = re.compile(r"(?:[;,.](?: (?:and|or|but|plus|minus))?| (?:and|or|but|plus|minus))$")
+
+
+def enumeration_boundaries(texts):
+    """Identify an ordered surface from independent USLM children, keeping outer punctuation.
+
+    Return no connective for a silent boundary. A final “; or” belongs outside
+    the current operands and is never allowed to determine the inner operator.
+    """
+    require(3 <= len(texts) <= 65 and all(type(s) is str and s for s in texts), "invalid enumeration")
+    parts, marks = [], []
+    for i, text in enumerate(texts):
+        if i == 0:
+            end = len(text) - int(text.endswith(("—", "-", ":")))
+        elif i == len(texts)-1:
+            match = _ENUM_END.search(text)
+            end = match.start() if match else len(text)
+        else:
+            match = _ENUM_MIDDLE.search(text)
+            end = match.start()
+            marks.append(match[2])
+        stem = text[:end].rstrip()
+        if not stem or stem.endswith((",", ";", "—")) or stem.lower() in ("and", "or", "nor"):
+            return "open_component", None
+        if i and i != len(texts)-1 and re.search(r"\b(?:and/or|nor|and|or|but|plus|minus)$", stem, re.I):
+            return "foreign_connective", None
+        parts.append((stem, text[len(stem):]))
+    if any(word and word != marks[-1] for word in marks):
+        return "mixed_connectives", None
+    return marks[-1], parts

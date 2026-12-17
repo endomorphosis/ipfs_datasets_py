@@ -337,3 +337,24 @@ def test_supplementary_modal_checks_polarity_after_prefix():
     assert q["readings"]==[["forbidden","requiredOmission","noDuty"]]
     assert _more_modal("No person may, on request, enter.")["roles"]["modes"]==["NMay"]
     assert _more_modal("A clerk must not leave.")["roles"]["modes"]==["ON"]
+
+
+@pytest.mark.parametrize("inputs,join",[
+    (["A:", "one.", "two."],None),
+    (["A—","one; or","two; and"],"or"),
+    (["A","one","two; and","three; or"],"and"),
+    (["A—","a, and","a, and","b, plus"],"and"),
+    (["A:", "one; or","two; and","three."],"mixed_connectives"),
+    (["A:","one; nor","two."],"foreign_connective"),
+    (["A:","one and/or","two."],"foreign_connective"),
+    (["A:","one; and","or."],"open_component"),
+])
+def test_enumeration_boundary_preserves_omissions_and_outer_join(inputs,join):
+    connector,pieces=u.enumeration_boundaries(inputs)
+    assert connector==join
+    if join not in ("and","or",None):
+        assert pieces is None
+    else:
+        assert [a+b for a,b in pieces]==inputs
+    if join is None:
+        assert u.list_boundaries(inputs)==("no_final_connective",None)

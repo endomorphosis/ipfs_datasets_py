@@ -1165,6 +1165,71 @@ guards can separate opposite answers. Neither action identity nor an
 applicable frame is assumed as a fact about the statute. No preferred
 interpretation or independent review is needed to replay the tests.
 
+## Silent connectors and continuations
+
+Start from the same arrays through `more`. The earlier list inventory
+is frozen. These commands enroll its remaining flat introductions and
+reuse the checked library through `modal-extensions`.
+
+```bash
+ext=(--extensions "$OUT/extensions" --extensions-sha256 "$(file_pin "$OUT/extensions/receipt.json")")
+"${usc[@]}" enumerations "${join[@]}" "${nav[@]}" "${bodies[@]}" "${lists[@]}" \
+  --additional "$OUT/additional" --additional-sha256 "$(file_pin "$OUT/additional/manifest.json")" \
+  --out "$OUT/enumerations"
+cur=("${more[@]}" "${ext[@]}" --enumerations "$OUT/enumerations"
+     --enumerations-sha256 "$(file_pin "$OUT/enumerations/manifest.json")")
+"${usc[@]}" enumeration-corpus "${cur[@]}" --out "$OUT/enumeration-corpus"
+```
+
+`inventory.jsonl` keeps 58,446 introductions. A grouping needs at
+least two children. Keep a final connector outside the group separate
+from its internal connector. Try both **and** and **or** for an
+unstated join, deduplicating choices that ignore the join. Leave
+mixed connectors, irregular owners and other structural gaps open.
+A later continuation supplies a duty only with a leading condition
+or exception, one explicit subject and a usable following modal.
+Surrounding material and unresolved continuations remain visible.
+
+| USLM 119-102 disposition | Introductions | With a separating assignment | With different activation |
+|---|---:|---:|---:|
+| Rule on the introduction | 8,990 | 8,859 | 350 |
+| Descriptive classification | 2,064 | 1,315 | 749 |
+| Rule on the continuation | 305 | 305 | 305 |
+| Anonymous group only | 43,108 | — | — |
+| Structural gap | 3,979 | — | — |
+
+On the 11,359 lexical proposals, all alternatives for each proposal
+can be satisfied together in at least one active frame. A different
+frame separates alternatives for 10,479 proposals. For 2,822 of
+the definitions, alternatives can force opposite answers on the
+same membership question when only the answer is allowed to vary.
+These are conditional disagreements. They identify neither a
+controlling reading nor an inconsistency in the statute. Of 5,118
+proposals without a stated connector, switching **only** the join
+separates 4,279 and changes activation for 20. These counts overlap.
+An anonymous predicate equated to two different aggregates can
+trivially give opposite classifications. Exclude these from evidence
+of legal disagreement and from new rule coverage.
+
+`links.jsonl` joins an occurrence with a signature and ordered
+formula indices. `formulas.jsonl` binds those indices to the
+existing relational logic emitters. `comparisons.json` gives the
+assignments and outcomes. Reuse 660 templates and check 95 more.
+The classification check varies every item assignment through
+arity four. For larger classification groups inspect uniform, single-item and complementary
+assignments. Keep the earlier one-point and two-ideal-point model
+bounds. An absent witness leaves broader questions open.
+
+The retained Lean 4.34.1 run reported 720 axiom checks without
+dependencies and matched 393,789 readbacks exactly. Those comprise
+233,568 source pieces, 54,467 bindings and 105,754 comparison
+frames with 574,614 evaluations. The union in `blocks.tsv` grew
+by 47,097 to 432,530 of 692,662 normalized blocks. There are
+259,260 untouched nonempty blocks and 872 empty ones. Partial
+attachments and assumed mappings still need semantic work.
+The receipt and the earlier development probes are recorded in
+[the release evidence](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
+
 ## Training on coordinated actions
 
 Use the release arrays through `more` above in the same shell. Use a

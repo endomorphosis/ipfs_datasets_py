@@ -748,6 +748,16 @@ def release_main(argv: list[str]) -> int:
             cmd.add_argument("--evidence",type=Path,required=True)
             cmd.add_argument("--evidence-sha256",required=True)
     aeval.add_argument("--proof-policy",nargs=4,metavar=("CACHE","CACHE_SHA256","POLICY","POLICY_SHA256"))
+    enum = commands.add_parser("enumerations",help="test list grouping, continuations and silent connectors")
+    list_inputs(enum)
+    for name in ("lists","bodies","additional"):
+        enum.add_argument("--"+name,type=Path,required=True)
+        enum.add_argument("--"+name+"-sha256",required=True)
+    observed=commands.add_parser("enumeration-corpus",help="replay checked boundaries and alternative list meanings")
+    extension_inputs(observed)
+    for name in ("extensions","enumerations"):
+        observed.add_argument("--"+name,type=Path,required=True)
+        observed.add_argument("--"+name+"-sha256",required=True)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1422,6 +1432,22 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"policy.json"),"updates":result["updates"],
                                   "preferred":result["preferred"],"after":result["after"]}))
                 return 0
+        if args.command=="enumerations":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.VALIDATION,cpu_slots=1,memory_mb=6000,timeout=240):
+                result=defs.prepare_enumerations(**list_options(),out=args.out,**{k:getattr(args,k)
+                    for name in ("lists","bodies","additional") for k in (name,name+"_sha256")})
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"manifest.json"),"counts":result["counts"]}))
+            return 0
+        if args.command=="enumeration-corpus":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
+                                        child_process_slots=2,timeout=240):
+                result=defs.build_enumeration_corpus(enumerations=args.enumerations,
+                    enumerations_sha256=args.enumerations_sha256,out=args.out,**action_options())
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
+                    "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
+                return int(not result["passed"])
     raise ValueError("unknown release command")
 
 

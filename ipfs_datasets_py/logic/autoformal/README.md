@@ -6,6 +6,11 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Enumerations](docs/guides/uscode_source_coordinates.md#silent-connectors-and-continuations)
+test where an unstated join changes the outcome. The run checks
+11,359 conditional mappings and tracks 43,108 anonymous groupings
+separately.
+
 [Two-action training](docs/guides/uscode_source_coordinates.md#training-on-coordinated-actions)
 measures both reconstruction directions and checks every retained reading
 with Lean. The model, grammar assistance and deterministic control have

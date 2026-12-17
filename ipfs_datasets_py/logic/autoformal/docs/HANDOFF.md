@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+[Further enumerations](guides/uscode_source_coordinates.md#silent-connectors-and-continuations)
+bring the conditional union to 432,530 blocks. The remaining 259,260
+nonempty blocks include 128,715 anonymous group pieces with no
+attached rule. Preserve opaque groups, unmapped continuations and
+unstated joins. In 2,822 classification proposals, alternative
+interpretations can force different answers on identical facts.
+
 The [two-action decoder](TRAINING_HISTORY.md#coordinated-action-decoder)
 selected a 64-unit model across 20 candidates. The free model reconstructed
 112/134 holdout pairs. Constrained and deterministic controls each got

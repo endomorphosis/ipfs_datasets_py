@@ -597,3 +597,32 @@ def test_exclusive_operands_are_conditioned_on_action_identity():
     assert alt["indices"]==pair["connector_controls"] and alt["connector_controls"]==pair["indices"]
     assert alt["contexts"]["shared/tied"]["all_active_true"]
     assert not pair["contexts"]["shared/tied"]["all_active_true"]
+
+
+def test_implicit_join_control_retains_activation_and_incompatible_assignments():
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as d
+
+    p=d.list_lead("A seller shall report if")
+    row={"status":"hypothesis","children":[2,3],"program":p,"pieces":[1,2,3],"continuation":None,
+         "connector_options":["and","or"],"connective":None,"mapping":"intro"}
+    options=c.enumeration_programs(row)
+    assert len(options)==6
+    src,_,_=c._modal_templates("leanprover/lean4:v4.34.1")
+    templates={k:c.sha(s.encode()) for k,s in src.items()}
+    records={v:c._list_formula(i,c._list_request(v),v,"leanprover/lean4:v4.34.1",templates)[2]
+             for i,v in enumerate(options)}
+    summary,keys=c.list_contrasts(records,{options:1},multiple_joins=True)
+    entry=summary["groups"][keys[options]]
+    flags=d._enumeration_summary(options,entry)
+    assert flags["compatible"] and flags["join_activation"] and flags["join_divergent"]
+    assert not flags["opposing"] and not summary["meaning_selected"]
+    altered=deepcopy(records)
+    altered[options[0]]["tdfol"]=records[options[-1]]["tdfol"]
+    with pytest.raises(ValueError,match="formula altered"):
+        c.list_contrasts(altered,{options:1},multiple_joins=True)
+    changed=deepcopy(row)
+    changed.update(connective="and",connector_options=["and"])
+    assert c.enumeration_programs(changed,control=True)==options[3:]
+    changed["connector_options"]=["or"]
+    with pytest.raises(ValueError,match="arity or reading"):
+        c.enumeration_programs(changed)
