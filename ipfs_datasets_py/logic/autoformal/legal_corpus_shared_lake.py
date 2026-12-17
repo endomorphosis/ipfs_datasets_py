@@ -2055,7 +2055,8 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
         if physical_bridge_version == 2:
             _reviewed_physical_realization_policy_v2()
             _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile)
-            profile = REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2
+            profile = (REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE
+                if source_binding is not None else REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2)
         else:
             if instance_identity_profile is not None or definition_application_profile is not None:
                 _fail("physical realization selected profiles require a separately closed bridge")
@@ -2136,7 +2137,8 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
         "upstream_manifest": manifest, "original_file_sha256": manifest["file_sha256"],
         "theorem_bindings": theorem_bindings, **physical_binding}
     if source_binding is not None:
-        bindings.update(source_binding, schema=_REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_BINDINGS_SCHEMA)
+        bindings.update(source_binding, schema=(_REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_BINDINGS_SCHEMA
+            if physical_context is None else _REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_BINDINGS_SCHEMA))
     if instance_identity_profile is not None:
         bindings["instance_identity_profile"] = instance_identity_profile
     if applications is not None:
@@ -2155,10 +2157,13 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
     retained_units = "all_original_V3_units_and_children_retained"
     replay_scope = "Complete current V3 source, review, graph, dependency and child preservation inputs are replayed."
     if source_binding is not None:
-        schema = REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_SCHEMA
+        schema = (REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_SCHEMA if physical_context is None
+            else REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA)
         retained_units = "all_original_source_bound_V4_units_and_children_retained"
         replay_scope = ("The original signed source history, reviewed admission, V4 graph, dependencies "
             "and child preservation inputs are replayed.")
+        if physical_context is not None:
+            replay_scope += " The complete independently pinned physical crosswalk is replayed."
     result_manifest = contracts.seal_record({**bindings,
         "schema": schema, "profile": profile,
         "toolchain": toolchain, "target": "legal", "expected_modules": modules, "module_imports": imports,
@@ -2246,7 +2251,7 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
     if physical_bridge_version == 2 and physical_request_raw is None:
         _fail("physical bridge V2 requires its original request")
     if source_bound:
-        if physical_request_raw is not None:
+        if physical_request_raw is not None and physical_bridge_version != 2:
             _fail("source-bound realization requires its own explicit physical bridge")
         contracts.require_sha256(expected_bound_component_inputs_sha256, "expected_bound_component_inputs_sha256")
         if type(bound_component_inputs) is not dict:
@@ -2319,6 +2324,8 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
                 original["physical_bridge_version"] = 2
         return original
     detached, commitment = norm._snapshot(original_inputs())
+    source_options = {key: detached[key] for key in
+        ("bound_component_inputs", "expected_bound_component_inputs_sha256")} if source_bound else {}
     upstream = ReviewedPreservationCorpusPreparation(detached["preservation"]["manifest_json"],
         tuple(tuple(pair) for pair in detached["preservation"]["files"]))
     baseline_pins = _reviewed_definition_application_pins(owners, definition_application_profile)
@@ -2346,11 +2353,14 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
                 or (offered is not None and norm._snapshot(_reviewed_preservation_offered(offered))[1] != offered_commitment)):
             _fail("realization inputs, callbacks, policy, preparation or producer changed during operation")
         _reviewed_definition_realization_policy(**identity_options, **callback_options)
+    def replay_physical_context():
+        return getattr(physical_owner, physical_validator_name)(
+            physical_request_raw, expected_request_sha256=expected_physical_request_sha256, **source_options)
+
     fence()
     physical_context = None
     if physical_owner is not None:
-        physical_context = getattr(physical_owner, physical_validator_name)(
-            physical_request_raw, expected_request_sha256=expected_physical_request_sha256)
+        physical_context = replay_physical_context()
         fence()
         opening_context_raw = canonical_dag_json_bytes(physical_context)
         physical_context = contracts.load_json_bytes(opening_context_raw,
@@ -2367,17 +2377,20 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
             if (physical_context.get("instance_identity_profile") != instance_identity_profile
                     or physical_context.get("definition_application_profile") != definition_application_profile):
                 _fail("physical context belongs to another selected realization profile")
+        if source_bound:
+            graph_admission = detached["graph"]["admission_record"]
+            if (physical_context.get("schema") != "legal-reviewed-source-bound-physical-realization-context/v3"
+                    or physical_context.get("bound_component_inputs_sha256") != expected_bound_component_inputs_sha256
+                    or physical_context.get("bound_component_identity") != graph_admission["bound_component_identity"]):
+                _fail("physical context belongs to another signed source history")
         declaration = detached["kwargs"]["preparation_inputs"]["declaration"]
         if (physical_context["cross_references"] != declaration["cross_references"]
                 or physical_context["ordered_unit_ids"] != [unit["unit_id"] for unit in declaration["units"]]):
             _fail("physical request source units or reviewed dependencies differ")
         fence()
-    source_options = {}
     validate_preservation = validate_reviewed_norm_preservation_corpus_v3
     if source_bound:
         validate_preservation = validate_reviewed_source_bound_norm_preservation_corpus_v4
-        source_options = {key: detached[key] for key in
-            ("bound_component_inputs", "expected_bound_component_inputs_sha256")}
     validate_preservation(upstream, detached["graph"], detached["admission"],
         *detached["args"], expected_preservation_sha256=expected_preservation_sha256,
         expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
@@ -2425,8 +2438,7 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
     # There is no result-visible serialization or callback after that fence.
     closed_result = ReviewedPreservationCorpusPreparation(frozen_manifest_json, frozen_files)
     if physical_owner is not None:
-        closed_context = getattr(physical_owner, physical_validator_name)(
-            physical_request_raw, expected_request_sha256=expected_physical_request_sha256)
+        closed_context = replay_physical_context()
         if canonical_dag_json_bytes(closed_context) != opening_context_raw:
             _fail("complete physical evidence generation changed during realization")
     fence()
@@ -3336,6 +3348,9 @@ __all__ += ["REVIEWED_PHYSICAL_REALIZATION_SCHEMA", "REVIEWED_PHYSICAL_REALIZATI
 
 REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2 = "legal-reviewed-physical-definition-realization-preparation/v2"
 REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2 = "reviewed-source-use-whole-norm-definition-physical-evidence-realization/v2"
+REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA = "legal-reviewed-source-bound-physical-definition-realization-preparation/v3"
+REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE = "reviewed-source-bound-joint-source-use-whole-norm-physical-definition-realization/v1"
+_REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_BINDINGS_SCHEMA = "legal-reviewed-source-bound-physical-definition-realization-bindings/v3"
 
 
 def _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile):
@@ -3349,9 +3364,14 @@ def _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_a
 
 def _reviewed_physical_realization_policy_v2():
     _reviewed_physical_realization_policy()
-    if (REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2, REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2) != (
+    if (REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2, REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2,
+            REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA, REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE,
+            _REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_BINDINGS_SCHEMA) != (
             "legal-reviewed-physical-definition-realization-preparation/v2",
-            "reviewed-source-use-whole-norm-definition-physical-evidence-realization/v2"):
+            "reviewed-source-use-whole-norm-definition-physical-evidence-realization/v2",
+            "legal-reviewed-source-bound-physical-definition-realization-preparation/v3",
+            "reviewed-source-bound-joint-source-use-whole-norm-physical-definition-realization/v1",
+            "legal-reviewed-source-bound-physical-definition-realization-bindings/v3"):
         _fail("closed joint physical realization V2 profile required")
     _reviewed_joint_physical_profiles_v2("reviewed-source-use/v1", "whole-norm-definition-expansion/v1")
 
@@ -3359,11 +3379,13 @@ def _reviewed_physical_realization_policy_v2():
 def prepare_reviewed_physical_definition_realization_corpus_v2(preservation, graph, admission, *args,
         physical_request_raw, expected_physical_request_sha256,
         expected_preservation_sha256, expected_graph_sha256, expected_admission_sha256, toolchain,
-        instance_identity_profile, definition_application_profile, **kwargs):
-    """Construct the complete, source-bound conditional project with physical evidence.
+        instance_identity_profile, definition_application_profile, bound_component_inputs=None,
+        expected_bound_component_inputs_sha256=None, **kwargs):
+    """Construct the complete conditional Lean project with physical evidence.
 
-    The physical request contains upstream preservation, not this derived project,
-    and confers no Native, legal, training, corpus or release authority.
+    A source-bound V4 graph requires the separate signed history and its
+    independent pin. The physical request carries original preservation.
+    Preparation confers no Native, legal, training, corpus or release authority.
     """
     _reviewed_physical_realization_policy_v2()
     _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile)
@@ -3373,13 +3395,17 @@ def prepare_reviewed_physical_definition_realization_corpus_v2(preservation, gra
         toolchain=toolchain, physical_request_raw=physical_request_raw,
         expected_physical_request_sha256=expected_physical_request_sha256,
         physical_bridge_version=2, instance_identity_profile=instance_identity_profile,
-        definition_application_profile=definition_application_profile)
+        definition_application_profile=definition_application_profile,
+        source_bound=bound_component_inputs is not None or expected_bound_component_inputs_sha256 is not None,
+        bound_component_inputs=bound_component_inputs,
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
 
 
 def validate_reviewed_physical_definition_realization_corpus_v2(preparation, preservation, graph, admission, *args,
         physical_request_raw, expected_physical_request_sha256, expected_realization_sha256,
         expected_preservation_sha256, expected_graph_sha256, expected_admission_sha256, toolchain,
-        instance_identity_profile, definition_application_profile, **kwargs):
+        instance_identity_profile, definition_application_profile, bound_component_inputs=None,
+        expected_bound_component_inputs_sha256=None, **kwargs):
     """Independently regenerate every source, review, physical and project binding."""
     _reviewed_physical_realization_policy_v2()
     _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile)
@@ -3392,9 +3418,13 @@ def validate_reviewed_physical_definition_realization_corpus_v2(preparation, pre
         toolchain=toolchain, offered=preparation, physical_request_raw=physical_request_raw,
         expected_physical_request_sha256=expected_physical_request_sha256,
         physical_bridge_version=2, instance_identity_profile=instance_identity_profile,
-        definition_application_profile=definition_application_profile)
+        definition_application_profile=definition_application_profile,
+        source_bound=bound_component_inputs is not None or expected_bound_component_inputs_sha256 is not None,
+        bound_component_inputs=bound_component_inputs,
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
 
 
 __all__ += ["REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2", "REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2",
+    "REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA", "REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE",
     "prepare_reviewed_physical_definition_realization_corpus_v2",
     "validate_reviewed_physical_definition_realization_corpus_v2"]

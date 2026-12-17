@@ -790,7 +790,7 @@ def prepare_physical_span_crosswalk_v4(unit_selection_raw, *, expected_unit_sele
 
 def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_request_sha256: str, reviewed_version: int, _captured_native_context=None,
         _native_transport="chunk-index/v1", original_parent_handle=None, _original_parent_context=None,
-        _retained_paired_cache_files=None, _dual_view_join_id=None) -> dict:
+        _retained_paired_cache_files=None, _dual_view_join_id=None, _bound_source_options=None) -> dict:
     """Replay exact local package, source/IR/graph/dependency/Lean-text custody.
 
     The request uses the existing bounded plain-value replay codec, including
@@ -831,6 +831,10 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
           "explicit supported native transport required")
     direct = _native_transport == "direct-packet/v1"
     _need(not direct or reviewed_version in (3, 4), "direct packet requires its explicit V3 domain")
+    source_bound = _bound_source_options is not None
+    if source_bound:
+        _need(reviewed_version == 4 and direct and parent_context is None and _captured_native_context is None,
+              "signed source history requires source-only physical V4 replay")
     if direct:
         _release_direct_v3_policy()
     if reviewed_version in (3, 4):
@@ -846,6 +850,9 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
         graph_validator = graphs.validate_reviewed_norm_graph_v3
         preparation_validator = native.validate_reviewed_norm_preservation_native_v3
         receipt_validator = native.validate_reviewed_norm_preservation_native_receipt_v3
+        if source_bound:
+            graph_validator = graphs.validate_reviewed_source_bound_norm_graph_v4
+            preparation_validator = shared.validate_reviewed_source_bound_norm_preservation_corpus_v4
     else:
         from . import legal_norm_content_adjudication_v1 as admissions
         request_schema, report_schema, profile = CLOSURE_REQUEST_SCHEMA, CLOSURE_SCHEMA, CLOSURE_PROFILE
@@ -862,8 +869,11 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
                 _release_v4_policy()
             if direct:
                 _release_direct_v3_policy()
-            current = (admissions.validate_reviewed_norm_admission_v3, graphs.validate_reviewed_norm_graph_v3,
-                native.validate_reviewed_norm_preservation_native_v3, native.validate_reviewed_norm_preservation_native_receipt_v3)
+            current = (admissions.validate_reviewed_norm_admission_v3,
+                graphs.validate_reviewed_source_bound_norm_graph_v4 if source_bound else graphs.validate_reviewed_norm_graph_v3,
+                shared.validate_reviewed_source_bound_norm_preservation_corpus_v4 if source_bound
+                else native.validate_reviewed_norm_preservation_native_v3,
+                native.validate_reviewed_norm_preservation_native_receipt_v3)
             _release_callback_fence_v3(current, callback_states)
         if parent_context is not None:
             _release_callback_fence_v3((_release_original_parent_context_v3,
@@ -883,6 +893,8 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     _need(type(request) is dict and set(request) == keys, "closed closure request required")
     _need(request["schema"] == request_schema and request["profile"] == profile,
           "unsupported closure schema/profile; explicit compatible consumer required")
+    if source_bound:
+        _need(request["native"] is None, "signed source history replay cannot acquire Native authority")
     datasets = request["datasets"]
     _need(type(datasets) is list and len(datasets) == 3, "exact law/span/entity revision population required")
     for row, role, repository in zip(datasets, _CLOSURE_ROLES, _CLOSURE_REPOSITORIES):
@@ -988,7 +1000,8 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     if reviewed_version in (3, 4):
         version_fence()
     graph_validator(graph, admission, *args,
-        expected_graph_sha256=pins["graph"], expected_admission_sha256=pins["admission"], **kwargs)
+        expected_graph_sha256=pins["graph"], expected_admission_sha256=pins["admission"], **kwargs,
+        **(_bound_source_options or {}))
     preparation_raw = payload(component["preservation"], "preservation")
     saved = wire.decode_parent_replay_value_v1(preparation_raw,
         expected_payload_sha256=hashlib.sha256(preparation_raw).hexdigest(), max_bytes=MAX_CLOSURE_REQUEST_BYTES)
@@ -1002,7 +1015,8 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     preparation_validator(preparation, graph, admission, *args,
         expected_preservation_sha256=pins["preservation"], expected_graph_sha256=pins["graph"],
         expected_admission_sha256=pins["admission"], toolchain=replay["toolchain"], **kwargs,
-        **({"instance_identity_profile": selected_profiles["instance_identity_profile"]} if selected_profiles else {}))
+        **({"instance_identity_profile": selected_profiles["instance_identity_profile"]} if selected_profiles else {}),
+        **(_bound_source_options or {}))
     join_id = component["source_span_entity_join"]
     if _dual_view_join_id is not None:
         join = _load_dual_view_join(payload(join_id, "source_span_entity_join"), materials[join_id]["sha256"])
@@ -1143,6 +1157,10 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
         "source_metadata_arrow_bytes_verified": False, "original_native_parent_custody_verified": False,
         "remote_readback_verified": False,
         "model_or_compiler_execution_performed": False}
+    if source_bound:
+        bound = graph["admission_record"]
+        report.update(bound_component_identity=bound["bound_component_identity"],
+            bound_component_inputs_sha256=bound["bound_component_inputs_sha256"])
     if reviewed_version in (3, 4):
         blockers.append("statutory_meaning_and_full_corpus_qualification_not_established")
         manifest = json.loads(preparation.manifest_json)
@@ -1270,7 +1288,7 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
 def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_request_sha256: str,
         reviewed_version: int, _observe_checked_context=None, _native_transport="chunk-index/v1",
         original_parent_handle=None, replay_retained_artifacts=False, _retained_paired_cache_files=None,
-        _observe_law_viewer=None) -> dict:
+        _observe_law_viewer=None, _bound_source_options=None) -> dict:
     """Replay a reviewed, exact physical law/span/entity-to-IR component.
 
     Crosswalk bytes are versioned cross-reference dependencies of every reviewed
@@ -1280,6 +1298,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     are read through their existing owners while independent open descriptors
     retain byte/stat custody. This is no remote, native or corpus admission.
     """
+    if _bound_source_options is not None:
+        _need(reviewed_version == 4 and original_parent_handle is None
+              and _observe_checked_context is None and _observe_law_viewer is None,
+              "signed source history requires source-only physical V4 replay")
     parent_context = None
     parent_callback_states = None
     if original_parent_handle is not None:
@@ -1438,6 +1460,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         "expected_unit_ids", "component", "pins", "native", "physical_inputs"}, "physical closure request")
     _need(request["schema"] == request_schema and request["profile"] == profile,
           "unsupported physical closure schema/profile")
+    if _bound_source_options is not None:
+        _need(request["native"] is None, "signed source history replay cannot acquire Native authority")
     physical_inputs = request["physical_inputs"]
     keys(physical_inputs, {"law_path", "entity_path"}, "retained physical inputs")
     if replay_retained_artifacts:
@@ -1574,6 +1598,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     core_sha = hashlib.sha256(core_raw).hexdigest()
 
     join_transport = {"_dual_view_join_id": dual_view_join_id} if dual_view else {}
+    if _bound_source_options is not None:
+        join_transport["_bound_source_options"] = _bound_source_options
 
     def core_replay(capture=None):
         if parent_context is not None:
@@ -2664,13 +2690,14 @@ def _release_v4_policy():
 
 def _validate_uscode_release_byte_closure_v4(request_raw, *, expected_request_sha256,
         _captured_native_context=None, _native_transport="direct-packet/v1", _retained_paired_cache_files=None,
-        _dual_view_join_id=None):
+        _dual_view_join_id=None, _bound_source_options=None):
     _release_v4_policy()
     _need(_native_transport == "direct-packet/v1", "physical V4 direct transport required")
     return _validate_uscode_release_byte_closure(request_raw,
         expected_request_sha256=expected_request_sha256, reviewed_version=4,
         _captured_native_context=_captured_native_context, _native_transport=_native_transport,
-        _retained_paired_cache_files=_retained_paired_cache_files, _dual_view_join_id=_dual_view_join_id)
+        _retained_paired_cache_files=_retained_paired_cache_files, _dual_view_join_id=_dual_view_join_id,
+        _bound_source_options=_bound_source_options)
 
 
 def _physical_v4_current_review_selection(current_review):
@@ -3394,27 +3421,60 @@ def qualify_retained_physical_type_capture_v4(
 
 
 def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
-        expected_request_sha256: str) -> dict:
+        expected_request_sha256: str, bound_component_inputs=None,
+        expected_bound_component_inputs_sha256=None) -> dict:
     """Replay the physical evidence dependency before a future compiler profile.
 
     This report is a provenance contract, not a capability or a realization
     preparation. A consumer must replay the original request and bind its own
     complete inputs; accepting a serialized report alone is insufficient.
     Existing realization V1 still refuses all declared cross references.
+
+    A source-bound graph requires its complete signed history and independent
+    pin as separate inputs. They use the existing norm snapshot bounds rather
+    than the physical wire's artifact quota.
     """
     from . import corpus_contracts as contracts
     from . import legal_corpus_definition_use_lake_v2 as wire
-    callbacks = (validate_uscode_release_closure_v4, _reviewed_json_artifact_v3,
-        wire.decode_parent_replay_value_v1, wire.encode_parent_replay_value_v1,
-        contracts.seal_record, contracts.load_json_bytes, _canonical)
-    states = _release_callback_states_v3(callbacks)
+    source_options = None
+    if bound_component_inputs is not None or expected_bound_component_inputs_sha256 is not None:
+        from . import corpus_norm_definition_adapter as graphs
+        from . import legal_corpus_shared_lake as shared
+        from . import legal_norm_interpretation_review_v1 as norm
+
+        _need(type(bound_component_inputs) is dict, "complete bound component inputs required")
+        contracts.require_sha256(expected_bound_component_inputs_sha256, "expected bound component inputs SHA256")
+        bound_snapshot, bound_pin = norm._snapshot(bound_component_inputs)
+        _need(bound_pin == expected_bound_component_inputs_sha256, "independent bound component inputs pin differs")
+        source_options = {"bound_component_inputs": bound_snapshot,
+            "expected_bound_component_inputs_sha256": bound_pin}
+
+    def callbacks():
+        current = (validate_uscode_release_closure_v4, _reviewed_json_artifact_v3,
+            wire.decode_parent_replay_value_v1, wire.encode_parent_replay_value_v1,
+            contracts.seal_record, contracts.load_json_bytes, _canonical)
+        if source_options is not None:
+            current += (_validate_uscode_release_physical_closure, norm._snapshot,
+                graphs.validate_reviewed_source_bound_norm_graph_v4,
+                shared.validate_reviewed_source_bound_norm_preservation_corpus_v4)
+        return current
+
+    states = _release_callback_states_v3(callbacks())
 
     def fence():
         _release_v4_policy()
-        _release_callback_fence_v3((validate_uscode_release_closure_v4,
-            _reviewed_json_artifact_v3, wire.decode_parent_replay_value_v1,
-            wire.encode_parent_replay_value_v1, contracts.seal_record,
-            contracts.load_json_bytes, _canonical), states)
+        _release_callback_fence_v3(callbacks(), states)
+        if source_options is not None:
+            _need(norm._snapshot(bound_component_inputs)[1] == bound_pin
+                  and norm._snapshot(bound_snapshot)[1] == bound_pin,
+                  "bound component inputs changed during physical realization context validation")
+
+    def replay_physical():
+        if source_options is None:
+            return validate_uscode_release_closure_v4(request_raw, expected_request_sha256=expected_request_sha256)
+        return _validate_uscode_release_physical_closure(request_raw,
+            expected_request_sha256=expected_request_sha256, reviewed_version=4,
+            _native_transport="direct-packet/v1", _bound_source_options=source_options)
 
     fence()
     request = wire.decode_parent_replay_value_v1(request_raw,
@@ -3424,8 +3484,7 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
         "explicit physical V3 request without native authority required")
     # The existing owner checks the complete population, signed reviews,
     # dependency manifest and every physical source/cache/graph selector.
-    physical = validate_uscode_release_closure_v4(request_raw,
-        expected_request_sha256=expected_request_sha256)
+    physical = replay_physical()
     fence()
     opening_physical_raw = _canonical(physical)
     physical = contracts.load_json_bytes(opening_physical_raw,
@@ -3455,9 +3514,18 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
             and ref["version"] == physical["physical_crosswalk"]["profile"] for ref in references),
         "only the complete ordered physical evidence dependencies are supported")
     admission = _reviewed_json_artifact_v3(rows[component["admission"]]["payload"])
+    source_custody = {}
+    schema = "legal-reviewed-physical-realization-context/v2"
+    profile = "source-use-whole-norm-physical-crosswalk-evidence-only/v1"
+    if source_options is not None:
+        _need(physical.get("bound_component_inputs_sha256") == bound_pin,
+              "physical replay does not bind the independently pinned source history")
+        schema = "legal-reviewed-source-bound-physical-realization-context/v3"
+        profile = "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1"
+        source_custody = {"bound_component_identity": physical["bound_component_identity"],
+            "bound_component_inputs_sha256": bound_pin}
     context = contracts.seal_record(dict(
-        schema="legal-reviewed-physical-realization-context/v2",
-        profile="source-use-whole-norm-physical-crosswalk-evidence-only/v1",
+        schema=schema, profile=profile,
         physical_request_sha256=expected_request_sha256,
         declaration_sha256=admission["declaration_sha256"],
         admission_sha256=pins["admission"], graph_sha256=pins["graph"],
@@ -3474,10 +3542,9 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
         native_execution_performed=False, original_success_authenticated=False,
         source_kernel_receipt_authenticated=False, proof_verified=False,
         release_ready=False, admitted=False, formalized=False,
-        training_mask=0, evaluation_gold_mask=0))
+        training_mask=0, evaluation_gold_mask=0, **source_custody))
     # Re-run the original physical owner at closure; a saved context is no authority.
-    closing = validate_uscode_release_closure_v4(request_raw,
-        expected_request_sha256=expected_request_sha256)
+    closing = replay_physical()
     fence()
     _need(_canonical(closing) == opening_physical_raw,
         "physical replay changed during realization context validation")

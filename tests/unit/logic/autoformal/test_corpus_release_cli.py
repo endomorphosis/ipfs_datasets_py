@@ -574,9 +574,51 @@ def _fictional_dual_view_document(quote, *, unit_id, section, release_id, nonope
         selector=selector, shifted=shifted)
 
 
+def _source_history_physical_document(case):
+    """Project the original normalized document and its exact signed-unit occurrences."""
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_bindings as bindings, legal_official_document_views as views,
+    )
+
+    arguments = case["arguments"]
+    preparation = arguments["norm_preparation_inputs"]
+    units = preparation["declaration"]["units"]
+    assert len({unit["source_version"]["record_cid"] for unit in units}) == 1
+    source = preparation["source_inputs"][units[0]["unit_id"]]
+    raw, text = source["raw_bytes"], source["extracted_text"]
+    assert all(inputs == source for inputs in preparation["source_inputs"].values())
+    current = bindings._current_inputs(arguments["binding_replay_inputs"]["history_replay_inputs"])
+    documents = current["adjudication_replay_inputs"]["alignment_replay_inputs"]["document_inputs"]
+    original, = [row for row in documents if row["expected_raw_sha256"] == hashlib.sha256(raw).hexdigest()]
+    assert original["raw_bytes"] == raw
+    trusted = {key: original[key] for key in
+               ("descriptor", "expected_descriptor_sha256", "expected_raw_sha256", "expected_raw_bytes")}
+    trusted["limits"] = original["view_report"]["limits"]
+    report = views.prepare_official_document_view(raw, **trusted)
+    assert report == original["view_report"] and report["document"]["document_text"] == text
+    descriptor = trusted["descriptor"]
+    title, section = descriptor["legal_id"].split(":")[-2:]
+    law = dict(legal_id=descriptor["legal_id"], title=title, section=section,
+        law_name="Entirely fictional provision", source_url=descriptor["url"],
+        raw_html_sha256=trusted["expected_raw_sha256"],
+        cohort_id=preparation["declaration"]["governing_context"]["instrument_id"], text=text)
+    report_sha = original["expected_view_report_sha256"]
+    selectors = []
+    for unit in units:
+        expected = unit["occurrence"]
+        selector, = [row for row in views.exact_view_occurrences(report, raw,
+            expected_report_sha256=report_sha, text=expected["span_text"], **trusted)
+            if (row["char_start"], row["char_end"], row["utf8_byte_start"], row["utf8_byte_end"]) ==
+               (expected["start_char"], expected["end_char"], expected["start_utf8"], expected["end_utf8"])]
+        selectors.append(selector)
+    return law, dict(descriptor=descriptor, descriptor_sha256=trusted["expected_descriptor_sha256"],
+                     report_sha256=report_sha, limits=report["limits"]), selectors
+
+
 def _physical_source_material(directory, *, source_texts=None, shared_normative_row=False,
         with_foreign_dependency=False, provision_ids=None, source_release_ids=None,
-        official_dual_view=False, nonoperative_text="", nested_case=None, entity_damage=None):
+        official_dual_view=False, nonoperative_text="", nested_case=None, entity_damage=None,
+        source_history_case=None):
     import shutil
     from copy import deepcopy
     import pyarrow as pa
@@ -599,13 +641,14 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     if source_texts is not None:
         assert type(source_texts) is list and len(source_texts) == 3
         texts = list(source_texts)
-    if nested_case is not None:
+    authored_case = nested_case if source_history_case is None else source_history_case["case"]
+    if authored_case is not None:
         assert official_dual_view and source_texts is None and not with_foreign_dependency
-        declaration = nested_case["declaration"]
+        declaration = authored_case["declaration"]
         instrument = declaration["governing_context"]["instrument_id"]
         namespace = instrument.removeprefix("fixture:")
         texts = [unit["occurrence"]["span_text"] for unit in declaration["units"]]
-        assert len(texts) == 4
+        assert len(texts) == (4 if nested_case is not None else 3)
     assert type(shared_normative_row) is bool
     assert type(with_foreign_dependency) is bool
     assert type(official_dual_view) is bool
@@ -623,7 +666,15 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     units = []
     laws = []
     dual_documents = []
-    for index, text in enumerate(law_texts):
+    if source_history_case is not None:
+        assert nested_case is None
+        law, official_view, physical_occurrences = _source_history_physical_document(source_history_case)
+        units = declaration["units"]
+        laws = [law]
+        law_texts = [law["text"]]
+        unit_document_ordinals = [0] * len(units)
+        dual_documents = [dict(official_view=official_view)]
+    for index, text in enumerate(law_texts if source_history_case is None else []):
         section = str(index + 1)
         identity = instrument + "/unit-" + section
         if nested_case is not None:
@@ -670,7 +721,10 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         units.append(dict(unit_id=instrument + "/unit-3", source_version=deepcopy(version),
             occurrence=selected(first_end + 2, len(complete))))
     source_bindings = None
-    if official_dual_view:
+    if source_history_case is not None:
+        source_bindings = {unit["unit_id"]: dict(source_version=unit["source_version"], occurrence=unit["occurrence"],
+            **source_history_case["case"]["source_inputs"][unit["unit_id"]]) for unit in units}
+    elif official_dual_view:
         source_bindings = {dual["unit"]["unit_id"]: deepcopy(dual["source_binding"])
                            for dual in dual_documents}
     elif shared_normative_row or provision_ids is not None or source_release_ids is not None:
@@ -701,7 +755,8 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             preflight_sha256=parent_pages.parent_page_report_sha256(preflight),
             expected_row_sha256s=row_hashes, official_views=[dual["official_view"] for dual in dual_documents])
         capture = {"documents": laws}
-        physical_occurrences = [dual["selector"] for dual in dual_documents]
+        if source_history_case is None:
+            physical_occurrences = [dual["selector"] for dual in dual_documents]
     else:
         artifact_path = "uscode_parquet/laws.parquet"
         capture = dataset.capture_uscode_source_documents_from_parquet(law_path,
@@ -723,7 +778,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
 
     observations = []
     for index, span in enumerate(spans):
-        if nonoperative_text and not overlapping_units(index):
+        if (nonoperative_text or source_history_case is not None) and not overlapping_units(index):
             continue
         reference = span_cache._coordinate_wire(
             span_cache._coordinate_reference(coordinates, spans, coordinate_pin, index),
@@ -807,16 +862,19 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             ],
             cross_reference_unit_ids=unit_ids + ([unit_ids[0]] if with_foreign_dependency else []),
         )
-        if nested_case is not None:
+        if authored_case is not None:
             # The crosswalk is frozen before the final reviews. Keep its
-            # expected nested application independent of the signed graph.
+            # expected graph addresses independent of the signed graph.
+            selector_inputs.update(component_id=declaration["component_id"],
+                                   interpretation_id=declaration["interpretation_id"])
             for proposed, unit in zip(selector_inputs["units"], declaration["units"], strict=True):
                 proposed.update(kind=unit["kind"], parent_unit_ids=list(unit["parent_unit_ids"]))
             selector_inputs["definition_uses"] = [
                 {key: use[key] for key in ("definition_unit_id", "use_unit_id", "defined_predicate")}
                 for use in declaration["definition_uses"]]
-            selector_inputs["nested_definition_uses"] = [dict(
-                use_unit_id=unit_ids[0], definition_unit_id=unit_ids[1], defined_predicate="AppointedByBoard")]
+            if nested_case is not None:
+                selector_inputs["nested_definition_uses"] = [dict(
+                    use_unit_id=unit_ids[0], definition_unit_id=unit_ids[1], defined_predicate="AppointedByBoard")]
         selectors = graphs.prepare_reviewed_norm_graph_entity_selectors_v1(**selector_inputs)
         for index, selected in enumerate(selectors["nodes"]):
             node(index, selected["node_type"], selected["stable_id"])
@@ -892,7 +950,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             rows=len(entity_rows), projection="complete_reviewed_norm_graph_nodes_and_edges/v1"),
         units=[dict(unit_id=unit["unit_id"], source_version_cid=unit["source_version"]["record_cid"],
             source_occurrence_cid=unit["occurrence"]["record_cid"],
-            document_revision=instrument + "/revision-1",
+            document_revision=unit.get("document_revision", instrument + "/revision-1"),
             input_document_ordinal=unit_document_ordinals[index],
             law_row_ordinal=unit_document_ordinals[index]) for index, unit in enumerate(units)],
         span_rows=span_rows, entity_rows=bindings)
@@ -910,7 +968,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         source_bindings=source_bindings, unit_document_ordinals=unit_document_ordinals,
         law_texts=law_texts, with_foreign_dependency=with_foreign_dependency,
         official_dual_view=official_dual_view, dual_documents=dual_documents,
-        graph_entity_selector_inputs=selector_inputs, nested_case=nested_case)
+        graph_entity_selector_inputs=selector_inputs, nested_case=nested_case, source_history_case=source_history_case)
 
 
 def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, return_control=False,
@@ -929,8 +987,11 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
     from tests.unit.logic.autoformal import test_legal_norm_content_adjudication_v1 as fixture
     from tests.unit.logic.autoformal import test_legal_corpus_shared_lake as shared_fixture
 
+    source_history_case = material.get("source_history_case")
     if whole_norm_profiles is not None:
         assert reviewed_version == 3 and native_transport == "direct-packet/v1"
+    if source_history_case is not None:
+        assert whole_norm_profiles is not None and material["official_dual_view"]
     mapping = deepcopy(material["mapping"])
     if map_damage == "law_row_alias":
         mapping["units"][0]["law_row_ordinal"] = mapping["units"][1]["law_row_ordinal"]
@@ -962,7 +1023,9 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
     map_raw = _physical_wire(mapping)
     map_pin = hashlib.sha256(map_raw).hexdigest()
     map_id = "fixture:physical-crosswalk-map"
-    process_raw = b"Fictional independent review process record. No actual statutory or human-review claim."
+    process_raw = (source_history_case["case"]["evidence"][fixture.REVIEWED_PROCESS_ID]
+                   if source_history_case is not None
+                   else b"Fictional independent review process record. No actual statutory or human-review claim.")
     process_ref = dict(artifact_id=fixture.REVIEWED_PROCESS_ID,
                        sha256=hashlib.sha256(process_raw).hexdigest())
     references = [dict(from_unit_id=unit["unit_id"], dependency_artifact_id=map_id,
@@ -980,7 +1043,8 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
     # This is the ONLY review construction. The final map/file/selector
     # dependency is already frozen before preparation and detached signatures.
     nested_case = material.get("nested_case")
-    if nested_case is None:
+    authored_case = nested_case if source_history_case is None else source_history_case["case"]
+    if authored_case is None:
         case = fixture.reviewed_norm_fixture_v2(admission, fixture_namespace=material["namespace"],
             source_texts=material["texts"], source_bindings=material.get("source_bindings"),
             cross_references=references, dependency_artifacts=dependency_artifacts)
@@ -996,13 +1060,13 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_v3
         from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
         from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed_fixture
-        if nested_case is None:
+        if authored_case is None:
             case["declaration"]["schema"] = admission_v3.REVIEWED_DECLARATION_SCHEMA
             for unit in case["declaration"]["units"]:
                 unit["relational_profile"] = mixed_fixture.relational.PROFILE
             mixed_fixture.set_mixed_ir(case)
         else:
-            case = mixed_fixture.cloned(nested_case)
+            case = mixed_fixture.cloned(authored_case)
             mixed_fixture.bind_reviewed_occurrences(case, material["source_bindings"])
             case["declaration"]["cross_references"] = references
             case["evidence"].update(dependency_artifacts)
@@ -1028,24 +1092,46 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         admitted = admission_v3.assess_reviewed_norm_admission_v3(*args, **kwargs)
         assert admitted["semantic_use_eligible"] is True and admitted["fixture_only"] is True
         admission_sha = admission_v3.norm_content_adjudication_sha256(admitted)
-        graph = graphs.build_reviewed_norm_graph_v3(admitted, *args,
-            expected_admission_sha256=admission_sha, **kwargs)
-        assert graphs.validate_reviewed_norm_graph_v3(graph, admitted, *args,
-            expected_admission_sha256=admission_sha,
-            expected_graph_sha256=graphs.norm_definition_graph_sha256(graph), **kwargs) == graph
+        source_options = {}
+        build_graph = graphs.build_reviewed_norm_graph_v3
+        validate_graph = graphs.validate_reviewed_norm_graph_v3
+        prepare_preservation = shared_fixture.shared.prepare_reviewed_norm_preservation_corpus_v3
+        if source_history_case is not None:
+            from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
+            from tests.unit.logic.autoformal import test_corpus_source_bindings as bound_fixture
+
+            bound_arguments = bound_fixture._lir02_arguments(source_history_case)
+            # Refresh the norm preparation only. The original signed source
+            # history, source-binding groups and occurrence choices stay intact.
+            bound_arguments["norm_preparation_inputs"] = deepcopy(kwargs["preparation_inputs"])
+            bound_fixture._lir02_repin(bound_arguments)
+            bound_report = source_owner.prepare_bound_norm_component_v2(**bound_arguments)
+            assert bound_report["norm_preparation"] == case["preparation"]
+            bound_inputs = dict(report=bound_report,
+                expected_report_sha256=admission_v3.norm.norm_review_sha256(bound_report),
+                preparation_inputs=bound_arguments)
+            source_options = dict(bound_component_inputs=bound_inputs,
+                expected_bound_component_inputs_sha256=source_owner.bound_norm_component_inputs_sha256(bound_inputs))
+            build_graph = graphs.build_reviewed_source_bound_norm_graph_v4
+            validate_graph = graphs.validate_reviewed_source_bound_norm_graph_v4
+            prepare_preservation = shared_fixture.shared.prepare_reviewed_source_bound_norm_preservation_corpus_v4
+        graph = build_graph(admitted, *args, expected_admission_sha256=admission_sha, **source_options, **kwargs)
+        assert validate_graph(graph, admitted, *args, expected_admission_sha256=admission_sha,
+            expected_graph_sha256=graphs.norm_definition_graph_sha256(graph), **source_options, **kwargs) == graph
         control = dict(helper=fixture, mixed_helper=mixed_fixture, owner=admission_v3,
             case=case, args=args, kwargs=kwargs, admission=admitted, graph=graph,
             admission_sha=admission_sha, graph_sha=graphs.norm_definition_graph_sha256(graph),
-            shared=shared_fixture.shared)
+            shared=shared_fixture.shared, **source_options)
         if whole_norm_profiles is None:
             control["preparation"] = shared_fixture.reviewed_preservation_prepare_fixture_v3(control)
             assert shared_fixture.reviewed_preservation_validate_fixture_v3(control) == control["preparation"]
         else:
-            control["preparation"] = shared_fixture.shared.prepare_reviewed_norm_preservation_corpus_v3(
+            control["preparation"] = prepare_preservation(
                 control["graph"], control["admission"], *control["args"],
                 expected_graph_sha256=control["graph_sha"],
                 expected_admission_sha256=control["admission_sha"], toolchain=shared_fixture.TOOLCHAIN,
-                instance_identity_profile=whole_norm_profiles["instance_identity_profile"], **control["kwargs"])
+                instance_identity_profile=whole_norm_profiles["instance_identity_profile"],
+                **source_options, **control["kwargs"])
 
     corpus_rows = [dict(entry_cid=(unit["source_version"]["raw_artifact"]["cid"]
                         if material["official_dual_view"] else law["ipfs_cid"]),
@@ -3599,6 +3685,153 @@ def reviewed_physical_whole_norm_control_v2(material, *, packaged_graph_variant=
 @pytest.fixture(scope="module")
 def physical_source_use_whole_norm_control_v2(physical_closure_material_v3):
     return reviewed_physical_whole_norm_control_v2(physical_closure_material_v3)
+
+
+@pytest.fixture(scope="module")
+def source_bound_physical_context_packet(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
+        legal_release_coordinator_v1 as release,
+    )
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as bound_fixture
+
+    root = tmp_path_factory.mktemp("physical-bound-source-history")
+    history_dir = root / "history"
+    history_dir.mkdir()
+    case = bound_fixture._lir02_complete_case(history_dir, bindings, mixed=True)
+    material = _physical_source_material(root / "physical", official_dual_view=True, source_history_case=case)
+    profiles = dict(instance_identity_profile="reviewed-source-use/v1",
+                    definition_application_profile="whole-norm-definition-expansion/v1")
+    request, control = _physical_closure_request(material, reviewed_version=3, return_control=True,
+        native_transport="direct-packet/v1", whole_norm_profiles=profiles)
+    raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+    return dict(request=request, raw=raw, request_sha256=hashlib.sha256(raw).hexdigest(),
+        control=control, source_options={key: control[key] for key in
+            ("bound_component_inputs", "expected_bound_component_inputs_sha256")})
+
+
+def test_source_bound_physical_context_replays_both_independent_inputs(source_bound_physical_context_packet):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_norm_definition_adapter as graphs, legal_release_coordinator_v1 as release,
+    )
+
+    packet = source_bound_physical_context_packet
+    control = packet["control"]
+    assert control["graph"]["schema"] == graphs.REVIEWED_GRAPH_SCHEMA_V4
+    assert packet["request"]["native"] is None
+    options = dict(expected_request_sha256=packet["request_sha256"])
+    with pytest.raises(ValueError):
+        release.validate_reviewed_physical_realization_context_v2(packet["raw"], **options)
+    context = release.validate_reviewed_physical_realization_context_v2(
+        packet["raw"], **options, **packet["source_options"])
+    assert context["graph_sha256"] == packet["request"]["pins"]["graph"]
+    assert context["preservation_sha256"] == packet["request"]["pins"]["preservation"]
+    declaration = control["kwargs"]["preparation_inputs"]["declaration"]
+    assert context["cross_references"] == declaration["cross_references"]
+    rows = context["physical_source_bindings"]["unit_bindings"]
+    assert [row["source_occurrence_cid"] for row in rows] == [
+        unit["occurrence"]["record_cid"] for unit in declaration["units"]]
+    assert len({row["law_row_ordinal"] for row in rows}) == 1
+    assert context["dependency_role"] == "physical-source-cache-crosswalk-evidence-only/v1"
+    assert context["release_ready"] is context["proof_verified"] is context["native_execution_performed"] is False
+
+
+@pytest.mark.parametrize("damage", ["missing-inputs", "missing-pin", "wrong-pin", "native"])
+def test_source_bound_physical_context_refuses_inexact_independent_inputs(source_bound_physical_context_packet, damage):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_lake_v2 as wire, legal_release_coordinator_v1 as release,
+    )
+
+    packet = source_bound_physical_context_packet
+    raw, pin = packet["raw"], packet["request_sha256"]
+    options = dict(packet["source_options"])
+    if damage == "missing-inputs":
+        del options["bound_component_inputs"]
+    elif damage == "missing-pin":
+        del options["expected_bound_component_inputs_sha256"]
+    elif damage == "wrong-pin":
+        options["expected_bound_component_inputs_sha256"] = "0" * 64
+    else:
+        request = dict(packet["request"], native={})
+        raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+        pin = hashlib.sha256(raw).hexdigest()
+    with pytest.raises(ValueError):
+        release.validate_reviewed_physical_realization_context_v2(raw, expected_request_sha256=pin, **options)
+
+
+def test_source_bound_physical_realization_preserves_inputs_and_conditional_lean_text(
+        source_bound_physical_context_packet):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+
+    packet = source_bound_physical_context_packet
+    request, control = packet["request"], packet["control"]
+    preservation, graph, admission = control["preparation"], control["graph"], control["admission"]
+    arguments = (preservation, graph, admission, *control["args"])
+    options = dict(physical_request_raw=packet["raw"],
+        expected_physical_request_sha256=packet["request_sha256"],
+        expected_preservation_sha256=request["pins"]["preservation"],
+        expected_graph_sha256=request["pins"]["graph"], expected_admission_sha256=request["pins"]["admission"],
+        toolchain=preservation.to_dict()["toolchain"], instance_identity_profile="reviewed-source-use/v1",
+        definition_application_profile="whole-norm-definition-expansion/v1", **control["kwargs"], **packet["source_options"])
+    assert request["native"] is None
+    realization = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*arguments, **options)
+    manifest, files = realization.to_dict(), dict(realization.files)
+    assert manifest["schema"] == "legal-reviewed-source-bound-physical-definition-realization-preparation/v3"
+    assert manifest["profile"] == "reviewed-source-bound-joint-source-use-whole-norm-physical-definition-realization/v1"
+    assert manifest["bound_component_identity"] == graph["admission_record"]["bound_component_identity"]
+    assert manifest["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert manifest["units"] == preservation.to_dict()["units"]
+    assert manifest["original_file_sha256"] == preservation.to_dict()["file_sha256"]
+    for path, digest in manifest["original_file_sha256"].items():
+        retained = "definition-realization-original-lakefile.txt" if path == "lakefile.toml" else path
+        assert hashlib.sha256(files[retained].encode("utf-8")).hexdigest() == digest
+    assert {path: hashlib.sha256(body.encode("utf-8")).hexdigest() for path, body in files.items()} == manifest["file_sha256"]
+
+    context = manifest["physical_context"]
+    assert context["physical_request_sha256"] == packet["request_sha256"]
+    assert context["ordered_unit_ids"] == request["expected_unit_ids"]
+    assert context["graph_sha256"] == request["pins"]["graph"]
+    assert context["preservation_sha256"] == request["pins"]["preservation"]
+    artifacts = {row["artifact_id"]: row for row in request["artifacts"]}
+    crosswalk_row = artifacts[request["component"]["reviewed_crosswalk"]]
+    crosswalk = json.loads(crosswalk_row["payload"])
+    assert context["crosswalk_sha256"] == hashlib.sha256(crosswalk_row["payload"]).hexdigest()
+    physical = context["physical_source_bindings"]
+    for role, selection in (("retained_law", "law"), ("entity_parquet", "entity")):
+        payload = artifacts[request["component"][role]]["payload"]
+        assert physical[selection]["file_sha256"] == hashlib.sha256(payload).hexdigest()
+        assert physical[selection]["file_bytes"] == len(payload)
+    for original, replayed in (("units", "unit_bindings"), ("span_rows", "span_bindings"),
+                                ("entity_rows", "entity_bindings")):
+        assert [{key: actual[key] for key in expected}
+                for expected, actual in zip(crosswalk[original], physical[replayed], strict=True)] == crosswalk[original]
+
+    conditional = [row for row in manifest["theorem_bindings"]
+                   if row["binding"]["kind"] == "whole_norm_definition_expansion"]
+    uses = graph["definition_use_records"]
+    assert len(conditional) == len(uses) == 2
+    assert [row["binding"]["unit_id"] for row in conditional] == [use["use_unit_id"] for use in uses]
+    source = files[manifest["expected_modules"][-2].replace(".", "/") + ".lean"]
+    for row in conditional:
+        assert row["binding"]["premise_kind"] == "independently_denoted_source_definition"
+        assert row["binding"]["desired_equivalence_hypothesis"] is False
+        assert "(hSourceDefinition : " in row["declaration"] and row["declaration"] in source
+    assert manifest["support_profile"]["source_definition_premise_required"] is True
+    assert manifest["preparation_only"] is True and manifest["semantic_use_eligible"] is False
+    assert manifest["lean_compilation_status"] == manifest["proof_status"] == "not_executed"
+    assert manifest["authority"] and all(value is False for value in manifest["authority"].values())
+    assert manifest["training_mask"] == manifest["evaluation_gold_mask"] == 0
+    assert context["dependency_role"] == "physical-source-cache-crosswalk-evidence-only/v1"
+    assert context["native_execution_performed"] is context["release_ready"] is context["proof_verified"] is False
+
+    validation = dict(options, expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(realization))
+    assert shared.validate_reviewed_physical_definition_realization_corpus_v2(realization, *arguments, **validation) == realization
+    with pytest.raises(ValueError):
+        shared.prepare_reviewed_physical_definition_realization_corpus_v2(
+            *arguments, **dict(options, expected_bound_component_inputs_sha256="0" * 64))
+    with pytest.raises(ValueError):
+        shared.validate_reviewed_physical_definition_realization_corpus_v2(
+            realization, *arguments, **dict(validation, expected_realization_sha256="0" * 64))
 
 
 @pytest.mark.parametrize("profile", ("source-only", "physical-v3", "physical-v4"))

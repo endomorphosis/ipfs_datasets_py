@@ -173,7 +173,22 @@ acquisition descriptor, raw HTML and full view report. The reviewed record
 and the physical selector must agree in both Unicode and UTF-8 coordinates.
 Those coordinates distinguish repeated text in the same view. The URL/SHA
 route requires unique occurrences in both of its separate text views.
-Source-history replay and the physical packet remain separate inputs.
+For a source-bound V4 graph, supply the complete signed history as
+`bound_component_inputs` and its independently obtained
+`expected_bound_component_inputs_sha256`. Use the same pair with
+`validate_reviewed_physical_realization_context_v2` and with the shared
+`prepare_reviewed_physical_definition_realization_corpus_v2` and
+`validate_reviewed_physical_definition_realization_corpus_v2` APIs.
+Keep the history outside the physical request. It retains the existing
+signed-input snapshot bounds, while the physical packet retains its own
+wire and artifact bounds.
+
+Replay checks both input identities and the full physical crosswalk recorded
+in the reviewed declaration. The source-bound project records the history
+commitment and physical bindings and generates conditional Lean text over
+the retained original units. The opening and closing replays use the
+review time pinned by the request. Native execution and proof qualification
+remain separate operations.
 
 The default V1 byte replay still has a separate scope. It cannot certify
 the physical viewer checks. Local physical replay grants no statutory,
