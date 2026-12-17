@@ -1655,7 +1655,7 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
             })
 
     try:
-        yield SimpleNamespace(build=build, case=case, parent=parent, output=output,
+        yield SimpleNamespace(build=build, case=case, handle=handle, parent=parent, output=output,
                               calls=calls, scheduler=scheduler, select_kernel_replay=select_kernel_replay)
     finally:
         parent.release()
@@ -1701,6 +1701,125 @@ def test_managed_physical_modal_capture_uses_original_observer_and_exact_retaine
     with pytest.raises(ValueError, match="fresh physical modal"):
         f.build()
     assert f.calls["runner"] == 1
+
+
+def _select_managed_modal_original_sdk_custody(f, monkeypatch, *, drift=False):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_native_v2 as source_native
+
+    whole = f.case["modal_report"]["checked_whole_project_observation"]
+    receipt_sha256 = whole["retained_receipt_sha256"]
+    packet_sha256 = whole["retained_packet_sha256"]
+    selection = {
+        "expected_receipt_sha256": receipt_sha256,
+        "expected_packet_sha256": packet_sha256,
+        "instance_identity_profile": "reviewed-source-use/v1",
+        "definition_application_profile": "modal-whole-norm-definition-expansion/v1",
+    }
+    reads = []
+
+    def read(handle, *, parent_lease, expected_receipt_sha256, expected_packet_sha256,
+             instance_identity_profile, definition_application_profile):
+        assert handle is f.handle
+        assert instance_identity_profile == selection["instance_identity_profile"]
+        assert definition_application_profile == selection["definition_application_profile"]
+        reads.append((f.calls["observer"], f.calls["runner"]))
+        if parent_lease is not f.parent:
+            raise ValueError("original SDK custody parent differs")
+        if expected_receipt_sha256 != receipt_sha256:
+            raise ValueError("original SDK custody receipt differs")
+        if expected_packet_sha256 != packet_sha256:
+            raise ValueError("original SDK custody packet differs")
+        assert not parent_lease.released and not parent_lease.cancelled
+        assert len(f.scheduler.active_leases()) == 1
+        return {
+            "schema": "legal-v7-original-native-sdk-custody/v1",
+            "parent_lease_id": parent_lease.lease_id,
+            "child_lease_id": "authored-original-child",
+            "owner_pid": parent_lease.owner_pid,
+            "cpu_slots": 1,
+            "memory_mb": 256,
+            "child_process_slots": 2,
+            "original_receipt_sha256": expected_receipt_sha256,
+            "original_packet_sha256": expected_packet_sha256,
+            "original_execution_sha256": sha(b"changed execution" if drift and len(reads) == 2
+                                             else b"authored original execution"),
+            "child_release_confirmed": True,
+        }
+
+    monkeypatch.setattr(source_native, "read_reviewed_physical_definition_realization_sdk_custody_v2", read,
+                        raising=False)
+    return selection, reads
+
+
+def test_managed_modal_capture_keeps_original_sdk_custody_optional(physical_modal_managed_fixture, monkeypatch):
+    f = physical_modal_managed_fixture
+    selection, reads = _select_managed_modal_original_sdk_custody(f, monkeypatch)
+
+    receipt = f.build(**selection)
+
+    assert receipt["capture_passed"] is True, receipt["refusal"]
+    assert reads == []
+    assert (f.calls["observer"], f.calls["runner"]) == (2, 1)
+
+
+def test_managed_modal_capture_rechecks_original_sdk_custody(physical_modal_managed_fixture, monkeypatch):
+    f = physical_modal_managed_fixture
+    selection, reads = _select_managed_modal_original_sdk_custody(f, monkeypatch)
+
+    receipt = f.build(require_original_sdk_custody=True, **selection)
+
+    assert receipt["capture_passed"] is True, receipt["refusal"]
+    assert reads == [(1, 0), (2, 1)]
+    assert receipt["proof_receipt_issued"] is False
+    assert not any(receipt["authority"].values())
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+    assert not f.parent.released and len(f.scheduler.active_leases()) == 1
+
+
+@pytest.mark.parametrize("mismatch", ["parent", "receipt", "packet"])
+def test_managed_modal_capture_refuses_original_sdk_mismatch_before_probe(
+        physical_modal_managed_fixture, monkeypatch, tmp_path, mismatch):
+    f = physical_modal_managed_fixture
+    selection, reads = _select_managed_modal_original_sdk_custody(f, monkeypatch)
+    replacement = None
+    if mismatch == "parent":
+        other_scheduler = _authored_managed_modal_scheduler(tmp_path / "other-resource.json")
+        replacement = other_scheduler.acquire(
+            "orchestration", cpu_slots=1, memory_mb=768, child_process_slots=2, timeout=0)
+        selection["parent_lease"] = replacement
+    else:
+        selection[f"expected_{mismatch}_sha256"] = sha(b"different selected original artifact")
+
+    try:
+        with pytest.raises(ValueError, match=f"original SDK custody {mismatch} differs"):
+            f.build(require_original_sdk_custody=True, **selection)
+    finally:
+        if replacement is not None:
+            replacement.release()
+
+    assert reads == [(1, 0)]
+    assert f.calls["runner"] == 0
+    assert not f.output.exists()
+    assert not f.parent.released and len(f.scheduler.active_leases()) == 1
+
+
+def test_managed_modal_capture_retains_refusal_after_original_sdk_custody_changes(
+        physical_modal_managed_fixture, monkeypatch):
+    f = physical_modal_managed_fixture
+    selection, reads = _select_managed_modal_original_sdk_custody(f, monkeypatch, drift=True)
+
+    receipt = f.build(require_original_sdk_custody=True, **selection)
+
+    assert receipt["capture_passed"] is False
+    assert "original SDK custody" in receipt["refusal"]
+    assert reads == [(1, 0), (2, 1)]
+    assert json.loads((f.output / "build-receipt.json").read_bytes()) == receipt
+    assert (f.output / "stdout.txt").is_file()
+    assert not (f.output / "type-checks.json").exists()
+    assert receipt["proof_receipt_issued"] is False
+    assert not any(receipt["authority"].values())
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+    assert not f.parent.released and len(f.scheduler.active_leases()) == 1
 
 
 @pytest.mark.parametrize(("damage", "reason"), [
