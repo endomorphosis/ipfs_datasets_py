@@ -296,3 +296,44 @@ def test_nested_ends_with_different_levels_and_order(tmp_path):
                     (b"</paragraph>",b"<continuation>Unless.</continuation></paragraph>","non_singleton")]:
         issue = nested(raw.replace(a,b,1))
         assert issue["status"] == "open" and not issue["pieces"] and issue["gap"] == why
+
+
+def _more_modal(s, **kw):
+    return u.modal_segment(s,key="usc01:3:0",flags=kw.get("flags",0),
+                           kind=kw.get("kind","s"),container=kw.get("container","p"))
+
+
+@pytest.mark.parametrize("s,gap",[
+    ("no one may enter.","unresolved_polarity"),
+    ("No driver shall enter and may wait.","negative_coordination"),
+    ("The notice “may enter” expires.","masked_only"),
+    ("An agent who may enter shall leave.","undetermined_attachment"),
+    ("A driver may enter and shall stop or must wave.","mixed_connectors"),
+    ("A driver may enter and shall stop and must wave.","long_coordination"),
+    ("An agent shall be deemed a trustee.","constitutive_or_scope"),
+    ("A clerk may submit—","unclosed_introduction")])
+def test_more_modals_keep_unclosed_and_unassigned(s,gap):
+    entry = _more_modal(s)
+    assert entry["gap"] == gap and entry["readings"]==[] and entry["roles"] is None
+
+
+def test_modal_fragment_preserves_prefix_and_intervening_phrase():
+    s = "If wet, a driver may, on request, enter and shall give notice."
+    a = _more_modal(s,kind="f")
+    split = a["roles"]
+    def piece(span):
+        return s[span[0]:span[1]]
+    assert a["profile"]=="coordination" and split["modes"]==["P","O"]
+    assert piece(split["prefix"])=="If wet, " and piece(split["bearer"])=="a driver"
+    assert [piece(span) for span in split["actions"]]==[", on request, enter","give notice"]
+    assert piece(split["joins"][0])=="and"
+    assert {"shared_bearer","prefix_applies","fragment_completion","intervening_clause"}<=set(a["assumptions"])
+    assert _more_modal(s,flags=8)["gap"]=="owner_or_boundary"
+
+
+def test_supplementary_modal_checks_polarity_after_prefix():
+    q = _more_modal("If wet, no driver shall enter.")
+    assert q["profile"]=="qualified" and q["roles"]["modes"]==["NShall"]
+    assert q["readings"]==[["forbidden","requiredOmission","noDuty"]]
+    assert _more_modal("No person may, on request, enter.")["roles"]["modes"]==["NMay"]
+    assert _more_modal("A clerk must not leave.")["roles"]["modes"]==["ON"]

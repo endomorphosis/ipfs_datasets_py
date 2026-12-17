@@ -676,6 +676,27 @@ def release_main(argv: list[str]) -> int:
     tree_inputs(context)
     context.add_argument("--definitions",type=Path,required=True)
     context.add_argument("--definitions-sha256",required=True)
+    def meaning_flags(cmd):
+        cmd.add_argument("--meanings",type=Path,required=True)
+        cmd.add_argument("--meanings-sha256",required=True)
+    extra = commands.add_parser("additional-modals",help="inventory unbound modal, coordinated and open clauses")
+    for name in ("inventory","crosswalk","bodies","unified","lists","nested","routes"):
+        extra.add_argument("--"+name,type=Path,required=True)
+        extra.add_argument("--"+name+"-sha256",required=True)
+    extra.add_argument("--navigation-sha256",required=True)
+    meaning_flags(extra)
+    extra.add_argument("--out",type=Path,required=True)
+    def extension_inputs(cmd):
+        tree_inputs(cmd)
+        meaning_flags(cmd)
+        cmd.add_argument("--routes-sha256",required=True)
+        for name in ("definitions","additional"):
+            cmd.add_argument("--"+name,type=Path,required=True)
+            cmd.add_argument("--"+name+"-sha256",required=True)
+    def extension_options():
+        return {**tree_options(), "routes_sha256":args.routes_sha256, **{k:getattr(args,k) for name in
+                ("definitions","meanings","additional") for k in (name,name+"_sha256")}}
+    extension_inputs(commands.add_parser("modal-extensions",help="replay supplemental and coordinated modals"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1262,6 +1283,24 @@ def release_main(argv: list[str]) -> int:
                     definitions_sha256=args.definitions_sha256, out=args.out, **tree_options())
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"counts":result["counts"],
                     "profiles":result["profiles"],"passed":result["passed"],"axiom_reports":result["axiom_reports"]}))
+                return int(not result["passed"])
+        if args.command=="additional-modals":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.VALIDATION,cpu_slots=1,memory_mb=4000,
+                                        child_process_slots=0,timeout=180):
+                data = {key:getattr(args,key) for name in
+                        ("inventory","crosswalk","bodies","unified","lists","nested","routes","meanings")
+                        for key in (name,name+"_sha256")}
+                result = defs.prepare_additional_modals(out=args.out,navigation_sha256=args.navigation_sha256,**data)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"manifest.json"),"counts":result["counts"]}))
+                return 0
+        if args.command == "modal-extensions":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13500,
+                                        child_process_slots=2,timeout=180):
+                result = defs.build_modal_extensions(out=args.out,**extension_options())
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"counts":result["counts"],
+                    "passed":result["passed"],"axiom_reports":result["axiom_reports"]}))
                 return int(not result["passed"])
     raise ValueError("unknown release command")
 

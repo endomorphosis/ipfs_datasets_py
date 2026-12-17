@@ -369,7 +369,10 @@
         "local_branches",
         "build_tree_corpus",
         "local_tree_corpus",
-        "build_term_contexts"
+        "build_term_contexts",
+        "prepare_additional_modals",
+        "local_term_contexts",
+        "build_modal_extensions"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -457,7 +460,8 @@
         "qualifier_hypothesis",
         "list_structure",
         "list_boundaries",
-        "nested_root"
+        "nested_root",
+        "modal_segment"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_uslm.py"
@@ -601,7 +605,10 @@
         "nested_effects",
         "nested_proofs",
         "definition_contexts",
-        "meaning_proofs"
+        "meaning_proofs",
+        "modal_options",
+        "coordination_observations",
+        "modal_remainder_proofs"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

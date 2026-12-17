@@ -559,3 +559,41 @@ def test_ground_occurrence_frames_only_use_declared_constant_slots():
             c._slot_frame("occ17",{"reading":bad})
     with pytest.raises(ValueError):
         c._frame_correspondence(["same","same"])
+
+
+def _offered_pairs():
+    tc = "leanprover/lean4:v4.34.1"
+    files, *_ = c._modal_templates(tc,requests={"allowed":c._modal_request("allowed")})
+    shared = {k:c.sha(v.encode()) for k,v in files.items()}
+    parents = _list_code([_list_example("modal",2,"O")])[-1]
+    keys = {"pair/and/O/PN":1,"pair/or/O/PN":2,"pair/but/O/PN":1,"pair/or/O/O":1}
+    return c.modal_remainder_proofs(keys,parents,toolchain=tc,template_sources=shared)
+
+
+def test_mixed_operators_retain_the_order_of_omission_and_negation():
+    assert c.modal_options("pair/but/O/PN")==[("but","required",k) for k in
+                                             ("forbidden","noPermission","allowedOmission")]
+    assert len(c.modal_options("pair/or/PN/ON"))==6
+    assert c.modal_options("single/NMust")==["requiredOmission","noDuty"]
+    with pytest.raises(ValueError):
+        c.modal_options("pair/or/NMust/P")
+    code,paths,records = _offered_pairs()
+    assert len(records)==8 and sum("prior_index" in r for r in records)==2
+    assert "sameIdealConflict" in code and "separatedGuards" in code
+    assert len(paths)==len(set(paths))==len([s for s in code.splitlines() if s.startswith("#print axioms ")])
+    assert len({r["request_sha256"] for r in records})==len(records)
+
+
+def test_exclusive_operands_are_conditioned_on_action_identity():
+    _,_,records = _offered_pairs()
+    groups = c.coordination_observations(records)
+    assert {name:len(o["models"]) for name,o in groups.items()}=={"shared":192,"independent":256}
+    pair = c._combine_trial(groups,records,c.modal_options("pair/and/O/PN"))
+    tied = pair["contexts"]["shared/tied"]["operands"]
+    assert all(x["each_can_hold"] and not x["both_can_hold"] and x["connector_witness"] for x in tied)
+    assert all(x["both_can_hold"] for x in pair["contexts"]["shared/free"]["operands"])
+    assert any(x["both_can_hold"] for x in pair["contexts"]["independent/tied"]["operands"])
+    alt = c._combine_trial(groups,records,c.modal_options("pair/or/O/PN"))
+    assert alt["indices"]==pair["connector_controls"] and alt["connector_controls"]==pair["indices"]
+    assert alt["contexts"]["shared/tied"]["all_active_true"]
+    assert not pair["contexts"]["shared/tied"]["all_active_true"]

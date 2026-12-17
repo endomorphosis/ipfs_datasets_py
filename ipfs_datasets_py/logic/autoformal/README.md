@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Coordinated action checks](docs/guides/uscode_source_coordinates.md#coordinated-actions-and-conflicting-readings)
+compare independent and identical actions under the same facts. They
+keep a witness when two alternatives differ or a connective matters.
+
 [Term meanings](docs/guides/uscode_source_coordinates.md#comparing-term-meanings-across-contexts)
 keep alternatives and unresolved definitions separate. Inspect the
 premises, supporting and opposing answers in each model, and what

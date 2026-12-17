@@ -3791,3 +3791,281 @@ theorem identify_{suffix} :
 '''
     paths = {"USCodeMeanings."+name:"USCodeMeanings.lean" for name in re.findall(r"^theorem (\w+)",code,re.M)}
     return code+"\nend USCodeMeanings\n"+"".join("#print axioms "+n+"\n" for n in paths),paths
+
+
+def _modal_product(join, left, right):
+    """The additive key shares exactly the older two-action template when force agrees."""
+    require(join in ("and","or","but") and left in _MODAL_FORMS and right in _MODAL_FORMS,
+            "invalid modal connector or reading")
+    if left==right:
+        return ("modal",2,"some" if join=="or" else "each",left,"","")
+    return ("coordination",2,"either" if join=="or" else "both",left,right,"")
+
+
+def _paired_request(program):
+    """Keep independent operator positions, especially the placement of each negation."""
+    from ..syntax_core import ast, signatures
+
+    family, n, variant, lhs, rhs, qualifier = program
+    if family=="modal":
+        require(program==_modal_product("or" if variant=="some" else "and",lhs,lhs),
+                "expected two matching operators")
+        return _list_request(program)
+    require(program==_modal_product("or" if variant=="either" else "and",lhs,rhs),
+            "different modal pair program")
+    sort = signatures.LogicSort("Object")
+    names = ["CategoryMarker","AppliesMarker","Item0","Item1"]
+    def marker(k):
+        return ast.mk_predicate("list:"+k,k,[ast.mk_variable("var:"+k,"x",sort)])
+    def term(k,reading):
+        op,inner,outer = _MODAL_FORMS[reading]
+        item = marker(names[k+2])
+        if inner:
+            item = ast.mk_not("decl:omission"+str(k),item)
+        return _deontic(item,op,outer,str(k))
+    connect = ast.mk_and if variant=="both" else ast.mk_or
+    body = connect("list:join0",term(0,lhs),term(1,rhs))
+    guard = ast.mk_and("decl:guard",marker(names[0]),marker(names[1]))
+    return _bearer_request(names,sort,ast.mk_implies("decl:rule",guard,body))
+
+
+def modal_options(key):
+    """All ordered candidates, before any policy ranks the readings."""
+    from itertools import product
+
+    pieces = key.split("/")
+    if len(pieces)==2:
+        profile,mode = pieces
+        alternatives = _CUE_READINGS.get(mode,())
+        require(profile in ("single",*_SCOPE_ROLES) and alternatives, "invalid qualified key")
+        if profile=="single":
+            return list(alternatives)
+        return [profile+"_"+scope+"_"+v for v in alternatives for scope in _SCOPE_VARIANTS]
+    require(len(pieces)==4 and pieces[0]=="pair" and pieces[1] in ("and","or","but") and
+            all(k in ("O","P","ON","PN") for k in pieces[2:]), "ambiguous pair program")
+    return [(pieces[1],a,b) for a,b in product(_CUE_READINGS[pieces[2]],_CUE_READINGS[pieces[3]])]
+
+
+def _pair_trees(programs, parents, toolchain, template_sources):
+    existing = []
+    files = []
+    paths = {}
+    instances = {value["instance"] for value in parents.values()}
+    for i,program in enumerate(sorted(programs)):
+        request = _paired_request(program)
+        if program in parents:
+            previous = parents[program]
+            require(sha(request)==previous["request_sha256"] and
+                    list(program)==previous["program"], "reused operator changes an AST")
+            record = {**previous,"index":i,"prior_index":previous["index"]}
+        else:
+            code,proofs,record = _list_formula(i,request,program,toolchain,template_sources)
+            require(record["instance"] not in instances and len(proofs)==7 and
+                    not paths.keys() & set(proofs), "duplicate modal proof")
+            instances.add(record["instance"])
+            paths.update(dict.fromkeys(proofs,"USCodeConjunctions.lean"))
+            files.append(code)
+        existing.append(record)
+    require(len(existing)==len(programs) and len(programs)<=98,"incomplete combinations")
+    return existing,files,paths
+
+
+def _joint_action(row,reading,key):
+    op,inner,outer = _MODAL_FORMS[reading]
+    bits = sum(1<<n for n,_ in row["atoms"][key])
+    if inner:
+        bits = ((1 << row["worlds"])-1) ^ bits
+    return bool(row["modal"][op][0] & (1<<bits)) != outer
+
+
+def coordination_observations(records):
+    """Exhaust shared nonempty ideal subsets at two points, and independent one-point tables.
+
+    Compare separate actions and identified actions on the same assignment. A connective
+    control changes no modality. Neither choice of action identity is an observed legal fact.
+    """
+    roster = {tuple(r["program"]):r for r in records}
+    require(len(roster)==len(records) and all(v["index"]==i for i,v in enumerate(records)),
+            "bad pair order")
+    groups = {}
+    for profile in ("shared","independent"):
+        frames = []
+        for frame in _joint_frames(profile):
+            a = frame["atoms"]
+            frames.append({**frame,"atoms":{"Item0":a["ConductMarker"],"Item1":a["ClauseMarker"],
+                          "CategoryMarker":a["CategoryMarker"],"AppliesMarker":a["AppliesMarker"]}})
+        observations = []
+        symbols = {k:["Object"] for k in ("Item0","Item1","CategoryMarker","AppliesMarker")}
+        for frame in frames:
+            atoms = frame["atoms"]
+            model = _interpretation(frame,symbols,{"Object"},set("OPF"))
+            on = all([0,0] in atoms[k] for k in ("CategoryMarker","AppliesMarker"))
+            values,claims = [],[]
+            for p,r in roster.items():
+                first = _joint_action(frame,p[3],"Item0")
+                second = _joint_action(frame,p[3] if p[0]=="modal" else p[4],"Item1")
+                together = p[2] in ("both","each")
+                formula = (first and second) if together else (first or second)
+                direct = (not on or formula,on)
+                typed = _evaluate(r["request"]["expression"]["root"],model,projected=False,steps=[0])
+                native = _evaluate(r["tdfol"]["native_ast"],model,projected=True,steps=[0])
+                require(typed==native and typed[:2]==direct,"wrong truth table for a paired operator")
+                values.append(direct[0])
+                claims.append([first,second])
+            observations.append({"case":frame["case"],"on":on,"claims":claims,"values":values,
+                                 "same":atoms["Item0"]==atoms["Item1"]})
+        groups[profile] = {"models":frames,"observations":observations}
+    return groups
+
+
+def _combine_trial(groups, records, names):
+    register = {tuple(r["program"]):r["index"] for r in records}
+    idx = [register[_modal_product(*p)] for p in names]
+    control = [register[_modal_product("and" if p[0]=="or" else "or", *p[1:])] for p in names]
+    labels = ["/".join(p) for p in names]
+    require(0<len(labels)<=9 and len(set(idx))==len(names) and not set(idx)&set(control),
+            "incomplete connector comparison")
+    out = {}
+    for profile,group in groups.items():
+        for tied in (False,True):
+            rows = []
+            cases = [[] for _ in names]
+            effects = [[] for _ in names]
+            active = []
+            for q in group["observations"]:
+                if tied and not q["same"]:
+                    continue
+                rows.append({"case":q["case"],"active":[q["on"]]*len(names),"values":[q["values"][i] for i in idx]})
+                if q["on"]:
+                    active.append(q["case"])
+                    for k,(i,j) in enumerate(zip(idx,control,strict=True)):
+                        xy = q["claims"][i]
+                        require(xy==q["claims"][j] and (q["values"][i]!=q["values"][j])==(xy[0]!=xy[1]),
+                                "connector control changed an operand")
+                        cases[k].append(str(int(xy[0]))+str(int(xy[1])))
+                        if xy[0]!=xy[1]:
+                            effects[k].append(q["case"])
+            assumptions = (("Two points. All nonempty ideal subsets. O all, P some, F none." if profile=="shared"
+                            else "One point. Independent O/P/F tables. Both guards on.")+
+                           (" Identical action extension." if tied else " Actions may differ."))
+            shape = _reading_cross(rows,labels,assumptions)
+            availability = []
+            require(len(active)==shape["jointly_active"]>0, "no joint activation")
+            for k,l in enumerate(cases):
+                which = {code:active[l.index(code)] for code in sorted(set(l))}
+                availability.append({"candidate":labels[k],"joint_counts":dict(Counter(l)),
+                    "first":which,"each_can_hold":all(any(bits[j]=="1" for bits in l) for j in (0,1)),
+                    "both_can_hold":"11" in which,"connector_changes":len(effects[k]),
+                    "connector_witness":next(iter(effects[k]),None)})
+            out[profile+("/tied" if tied else "/free")] = {**shape,"assumptions":assumptions,
+                                                             "operands":availability}
+    return {"indices":idx,"connector_controls":control,"contexts":out}
+
+
+def modal_remainder_proofs(demands, parents, *, toolchain, template_sources):
+    """Lower different operators on two occurrences to native ASTs with occurrence-based controls."""
+    import re
+
+    require(demands and all(type(n) is int and n>0 for n in demands.values()), "missing modal demand")
+    sets = {k:modal_options(k) for k in demands}
+    programs = set()
+    for k,terms in sets.items():
+        if k.startswith("pair/"):
+            for word,left,right in terms:
+                programs.update((_modal_product("and",left,right),_modal_product("or",left,right)))
+    records,sources,paths = _pair_trees(programs,parents,toolchain,template_sources)
+    module = "USCodeConjunctions"
+    code = "import USCode\nimport USCodeMeanings\n"+"".join(sources)
+    names,trees = [],[]
+    semantics = []
+    for item in records:
+        variant = item["program"][2]
+        a = item["program"][3]
+        b = a if item["program"][0]=="modal" else item["program"][4]
+        op = "both" if variant in ("each","both") else "either"
+        names.append(f'"{op}/{a}/{b}"')
+        term = item["instance"]
+        trees.append(term+".typedNativeAst")
+        join = "∧" if op=="both" else "∨"
+        semantics.append(f'''
+theorem paired{item["index"]} (i : Interpretation E A) (t : Nat) :
+    {term}.formula_0 i t ↔
+    ∀ x, i.atom "CategoryMarker" [x] t ∧ i.atom "AppliesMarker" [x] t →
+      (actionClaim i x t "Item0" .{a} {join} actionClaim i x t "Item1" .{b}) := Iff.rfl
+''')
+    tail = r'''
+namespace USCodeConjunctions
+open LegalRelationalAstPreservation USCodeBody USCodeModal USCodeQualification USCodeAlternatives
+set_option autoImplicit false
+variable {E A : Type}
+
+def data : String := include_str "slots.tsv"
+
+def actionClaim (i : Interpretation E A) (x : E) (t : Nat) (key : String) : Reading → Prop
+  | .required => i.modal "deontic:O" [] none (fun u => i.atom key [x] u) t
+  | .allowed => i.modal "deontic:P" [] none (fun u => i.atom key [x] u) t
+  | .forbidden => i.modal "deontic:F" [] none (fun u => i.atom key [x] u) t
+  | .noPermission => ¬ i.modal "deontic:P" [] none (fun u => i.atom key [x] u) t
+  | .noDuty => ¬ i.modal "deontic:O" [] none (fun u => i.atom key [x] u) t
+  | .requiredOmission => i.modal "deontic:O" [] none (fun u => ¬ i.atom key [x] u) t
+  | .allowedOmission => i.modal "deontic:P" [] none (fun u => ¬ i.atom key [x] u) t
+
+-- This does not change the historical p.form.choices. Source correspondence
+-- and applicability are separate premises, never constructed from a substring.
+def Consider (p : Part) (m : Part → Context E → Prop) (r : Reading) (k : Mode)
+    (c : Context E) (e : E) (t : Nat) : Prop :=
+  r ∈ alternatives k ∧ m p c ∧ projected r c e t
+
+theorem underAssumptions {p : Part} {m : Part → Context E → Prop}
+    {k : Mode} {r : Reading} {c : Context E} {e : E} {t : Nat} {x : E}
+    (given : Consider p m r k c e t) (inClass : c.category x t) (live : c.applies x t) :
+    m p c ∧ content c x t r :=
+  ⟨given.2.1,(USCodeModal.projection r c e t).mp given.2.2 x ⟨inClass,live⟩⟩
+
+theorem noMeaningForUnknown {p : Part} {m : Part → Context E → Prop} {r : Reading}
+    {c : Context E} {e : E} {t : Nat} :
+    ¬ Consider p m r .unresolved c e t := fun h => unresolved_closed _ h.1
+
+def unqualified (f : Frame) (r : Reading) : Bool :=
+  !(f.category && f.applies) || claimB f r (fun u => actionB r (bit f.conduct u))
+
+theorem reflectedSingle (f : Frame) (r : Reading) :
+    projected r f.context () 0 ↔ unqualified f r = true := by
+  apply (USCodeModal.projection r f.context () 0).trans
+  have hh : content f.context () 0 r ↔
+      claimB f r (fun u => actionB r (bit f.conduct u)) = true := by
+    have checked := modalityChecked f r (performed f r)
+    cases r <;> exact checked
+  have localValue := implies (both (x := f.category) (y := f.applies) Iff.rfl Iff.rfl) hh
+  exact ⟨fun hp => localValue.mp (hp ()), fun hb x => by cases x; exact localValue.mpr hb⟩
+
+theorem separateActions {a b : Prop} (yes : a) (no : ¬ b) : (a ∨ b) ∧ ¬ (a ∧ b) :=
+  ⟨.inl yes, fun h => no h.2⟩
+
+theorem agreementOnBoth {a b : Prop} (same : a ↔ b) : (a ∨ b) ↔ (a ∧ b) :=
+  ⟨fun h => h.elim (fun x => ⟨x,same.mp x⟩) (fun y => ⟨same.mpr y,y⟩), fun h => .inl h.1⟩
+
+theorem sameActionConflict (i : Interpretation E A) (x : E) (t : Nat)
+    (yes : actionClaim i x t "Item0" .allowed)
+    (no : actionClaim i x t "Item0" .noPermission) : False := no yes
+
+theorem sameIdealConflict (ideal : Nat → Nat → Prop) (p : Nat → Prop) (t : Nat)
+    (live : ∃ u, ideal t u) (duty : ∀ u, ideal t u → p u)
+    (prohibition : ∀ u, ideal t u → ¬ p u) : False := by
+  obtain ⟨u,h⟩ := live
+  exact prohibition u h (duty u h)
+
+theorem separateIdealActions (ideal : Nat → Nat → Prop) (t : Nat) :
+    ∃ x y : Nat → Prop, (∀ u, ideal t u → x u) ∧ (∀ u, ideal t u → ¬ y u) :=
+  ⟨fun _ => True,fun _ => False,fun _ _ => trivial,fun _ _ f => f⟩
+
+theorem separatedGuards {P A B : Prop} (disjoint : A → ¬ B)
+    (left : A → P) (right : B → ¬ P) : ¬ (A ∧ B) ∧ (A → P) ∧ (B → ¬ P) :=
+  ⟨fun v => disjoint v.1 v.2,left,right⟩
+'''
+    tail += "\ndef ordered : Array RelationalFOL := #["+",".join(trees)+"]\n"
+    tail += "def orderKeys : Array String := #["+",".join(names)+"]\n"
+    tail += "".join(semantics)
+    more = {module+"."+name:module+".lean" for name in re.findall(r"^theorem (\w+)",tail,re.M)}
+    paths.update(more)
+    return (code+tail+"\nend "+module+"\n"+"".join("#print axioms "+k+"\n" for k in more),paths,records)

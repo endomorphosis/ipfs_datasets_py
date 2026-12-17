@@ -1078,6 +1078,93 @@ model accuracy. With two independent arbitrary predicates it is easy
 to choose different truth values. The useful evidence is the assumptions
 and example assignments that change the conclusion.
 
+## Coordinated actions and conflicting readings
+
+Start from the `terms` array above. Use the original release routes and
+nested inventory. Each command needs a new output directory.
+
+```bash
+meanings=(--meanings "$OUT/term-contexts" --meanings-sha256 "$(file_pin "$OUT/term-contexts/receipt.json")")
+"${usc[@]}" additional-modals "${routes[@]}" "${bodies[@]}" "${unified[@]}" "${lists[@]}" \
+  --navigation-sha256 "$(file_pin "$OUT/index/manifest.json")" \
+  --nested "$OUT/nested" --nested-sha256 "$(file_pin "$OUT/nested/manifest.json")" \
+  "${meanings[@]}" --out "$OUT/additional"
+more=("${terms[@]}" --routes-sha256 "$(file_pin "$OUT/routes/manifest.json")"
+      --additional "$OUT/additional" --additional-sha256 "$(file_pin "$OUT/additional/manifest.json")")
+"${usc[@]}" modal-extensions "${more[@]}" --out "$OUT/extensions"
+```
+
+`blocks.tsv` gives a disposition for every normalized body block. The
+columns are member, block, prior kinds, prior modal count, new modal
+count and ordered part dispositions. An attachment means **at least
+one conditional interpretation in or using that block**. It can cover
+only a fragment. Compare this union with the original counts before
+adding any other coverage.
+
+| USLM 119-102 block inventory | Count |
+|---|---:|
+| Normalized blocks | 692,662 |
+| Empty | 872 |
+| Prior definition, list or modal attachments | 327,310 |
+| New attachments on previously untouched blocks | 58,123 |
+| Previously touched blocks with additional readings | 9,006 |
+| Union with an attachment | 385,433 |
+| Nonempty with none | 306,357 |
+
+The scan enrolls 218,722 parts in `inventory.jsonl`. Its 78,958 proposals
+cover 69,717 single actions, 2,350 qualified actions and 6,891 coordinated
+pairs. The other 139,764 stay open. Prefix, negation, intervening phrase
+and connective offsets refer to the original part. A phrase between
+a cue and an action stays in the action text. 7,761 proposals have this
+warning. Time mapping remains open for 18,223 proposals. Never read a
+fragment or an assumed antecedent as a fully grounded norm. See the
+row-specific assumptions and routing record.
+
+`links.jsonl` binds every proposal to a template key, the original row,
+the native input and the expected reconstruction. `comparisons.json`
+uses the same key. For a pair the ordered `indices` select entries from
+`formulas.json`. `connector_controls` selects the matched programs with
+only conjunction and disjunction interchanged. “But” has conjunction
+truth conditions in this test. `frames.json` includes the underlying
+assignments. The first example giving each pair of truth values is
+available in `contexts[profile].operands[i].first`. Compare each
+candidate with its own control. A set of alternatives is not a
+conjunction of legal requirements.
+
+The release has 95,486 candidate bindings across 57 keys with 9,664
+multi-candidate parts. The 72 binary formulas retain 12 existing list
+programs. The compiled library supplied 501 empty axiom reports. Lean
+recovered the roles, candidate order and source on 78,958 parts and
+reproduced the formula and operand bits in all 448 model rows. The
+single and qualified cases reuse the earlier model comparisons. No
+individual source sentence becomes a theorem about what the law says.
+
+For two actions, hold the bearer and applicability conditions active.
+Give the actions either separate extensions or one identical extension.
+Compare arbitrary O, P and F operators at one point with a two-point
+frame where duty holds at all ideal points, permission at some, and
+prohibition at none. The set of ideal points is nonempty. The phrase
+“conflict” below requires each operand to be satisfiable on its own
+and no shared activating assignment satisfying both, within the test.
+
+| Assumptions on the 6,554 conjunctions | At least one conflicting reading | All readings conflict |
+|---|---:|---:|
+| Shared ideals, actions may differ | 0 | 0 |
+| Shared ideals, action extensions equal | 863 | 768 |
+| Independent operators, actions may differ | 0 | 0 |
+| Independent operators, action extensions equal | 95 | 0 |
+
+The 337 disjunctions are separate. Mutually exclusive operands can
+satisfy a disjunction. Under shared ideals and equal extensions this
+accounts for the difference between 873 operand exclusions and 863
+conjunctive conflicts. With free actions every pair has a witness to
+a change of connective. The native lemmas also prove incompatibility
+of a universal duty and prohibition on the same action under nonempty
+ideals, exhibit distinct actions satisfying both, and show why disjoint
+guards can separate opposite answers. Neither action identity nor an
+applicable frame is assumed as a fact about the statute. No preferred
+interpretation or independent review is needed to replay the tests.
+
 ## Training and checking numbered clauses
 
 Start after the scoped comparisons above. The inputs are all the original

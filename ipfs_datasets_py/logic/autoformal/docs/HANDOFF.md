@@ -2,6 +2,14 @@
 
 ## USLM 119-102
 
+[Coordinated action checks](guides/uscode_source_coordinates.md#coordinated-actions-and-conflicting-readings)
+bind 78,958 more parts in Lean. Counting each touched block once leaves
+306,357 nonempty blocks without a conditional attachment. Among the
+6,554 conjunctive pairs, identifying the actions gives 863 potential
+conflicts under shared ideals and 95 with independent operators. All
+admit some joint model with free action extensions. Keep these assumptions
+and the separate 337 disjunctions visible. No interpretation was selected.
+
 [Term contexts](guides/uscode_source_coordinates.md#comparing-term-meanings-across-contexts)
 extend the quoted inventory to 32,194 conditional bindings and 5,989
 unresolved occurrences. The v2 comparison withholds 210 modified or

@@ -1901,3 +1901,154 @@ def nested_root(ctx, outline, material):
     except Gap as reason:
         return dict(prefix,gap=str(reason))
     return dict(prefix, status="nested", connective=preorder[0]["join"], pieces=preorder)
+
+
+# An additive pass over the body lens. The old decoders' decisions remain visible.
+_INNER_NEGATION = re.compile(r"\b(?:no|not|neither|none|nothing|never|nobody|nor)\b",re.I)
+_RESIDUAL_JOIN = re.compile(r"(?:(?:[,;])? (and|or|but) )$")
+_RESIDUAL_END = re.compile(r"(?:[.;]|[,;] (?:and|or))$")
+_PREFIX_CONDITION = re.compile(r"^(?:if|when|unless|except|provided that|where|subject to|upon|under|"
+    r"notwithstanding|in|after|before|as|for|on|with respect to)\b", re.I)
+_META_CLAUSE = re.compile(r"(?:\b(?:does|shall|may|must) (?:not )?(?:mean|include|refer to|have the meaning|"
+    r"be (?:deemed|construed|treated|considered|interpreted|known as|regarded as)|consist of|"
+    r"apply|take effect)\b|^there (?:shall|may|must) be\b|^nothing in\b)",re.I)
+
+
+def _modal_header(text, matches, masked):
+    """Preserve a complete prefix. A comma can introduce another subject hypothesis."""
+    end = matches[0].start()
+    prefix, left = None, 0
+    if _PREFIX_CONDITION.search(masked[:end]):
+        at = masked.rfind(", ",0,end)
+        if at>=0 and text[at:at+2]==", " and masked[at+2:end].strip():
+            prefix = [0,at+2]
+            left = at+2
+    original = text[left:end]
+    if not original.strip() or not original.endswith(" "):
+        return {"gap":"missing_bearer"}
+    if not re.search(r"[A-Za-z]",original) or original.strip(" ,—:;").casefold() in (
+            "and","or","but","then","who","which","that","provided","if","unless","when","as","there"):
+        return {"gap":"open_bearer"}
+    # Do not read "If X, no person shall ..." as an affirmative duty on X.
+    negative = _INNER_NEGATION.search(masked[left:end])
+    if negative and negative.start()!=0:
+        return {"gap":"embedded_negative_subject"}
+    normal = ("No "+original[3:]) if left and original.startswith("no ") else original
+    modes = [cue_mode(normal,m[0]) for m in matches]
+    if "open" in modes:
+        return {"gap":"unresolved_polarity"}
+    if len(matches)>1 and any(k.startswith("N") for k in modes):
+        return {"gap":"negative_coordination"}
+    return {"bearer":[left,end-1], "prefix":prefix, "modes":modes}
+
+
+def modal_segment(text, *, key, flags, kind, container, labels=()):
+    """Propose an outer reading or coordinated actions under open source assumptions.
+
+    The attached ranges are relative to the original part. Never use whitespace-filled
+    protection masks to infer a literal connector or polarity. No source decision is promoted.
+    """
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_relational_contrast as contrast
+    from . import legal_statutory_routing as routing, legal_statutory_context as context
+
+    require(kind in ("s","f") and type(flags) is int and 0<=flags<1<<len(_BODY_FLAGS)
+            and isinstance(text,str) and text.strip() and not re.search(r"[\0\t\n\r]",text),
+            "invalid modal source")
+    record = {"id":key,"status":"open","flags":flags,"kind":kind,"container":container,
+              "cues":[],"assumptions":[],"readings":[],"roles":None}
+    def stop(gap):
+        return {**record,"gap":gap}
+
+    if not flat.MODAL.search(text):
+        return stop("no_cue")
+    if len(text.encode())>flat.MAX_SOURCE_BYTES:
+        return stop("oversize")
+    spans,issues = flat._protect(text)
+    masked = flat._mask(text,spans)
+    hits = [m for m in flat.MODAL.finditer(masked) if not flat.MAY_DATE.match(masked,m.start())]
+    record.update(cues=[list(m.span()) for m in hits],issues=issues,
+                  shielded=[[q["char_start"],q["char_end"],q["kind"]] for q in spans])
+    if issues:
+        return stop("uncertain_literal")
+    if not hits:
+        return stop("masked_only")
+    if flags & (8|16|128|256):
+        return stop("owner_or_boundary")
+    if any(m[0] not in _MODES or text[m.start():m.end()]!=m[0] for m in hits):
+        return stop("ambiguous_cue")
+    if _META_CLAUSE.search(masked) or routing._APPLICABILITY.search(masked):
+        return stop("constitutive_or_scope")
+    if routing._INTERPRETIVE.search(masked) or routing._DEFINITION.search(text) or (
+            "constitutive" in labels or "amendment_history" in labels):
+        return stop("other_interpretation")
+    if len(hits)>flat.MAX_NORMS:
+        return stop("many_modals")
+    if container=="chapeau" or text.endswith(("—",":","-")):
+        return stop("unclosed_introduction")
+    ending = _RESIDUAL_END.search(text)
+    if not ending or ending.start()<=hits[-1].end():
+        return stop("open_ending")
+    a = _modal_header(text,hits,masked)
+    if "gap" in a:
+        return stop(a["gap"])
+    if any(not text[m.end():].startswith((" ",", ")) for m in hits):
+        return stop("attached_cue")
+    roles = []
+    joins = []
+    for i,m in enumerate(hits):
+        limit = hits[i+1].start() if i+1<len(hits) else ending.start()
+        if i+1<len(hits):
+            between = masked[m.end():limit]
+            join = _RESIDUAL_JOIN.search(between)
+            if not join or text[m.end()+join.start():limit]!=join[0]:
+                return stop("undetermined_attachment")
+            joins.append([m.end()+join.start(1),m.end()+join.end(1),join[1]])
+            limit = m.end()+join.start()
+        start = m.end()+int(text[m.end()]==" ")
+        if start>=limit or not text[start:limit].strip() or not re.search(r"\w",text[start:limit]):
+            return stop("missing_conduct")
+        if re.match(r"(?:not|never|nor)\b",masked[start:limit],re.I):
+            return stop("additional_negation")
+        roles.append([start,limit])
+    if len(set(v[2] for v in joins))>1:
+        return stop("mixed_connectors")
+    profile = "single"
+    if joins:
+        if len(hits)>2:
+            return stop("long_coordination")
+        profile = "coordination"
+    q = None
+    if flat.QUALIFIER.search(masked) and profile=="single":
+        q = qualifier_hypothesis(text,key,expected_modal=hits[0].span(),
+                                 choices=contrast._CUE_READINGS[a["modes"][0]])
+        record["qualifier"] = q
+        if q["status"] == "hypothesis":
+            profile = "qualified"
+            a["modes"]=[q["role_mode"]]
+            a["bearer"]=q["spans"]["subject"]
+            a["prefix"] = [0,a["bearer"][0]] if a["bearer"][0] else None
+            roles=[q["spans"]["conduct"]]
+    record["annotations"] = [{"kind":v["kind"],"range":[v["char_start"],v["char_end"]]}
+                             for v in context.source_cues(masked)]
+    assumptions=["outer_reading","applicable_source","bearer_mapping","conduct_mapping"]
+    if flags:
+        assumptions.extend(name for j,name in enumerate(_BODY_FLAGS) if flags & (1<<j))
+    if any(text[m.end()]=="," for m in hits):
+        assumptions.append("intervening_clause")
+    if kind=="f":
+        assumptions.append("fragment_completion")
+    if a["prefix"] and profile!="qualified":
+        assumptions.append("prefix_applies")
+    if q and profile!="qualified":
+        assumptions.append("unresolved_qualifier")
+    if joins:
+        assumptions.append("shared_bearer")
+    if any(w["kind"]=="temporal" for w in record["annotations"]):
+        assumptions.append("time_mapping_required")
+    if any(w["kind"] in ("exception","condition") for w in record["annotations"]) and profile!="qualified":
+        assumptions.append("activation_or_attachment_required")
+    if flat.ANAPHORA.search(masked):
+        assumptions.append("antecedent_required")
+    return {**record,"status":"hypothesis","profile":profile, "roles":{**a,"actions":roles,"joins":joins,
+        "end":list(ending.span())},"readings":[list(contrast._CUE_READINGS[k]) for k in a["modes"]],
+        "assumptions":assumptions}

@@ -4724,3 +4724,562 @@ def build_term_contexts(*, definitions, definitions_sha256, out, **local):
               "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
     (out/"receipt.json").write_bytes(wire(result))
     return result
+
+
+_MODAL_REMAINDER = "legal-uslm-additional-modals/v1"
+
+
+def _meaning_records(meanings, pin, *, local):
+    """Read every entry, including gaps. No mutation of prior navigation decisions."""
+    report = _pinned_json(meanings/"receipt.json",pin)
+    require(report["schema"]==_MEANINGS and report["passed"] and report["import_passed"] and
+            all(report[k] is False for k in _LIMITS) and
+            all(report[k]==local[k] for k in ("inventory_sha256","crosswalk_sha256","bodies_sha256",
+                "navigation_sha256","lists_sha256","unified_sha256","nested_sha256")),
+            "different original term library")
+    with (meanings/"terms.jsonl").open("rb") as f:
+        require(hashlib.file_digest(f,"sha256").hexdigest()==report["files"]["terms.jsonl"],
+                "changed term ledger")
+        f.seek(0)
+        keys, covered = set(), 0
+        for i, raw in enumerate(f):
+            r = json.loads(raw)
+            require(wire(r)==raw and r["id"] not in keys and i==r["sequence"] and
+                    all(r[k] is False for k in _LIMITS), "different or duplicate term")
+            keys.add(r["id"])
+            covered+=r["terminal"] is not None
+            yield r
+        require(len(keys)==report["counts"]["terms"] and covered==report["counts"]["resolved_slots"],
+                "wrong term coverage")
+
+
+def _prior_blocks(meanings,meanings_sha256,local):
+    roots, pieces = _definition_roots(local)
+    for row in _meaning_records(meanings,meanings_sha256,local=local):
+        key = (row["member"],row["block"])
+        if row["prior"] in ("flat","nested"):
+            origin,_,digest=roots.pop(row["id"])
+            require(row["prior"]==origin and digest==row["numbered"] and row["terminal"] is not None,
+                    "changed numbered term link")
+        elif row["terminal"]:
+            pieces[key].add("term" if row["prior"]=="single" else "guarded_term")
+    require(not roots,"unaccounted numbered terms")
+    return pieces
+
+
+def _modal_slots(row):
+    """Canonical keys for shared proofs. Side conditions remain per occurrence."""
+    modes = row["roles"]["modes"]
+    if len(modes)==2:
+        left,right = modes
+        join = row["roles"]["joins"][0][2]
+        return "pair/"+join+"/"+left+"/"+right
+    if row["profile"]=="qualified":
+        return row["qualifier"]["kind"]+"/"+modes[0]
+    return "single/"+modes[0]
+
+
+def _modal_remainder_stream(*, inventory, crosswalk, bodies, routes, unified, meanings, meanings_sha256,
+                            lists, nested, **pins):
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_relational_contrast as contrast
+
+    checked = _pinned_json(bodies/"receipt.json",pins["bodies_sha256"])
+    modal = _pinned_json(unified/"receipt.json",pins["unified_sha256"])
+    require(checked["routes_sha256"]==pins["routes_sha256"] and modal["passed"] and
+            all(modal[k]==pins[k] for k in ("bodies_sha256","navigation_sha256"))
+            and all(checked[k]==pins[k] for k in ("inventory_sha256","crosswalk_sha256")),
+            "wrong body or modal archive")
+    previous = _prior_blocks(meanings,meanings_sha256,{**pins,"lists":lists,"nested":nested})
+    sources = u.routed_contexts(inventory,crosswalk,routes,**{k:pins[k] for k in (
+                    "inventory_sha256","crosswalk_sha256","routes_sha256")})
+    with (unified/"readings.jsonl").open("rb") as old:
+        require(hashlib.file_digest(old,"sha256").hexdigest()==modal["files"]["readings.jsonl"],
+                "changed prior modal bindings")
+        old.seek(0)
+        for (ctx,link,route),(m,b,text,parts) in zip(sources,u.body_blocks(bodies,checked),strict=True):
+            row = ctx.row
+            require((m,b,text)==(ctx.member,row["block"],row["text"]) and
+                    (link["block"],link["sha256"])==(b,row["sha256"]), "different modal occurrence")
+            before = previous.pop((m,b),set())
+            unknown = []
+            existing = 0
+            for p,unit in zip(parts,route["parts"] or [None],strict=True):
+                if p[7] in ("g","b"):
+                    continue
+                ident=f"{m}:{b}:{p[5]}"
+                segment="".join(p[8:11])
+                require(unit["range"]==[p[5],p[5]+len(segment)] and
+                        text[slice(*unit["range"])]==segment, "wrong scan interval")
+                if len(p)==12:
+                    prior = json.loads(old.readline())
+                    require(prior["id"]==ident and prior["mode"]==p[-1] and
+                            prior["flags"]==p[6] and prior["source_sha256"]==row["sha256"] and
+                            prior["readings"]==list(contrast._CUE_READINGS[p[-1]])
+                            and prior["meaning_selected"] is False, "wrong prior vote")
+                    if prior["readings"]:
+                        before.add("modal")
+                        existing+=1
+                    unknown.append(("prior" if prior["readings"] else "prior_no_reading",None))
+                    continue
+                if not flat.MODAL.search(segment):
+                    unknown.append(("no_modal",None))
+                    continue
+                if {"term","guarded_term"} & before:
+                    unknown.append(("inside_definition_block",None))
+                    continue
+                candidate = u.modal_segment(segment,key=ident,flags=p[6],kind=p[7],container=row["container"],
+                                                labels=unit.get("labels",()))
+                candidate.update(member=m,block=b,node=p[1],owner=p[2],position=list(p[3:5]),part=unit["range"],
+                    part_sha256=sha(segment.encode()),block_sha256=row["sha256"],related=route["related"],
+                    routing=unit,split=link.get("split"), **_LIMITS)
+                if candidate["status"]=="hypothesis":
+                    candidate["template_key"] = _modal_slots(candidate)
+                unknown.append((candidate["status"], candidate))
+            yield m,b,tuple(sorted(before)),existing,unknown
+        require(not previous and not old.read(1), "missing prior rows")
+
+
+
+def _remainder_counts(c, block, *, before, existing, events, templates):
+    c["blocks"]+=1
+    c["units"]+=len(events)
+    c["previous_units"]+=existing
+    c["previous_blocks"]+=bool(before)
+    c["prior:"+("+".join(before) or ("blank" if not events else "none"))]+=1
+    n=0
+    for status,row in events:
+        c["part:"+status]+=1
+        if not row:
+            continue
+        c["enrolled"]+=1
+        if row["status"]!="hypothesis":
+            c["gap:"+row["gap"]]+=1
+            continue
+        n+=1
+        key = _modal_slots(row)
+        require(key==row["template_key"] and row["block"]==block,"unrelated modal key")
+        templates[key]+=1
+        c["profile:"+row["profile"]]+=1
+        c["modal_operators"]+=len(row["cues"])
+        c["readings"]+=sum(map(len,row["readings"]))
+        c["split:"+str(row["split"])]+=1
+        c["fragment"]+=row["kind"]=="f"
+        c["ambiguous_modality"]+=any(len(q)>1 for q in row["readings"])
+        c.update("guard:"+a for a in row["assumptions"])
+        if row["profile"]=="coordination":
+            c["connector:"+row["roles"]["joins"][0][2]]+=1
+            c["cross_modal"]+=len(set(row["roles"]["modes"]))>1
+        if row["profile"]=="qualified":
+            c["qualified:"+row["qualifier"]["kind"]]+=1
+        if row["status"]=="hypothesis" and not before:
+            c["new_units_in_new_blocks"]+=1
+    c["newly_touched_blocks"]+=bool(n and not before)
+    c["revisited_blocks"]+=bool(n and before)
+    c["untouched_nonempty"]+=bool(events and not before and not n)
+    c["attached_blocks"]+=bool(before or n)
+    c["modal_in_every_part"]+=bool(events and n+existing==len(events))
+    c["partial_modal"]+=bool(n+existing and n+existing<len(events))
+    return n
+
+
+def prepare_additional_modals(*, out, **sources):
+    """Inventory every original body piece before examining additional modal candidates."""
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_relational_contrast as contrast
+    from . import legal_statutory_routing as routing
+
+    out.mkdir(parents=True,exist_ok=False)
+    counts, templates = Counter(),Counter()
+    with (out/"inventory.jsonl").open("xb") as file, (out/"blocks.tsv").open("xb") as blocks:
+        for m,b,before,existing,events in _modal_remainder_stream(**sources):
+            n = _remainder_counts(counts,b,before=before,existing=existing,events=events,templates=templates)
+            codes = []
+            for status,row in events:
+                codes.append(status if not row else row.get("gap",row.get("profile")))
+                if row:
+                    file.write(wire(row))
+            blocks.write(_tsv(m,b,",".join(before),existing,n,",".join(codes)))
+    require(counts["blocks"]==counts["attached_blocks"]+counts["untouched_nonempty"]+counts["prior:blank"]
+            and counts["enrolled"]==counts["part:hypothesis"]+counts["part:open"] and
+            sum(templates.values())==counts["part:hypothesis"], "unbalanced coverage")
+    result = {"schema":_MODAL_REMAINDER, **_LIMITS, **_tree_pins(sources), "counts":counts,
+              "templates":templates, "files":{k:file_sha(out/k) for k in ("inventory.jsonl","blocks.tsv")},
+              "producer":file_sha(Path(__file__)),"producers":{m.__name__:file_sha(Path(m.__file__)) for m in
+                  (u,flat,contrast,routing,context)},
+              "scope":"Terms, lists and modal observations overlap. Attached blocks have at least one candidate."
+                      " A split with a free gate does not discharge its scope or interpretation assumptions."}
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+_COMBINED_MODALS = "legal-uslm-modal-extensions/v1"
+
+
+def local_term_contexts(*, meanings, meanings_sha256, definitions, definitions_sha256, **local):
+    from . import legal_relational_contrast as contrast
+
+    parent, inputs, exe, records = local_tree_corpus(**local)
+    checked = _checked_capture(meanings, meanings_sha256, parent={**_tree_pins(local),
+        "definitions_sha256":definitions_sha256, "source_archive":parent["source_archive"]},
+        schema=_MEANINGS, module="USCodeMeanings",binaries=parent["binaries"],inputs=inputs)
+    original = _pinned_json(definitions/"manifest.json",definitions_sha256)
+    code, paths = contrast.meaning_proofs(records)
+    require(original["schema"]==SCHEMA and checked["counts"]["terms"]==original["counts"]["occurrences"] and
+            checked["source_sha256"]==sha(code.encode()) and sha(wire(paths))==checked["theorems_sha256"] and
+            checked["dispatch"]["source_sha256"]==sha(_MEANING_READBACK.encode()),
+            "different term census or native library")
+    return checked,inputs,exe,records
+
+
+def _modal_population(additional, additional_sha256, local):
+    m = _pinned_json(additional/"manifest.json",additional_sha256)
+    require(m["schema"]==_MODAL_REMAINDER and all(m[k] is False for k in _LIMITS) and
+            all(m[k]==local[k] for k in ("inventory_sha256","unified_sha256","bodies_sha256",
+                "crosswalk_sha256","navigation_sha256","lists_sha256","meanings_sha256","nested_sha256",
+                "routes_sha256")) and set(m["files"])=={"inventory.jsonl","blocks.tsv"},
+            "wrong supplemental inventory")
+    u._stage_checked_files(additional,m["files"],keep=False)
+
+    def inputs():
+        from . import legal_flat_scope_dependencies_v3 as flat, legal_relational_contrast as contrast
+        checked = _pinned_json(local["bodies"]/"receipt.json",local["bodies_sha256"])
+        require(checked["routes_sha256"]==m["routes_sha256"], "unrelated role reports")
+        roots = _prior_blocks(local["meanings"],local["meanings_sha256"],local)
+        counts,templates = Counter(),Counter()
+        with (additional/"inventory.jsonl").open("rb") as ledger, (additional/"blocks.tsv").open("rb") as blocks:
+            for member,b,text,pieces in u.body_blocks(local["bodies"],checked):
+                key = (member,b)
+                before, existing, events, codes = roots.pop(key,set()),0,[],[]
+                for p in pieces:
+                    if p[7] in ("g","b"):
+                        continue
+                    r = None
+                    if len(p)==12:
+                        if contrast._CUE_READINGS[p[-1]]:
+                            before.add("modal")
+                            existing+=1
+                            status="prior"
+                        else:
+                            status="prior_no_reading"
+                    elif not flat.MODAL.search(p[8]):
+                        status="no_modal"
+                    elif {"term","guarded_term"} & before:
+                        status="inside_definition_block"
+                    else:
+                        raw = ledger.readline()
+                        r = json.loads(raw)
+                        status = r["status"]
+                        require(raw==wire(r) and status in ("hypothesis","open") and
+                            r["id"]==f"{member}:{b}:{p[5]}" and (r["member"],r["block"])==key and
+                            (r["node"],r["owner"],*r["position"],r["part"][0],r["flags"],r["kind"])==p[1:8] and
+                            r["part"]==r["routing"]["range"]==[p[5],p[5]+len(p[8])] and
+                            r["part_sha256"]==sha(p[8].encode()) and r["block_sha256"]==sha(text.encode())
+                            and all(r[k] is False for k in _LIMITS), "different supplemental body")
+                        if status=="hypothesis":
+                            require(r["readings"]==[list(contrast._CUE_READINGS[t]) for t in r["roles"]["modes"]]
+                                    and all(r["readings"]) and len(r["cues"])==len(r["readings"]),
+                                    "changed modal alternative set")
+                            yield r,p[8],sha(raw)
+                    events.append((status,r))
+                    codes.append(status if r is None else r.get("gap",r.get("profile")))
+                prior=tuple(sorted(before))
+                n=_remainder_counts(counts,b,before=prior,existing=existing,events=events,templates=templates)
+                require(blocks.readline()==_tsv(member,b,",".join(prior),existing,n,",".join(codes)),
+                        "changed block or part disposition")
+            require(not ledger.read(1) and not blocks.read(1) and not roots and
+                    counts==m["counts"] and templates==m["templates"], "missing modal proposals or abstentions")
+        u._stage_checked_files(additional,m["files"],keep=False)
+    return m,inputs()
+
+
+def _modal_extensions(demands,records,modal,joint):
+    """Retain shared action assignments, trigger changes and independent controls."""
+    from . import legal_relational_contrast as contrast
+
+    combinations = contrast.coordination_observations(records)
+    counts,profiles = Counter(),{}
+    for key,n in sorted(demands.items()):
+        names = contrast.modal_options(key)
+        counts["hypotheses"]+=n
+        counts["bindings"]+=n*len(names)
+        counts["several"]+=n*int(len(names)>1)
+        contexts = {}
+        if key.startswith("pair/"):
+            result = contrast._combine_trial(combinations,records,names)
+            profiles[key] = {"count":n,**result}
+            contexts = result["contexts"]
+            for k,e in contexts.items():
+                operands = e["operands"]
+                missed = [a for a in operands if a["each_can_hold"] and not a["both_can_hold"]]
+                counts[k+":operand_conflict"]+=n*bool(missed)
+                counts[k+":all_operand_conflict"]+=n*(len(missed)==len(names))
+                counts[k+":changed_connector"]+=n*any(a["connector_changes"]>0 for a in operands)
+                if key.startswith(("pair/and/","pair/but/")):
+                    counts[k+":conjunctive_conflict"]+=n*bool(missed)
+                    counts[k+":all_conjunctive_conflict"]+=n*(len(missed)==len(names))
+            continue
+        family,mode = key.split("/")
+        for profile in ("independent","shared"):
+            if family=="single":
+                data=modal["contexts"][profile]
+                require(not data["errors"] and not data["independent_review_required"], "missing modal tests")
+                order=data["comparison"]["alternatives"]
+                positions=[order.index(x) for x in names]
+                rows=[{"case":r["case"],**{k:[r[k][i] for i in positions] for k in ("values","active")}}
+                      for r in data["comparison"]["observations"]]
+                ctx=contrast._reading_cross(rows,names,data["comparison"]["assumptions"])
+            else:
+                ctx=joint["contexts"][profile]["qualified"][family]["modes"][mode]
+                require([family+"_"+k.replace("/","_") for k in ctx["hypotheses"]]==names,
+                        "wrong scope template order")
+            require(ctx["jointly_active"]>0,"inactive modal comparison")
+            contexts[profile]=ctx
+            counts[profile+":compatible"]+=n*bool(ctx["all_active_true"])
+            counts[profile+":distinct"]+=n*any(v["both_active_separation_witnessed"] for v in ctx["pairs"])
+        profiles[key]={"count":n,"contexts":contexts}
+    return combinations,profiles,counts
+
+
+def _extended_binding(r,text,profiles):
+    """Use the same ordered keys in the proof, comparison, source and reconstruction."""
+    from . import legal_relational_contrast as contrast
+
+    key = r["template_key"]
+    names = contrast.modal_options(key)
+    roles = r["roles"]
+    kind = r["profile"]
+    def piece(interval):
+        a,b = interval
+        require(type(a) is int and type(b) is int and 0<=a<b<=len(text), "invalid role range")
+        return text[a:b]
+    subject = piece(roles["bearer"])
+    cues = [piece(k) for k in r["cues"]]
+    actions = [piece(k) for k in roles["actions"]]
+    require(len(actions)==len(cues)==len(roles["modes"]) and r["readings"]==
+            [list(contrast._CUE_READINGS[v]) for v in roles["modes"]], "missing modal marker")
+    index = profiles[key]
+    if kind=="qualified":
+        args = qualifier_fields(dict(r["qualifier"],text=text,source_sha256=r["part_sha256"]))
+        require(args[4:7]==[subject,cues[0],actions[0]] and len(cues)==1 and
+                args[-1]==roles["modes"][0], "wrong qualified role")
+        extra = _tsv("Q",r["id"],*args)
+        target = names
+    else:
+        a,b = roles["bearer"]
+        normal = "No "+subject[3:] if a and subject.startswith("no ") else subject
+        require([u.cue_mode(normal,k) for k in cues]==roles["modes"] and b+1==r["cues"][0][0] and
+                all(piece(k)==piece(k).strip() for k in r["cues"]), "different modal header")
+        offsets = [a,b,*r["cues"][0],*roles["actions"][0]]
+        if kind=="coordination":
+            start,end,word=roles["joins"][0]
+            require(len(cues)==2 and piece((start,end))==word and word in ("and","or","but"),
+                    "unbound coordinator")
+            offsets.extend([start,end,*r["cues"][1],*roles["actions"][1]])
+            target = [str(v) for v in index["indices"]]
+        else:
+            require(len(cues)==1 and kind=="single","bad single modal")
+            target=names
+        extra = _tsv("A",r["id"],*offsets)
+    expected = _tsv(r["id"],r["node"],r["owner"],*r["position"],r["flags"],r["kind"],key,
+                    ",".join(target),subject,*cues,*actions,text)
+    return extra,expected
+
+
+def _complete_modal_sweep(population, records, modal, joint, out):
+    inventory, stream = population
+    combinations,profiles,counts = _modal_extensions(inventory["templates"],records,modal,joint)
+    ledger, expected = bytearray(),bytearray()
+    for k,context in combinations.items():
+        for case,result in zip(context["models"],context["observations"],strict=True):
+            atoms = case["atoms"]
+            rep = {**case,"atoms":{**atoms,"ConductMarker":[],"HeadMarker":[],"GroupMarker":[]}}
+            fields = _model_fields(rep,2)
+            ledger.extend(_tsv("C",k,case["case"],*fields[2:]))
+            bits = "".join(str(int(v)) for v in result["values"])
+            operands = "".join(str(int(v)) for pair in result["claims"] for v in pair)
+            expected.extend(_tsv("C",k,result["case"],int(result["on"]),int(result["same"]),bits,operands))
+            counts["comparisons"]+=1
+    with (out/"links.jsonl").open("xb") as links:
+        for r,text,digest in stream:
+            a,b = _extended_binding(r,text,profiles)
+            ledger.extend(a)
+            expected.extend(b)
+            links.write(wire({"source":r["id"],"template_key":r["template_key"],"candidate_sha256":digest,
+                              "scan_sha256":sha(a),"expected_sha256":sha(b),"meaning_selected":False}))
+            counts["occurrences"]+=1
+    require(counts["occurrences"]==counts["hypotheses"]==inventory["counts"]["part:hypothesis"],
+            "lost modal cases")
+    counts.update({"formulas":len(records),"retained":sum("prior_index" in r for r in records),
+                   "observed_rows":expected.count(b"\n"),"profiles":len(profiles)})
+    files={"links.jsonl":file_sha(out/"links.jsonl")}
+    for k,buf in {"comparisons.json":wire(profiles),"frames.json":wire(combinations),
+                  "formulas.json":wire(records),"slots.tsv":ledger}.items():
+        (out/k).write_bytes(buf)
+        files[k]=sha(buf)
+    return files,bytes(ledger),bytes(expected),dict(counts)
+
+
+_CONJUNCTION_READBACK = _LIST_READBACK.split("def formulaIds")[0].replace(
+    "import USCodeCoordination","import USCodeConjunctions") + r'''
+def sliceRole (s : String) (a b : Nat) : String := ((s.take b).drop a).toString
+
+open USCodeConjunctions USCodeQualification
+open LegalRelationalAstPreservation
+
+def numberOf (direction a b : String) : Option Nat :=
+  orderKeys.idxOf? (direction ++ "/" ++ a ++ "/" ++ b)
+
+def inspectFrame (fields : List String) : Option String := do
+  let [kind,key,cat,live,action,o,p,f,items] := fields | none
+  let [c,h] ← (cat++live).toList.mapM binary | none
+  let frame : Frame := ⟨c,h,(false,false), ← itemPair action, ← tableOf o, ← tableOf p, ← tableOf f⟩
+  let [x,y] ← (items.splitOn ",").mapM itemPair | none
+  let facts : Facts := ⟨frame,false,false,fun k => if k=="Item0" then x else y⟩
+  let mut bits := ""
+  let mut claims := ""
+  for j in [:ordered.size] do
+    let ast ← ordered[j]?
+    let some sigName := orderKeys[j]? | none
+    let .universal _ (.implication _ payload) := ast | none
+    let (a,b,kindName) ← match payload with
+      | .conjunction a b => some (a,b,"both")
+      | .disjunction a b => some (a,b,"either")
+      | _ => none
+    guard (sigName.startsWith (kindName ++ "/") && active facts ast == (c && h))
+    bits := bits ++ encodeBit (evaluate facts ast 0)
+    claims := claims ++ encodeBit (evaluate facts a 0) ++ encodeBit (evaluate facts b 0)
+  return String.intercalate "\t" ["C",kind,key,encodeBit (c && h),encodeBit (x==y),bits,claims]
+
+def scopeLabel : Scope → String
+  | .gate => "gate"
+  | .conditional => "conditional"
+  | .joint => "joint"
+
+def actSpans (s : String) (a b c d : Nat) : Option (String × String) := do
+  guard (a < b && b ≤ c && c < d && d ≤ s.length)
+  guard ((b+1==c && sliceRole s b c==" ") || (b==c && sliceRole s c (c+2)==", "))
+  return (sliceRole s a b, sliceRole s c d)
+
+def useAt (p : Part) (key : String) (fields : List String) : Option String := do
+  let kind ← match p.form with
+    | .fragment _ => some "f"
+    | .sentence _ => some "s"
+    | _ => none
+  let s := p.form.source
+  let info := [key,toString p.node,toString p.owner,toString p.charPos,toString p.bytePos,toString p.flags,kind]
+  let tag :: rest := fields | none
+  if tag == "Q" then
+    let (_,q) ← parseClause (String.intercalate "\t" (key :: rest))
+    guard (q.words==s)
+    let family := if q.qualifier == .condition then "condition" else "exception"
+    let (_,mode) ← decodeMode (if q.order == .lead then cleanSubject q.subject else q.subject) q.modal
+    let names := q.hypotheses.map fun (k,r) => family ++ "_" ++ scopeLabel k ++ "_" ++ readingName r
+    return String.intercalate "\t" (info ++ [family++"/"++mode,String.intercalate "," names,
+           q.subject,q.modal,q.conduct,s])
+  guard (tag=="A")
+  let a :: b :: c :: d :: e :: z :: next ← rest.mapM String.toNat? | none
+  guard (a < b && b+1==c && sliceRole s b c == " " && (a==0 || (a≥2 && sliceRole s (a-2) a == ", ")))
+  let subject := sliceRole s a b
+  let actor := if a==0 then subject else cleanSubject subject
+  let (cue,conduct) ← actSpans s c d e z
+  let (mode,code) ← decodeMode actor cue
+  let options := (alternatives mode).map readingName
+  guard (!options.isEmpty)
+  if next.isEmpty then
+    return String.intercalate "\t" (info ++ ["single/"++code,String.intercalate "," options,
+            subject,cue,conduct,s])
+  let [lo,hi,i,j,k,l] := next | none
+  guard (z < lo && lo < hi && hi+1==i && [" ",", ","; "].contains (sliceRole s z lo) &&
+         sliceRole s hi i==" ")
+  let word := sliceRole s lo hi
+  guard (["and","or","but"].contains word)
+  let (second,last) ← actSpans s i j k l
+  let (m2,code2) ← decodeMode actor second
+  let others := (alternatives m2).map readingName
+  guard (!others.isEmpty)
+  let op := if word=="or" then "either" else "both"
+  let mut indices := #[]
+  for left in options do
+    for right in others do
+      let id ← numberOf op left right
+      indices := indices.push (toString id)
+  return String.intercalate "\t" (info ++ ["pair/"++word++"/"++code++"/"++code2,
+          String.intercalate "," indices.toList,subject,cue,second,conduct,last,s])
+
+def main : IO Unit := do
+  unless orderKeys.size==ordered.size do throw (IO.userError "program order changed")
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut targets : Std.HashMap String (List String) := {}
+    for line in USCodeConjunctions.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      match line.toString.splitOn "\t" with
+      | "C" :: fields =>
+        let some result := inspectFrame fields | throw (IO.userError "invalid modal contrast")
+        h.putStrLn result
+      | tag :: key :: args =>
+        if targets.contains key then throw (IO.userError "duplicate reference")
+        targets := targets.insert key (tag :: args)
+      | _ => throw (IO.userError "incomplete occurrence")
+    let index := targets
+    let mut found := 0
+    for book in books do
+      found ← book.foldM found fun n p _ => do
+        let key := s!"{book.member}:{p.block}:{p.offset}"
+        if let some fields := index[key]? then
+          let some result := useAt p key fields | throw (IO.userError ("misbound modal " ++ key))
+          h.putStrLn result
+          return n+1
+        return n
+      IO.println book.member
+    unless found==index.size do throw (IO.userError "orphan occurrence")
+
+'''
+
+
+def _modal_library(local, demands):
+    from . import legal_relational_contrast as contrast
+
+    original = _pinned_json(local["templates"]/"receipt.json",local["templates_sha256"])
+    with (local["templates"]/"formulas.jsonl").open("rb") as stream:
+        original_rows = stream.read()
+    require(sha(original_rows)==original["formulas_sha256"],"changed list proof cache")
+    entries = [json.loads(line) for line in original_rows.split(b"\n") if line]
+    prior = {tuple(r["program"]):{k:v for k,v in r.items() if k!="uses"} for r in entries}
+    require(len(prior)==len(entries)==original["counts"]["templates"],"duplicate list template")
+    uni = local["unified"]
+    files = _pinned_json(uni/"receipt.json",local["unified_sha256"])["files"]
+    shared = _pinned_json(uni/"templates/receipt.json",files["templates/receipt.json"])
+    code,paths,records = contrast.modal_remainder_proofs(demands,prior,
+        toolchain=local["toolchain"],template_sources=shared["sources"])
+    modal = _pinned_json(uni/"contrasts.json",files["contrasts.json"])
+    joint = local["joint"]
+    pins = _pinned_json(joint/"receipt.json",local["joint_sha256"])["files"]
+    return code,paths,records,modal,_pinned_json(joint/"comparisons.json",pins["comparisons.json"])
+
+
+def build_modal_extensions(*, additional, additional_sha256, routes_sha256, out, **local):
+    """Compile coordinated readings and check every source binding and finite truth vector."""
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_relational_contrast as contrast
+    from ..formalization.autoencoder import native_family_lean_emitters as emit
+
+    checked,inputs,exe,_ = local_term_contexts(**local)
+    population = _modal_population(additional,additional_sha256,{**local,"routes_sha256":routes_sha256})
+    code,paths,records,modal,joint = _modal_library(local,population[0]["templates"])
+    out.mkdir(parents=True,exist_ok=False)
+    files,table,expected,counts = _complete_modal_sweep(population,records,modal,joint,out)
+    imported = _import_local({**inputs,"slots.tsv":table},code,paths,
+                    executable=exe,binaries=checked["binaries"],module="USCodeConjunctions",out=out)
+    replay = (_compiled_replay(inputs,receipt=imported,script_source=_CONJUNCTION_READBACK,
+                expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result = {"schema":_COMBINED_MODALS, **_tree_pins(local), "additional_sha256":additional_sha256,
+              "routes_sha256":routes_sha256, **_LIMITS, **imported, "counts":counts, "files":files,
+              "objects":len(inputs), "imports_include_data":True, "source_archive":checked["source_archive"],
+              "producer":file_sha(Path(__file__)), "producers":{m.__name__:file_sha(Path(m.__file__))
+                      for m in (u,contrast,flat,emit)},
+              "scope":"Conditional parses only. Preserve qualifiers, temporal and scope dependencies. "
+                      "Test each operator assignment with active guards, free actions and identical extensions. "
+                      "Exclusive operands need not conflict in a disjunction. No statutory conflict is asserted.",
+              "import_passed":imported["passed"],"dispatch":replay,
+              "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result

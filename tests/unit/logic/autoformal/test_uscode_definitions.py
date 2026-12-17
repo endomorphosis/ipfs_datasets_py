@@ -681,3 +681,37 @@ def test_transport_does_not_strip_exceptions_or_subparagraphs(tmp_path,before,af
         assert item["selector"] is None and item["phrase"].endswith(after)
     else:
         assert item["gap"] is None and item["terminal"]=="a" and item["selector"]=="inclusion"
+
+
+def test_pair_sweep_separates_disjunctions_from_inconsistent_conjunctions(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+
+    s="A clerk shall sign or may not distribute."
+    r = u.modal_segment(s,key="usc01:8:0",flags=0,kind="s",container="p")
+    key=d._modal_slots(r)
+    r.update(member="usc01",block=8,node=19,owner=1,position=[0,0],split="train",template_key=key)
+    tc="leanprover/lean4:v4.34.1"
+    files,*_ = c._modal_templates(tc,requests={"allowed":c._modal_request("allowed")})
+    _,_,terms=c.modal_remainder_proofs({key:1},{},toolchain=tc,
+                                       template_sources={k:c.sha(v.encode()) for k,v in files.items()})
+    sizes,keys=Counter(),Counter()
+    assert key=="pair/or/O/PN" and d._remainder_counts(sizes,8,before=[],existing=0,
+        events=[("hypothesis",r)],templates=keys)==1
+    assert sizes["newly_touched_blocks"]==1 and sizes["attached_blocks"]==1 and keys=={key:1}
+    inventory={"counts":sizes,"templates":keys}
+    _,table,expected,counts=d._complete_modal_sweep((inventory,iter([(r,s,u.sha(u.wire(r)))])),
+                                                   terms,{}, {},tmp_path)
+    assert counts["bindings"]==3 and counts["comparisons"]==448 and counts["observed_rows"]==449
+    assert counts["shared/tied:all_operand_conflict"]==1
+    assert counts.get("shared/tied:conjunctive_conflict",0)==0
+    assert expected.decode().splitlines()[-1].endswith("\tsign\tdistribute\t"+s)
+    assert table.decode().splitlines()[-1].startswith("A\tusc01:8:0\t")
+    profiles=json.loads((tmp_path/"comparisons.json").read_bytes())
+    edited = deepcopy(r)
+    edited["roles"]["joins"][0][-1]="and"
+    with pytest.raises(ValueError,match="coordinator"):
+        d._extended_binding(edited,s,profiles)
+    with pytest.raises(ValueError,match="modal marker"):
+        d._extended_binding(dict(r,readings=r["readings"][:1]),s,profiles)
+    with pytest.raises(ValueError,match="unrelated"):
+        d._remainder_counts(Counter(),9,before=[],existing=0,events=[("hypothesis",r)],templates=Counter())

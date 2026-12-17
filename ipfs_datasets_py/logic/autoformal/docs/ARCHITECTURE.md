@@ -2,6 +2,15 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_uslm.modal_segment` adds explicit source roles for singles,
+qualified clauses and shared-subject coordination. `uscode_definitions`
+keeps the original block dispositions and joins the residual to
+`USCodeMeanings`. `legal_relational_contrast.modal_remainder_proofs`
+reuses equal-operator templates and compiles mixed operators. The
+[replay](guides/uscode_source_coordinates.md#coordinated-actions-and-conflicting-readings)
+compares active conjunctions separately from disjunctions and retains
+both operand witnesses and all counterfactual connectors.
+
 `uscode_definitions.build_term_contexts` joins all quoted heads to their
 USLM paths, existing hypothesis bytes, candidate cross-references and
 collective templates. `legal_relational_contrast.definition_contexts`
