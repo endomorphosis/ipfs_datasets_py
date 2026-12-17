@@ -84,6 +84,108 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Find an exact quote and keep its source
+
+When you already have the wording, use `--quote` before ranked search.
+The two training-split examples below were absent from the top 100
+keyword results and the top 100 embedding results for their own wording.
+Both were uniquely located with literal lookup.
+
+```bash
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --quote 'The judge shall review all facts on the record of the agency.' \
+  --quote 'The Secretary shall submit the procedures to Congress.' \
+  --with-graph --retrieve-only "$OUT/quotes.json"
+```
+
+Inspect `queries` for the count per string, including zero. Each result
+has an `entry_cid` and `quote_matches` that refer to a zero-based
+`query_index`. Each interval includes its start and excludes its end,
+in both Unicode code points and UTF-8 bytes of that exact indexed text.
+Preserve all matches, including overlaps and repeated section IDs.
+Differences in whitespace, case, punctuation or Unicode normalization
+can change the answer. No match establishes absence only from the
+selected indexed texts in the supplied spelling.
+
+This reads the 16 corpus shards and checks the document inventory.
+It uses neither postings nor vectors. Supply 1 to 64 distinct strings,
+each at most 4,096 UTF-8 bytes and at most 65,536 bytes in total.
+A request exceeding the match or response budget fails as a whole.
+Use smaller batches or more specific quotes. For a downstream training
+task, restrict the population before retrieval. A search across all
+splits is useful separately for identifying ambiguity and leakage.
+
+### Materialize a whole indexed span
+
+A literal match may start inside a sentence. Use this example for
+matches that already cover a complete source span. Review each match
+before selecting it. Keep partial matches as locations only.
+
+```python
+from ipfs_datasets_py.logic.autoformal.uscode_ingest import (
+    retrieve_uscode_quotes, uscode_occurrence_span_selectors,
+    materialize_uscode_train_spans,
+)
+
+page = retrieve_uscode_quotes(
+    quotes, repo_id="justicedao/ipfs_uscode", revision=revision,
+    release_root=release_root, train_partitions=partitions,
+)
+choices = []
+for doc in page["results"]:
+    report, selectors = uscode_occurrence_span_selectors(doc)
+    by_extent = {
+        (s["source_utf8_byte_start"], s["source_utf8_byte_end"]): choice
+        for s, choice in zip(report["spans"], selectors, strict=True)
+    }
+    for match in doc["quote_matches"]:
+        extent = (match["byte_start"], match["byte_end"])
+        if extent in by_extent:
+            choices.append((doc["entry_cid"], match["query_index"], by_extent[extent]))
+
+# Pass only reviewed, distinct whole-span selectors and a new output path.
+parents, inputs, provenance = materialize_uscode_train_spans(
+    reviewed_selectors, partitions=partitions, release=release,
+    resolver=resolver, output_directory=out,
+)
+```
+
+Use the existing pinned release, artifact resolver and checked source
+partitions from the import workflow. The materializer replays the parent
+row and its source coordinates before returning any inputs. Preserve the
+entire selection report with the extracted bytes. An input represents
+the exact selected text and has a different identity from its parent.
+An extraction receipt alone cannot verify a passage, authorize training
+or attest an embedding. Do not copy the whole section vector to a child.
+
+### What the passage check established
+
+The local diagnostic traced 145 selected excerpts in 139 physical
+training sections. Across all 62,931 indexed rows, 132 distinct literal
+strings produced 169 locations in 163 sections. Of those strings,
+21 had multiple matches. Independent byte search reproduced every
+location. A deliberately stricter overlap check used Unicode NFKC,
+case folding and whitespace collapse before substring matching.
+It excluded 19 excerpts with matches in other splits and 18 additional
+repeats within training. The remaining 108 excerpts from 107 sections
+received separate local spaCy 8D features and GTE-small 384D vectors.
+
+For comparison, these are the counts for finding the original parent
+among 50,406 training records using only the excerpt as a query.
+
+| Search | First | Top five | Top ten |
+|---|---:|---:|---:|
+| BM25 | 57 | 84 | 88 |
+| GTE-small cosine | 14 | 30 | 37 |
+| Equal rank fusion | 33 | 53 | 62 |
+| Literal lookup | 108 unique matches | — | — |
+
+Literal lookup enumerates matches and has no rank. Selection for
+uniqueness favors exact lookup. These observations test source recovery
+only. They cannot establish unseen performance, legal accuracy or
+proof validity. A unique string may still depend on shared definitions,
+exceptions, amendments and cross-references.
+
 ## Find related sections from a stored occurrence
 
 Start with an exact lookup. Choose an occurrence by inspecting the text,

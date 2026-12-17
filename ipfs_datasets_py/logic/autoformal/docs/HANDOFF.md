@@ -13,6 +13,15 @@ of the Parquet rows and XML children confirmed 625 links to 430 distinct
 text intervals. Preserve all unresolved links. Never infer statutory scope
 or optimization eligibility from these mechanical matches.
 
+## Recover quoted evidence
+
+[Locate exact wording](guides/uscode_source_coordinates.md#find-an-exact-quote-and-keep-its-source)
+before trying ranked search. Evidence `ipfs-uscode-passages-20261217`
+preserves 169 locations for 132 strings and an independent check of the
+physical source bytes. Keep ambiguity visible. Only 108 of 145 selected
+passages survived a separate normalized overlap screen for the local
+retrieval diagnostic. No statutory interpretation has been qualified.
+
 ## Find related material without a model
 
 [Use an indexed occurrence](guides/uscode_source_coordinates.md#find-related-sections-from-a-stored-occurrence)

@@ -21,6 +21,11 @@ separately. The comparison leaves published edges untouched. A train
 source can point to holdout text, so leave this evidence outside the
 training data path.
 
+Use [literal lookup](guides/uscode_source_coordinates.md#find-an-exact-quote-and-keep-its-source)
+for supplied wording. Repeat `--quote` and inspect every physical match.
+Preserve the exact interval, row and release when materializing passages.
+Rerun overlap checks when changing split or release.
+
 For [stored-vector search](guides/uscode_source_coordinates.md#find-related-sections-from-a-stored-occurrence),
 pass the exact `entry_cid` to `--similar-to-entry`. Keep the origin and
 vector provenance with each result. Use `--context-query` only for
