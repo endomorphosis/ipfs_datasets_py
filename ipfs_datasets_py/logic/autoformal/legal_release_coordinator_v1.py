@@ -391,7 +391,36 @@ def _require_hf_reviewed_graph_v4(release, descriptors, reviewed_graph, *, revie
     _need(not any(remaining.values()), error)
 
 
-def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
+def _require_published_hf_corpus_row(body, *, error):
+    """Check the selected row's published CorpusRecord and citation fields."""
+    from dataclasses import replace
+    from ...processors.legal_data import uscode_identity as identity_owner
+    from ...processors.legal_data.uscode_release_schema import CorpusRecord, SCHEMA_VERSION
+
+    error += ": invalid published row"
+    _need(body.get("schema_version") == SCHEMA_VERSION, error + " schema version")
+    try:
+        record = CorpusRecord.from_mapping(body)
+        identity = identity_owner.parse_legal_id(record.legal_id)
+        title = identity_owner.normalize_title(record.title)
+        section = identity_owner.normalize_section_token(record.section)
+        qualifiers = {
+            name: body[field]
+            for name, field in (("subsection", "subsection"), ("appendix", "appendix"),
+                ("note", "note"), ("granule", "granule_id"), ("edition", "edition"),
+                ("schedule", "schedule"), ("kind", "kind"))
+            if body.get(field) is not None
+        }
+        declared_identity = replace(identity, **qualifiers)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ReleaseCoordinatorError(error + " shape or identity") from exc
+    _need(identity.legal_id == body["legal_id"] and identity.jurisdiction == "us"
+          and title == identity.title and section == identity.section
+          and declared_identity.legal_id == identity.legal_id,
+          error + " legal identity")
+
+
+def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_version, provenance_kind):
     """Match selected default-viewer rows to literal captured law text."""
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -456,6 +485,13 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
                     _need(key in remaining and body.get("text") == reviewed_sources[key], error)
                     _need(body.get("release_point") == manifest["release_point"],
                           error + ": release point differs from the selected manifest")
+                    # Legacy authored rows carry only the physical source
+                    # projection. Statutory or schema-bearing V4 rows must
+                    # also satisfy the published row contract.
+                    if reviewed_version == 4 and (
+                        provenance_kind == "statutory" or "schema_version" in body
+                    ):
+                        _require_published_hf_corpus_row(body, error=error)
                     remaining.remove(key)
                     selected_entry_cids.add(entry_cid)
     _need(not remaining, error)
@@ -1443,6 +1479,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             identity_owner.parse_legal_id, coordinates.validate_uscode_source_coordinates,
             entity_owner.iter_observed_rows, selected_core(), _validate_uscode_release_byte_closure,
             _require_hf_reviewed_graph_v4, _require_hf_reviewed_corpus_v4)
+        if reviewed_version == 4:
+            callbacks += (_require_published_hf_corpus_row,)
         if dual_view:
             retained_callbacks = _dual_view_callbacks()
             _release_callback_fence_v3(retained_callbacks, _DUAL_VIEW_CALLBACK_STATES)
@@ -1897,7 +1935,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                     "end_utf8": occurrence["end_utf8"]})
             _need(document_use == set(range(len(captured["documents"]))),
                   "selected physical law row omitted from complete reviewed unit population")
-            _require_hf_reviewed_corpus_v4(materials[component["hf_package"]], reviewed_corpus_sources)
+            _require_hf_reviewed_corpus_v4(materials[component["hf_package"]], reviewed_corpus_sources,
+                reviewed_version=reviewed_version, provenance_kind=declaration["provenance_kind"])
             selected_spans, span_bindings = set(), []
             span_maps = crosswalk["span_rows"]
             physical_rows = join["physical_rows"]
