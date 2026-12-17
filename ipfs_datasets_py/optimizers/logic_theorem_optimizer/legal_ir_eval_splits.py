@@ -337,6 +337,20 @@ def _date_value(value: Any) -> date | None:
     return None
 
 
+def _source_span_offset(value: Any) -> int | None:
+    if value is None:
+        return None
+    if type(value) is int and value >= 0:
+        return value
+    if type(value) is str:
+        token = value.strip()
+        if not token:
+            return None
+        if re.fullmatch(r"\+?[0-9]+", token):
+            return int(token)
+    raise ValueError("source span offsets must be nonnegative integers")
+
+
 def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
     raw_span = _get(sample, "source_span", "span", default=None)
     start: Any = _get(sample, "span_start", "source_start", "char_start", "start", default=None)
@@ -361,18 +375,18 @@ def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
             default="",
         )
     )
-    try:
-        resolved_start = int(start) if start is not None and start != "" else None
-        resolved_end = int(end) if end is not None and end != "" else None
-    except (TypeError, ValueError):
-        resolved_start = None
-        resolved_end = None
+    resolved_start = _source_span_offset(start)
+    resolved_end = _source_span_offset(end)
+    if (resolved_start is None) != (resolved_end is None) or (
+        resolved_start is not None and resolved_end is not None and resolved_start >= resolved_end
+    ):
+        raise ValueError("source span requires a complete nonempty half-open range")
     return source_id, resolved_start, resolved_end, span_id
 
 
 def _source_span_key(sample: Any) -> str:
     source_id, start, end, span_id = _source_span(sample)
-    if start is not None and end is not None:
+    if source_id and start is not None and end is not None:
         return f"{source_id}:{start}:{end}"
     if span_id:
         return f"{source_id}:{span_id}"
@@ -1315,7 +1329,11 @@ def authorize_legal_ir_split_use(
                         })
                         continue
         if not sample_ids:
-            source_key = _source_span_key(item)
+            try:
+                source_key = _source_span_key(item)
+            except ValueError:
+                disallowed.append({"reason": "invalid_source_span", "item_index": item_index})
+                continue
             sample_ids = tuple(
                 example.sample_id
                 for example in resolved.examples

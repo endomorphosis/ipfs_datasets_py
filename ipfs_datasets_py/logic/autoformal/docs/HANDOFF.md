@@ -7766,3 +7766,13 @@ Five local checks passed, including a full source-bound ancestry
 replay across an amendment, withdrawal and readmission. The fixture
 now orders those events within the original source review validity
 and uses a fresh fictional meaning review for readmission.
+
+### Require exact source coordinates for split membership
+
+Coordinate-based split lookup now requires a document identity and
+a complete nonempty half-open range. Boolean or fractional offsets
+cannot resolve an integer span. Matching decimal strings, named
+occurrences and explicit sample IDs retain their existing lookup
+roles. Seven new controls reproduced incorrect keys or matches.
+After restoring the pinned corpus manifest to the sparse checkout,
+all 387 split and benchmark checks passed.
