@@ -1008,17 +1008,16 @@ def _compile_extended_roundtrip(reference_ir, candidate_text, *, profile, origin
 
 def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
         as_of_date, original_text=None):
-    """Score explicit norm start dates reconstructed from controlled prose.
+    """Score explicit inclusive norm date bounds reconstructed from controlled prose.
 
-    The supplied as-of date is used after reconstruction to evaluate each
-    explicit inclusive start condition. That result is specific to the
-    supplied date and the statement carrying the condition.
+    Date comparisons follow reconstruction. They measure only the typed bounds
+    and the statement carrying them at the specified civil date.
     """
     from dataclasses import replace
     from datetime import date
 
     from ipfs_datasets_py.logic.legal_ir.extended_contracts import (
-        EffectiveFrom, ExtendedEffectiveDateLegalIR, NormV2,
+        EffectiveFrom, EffectiveThrough, ExtendedEffectiveDateLegalIR, NormV2,
     )
     from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
 
@@ -1035,21 +1034,57 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
         for index, statement in enumerate(ir.statements):
             if type(statement) is not NormV2:
                 continue
-            start = next((item for item in statement.temporal if type(item) is EffectiveFrom), None)
-            if start is None:
+            observation = {"statement_index": index}
+            remaining = []
+            for bound in statement.temporal:
+                if type(bound) is EffectiveFrom:
+                    observation.update(effective_from=bound.effective_from,
+                                       started_on_as_of=bound.has_started_on(as_of_date))
+                elif type(bound) is EffectiveThrough:
+                    observation.update(effective_through=bound.effective_through,
+                                       not_ended_on_as_of=bound.has_not_ended_on(as_of_date))
+                else:
+                    remaining.append(bound)
+            if len(observation) == 1:
                 continue
-            observations.append({"statement_index": index, "effective_from": start.effective_from,
-                                 "started_on_as_of": start.has_started_on(as_of_date)})
-            remaining = tuple(item for item in statement.temporal if type(item) is not EffectiveFrom)
-            attachments.append((index, replace(statement, temporal=remaining)))
+            if "effective_through" in observation:
+                observation["within_effective_bounds_on_as_of"] = (
+                    observation.get("started_on_as_of", True) and observation["not_ended_on_as_of"]
+                )
+            observations.append(observation)
+            attachments.append((index, replace(statement, temporal=tuple(remaining))))
         return observations, attachments
 
     reference_dates, reference_attachments = dated_statements(reference)
     candidate_dates, candidate_attachments = (None, None) if candidate is None else dated_statements(candidate)
-    attachments_exact = candidate_attachments == reference_attachments
+    def compare(field):
+        if candidate_dates is None:
+            return None
+        expected = [(attachment, row[field]) for row, attachment in zip(
+            reference_dates, reference_attachments, strict=True) if field in row]
+        observed = [(attachment, row[field]) for row, attachment in zip(
+            candidate_dates, candidate_attachments, strict=True) if field in row]
+        return observed == expected if expected or observed else None
 
-    def projection(rows, field):
-        return [row[field] for row in rows]
+    exact_start = compare("effective_from")
+    exact_end = compare("effective_through")
+    date_measurements = {
+        "effective_dates_exact": None if candidate_dates is None else
+            exact_start is not False and exact_end is not False,
+        "start_conditions_exact_as_of": compare("started_on_as_of"),
+    }
+    if any("effective_through" in row for row in reference_dates + (candidate_dates or [])):
+        date_measurements["end_conditions_exact_as_of"] = compare("not_ended_on_as_of")
+
+        def windows(rows):
+            return [("effective_from" in row, "effective_through" in row,
+                     row.get("started_on_as_of", True) and row.get("not_ended_on_as_of", True))
+                    for row in rows]
+
+        date_measurements["effective_window_exact_as_of"] = (
+            None if candidate_dates is None else candidate_attachments == reference_attachments
+            and windows(candidate_dates) == windows(reference_dates)
+        )
 
     return {
         "schema": "legal-effective-date-text-roundtrip-score/v1",
@@ -1064,12 +1099,7 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
         "candidate_effective_dates": candidate_dates,
         "measurements": {
             **measurements,
-            "effective_dates_exact": None if candidate_dates is None else
-                attachments_exact and projection(candidate_dates, "effective_from") ==
-                projection(reference_dates, "effective_from"),
-            "start_conditions_exact_as_of": None if candidate_dates is None else
-                attachments_exact and projection(candidate_dates, "started_on_as_of") ==
-                projection(reference_dates, "started_on_as_of"),
+            **date_measurements,
             "semantic_equivalence_verified": False,
             "source_correspondence_verified": False,
             "proof_validity_verified": False,

@@ -8048,3 +8048,22 @@ bound-component input and its independent commitment when preparing,
 replaying, and handing off TRAIN examples. A stale commitment refuses
 before ranking. The signed fictional controls use fixed vectors and
 leave the established unknown and analogy masks intact.
+
+### Preserve controlled effective-date windows
+
+The opted-in effective-date profile preserves explicit `effective through
+YYYY-MM-DD` as an inclusive upper bound. It keeps any explicit start, end
+and deadline on the same norm and rejects duplicate or inverted bounds.
+Source-withheld reconstruction evaluates both bounds against the supplied
+civil date after parsing. Exact typed structure, exact dates and agreement
+on that date remain separate measurements. The older start-only wire and
+score are unchanged. The calendar lowering owner refuses an unlowered
+end-date marker even when the submitted canonical norm omits it.
+
+The initial controls reproduced seven missing round trips and one
+unnoticed omission. Then 559 distinct local software cases and 26 subtests
+passed. Five existing calendar controls also passed on installed AArch64
+Lean 4.34.1 through the bounded resource owner. Those Lean cases cover
+the existing calendar semantics. The new upper bound is an authored
+controlled-prose representation and stays outside statutory applicability
+and Lean lowering until an interpretation explicitly supports it.

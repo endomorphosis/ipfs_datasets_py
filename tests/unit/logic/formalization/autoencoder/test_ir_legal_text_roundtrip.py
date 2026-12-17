@@ -1433,6 +1433,104 @@ def test_effective_date_roundtrip_distinguishes_date_and_start_condition(cutoff,
     assert result["candidate_effective_dates"][0]["started_on_as_of"] is agreement
 
 
+@pytest.mark.parametrize(("as_of", "within"), [
+    ((2029, 12, 31), False),
+    ((2030, 1, 1), True),
+    ((2030, 2, 1), True),
+    ((2030, 2, 2), False),
+])
+def test_effective_window_roundtrip_preserves_both_inclusive_boundaries(as_of, within):
+    from datetime import date
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_contracts import ExtendedEffectiveDateLegalIR
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    text = _EFFECTIVE_NORM_TEXT + " Temporal: effective from 2030-01-01; effective through 2030-02-01."
+    reference = compile_extended(text, profile=EFFECTIVE_DATE_PROSE_PROFILE)
+    assert reference is not None
+    wire = reference.to_dict()
+    assert wire["statements"][0]["temporal"] == [
+        {"effective_from": "2030-01-01"}, {"effective_through": "2030-02-01"}]
+    assert ExtendedEffectiveDateLegalIR.from_dict(wire) == reference
+    report = scorer.score_effective_date_legal_text_roundtrip(reference, text, as_of_date=date(*as_of))
+    assert report["normalized_reference_prose"] == report["normalized_candidate_prose"] == text
+    assert report["measurements"]["complete_typed_structure_exact"]
+    assert report["measurements"]["effective_dates_exact"]
+    assert report["measurements"]["end_conditions_exact_as_of"]
+    assert report["measurements"]["effective_window_exact_as_of"]
+    dates, = report["candidate_effective_dates"]
+    assert dates["effective_through"] == "2030-02-01"
+    assert dates["not_ended_on_as_of"] is (as_of <= (2030, 2, 1))
+    assert dates["within_effective_bounds_on_as_of"] is within
+    assert not any(report["authority"].values())
+
+
+@pytest.mark.parametrize(("clause", "exact_as_of"), [
+    ("effective through 2030-02-04", True),
+    ("effective through 2030-02-01", False),
+    ("effective from 2030-01-01", False),
+])
+def test_effective_window_distinguishes_changed_or_missing_upper_bound(clause, exact_as_of):
+    from datetime import date
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    reference = compile_extended(_EFFECTIVE_NORM_TEXT + " Temporal: effective through 2030-02-03.",
+                                 profile=EFFECTIVE_DATE_PROSE_PROFILE)
+    assert reference is not None
+    report = scorer.score_effective_date_legal_text_roundtrip(
+        reference, _EFFECTIVE_NORM_TEXT + " Temporal: " + clause + ".", as_of_date=date(2030, 2, 2))
+    assert report["measurements"]["effective_dates_exact"] is False
+    assert report["measurements"]["end_conditions_exact_as_of"] is exact_as_of
+    assert report["measurements"]["effective_window_exact_as_of"] is exact_as_of
+    assert "started_on_as_of" not in report["reference_effective_dates"][0]
+
+
+@pytest.mark.parametrize("text", [
+    "effective through 2030-02-30",
+    "effective through 2030-02-03T00:00:00Z",
+    "effective through 2030-02-03 when approved",
+    "effective until 2030-02-03",
+    "effective from 2030-02-04; effective through 2030-02-03",
+    "effective through 2030-02-03; effective through 2030-02-04",
+])
+def test_effective_window_refuses_ambiguous_invalid_or_conflicting_dates(text):
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    assert compile_extended(_EFFECTIVE_NORM_TEXT + " Temporal: " + text + ".",
+                            profile=EFFECTIVE_DATE_PROSE_PROFILE) is None
+
+
+def test_one_day_effective_window_keeps_deadline_and_statement_attachment():
+    from datetime import date
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    first = _EFFECTIVE_NORM_TEXT
+    second = 'Norm: "clerk" may "send" "notice".'
+    deadline = 'within 2 calendar days after event "notice"'
+    start = "effective from 2030-02-03"
+    end = "effective through 2030-02-03"
+    reference_text = first + f" Temporal: {start}; {end}; {deadline}.\n" + second
+    reference = compile_extended(reference_text, profile=EFFECTIVE_DATE_PROSE_PROFILE)
+    assert reference is not None
+    reference_wire = reference.to_dict()
+    assert reference_wire["statements"][0]["temporal"][2]["anchor"] == "notice"
+    same = scorer.score_effective_date_legal_text_roundtrip(
+        reference, reference_text, as_of_date=date(2030, 2, 3))
+    assert same["measurements"]["effective_window_exact_as_of"]
+    assert same["candidate_effective_dates"][0]["within_effective_bounds_on_as_of"] is True
+
+    moved = first + f" Temporal: {start}; {deadline}.\n" + second + f" Temporal: {end}."
+    report = scorer.score_effective_date_legal_text_roundtrip(
+        reference, moved, as_of_date=date(2030, 2, 3))
+    assert report["measurements"]["start_conditions_exact_as_of"] is True
+    assert report["measurements"]["end_conditions_exact_as_of"] is False
+    assert report["measurements"]["effective_window_exact_as_of"] is False
+    assert report["measurements"]["effective_dates_exact"] is False
+
+
 def test_effective_date_roundtrip_keeps_typed_deadline_and_norm_binding():
     from datetime import date
     from ipfs_datasets_py.logic.TDFOL.compiler_repairs import TemporalDeadline

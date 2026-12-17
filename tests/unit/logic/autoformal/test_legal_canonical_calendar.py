@@ -301,6 +301,16 @@ def interpreted_effective_calendar(row):
     return sidecar
 
 
+def test_unlowered_effective_window_source_does_not_become_an_undated_norm():
+    row = candidate(literal="")
+    row["source_text"] = (
+        'Norm: "agency" must "retain" "record". Temporal: effective through 2030-02-03.'
+    )
+    row["source_sha256"] = hashlib.sha256(row["source_text"].encode()).hexdigest()
+    with pytest.raises(ValueError):
+        calendar.interpretation_skeleton(row)
+
+
 def test_effective_calendar_preserves_typed_source_and_both_canonical_qualifiers():
     row = effective_calendar_candidate(_EFFECTIVE_QUALIFIED_SOURCE)
     skeleton = calendar.interpretation_skeleton(row)
@@ -655,6 +665,7 @@ def test_explicit_effective_date_never_falls_back_when_replay_abstains(clause, e
 
 @pytest.mark.parametrize("literal", [
     "Recorded text says Temporal: effective from next Tuesday",
+    "Recorded text says Temporal: effective through next Tuesday",
     'Records quote "a label"; effective from next Tuesday',
 ])
 def test_quoted_effective_date_markers_keep_structural_route(literal):

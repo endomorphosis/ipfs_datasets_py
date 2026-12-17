@@ -33,8 +33,8 @@ _CALENDAR_CHOICES = {"temporal_kind": "before_calendar_date", "calendar": "prole
     "origin": "caller_supplied_evaluation_date_ordinal", "lower_inclusive": True,
     "upper_inclusive": False, "expired_deadline_policy": "empty_witness_interval"}
 _EFFECTIVE_LITERAL = re.compile(r"effective from ([0-9]{4}-[0-9]{2}-[0-9]{2})")
-_EFFECTIVE_PREFIX = re.compile(r"\s*effective(?:\s+|[-_])from\b", re.IGNORECASE)
-_EFFECTIVE_SOURCE_MARKER = re.compile(r"(?: Temporal: |; )effective from\b")
+_EFFECTIVE_PREFIX = re.compile(r"\s*effective(?:\s+|[-_])(from|through)\b", re.IGNORECASE)
+_EFFECTIVE_SOURCE_MARKER = re.compile(r"(?: Temporal: |; )effective (?:from|through)\b")
 _EFFECTIVE_CHOICES = {"placement": "activation_at_evaluation_origin_before_modality",
                       "lower_inclusive": True}
 digest = previous.digest
@@ -151,7 +151,10 @@ def _has_effective_date(candidate):
 def _rule_temporals(rule):
     start = deadline = None
     for index, literal in enumerate(rule["temporal"]):
-        if _EFFECTIVE_PREFIX.match(literal):
+        effective_match = _EFFECTIVE_PREFIX.match(literal)
+        if effective_match:
+            if effective_match[1].casefold() == "through":
+                raise ValueError("effective-through requires a reviewed upper-bound lowering")
             if start is not None:
                 raise ValueError("one explicit effective-from date per rule")
             _effective_literal(literal)
@@ -207,6 +210,8 @@ def _effective_source_candidate(source_text, candidate_id):
         for atom in statement.temporal:
             if type(atom) is extended_contracts.EffectiveFrom:
                 temporal.append("effective from " + atom.effective_from)
+            elif type(atom) is extended_contracts.EffectiveThrough:
+                raise ValueError("effective-through requires a reviewed upper-bound lowering")
             elif type(atom) is str and not _EFFECTIVE_PREFIX.match(atom):
                 temporal.append(atom)
             else:
@@ -268,7 +273,7 @@ def _candidate(candidate, *, effective=False):
         if effective:
             if any(_EFFECTIVE_PREFIX.match(literal)
                    for facet in ("conditions", "exceptions") for literal in rule[facet]):
-                raise ValueError("effective-from cannot be hidden as an opaque qualifier")
+                raise ValueError("effective dates cannot be hidden as opaque qualifiers")
             _rule_temporals(rule)
         elif len(rule["temporal"]) > 1:
             raise ValueError("one temporal atom per rule required")
