@@ -5765,6 +5765,25 @@ declared eligibility views. The receipt includes the handoff CID and
 projection digest. The V4 profile remains the default. Both profiles
 use the existing one MiB limit for the bundled probe input.
 
+`build_source_bound_physical_modal_type_capture_native_v2` runs the
+augmented project with the existing admitted Lake runner. It reopens
+the same live V7 component before and after the build and borrows a
+validation child from the caller's active parent reservation. The
+capture requires the pinned Lake and Lean pair, exact source readback,
+all expected compiled outputs, and confirmed process and workspace
+cleanup. The runner retains stdout, stderr, the original observer
+report and the pinned probe input file for the same CLI replay. Each
+retained successful stream fits
+the existing 4 MiB reader limit. Returned files and streams together
+fit the request budget and the existing 8 MiB elaboration storage
+limit. Oversized groups in a refusal retain their file digests and
+lengths alongside the logs.
+
+The managed route has software controls with authored Lake results.
+A genuine augmented Lake capture still requires current operator
+admission. A successful type capture leaves proof, legal and training
+authority unchanged.
+
 ## Evidence607 — Exact required citation scoring
 
 External benchmark citation credit now requires the selected U.S. Code section and full case-sensitive subdivision path. Dotted and plain reporter abbreviations and subdivision spacing are accepted. Citations grouped together for split assignment still earn credit individually. Unparsed text retains its normalization under a separate key, and repeated terminal periods fail structured recognition. The first focused run reproduced ten failures. Three additional cases exposed key collisions and malformed punctuation before the follow-up fix. The final run passed 60 owning and nine downstream gate tests. Packet and split identities remain stable. [Citation scorer fixture evidence](/tmp/P8-external-citation-identity-private-y3MYOQWy/actual-exact-citation-benchmark-qualification.json)
