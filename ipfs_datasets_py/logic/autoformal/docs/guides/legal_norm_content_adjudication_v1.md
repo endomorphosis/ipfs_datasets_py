@@ -201,3 +201,13 @@ choice. V2/V3 admission also
 requires an independent process record. Common choices preserve dissent
 and record custody while interpretation, applicability, proof and training
 decisions remain pending.
+
+## Supplied cross-reference bodies
+
+Reviewed V2 and V3 admission compare each supplied cross-reference body
+under its declared artifact ID with the signed dependency SHA-256. If
+the bytes disagree, the assessment blocks semantic use and reports
+`cross_reference_dependency_evidence_digest_differs`. When the body is
+absent, the existing independently selected current digest remains the
+dependency observation. The signed declaration and separate process
+evidence are still replayed.

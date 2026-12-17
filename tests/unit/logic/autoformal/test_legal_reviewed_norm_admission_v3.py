@@ -1938,3 +1938,60 @@ def test_legacy_typed_custody_is_not_independent_norm_process_evidence(
     assert report["semantic_use_eligible"] is (placement == "supplemental"), report["blockers"]
     assert report["blockers"] == ([] if placement == "supplemental" else
         ["whole_body_and_independent_process_evidence_required_for_each_review_obligation"])
+
+
+@pytest.mark.parametrize("domain", ["v2", "v3"])
+@pytest.mark.parametrize("offered_body", ["exact", "omitted", "contradictory"])
+def test_reviewed_cross_reference_observation_matches_supplied_dependency_bytes(
+        sibling, v2_saved, mixed_case, domain, offered_body):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    declaration = case["declaration"]
+    artifact = "fixture:reviewed-cross-reference-dependency"
+    raw = b"Fictional crosswalk from governing definition to its two uses."
+    digest = fixture.sha(raw)
+    process_id = fixture.REVIEWED_PROCESS_ID
+    assert artifact != process_id
+    assert "cross_references" in declaration and declaration["cross_references"] == []
+    declaration["cross_references"] = [
+        {"from_unit_id": unit["unit_id"], "dependency_artifact_id": artifact,
+         "dependency_sha256": digest, "version": "fictional-crosswalk/v1",
+         "evidence_refs": [{"artifact_id": process_id,
+                            "sha256": fixture.sha(case["evidence"][process_id])}]}
+        for unit in declaration["units"] if unit["kind"] == "norm"
+    ]
+    assert len(declaration["cross_references"]) == 2
+    assert len({reference["from_unit_id"] for reference in declaration["cross_references"]}) == 2
+    if domain == "v2":
+        fixture.reviewed_refresh_signed_preparation_v2(legacy, case)
+    else:
+        case["preparation"] = prepare(sibling, case)
+        refresh_signed_reviews(case, sibling)
+    assert_signatures_valid(case)
+    assert case["observed_artifacts"][artifact] == digest
+
+    # Only the offered byte map varies. The signed declaration binds the
+    # dependency digest, and the independent process record remains present.
+    evidence = dict(case["evidence"])
+    assert artifact not in evidence
+    if offered_body != "omitted":
+        evidence[artifact] = raw if offered_body == "exact" else raw[:-1] + b"!"
+    if domain == "v2":
+        args, kwargs = fixture.reviewed_assessment_arguments_v2(legacy, case)
+        report = legacy.assess_reviewed_norm_admission_v2(
+            *args, **dict(kwargs, evidence_artifacts=evidence))
+    else:
+        report = assess(sibling, case, evidence_artifacts=evidence)
+
+    authority = report["review_authority"]
+    assert authority["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert authority["authenticated_evidence_count"] == 2
+    assert all(review["signature_status"] == "valid" for review in authority["reviews"])
+    assert authority["reviews_sha256"] == auth.digest(case["reviews"])
+    assert authority["dependency_manifest_sha256"] == case["manifest"]["manifest_sha256"]
+    assert report["units"] == case["preparation"]["units"]
+    assert report["fixture_only"] and not report["proof_authority"] and not report["corpus_admitted"]
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+    eligible = offered_body != "contradictory"
+    assert report["semantic_use_eligible"] is eligible, report["blockers"]
+    assert report["permitted_uses"] == (declaration["permitted_uses"] if eligible else [])
+    assert report["blockers"] == ([] if eligible else ["cross_reference_dependency_evidence_digest_differs"])

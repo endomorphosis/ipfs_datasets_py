@@ -7304,3 +7304,23 @@ Five fictional parent-choice cases verify both signing domains, current
 evidence removal, foreign signatures, and support aliases. The existing
 [adjudication guide](guides/legal_norm_content_adjudication_v1.md) describes
 the exact historical and current input boundaries.
+
+## Bind supplied dependencies and viewer release points
+
+Reviewed V2 and V3 admission refuse a supplied cross-reference body when
+its SHA-256 disagrees with the signed dependency. The current digest-only
+case still works when no body is supplied. Independent review signatures
+remain authenticated in both cases and do not override a byte conflict.
+
+Physical V4 release replay checks the explicit release point of each
+selected default-viewer row against the verified package manifest. A
+resealed row with a foreign or mutable label is rejected even when its
+literal source text and CID are correct. Matching labels and legacy
+rows that omit the label remain supported.
+
+The signed fictional admission cases reproduced two false eligibility
+decisions. The physical Parquet cases also reproduced two false
+acceptances. Local compatibility controls retain exact or omitted
+cross-reference bodies and matching or omitted release points.
+The release CLI path now selects the existing legal workflow for both
+pushes and pull requests.

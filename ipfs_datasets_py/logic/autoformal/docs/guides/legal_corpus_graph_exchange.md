@@ -385,3 +385,11 @@ The existing managed R5 route then used the same frozen Datasets checkout and th
 The Lean backend checks the runtime on both version and compiler result records before accepting evidence. Three substituted-runtime cases moved from false acceptance to refusal. All 461 ordinary backend cases passed after updating the fixture pin for the appended proof-cache selector tests. Four installed-Lean cases were outside that ordinary run. [Backend qualification](/tmp/LegalIR-Lean-runtime-result-binding-m0ux83ps/actual-isolated-Lean-fixture-pin-ordinary461-closed.json)
 
 The existing CI workflow now triggers for canonical CID utility changes. Its Native preservation JUnit gate checks all 19 preservation cases and both whole-norm cases exactly once. All 18 offline checks passed. The hosted run for `d0354907` stopped before any Native job step because GitHub reported an account billing lock. [Offline qualification](/tmp/LegalIR-P8-native-ci-roster-xYDd3j7E/actual-native-ci-cid-trigger-and-roster-private-closed.json) [GitHub Actions run](https://github.com/endomorphosis/ipfs_datasets_py/actions/runs/46361777118)
+
+## Release points in selected viewer rows
+
+The physical V4 release coordinator compares an explicit `release_point`
+in each selected default-viewer row with the release point in the verified
+package manifest. A foreign or mutable value blocks the release replay,
+even when the row's source CID and text match. Legacy rows that omit the
+field use the manifest's release identity for this check.

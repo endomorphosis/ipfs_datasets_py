@@ -394,6 +394,8 @@ def assess_reviewed_norm_admission_v3(preparation, registry, policy, reviews, *,
     evidence = detached["evidence_artifacts"]
     if evidence.get(body["component_id"]) != norm._wire(body):
         blockers.append("complete_signed_declaration_evidence_missing_or_changed")
+    if legacy._cross_reference_dependency_evidence_differs(body["cross_references"], evidence):
+        blockers.append("cross_reference_dependency_evidence_digest_differs")
     declared = auth._time(body["declared_at_utc"])
     if declared > auth._time(at_time_utc) or any(auth._time(claim["issued_at_utc"]) < declared for claim in detached["reviews"]):
         blockers.append("review_or_evaluation_predates_declaration")

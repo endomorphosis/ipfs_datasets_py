@@ -896,6 +896,13 @@ def _nonprocess_document_ids(evidence, excluded_ids, excluded_hashes):
             if artifact_id not in excluded_ids and _is_review_input(raw, excluded_hashes)}
 
 
+def _cross_reference_dependency_evidence_differs(cross_references, evidence):
+    """Check supplied dependency bodies against the signed digest."""
+    pins = {ref["dependency_artifact_id"]: ref["dependency_sha256"] for ref in cross_references}
+    return any(identity in pins and hashlib.sha256(raw).hexdigest() != pins[identity]
+               for identity, raw in evidence.items())
+
+
 def _reviewed_owners():
     from . import corpus_source, corpus_contracts, legal_relational_norm_v1, legal_graph_dependencies
     return corpus_source, corpus_contracts, legal_relational_norm_v1, legal_graph_dependencies
@@ -1387,6 +1394,8 @@ def assess_reviewed_norm_admission_v2(preparation, registry, policy, reviews, *,
     evidence = detached["evidence_artifacts"]
     if evidence.get(body["component_id"]) != norm._wire(body):
         blockers.append("complete_signed_declaration_evidence_missing_or_changed")
+    if _cross_reference_dependency_evidence_differs(body["cross_references"], evidence):
+        blockers.append("cross_reference_dependency_evidence_digest_differs")
     declared = auth._time(body["declared_at_utc"])
     if declared > auth._time(at_time_utc) or any(auth._time(claim["issued_at_utc"]) < declared for claim in detached["reviews"]):
         blockers.append("review_or_evaluation_predates_declaration")

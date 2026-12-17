@@ -346,6 +346,7 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
     artifacts = {row["relative_path"]: row for row in package["artifacts"]}
     manifest_raw = artifacts[hf.MANIFEST_FILENAME]["content"]
     manifest = contracts.load_json_bytes(manifest_raw, expected_sha256=hashlib.sha256(manifest_raw).hexdigest())
+    release_point = manifest["release_point"]
     error = "HF corpus rows differ from the reviewed source"
     selected_ids = {legal_id for legal_id, _ in reviewed_sources}
     remaining = set(reviewed_sources)
@@ -376,6 +377,8 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
                           and type(body.get("source_cid")) is str, error)
                     key = (row["legal_id"], body["source_cid"])
                     _need(key in remaining and body.get("text") == reviewed_sources[key], error)
+                    _need(body.get("release_point", release_point) == release_point,
+                          error + ": release point differs from the verified package")
                     remaining.remove(key)
     _need(not remaining, error)
 

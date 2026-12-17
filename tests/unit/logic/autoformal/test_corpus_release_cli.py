@@ -1057,6 +1057,12 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         corpus_rows[0]["text"] += "\nA different fictional viewer text."
     elif packaged_corpus_variant == "wrong-source":
         corpus_rows[0]["source_cid"] = cid("unrelated-fictional-viewer-source")
+    elif packaged_corpus_variant == "wrong-release-point":
+        corpus_rows[0]["release_point"] = "us/pl/118/1"
+    elif packaged_corpus_variant == "mutable-release-point":
+        corpus_rows[0]["release_point"] = "latest"
+    elif packaged_corpus_variant == "implicit-release-point":
+        del corpus_rows[0]["release_point"]
     elif packaged_corpus_variant == "omitted-row":
         del corpus_rows[0]
     elif packaged_corpus_variant == "duplicate-reviewed-source":
@@ -4150,6 +4156,26 @@ def test_physical_v3_existing_release_projects_declared_graph_eligibility(physic
     assert evidence["retained_native"] is None
     assert "retained_native_receipt_and_packet_not_provided" in projected["blockers"]
     assert projected["native_receipt_replayed"] is False
+
+
+@pytest.mark.parametrize("damage", ["wrong-release-point", "mutable-release-point"])
+def test_physical_v4_refuses_conflicting_explicit_viewer_release_point(
+        physical_closure_material_v3, damage):
+    from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import ReleaseCoordinatorError
+
+    with pytest.raises(ReleaseCoordinatorError, match="release point"):
+        reviewed_physical_whole_norm_control_v2(
+            physical_closure_material_v3, packaged_corpus_variant=damage)
+
+
+@pytest.mark.parametrize("variant", [None, "implicit-release-point"], ids=["explicit-match", "legacy-absent"])
+def test_physical_v4_preserves_compatible_viewer_release_point(
+        physical_closure_material_v3, variant):
+    control = reviewed_physical_whole_norm_control_v2(
+        physical_closure_material_v3, packaged_corpus_variant=variant)
+    context = control["preparation"].to_dict()["physical_context"]
+    assert context["physical_source_bindings"]["counts"]["reviewed_units"] == 3
+    assert context["native_execution_performed"] is context["release_ready"] is False
 
 
 def _physical_v3_eligibility_fixture_projection(wire_request):
