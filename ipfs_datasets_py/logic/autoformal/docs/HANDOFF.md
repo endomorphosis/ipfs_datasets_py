@@ -8843,6 +8843,12 @@ These cases used fictional saved outputs. The broader inference run
 stopped after encountering legacy fixture requirements, including a
 missing exact JevOps sibling input also missing on the previous tree.
 
+### Preserve exact OLRC releases and cached compiler evidence
+
+The Title 10 scraper now uses the [official OLRC catalog](https://uscode.house.gov/download.html). The former catalog URL returned HTTP 404. The live replacement yielded 58 title archive links, including Title 10 at Public Law 119-154. The scraper requires an official HTTPS archive URL with matching release identifiers in the path and filename. GovInfo remains the first source attempted. A dated lookup uses its requested Congress and leaves the source edition year unknown. JSON-LD identifiers and filenames carry the exact House release point, and the requested year stays separate from publication dates. The 12 offline tests cover fallback with a fictional §7214 member, invalid links, dated requests, two distinct release exports and the retained GovInfo annual ID. The live check read the catalog without downloading an archive.
+
+The typed evaluation cache now requires its compiler projection to match the embedded compilation node. The original loader and cache accepted changed outer modal text beside an unchanged graph. The corrected cache refuses such a write and treats a contradictory disk record as a miss. It also handles a malformed duration as a corrupt record and allows the existing recomputation path. All 24 focused cache and graph tests passed. The Title 10 review and the existing statutory admission requirements remain open.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against
