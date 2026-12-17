@@ -1482,7 +1482,8 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the verifier-v5 archival fixture: d62cf0e28d807b5d793a16ee5a2ecdbb8eee7b6b076c89856e3506d5850c9dd3
 # Before the verifier-v6 archival fixture: dd3b5d19cf8537f3c61ae904e51e556c94aaa44b7505897c91d6ac53f355200a
 # Before index generation and publication durability tests: 6e1b2be33bf690273e5885b02cee326abaf033038df1f620167f1b095e75f9cb
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "95b536a8f2b9c3768a030ca7661acd7228024b2ccdb1bf2233fc8527a031ef57"
+# Before the verifier-v7 archival fixture: 95b536a8f2b9c3768a030ca7661acd7228024b2ccdb1bf2233fc8527a031ef57
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "ba52b55f652bcbeee731dd5546e8f6e77ca286ef5bca46d6310392a6a6b067f4"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -1638,7 +1639,7 @@ def _assert_lean_native_v3_proof_cache_round_trip(
         expected_proposition=obligation.statement, bounds=bounds))
     assert profile_outcome.result.status is ResultStatus.PROVED and profile_outcome.receipt.accepted
     assert profile_outcome.receipt.native_identity.actual_version == version
-    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v7"
+    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == lean.LEAN_KERNEL_VERIFICATION_PROFILE
     context = dict(schema_version=LEGAL_PROOF_CONTEXT_SCHEMA_VERSION, jurisdiction="fictional",
         interpretation_digest=stable_digest({"fictional_interpretation": 1}),
         dependency_versions={"fictional-definition": stable_digest({"definition": 1}),
@@ -3309,6 +3310,59 @@ def test_lean_version_receipt_caches_only_healthy_native_observations(monkeypatc
     assert len(version_requests) == 2 and len(compiler_requests) == 2
 
 
+@pytest.mark.parametrize("detail", [
+    "Lean (version 4.35.0)",
+    "aarch64-linux, Lake version 5.0.0 (Lean version 4.35.0)",
+    "aarch64-linux, version 4.35.0",
+    "release\u2028trailing observation",
+])
+def test_lean_current_proof_requires_one_unambiguous_version_banner(monkeypatch, tmp_path, detail):
+    from dataclasses import replace
+
+    executable = tmp_path / "modeled-lean"
+    executable.write_bytes(b"fictional executable identity fixture")
+    executable.chmod(0o700)
+    runner, compiler_requests = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    original_run = runner.run
+    banners = iter((
+        f"Lean (version 4.34.1, {detail})\n",
+        "Lean (version 4.34.1, aarch64-unknown-linux-gnu, commit 5045d005, Release)\n",
+    ))
+
+    def modeled_result(tool_request, **kwargs):
+        if tool_request.argv[-1] == "--version":
+            return replace(_lean_output(next(banners)), command=tool_request.argv)
+        return original_run(tool_request, **kwargs)
+
+    monkeypatch.setattr(runner, "run", modeled_result)
+    backend = LeanKernelBackend(executable=str(executable), backend_version="4.34.1", runner=runner,
+        native_probe=lambda: _available_native("lean", str(executable)))
+    request = _request(family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True")
+
+    refused = backend.run(request)
+    assert refused.result.status is ResultStatus.UNAVAILABLE
+    assert refused.receipt.native_identity is None
+    assert not refused.receipt.accepted and compiler_requests == []
+
+    accepted = backend.run(request)
+    assert accepted.receipt.accepted and len(compiler_requests) == 1
+    assert accepted.receipt.native_identity.actual_version == "4.34.1"
+
+
+def test_lean_current_receipt_replay_refuses_resealed_ambiguous_version():
+    outcome, _, _ = _bound_lean_outcome()
+    wire = outcome.receipt.to_dict()
+    wire["native_identity"]["version_stdout"] = "Lean (version test, Lean (version 4.35.0))"
+    metadata = wire["toolchain"]["metadata"]
+    metadata["native_identity_digest"] = stable_digest(wire["native_identity"])
+    wire["receipt_id"] = "lean-kernel-receipt:" + stable_digest({
+        key: value for key, value in wire.items() if key != "receipt_id"})
+
+    with pytest.raises(LeanKernelError, match="version observation"):
+        LeanKernelReceipt.from_dict(wire)
+
+
 @pytest.mark.parametrize("separator", [
     "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029",
 ])
@@ -3833,7 +3887,7 @@ def _exercise_cold_cache_policy(tmp_path, backend, bounds, version, *, fictional
     assert profile_outcome.result.status is ResultStatus.PROVED
     assert profile_outcome.receipt.accepted
     assert profile_outcome.receipt.native_identity.actual_version == version
-    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == "lean-kernel-verification/v7"
+    assert profile_outcome.receipt.toolchain.metadata["verification_profile"] == lean.LEAN_KERNEL_VERIFICATION_PROFILE
     context = dict(
         schema_version=LEGAL_PROOF_CONTEXT_SCHEMA_VERSION,
         jurisdiction="fictional",

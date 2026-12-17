@@ -81,11 +81,12 @@ LEAN_KERNEL_RECEIPT_VERSION: Final = "lean-kernel-receipt/v3"
 # Version this token whenever trust-relevant source, obligation, dependency,
 # native-identity or diagnostic acceptance rules change. It names the verifier
 # rules, not an execution grant; never infer it when decoding old receipts.
-LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v7"
+LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v8"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v2"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES: Final = (
     LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE, "lean-kernel-verification/v3",
     "lean-kernel-verification/v4", "lean-kernel-verification/v5", "lean-kernel-verification/v6",
+    "lean-kernel-verification/v7",
 )
 LEAN_SOURCE_BINDING_VERSION: Final = "lean-source-binding/v1"
 LEAN_AXIOM_REPORT_VERSION: Final = "lean-axiom-report/v2"
@@ -120,6 +121,10 @@ _AXIOM_MESSAGE = re.compile(
     r"'(?P<name>[A-Za-z_][A-Za-z0-9_'.]*)' "
     r"(?:(?P<empty>does not depend on any axioms)|depends on axioms:\s*\[(?P<deps>[^\[\]]*)\])\Z",
     re.DOTALL,
+)
+
+_LEAN_VERSION_BANNER = re.compile(
+    r"Lean \(version ([A-Za-z0-9][A-Za-z0-9.+_-]*)(?:, ([^()\x00-\x1f\x7f-\x9f\u2028\u2029]+))?\)"
 )
 
 _GENERATED_PROOF = re.compile(
@@ -508,6 +513,9 @@ class LeanKernelReceipt:
                     or self.toolchain.kernel_id != "lean"
                     or self.toolchain.metadata.get("axiom_policy_digest") != policy_digest):
                 raise LeanKernelError("accepted receipts require the exact native toolchain and approved-axiom profile")
+            if (not _archived_profile and
+                    _unambiguous_lean_version(self.native_identity.version_stdout) != self.native_identity.actual_version):
+                raise LeanKernelError("accepted receipts require one unambiguous Lean version observation")
             # FrozenMap stores JSON arrays as tuples. Never interpret object
             # keys, string characters or a missing field as a current policy.
             for field, expected in (("approved_axioms", approved), ("approved_imports", approved_imports)):
@@ -1154,6 +1162,14 @@ def _source_findings(source: str, *, archival: bool) -> tuple[str, ...]:
     return tuple(findings)
 
 
+def _unambiguous_lean_version(banner: str) -> str | None:
+    """Read exactly one version from a complete Lean banner."""
+    match = _LEAN_VERSION_BANNER.fullmatch(banner)
+    if match is None or re.search(r"\bversion\s+[0-9]", match.group(2) or "", re.IGNORECASE):
+        return None
+    return match.group(1)
+
+
 def _native_executable_snapshot(executable: str) -> tuple[str, str, int, FrozenMap]:
     try:
         path = Path(executable).resolve(strict=True)
@@ -1668,15 +1684,18 @@ class LeanKernelBackend:
                     raise LeanKernelError("bounded native Lean version probe failed")
                 if result.runtime is not version_request.runtime:
                     raise LeanKernelError("returned Lean runtime differs from the selected version runtime")
-                match = re.fullmatch(r"Lean \(version ([A-Za-z0-9][A-Za-z0-9.+_-]*)(?:, [^\r\n]+)?\)", result.stdout.strip())
-                if match is None:
-                    raise LeanKernelError("native executable did not produce a Lean version observation")
+                banner = result.stdout.strip()
+                version = _unambiguous_lean_version(banner)
+                if version is None:
+                    raise LeanKernelError("native executable did not produce an unambiguous Lean version observation")
                 after_path, after_digest, after_size, after = _native_executable_snapshot(path)
                 if (path, digest, size, before) != (after_path, after_digest, after_size, after):
                     raise LeanKernelError("native executable changed across its version probe")
-                identity = LeanNativeIdentity(path, digest, size, before, after, match.group(1),
-                    result.stdout.strip(), result.stderr, tuple(result.command), result.returncode)
+                identity = LeanNativeIdentity(path, digest, size, before, after, version,
+                    banner, result.stderr, tuple(result.command), result.returncode)
                 self._native_identity_cache = identity
+        if _unambiguous_lean_version(identity.version_stdout) != identity.actual_version:
+            raise LeanKernelError("native identity requires one unambiguous Lean version observation")
         if self.backend_version not in {"lean", "lean4", "unknown"} and self.backend_version != identity.actual_version:
             raise LeanKernelError("configured Lean version does not match the observed native version")
         return identity

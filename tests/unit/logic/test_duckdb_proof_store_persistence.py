@@ -619,6 +619,7 @@ def _selected_legal_coverage_sql_rows(connection, digest):
     ("legacy", None), ("bound-v2", None), ("bound-v2-coherent-coverage/v1", True),
     ("bound-v2-coherent-coverage/v2", True), ("bound-v2-coherent-coverage/v3", True),
     ("bound-v2-coherent-coverage/v4", True),
+    ("bound-v2-coherent-coverage/v5", True),
 ])
 def test_historical_legal_aggregate_reopen_refuses_authority_without_retry(
     duckdb_module, tmp_path, historical_version, historical_context,
