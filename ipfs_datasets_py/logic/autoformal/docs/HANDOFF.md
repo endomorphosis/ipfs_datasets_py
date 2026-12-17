@@ -9085,6 +9085,32 @@ empty axiom reports, and the test rejected separate changes to an
 argument role and an unused declaration's sort. The execution used the
 installed local toolchain witness. The hosted runner was not used.
 
+### Require managed Lean custody and exact reviewed returns
+
+The managed Linux Lean backend requires the executor to report completed
+process cleanup before accepting either its version probe or a compiler
+result. The local suite passed 691 software cases. Nine cases that
+require installed runtimes were skipped in that run. Two selected replay
+controls passed separately with installed Lean 4.34.1 and recorded
+cleanup, dependency checks and cache behavior.
+
+Legacy review candidate authoring preserves the full ordered deferred
+question roster. Its owning suite passed 193 cases, including controls
+for dropped, reordered and duplicated slots. The official Title 10
+packet still awaits signed decisions.
+
+The reviewed retrieval loss retains small contributions and gradients
+from permitted negative pairs. Unknown pairs remain excluded and
+anchors without a permitted negative contribute zero. All 79 owning
+cases passed, including the fictional reviewed fixture that runs three
+optimizer steps. These execution results support numerical qualification.
+
+The IR-to-text round-trip benchmark assigns canonical and facet credit
+only when returned single-rule IR preserves the exact normalized
+representation. The 270 passing cases include duplicate and reordered
+qualifier controls. Structural scores and software tests leave
+substantive legal review and production evaluation pending.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against
