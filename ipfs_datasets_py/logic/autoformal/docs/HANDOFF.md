@@ -7871,3 +7871,15 @@ The signed fictional cases exercise source review revocation,
 omission, rollback and the passing decoder path. They carry zero
 production training and gold masks. Registry freshness and the
 assessment clock remain independently supplied inputs.
+
+### Cache native Lean identity only after a healthy version probe
+
+The Lean backend now requires both successful version output and a
+clean runner result before recording the native identity. A version
+probe that reports a runner error, a workspace-limit violation, or
+unconfirmed cleanup stops before compilation and leaves the identity
+cache empty. A healthy retry can establish the cache entry.
+
+The three fictional faults reproduced incorrect proof acceptance on
+the baseline. The combined kernel and proof-cache suites passed 891
+local tests with nine installed-Lean cases skipped.

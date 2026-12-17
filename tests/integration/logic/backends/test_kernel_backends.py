@@ -3141,6 +3141,49 @@ def test_lean_version_result_requires_selected_runtime(monkeypatch, tmp_path, ru
         assert not outcome.receipt.expected_proposition_checked
 
 
+@pytest.mark.parametrize("failure", [
+    pytest.param({"error": "modeled version capture failed"}, id="runner-error"),
+    pytest.param({"workspace_limit_exceeded": True}, id="workspace-limit"),
+    pytest.param({"workspace_cleaned": False}, id="workspace-cleanup"),
+])
+def test_lean_version_receipt_caches_only_healthy_native_observations(monkeypatch, tmp_path, failure):
+    from dataclasses import replace
+
+    executable = tmp_path / "modeled-lean"
+    executable.write_bytes(b"fictional executable identity fixture")
+    executable.chmod(0o700)
+    runner, compiler_requests = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    original_run = runner.run
+    version_requests = []
+
+    def modeled_result(tool_request, **kwargs):
+        if tool_request.argv[-1] != "--version":
+            return original_run(tool_request, **kwargs)
+        version_requests.append(tool_request)
+        return replace(_lean_output("Lean (version test)\n"), command=tool_request.argv,
+            **(failure if len(version_requests) == 1 else {}))
+
+    monkeypatch.setattr(runner, "run", modeled_result)
+    backend = LeanKernelBackend(executable=str(executable), runner=runner,
+        native_probe=lambda: _available_native("lean", str(executable)))
+    request = _request(family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True")
+
+    refused = backend.run(request)
+    assert refused.result.status is ResultStatus.UNAVAILABLE
+    assert refused.result.reason == "bounded native Lean version probe failed"
+    assert not refused.receipt.accepted and refused.receipt.native_identity is None
+    assert len(version_requests) == 1 and compiler_requests == []
+
+    healthy = backend.run(request)
+    assert healthy.receipt.accepted and healthy.receipt.native_identity.actual_version == "test"
+    assert len(version_requests) == 2 and len(compiler_requests) == 1
+
+    warm = backend.run(request)
+    assert warm.receipt.accepted and warm.receipt.native_identity == healthy.receipt.native_identity
+    assert len(version_requests) == 2 and len(compiler_requests) == 2
+
+
 @pytest.mark.parametrize("separator", [
     "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029",
 ])
