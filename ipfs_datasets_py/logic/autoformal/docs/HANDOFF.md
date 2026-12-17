@@ -12,8 +12,12 @@ anchors. They add 22,412 paired clips. The distinct physical total is
 50,294 anchors and 444,173 paired clips.
 
 There are 10,128 main anchors without a complete structural body selection
-and 22 with groups or views beyond the current artifact bounds. The original
-135 documentary-only packets remain in the record. The physical census
+and 22 with groups or views beyond the current artifact bounds. Finer child
+selectors for 20 of those anchors omit a numbered element included in the
+measured clips. At §5315 a clip crosses two paragraphs, and at §1395ww the
+whole source view exceeds the sentence limit before child clipping.
+The original documentary preparation for 135 anchors remains in the record.
+The physical census
 includes status-marked entries. Independent meaning and applicability review
 and verified Lean corpus admission are still open.
 
@@ -27,9 +31,33 @@ that still returned the same ground verdict. The owning suites passed
 303 cases, including the maximum supported finite carrier and the
 compiled-artifact-only readback. This verifies the typed model and its
 controlled prose. Reconstruction of unconstrained statutory language
-and local model training remain separate work.
+remains open.
 
 [Verified source census and compiled readback evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/CLOSED-OLRC-measured-plan-capacity-shards-and-compiled-prose.json)
+
+## Compare frozen proof policies across four held-out families
+
+The independent fictional panel contains 12 supplied Lean goals, with three
+each for numeric reflexivity, natural-number binder reflexivity, Boolean
+binder reflexivity, and general propositions. Lean accepted all 12 separate
+checker controls. With one candidate per goal, the checked-feedback router
+and fixed constructive tactic verified the same ten goals. Accepted proofs
+averaged 19.4 and 113 UTF-8 bytes, respectively. The bounded weight edit,
+supervised router, and explicit routing rule matched the checked-feedback
+router. The other two general goals remained unproved by those routes.
+
+On the same panel, the frozen 21,432-parameter expanded supervised and
+checked-feedback checkpoints ranked proofs that verified seven and six
+goals, respectively. The earlier matching checkpoints verified one and six.
+All four free-generation arms yielded no accepted proof. Two inputs
+exceeded the existing 384-token context and remained in the denominator.
+On the other ten inputs, each arm exhausted its 96-token allowance without
+EOS. The retained first evaluator exited on an overlength input. The
+completed comparison records that refusal as an abstention for the
+affected routes. Native processes were reaped and their workspaces cleaned.
+These scores cover proof search after a formal goal is supplied.
+
+[Frozen panels, tool receipts, and length scores](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/mixed-family-proof-routing-FBtq0tHP/CLOSED-existing-mixed-family-proof-comparison.json)
 
 ## Reopen the official census and qualify counted NEXT
 
