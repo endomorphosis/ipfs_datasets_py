@@ -887,6 +887,7 @@ def _build_eval_splits(
     _union_sibling_groups(uf, examples)
     _union_citation_clusters(uf, examples)
     _union_overlapping_source_spans(uf, examples)
+    _union_source_documents(uf, examples)
 
     groups: dict[str, list[LegalIRSplitExample]] = defaultdict(list)
     for item in examples:
@@ -1008,19 +1009,45 @@ def _near_duplicate_clusters(
     return result
 
 
+def _source_interval(key: str) -> tuple[str, int, int] | None:
+    match = re.fullmatch(r"(.+):(\d+):(\d+)", key)
+    if not match:
+        return None
+    return match[1], int(match[2]), int(match[3])
+
+
+def _source_document_groups(examples: Sequence[LegalIRSplitExample]) -> dict[str, list[str]]:
+    """Join exact document keys to their recorded half-open excerpt ranges."""
+    excerpts: dict[str, list[str]] = defaultdict(list)
+    for item in examples:
+        interval = _source_interval(item.source_span_key)
+        if interval is not None:
+            source, start, end = interval
+            if end > start:
+                excerpts[source].append(item.sample_id)
+
+    documents: dict[str, list[str]] = defaultdict(list)
+    for item in examples:
+        if item.source_span_key in excerpts:
+            documents[item.source_span_key].append(item.sample_id)
+    return {source: members + excerpts[source] for source, members in documents.items()}
+
+
+def _union_source_documents(uf: _UnionFind, examples: Sequence[LegalIRSplitExample]) -> None:
+    for first, *others in _source_document_groups(examples).values():
+        for member in others:
+            uf.union(first, member)
+
+
 def _union_overlapping_source_spans(
     uf: _UnionFind,
     examples: Sequence[LegalIRSplitExample],
 ) -> None:
     spans: list[tuple[str, int, int, str]] = []
     for item in examples:
-        match = re.match(r"^(.+):(\d+):(\d+)$", item.source_span_key)
-        if not match:
-            continue
-        start = int(match.group(2))
-        end = int(match.group(3))
-        if end > start:
-            spans.append((match.group(1), start, end, item.sample_id))
+        interval = _source_interval(item.source_span_key)
+        if interval is not None and interval[2] > interval[1]:
+            spans.append((*interval, item.sample_id))
     spans.sort()
     for index, (left_source, left_start, left_end, left_id) in enumerate(spans):
         for right_source, right_start, right_end, right_id in spans[index + 1 :]:
@@ -1186,6 +1213,8 @@ def validate_legal_ir_eval_splits(
     for sibling, members in _sibling_groups(examples).items():
         role = sibling.partition(":")[0]
         add_map[(sibling_kinds.get(role, "lineage_group"), sibling)].extend(members)
+    for source, members in _source_document_groups(examples).items():
+        add_map[("source_span", source)] = members
     for (kind, key), sample_ids in sorted(add_map.items()):
         add(kind, key, sample_ids)
     for violation in _source_overlap_violations(examples, assignments, protected):
@@ -1225,9 +1254,9 @@ def _source_overlap_violations(
 ) -> tuple[LegalIRLeakageViolation, ...]:
     spans: list[tuple[str, int, int, LegalIRSplitExample]] = []
     for item in examples:
-        match = re.match(r"^(.+):(\d+):(\d+)$", item.source_span_key)
-        if match:
-            spans.append((match.group(1), int(match.group(2)), int(match.group(3)), item))
+        interval = _source_interval(item.source_span_key)
+        if interval is not None:
+            spans.append((*interval, item))
     spans.sort(key=lambda value: (value[0], value[1], value[2], value[3].sample_id))
     violations: list[LegalIRLeakageViolation] = []
     for index, (left_source, left_start, left_end, left) in enumerate(spans):
@@ -1620,6 +1649,7 @@ def _build_lineage_campaign_splits(
         uf = _UnionFind(tuple(item.sample_id for item in examples))
         _union_by_key(uf, examples, lambda item: item.lineage_group_id)
         _union_sibling_groups(uf, examples)
+        _union_source_documents(uf, examples)
         if cfg.citation_grouping_policy is not None:
             _union_citation_clusters(uf, examples)
         groups: dict[str, list[LegalIRSplitExample]] = defaultdict(list)
