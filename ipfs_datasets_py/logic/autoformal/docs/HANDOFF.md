@@ -8892,6 +8892,50 @@ two signed fictional official-format dual-view cases passed locally.
 These qualifications cover software behavior and authored evidence.
 They carry no new statutory interpretations or corpus release.
 
+### Keep review, proof and generation dispositions consistent
+
+An ordinary generated norm response and its assessment, result,
+alternative and pending-question records remain process outputs.
+Independently signed fictional V2 and V3 admission previously treated
+each of those five records as the sole independent accompaniment to
+the reviewed body. The shared adjudicator now requires separate review
+evidence and still accepts the generated records as supporting material.
+The 64 focused review cases include all ten refusals and four
+supplemental-evidence controls. The earlier broader run encountered
+sparse historical fixtures and timed out. The ordinary controls use
+their own existing response materializer.
+
+Current Lean receipt construction and wire replay refuse an accepted
+proof carrying a downgrade disposition. Both paths accepted that
+contradiction on the baseline. Archived custody remains accessible.
+The local kernel and cache suites passed 77 software cases. Two
+additional installed Lean 4.34.1 cases check the expected proposition,
+dependency policy and exact proof-cache replay. The cache uses three
+native commands to establish the saved result and zero during reuse
+and mismatch checks. The checked inputs are fictional.
+
+Saved decoder comparisons now verify the claimed generation
+disposition against the recorded tokenizer and terminal tokens before
+scoring. A complete body requires a terminal EOS, and an EOS-only
+trace cannot credit a complete body. Both controls passed incorrectly
+on the baseline. The inference and comparison paths share their
+terminal check. Thirty focused comparisons and 36 inference tests
+passed, including the original-owner v11 run with its matching Python
+prefix. Eleven Llama shared-prefix cases skipped on the installed
+Transformers cache layout. The initial broader failures remain in the
+qualification records.
+
+Physical V4 also checks selected statutory and published-schema rows
+against the existing CorpusRecord and canonical U.S. Code identity
+contracts. Five signed fictional package controls exposed accepted
+foreign schema, missing disposition or provenance, and conflicting
+title or qualifier data. The 25-case software suite preserves the
+unversioned fictional projection and exercises downstream importer
+controls. Published checksums retain their existing scope.
+
+Statutory meaning, the complete reviewed corpus and model quality
+remain separate qualifications.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against
