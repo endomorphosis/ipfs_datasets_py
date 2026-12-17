@@ -6679,6 +6679,12 @@ selector snapshot are retained, and exact content-ID lookups can still
 read a verified historical record. The existing compatibility-index
 policy controls whether live reads look for legacy index changes.
 
+Reload reads the index through one descriptor and checks that the path
+still identifies that generation before it installs the selectors.
+The profile and source lookup regressions replace the index with a later
+selection after decoding the previous one. Both lookups refuse the
+interrupted reload, and a subsequent lookup selects the later obligation.
+
 Six current-selection controls failed on the old code. The first complete
 run with the change exposed nine assertions with stale-read expectations.
 The recovery tests now check both preserved records and refusal after

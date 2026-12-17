@@ -200,6 +200,10 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
         raise
 
 
+def _index_generation(info: os.stat_result) -> tuple[int, ...]:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def _normalize_artifact(
     artifact: FormalizationArtifact | Mapping[str, Any],
 ) -> tuple[FormalizationArtifact, dict[str, Any]]:
@@ -960,7 +964,7 @@ class LegalProofCache:
             info = path.lstat()
         except FileNotFoundError:
             return None
-        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        return _index_generation(info)
 
     def _legacy_index_allowed(self) -> bool:
         try:
@@ -1270,14 +1274,26 @@ class LegalProofCache:
             index_stat = index_path.lstat()
         except FileNotFoundError:
             index_stat = None
+        index_stamp = None if index_stat is None else _index_generation(index_stat)
         inventory: set[str] = set(loaded)
         if index_stat is not None:
             if not stat.S_ISREG(index_stat.st_mode):
                 raise LegalProofIntegrityError("legal proof cache index must be a regular file")
             try:
-                index_payload = _decode_disk_json(
-                    index_path.read_text(encoding="utf-8")
-                )
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                descriptor = os.open(index_path, flags)
+                try:
+                    if _index_generation(os.fstat(descriptor)) != index_stamp:
+                        raise LegalProofIntegrityError("proof index generation changed during reload")
+                    with os.fdopen(descriptor, "r", encoding="utf-8", closefd=False) as stream:
+                        raw = stream.read()
+                    if _index_generation(os.fstat(descriptor)) != index_stamp:
+                        raise LegalProofIntegrityError("proof index generation changed during reload")
+                finally:
+                    os.close(descriptor)
+                index_payload = _decode_disk_json(raw)
+            except LegalProofIntegrityError:
+                raise
             except (OSError, ValueError) as exc:
                 raise LegalProofIntegrityError(
                     f"legal proof cache index is unreadable: {exc}"
@@ -1395,14 +1411,17 @@ class LegalProofCache:
             if profile not in ambiguous_profiles:
                 profile_index.setdefault(profile, cid)
 
-        stamp = self._current_disk_index_stamp()
+        # Record the generation of the parsed selectors, never the generation
+        # of a replacement that arrived between the read and publication.
+        if self._current_disk_index_stamp() != index_stamp:
+            raise LegalProofIntegrityError("proof index generation changed during reload")
         self._records = loaded
         self._profile_index = profile_index
         self._source_index = source_index
         self._unresolved_profiles = unresolved
         self._unlisted_cids = loaded.keys() - inventory
         self._disk_selectors_need_reload = False
-        self._disk_index_stamp = stamp
+        self._disk_index_stamp = index_stamp
         return len(loaded)
 
     def clear(self) -> None:

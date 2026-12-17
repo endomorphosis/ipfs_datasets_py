@@ -3368,6 +3368,67 @@ def test_warm_disk_selector_observes_another_cache_commit(tmp_path: Path, lookup
 
 
 @pytest.mark.parametrize("lookup", ("profile", "source"))
+def test_warm_disk_selector_rejects_replaced_index_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookup: str
+) -> None:
+    from ipfs_datasets_py.logic.legal_ir import proof_cache
+
+    writer = LegalProofCache(root=tmp_path)
+    historical, _, old_receipt, _, old_context = _bound_record()
+    writer.put(historical)
+    reader = LegalProofCache(root=tmp_path)
+    index = tmp_path / "index.json"
+    previous_bytes = index.read_bytes()
+    artifact, new_receipt, new_binding, new_context = _bound_fixture(
+        obligation_id="obligation:replacement-cache"
+    )
+    current = writer.put(
+        artifact, profile=historical.profile, jurisdiction=historical.jurisdiction,
+        theorem_receipts=(new_receipt,), proof_bindings=(new_binding,),
+    )
+    assert current.source_digest == historical.source_digest
+    assert new_receipt.obligation_id != old_receipt.obligation_id
+    replacement = tmp_path / "next-generation.json"
+    replacement.write_bytes(index.read_bytes())
+    restored = tmp_path / "previous-generation.json"
+    restored.write_bytes(previous_bytes)
+    restored.replace(index)
+
+    decode = proof_cache._decode_disk_json
+    published = False
+
+    def publish_after_index_read(raw):
+        nonlocal published
+        parsed = decode(raw)
+        if not published and "record_cids" in parsed:
+            assert parsed["profiles"][historical.profile] == historical.content_cid
+            replacement.replace(index)
+            published = True
+        return parsed
+
+    monkeypatch.setattr(proof_cache, "_decode_disk_json", publish_after_index_read)
+    if lookup == "profile":
+        select, key = reader.get_by_profile, current.profile
+    else:
+        select, key = reader.get_by_source_digest, current.source_digest
+    with pytest.raises(LegalProofIntegrityError, match="index generation changed"):
+        select(key)
+    assert published
+    selected = select(key)
+    assert selected == current
+    assert selected.theorem_receipt_results(
+        expected_context=new_context, obligation_id=new_receipt.obligation_id,
+    ) == (new_receipt,)
+    with pytest.raises(LegalProofIntegrityError, match="no proved obligation"):
+        selected.theorem_receipt_results(
+            expected_context=old_context, obligation_id=old_receipt.obligation_id,
+        )
+    assert reader.get(historical.content_cid).theorem_receipt_results(
+        expected_context=old_context, obligation_id=old_receipt.obligation_id,
+    ) == (old_receipt,)
+
+
+@pytest.mark.parametrize("lookup", ("profile", "source"))
 def test_warm_disk_selector_refuses_new_conflicting_commit(tmp_path: Path, lookup: str) -> None:
     writer = LegalProofCache(root=tmp_path)
     artifact = _legal_artifact()
