@@ -431,8 +431,7 @@ def _rich_consumer_inputs(owner, case, *, version="v2"):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     admission = owner.subject.relations._reviewed_owners(version)[0]
     args, inputs = owner.reviewed_mask_arguments_v2(case)
-    compile_masks = (owner.subject.compile_reviewed_train_relation_masks_v3 if version == "v3"
-                     else owner.subject.compile_reviewed_train_relation_masks_v2)
+    compile_masks = getattr(owner.subject, "compile_reviewed_train_relation_masks_" + version)
     current = compile_masks(*args, **inputs)
     indexed = {}
     for endpoint in current["formal_endpoints"]:
@@ -443,7 +442,8 @@ def _rich_consumer_inputs(owner, case, *, version="v2"):
         observations = inputs["current_endpoint_observations"][identity]
         current_inputs = dict(entry["kwargs"], at_time_utc=inputs["at_time_utc"],
             observed_artifact_sha256s=observations["observed_artifact_sha256s"], observed_pins=observations["observed_pins"])
-        assess = admission.assess_reviewed_norm_admission_v3 if version == "v3" else admission.assess_reviewed_norm_admission_v2
+        assess = (admission.assess_reviewed_norm_admission_v3 if version in ("v3", "v4")
+                  else admission.assess_reviewed_norm_admission_v2)
         report = assess(*entry["args"], **current_inputs)
         units = {unit["unit_id"]: unit for unit in report["units"]}
         rows = [{"id": endpoint["split_sample_id"], "unit_id": unit_id,
@@ -1410,6 +1410,117 @@ def _consume_source_bound_rich_training(case, version, replay, consumer):
         **helper.reviewed_validation_inputs(options), query_rows=[query], retrieval_rows=[selection],
         expected_query_rows_sha256=helper.digest([query]),
         expected_retrieval_rows_sha256=helper.digest([selection]), consumer=consumer, **replay)
+
+
+@pytest.fixture(scope="module")
+def source_bound_ranked_fixture(tmp_path_factory, rich_fixture_owners):
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as fixture
+
+    owner, query_owner = rich_fixture_owners
+    norm_case, replay = fixture.current_mixed_source_handoff.__wrapped__(tmp_path_factory)
+    governing = norm_case["declaration"]["governing_context"]
+    splits = fixture.splits
+
+    def pair_case(current, lineage, ledger_id):
+        _, _, _, rows, _ = fixture.reviewed_public_mixed_consumer_case(current=current)
+        manifest = splits.LegalIRSplitManifest(examples=tuple(splits.LegalIRSplitExample.from_sample({
+            "sample_id": row["id"], "source_text": row["source_text"],
+            "lineage_group_id": lineage, "jurisdiction": governing["jurisdiction"],
+        }) for row in rows), assignments={row["id"]: "train" for row in rows},
+            config_digest=fixture.source_digest("fictional fixed source-bound ranking")).to_dict()
+        return owner.fixtures.reviewed_pair_fixture_v3(
+            reviewed_norm_case=current, include_definition=True, shared_split_manifest=manifest,
+            sample_ids_by_unit={row["unit_id"]: row["id"] for row in rows}, ledger_id=ledger_id,
+        )
+
+    bound_case = pair_case(norm_case, "fixture:source-bound-ranked-lineage", "fixture:source-bound-ranked")
+
+    def component_factory(**options):
+        if options["sample_id_prefix"] == "v4:a:":
+            return bound_case
+        other = mixed.fixture.reviewed_norm_fixture_v2(mixed.legacy, fixture_namespace="ranked-second-context",
+            source_texts=["A river warden is an officer nominated by the island council.",
+                          "Wardens must retain ferry manifests unless the council grants an exemption.",
+                          "A warden may inspect the river chart with the captain after a tide change."])
+        other["declaration"].update(schema=admission.REVIEWED_DECLARATION_SCHEMA,
+                                    governing_context=copy.deepcopy(governing))
+        for unit in other["declaration"]["units"]:
+            unit["relational_profile"] = mixed.relational.PROFILE
+        mixed.set_mixed_ir(other)
+        other["preparation"] = mixed.prepare(admission, other)
+        mixed.refresh_signed_reviews(other, admission)
+        return pair_case(other, options["lineage_group_id"], options["ledger_id"])
+
+    return owner, query_owner, replay, {
+        "v3": bound_case,
+        "v4": owner.fixtures.reviewed_pair_fixture_v4(fixture_factory=component_factory),
+    }
+
+
+def _source_bound_ranked_call(seed, version):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as bound
+
+    torch = pytest.importorskip("torch")
+    owner, query_owner, replay, cases = seed
+    case = cases[version]
+    compile_masks = getattr(owner.subject, "compile_reviewed_train_relation_masks_" + version)
+    mask_args, mask_options = owner.reviewed_mask_arguments_v2(case)
+    historical = compile_masks(*mask_args, **mask_options)
+    indexed, query, lane, expected = query_owner._reviewed_structural_query_fixture(
+        owner, case, admission_version=version)
+
+    class NoLearnedProjection:
+        def state_dict(self):
+            return {}
+
+        def __call__(self, *_args):
+            pytest.fail("fixed-vector ranking must not execute a learned model")
+
+    joint = structured.joint
+    model = object.__new__(joint.ReviewedLegalJointRetriever)
+    model._checkpoint = {
+        "schema": "legal-joint-retrieval-checkpoint/" + version,
+        "training_handoff": historical, "training_handoff_sha256": joint.checkpoint_digest(historical),
+        "implementation": joint._reviewed_implementation(version), "config": {"temperature": 0.1},
+    }
+    model._checkpoint_sha256 = joint.checkpoint_digest(model._checkpoint)
+    model._model, model._torch = NoLearnedProjection(), torch
+    model._state_sha256 = joint.checkpoint_digest({})
+    args, kwargs = _rich_call_arguments((owner, indexed, query, lane, expected, model), version=version)
+    # Select the whole available bank so both genuine V4 components are exercised.
+    kwargs["retrieval_inputs"]["top_k"] = len(historical["formal_endpoints"])
+    identity = "fixture:norm-admission" if version == "v3" else "fixture:v4-admission-a"
+    supplied = kwargs["example_consumer_inputs"][identity]
+    supplied.update(bound_component_inputs=copy.deepcopy(replay),
+        expected_bound_component_inputs_sha256=bound.reviewed_admission_inputs_sha256(replay))
+    return args, kwargs, identity
+
+
+@pytest.mark.parametrize("version", ("v3", "v4"))
+def test_ranked_context_preserves_current_signed_source_replay(source_bound_ranked_fixture, version):
+    args, kwargs, identity = _source_bound_ranked_call(source_bound_ranked_fixture, version)
+    prepare = getattr(structured, "prepare_reviewed_ranked_training_context_" + version)
+    prepared = prepare(*args, **kwargs)
+    context = prepared["context_inputs"]
+    component = (context if version == "v3" else
+                 next(item for item in context["components"] if item["admission_id"] == identity))
+    offered = kwargs["example_consumer_inputs"][identity]
+    pin = offered["expected_bound_component_inputs_sha256"]
+    assert component["binding"].receipt()["bound_component_inputs_sha256"] == pin
+    assert component["expected_bound_component_inputs_sha256"] == pin
+    assert component["bound_component_inputs"] == offered["bound_component_inputs"]
+    assert prepared["selection_provenance"]["decoder_context_admitted"] is False
+    assert prepared["selection_provenance"]["legal_applicability_verified"] is False
+
+
+def test_ranked_v4_context_refuses_stale_signed_source_pin_before_ranking(source_bound_ranked_fixture, monkeypatch):
+    args, kwargs, identity = _source_bound_ranked_call(source_bound_ranked_fixture, "v4")
+    kwargs["example_consumer_inputs"][identity]["expected_bound_component_inputs_sha256"] = "0" * 64
+    monkeypatch.setattr(type(args[0]), "retrieve", lambda *_a, **_k: pytest.fail("stale source reached ranking"))
+    with pytest.raises(ValueError, match="current bound component inputs differ from independent commitment"):
+        structured.prepare_reviewed_ranked_training_context_v4(*args, **kwargs)
 
 
 @pytest.mark.parametrize("version", ("v3", "v4"))

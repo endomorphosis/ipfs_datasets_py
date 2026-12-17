@@ -763,6 +763,7 @@ RICH_V3_PROFILE = "complete-reviewed-mixed-sort-training-examples/v3"
 RICH_MAX_BYTES = joint.MAX_BYTES  # Same existing16MiB bound, independent of numerical-input checks.
 _RICH_CONSUMER_FIELDS = {"rows", "expected_rows_sha256", "exposure_records",
                          "expected_exposure_sha256", "allow_fictional_fixture"}
+_RICH_SOURCE_REPLAY_FIELDS = {"bound_component_inputs", "expected_bound_component_inputs_sha256"}
 _RICH_FALSE = {"decoder_context_admitted": False, "arbitrary_context_permission": False,
     "proof_authority": False, "kernel_checked": False, "corpus_admitted": False,
     "legal_applicability_verified": False, "controlling_authority_selected": False,
@@ -798,6 +799,22 @@ def _rich_profile_identity(identity, expected_sha256):
     _require(type(expected_sha256) is str and joint.checkpoint_digest(identity) == expected_sha256,
              "independently pinned context profile identity differs")
     return copy.deepcopy(identity)
+
+
+def _rich_example_source_replay(consumer, supplied, admission_version):
+    _require(type(supplied) is dict, "exact existing reviewed-consumer row/exposure inputs required")
+    if set(supplied) == _RICH_CONSUMER_FIELDS:
+        return {}
+    _require(admission_version in ("v3", "v4")
+             and set(supplied) == _RICH_CONSUMER_FIELDS | _RICH_SOURCE_REPLAY_FIELDS,
+             "exact existing reviewed-consumer inputs and complete optional bound component replay required")
+    replay = supplied["bound_component_inputs"]
+    expected = supplied["expected_bound_component_inputs_sha256"]
+    _require(type(replay) is dict, "current bound component replay and its independent SHA256 are required")
+    consumer._sha256(expected, "expected bound component inputs SHA256")
+    _require(consumer.reviewed_admission_inputs_sha256(replay) == expected,
+             "current bound component inputs differ from independent commitment")
+    return {"bound_component_inputs": replay, "expected_bound_component_inputs_sha256": expected}
 
 
 def _rich_current_assessment(identity, entry, inputs, admission, *, _admission_version="v2"):
@@ -938,8 +955,8 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
                  == current["current_endpoint_assessment_sha256s"][admission_id],
                  "current full-unit assessment differs from current index")
         supplied = offered[admission_id]
-        _require(type(supplied) is dict and set(supplied) == _RICH_CONSUMER_FIELDS,
-                 "exact existing reviewed-consumer row/exposure inputs required")
+        source_replay = _rich_example_source_replay(consumer, supplied, _admission_version)
+        bound_inputs = source_replay.get("bound_component_inputs")
         rows = supplied["rows"]
         _require(type(rows) is list and {row["unit_id"] for row in rows} == set(index_units)
                  and len(rows) == len(index_units), "one complete row per current formal-index unit required")
@@ -955,10 +972,13 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
             expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(admission_inputs),
             exposure_records=supplied["exposure_records"],
             expected_exposure_sha256=supplied["expected_exposure_sha256"], operation="training",
-            allow_fictional_fixture=supplied["allow_fictional_fixture"])
+            allow_fictional_fixture=supplied["allow_fictional_fixture"], bound_component_inputs=bound_inputs)
         receipt = validate_binding(binding, rows,
             split_manifest=inputs["preparation_inputs"]["split_manifest"],
-            admission_inputs=admission_inputs, exposure_records=supplied["exposure_records"])
+            admission_inputs=admission_inputs, exposure_records=supplied["exposure_records"],
+            bound_component_inputs=bound_inputs)
+        _require(receipt.get("bound_component_inputs_sha256") == source_replay.get("expected_bound_component_inputs_sha256"),
+                 "current TRAIN example binding differs from the independently selected bound component")
         if receipt["status"] != "ready":
             blockers.append({"admission_id": admission_id, "reason": "complete_TRAIN_example_binding_unavailable",
                              "details": receipt["blockers"]})
@@ -996,7 +1016,7 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
                 "reviewed_semantic_uses": copy.deepcopy(report["permitted_uses"]),
                 "provenance_kind": report["provenance_kind"],
                 "training_mask": report["training_mask"], "evaluation_gold_mask": 0}
-        bindings[admission_id] = (binding, rows, admission_inputs, supplied["exposure_records"])
+        bindings[admission_id] = (binding, rows, admission_inputs, supplied["exposure_records"], bound_inputs)
     if blockers:
         return _rich_bounded_candidate({**common, "status": "abstained_example_custody_unavailable", "rows": [],
             "candidate_count": 0, "abstention_count": len(frozen["query_rows"]),
@@ -1051,10 +1071,10 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
             "distinct_source_unit_count": len(examples), "selected_representation_count": len(row["retrieved_ids"])})
     after = compile_masks(*args, **replay)
     _require(joint.checkpoint_digest(after) == current_sha256, "current admission changed while building full examples")
-    for binding, rows, admission_inputs, exposure_records in bindings.values():
+    for binding, rows, admission_inputs, exposure_records, bound_inputs in bindings.values():
         checked = validate_binding(binding, rows,
             split_manifest=inputs["preparation_inputs"]["split_manifest"], admission_inputs=admission_inputs,
-            exposure_records=exposure_records)
+            exposure_records=exposure_records, bound_component_inputs=bound_inputs)
         _require(checked["status"] == "ready", "complete TRAIN example custody changed during construction")
     _require(admission.norm._snapshot(original)[1] == input_sha256
              and admission.norm._snapshot(frozen)[1] == input_sha256,
@@ -1217,6 +1237,7 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
              and len(candidate["rows"]) == len(frozen["query_rows"]),
              "complete available ranked candidates required; no abstention may be dropped")
     identity, supplied = next(iter(offered.items()))
+    source_replay = _rich_example_source_replay(bound, supplied, "v3")
     report, admission_inputs = _rich_current_assessment(identity,
         inputs["preparation_inputs"]["endpoint_admissions"][identity], inputs, admission,
         _admission_version="v3")
@@ -1228,7 +1249,8 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
         admission_inputs=admission_inputs,
         expected_admission_inputs_sha256=bound.reviewed_admission_inputs_sha256(admission_inputs),
         exposure_records=supplied["exposure_records"], expected_exposure_sha256=supplied["expected_exposure_sha256"],
-        operation="training", allow_fictional_fixture=supplied["allow_fictional_fixture"])
+        operation="training", allow_fictional_fixture=supplied["allow_fictional_fixture"],
+        bound_component_inputs=source_replay.get("bound_component_inputs"))
     _require(binding.receipt()["status"] == "ready", "current complete TRAIN binding required")
     by_unit = {row["unit_id"]: row for row in rows}
     queries, selections, identities, endpoint_refs = [], [], [], []
@@ -1255,7 +1277,7 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
         endpoint_refs.append({"query_id": query["id"], "endpoint_refs": refs})
     _require(len({query["id"] for query in queries}) == len(queries), "distinct query split identities required")
     context = dict(binding=binding, training_rows=rows, split_manifest=manifest, admission_inputs=admission_inputs,
-        exposure_records=supplied["exposure_records"], query_rows=queries, retrieval_rows=selections)
+        exposure_records=supplied["exposure_records"], query_rows=queries, retrieval_rows=selections, **source_replay)
     payload = consume_reviewed_contexts_v3(**context,
         expected_query_rows_sha256=reviewed_context_inputs_sha256(queries),
         expected_retrieval_rows_sha256=reviewed_context_inputs_sha256(selections), consumer=lambda value: value)
@@ -1475,6 +1497,7 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
     components = []
     for identity in sorted(offered):
         supplied = offered[identity]
+        source_replay = _rich_example_source_replay(bound, supplied, "v4")
         _, admission_inputs = _rich_current_assessment(identity,
             inputs["preparation_inputs"]["endpoint_admissions"][identity], inputs, admission, _admission_version="v4")
         binding = bound.prepare_reviewed_source_span_consumer_binding_v3(supplied["rows"],
@@ -1483,10 +1506,11 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
             admission_inputs=admission_inputs,
             expected_admission_inputs_sha256=bound.reviewed_admission_inputs_sha256(admission_inputs),
             exposure_records=supplied["exposure_records"], expected_exposure_sha256=supplied["expected_exposure_sha256"],
-            operation="training", allow_fictional_fixture=supplied["allow_fictional_fixture"])
+            operation="training", allow_fictional_fixture=supplied["allow_fictional_fixture"],
+            bound_component_inputs=source_replay.get("bound_component_inputs"))
         _require(binding.receipt()["status"] == "ready", "complete current V3 TRAIN binding required")
         components.append(dict(admission_id=identity, binding=binding, training_rows=supplied["rows"],
-            admission_inputs=admission_inputs, exposure_records=supplied["exposure_records"]))
+            admission_inputs=admission_inputs, exposure_records=supplied["exposure_records"], **source_replay))
     row_map = {(item["admission_id"], row["unit_id"]): row for item in components for row in item["training_rows"]}
     index_sha = bound._guard(_aggregate_training_index(components)).sha256
     queries, selections, provenance = [], [], []

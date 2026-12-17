@@ -8015,3 +8015,36 @@ noncanonical text, and a different candidate now refuse scoring even
 when the rest of the saved envelope has been sealed consistently.
 The existing digest-omitted assembly route continues to replay its
 separate wire contract.
+
+### Preserve enclosing file limits during nested native launch
+
+The bounded process owner applies the tightest configured and inherited
+POSIX file-size bound to a child. It reports the effective launch cap and
+keeps the sampled aggregate workspace checks. The nested launch tests
+cover a tighter parent soft limit, a tighter hard limit, a zero limit, and
+a tighter child request. The process and resource suites passed all 220
+cases.
+
+### Compile the direct-source fictional whole norm locally
+
+The local source-bound Native test uses independent fictional source and
+meaning signatures. It compiled ten Lean modules and checked thirty
+conditional obligations with empty axiom reports, including four
+definition expansions. The test replayed the checked component under
+current review and retained zero training and evaluation masks.
+
+The first build launcher failed when the inner file cap exceeded the
+outer hard ceiling. The passing retry retained the same 16 MiB ceiling.
+Its outer artifact collector exited unsuccessfully after retaining six
+of the ten compiled files. All ten files were verified in the running
+test. Future retention should select compiled paths from that same
+build's generated manifest. Statutory and admitted-parent custody
+remain separate qualifications.
+
+### Carry signed TRAIN source bindings into ranked rich context
+
+The existing V3 and V4 ranked context paths preserve the complete
+bound-component input and its independent commitment when preparing,
+replaying, and handing off TRAIN examples. A stale commitment refuses
+before ranking. The signed fictional controls use fixed vectors and
+leave the established unknown and analogy masks intact.
