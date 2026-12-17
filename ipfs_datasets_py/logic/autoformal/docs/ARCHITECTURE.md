@@ -2,6 +2,12 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_definitions.build_introductions` reopens the anonymous lists,
+sentence boundaries and term index. `introduction_proofs` extends
+the existing templates and compares context, guard and conjunction.
+The reader verifies the start of the final fragment in the Lean book.
+Activity is specific to each formula.
+
 `uscode_uslm.reported_scope` rechecks polarity after a report prefix.
 `build_reported_modals` binds the earlier modal and list inventories
 to the Lean books. `legal_relational_contrast.reported_proofs` uses

@@ -384,7 +384,9 @@
         "build_statements",
         "local_statements",
         "build_reported_modals",
-        "local_reported_modals"
+        "local_reported_modals",
+        "build_introductions",
+        "local_introductions"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -660,7 +662,8 @@
         "statement_comparisons",
         "statement_proofs",
         "reported_contrasts",
-        "reported_proofs"
+        "reported_proofs",
+        "introduction_proofs"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

@@ -2,6 +2,12 @@
 
 ## USLM 119-102
 
+[Final introductions](guides/uscode_source_coordinates.md#final-fragments-of-list-introductions)
+add 13,551 previously untouched blocks. Count each formula's active
+cases separately. The union is 460,558 partially mapped blocks. The
+231,232 nonempty remainder still includes quantitative rules and
+multiple actions. Keep 321 unassigned continuations out of this count.
+
 [Reported modal checks](guides/uscode_source_coordinates.md#testing-modals-inside-statements)
 compare 138 earlier sites. The two changed polarity cases and 222
 boundary gaps remain open. Count these as revisits. Use the active

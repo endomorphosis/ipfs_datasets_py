@@ -5716,8 +5716,7 @@ def _enumeration_plans(directory,pin,local):
     return header,interpreted,demands
 
 
-def _enumeration_library(demands,local):
-    from . import legal_relational_contrast as contrast
+def _list_parents(local):
     prior={}
     for name in ("templates","branches"):
         folder=local[name]
@@ -5740,6 +5739,12 @@ def _enumeration_library(demands,local):
     inputs=_pinned_json(local["unified"]/"receipt.json",local["unified_sha256"])
     shared=_pinned_json(local["unified"]/"templates"/"receipt.json",
                         inputs["files"]["templates/receipt.json"])["sources"]
+    return prior,shared,flat_count
+
+
+def _enumeration_library(demands,local):
+    from . import legal_relational_contrast as contrast
+    prior,shared,flat_count=_list_parents(local)
     return contrast.enumeration_proofs(demands,prior,toolchain=local["toolchain"],
             template_sources=shared,flat_count=flat_count),len(prior)
 
@@ -7703,4 +7708,398 @@ def local_reported_modals(*,reported,reported_sha256,**local):
             and counts["tested"]+counts["suspended"]==counts["hypothesis"]
             and counts["observed_rows"]==record["dispatch"]["rows"]==counts["frames"]+
                 2*counts["hypothesis"]+counts["pieces"]+counts["grouped"],"changed reporting scope")
+    return record,objects,exe
+
+
+_INTRODUCTIONS="legal-uslm-final-introductions/v1"
+
+
+def _introduction_library(demands,local):
+    """Keep the entire inherited index, including formulas used only in earlier passes."""
+    from . import legal_relational_contrast as contrast, corpus_index as index
+    _,_,earlier=_enumeration_plans(local["enumerations"],local["enumerations_sha256"],local)
+    parents,shared,flat_count=_list_parents(local)
+    _,_,records=contrast.enumeration_proofs(earlier,parents,toolchain=local["toolchain"],
+                                            template_sources=shared,flat_count=flat_count)
+    receipt=_pinned_json(local["enumerated"]/"receipt.json",local["enumerated_sha256"])
+    selectors=b"".join(wire(index._formula_selector(p,r)) for p,r in
+                        sorted(records.items(),key=lambda v:v[1]["index"]))
+    require(receipt["files"]["formulas.jsonl"]==sha(selectors) and all(
+             p not in parents or parents[p]==r for p,r in records.items()),"different parent templates")
+    parents.update(records)
+    return contrast.introduction_proofs(demands,parents,toolchain=local["toolchain"],
+                                        template_sources=shared),len(parents)
+
+
+def _introduction_readback():
+    """Preserve original piece offsets. Only the introduction roles use the final fragment as origin."""
+    source=_ENUM_READBACK.replace("USCodeEnumerations","USCodeIntroductions")
+    changes=[
+        ("  words : String\n","  words : String\n  lastFragment : Option (Nat × Nat × Nat × Nat)\n"),
+        ("  if p.offset == 0 then\n",r'''  let endInfo := match p.form with
+    | .fragment _ => some (p.offset,p.charPos,p.bytePos,p.flags)
+    | _ => none
+  if p.offset == 0 then
+'''),
+        ("p.bytePos,p.form.source⟩","p.bytePos,p.form.source,endInfo⟩"),
+        ("v.words ++ p.form.source}","v.words ++ p.form.source, lastFragment := endInfo}"),
+        ("  let s := (first.words.take top).toString",r'''  guard (method == "intro" && top ≤ first.words.length)
+  let (atPos,chars,bytes,flags) ← first.lastFragment
+  guard (0 < atPos && atPos < top)
+  let earlier := (first.words.take atPos).toString
+  guard (earlier.endsWith ". " && chars == first.pos+atPos && bytes == first.bytePos+earlier.utf8ByteSize)
+  let s := sliceRole first.words atPos top'''),
+        ('  return out ++ segments',
+         r'''  let position := String.intercalate "\t"
+    ["I",member++":"++base,toString atPos,toString chars,toString bytes,toString flags,earlier,s]
+  return position ++ "\n" ++ out ++ segments'''),
+        ("    bits := bits ++ encodeBit (active facts expr) ++ encodeBit (evaluate facts expr 0)",
+         r'''    let responses := USCodeIntroductions.alternatives (evaluate facts expr 0)
+    bits := bits ++ encodeBit (active facts expr) ++ String.join (responses.map encodeBit)''')]
+    for fragment,new in changes:
+        require(source.count(fragment)==1,"introduction reader contract")
+        source=source.replace(fragment,new)
+    return source
+
+
+def _introduction_controls(summary):
+    """Keep outer activity and compare force under the same truth assignment."""
+    for line,answer in _observation_rows(summary):
+        key,sep,values=answer[:-1].rpartition(b"\t")
+        require(sep and values and len(values)%2==0 and set(values)<=set(b"01"),
+                "missing introduction reading")
+        values=b"".join(values[i:i+2]+b"10"+values[i+1:i+2]*2 for i in range(0,len(values),2))
+        yield line,key+sep+values+b"\n"
+
+
+def _introduction_statistics(options,entry):
+    contexts={}
+    for k,p in entry["profiles"].items():
+        names=p["hypotheses"]
+        active=[0]*len(names)
+        off=[0]*len(names)
+        support=[[] for _ in names]
+        counter=[[] for _ in names]
+        seen=set()
+        for row in p["observations"]:
+            key=row["case"]
+            require(key not in seen and len(names)==len(row["active"])==len(row["values"])
+                    and all(type(v) is bool for v in row["active"]+row["values"]),
+                    "wrong introduction assignment")
+            seen.add(key)
+            for i,(on,value) in enumerate(zip(row["active"],row["values"],strict=True)):
+                if on:
+                    active[i]+=1
+                    (support if value else counter)[i].append(key)
+                else:
+                    off[i]+=1
+        require(len(seen)==p["frames"] and p["frames"]>0 and len(names)==len(options),
+                "incomplete introduction assignment")
+        cases=[]
+        for i,name in enumerate(names):
+            # Conditional, conjunctive and applicability variants may
+            # have different activity. Do not score an inactive gate.
+            cases.append(dict(option=name,eligible=active[i],inactive=off[i],premise_true_agree=active[i],
+                              false_guard_changes_value=len(counter[i]),false_conjunct_changes_value=len(support[i]),
+                              false_guard_example=counter[i][0] if counter[i] else None,
+                              false_conjunct_example=support[i][0] if support[i] else None,
+                              inactive_antecedent_has_no_force=True))
+        contexts[k]=dict(frames=len(seen),results=cases)
+    return dict(templates=_enumeration_summary(options,entry),contexts=contexts,
+                both_witnesses=all(any(profile["results"][i]["false_guard_example"] is not None and
+                        profile["results"][i]["false_conjunct_example"] is not None
+                        for profile in contexts.values()) for i in range(len(options))))
+
+
+def _anonymous_enumerations(local,source):
+    """Replay the existing anonymous groups before adding a hypothesis for their shared text."""
+    from . import corpus_index as index, legal_relational_contrast as contrast
+    groups=source.lines("enumerations","inventory.jsonl")
+    links=source.lines("enumerated","links.jsonl")
+    def selected():
+        for r,digest in groups:
+            if r["status"]=="open":
+                continue
+            link,_=next(links)
+            require(r["id"]==link["id"] and digest==link["record_sha256"]
+                    and not link["meaning_selected"] and r["mapping"]==link["mapping"]
+                    and link["outer_hypothesis"]==(r["status"]=="hypothesis"),"wrong anonymous group")
+            if r["status"]=="group":
+                require(r["mapping"]=="group" and link["connector_options"]==r["connector_options"]
+                        and all(r[k] is False for k in _LIMITS),"wrong anonymous group claims")
+                yield r,link
+        require(next(links,None) is None,"extra group anchor")
+    inv=u.open_inventory(local["inventory"],manifest_sha256=local["inventory_sha256"])
+    cross=u.open_crosswalk(local["crosswalk"],inventory_sha256=local["inventory_sha256"],
+                           crosswalk_sha256=local["crosswalk_sha256"])
+    body=source.header("bodies")
+    nav=_pinned_json(local["navigation"]/"manifest.json",local["navigation_sha256"])
+    heads,labels,stream=index._linked_bodies(local["bodies"],body,local["navigation"],nav)
+    ordered=iter(selected())
+    current=next(ordered,None)
+    for entry,ce in zip(inv["members"],cross["members"],strict=True):
+        member=entry["member"]
+        material={}
+        for ctx,link in u.joined_contexts(local["inventory"],entry,local["crosswalk"],ce):
+            m,b,text,parts,refs=next(stream)
+            row=ctx.row
+            require((member,row["block"],row["text"])==(m,b,text) and
+                (row["node"],row["owner"] or 0,row["char"],row["utf8"])==parts[0][1:5],
+                "invalid introduction source")
+            material[b]=(ctx,link,parts,refs)
+        previous=0
+        while current and current[0]["member"]==member:
+            r,link=current
+            current=next(ordered,None)
+            parent=material[r["block"]][0]
+            require(parent.key==r["id"] and r["block"]>previous and r["owner"]==parent.row["owner"]
+                    and r["owner"] and not parent.row["status_in_path"]
+                    and parent.row["container"]=="chapeau" and r["node"]==parent.row["node"]
+                    and list(map(list,contrast.enumeration_programs(r)))==r["programs"],
+                    "unrelated introduction")
+            previous=r["pieces"][-1]["block"]
+            for z in r["pieces"]:
+                ctx,anchor,parts,refs=material[z["block"]]
+                require(z["node"]==ctx.row["node"] and z["source_join"]==anchor and z["view_sha256"]==
+                        sha(wire(parts)) and z["index_sha256"]==(sha(wire(refs)) if refs else None),
+                        "wrong source or navigation")
+            line,answer=_enumeration_line(r,material,link["group"],link["indices"])
+            require(sha(line)==link["line_sha256"] and sha(answer)==link["readback_sha256"],
+                    "different group readings")
+            yield r,link,material,heads,labels
+        material.clear()
+    require(current is None and next(stream,None) is None,"leftover introduction")
+
+
+def _final_intro(r,material,heads,labels):
+    """An existing lexical boundary can isolate a modal fragment. The preceding text remains open."""
+    from . import corpus_index as index
+    ctx,_,parts,refs=material[r["block"]]
+    if len(parts)==1:
+        return None
+    text=ctx.row["text"]
+    end=r["pieces"][0]["stop"][0]
+    s=text[:end]
+    p=parts[-1]
+    start=p[5]
+    require(r["mapping"]=="group" and r["status"]=="group" and text[start:]=="".join(p[8:11])
+            and r["pieces"][0]["sha256"]==sha(text.encode()),"unbound last part")
+    def decline(reason):
+        return dict(status="open",gap=reason)
+    if len(parts)<3 or p[7]!="f" or parts[-2][7:9]!=("g"," ") or parts[-3][7]!="s" or not (
+            2<start<end and s[:start].endswith(". ")):
+        return decline("no_final_fragment")
+    if p[6] & sum(1<<u._BODY_FLAGS.index(k) for k in
+                  ("uncertain_boundary","status_or_owner","uncertain_literal","representability_error")):
+        return decline("unresolved_boundary")
+    suffix=s[start:]
+    if r["gap"]=="aggregate" or _ENUM_MEASURES.search(suffix):
+        return decline("aggregate")
+    if u.statement_segment(s,grouped=True) or u.statement_segment(suffix,grouped=True):
+        return decline("reported_context")
+    v=list_lead(suffix)
+    if v.get("family") not in ("modal","qualified"):
+        return decline(v.get("gap","other_family"))
+    v["nominations"]=index._modal_candidates((None,)*5+(start,0,"",v["subject"]["text"]),refs,heads,labels)
+    require(p[3]==ctx.row["char"]+start and p[4]==ctx.row["utf8"]+len(s[:start].encode()),
+            "incorrect introduction origin")
+    return dict(status="hypothesis",mapping="intro",program=v,part=start,flags=p[6],
+                begin=[p[3],p[4]],earlier=_span(s,0,start),fragment=_span(s,start,end))
+
+
+def _introduction_line(row,material,group,indices):
+    line,answer=_enumeration_line(row,material,group,indices)
+    parent=material[row["block"]][0].row
+    start=row["part"]
+    end=row["pieces"][0]["stop"][0]
+    before=row["earlier"]["text"]
+    s=row["fragment"]["text"]
+    require(row["earlier"]==_span(parent["text"],0,start)
+            and row["fragment"]==_span(parent["text"],start,end)
+            and row["begin"]==[parent["char"]+start,parent["utf8"]+len(before.encode())]
+            and row["program"]==dict(list_lead(s),nominations=row["program"]["nominations"]),
+            "mismatched fragment")
+    return line,_tsv("I",row["id"],start,*row["begin"],row["flags"],before,s)+answer
+
+
+def _introduction_plan(local,source,counts):
+    from . import legal_relational_contrast as contrast
+    grouped=Counter()
+    groups=[]
+    for r,link,material,heads,labels in _anonymous_enumerations(local,source):
+        counts["scanned"]+=1
+        chosen=_final_intro(r,material,heads,labels)
+        if not chosen:
+            continue
+        counts[chosen["status"]]+=1
+        counts["enrolled"]+=1
+        common=dict(id=r["id"],member=r["member"],block=r["block"],owner=r["owner"],node=r["node"],
+                    sha256=r["sha256"],anonymous=link,initial_gap=r["gap"],**chosen,**_LIMITS)
+        if chosen["status"]=="open":
+            counts["gap:"+chosen["gap"]]+=1
+            groups.append((common,None))
+            continue
+        warning=set(r["warnings"])-{"no_outer_rule"}
+        warning.update(("prior_sentence_scope","role_mapping","lexical_boundary"))
+        v=chosen["program"]
+        if v["prefix"]:
+            warning.add("shared_prefix")
+        row=dict(common,**{k:r[k] for k in ("surroundings","pieces","children","connector_options",
+                                           "continuation","connective","split")},warnings=sorted(warning))
+        programs=contrast.enumeration_programs(row)
+        grouped[programs]+=1
+        # Store just these blocks. Never retain the whole member.
+        small={z["block"]:(material[z["block"]][0],) for z in row["pieces"]}
+        groups.append((row,small))
+    require(counts["scanned"]==source.header("enumerations")["counts"]["group"]
+            and counts["enrolled"]==counts["open"]+counts["hypothesis"]==len(groups)
+            and sum(grouped.values())==counts["hypothesis"]>0,"unaccounted introductions")
+    return groups,grouped
+
+
+def _intro_demand(grouped):
+    use=Counter()
+    for options,count in grouped.items():
+        require(type(count) is int and count>0 and 3<=len(options)<=18 and len(set(options))==len(options),
+                "invalid final introduction readings")
+        use.update({p:count for p in options})
+    return use
+
+
+def _intro_slots(row,selected,programs):
+    from . import corpus_index as index
+    item=row["id"]
+    v=row["program"]
+    ids=[row["member"]+":"+str(z["block"])+"/item" for z in row["pieces"][1:1+len(row["children"])]]
+    anchors={"subject":item+"/subject"}
+    if v["prefix"]:
+        anchors["prefix"]=item+"/common"
+    if v.get("marker"):
+        anchors["marker"]=item+"/qualifier"
+    choices=[]
+    for p in programs:
+        slots=index._list_slots(p,anchors,ids)
+        formula=selected[p]
+        require(list(p)==formula["program"] and set(formula["markers"])==set(slots),
+                "different final slots")
+        choices.append(dict(index=formula["index"],formula_sha256=sha(wire(formula)),
+            lean=formula["lean"],slots=slots))
+    return dict(choices=choices,items=ids,anchors=anchors,scope_options=["context","guard","conjunction"],
+                assumed=["introduction_attachment","bearer_and_effects","predicate_mapping",
+                         "shared_language","outer_scope","previous_sentence_function"])
+
+
+def _introduction_sweep(local,out):
+    from . import legal_relational_contrast as contrast, corpus_index as index
+    counts=Counter()
+    roster,grouped=_introduction_plan(local,_modal_sources(local),counts)
+    demands=_intro_demand(grouped)
+    (code,paths,records),previous=_introduction_library(demands,local)
+    selected={k:index._formula_selector(k,r) for k,r in records.items()}
+    summary,labels=contrast.list_contrasts(records,grouped,multiple_joins=True)
+    results={label:_introduction_statistics(options,summary["groups"][label]) for options,label in labels.items()}
+    table,expected=bytearray(),bytearray()
+    for line,answer in _introduction_controls(summary):
+        table.extend(line)
+        expected.extend(answer)
+        counts["frames"]+=1
+    blocks,observed=Counter(),Counter()
+    with (out/"inventory.jsonl").open("xb") as f:
+        for r,material in roster:
+            if material is None:
+                f.write(wire(r))
+                continue
+            programs=contrast.enumeration_programs(r)
+            key=labels[programs]
+            observed[programs]+=1
+            ids=[records[q]["index"] for q in programs]
+            require(all(q["indices"]==ids for q in summary["groups"][key]["profiles"].values()),
+                    "changed fragment hypothesis order")
+            line,answer=_introduction_line(r,material,key,ids)
+            table.extend(line)
+            expected.extend(answer)
+            row=dict(r,group=key,programs=programs,line_sha256=sha(line),readback_sha256=sha(answer),
+                     **_intro_slots(r,selected,programs))
+            f.write(wire(row))
+            linked=r["pieces"][:1+len(r["children"])]
+            blocks.update((r["member"],z["block"]) for z in linked)
+            counts["block_uses"]+=len(linked)
+            counts["pieces"]+=len(r["pieces"])
+            counts["silent"]+=int(not r["connective"])
+            counts["unassigned_continuation"]+=int(bool(r["continuation"]))
+            counts["earlier:"+r["initial_gap"]]+=1
+            counts["mode:"+r["program"]["mode"]]+=1
+            counts["nominated"]+=int(bool(r["program"]["nominations"]))
+            counts["projections"]+=len(ids)
+            counts["premise_sensitive"]+=int(results[key]["both_witnesses"])
+            for field,value in results[key]["templates"].items():
+                counts[field]+=int(value)
+    counts.update(templates=len(records),reused=sum(v["index"]<previous for v in records.values()),
+                  parent_templates=previous,new_templates=sum(v["index"]>=previous for v in records.values()),
+                  observed_rows=expected.count(b"\n"),groups=len(grouped))
+    require(observed==grouped and counts["frames"]==summary["counts"]["frames"] and
+            counts["projections"]==summary["counts"]["uses"]==sum(demands.values()) and
+            counts["hypothesis"]==summary["counts"]["bindings"] and
+            table.count(b"\n")==counts["frames"]+counts["hypothesis"] and
+            counts["observed_rows"]==counts["frames"]+2*counts["hypothesis"]+counts["pieces"],
+            "introduction count mismatch")
+    prior=_pinned_json(local["statements"]/"receipt.json",local["statements_sha256"])
+    with (out/"blocks.tsv").open("xb") as f:
+        for binding in _construction_blocks(local["statements"],prior,blocks,counts,total="block_uses"):
+            f.write(binding)
+    templates=sorted(selected.values(),key=lambda r:r["index"])
+    files={k:file_sha(out/k) for k in ("blocks.tsv","inventory.jsonl")}
+    for name,payload in (("introductions.tsv",table),("profiles.json",wire(results)),
+                        ("groups.json",wire(_enumeration_demand(grouped))),
+                        ("comparisons.json",wire(summary)),("formulas.jsonl",b"".join(map(wire,templates)))):
+        (out/name).write_bytes(payload)
+        files[name]=sha(payload)
+    return code,paths,files,bytes(table),bytes(expected),counts
+
+
+def build_introductions(*,out,**local):
+    """Allow a final fragment to supply a modal head under several preceding-sentence assumptions."""
+    from . import legal_relational_contrast as contrast, corpus_index as index
+    parent,objects,exe=local_reported_modals(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    code,paths,files,table,expected,counts=_introduction_sweep(local,out)
+    imported=_import_local({**objects,"introductions.tsv":table},code,paths,executable=exe,
+                           binaries=parent["binaries"],module="USCodeIntroductions",out=out)
+    replay=(_compiled_replay(objects,receipt=imported,script_source=_introduction_readback(),
+                expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_INTRODUCTIONS,**_tree_pins(local),**_LIMITS,**imported,
+        "counts":counts,"objects":len(objects),"files":files,"imports_include_data":True,
+        "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+        "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast,index)},
+        "scope":"Lexically separated final introduction as a possible modal selector. Intact source and "
+                "previous group options retained. Prior sentences are tested as a context, an antecedent, "
+                "or a conjunct. No connective, authority, distribution, or effect is selected. "
+                "An unassigned continuation receives no coverage.",
+        "import_passed":imported["passed"],"dispatch":replay,
+        "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_introductions(*,introductions,introductions_sha256,**local):
+    from . import corpus_index as index
+    parent,objects,exe=local_reported_modals(**local)
+    record=_checked_capture(introductions,introductions_sha256,
+        parent={**_tree_pins(local),"source_archive":parent["source_archive"]},
+        schema=_INTRODUCTIONS,module="USCodeIntroductions",binaries=parent["binaries"],inputs=objects)
+    counts=record["counts"]
+    groups=_pinned_json(introductions/"groups.json",record["files"]["groups.json"])
+    grouped={tuple(map(tuple,e["programs"])):e["uses"] for e in groups}
+    (code,paths,records),previous=_introduction_library(_intro_demand(grouped),local)
+    selected=sorted((index._formula_selector(k,r) for k,r in records.items()),key=lambda r:r["index"])
+    require(groups==_enumeration_demand(grouped) and counts["groups"]==len(groups) and
+            counts["templates"]==len(records) and previous==counts["parent_templates"] and
+            record["source_sha256"]==sha(code.encode()) and record["theorems_sha256"]==sha(wire(paths))
+            and record["dispatch"]["source_sha256"]==sha(_introduction_readback().encode())
+            and counts["enrolled"]==counts["hypothesis"]+counts["open"]
+            and sum(grouped.values())==counts["hypothesis"] and counts["block_uses"]==counts["uses"]
+            and record["files"]["formulas.jsonl"]==sha(b"".join(map(wire,selected)))
+            and counts["observed_rows"]==record["dispatch"]["rows"]==counts["frames"]+
+                2*counts["hypothesis"]+counts["pieces"],"changed final introductions")
     return record,objects,exe

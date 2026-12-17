@@ -795,3 +795,15 @@ def test_reporting_holds_the_actual_guarded_judgment_under_an_explicit_assumptio
     assert "reflectedSingle f r" in lean and "sound f x hx 0" in lean
     assert "(aligned : contentNow i t ↔ p)" in lean and "¬ obligatory s 0" in lean
     assert len(paths)==lean.count("#print axioms ") and "sorry" not in lean
+
+
+def test_introduction_reuses_the_inherited_array_and_keeps_premises_explicit():
+    p=("modal",2,"whole","required","or","")
+    prior={p:dict(program=list(p),index=0,instance="Test",request_sha256=c.sha(c._list_request(p)))}
+    code,paths,records=c.introduction_proofs({p:2},prior,toolchain="local",template_sources={})
+    assert records==prior and "USCodeEnumerations.terms" in code
+    assert "USCodeIntroductions.contradiction" in paths and "USCodeIntroductions.contradictionByEquivalence" in paths
+    assert "guarded prior (¬ payload)" in code and "sorry" not in code
+    prior[p]["request_sha256"]="0"*64
+    with pytest.raises(ValueError,match="different final clause"):
+        c.introduction_proofs({p:2},prior,toolchain="local",template_sources={})

@@ -1501,6 +1501,62 @@ and 140 operator records, 28 list selectors and 151 list pieces.
 The goal here is to detect sensitivity and preserve scope uncertainty.
 No human assessment, legal endorsement or training label follows.
 
+## Final fragments of list introductions
+
+A long introduction can have earlier sentences and end with a fragment
+such as “The clerk shall send”. This pass tests the last fragment as a
+modal rule over the subsequent items. The earlier sentences, initial
+anonymous grouping and unresolved attachments stay available. After
+the modal overlap audit, run the following.
+
+```bash
+audited=("${stated[@]}" --reported "$OUT/reported"
+         --reported-sha256 "$(file_pin "$OUT/reported/receipt.json")")
+"${usc[@]}" introductions "${audited[@]}" --out "$OUT/introductions"
+```
+
+* `inventory.jsonl` preserves the prior grouping link and the last
+  fragment's position in the book. The subject, cue and optional
+  qualifier offsets are local to that fragment. `earlier` preserves
+  the rest of the introduction including the gap. Items still have
+  their own block, text, index and navigation commitments.
+* `formulas.jsonl` binds the actor, shared action and item arguments
+  to their ordered ASTs and Lean instances. Of 333 templates used,
+  331 were in the 947-entry inherited catalogue. Two new disjunctions
+  cover 20 and 23 items. The 10,168 template applications use 125
+  different ordered sets of alternatives. A navigation match
+  (113 introductions) leaves term and scope selection open.
+* Read the activity flag before the truth values. In the native
+  observation stream each formula contributes six bits. They record
+  applicability, the original judgment, guard and conjunction with
+  a false prior, then guard and conjunction with a true prior.
+  `profiles.json` indexes the eligible comparisons and sample
+  witnesses in `comparisons.json`. For every reading at least one
+  profile has live witnesses of both changes under a false prior.
+  An implication can be true because its premise fails. No statutory
+  conclusion follows from this vacuous satisfaction.
+
+The first aggregate run stopped because it required all readings to
+be active together. The corrected result keeps each applicability bit.
+There are 19 cases of a template alternative with no active assignment
+in the positions profile. Across 89 introductions the alternative
+attachment changes activity in some model. The 460 missing connectors
+all have a model separating the tested joins. Different answers on a
+model are compatible with other assignments where all readings hold.
+The two contradiction proofs require a shared true premise and
+opposite conclusions.
+
+Of 43,108 previous anonymous groups, 3,926 introductions had multiple
+parts. Of those, 3,057 yielded conditional proposals. The 869 remaining
+openings include reporting scopes, aggregates and unsplit modalities.
+Lean 4.34.1 matched 78,573 rows, including 57,664 assignments, 3,057
+fragment positions, 3,057 selectors and 14,795 physical pieces. All
+25 requested axiom lists were empty. Unassigned continuations (321)
+are read back without coverage credit. Of 14,474 block uses, 923
+overlap earlier attachments. The additional 13,551 bring the partial
+union to 460,558 of 692,662 normalized blocks. This leaves 231,232
+nonempty blocks untouched by these mappings and 872 blank.
+
 ## Training on status and participant readings
 
 Use the arrays above through `attrib` and the pinned partition inputs.

@@ -1001,3 +1001,77 @@ def test_reported_groups_distinguish_identity_and_truth():
     cases=d._reported_cases("coordinated/g",None,None,None,{"coordinated":{"groups":{"g":r}}})
     assert cases["x"]["alternatives"][0]["denial_bridge_conflicts"]==0
     assert cases["x"]["alternatives"][0]["truth_bridge_conflicts"]==1
+
+
+def _heading_parts(xs,cut):
+    ctx,h,_,refs=xs[1]
+    row=ctx.row
+    text=row["text"]
+    pieces=[]
+    for lo,hi,k in ((0,cut-1,"s"),(cut-1,cut,"g"),(cut,len(text),"f")):
+        pieces.append((1,row["node"],row["owner"],row["char"]+lo,row["utf8"]+len(text[:lo].encode()),
+                       lo,34,k,text[lo:hi]))
+    xs[1]=(ctx,h,pieces,refs)
+
+
+def test_final_fragment_keeps_previous_text_and_all_connector_choices(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    prior="The café may apply. "
+    lead=prior+"A clerk shall send"
+    r,xs=_extra_list(tmp_path,lead+"—",";")
+    _heading_parts(xs,len(prior))
+    assert r["status"]=="group"
+    q=d._final_intro(r,xs,{}, {})
+    assert q["earlier"]["text"]==prior and q["fragment"]["text"]=="A clerk shall send"
+    assert q["begin"][1]-q["begin"][0]==1 and q["program"]["subject"]["text"]=="A clerk"
+    row={**r,**q}
+    options=c.enumeration_programs(row)
+    assert len(options)==4 and [k[4] for k in options if k[2]=="whole"]==["and","or"]
+    line,read=d._introduction_line(row,xs,"g",[0,1,2,3])
+    assert prior.encode() not in line and read.count(prior.encode())==2
+    assert read.startswith(b"I\tusc01.xml:1\t") and read.count(b"\n")==5
+    row["fragment"]["char_start"]-=1
+    with pytest.raises(ValueError,match="mismatched fragment"):
+        d._introduction_line(row,xs,"g",[0,1,2,3])
+
+
+@pytest.mark.parametrize("prior,end,reason",[
+    ("Congress finds that a clerk may apply. ","A clerk shall send","reported_context"),
+    ("A clerk may submit a request. ","Congress finds that a clerk shall send","reported_context"),
+    ("A clerk may submit a request. ","A clerk shall pay the sum of","aggregate"),
+    ("A clerk may submit a request. ","A clerk shall send and may publish","several_modals")])
+def test_final_intro_keeps_open_status_for_other_roles(tmp_path,prior,end,reason):
+    r,xs=_extra_list(tmp_path,prior+end+"—","; and")
+    _heading_parts(xs,len(prior))
+    assert d._final_intro(r,xs,{}, {})==dict(status="open",gap=reason)
+    piece=xs[1][2][-1]
+    xs[1][2][-1]=(*piece[:6],piece[6]|16,*piece[7:])
+    assert d._final_intro(r,xs,{}, {})==dict(status="open",gap="unresolved_boundary")
+
+
+def test_intro_controls_preserve_guard_activity_and_vacuity(monkeypatch):
+    def control(summary):
+        yield b"probe",b"C\tg\t0,1,2\t111001\n"
+    monkeypatch.setattr(d,"_observation_rows",control)
+    assert list(d._introduction_controls({}))==[(b"probe",b"C\tg\t0,1,2\t111011101000011011\n")]
+    r=d._introduction_readback()
+    assert "first.lastFragment" in r and "USCodeIntroductions.terms" in r
+    assert "USCodeEnumerations.data" not in r
+    with pytest.raises(ValueError,match="invalid final introduction"):
+        d._intro_demand({("a","a","c"):1})
+
+
+def test_qualified_intro_counts_eligibility_per_alternative():
+    entry={"profiles":{"shared":{"frames":2,"hypotheses":["gate","joint"],"pairs":[],
+        "all_active_true":[],"observations":[dict(case="a",active=[False,True],values=[True,False]),
+                                     dict(case="b",active=[False,True],values=[True,True])]}}}
+    sig=(("qualified",2,"gate","required","or","condition"),
+         ("qualified",2,"joint","required","or","condition"))
+    info=d._introduction_statistics(sig,entry)
+    gate,joint=info["contexts"]["shared"]["results"]
+    assert gate["eligible"]==0 and gate["inactive"]==2 and gate["false_conjunct_example"] is None
+    assert joint["eligible"]==2 and joint["false_guard_example"]=="a" and joint["false_conjunct_example"]=="b"
+    assert info["templates"]["compatible"] is False and info["both_witnesses"] is False
+    entry["profiles"]["shared"]["observations"][0]["case"]="b"
+    with pytest.raises(ValueError,match="assignment"):
+        d._introduction_statistics(sig,entry)

@@ -3128,18 +3128,21 @@ def branch_templates(demands, parents, *, toolchain, template_sources):
     return _extend_list_proofs(demands,parents,toolchain=toolchain,template_sources=template_sources)
 
 
-def _extend_list_proofs(demands,parents,*,toolchain,template_sources,enumerations=False):
+def _extend_list_proofs(demands,parents,*,toolchain,template_sources,enumerations=False,introductions=False):
     import re
     require(demands and all(type(n) is int and n > 0 for n in demands.values()), "empty branch demand")
     catalog = sorted(parents.items(), key=lambda t:t[1]["index"])
     require(all(j == r["index"] and r["program"] == list(key) for j,(key,r) in enumerate(catalog)),
             "misindexed parent template")
     added = sorted(set(demands) - set(parents))
-    require((added or enumerations) and len(added)<=4096, "invalid additional templates")
+    require((added or enumerations or introductions) and len(added)<=4096 and not
+            (enumerations and introductions), "invalid additional templates")
     records = {p:r for p,r in catalog if p in demands}
     reserved = {r["instance"] for r in parents.values()}
     module = "USCodeEnumerations" if enumerations else "USCodeBranches"
     dependency = "USCodeConjunctions" if enumerations else "USCodeScoped"
+    if introductions:
+        module,dependency="USCodeIntroductions","USCodeReported"
     targets, lines = {}, ["import USCode\nimport "+dependency+"\n"]
     for j,p in enumerate(added, len(parents)):
         code, paths, record = _list_formula(j, _list_request(p), p, toolchain, template_sources)
@@ -3150,7 +3153,9 @@ def _extend_list_proofs(demands,parents,*,toolchain,template_sources,enumeration
         targets.update(dict.fromkeys(paths,module+".lean"))
         lines.append(code)
     lines.append("\nnamespace "+module+"\nopen LegalRelationalAstPreservation\n")
-    if enumerations:
+    if introductions:
+        bodies,names = ["USCodeEnumerations.terms"],["USCodeEnumerations.labels"]
+    elif enumerations:
         bodies,names = ["USCodeBranches.terms"],["USCodeBranches.labels"]
     else:
         bodies,names = ["USCodeLists.formulas"],["USCodeCoordination.identifiers"]
@@ -4788,3 +4793,54 @@ end USCodeReported
 '''
     targets={"USCodeReported."+n:"USCodeReported.lean" for n in re.findall(r"^theorem (\w+)",body,re.M)}
     return body+"".join("#print axioms "+n+"\n" for n in targets),targets
+
+
+def introduction_proofs(demands,parents,*,toolchain,template_sources):
+    """One conditional theory over the existing numbered-clause templates."""
+    import re
+    require(all(p[0] in ("modal","qualified") for p in demands),"unexpected final clause")
+    code,paths,records=_extend_list_proofs(demands,parents,toolchain=toolchain,
+                                          template_sources=template_sources,introductions=True)
+    require(all(sha(_list_request(p))==r["request_sha256"] for p,r in records.items()),
+            "different final clause template")
+    body=r'''
+namespace USCodeIntroductions
+open USCodeLists LegalRelationalAstPreservation
+set_option autoImplicit false
+def data : String := include_str "introductions.tsv"
+
+-- A previous sentence may supply context, a required guard, or a separate assertion.
+-- No one of these assignments is implicit in a period or in the source order.
+variable (prior payload : Prop)
+def guarded : Prop := prior → payload
+def combined : Prop := prior ∧ payload
+theorem supportedWhen (h : prior) : guarded prior payload ↔ payload :=
+  ⟨fun f => f h, fun v _ => v⟩
+theorem combinedWhen (h : prior) : combined prior payload ↔ payload :=
+  ⟨fun f => f.2, fun v => ⟨h,v⟩⟩
+theorem combinedImplies : combined prior payload → guarded prior payload := fun h _ => h.2
+theorem separated (no : ¬ prior) : guarded prior payload ∧ ¬ combined prior payload :=
+  ⟨fun p => False.elim (no p),fun v => no v.1⟩
+theorem incompatible (no : ¬ prior) (h : combined prior payload) : False := no h.1
+theorem missing (no : ¬ prior) (fail : ¬ payload) :
+    guarded prior payload ∧ ¬ payload := ⟨(separated prior payload no).1,fail⟩
+theorem inactive (no : ¬ prior) (h : payload) :
+    payload ∧ ¬ combined prior payload := ⟨h,fun v => no v.1⟩
+theorem contradiction (h : prior) (a : guarded prior payload) (b : guarded prior (¬ payload)) :
+    False := (b h) (a h)
+theorem contradictionByEquivalence (h : prior) (a : guarded prior payload)
+    (b : guarded prior (¬ payload)) : False :=
+  ((supportedWhen prior (¬ payload) h).mp b) ((supportedWhen prior payload h).mp a)
+theorem witnessed (f : Facts) (p : RelationalFOL) (hp : supported p) (i : Bool) :
+    (guarded (i = true) (holds f p) ↔ (!i || evaluate f p 0) = true) ∧
+    (combined (i = true) (holds f p) ↔ (i && evaluate f p 0) = true) :=
+  ⟨USCodeAlternatives.implies Iff.rfl (sound f p hp 0),
+   USCodeAlternatives.both Iff.rfl (sound f p hp 0)⟩
+def alternatives (b : Bool) : List Bool := [b,true,false,b,b]
+theorem controls (b : Bool) : alternatives b = [b,!false || b,false && b,!true || b,true && b] := by
+  cases b <;> rfl
+end USCodeIntroductions
+'''
+    new={"USCodeIntroductions."+k:"USCodeIntroductions.lean" for k in re.findall(r"^theorem (\w+)",body,re.M)}
+    require(not new.keys()&paths.keys() and len(new)>0,"missing introduction proof")
+    return code+body+"".join("#print axioms "+n+"\n" for n in new),{**paths,**new},records
