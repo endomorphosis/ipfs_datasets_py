@@ -1721,6 +1721,10 @@ class CheckpointLifecycleStore:
                 raise IRCheckpointPromotionError(
                     "promotion must go through compare-and-swap promotion"
                 )
+            if current.lifecycle_state == "promoted":
+                raise IRCheckpointLifecycleError(
+                    "retiring a promoted checkpoint requires a dedicated lifecycle operation"
+                )
             outcomes = list(extra_outcomes)
             if next_state == "rejected":
                 outcomes.append(

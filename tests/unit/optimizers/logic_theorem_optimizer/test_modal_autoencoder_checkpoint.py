@@ -792,6 +792,42 @@ def test_rollback_refuses_admitted_checkpoint_that_was_never_current(
     assert set(store.outcomes_dir.iterdir()) == previous_outcomes
 
 
+@pytest.mark.parametrize("terminal_state", ("superseded", "rolled_back", "quarantined"))
+def test_generic_transition_cannot_retire_current_checkpoint_without_pointer_change(
+    tmp_path: Path, terminal_state: str,
+) -> None:
+    store = CheckpointLifecycleStore(tmp_path / "lifecycle")
+    current, baseline = (
+        store.create(_semantic_manifest(f"ir:checkpoint:{name}")).manifest.checkpoint_id
+        for name in ("current", "baseline")
+    )
+    for checkpoint_id in (current, baseline):
+        _advance(store, checkpoint_id, "admitted")
+    promoted = store.promote(_promotion(current, baseline))
+    assert promoted.pointer is not None
+    retained_dirs = (store.manifests_dir, store.outcomes_dir, store.pointer_dir, store.quarantine_dir)
+    previous_files = {
+        path: path.read_bytes()
+        for directory in retained_dirs
+        for path in directory.iterdir()
+    }
+
+    with pytest.raises(IRCheckpointLifecycleError, match="dedicated lifecycle operation"):
+        store.transition(current, terminal_state, reason="operator requested retirement")
+
+    assert store.current_pointer() == promoted.pointer
+    assert store.get(current) == promoted.manifest
+    assert {
+        path: path.read_bytes()
+        for directory in retained_dirs
+        for path in directory.iterdir()
+    } == previous_files
+    if terminal_state == "quarantined":
+        quarantined = store.quarantine(current, reason="operator requested retirement", kind="stale")
+        assert quarantined.manifest.lifecycle_state == "quarantined"
+        assert store.current_pointer() is None
+
+
 def test_exclusive_keys_and_incomplete_identities_fail_closed(tmp_path: Path) -> None:
     store = CheckpointLifecycleStore(tmp_path / "lifecycle")
     assert CHECKPOINT_WRITE_KEY == "checkpoint-write"
