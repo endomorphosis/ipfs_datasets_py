@@ -287,6 +287,22 @@ occurrence. The governing edition, definition choices and independent
 legal reviews remain pending. Keep the original worksheet and producer
 identities when those inputs arrive.
 
+## Replay measured feedback before writing
+
+LIR-22. The [four-arm comparison](ARCHITECTURE.md#replaying-a-four-arm-comparison)
+now binds feedback, exact training samples, state, control observations
+and versions. The trainer recalculates the result. A summary alone
+cannot authorize the measured batch. With the old check, each of 15
+altered comparisons still authorized both fixture updates. Even an
+evaluation with no treatment applied could claim a gain.
+
+All 35 new controls passed, including intervening writes, missing
+measurements, incomplete controls and tied scores at a zero threshold.
+The wider software selection passed 1,985 cases. One optional Z3 test
+skipped. Nine installed Lean tests and one managed SQL test were
+excluded. These are fictional checks on a small in-memory state.
+They establish no benefit on reviewed law.
+
 ## Check feedback against one committed baseline
 
 LIR-22. Use [fixed populations](ARCHITECTURE.md#feedback-comparisons-on-a-fixed-population)

@@ -533,3 +533,246 @@ def test_causal_ablation_rolls_back_a_mutation_during_baseline_capture(monkeypat
     assert evaluated == []
     assert live.state.to_json() == before
     assert live.state._active_state_transaction is None
+
+
+def _measured_feedback_trial(*, evaluator=_evaluator, controls=True):
+    train, holdout = _samples()
+    versions = _versions()
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    items = [_hammer(train.sample_id, versions), _leanstral(train.sample_id, versions)]
+    report = run_proof_feedback_ablation(
+        model, [train], [holdout],
+        hammer_feedback=items[:1] if controls else (),
+        leanstral_feedback=items[1:] if controls else (),
+        expected_versions=versions, metric_evaluator=evaluator,
+        config=ProofFeedbackAblationConfig(
+            holdout_id="fixture-split-7", minimum_improvement=0.02, repeat_count=2,
+        ),
+    )
+    return model, train, items, report
+
+
+@pytest.mark.parametrize("change", [
+    "unchanged", "repeat", "missing-control", "duplicate-control", "train-id", "holdout-id",
+    "arm-score", "arm-guard", "repeat-margin", "foreign-id", "missing-version",
+    "stripped", "new-state", "new-source", "changed-feedback", "unapplied",
+])
+def test_feedback_update_matches_the_measured_trial(change):
+    """A passing summary cannot replace the controls and inputs it summarizes."""
+    import json
+
+    model, train, items, report = _measured_feedback_trial()
+    assert report.production_writes_allowed
+    wire = json.loads(json.dumps(report.to_dict()))
+    arms = wire["arm_results"]
+    if change == "repeat":
+        arms[-1]["repeat_index"] = 0
+    elif change == "missing-control":
+        arms.pop()
+    elif change == "duplicate-control":
+        arms[-1] = arms[-2]
+    elif change == "train-id":
+        arms[-1]["training_sample_ids"] = ["elsewhere"]
+    elif change == "holdout-id":
+        arms[-1]["heldout_sample_ids"] = [train.sample_id]
+    elif change == "arm-score":
+        arms[-1]["holdout_metrics"][wire["primary_metric"]] = 0.01
+    elif change == "arm-guard":
+        arms[-2]["holdout_metrics"]["symbolic_validity_success_rate"] = 0
+    elif change == "repeat-margin":
+        wire["repeat_control_margins"][0].clear()
+    elif change == "foreign-id":
+        for row in (wire, wire["trusted_feedback_ablation_evidence"]):
+            row["ablation_id"] = "lir-proof-feedback-causal-ablation-" + "0" * 24
+    elif change == "missing-version":
+        del wire["report_schema_version"]
+    elif change == "stripped":
+        wire = wire["trusted_feedback_ablation_evidence"]
+    elif change == "new-state":
+        model.state.legal_ir_view_logits["deontic.ir"] = 0.125
+    elif change == "new-source":
+        train = replace(train, text=train.text + " The agency may waive publication.")
+    elif change == "changed-feedback":
+        items[1]["target_component"] = "unrelated.ir"
+    elif change == "unapplied":
+        arms[-2]["training_report"]["applied_count"] = 0
+
+    before = model.state.to_dict()
+    result = TrustedFeedbackTrainer(model, expected_versions=_versions()).train(
+        items, {train.sample_id: train}, ablation_evidence=wire,
+        production_weight_writes_enabled=True,
+    )
+    if change == "unchanged":
+        assert result.applied_count == 2
+    else:
+        assert result.applied_count == 0
+        assert result.guardrail_blocked_count == 2
+        assert model.state.to_dict() == before
+
+
+def test_feedback_comparison_cannot_claim_gain_without_any_updates():
+    _, _, _, report = _measured_feedback_trial(controls=False)
+    assert all(not row.training_report for row in report.arm_results)
+    assert not report.production_writes_allowed
+
+
+def test_feedback_comparison_requires_observed_primary_metric_in_every_arm():
+    def missing(*args):
+        metrics = _evaluator(*args)
+        if args[2] == VERIFIED_LEANSTRAL_HAMMER_ARM:
+            del metrics["legal_ir_view_cross_entropy_loss"]
+            del metrics["view_family_metrics"]
+        return metrics
+    _, _, _, report = _measured_feedback_trial(evaluator=missing)
+    assert not report.production_writes_allowed
+
+
+@pytest.mark.parametrize("change", [
+    "rate", "reordered-feedback", "replaced-guidance", "partial",
+    "wrong-split-commit", "summary-only", "dropped-repetition",
+])
+def test_feedback_comparison_applies_the_observed_treatment_only(change):
+    model, train, items, report = _measured_feedback_trial()
+    wire = report.to_dict()
+    if change == "rate":
+        kwargs = {"learning_rate": 0.01}
+    else:
+        kwargs = {}
+    if change == "reordered-feedback":
+        items.reverse()
+    elif change == "replaced-guidance":
+        items[1]["guidance_id"] = "other"
+    elif change == "partial":
+        items.pop()
+    elif change == "wrong-split-commit":
+        wire["baseline_state_sha256"] = "c" * 64
+    elif change == "summary-only":
+        wire = report.to_trusted_feedback_ablation_evidence()
+    elif change == "dropped-repetition":
+        del wire["arm_results"][4:]
+        wire["repeat_control_margins"].pop()
+    before = model.state.to_dict()
+    result = TrustedFeedbackTrainer(model, expected_versions=_versions()).train(
+        items, {train.sample_id: train}, ablation_evidence=wire,
+        production_weight_writes_enabled=True, **kwargs,
+    )
+    assert result.applied_count == 0
+    assert model.state.to_dict() == before
+
+
+@pytest.mark.parametrize("change", [
+    "source_copy_penalty", "symbolic_validity_success_rate", "reconstruction_loss",
+])
+def test_feedback_comparison_requires_measured_guards(change):
+    def missing(*args):
+        metrics = _evaluator(*args)
+        if args[2] == VERIFIED_LEANSTRAL_HAMMER_ARM:
+            metrics[change] = None
+            del metrics["view_family_metrics"]
+        return metrics
+    _, _, _, report = _measured_feedback_trial(evaluator=missing)
+    assert not report.production_writes_allowed
+
+
+def test_feedback_comparison_uses_conservative_repeat_gain():
+    def repeats(*args):
+        metrics = _evaluator(*args)
+        if args[2] == VERIFIED_LEANSTRAL_HAMMER_ARM and args[3] == 1:
+            metrics["legal_ir_view_cross_entropy_loss"] += 0.07
+        return metrics
+    model, train, items, report = _measured_feedback_trial(evaluator=repeats)
+    assert report.heldout_improvement == pytest.approx(0.20)
+    assert report.baseline_primary_value - report.candidate_primary_value == pytest.approx(0.235)
+    update = TrustedFeedbackTrainer(model, expected_versions=_versions()).train(
+        items, {train.sample_id: train}, ablation_evidence=report,
+        production_weight_writes_enabled=True,
+    )
+    assert update.applied_count == 2
+
+
+def test_feedback_comparison_stops_at_an_intervening_committed_state(monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder_state_transaction import (
+        ModalAutoencoderStateTransaction,
+    )
+
+    model, train, items, report = _measured_feedback_trial()
+    commit = ModalAutoencoderStateTransaction.commit
+    competing = []
+
+    def advance(transaction):
+        result = commit(transaction)
+        if transaction.state is model.state and not competing:
+            competing.append(True)
+            with model.state.transaction(label="intervening commit"):
+                model.state.legal_ir_view_logits["deontic.ir"] = 0.9375
+        return result
+
+    monkeypatch.setattr(ModalAutoencoderStateTransaction, "commit", advance)
+    update = TrustedFeedbackTrainer(model, expected_versions=_versions()).train(
+        items, {train.sample_id: train}, ablation_evidence=report,
+        production_weight_writes_enabled=True,
+    )
+    assert competing == [True]
+    assert update.applied_feedback_ids == ("hammer-ablation-feedback",)
+    assert update.block_reasons == {"ablation_baseline_mismatch": 1}
+    assert model.state.legal_ir_view_logits["deontic.ir"] == 0.9375
+    assert model.state._active_state_transaction is None
+
+
+@pytest.mark.parametrize("key", ["mapping-override", "short-batch", "changing-evaluator"])
+def test_feedback_comparison_preserves_the_supplied_trial_and_full_batch(key):
+    class DisagreeingWire(dict):
+        def to_dict(self):
+            return original
+
+    model, train, items, report = _measured_feedback_trial()
+    original = report.to_dict()
+    wire = original
+    config = TrustedFeedbackTrainerConfig()
+    if key == "mapping-override":
+        wire = DisagreeingWire(original, block_reasons=["untrusted"])
+    elif key == "short-batch":
+        config = TrustedFeedbackTrainerConfig(max_updates_per_batch=1)
+    else:
+        # The inputs to the ablation and the supplied update must stay distinct.
+        def edit(*args):
+            items[1]["guidance_id"] = "changed-after-first-arm"
+            return _evaluator(*args)
+
+        _, holdout = _samples()
+        wire = run_proof_feedback_ablation(
+            model, [train], [holdout], hammer_feedback=items[:1], leanstral_feedback=items[1:],
+            expected_versions=_versions(), metric_evaluator=edit,
+        )
+        assert wire.production_writes_allowed
+    before = model.state.to_dict()
+    result = TrustedFeedbackTrainer(model, expected_versions=_versions(), config=config).train(
+        items, {train.sample_id: train}, ablation_evidence=wire,
+        production_weight_writes_enabled=True,
+    )
+    assert result.applied_count == 0
+    assert result.accounted_count == len(items)
+    assert model.state.to_dict() == before
+
+
+@pytest.mark.parametrize("control", [SHUFFLED_LABEL_CONTROL_ARM, HAMMER_ONLY_ARM])
+def test_zero_minimum_does_not_make_a_tied_control_a_win(control):
+    train, holdout = _samples()
+    versions = _versions()
+
+    def tied(model, held, arm, repeat):
+        metrics = _evaluator(model, held, arm, repeat)
+        if arm == control and repeat == 1:
+            metrics["legal_ir_view_cross_entropy_loss"] = 0.56
+        return metrics
+
+    report = run_proof_feedback_ablation(
+        AdaptiveModalAutoencoder(compute_device="python"), [train], [holdout],
+        hammer_feedback=[_hammer(train.sample_id, versions)],
+        leanstral_feedback=[_leanstral(train.sample_id, versions)],
+        expected_versions=versions,
+        config=ProofFeedbackAblationConfig(minimum_improvement=0.0),
+        metric_evaluator=tied,
+    )
+    assert report.heldout_improvement > 0.0
+    assert not report.production_writes_allowed

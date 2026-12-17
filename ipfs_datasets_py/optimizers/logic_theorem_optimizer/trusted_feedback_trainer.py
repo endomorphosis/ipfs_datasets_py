@@ -248,6 +248,31 @@ class TrustedFeedbackTrainer:
         if not math.isfinite(step) or step < 0.0 or step > self.config.maximum_learning_rate:
             raise ValueError("learning_rate is outside the trusted-feedback bound")
         ablation, holdout_ids, ablation_train_ids = _ablation_gate(ablation_evidence)
+        expected_state = None
+        if self.config.require_ablation and ablation_train_ids and (
+            str(ablation.get("ablation_id", "")).startswith("lir-proof-feedback-causal-ablation-")
+            or {"trial", "arm_results", "report_schema_version", "baseline_state_sha256"} & ablation.keys()
+        ):
+            # Import here because the comparison itself trains isolated clones.
+            from .proof_feedback_ablation import _replay_for_update
+
+            try:
+                items = deepcopy(items)
+                selected = {key: deepcopy(samples_by_id[key]) for key in ablation_train_ids}
+                matched = (
+                    len(items) <= int(self.config.max_updates_per_batch)
+                    and _replay_for_update(
+                        ablation, items, selected, learning_rate=step,
+                        version_fingerprint=self.expected_version_fingerprint,
+                    )
+                )
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+                matched = False
+            if matched:
+                samples_by_id = selected
+                expected_state = ablation["baseline_state_sha256"]
+            else:
+                ablation_train_ids = None
         counts = {
             "applied_count": 0,
             "duplicate_count": 0,
@@ -366,6 +391,12 @@ class TrustedFeedbackTrainer:
                     if feedback_id in self.autoencoder.state.applied_leanstral_guidance_ids:
                         block("duplicate_count", "duplicate_feedback")
                         continue
+                    if (
+                        expected_state is not None
+                        and self.autoencoder.state.generalizable_copy().state_identity() != expected_state
+                    ):
+                        block("guardrail_blocked_count", "ablation_baseline_mismatch")
+                        continue
                     sample = samples_by_id[sample_id]
                     if (
                         proof_record is None
@@ -429,7 +460,13 @@ class TrustedFeedbackTrainer:
                     ):
                         block("guardrail_blocked_count", "proof_feedback_current_target_mismatch")
                         continue
+                    # One receipt can cover a sequence of matched updates. Compare
+                    # each later transaction with our own last committed result.
+                    if expected_state is not None:
+                        next_state = self.autoencoder.state.generalizable_copy().state_identity()
                     transaction.commit()
+                    if expected_state is not None:
+                        expected_state = next_state
                 except Exception:
                     if transaction is not None and not transaction.active:
                         # A closing error after ownership was released cannot
@@ -1016,7 +1053,11 @@ def _ablation_gate(
             return _json_ready(diagnostic), _trusted_feedback_sample_ids(evidence.heldout_sample_ids), None
         payload = evidence.to_dict()
     else:
-        payload = deepcopy(dict(evidence))
+        from .proof_feedback_ablation import ProofFeedbackAblationReport
+
+        payload = deepcopy(
+            evidence.to_dict() if type(evidence) is ProofFeedbackAblationReport else dict(evidence)
+        )
     heldout_ids = _trusted_feedback_sample_ids(payload.get("heldout_sample_ids", ()))
     retained = _json_ready(payload)
     # Validate the declared evidence, never its serialized convenience flags.

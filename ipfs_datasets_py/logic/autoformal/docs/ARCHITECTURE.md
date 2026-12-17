@@ -44,6 +44,32 @@ can be smaller than the observed mean improvement when the least
 successful repeat determines the claim. The check allows for rounding
 to 12 decimal places. A benefit without a valid split remains diagnostic.
 
+### Replaying a four-arm comparison
+
+Pass the complete `legal-ir-proof-feedback-causal-ablation-v2` report
+to the same trainer with all its training samples in the lookup.
+Use the exact ordered feedback batch, selected versions, learning
+rate and starting state used for the comparison. The report retains
+input digests and normalized source hashes for both cohorts. Replay
+requires the current training material. It does not open holdout
+targets. The caller must select the original trusted report independently.
+A matching digest demonstrates consistency, without authenticating
+the evaluator.
+
+The runner and consumer share the calculation of per-repeat margins
+and guard checks. Each treatment must have applied all its feedback.
+Every repeat must beat all three controls, including at a zero minimum.
+Missing measurements cannot supply a favorable zero. The trainer
+checks the reusable state under transaction ownership before each
+write. If another writer advances it, later updates stop. Earlier
+committed receipts remain committed.
+
+Older causal reports and the nested summary remain readable for
+diagnosis. Repeat the comparison before applying its result. Standalone
+paired evidence retains the existing separate legacy contract. The
+current matched experiment refuses typed feedback until a matching
+typed control exists.
+
 ## Checked proof strategies
 
 [Checked feedback](../../integration/reasoning/legal_ir_proof_feedback.py)
