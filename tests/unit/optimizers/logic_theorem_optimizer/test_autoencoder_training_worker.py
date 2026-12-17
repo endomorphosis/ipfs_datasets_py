@@ -7067,6 +7067,186 @@ def test_reviewed_generation_chatml_matches_independent_native_frame_and_greedy_
     assert before==after and all(module.training is training for module, training in modes)
 
 
+@pytest.fixture
+def reviewed_llama_shared_prefix_fixture():
+    import transformers
+
+    if transformers.__version__ == "4.52.1":
+        pytest.skip("shared prefix generation requires the modern Llama DynamicCache layout")
+    return _reviewed_chatml_llama_fixture()
+
+
+def _reviewed_llama_shared_prefix_rows(fixture, prefix_tokens, variants):
+    tokenizer = fixture.backend.tokenizer
+
+    def record(variant, padding, index):
+        row = _reviewed_local_loader_source_record(tokenizer)
+        source = json.loads(row["source_wire"])
+        source["governing_context"]["instrument_id"] = "fixture:" + "x" * padding + variant
+        row.update(id=f"fixture:shared-prefix:{index}", unit_id=f"fixture:shared-prefix-unit:{index}",
+            source_wire=worker._json_bytes(source).decode("utf-8"))
+        row["source_token_ids"] = [tokenizer.bos_token_id, *tokenizer.encode(row["source_wire"]),
+            tokenizer.eos_token_id]
+        return row
+
+    def frame(row):
+        return _reviewed_chatml_native_test_frame(fixture.frontend, row["source_wire"])
+
+    unpadded = [frame(record(variant, 0, index)) for index, variant in enumerate("AB")]
+    first_difference = next(index for index, (left, right) in enumerate(zip(*unpadded, strict=True)) if left != right)
+    padding = prefix_tokens - first_difference
+    assert 0 < padding < 500
+    rows = [record(variant, padding, index) for index, variant in enumerate(variants)]
+    frames = [frame(row) for row in rows]
+    assert frames[0][:prefix_tokens] == frames[1][:prefix_tokens]
+    assert frames[0][prefix_tokens] != frames[1][prefix_tokens]
+    return rows, frames
+
+
+@pytest.mark.parametrize(("prefix_tokens", "variants", "reuse"), [
+    pytest.param(1024, "ABB", True, id="eligible-and-identical"),
+    pytest.param(1023, "ABA", False, id="short-and-nonadjacent"),
+])
+def test_reviewed_generation_llama_shared_prefix_matches_complete_adjacent_frames(
+        reviewed_llama_shared_prefix_fixture, prefix_tokens, variants, reuse):
+    import weakref
+
+    fixture = reviewed_llama_shared_prefix_fixture
+    backend = fixture.backend
+    rows, frames = _reviewed_llama_shared_prefix_rows(fixture, prefix_tokens, variants)
+    before = backend.snapshot_checkpoint()
+    observed, cache_refs = [], []
+
+    def observe(module, args, kwargs):
+        cache = kwargs["past_key_values"]
+        cache_index = next((index for index, ref in enumerate(cache_refs) if ref() is cache), None)
+        if cache_index is None:
+            cache_index = len(cache_refs)
+            cache_refs.append(weakref.ref(cache))
+        observed.append(dict(cache_index=cache_index, prior=cache.get_seq_length(),
+            ids=kwargs["input_ids"].tolist(), mask=kwargs["attention_mask"].tolist(),
+            positions=kwargs["position_ids"].tolist()))
+
+    def run(records, generation_profile):
+        observed.clear()
+        cache_refs.clear()
+        result = backend.generate_batch(records, max_output_tokens=3, execution_guard=lambda: None,
+            generation_profile=generation_profile, conditioning_profile="chatml-complete-legal-ir/v1")
+        assert len(cache_refs) == len(records) and all(ref() is None for ref in cache_refs)
+        return result, observed[:]
+
+    def check_calls(calls, full_frames, results, prefix_offsets):
+        assert len(calls) == 2 * len(full_frames)
+        for index, (frame, result, offset) in enumerate(zip(full_frames, results, prefix_offsets, strict=True)):
+            prefill, decode = calls[2 * index:2 * index + 2]
+            tokens = result["generated_token_ids"]
+            assert len(tokens) == 3 and tokens[0] == backend.tokenizer.bos_token_id
+            assert prefill == dict(cache_index=index, prior=offset, ids=[frame[offset:]],
+                mask=[[1] * len(frame)], positions=[list(range(offset, len(frame)))])
+            assert decode == dict(cache_index=index, prior=len(frame), ids=[[tokens[1]]],
+                mask=[[1] * (len(frame) + 1)], positions=[[len(frame)]])
+
+    hook = backend.model.register_forward_pre_hook(observe, with_kwargs=True)
+    try:
+        expected, historical_prefills = run(rows, "builtin-llama-dynamic-kv/v1")
+        actual, shared_prefixes = run(rows, "builtin-llama-shared-prefix-kv/v1")
+        cold, cold_prefill = run(rows[-1:], "builtin-llama-shared-prefix-kv/v1")
+    finally:
+        hook.remove()
+
+    assert actual == expected and cold == expected[-1:]
+    offsets = [0, prefix_tokens, len(frames[2]) - 1] if reuse else [0, 0, 0]
+    check_calls(historical_prefills, frames, expected, [0, 0, 0])
+    check_calls(shared_prefixes, frames, actual, offsets)
+    check_calls(cold_prefill, frames[-1:], cold, [0])
+    assert backend.snapshot_checkpoint() == before
+
+
+@pytest.mark.parametrize(("damage", "after_receiver_prefill", "message"), [
+    pytest.param("cache", False, "shared prefix changed", id="donor-keys"),
+    pytest.param("weight", False, "shared prefix model state changed", id="model-weights"),
+    pytest.param("scaling", False, "shared prefix model state changed", id="attention-scaling"),
+    pytest.param("weight", True, "shared prefix model state changed", id="receiver-model-weights"),
+])
+def test_reviewed_generation_llama_shared_prefix_refuses_mutation_after_prefill(
+        reviewed_llama_shared_prefix_fixture, damage, after_receiver_prefill, message):
+    import weakref
+
+    fixture = reviewed_llama_shared_prefix_fixture
+    backend = fixture.backend
+    prefix_tokens = 1024
+    rows, frames = _reviewed_llama_shared_prefix_rows(fixture, prefix_tokens, "AB")
+    before = backend.snapshot_checkpoint()
+    donor_ref = None
+    attention = backend.model.model.layers[0].self_attn
+    original_scaling = attention.scaling
+    guards_after_prefill = 0
+    mutations, forward_positions = [], []
+
+    def observe(module, args, kwargs):
+        nonlocal donor_ref
+        forward_positions.append(int(kwargs["position_ids"][0, 0]))
+        if len(forward_positions) == 1:
+            donor_ref = weakref.ref(kwargs["past_key_values"])
+
+    def mutate():
+        nonlocal guards_after_prefill
+        if donor_ref is None or mutations:
+            return
+        guards_after_prefill += 1
+        ready = (forward_positions[-1] == prefix_tokens if after_receiver_prefill
+                 else guards_after_prefill == 2)
+        if not ready:
+            return
+        with fixture.torch.no_grad():
+            if damage == "cache":
+                cache = donor_ref()
+                assert cache is not None
+                cache.layers[0].keys[..., 0, :].add_(1)
+            elif damage == "scaling":
+                attention.scaling = 0.0
+            else:
+                next(backend.model.parameters()).data.view(-1)[0].add_(1)
+        mutations.append(damage)
+
+    hook = backend.model.register_forward_pre_hook(observe, with_kwargs=True)
+    try:
+        with pytest.raises(worker.TrainingJobValidationError, match=message):
+            backend.generate_batch(rows, max_output_tokens=3, execution_guard=mutate,
+                generation_profile="builtin-llama-shared-prefix-kv/v1",
+                conditioning_profile="chatml-complete-legal-ir/v1")
+    finally:
+        hook.remove()
+    assert mutations == [damage]
+    if after_receiver_prefill:
+        assert forward_positions == [0, len(frames[0]), prefix_tokens]
+    else:
+        assert forward_positions in ([0], [0, len(frames[0])])
+    assert attention.scaling == original_scaling
+    assert backend.snapshot_checkpoint() == before
+
+
+def test_reviewed_generation_llama_shared_prefix_requires_v1_chatml():
+    import transformers
+
+    backend = _reviewed_chatml_llama_fixture().backend
+    row = _reviewed_local_loader_source_record(backend.tokenizer)
+    hook = backend.model.register_forward_pre_hook(
+        lambda *args: pytest.fail("unsupported shared prefix profile reached native forward"))
+    try:
+        with pytest.raises(worker.TrainingJobValidationError, match="shared prefix generation requires explicit Llama ChatML"):
+            backend.generate_batch([row], max_output_tokens=2, execution_guard=lambda: None,
+                generation_profile="builtin-llama-shared-prefix-kv/v1",
+                conditioning_profile="raw-source-bos/v1")
+        if transformers.__version__ == "4.52.1":
+            with pytest.raises(worker.TrainingJobValidationError, match="requires owned DynamicLayer Llama caches"):
+                backend.generate_batch([row], max_output_tokens=2, execution_guard=lambda: None,
+                    generation_profile="builtin-llama-shared-prefix-kv/v1",
+                    conditioning_profile="chatml-complete-legal-ir/v1")
+    finally:
+        hook.remove()
+
+
 def test_reviewed_generation_chatml_default_remains_raw_source_plus_bos():
     fixture = _reviewed_chatml_llama_fixture()
     backend = fixture.backend

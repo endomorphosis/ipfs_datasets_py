@@ -2352,14 +2352,15 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                     conditioning_profiles.add("qwen2-chatml-field-layouts/v1")
             else:
                 conditioning_profiles = {"chatml-complete-legal-ir/v1"}
+            generation_profiles = ({"builtin-qwen2-dynamic-kv/v1"} if qwen2_generation else
+                                   {"builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1"})
             require(type(generation) is dict and set(generation) == generation_fields
                     and type(generation["schema"]) is str
                     and generation["schema"] == ("reviewed-decoder-digest-omitted-generation-policy/v1" if digest_omitted_generation
                                                 else "reviewed-decoder-generation-policy/v2" if qwen2_generation
                                                 else "reviewed-decoder-generation-policy/v1")
                     and type(generation["generation_profile"]) is str
-                    and generation["generation_profile"] == ("builtin-qwen2-dynamic-kv/v1" if qwen2_generation
-                                                            else "builtin-llama-dynamic-kv/v1")
+                    and generation["generation_profile"] in generation_profiles
                     and type(generation["conditioning_profile"]) is str
                     and generation["conditioning_profile"] in conditioning_profiles
                     and (not digest_omitted_generation or type(generation["target_codec"]) is str

@@ -3039,31 +3039,36 @@ def test_reviewed_retention_keeps_changed_outputs_and_checkpoint_as_variables(re
 # Explicit generation-policy retention integration. These are fictional native
 # engineering fixtures, with no pretrained, statutory, or learning-gain claim.
 @pytest.fixture(scope="module")
-def reviewed_profiled_retention_artifacts(tmp_path_factory):
+def reviewed_profiled_retention_artifacts(tmp_path_factory, request):
     import json
     from copy import deepcopy
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
+    original_policy = models._reviewed_profiled_generation_policy()
+    policy = {**original_policy, "generation_profile": getattr(request, "param", original_policy["generation_profile"])}
+    if policy["generation_profile"] == "builtin-llama-shared-prefix-kv/v1":
+        transformers = pytest.importorskip("transformers")
+        if transformers.__version__ == "4.52.1":
+            pytest.skip("shared prefix generation requires the modern Llama DynamicCache layout")
     directory = tmp_path_factory.mktemp("profiled-retention-pair")
     fixture = models._reviewed_profiled_source_fixture(directory)
-    policy = models._reviewed_profiled_generation_policy()
 
     def declarations():
         return {"encoder": fixture.base.declarations()["encoder"],
             "decoder": {"id": fixture.options["backend_identity"]["backend_id"],
                 "sha256": fixture.options["model_checkpoint"].sha256}}
 
-    def evaluate(*, preflight_error=False):
+    def evaluate(*, preflight_error=False, generation_policy=policy):
         options = dict(fixture.options)
         if preflight_error:
             options["max_source_tokens"] = 3
         producer = models.worker.make_reviewed_decoder_source_producer_v3(
-            fixture.runtime, **options, generation_policy=deepcopy(policy))
+            fixture.runtime, **options, generation_policy=deepcopy(generation_policy))
         artifact = producer.evaluate(compiler_commit="fixture:profiled-retention", checkpoint_declarations=declarations())
         observed = artifact.to_dict()["metadata"]["source_generation_observation"]
         assert observed["schema"] == "reviewed-decoder-source-producer-observation/v3"
         assert observed["input_profile_id"].startswith("reviewed-decoder-profiled-producer/v1:")
         assert observed["input_commitment"]["schema"] == "reviewed-decoder-source-producer-policy/v3"
-        assert observed["input_commitment"]["generation_policy"] == policy
+        assert observed["input_commitment"]["generation_policy"] == generation_policy
         assert observed["calls"] == 1
         assert observed["last_call"]["entry_pair_match"] is observed["last_call"]["exit_pair_match"] is True
         assert observed["last_call"]["completed"] is (not preflight_error)
@@ -3071,6 +3076,7 @@ def reviewed_profiled_retention_artifacts(tmp_path_factory):
         return artifact
 
     before, before_error = evaluate(), evaluate(preflight_error=True)
+    original_before = evaluate(generation_policy=original_policy) if policy != original_policy else None
     with fixture.native.torch.no_grad():
         next(fixture.backend.model.parameters()).add_(0.25)
     changed = fixture.backend.snapshot_checkpoint()
@@ -3081,9 +3087,16 @@ def reviewed_profiled_retention_artifacts(tmp_path_factory):
             models._complete_reviewed_artifact(directory/filename,raw))
     after, after_error = evaluate(), evaluate(preflight_error=True)
     records = tmp_path_factory.mktemp("profiled-retention-artifacts")
-    for name,artifact in (("before",before),("after",after),("before-error",before_error),("after-error",after_error)):
-        (records/(name+".json")).write_text(json.dumps(artifact.to_dict(),sort_keys=True,indent=2)+"\n")
-    return {"normal":(before,after),"errors":(before_error,after_error),"generation_policy":policy}
+    artifacts = {"before": before, "after": after, "before-error": before_error, "after-error": after_error}
+    if original_before is not None:
+        artifacts["original-profile-before"] = original_before
+    saved_paths = {}
+    for name, artifact in artifacts.items():
+        path = records / (name + ".json")
+        path.write_text(json.dumps(artifact.to_dict(), sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        saved_paths[name] = path
+    return {"normal": (before, after), "errors": (before_error, after_error),
+            "generation_policy": policy, "saved_paths": saved_paths}
 
 
 def _recommit_profiled_retention(artifact, offered, *, prefix="reviewed-decoder-profiled-producer/v1:"):
@@ -3119,6 +3132,44 @@ def test_reviewed_profiled_retention_accepts_genuine_factory_checkpoint_pair(rev
         assert report["before_outcome_counts"]["error"] == report["after_outcome_counts"]["error"] == 3
     assert set(report["before_complete_norm_scores"]["metric_denominators"].values()) == {3}
     assert set(report["after_complete_norm_scores"]["metric_denominators"].values()) == {3}
+
+
+@pytest.mark.parametrize("reviewed_profiled_retention_artifacts", ("builtin-llama-shared-prefix-kv/v1",),
+                         indirect=True, ids=("shared-prefix",))
+def test_reviewed_profiled_retention_compares_saved_shared_prefix_and_refuses_mixed_profiles(
+        reviewed_profiled_retention_artifacts, monkeypatch):
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    fixture = reviewed_profiled_retention_artifacts
+    artifact_type = type(fixture["normal"][0])
+
+    def reopen(name):
+        return artifact_type.from_dict(json.loads(fixture["saved_paths"][name].read_text(encoding="utf-8")))
+
+    before, after = reopen("before"), reopen("after")
+    report = _compare_reviewed_retention(before, after)
+    left, right = report["before_source_generation"], report["after_source_generation"]
+    assert report["producer_route"] == "normal_source_producer" and report["denominator"] == 3
+    assert left["fixed_commitment"] == right["fixed_commitment"]
+    assert left["fixed_commitment"]["generation_policy"] == {
+        "schema": "reviewed-decoder-generation-policy/v1",
+        "generation_profile": "builtin-llama-shared-prefix-kv/v1",
+        "conditioning_profile": "chatml-complete-legal-ir/v1", "max_generation_seconds": 1.0,
+    }
+    assert left["input_receipt"] == right["input_receipt"]
+    assert left["checkpoint_pair"]["model_checkpoint"]["sha256"] != right["checkpoint_pair"]["model_checkpoint"]["sha256"]
+
+    original = reopen("original-profile-before")
+    observed = original.to_dict()["metadata"]["source_generation_observation"]
+    assert observed["input_commitment"]["generation_policy"] == {
+        **fixture["generation_policy"], "generation_profile": "builtin-llama-dynamic-kv/v1",
+    }
+    assert observed["last_call"]["input_receipt"] == left["input_receipt"]
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("mixed generation profiles reached retention scoring"))
+    with pytest.raises(ValueError, match="normal retention observations differ in frozen producer inputs or tokenized source"):
+        _compare_reviewed_retention(original, after)
 
 
 @pytest.mark.parametrize("damage",("commitment-schema","observation-schema","missing-policy","generation-policy-schema",
