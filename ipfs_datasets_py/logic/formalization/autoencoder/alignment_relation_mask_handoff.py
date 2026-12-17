@@ -514,6 +514,11 @@ def _compile_reviewed_train_relation_masks(preparation, registry, policy, review
         endpoint_trust=endpoint_trust, endpoint_reports_before_trust=endpoint_reports_before_trust,
         _admission_version=_admission_version)
 
+    # A new encoding or artifact ID does not make a review input independent.
+    # Keep exact byte pins for signatures and classify each document once.
+    from ...autoformal import legal_norm_content_adjudication_v1 as norm_review
+    forbidden_ids.update(norm_review._nonprocess_document_ids(evidence, forbidden_ids, forbidden_sha))
+
     def independent(ref):
         raw = evidence.get(ref["artifact_id"])
         return (ref["artifact_id"] not in forbidden_ids and ref["sha256"] not in forbidden_sha

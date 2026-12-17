@@ -592,6 +592,16 @@ recover a jurisdiction omitted when assigning the partitions. A missing or
 conflicting split jurisdiction therefore blocks the reviewed pair route before
 the system derives objective labels.
 
+For V2–V4 pair reviews the mask builder uses the norm reviewer's
+whole-document check alongside the original signed byte hashes. A renamed
+or reformatted copy of the ledger, endpoint report or vector profile
+cannot document an independent review. Whitespace and known preparation
+documents are excluded too. Each fixed review obligation needs the exact
+ledger and at least one independent record. Each positive or incompatible
+relationship must use independent evidence for every nominated reference.
+Any failed check leaves both training masks empty. Unknown pairs remain
+excluded and analogies retain their separate retrieval role.
+
 ## Durable operation recovery in the existing supervisor
 
 Authenticated checkpoint input connects the existing event adapters directly: the CLI verifies the prior raw digest and saved commitments before selecting its `next_frontier`. The new result records that input reference and a bounded continuation summary derived from the validated planner state. It preserves policy/custody/budget barriers and requires the original atomic claim and admission owners. This is metadata processing; it does not restart held work or mutate the host goal. The isolated extension passed 157 tests and 297 subtests. [Workflow and scope](HANDOFF.md#authenticated-checkpoint-continuation--local-software-implementation).

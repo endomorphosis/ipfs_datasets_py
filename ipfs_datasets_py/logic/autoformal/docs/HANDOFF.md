@@ -415,6 +415,21 @@ before scoring. Plain parent runs keep their existing context contract.
 All four baseline mismatches passed incorrectly. The corrected saved
 evaluation and comparison suites passed 65 local cases.
 
+## Authenticate evidence for contrastive labels
+
+LIR-19 and LIR-20 use the existing V2–V4 mask builder. Signed fictional
+ledgers previously enabled training labels with whitespace, a reformatted
+endpoint report or the ledger itself as the sole process evidence. A V3
+incompatible pair backed only by a reformatted source vector profile
+reached the Torch import. The joint training preflight now refuses it
+before allocation. All 13 focused controls pass, including a supplemental
+ledger accompanied by independent evidence on each profile.
+
+Replay authorization with the original source and checkpoint identities.
+These cases establish the software checks only. A licensed, independently
+reviewed population and a matched lexical, embedding and trained comparison
+are still required to measure retrieval benefit.
+
 ## Exclude same-family candidates before reviewed retrieval ranks them
 
 The reviewed ranker applies the held-out query's pinned statute-family
