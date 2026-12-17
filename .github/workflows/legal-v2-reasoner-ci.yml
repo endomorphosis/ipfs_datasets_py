@@ -16,8 +16,14 @@ on:
       - "tests/unit_tests/logic/modal/test_leanstral*.py"
       - "tests/unit_tests/logic/test_phase4_integration.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_proof_feedback_ablation.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_uscode_archive_reconciliation.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_uscode_source_census.py"
+      - "tests/unit/logic/integration/test_trusted_feedback_weight_updates.py"
       - "tests/integration/logic/test_canonical_semantic_roundtrip.py"
       - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
+      - "tests/unit_tests/logic/deontic/test_deontic_formula_builder.py"
+      - "tests/unit_tests/logic/deontic/test_deontic_exports.py"
+      - "tests/unit_tests/logic/deontic/test_deontic_decoder.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
       - "ipfs_datasets_py/logic/autoformal/**"
@@ -26,6 +32,9 @@ on:
       - "ipfs_datasets_py/optimizers/logic_theorem_optimizer/**"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_legal_*.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_cycle_throughput_benchmark.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_summarize_legal_decoder_comparison.py"
+      - "scripts/ops/legal_ir/summarize_legal_decoder_comparison.py"
+      - "scripts/ops/legal_ir/compare_legal_decoder_architectures.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_compiler_system_promotion_gate.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_external_validity_promotion_gate.py"
       - "tests/fixtures/legal_ir/external_expert_benchmark.jsonl"
@@ -35,6 +44,12 @@ on:
       - "tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_inference.py"
       - "scripts/ops/legal_ir/run_incremental_autoencoders.py"
       - "scripts/ops/legal_ir/run_owned_validation.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_daemon_resources.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_resource_operation_deadlines.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_resource_scheduler_lifecycle.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_resource_scheduler_reboot.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_strict_parented_resource_deadlines.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_modal_autoencoder_proof_heads.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_validation_run_resources.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_validation_operator_config.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_validation_binding_setup.py"
@@ -57,11 +72,19 @@ on:
       - "ipfs_datasets_py/logic/common/duckdb_proof_*.py"
       - "tests/fixtures/legal_ir/proof_cache/**"
       - "tests/unit/logic/legal_ir/test_proof_cache.py"
+      - "tests/unit/logic/ir_core/test_claims_protocols.py"
+      - "tests/unit/logic/ir_core/test_canonical_pointer_reuse.py"
       - "tests/unit/logic/legal_ir/test_extended_decompiler.py"
       - "tests/unit/logic/test_duckdb_proof_migration.py"
       - "tests/unit/logic/test_duckdb_proof_store.py"
+      - "tests/unit_tests/logic/hammers/test_proof_cache.py"
+      - "tests/unit_tests/logic/common/test_proof_cache_persistence.py"
+      - "tests/integration/logic/test_duckdb_proof_shadow.py"
+      - "tests/integration/logic/test_duckdb_proof_authority.py"
       - "tests/unit/logic/autoformal/**"
       - "tests/integration/logic/backends/test_kernel_backends.py"
+      - "tests/integration/logic/hammers/test_reconstruction.py"
+      - "tests/integration/logic/hammers/test_itp_frontends.py"
       - "tests/reasoner/test_hybrid_v2_*.py"
       - "tests/reasoner/test_kg_enrichment_adapter.py"
       - "tests/reasoner/test_prover_backend_registry.py"
@@ -84,8 +107,14 @@ on:
       - "tests/unit_tests/logic/modal/test_leanstral*.py"
       - "tests/unit_tests/logic/test_phase4_integration.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_proof_feedback_ablation.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_uscode_archive_reconciliation.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_uscode_source_census.py"
+      - "tests/unit/logic/integration/test_trusted_feedback_weight_updates.py"
       - "tests/integration/logic/test_canonical_semantic_roundtrip.py"
       - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
+      - "tests/unit_tests/logic/deontic/test_deontic_formula_builder.py"
+      - "tests/unit_tests/logic/deontic/test_deontic_exports.py"
+      - "tests/unit_tests/logic/deontic/test_deontic_decoder.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
       - "ipfs_datasets_py/logic/autoformal/**"
@@ -94,6 +123,9 @@ on:
       - "ipfs_datasets_py/optimizers/logic_theorem_optimizer/**"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_legal_*.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_cycle_throughput_benchmark.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_summarize_legal_decoder_comparison.py"
+      - "scripts/ops/legal_ir/summarize_legal_decoder_comparison.py"
+      - "scripts/ops/legal_ir/compare_legal_decoder_architectures.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_compiler_system_promotion_gate.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_external_validity_promotion_gate.py"
       - "tests/fixtures/legal_ir/external_expert_benchmark.jsonl"
@@ -103,6 +135,12 @@ on:
       - "tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_inference.py"
       - "scripts/ops/legal_ir/run_incremental_autoencoders.py"
       - "scripts/ops/legal_ir/run_owned_validation.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_daemon_resources.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_resource_operation_deadlines.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_resource_scheduler_lifecycle.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_resource_scheduler_reboot.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_strict_parented_resource_deadlines.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_modal_autoencoder_proof_heads.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_validation_run_resources.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_validation_operator_config.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_validation_binding_setup.py"
@@ -125,11 +163,19 @@ on:
       - "ipfs_datasets_py/logic/common/duckdb_proof_*.py"
       - "tests/fixtures/legal_ir/proof_cache/**"
       - "tests/unit/logic/legal_ir/test_proof_cache.py"
+      - "tests/unit/logic/ir_core/test_claims_protocols.py"
+      - "tests/unit/logic/ir_core/test_canonical_pointer_reuse.py"
       - "tests/unit/logic/legal_ir/test_extended_decompiler.py"
       - "tests/unit/logic/test_duckdb_proof_migration.py"
       - "tests/unit/logic/test_duckdb_proof_store.py"
+      - "tests/unit_tests/logic/hammers/test_proof_cache.py"
+      - "tests/unit_tests/logic/common/test_proof_cache_persistence.py"
+      - "tests/integration/logic/test_duckdb_proof_shadow.py"
+      - "tests/integration/logic/test_duckdb_proof_authority.py"
       - "tests/unit/logic/autoformal/**"
       - "tests/integration/logic/backends/test_kernel_backends.py"
+      - "tests/integration/logic/hammers/test_reconstruction.py"
+      - "tests/integration/logic/hammers/test_itp_frontends.py"
       - "tests/reasoner/test_hybrid_v2_*.py"
       - "tests/reasoner/test_kg_enrichment_adapter.py"
       - "tests/reasoner/test_prover_backend_registry.py"
@@ -338,6 +384,18 @@ jobs:
         - lane: physical-official-dual-view
           group: physical-replay
           shard: 3
+        - lane: physical-nested-definitions
+          group: physical-replay
+          shard: 4
+        - lane: physical-corrected-definitions
+          group: physical-replay
+          shard: 5
+        - lane: physical-superseded-definition
+          group: physical-replay
+          shard: 6
+        - lane: direct-official-history
+          group: physical-replay
+          shard: 7
         - lane: contracts
           group: contracts
           shard: 0
@@ -386,6 +444,21 @@ jobs:
         - lane: admission-worksheets
           group: admission
           shard: 2
+        - lane: admission-release
+          group: admission
+          shard: 3
+        - lane: admission-corrected-definitions
+          group: admission
+          shard: 4
+        - lane: admission-superseded-definition
+          group: admission
+          shard: 5
+        - lane: admission-superseded-training
+          group: admission
+          shard: 6
+        - lane: admission-superseded-heldout
+          group: admission
+          shard: 7
         - lane: cpu-0
           group: cpu
           shard: 0
@@ -440,7 +513,7 @@ jobs:
     - name: Install pinned CPU retrieval test dependency
       run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
     - name: Install the physical replay fixture dependencies
-      if: ${{ matrix.group == 'physical-replay' || matrix.lane == 'admission-worksheets' }}
+      if: ${{ matrix.group == 'contracts' || matrix.group == 'physical-replay' || (matrix.group == 'admission' && matrix.lane != 'admission-evidence') }}
       run: |
         python -m pip install --only-binary=:all: pyarrow==23.0.1 beautifulsoup4==4.14.3
     - name: Restore pinned Lean toolchain
@@ -491,6 +564,25 @@ jobs:
         printf '%s\n' "IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE=$HOME/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake" >> "$GITHUB_ENV"
         printf '%s\n' "IPFS_DATASETS_BOUND_NORM_NATIVE_LAKE=$HOME/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake" >> "$GITHUB_ENV"
       if: ${{ matrix.group == 'native' || matrix.group == 'physical-replay' }}
+    - name: Verify installed Lean and Lake against the pinned release archive
+      if: ${{ matrix.group == 'native' }}
+      env:
+        PYTHONPATH: ${{ github.workspace }}
+      run: |
+        python - <<'LEAN_ARCHIVE_PREFLIGHT'
+        import os
+        from pathlib import Path
+        from tests.unit.logic.autoformal.test_legal_corpus_definition_use_native_v2 import (
+            _bound_norm_installed_tools_from_archive,
+        )
+
+        lake = Path(os.environ["IPFS_DATASETS_BOUND_NORM_NATIVE_LAKE"])
+        if (Path(os.environ["IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE"]) != lake
+                or Path(os.environ["IPFS_DATASETS_LEAN_EXECUTABLE"]) != lake.with_name("lean")):
+            raise SystemExit("native CI executable paths must match the witnessed Lean and Lake")
+        _bound_norm_installed_tools_from_archive(
+            lake, Path(os.environ["IPFS_DATASETS_BOUND_NORM_NATIVE_ARCHIVE"]))
+        LEAN_ARCHIVE_PREFLIGHT
     - name: Run focused proof, cache and storage contracts
       env:
         IPFS_DATASETS_RUN_NATIVE_LEAN: '0'
@@ -498,9 +590,28 @@ jobs:
       run: |
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
           tests/integration/logic/backends/test_kernel_backends.py \
+          tests/integration/logic/hammers/test_reconstruction.py::test_lean_reconstruction_refuses_unbound_input_before_check \
+          tests/integration/logic/hammers/test_reconstruction.py::test_lean_frontend_uses_a_clean_version_probe \
+          tests/integration/logic/hammers/test_reconstruction.py::test_lean_frontend_selects_only_the_instrumented_hole \
+          tests/integration/logic/hammers/test_reconstruction.py::test_lean_reconstruction_requires_bound_diagnostic_evidence \
+          tests/unit/logic/backends/test_process_lifecycle.py \
+          tests/unit/logic/backends/test_process_workspace_guard.py \
           tests/unit/logic/legal_ir/test_proof_cache.py \
+          tests/unit/logic/ir_core/test_claims_protocols.py \
+          tests/unit/logic/ir_core/test_canonical_pointer_reuse.py \
           tests/unit/utils/test_cid_utils.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_storage_capacity.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_daemon_resources.py::test_entered_reservation_uses_only_original_cleanup_grace \
+          tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_daemon_resources.py::test_cleanup_deadline_cannot_leave_a_stopped_lease_renewing \
+          tests/unit/optimizers/logic_theorem_optimizer/test_resource_scheduler_lifecycle.py::test_stopping_auto_renewal_is_local_and_does_not_release_capacity \
+          tests/unit/optimizers/logic_theorem_optimizer/test_resource_scheduler_reboot.py::test_implicit_capacity_change_cannot_replace_idle_policy_or_history \
+          tests/unit/optimizers/logic_theorem_optimizer/test_resource_scheduler_reboot.py::test_implicit_open_creates_and_reuses_the_same_policy \
+          tests/unit/optimizers/logic_theorem_optimizer/test_resource_scheduler_reboot.py::test_explicit_match_only_open_never_reconfigures_idle_state \
+          tests/unit/optimizers/logic_theorem_optimizer/test_resource_scheduler_reboot.py::test_explicit_new_facade_can_reconfigure_idle_pool_and_continue \
+          tests/unit/optimizers/logic_theorem_optimizer/test_resource_operation_deadlines.py::test_child_slot_check_and_admission_have_one_cleanup_identity \
+          tests/unit/optimizers/logic_theorem_optimizer/test_resource_operation_deadlines.py::test_oversize_root_refuses_before_charging_or_enqueuing \
+          tests/unit/optimizers/logic_theorem_optimizer/test_strict_parented_resource_deadlines.py::test_parented_native_wait_retains_full_disk_claim_until_explicit_original_clock_cleanup \
+          tests/unit/optimizers/logic_theorem_optimizer/test_strict_parented_resource_deadlines.py::test_parented_failure_uses_cleanup_grace_without_revoking_consumers \
           tests/unit/optimizers/logic_theorem_optimizer/test_validation_operator_config.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_validation_binding_setup.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_validation_run_resources.py::test_operator_binding_saved_selection_rechecks_live_fixture \
@@ -508,22 +619,30 @@ jobs:
           tests/unit/optimizers/logic_theorem_optimizer/test_validation_run_resources.py::test_first_binding_setup_real_resource_mismatch_refuses_output \
           tests/unit/optimizers/logic_theorem_optimizer/test_validation_run_resources.py::test_first_binding_setup_never_recreates_missing_scheduler \
           tests/unit/optimizers/logic_theorem_optimizer/test_cycle_throughput_benchmark.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_hparam_scheduler.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_inference.py::test_reviewed_inference_v13_source_bound_train_request_is_closed_data \
           tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_external_benchmark.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_summarize_legal_decoder_comparison.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_compiler_system_promotion_gate.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_external_validity_promotion_gate.py \
           tests/unit/logic/autoformal/test_corpus_graph.py \
           tests/unit/logic/autoformal/test_legal_graph_dependencies.py \
           tests/unit/logic/autoformal/test_legal_graph_review.py \
           tests/unit/logic/test_duckdb_proof_migration.py \
-          tests/unit/logic/test_duckdb_proof_store.py::test_exact_verification_cache_interop_bridge \
-          tests/unit/logic/test_duckdb_proof_store.py::test_verification_cache_entry_can_be_put_directly \
-          tests/unit/logic/test_duckdb_proof_store.py::test_advisory_verification_projection_uses_target_status_polarity \
-          tests/unit/logic/test_duckdb_proof_store.py::test_store_put_retains_advisory_candidate_without_proof_authority \
+          tests/unit_tests/logic/hammers/test_proof_cache.py \
+          tests/unit_tests/logic/common/test_proof_cache_persistence.py \
+          tests/unit/logic/test_duckdb_proof_store.py \
+          tests/unit/logic/test_duckdb_proof_coordination.py \
+          tests/integration/logic/test_duckdb_proof_shadow.py \
+          tests/integration/logic/test_duckdb_proof_authority.py \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v2_expected_type_and_dependency_policy \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v3_proof_cache_round_trip_and_exact_reuse_context \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_quoted_identifier_preserves_expected_goal \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_registry_target_matches_only_its_generated_proposition \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_proposal_requires_both_submitted_proofs \
+          --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_proof_policy_learns_on_a_separate_source \
+          --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_cold_cache_proof_policy_same_obligation_and_rendered_length \
+          --deselect tests/integration/logic/backends/test_kernel_backends.py::test_native_constructive_lean_recipe_requires_kernel_acceptance \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_audit_checks_complete_generated_registry \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v3_expected_declaration_distinguishes_namespaced_decoy \
           -q --tb=short --junitxml=legal-autoformal-contracts-junit.xml
@@ -539,6 +658,9 @@ jobs:
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_quoted_identifier_preserves_expected_goal \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_registry_target_matches_only_its_generated_proposition \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_proposal_requires_both_submitted_proofs \
+          tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_proof_policy_learns_on_a_separate_source \
+          tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_cold_cache_proof_policy_same_obligation_and_rendered_length \
+          tests/integration/logic/backends/test_kernel_backends.py::test_native_constructive_lean_recipe_requires_kernel_acceptance \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_audit_checks_complete_generated_registry \
           --basetemp=native-lean-cases \
           -v --tb=short --junitxml=native-lean-v3-junit.xml
@@ -552,6 +674,10 @@ jobs:
             "test_lean_native_quoted_identifier_preserves_expected_goal": 1,
             "test_lean_native_registry_target_matches_only_its_generated_proposition": 1,
             "test_lean_native_proposal_requires_both_submitted_proofs": 1,
+            "test_lean_native_proof_policy_learns_on_a_separate_source": 1,
+            "test_lean_native_cold_cache_proof_policy_same_obligation_and_rendered_length": 1,
+            "test_native_constructive_lean_recipe_requires_kernel_acceptance[proved]": 1,
+            "test_native_constructive_lean_recipe_requires_kernel_acceptance[unsolved]": 1,
             "test_lean_native_audit_checks_complete_generated_registry": 1,
         })
         root = ET.parse("native-lean-v3-junit.xml").getroot()
@@ -566,6 +692,33 @@ jobs:
             raise SystemExit("expected the native Lean declaration, dependency, registry and proposal cases to pass exactly once without skips")
         NATIVE_LEAN_V3_JUNIT
       if: ${{ matrix.group == 'native' }}
+    - name: Run Hammer on the pinned Lean toolchain
+      if: ${{ matrix.group == 'native' }}
+      env:
+        PYTHONPATH: ${{ github.workspace }}
+      run: |
+        set -euo pipefail
+        export PATH="$(dirname "$IPFS_DATASETS_LEAN_EXECUTABLE"):$PATH"
+        test "$(command -v lean)" = "$IPFS_DATASETS_LEAN_EXECUTABLE"
+        python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
+          tests/integration/logic/hammers/test_reconstruction.py::TestLeanReconstructorReal \
+          tests/integration/logic/hammers/test_itp_frontends.py::TestLeanFrontendReal \
+          -q --tb=short --junitxml=native-lean-hammer-junit.xml
+        python - <<'NATIVE_HAMMER_JUNIT'
+        from collections import Counter
+        from xml.etree import ElementTree
+
+        root = ElementTree.parse("native-lean-hammer-junit.xml")
+        rows = list(root.iter("testcase"))
+        expected = {
+            "tests.integration.logic.hammers.test_reconstruction.TestLeanReconstructorReal": 25,
+            "tests.integration.logic.hammers.test_itp_frontends.TestLeanFrontendReal": 6,
+        }
+        if (Counter(row.get("classname") for row in rows) != expected
+                or len({(row.get("classname"), row.get("name")) for row in rows}) != len(rows)
+                or any(item.tag in ("failure", "error", "skipped") for item in root.iter())):
+            raise SystemExit("expected the selected Lean capture and reconstruction cases to pass without skips")
+        NATIVE_HAMMER_JUNIT
     - name: Run the native namespaced Lean declaration regression
       env:
         PYTHONPATH: ${{ github.workspace }}
@@ -598,21 +751,37 @@ jobs:
           tests/unit/logic/autoformal/test_legal_native_ast_preservation.py \
           tests/unit/logic/autoformal/test_legal_native_ast_preservation_native.py \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_native_report_requires_physical_line' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_physical_history_native_selection_keeps_old_domains_disjoint' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_native_v2.py::test_native_report_requires_physical_line' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_exact_module_position_prefixed_lean_diagnostics_are_accepted' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_native_v2.py::test_exact_module_position_prefixed_axiom_messages_are_accepted' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_elaboration_v2.py::test_elaboration_report_requires_physical_line' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_elaboration_v2.py::test_planned_physical_type_capture_binds_exact_kernel_diagnostics' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_kernel_claims_v2.py::test_nested_fol_statement_retains_both_prefixes' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_kernel_claims_v2.py::test_nested_fol_statement_requires_original_definitions_and_depth' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_kernel_claims_v2.py::test_nested_fol_capture_refuses_ambiguous_evidence' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_kernel_claims_v2.py::test_nested_fol_projection_binds_both_signed_definition_sources' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_complete_engineering_build_replays_exact_sources_and_all_modules_without_legal_admission' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_incomplete_or_unqualified_execution_preserves_failed_receipt_and_frozen_project[stderr_axiom]' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_incomplete_or_unqualified_execution_preserves_failed_receipt_and_frozen_project[foreign_location]' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_incomplete_or_unqualified_execution_preserves_failed_receipt_and_frozen_project[inline_separator]' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_incomplete_or_unqualified_execution_preserves_failed_receipt_and_frozen_project[uppercase_contradiction]' \
           'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_binary' \
+          'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_mixed_preservation_binds_the_reviewed_nested_definition_choice' \
+          'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_nested_governing_definition_reaches_source_bound_project_and_consumer' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_elaboration_v2.py::test_checked_release_type_capture_refuses_errors_in_selected_inputs' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_index_v2.py::test_official_index_refuses_changes_to_the_proposed_entry_during_store_io' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_index_v2.py::test_official_index_refuses_a_miss_when_the_selected_key_changes' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_index_v2.py::test_official_index_rechecks_store_acknowledgment_after_readback' \
+          'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_index_v2.py::test_official_index_miss_replays_current_review_inputs' \
+          'tests/unit/logic/autoformal/test_corpus_release_cli.py::test_local_coordinator_syncs_nested_artifact_path' \
+          'tests/unit/logic/autoformal/test_corpus_release_cli.py::test_local_coordinator_retries_unsynced_artifact_parent' \
           'tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_incremental_noncanonical_axioms_never_qualify_for_reuse' \
           'tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_no_change_requires_no_compiler_execution_and_counts_no_fresh_theorems' \
+          'tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_reviewed_incremental_nested_correction_invalidates_both_norms' \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_conditional_reports_preserve_bounded_location_and_claim_rejection \
           tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_incremental_realization_callback_snapshot_covers_report_parser \
+          tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_modal_definition_packets_require_nonphysical_source_bound_source_use \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_bound_norm_archive_witness_matches_both_authenticated_fictional_members \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_bound_norm_archive_witness_refuses_fictional_attacks_before_native_execution \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_bound_norm_archive_digest_refusal_precedes_any_decoder_call \
@@ -642,15 +811,28 @@ jobs:
                 node.tag in {"failure", "error", "skipped"} for node in results.iter()):
             raise SystemExit("expected unique passing preservation and proof-report contracts")
         expected.update({"test_native_report_requires_physical_line": 1,
-                         "test_exact_module_position_prefixed_lean_diagnostics_are_accepted": 1})
+                         "test_exact_module_position_prefixed_lean_diagnostics_are_accepted": 1,
+                         "test_physical_history_native_selection_keeps_old_domains_disjoint": 1,
+                         "test_modal_definition_packets_require_nonphysical_source_bound_source_use": 1})
         cases = [case for case in rows if case.get("classname", "").rsplit(".", 1)[-1] == module]
         observed = Counter(case.get("name", "").split("[", 1)[0] for case in cases)
         outcomes = ("failure", "error", "skipped")
-        if (len(cases) != 25 or len({case.get("name") for case in cases}) != 25
+        if (len(cases) != len({case.get("name") for case in cases})
                 or observed != expected
                 or any(child.tag in outcomes for case in cases for child in case)):
-            raise SystemExit("expected 23 archive contracts and both definition-use report controls to pass without skips")
+            raise SystemExit("expected the exact archive, report and modal selection controls to pass without skips")
         NATIVE_ARCHIVE_CONTRACTS_JUNIT
+      if: ${{ matrix.group == 'contracts' }}
+    - name: Check statutory context and local source census recovery
+      env:
+        IPFS_DATASETS_RUN_NATIVE_LEAN: '0'
+        PYTHONPATH: ${{ github.workspace }}
+      run: |
+        python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
+          tests/unit/logic/autoformal/test_legal_official_markup_context.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_uscode_source_census.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_uscode_archive_reconciliation.py \
+          -q --tb=short --junitxml=legal-source-census-context-junit.xml
       if: ${{ matrix.group == 'contracts' }}
     - name: Run Hammer and proof-feedback trust boundaries
       env:
@@ -659,6 +841,7 @@ jobs:
       run: |
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
           tests/unit/logic/integration/test_hammer.py \
+          tests/unit/logic/integration/test_legal_ir_hammer_pipeline.py \
           tests/unit/logic/integration/test_legal_ir_hammer_translation.py \
           tests/unit/logic/integration/test_legal_ir_proof_feedback.py \
           tests/unit/logic/integration/test_legal_ir_hammer_coverage.py \
@@ -674,6 +857,7 @@ jobs:
           tests/unit_tests/logic/test_phase4_integration.py::TestNativeProofStructuralIdentity \
           tests/unit/logic/integration/test_trusted_feedback_weight_updates.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_proof_feedback_replay.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_modal_autoencoder_proof_heads.py \
           -q --tb=short --junitxml=legal-proof-feedback-trust-junit.xml
       if: ${{ matrix.group == 'contracts' }}
     - name: Run source-withheld surface cycle and canonical regressions
@@ -683,9 +867,12 @@ jobs:
       run: |
         python -m pytest -c /dev/null --noconftest \
           tests/unit/logic/legal_ir/test_extended_decompiler.py \
+          tests/unit/logic/legal_ir/test_canonical_decoder_preflight.py \
+          tests/unit/logic/legal_ir/test_canonical_span_decoder.py \
           tests/unit/logic/legal_ir/test_canonical_compiler.py \
           tests/unit/logic/legal_ir/test_semantic_recompilation_gate.py \
           tests/integration/logic/test_canonical_semantic_roundtrip.py \
+          tests/unit/logic/formalization/autoencoder/test_alignment_richer_evaluation.py::test_reference_scoring_refuses_resealed_reparse_for_another_request \
           tests/unit/logic/legal_ir/test_canonical_decompiler.py \
           tests/unit/logic/legal_ir/test_canonical_decompiler_reconstruction.py \
           tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py \
@@ -694,6 +881,15 @@ jobs:
           tests/unit/logic/test_deontic_ir.py \
           tests/unit/logic/test_deontic_reference_readiness_integration.py \
           tests/unit/logic/test_temporal_constraint_inventory.py \
+          tests/unit/logic/test_family_qualification.py \
+          tests/unit/logic/test_deontic_formula_omission_integration.py \
+          tests/unit/logic/test_deontic_formula_omission_readiness.py \
+          tests/unit/logic/test_deontic_procedure_decoder_overlap.py \
+          tests/unit_tests/logic/deontic/test_deontic_formula_builder.py \
+          tests/unit_tests/logic/deontic/test_deontic_exports.py \
+          tests/unit_tests/logic/deontic/test_deontic_decoder.py \
+          tests/unit/logic/formalization/autoencoder/test_alignment_richer_experiment.py::test_foreign_construction_cannot_score_as_the_selected_panel_input \
+          tests/unit/logic/formalization/autoencoder/test_alignment_richer_experiment.py::test_retained_construction_alias_cannot_change_a_later_panel_score \
           tests/unit_tests/logic/deontic/test_legal_norm_ir.py \
           tests/unit/logic/formalization/autoencoder/test_ir_legal_text_roundtrip.py \
           -q --tb=short --junitxml=legal-source-withheld-cycle-junit.xml
@@ -1001,10 +1197,19 @@ jobs:
         PYTHONPATH: ${{ github.workspace }}
         ADMISSION_SHARD: ${{ matrix.shard }}
       run: |
+        # Share the exact selectors so each expensive source replay runs in only one job.
+        corrected_bindings=(
+          tests/unit/optimizers/logic_theorem_optimizer/test_legal_span_consumer_binding.py::test_governing_ir_invalidates_the_signed_component_without_invalidating_signatures
+          tests/unit/optimizers/logic_theorem_optimizer/test_legal_span_consumer_binding.py::test_corrected_governing_ir_requires_fresh_binding_for_both_unchanged_norms
+        )
+        consumer=tests/unit/optimizers/logic_theorem_optimizer/test_legal_span_consumer_binding.py::test_reviewed_nested_source_rechecks_governing_dependency
+        training="${consumer}[training]"
+        heldout="${consumer}[heldout_evaluation]"
         case "$ADMISSION_SHARD" in
           0)
             tests=(
               tests/unit/optimizers/logic_theorem_optimizer/test_legal_span_consumer_binding.py
+              "${corrected_bindings[@]/#/--deselect=}" "--deselect=$training" "--deselect=$heldout"
             )
             ;;
           1)
@@ -1032,11 +1237,40 @@ jobs:
               tests/unit/logic/autoformal/test_legal_norm_interpretation_review_v1.py::test_documentary_parent_review_retains_full_physical_closure
               tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_parent_content_blank_worksheet_retains_all_fourteen_original_slots
               tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_parent_worksheet_checks_producer_after_final_encoding
+              tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_mixed_parent_responses_and_collections_keep_both_candidates_pending
+              tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_mixed_parent_response_refuses_candidate_and_evidence_substitution
+              tests/unit/logic/autoformal/test_legal_norm_content_responses_v1.py::test_mixed_parent_empty_collection_retains_documentary_requirements
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_closure_requires_exact_reviewed_source_version_bytes
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_refuses_hf_graph_different_from_independently_reviewed_graph
               tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_reviewed_hf_graph_allows_optional_legal_id
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_refuses_viewer_text_different_from_reviewed_law
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_viewer_corpus_may_include_unselected_sources
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_joins_viewer_id_to_payload_before_selecting
             )
             ;;
+          3)
+            tests=(
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_replay_requires_the_reviewed_hf_graph_and_law
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_closure_shared_reviewed_sources_span_coordinates_and_complete_entity_graph
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_mixed_physical_closure_v3_replays_complete_signed_three_cache_component
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_closure_v3_replays_complete_mixed_component_without_release_authority
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_shared_lawrow_v3_replays_two_rows_three_units_and_complete_caches
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_replay_requires_alias_of_the_selected_law_row
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_nested_definition_requires_exact_entity_coverage
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_release_refuses_reviewed_source_from_a_different_release
+              tests/unit/logic/autoformal/test_corpus_release_cli.py::test_physical_v4_binds_fictional_reviewed_provision_alias_to_law_row
+              tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_nested_definition_packets_require_source_bound_domain
+              tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_source_bound_nested_lean_expands_both_reviewed_definitions
+            )
+            ;;
+          4)
+            tests=(
+              tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_source_bound_nested_receipt_refuses_resigned_governing_correction
+            )
+            ;;
+          5) tests=("${corrected_bindings[@]}") ;;
+          6) tests=("$training") ;;
+          7) tests=("$heldout") ;;
           *)
             printf 'Unknown semantic admission shard: %s\n' "$ADMISSION_SHARD" >&2
             exit 2
@@ -1093,7 +1327,7 @@ jobs:
             raise SystemExit("expected all selected installed Lean preservation and whole-norm cases to pass exactly once")
         WHOLE_NORM_JUNIT
       if: ${{ matrix.group == 'native' }}
-    - name: Run one installed Lean physical replay control
+    - name: Run one installed Lean source replay control
       if: ${{ matrix.group == 'physical-replay' }}
       env:
         PYTHONPATH: ${{ github.workspace }}
@@ -1106,6 +1340,10 @@ jobs:
           1) EXPECTED_REPLAY_TEST='test_reviewed_physical_native_refuses_changed_release_pins[review-policy]' ;;
           2) EXPECTED_REPLAY_TEST='test_reviewed_physical_native_refuses_changed_release_pins[compiled-artifact]' ;;
           3) EXPECTED_REPLAY_TEST=test_reviewed_official_dual_view_installed_native_checks_both_definition_uses ;;
+          4) EXPECTED_REPLAY_TEST=test_source_bound_nested_installed_lean_checks_all40_with_current_review ;;
+          5) EXPECTED_REPLAY_TEST=test_source_bound_corrected_nested_installed_lean_checks_current_review ;;
+          6) EXPECTED_REPLAY_TEST=test_source_bound_nested_installed_lean_rechecks_governing_dependency ;;
+          7) EXPECTED_REPLAY_TEST=test_direct_official_source_bound_installed_lean_checks_both_distinct_uses ;;
           *) printf 'Unknown physical replay shard: %s\n' "$PHYSICAL_REPLAY_SHARD" >&2
              exit 2 ;;
         esac
@@ -1126,19 +1364,39 @@ jobs:
                 child.tag in {"failure", "error", "skipped"} for case in cases for child in case):
             raise SystemExit("expected the exact selected installed Lean replay case to pass once")
 
+        shard = os.environ["PHYSICAL_REPLAY_SHARD"]
+        nested = shard in {"4", "5", "6"}
+        direct = shard == "7"
+        directory = "actual-source-bound-realization" if nested or direct else "original-request-bound-physical-build"
         receipts = [
-            path for path in Path("physical-native-replay-cases").glob("*/original-request-bound-physical-build/build-receipt.json")
+            path for path in Path("physical-native-replay-cases").glob(f"*/{directory}/build-receipt.json")
             if path.resolve() == path.absolute()
         ]
         if len(receipts) != 1:
-            raise SystemExit("expected one retained physical replay build receipt")
+            raise SystemExit("expected one retained source replay build receipt")
         raw = receipts[0].read_bytes()
         receipt = json.loads(raw)
         axiom_lists = receipt["theorem_axiom_dependencies"]
         if (receipt["backend_executed"] is not True or receipt["build_passed"] is not True
-                or receipt["returncode"] != 0 or receipt["workspace_cleaned"] is not True
-                or len(axiom_lists) != 30 or any(axioms != [] for axioms in axiom_lists.values())):
-            raise SystemExit("expected one closed native build with 30 conditional obligations")
+                or type(receipt["returncode"]) is not int or receipt["returncode"] != 0
+                or receipt["workspace_cleaned"] is not True
+                or len(axiom_lists) != (40 if nested else 30)
+                or any(axioms != [] for axioms in axiom_lists.values())):
+            raise SystemExit("expected the full selected native build with empty axiom dependencies")
+        if nested and (receipt["definition_application_profile"] != "nested-whole-norm-definition-expansion/v1"
+                       or len(receipt["compiled_modules"]) != 11
+                       or len(receipt["definition_application_obligations"]) != 6):
+            raise SystemExit("expected both reviewed definitions and all three conditional expansions")
+        if direct:
+            uses = receipt["definition_applications"]
+            if (receipt["schema"] != "legal-reviewed-source-bound-definition-realization-native-build/v2"
+                    or receipt["instance_identity_profile"] != "reviewed-source-use/v1"
+                    or receipt["definition_application_profile"] != "whole-norm-definition-expansion/v1"
+                    or len(receipt["compiled_modules"]) != 10
+                    or len(receipt["definition_application_obligations"]) != 4
+                    or len(uses) != 2 or len({item["unit_id"] for item in uses}) != 2
+                    or len({item["definition_unit_id"] for item in uses}) != 1):
+                raise SystemExit("expected one source definition applied to two distinct reviewed uses")
         with open("physical-native-replay-build-receipt.json", "xb") as stream:
             stream.write(raw)
         PHYSICAL_REPLAY_JUNIT
@@ -1151,16 +1409,23 @@ jobs:
         path: |
           native-lean-v3-result.json
           native-lean-cases/**/native-lean-proof-cache-v3.json
+          native-lean-cases/**/native-cold-cache-proof-policy.json
+          native-lean-cases/**/proof-policy.json
           native-lean-cases/**/commands.jsonl
           native-lean-cases/**/quoted-identifier-expected-goal-outcome.json
           native-lean-v3-junit.xml
+          native-lean-hammer-junit.xml
           native-lean-namespaced-result.json
           native-lean-namespaced-junit.xml
           legal-autoformal-contracts-junit.xml
           legal-preservation-contracts-junit.xml
+          legal-source-census-context-junit.xml
           native-preservation-junit.xml
           physical-native-replay-junit.xml
           physical-native-replay-build-receipt.json
+          physical-native-replay-cases/**/checked-source-bound-component.json
+          physical-native-replay-cases/**/nested-fol-type/**
+          physical-native-replay-cases/**/nested-fol-kernel-replay/**
           legal-reviewed-retrieval-junit.xml
           legal-reviewed-parent-route-junit.xml
           legal-reviewed-admission-junit.xml

@@ -932,6 +932,87 @@ def test_reviewed_v4_whole_context_pair_review_preserves_five_labels_and_no_lega
         expected_receipt_sha256=subject._digest(report), **options) == report
 
 
+@pytest.mark.parametrize("version", ["v2", "v4"])
+def test_reviewed_pair_masks_refuse_conflicting_labels_for_exact_endpoint_aliases(request, version):
+    case = reviewed_pair_clone_v2(request.getfixturevalue("reviewed_pair_case_" + version))
+    body = case["preparation_inputs"]["body"]
+    first, alias = body["formal_endpoints"][:2]
+    assert first["id"] != alias["id"]
+    for key in ("source_sha256", "formal_view_sha256", "context_sha256", "vector_sha256"):
+        assert first[key] == alias[key]
+    first_pair, conflicting_pair = body["pairs"][:2]
+    assert first_pair["left_id"] == conflicting_pair["left_id"]
+    assert (first_pair["relation"], conflicting_pair["relation"]) == ("corresponding", "equivalent")
+    conflicting_pair["relation"] = "incompatible"
+    # Keep positive coverage for the second formal lane row even after the change.
+    replacement = body["pairs"][len(body["formal_endpoints"]) + 1]
+    replacement.update(relation="corresponding", evidence_refs=deepcopy(first_pair["evidence_refs"]))
+    _refresh_reviewed_pair_ledger(case, version)
+
+    compile_masks = getattr(subject, "compile_reviewed_train_relation_masks_" + version)
+    args, inputs = reviewed_mask_arguments_v2(case)
+    report = compile_masks(*args, **inputs)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert report["reviewed_objective_mask_ready"] is False
+    assert "conflicting_objective_labels_for_exact_scoped_endpoint_pair" in report["objective_blockers"]
+    assert not any(map(any, report["objective_positive_mask"]))
+    assert not any(map(any, report["objective_permitted_negative_mask"]))
+
+
+@pytest.mark.parametrize("jurisdiction", ["matching", "contradictory", "omitted"])
+def test_reviewed_v4_train_requires_consistent_declared_split_jurisdiction(
+        reviewed_pair_case_v4, jurisdiction):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    case = reviewed_pair_clone_v2(reviewed_pair_case_v4)
+    inputs = case["preparation_inputs"]
+    body = inputs["body"]
+    jurisdictions = {row["id"]: row["jurisdiction"]
+                     for row in case["preparation"]["source_endpoints"]}
+    samples = [{
+        "sample_id": endpoint["split_sample_id"],
+        "lineage_group_id": endpoint["exposure_group"],
+        "source_text": row["input"]["source_text"],
+        "jurisdiction": jurisdictions[endpoint["id"]],
+    } for endpoint, row in zip(body["source_endpoints"], inputs["source_lane"]["rows"], strict=True)]
+    holdout = tuple(sorted(set(jurisdictions.values()))) if jurisdiction != "matching" else ()
+    config = splits.LegalIREvalSplitConfig(
+        train_ratio=1.0, validation_ratio=0, canary_ratio=0, holdout_ratio=0,
+        statute_family_ratio=0, jurisdiction_ratio=0, temporal_ratio=0,
+        jurisdiction_holdout_values=holdout,
+    )
+    truthful = splits.build_legal_ir_eval_splits(samples, config)
+    if jurisdiction != "matching":
+        assert set(truthful.assignments.values()) == {"jurisdiction"}
+        for sample in samples:
+            if jurisdiction == "omitted":
+                sample.pop("jurisdiction")
+            else:
+                sample["jurisdiction"] = "fixture:foreign-jurisdiction"
+    manifest = splits.build_legal_ir_eval_splits(samples, config)
+    assert set(manifest.assignments.values()) == {"train"}
+    assert manifest.config_digest == truthful.config_digest
+
+    split = manifest.to_dict()
+    split_pin = subject._digest(split)
+    inputs.update(split_manifest=split, expected_split_manifest_sha256=split_pin)
+    body["split_manifest_sha256"] = split_pin
+    split_id = body["ledger_id"] + ":split"
+    split_artifact = next(row for row in inputs["dependency_manifest"]["artifacts"]
+                          if row["artifact_id"] == split_id)
+    split_artifact["artifact_sha256"] = split_pin
+    case["observed_artifacts"][split_id] = split_pin
+    if jurisdiction != "matching":
+        with pytest.raises(ValueError, match="split jurisdiction missing or differs from reviewed endpoint"):
+            _refresh_reviewed_pair_ledger(case, "v4")
+    else:
+        _refresh_reviewed_pair_ledger(case, "v4")
+        report = reviewed_mask_compile_v4(case)
+        assert report["reviewed_objective_mask_ready"] is True
+        assert report["objective_positive_mask"] == case["expected_positive_mask"]
+        assert report["controlling_authority"] is False
+
+
 def test_reviewed_v4_does_not_fall_through_legacy_pair_validation(reviewed_pair_case_v4, monkeypatch):
     def deny(*args, **kwargs):
         raise AssertionError("legacy pair validation cannot authorize V4")

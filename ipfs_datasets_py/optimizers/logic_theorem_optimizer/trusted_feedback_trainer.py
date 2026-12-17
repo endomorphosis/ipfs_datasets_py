@@ -27,6 +27,9 @@ from typing import Any, Final, Optional
 from ...logic.integration.reasoning.legal_ir_learned_guidance import (
     TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION,
     TrustedFeedbackAblationEvidence,
+    _measured_feedback_benefit,
+    _measured_feedback_guards,
+    _trusted_feedback_sample_ids,
 )
 from ...logic.integration.reasoning.legal_ir_proof_feedback import (
     LEGAL_IR_PROOF_FEEDBACK_SCHEMA_VERSION,
@@ -247,11 +250,8 @@ class TrustedFeedbackTrainer:
         step = self.config.learning_rate if learning_rate is None else float(learning_rate)
         if not math.isfinite(step) or step < 0.0 or step > self.config.maximum_learning_rate:
             raise ValueError("learning_rate is outside the trusted-feedback bound")
-        ablation, ablation_allowed = _ablation_gate(ablation_evidence)
-        holdout_ids = {str(value) for value in ablation.get("heldout_sample_ids", ()) if str(value)}
-        ablation_train_ids = {
-            str(value) for value in ablation.get("training_sample_ids", ()) if str(value)
-        }
+        ablation, holdout_ids, ablation_train_ids = _ablation_gate(ablation_evidence)
+        checked_state = ablation.get("baseline_state_sha256") if self.config.require_ablation else None
         counts = {
             "applied_count": 0,
             "duplicate_count": 0,
@@ -319,7 +319,7 @@ class TrustedFeedbackTrainer:
                     block("missing_sample_count", "referenced_sample_missing")
                     continue
                 partition = _partition(item, proof_record, guard_layers=guard_layers)
-                if partition == ProofFeedbackPartition.HOLDOUT.value or sample_id in holdout_ids:
+                if partition == ProofFeedbackPartition.HOLDOUT.value or sample_id in (holdout_ids or ()):
                     counts["holdout_count"] += 1
                     block("guardrail_blocked_count", "holdout_feedback_isolation")
                     continue
@@ -346,16 +346,16 @@ class TrustedFeedbackTrainer:
                 if not enabled:
                     block("guardrail_blocked_count", "production_weight_writes_disabled")
                     continue
-                if self.config.require_ablation and not ablation_allowed:
+                if holdout_ids is None:
                     block("guardrail_blocked_count", "heldout_ablation_not_passed")
                     continue
-                if (
-                    self.config.require_ablation
-                    and ablation_train_ids
-                    and sample_id not in ablation_train_ids
-                ):
-                    block("guardrail_blocked_count", "sample_not_covered_by_ablation")
-                    continue
+                if self.config.require_ablation:
+                    if ablation_train_ids is None:
+                        block("guardrail_blocked_count", "heldout_ablation_not_passed")
+                        continue
+                    if sample_id not in ablation_train_ids:
+                        block("guardrail_blocked_count", "sample_not_covered_by_ablation")
+                        continue
                 if step <= 0.0:
                     block("guardrail_blocked_count", "learning_rate_disabled")
                     continue
@@ -370,13 +370,26 @@ class TrustedFeedbackTrainer:
                     if feedback_id in self.autoencoder.state.applied_leanstral_guidance_ids:
                         block("duplicate_count", "duplicate_feedback")
                         continue
-                    snapshot = self.autoencoder.state.copy()
+                    # Compare under exclusive state ownership. Later rows may
+                    # follow only the committed updates from this same batch.
+                    if (checked_state is not None
+                            and self.autoencoder.state.generalizable_copy().state_identity() != checked_state):
+                        block("guardrail_blocked_count", "heldout_ablation_not_passed")
+                        continue
                     sample = samples_by_id[sample_id]
+                    if (
+                        proof_record is None
+                        and self.config.require_ablation
+                        and not _feedback_sample_matches(sample_id, sample, (item, *guard_layers))
+                    ):
+                        block("guardrail_blocked_count", "ablation_sample_identity_mismatch")
+                        continue
+                    snapshot = self.autoencoder.state.copy()
                     if proof_record is not None:
                         bound_sample_id = (target.sample_id if type(target) is ProofFeedbackTrainingTarget
                                            else proof_record.obligation_id)
                         if (sample_id != bound_sample_id
-                                or not _proof_feedback_sample_matches(sample_id, sample, (item, *guard_layers))):
+                                or not _feedback_sample_matches(sample_id, sample, (item, *guard_layers))):
                             block("guardrail_blocked_count", "proof_feedback_sample_mismatch")
                             continue
                         if type(target) is not ProofFeedbackTrainingTarget or not target.matches(proof_record):
@@ -426,7 +439,10 @@ class TrustedFeedbackTrainer:
                     ):
                         block("guardrail_blocked_count", "proof_feedback_current_target_mismatch")
                         continue
+                    next_state = (self.autoencoder.state.generalizable_copy().state_identity()
+                                  if checked_state is not None else None)
                     transaction.commit()
+                    checked_state = next_state
                 except Exception:
                     if transaction is not None and not transaction.active:
                         # A closing error after ownership was released cannot
@@ -686,7 +702,11 @@ def _normalize_feedback(
         else:
             item = {str(key): child for key, child in value.items()}
             raw_record = item.pop("proof_feedback_record", None)
-        nested = item.get("guidance") or item.get("feedback")
+        guidance, feedback = item.get("guidance"), item.get("feedback")
+        if isinstance(guidance, Mapping) and isinstance(feedback, Mapping) and guidance and feedback:
+            # One atomic update must have a single nested learning payload.
+            return {}, None, ()
+        nested = guidance or feedback
         if isinstance(nested, Mapping):
             envelope = item
             item = {str(key): child for key, child in nested.items()}
@@ -770,7 +790,7 @@ def _feedback_id(
 _FEEDBACK_SAMPLE_ID_FIELDS = ("sample_id", "training_sample_id", "legal_sample_id")
 
 
-def _proof_feedback_sample_matches(
+def _feedback_sample_matches(
     selected_id: str,
     sample: Any,
     layers: Sequence[Mapping[str, Any]],
@@ -989,42 +1009,100 @@ def _atom(value: Any) -> str:
     return "_".join(str(value or "").strip().lower().replace("-", "_").split())
 
 
+def _holdout_labels_agree(payload: Mapping[str, Any]) -> bool:
+    holdout = payload.get("holdout_id")
+    return type(holdout) is str and all(
+        type(payload[key]) is str and payload[key] == holdout
+        for key in ("canary_id", "baseline_holdout_id", "candidate_holdout_id")
+        if key in payload
+    )
+
+
 def _ablation_gate(
     evidence: TrustedFeedbackAblationEvidence | Mapping[str, Any] | None,
-) -> tuple[dict[str, Any], bool]:
+) -> tuple[dict[str, Any], frozenset[str] | None, frozenset[str] | None]:
+    """Return the retained evidence, forbidden holdout IDs and approved TRAIN IDs."""
     if evidence is None:
-        return {}, False
+        return {}, frozenset(), None
+    # The experiment owner imports this trainer for its isolated control arms.
+    from .proof_feedback_ablation import ProofFeedbackAblationReport, _causal_measurements_match
+
     payload = (
         evidence.to_dict()
-        if isinstance(evidence, TrustedFeedbackAblationEvidence)
+        if isinstance(evidence, (TrustedFeedbackAblationEvidence, ProofFeedbackAblationReport))
         else dict(evidence)
     )
-    if str(payload.get("schema_version") or "") != TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION:
-        return _json_ready(payload), False
-    try:
-        improvement = float(payload.get("heldout_improvement"))
-        minimum = float(payload.get("minimum_improvement"))
-    except (TypeError, ValueError):
-        return _json_ready(payload), False
-    heldout_ids = {str(value) for value in payload.get("heldout_sample_ids", ()) if str(value)}
-    training_ids = {str(value) for value in payload.get("training_sample_ids", ()) if str(value)}
+    heldout_ids = _trusted_feedback_sample_ids(payload.get("heldout_sample_ids", ()))
+    training_ids = _trusted_feedback_sample_ids(payload.get("training_sample_ids", ()))
+    retained = _json_ready(payload)
+    if (
+        payload.get("schema_version") != TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION
+        or not (_holdout_labels_agree(payload) and heldout_ids and training_ids)
+        or not training_ids.isdisjoint(heldout_ids)
+    ):
+        return retained, heldout_ids, None
+    if not _measured_feedback_guards(
+        payload.get("ablation_id"), payload.get("holdout_id"), payload.get("primary_metric"),
+        payload.get("metric_deltas"), payload.get("metric_tolerance", 0.0),
+        payload.get("block_reasons"),
+    ):
+        return retained, heldout_ids, None
+    if not _measured_feedback_benefit(
+        payload.get("primary_metric"), payload.get("baseline_primary_value"),
+        payload.get("candidate_primary_value"), payload.get("heldout_improvement"),
+        payload.get("minimum_improvement"), payload.get("metric_deltas", {}),
+    ):
+        return retained, heldout_ids, None
+    # Replay any offered trial measurements instead of reducing a damaged
+    # causal report to a standalone aggregate.
+    if any(name in payload for name in (
+        "report_schema_version", "arm_results", "arms", "repeat_control_margins",
+        "baseline_state_sha256", "per_family_deltas",
+    )):
+        if ("trusted_feedback_ablation_evidence" not in retained
+                or not _causal_measurements_match(retained)):
+            return retained, heldout_ids, None
+    # Rich causal reports also carry the legacy evidence projection.
+    if "trusted_feedback_ablation_evidence" in payload:
+        nested = payload["trusted_feedback_ablation_evidence"]
+        if (
+            not isinstance(nested, Mapping)
+            or not _holdout_labels_agree(nested)
+            or nested.get("holdout_id") != payload.get("holdout_id")
+            or _trusted_feedback_sample_ids(nested.get("training_sample_ids")) != training_ids
+            or _trusted_feedback_sample_ids(nested.get("heldout_sample_ids")) != heldout_ids
+        ):
+            return retained, heldout_ids, None
+        fields = (
+            "ablation_id", "schema_version", "primary_metric", "baseline_primary_value",
+            "candidate_primary_value", "heldout_improvement", "minimum_improvement",
+            "metric_deltas", "fixed_sample_set", "holdout_isolated", "source_copy_guard_passed",
+            "symbolic_validity_guard_passed", "metric_guardrails_passed", "block_reasons",
+            "heldout_benefit", "production_writes_allowed", "status",
+        )
+        if "metric_tolerance" in payload or "metric_tolerance" in nested:
+            fields += ("metric_tolerance",)
+        if not all(key in nested and key in payload for key in fields):
+            return retained, heldout_ids, None
+        projected = retained["trusted_feedback_ablation_evidence"]
+        if proof_feedback_content_digest({key: retained[key] for key in fields}) != (
+            proof_feedback_content_digest({key: projected[key] for key in fields})
+        ):
+            return retained, heldout_ids, None
     recomputed = (
-        bool(payload.get("holdout_id"))
-        and bool(heldout_ids)
-        and not heldout_ids.intersection(training_ids)
-        and _truth(payload.get("fixed_sample_set")) is True
-        and _truth(payload.get("holdout_isolated")) is True
-        and math.isfinite(improvement)
-        and math.isfinite(minimum)
-        and improvement > 0.0
-        and improvement >= max(0.0, minimum)
-        and _truth(payload.get("source_copy_guard_passed")) is True
-        and _truth(payload.get("symbolic_validity_guard_passed")) is True
-        and _truth(payload.get("metric_guardrails_passed")) is True
+        payload.get("fixed_sample_set") is True
+        and payload.get("holdout_isolated") is True
+        and payload.get("source_copy_guard_passed") is True
+        and payload.get("symbolic_validity_guard_passed") is True
+        and payload.get("metric_guardrails_passed") is True
         and not payload.get("block_reasons")
+        and payload.get("production_writes_allowed", True) is True
+        and payload.get("production_weight_writes_allowed", True) is True
+        and payload.get("heldout_benefit", True) is True
+        and payload.get("status", "passed") == "passed"
     )
     # Never trust a serialized convenience boolean without recomputing the gate.
-    return _json_ready(payload), bool(recomputed)
+    return retained, heldout_ids, training_ids if recomputed else None
 
 
 def _json_ready(value: Any) -> Any:

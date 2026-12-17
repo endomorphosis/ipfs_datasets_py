@@ -892,6 +892,11 @@ class ReviewedLegalJointRetriever:
         _require(len(_raw(payload)) <= MAX_BYTES, "bounded source-only query payload required")
         frozen = copy.deepcopy(payload)
         query_input_sha256 = checkpoint_digest(frozen)
+        _require(type(preparation_inputs) is dict, "explicit reviewed query split inputs required")
+        split_pin = preparation_inputs.get("expected_split_manifest_sha256")
+        split_view = copy.deepcopy(preparation_inputs.get("split_manifest"))
+        _require(type(split_view) is dict and lanes._digest(split_view) == split_pin,
+                 "query split view differs from the independently selected manifest")
         self._integrity()
         lane = frozen["query_source_lane"]
         lane_check = lanes.validate_lane_bundle(lane, expected_bindings=frozen["expected_query_lane_bindings"])
@@ -910,7 +915,14 @@ class ReviewedLegalJointRetriever:
             at_time_utc=at_time_utc, observed_artifact_sha256s=observed_artifact_sha256s,
             observed_pins=observed_pins, evidence_artifacts=evidence_artifacts,
             current_endpoint_observations=current_endpoint_observations)
-        current = compile_masks(preparation, registry, policy, reviews, **replay)
+        # Admit the exact split used below to rank the query. A validator
+        # callback may restore or replace both live fields before this call.
+        ranking_inputs = dict(
+            preparation_inputs, split_manifest=split_view, expected_split_manifest_sha256=split_pin,
+        )
+        current = compile_masks(
+            preparation, registry, policy, reviews, **dict(replay, preparation_inputs=ranking_inputs),
+        )
         common = dict(schema="legal-joint-retrieval-result/" + version, purpose="structural_contrastive_training_examples",
             checkpoint_sha256=self._checkpoint_sha256,
             historical_training_handoff_sha256=self._checkpoint["training_handoff_sha256"],
@@ -964,8 +976,11 @@ class ReviewedLegalJointRetriever:
                 "matched_term_bonus":0.05, "score_decimal_places":6,
                 "max_document_bytes":2*1024*1024, "max_token_comparisons":4_000_000,
                 "truncation_permitted":False, "legal_applicability_verified":False}
-        manifest = splits.LegalIRSplitManifest.from_mapping(preparation_inputs["split_manifest"])
+        manifest = splits.LegalIRSplitManifest.from_mapping(split_view)
         _require(splits.validate_legal_ir_eval_splits(manifest).passed, "current source population has split leakage")
+        replay_fingerprints = any(field in manifest.metadata for field in (
+            "near_duplicate_jaccard_threshold", "campaign_split_profile", "unicode_data_version",
+        ))
         examples = {example.sample_id: example for example in manifest.examples}
         queries, ids = [], set()
         _require(len(lane["rows"]) == len(frozen["query_rows"]), "complete ordered query lane required")
@@ -977,9 +992,16 @@ class ReviewedLegalJointRetriever:
             ids.add(identifier)
             text = _text(query["source_text"], "query source text", 262144)
             sample = examples.get(query["split_sample_id"])
-            _require(sample is not None and sample.content_hash == splits._content_hash(text)
+            if replay_fingerprints:
+                content_hash, fingerprint = splits.legal_ir_split_source_fingerprint(text, metadata=manifest.metadata)
+            else:
+                content_hash = splits._content_hash(text)
+            _require(sample is not None and sample.content_hash == content_hash
                      and sample.lineage_group_id and manifest.assignments[sample.sample_id] == expected_query_split,
                      "query source/exposure identity or declared held-out split differs")
+            if replay_fingerprints:
+                _require(sample.token_fingerprint == fingerprint,
+                         "query source fingerprint differs from split population")
             _require(row["input"]["source_text"] == text and row["input"]["context"] == {
                 "role": "none_required", "text": "", "bindings": {}, "sha256": hashlib.sha256(b"").hexdigest()},
                 "query input cannot carry hidden target or undeclared context")
@@ -1064,9 +1086,24 @@ class ReviewedLegalJointRetriever:
                         ranked = sorted(range(len(eligible)), key=lambda i: (-float(similarities[i]), endpoints[eligible[i]]["id"]))
                 selected = ranked[:top_k]
                 scores = [lexical_scores[i] if mode == "lexical" else float(similarities[i]) for i in selected]
-                weights = (torch.full((top_k,), 1/top_k, device="cpu") if mode == "random" else
-                    torch.softmax(torch.tensor(scores, dtype=torch.float32, device="cpu") /
-                        self._checkpoint["config"]["temperature"], dim=0))
+                if mode == "random":
+                    weights = torch.full((top_k,), 1/top_k, device="cpu")
+                else:
+                    temperature = self._checkpoint["config"]["temperature"]
+                    logits = None
+                    if temperature >= torch.finfo(torch.float32).tiny:
+                        logits = torch.tensor(scores, dtype=torch.float32, device="cpu") / temperature
+                    if logits is None or not bool(torch.isfinite(logits).all()):
+                        _require(all(math.isfinite(score) for score in scores),
+                                 "finite reviewed retrieval scores required")
+                        # Center before scaling so the best score has a zero logit.
+                        # Python division keeps temperatures below float32's range nonzero.
+                        best_score = max(scores)
+                        logits = torch.tensor(
+                            [(score - best_score) / temperature for score in scores],
+                            dtype=torch.float32, device="cpu",
+                        )
+                    weights = torch.softmax(logits, dim=0)
                 context = (formal[selected] * weights[:, None]).sum(dim=0).tolist()
             chosen = [endpoints[eligible[i]] for i in selected]
             results.append({"id": query["id"], "source_sha256": raw_source_sha256, "status": "retrieved",
@@ -1087,7 +1124,12 @@ class ReviewedLegalJointRetriever:
         self._integrity()
         return {**common, **({"lexical_profile":lexical_profile} if lexical_profile is not None else {}),
             "status": "retrieval_completed", "rows": results, "mode": mode,
-            "current_index_differs_from_training": current["body_sha256"] != history["body_sha256"],
+            # The same pair body can carry newly reviewed endpoint admissions
+            # when a governing definition changes outside the ranked rows.
+            "current_index_differs_from_training": (
+                current["body_sha256"] != history["body_sha256"]
+                or current["ordered_endpoint_sha256"] != history.get("ordered_endpoint_sha256")
+            ),
             "query_input_sha256": query_input_sha256, "query_lane_bundle_sha256": lane_check["bundle_sha256"],
             "query_split_guard_verified": True, "query_source_runtime_computation_proven": False,
             "query_target_access": False, "training_target_exemplars_accessed": True,
