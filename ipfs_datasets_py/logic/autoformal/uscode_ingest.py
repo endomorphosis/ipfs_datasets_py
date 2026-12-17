@@ -734,6 +734,127 @@ def validate_uscode_source_coordinates(
         raise USCodeSourceCoordinatesError("complete source-coordinate replay differs")
 
 
+def _occurrence_span_selectors(document, *, release_id, shard_sha256):
+    # One document and no query, so retrieval order and scores never enter a span ID.
+    report = inventory_uscode_source_coordinates([document], release_id=release_id)
+    commitment = uscode_source_coordinates_sha256(report)
+    selectors = [{
+        "entry_cid": document["entry_cid"], "shard_sha256": shard_sha256,
+        "coordinate_report_sha256": commitment, "source_span_id": span["source_span_id"],
+        "source_text_sha256": span["source_text_sha256"],
+    } for span in report["spans"]]
+    return report, selectors
+
+
+def uscode_occurrence_span_selectors(hit: dict[str, Any]) -> tuple[dict, list[dict]]:
+    """Describe exact spans in one direct-layout hit, without trusting its contents.
+
+    The second result is parallel to report['spans']. Keep each desired
+    selector intact. Materialization independently regenerates it from the
+    pinned physical row. This description alone authorizes no operation.
+    """
+    if type(hit) is not dict or hit.get("retrieval_profile") != "uscode-direct-root/v1":
+        raise USCodeSourceCoordinatesError("a published U.S. Code occurrence is required")
+    normalized = normalize_uscode_hit(hit)
+    fields = ("entry_cid", "legal_id", "text", "text_sha256", "title", "section",
+              "record_sha256", "canonical_citation", "release_point", "shard")
+    if any(type(hit.get(name)) is not str or not hit[name].strip() for name in fields):
+        raise USCodeSourceCoordinatesError("incomplete occurrence identity")
+    document = {name: hit[name] for name in fields}
+    document["row"] = normalized["row_index"]
+    return _occurrence_span_selectors(
+        document, release_id=normalized["release_id"], shard_sha256=normalized["shard_sha256"])
+
+
+def materialize_uscode_train_spans(
+    selectors: Sequence[dict[str, str]], *, partitions: Any, release: Any,
+    resolver: Callable, output_directory: Any,
+) -> tuple[Any, tuple, dict]:
+    """Bind requested spans to exact UTF-8 selectors on train-split parent files.
+
+    Returns the existing partition materialization, ordered EmbeddingInputs
+    and their provenance report. No source vectors are used. The output
+    directory must be new. A later span mismatch can leave the parent's
+    extraction receipts, which by themselves never attest the span selection.
+
+    Parent split membership protects documents only. A span can still recur
+    in a different group. Each child keeps its own input ID, separate from
+    the parent's frozen partition assignment. No model or training is run.
+    """
+    from dataclasses import replace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_embedding_production import (
+        MAX_RECORDS, validate_embedding_inputs,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_source_partitions import (
+        materialize_partition_inputs,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_eval_splits import TRAINING_OPERATION
+
+    if type(selectors) not in (tuple, list) or not 1 <= len(selectors) <= MAX_RECORDS:
+        raise USCodeSourceCoordinatesError("bounded nonempty span selection required")
+    patterns = {
+        "entry_cid": r"sha256:[0-9a-f]{64}", "source_span_id": r"uscode-span-[0-9a-f]{64}",
+        **dict.fromkeys(("shard_sha256", "coordinate_report_sha256", "source_text_sha256"), r"[0-9a-f]{64}"),
+    }
+    selected = {}
+    for selector in selectors:
+        if (type(selector) is not dict or len(selector) != len(patterns)
+                or any(type(k) is not str or k not in patterns or type(v) is not str
+                       or not re.fullmatch(patterns[k], v) for k, v in selector.items())):
+            raise USCodeSourceCoordinatesError("invalid or incomplete span selector")
+        key = (selector["entry_cid"], selector["source_span_id"])
+        if key in selected:
+            raise USCodeSourceCoordinatesError("duplicate published span")
+        selected[key] = selector.copy()
+
+    entries = list(dict.fromkeys(cid for cid, _ in selected))
+    parents = materialize_partition_inputs(
+        partitions, entries, output_directory, operation=TRAINING_OPERATION, release=release, resolver=resolver)
+    paths, bound = {}, {}
+    for source, parent in zip(parents.materialization.extraction.sources, parents.inputs, strict=True):
+        row = source.row
+        paths[(source.artifact.sha256, source.artifact.bytes)] = source.path
+        document = {
+            "entry_cid": row.entry_cid, "legal_id": row.legal_id, "text": row.text,
+            "text_sha256": row.text_sha256, "title": row.title, "section": row.section,
+            "record_sha256": row.record_sha256, "canonical_citation": row.canonical_citation,
+            "release_point": row.release_point, "shard": row.shard.relative_path, "row": row.row_index,
+        }
+        report, replayed = _occurrence_span_selectors(
+            document, release_id=row.release_id, shard_sha256=row.shard.sha256)
+        binding = partitions.binding_for(row.entry_cid)
+        for span, actual in zip(report["spans"], replayed, strict=True):
+            key = row.entry_cid, span["source_span_id"]
+            if key not in selected:
+                continue
+            if key in bound or actual != selected[key]:
+                raise USCodeSourceCoordinatesError("selector differs from the verified occurrence")
+            start, end = span["source_utf8_byte_start"], span["source_utf8_byte_end"]
+            child = replace(parent, text=span["source_text"],
+                            source=replace(parent.source, byte_start=start, byte_end=end))
+            bound[key] = child, {
+                "selector": actual, "input_id": child.input_id, "parent_input_id": parent.input_id,
+                "source_row_id": binding["source_row_id"], "group_id": binding["group_id"],
+                "split": binding["split"], "record_sha256": row.record_sha256,
+                "shard": row.shard.relative_path, "row_index": row.row_index, "legal_id": row.legal_id,
+                "document_text_sha256": row.text_sha256, "byte_start": start, "byte_end": end,
+                "char_start": span["source_char_start"], "char_end": span["source_char_end"],
+            }
+    if bound.keys() != selected.keys():
+        raise USCodeSourceCoordinatesError("requested span absent from the verified occurrence")
+    inputs = validate_embedding_inputs(
+        [bound[k][0] for k in selected], resolver=lambda ref: paths[ref["sha256"], ref["bytes"]])
+    evidence = {
+        "schema": "uscode-train-span-inputs/v1", "release_id": release.release_id,
+        "partitions_sha256": partitions.sha256, "inventory_sha256": partitions.inventory.sha256,
+        "parent_selection_sha256": parents.selection_receipt_artifact["sha256"],
+        "rows": [bound[k][1] for k in selected],
+        "authority": dict.fromkeys(("training_qualified", "span_isolation_verified", "model_executed",
+                                     "legal_authority", "proof_authority", "admitted", "formalized"), False),
+    }
+    return parents, inputs, evidence
+
+
 from ipfs_datasets_py.logic.autoformal import corpus_contracts as _joined_owner_contracts_v1
 
 _JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_guard_v1(

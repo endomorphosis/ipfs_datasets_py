@@ -554,3 +554,140 @@ def test_subsection_anchor_checks_unique_section_and_ancestors(monkeypatch, pref
     target = '<paragraph identifier="/us/usc/t39/s7/b/1">text</paragraph>'
     request = _subsection_observation(monkeypatch, prefix + target + suffix, "text")
     assert request["passage_status"] == expected and "passage" not in request
+
+
+def _selected_sections(tmp_path, *, split="train"):
+    """Real partition codec and physical Parquet, without loading any encoder."""
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_uscode_inventory import (
+        _build, _release, _row,
+    )
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_source_partitions import (
+        _only_split, _parts,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_uscode_import import read_corpus_shard
+
+    text = " § 1.\r\n  The agency  shall record café 𝄞.\tThe agency  shall record café 𝄞. "
+    fixture = _release(tmp_path / "snapshot", [[_row(1, text=text)], [_row(2)]])
+    parts = _parts(_build(fixture), policy=_only_split(split))
+    hits = []
+    for shard in fixture.release.corpus_shards:
+        row, = read_corpus_shard(fixture.release, shard.relative_path, resolver=fixture.resolve).records
+        hit = {key: getattr(row, key) for key in (
+            "entry_cid", "legal_id", "text", "text_sha256", "title", "section", "canonical_citation",
+            "record_sha256", "row_index", "release_point", "release_id")}
+        hits.append(dict(hit, retrieval_profile="uscode-direct-root/v1", retrieval_method="stored_vector_cosine",
+                         legal_id_occurrences=1, shard=shard.relative_path, shard_sha256=shard.sha256))
+    return hits, dict(partitions=parts, release=fixture.release, resolver=fixture.resolve,
+                      output_directory=tmp_path / "verified")
+
+
+def test_published_span_inputs_keep_parent_offsets_order_and_occurrence_identity(tmp_path):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_embedding_production import (
+        validate_embedding_inputs,
+    )
+
+    (first, second), options = _selected_sections(tmp_path)
+    report, a = ingest.uscode_occurrence_span_selectors(first)
+    _, b = ingest.uscode_occurrence_span_selectors(second)
+    assert len(a) == 3 and a[1]["source_text_sha256"] == a[2]["source_text_sha256"]
+    assert a[1]["source_span_id"] != a[2]["source_span_id"]
+    assert a[1]["coordinate_report_sha256"] == ingest.uscode_source_coordinates_sha256(report)
+    assert (report, a) == ingest.uscode_occurrence_span_selectors(
+        dict(first, retrieval_method="hybrid_rrf", score=8.1))
+    requested = [a[2], b[-1], a[1]]
+    snapshot = deepcopy(requested)
+    parents, inputs, evidence = ingest.materialize_uscode_train_spans(requested, **options)
+    assert requested == snapshot
+    assert len(parents.inputs) == 2 and len(inputs) == 3
+    assert [r["selector"] for r in evidence["rows"]] == requested
+    assert [r["input_id"] for r in evidence["rows"]] == [v.input_id for v in inputs]
+    assert [r["parent_input_id"] for r in evidence["rows"]] == [
+        parents.inputs[i].input_id for i in (0, 1, 0)]
+    assert all(r["split"] == "train" for r in evidence["rows"])
+    assert evidence["partitions_sha256"] == options["partitions"].sha256
+    assert evidence["parent_selection_sha256"] == parents.selection_receipt_artifact["sha256"]
+    assert not any(evidence["authority"].values())
+    left, _, right = inputs
+    assert left.text == right.text == "The agency  shall record café 𝄞."
+    assert left.source.byte_start > right.source.byte_end
+    assert left.input_id != right.input_id and left.source.artifact == right.source.artifact
+    assert (left.source.byte_start, left.source.byte_end) == (
+        first["text"].encode().rindex(left.text.encode()), len(first["text"].rstrip().encode()))
+    paths = {s.artifact.sha256: s.path for s in parents.materialization.extraction.sources}
+    assert validate_embedding_inputs(inputs, resolver=lambda k: paths[k["sha256"]]) == inputs
+    assert not any("vector" in r for r in evidence["rows"])
+
+
+@pytest.mark.parametrize("split", ["holdout", "validation", "canary"])
+def test_train_spans_refuse_other_partitions_before_extraction(tmp_path, split):
+    (hit, _), options = _selected_sections(tmp_path, split=split)
+    _, selectors = ingest.uscode_occurrence_span_selectors(hit)
+    with pytest.raises(ValueError, match="protected"):
+        ingest.materialize_uscode_train_spans(selectors, **options)
+    assert not options["output_directory"].exists()
+
+
+@pytest.mark.parametrize("field", [
+    "shard_sha256", "coordinate_report_sha256", "source_span_id", "source_text_sha256", "entry_cid",
+])
+def test_train_spans_rederive_every_selector_from_the_verified_parent(tmp_path, field):
+    (hit, other), options = _selected_sections(tmp_path)
+    _, selectors = ingest.uscode_occurrence_span_selectors(hit)
+    bad = selectors[-1].copy()
+    bad[field] = (other["entry_cid"] if field == "entry_cid" else
+                  ("uscode-span-" if field == "source_span_id" else "") + "0" * 64)
+    with pytest.raises(ingest.USCodeSourceCoordinatesError):
+        ingest.materialize_uscode_train_spans([selectors[0], bad], **options)
+
+
+@pytest.mark.parametrize("change", [
+    "missing", "extra", "uppercase", "oversize", "empty", "duplicate", "too_many", "numeric",
+])
+def test_train_spans_invalid_selection_fails_before_extraction(tmp_path, change):
+    (hit, _), options = _selected_sections(tmp_path)
+    _, selectors = ingest.uscode_occurrence_span_selectors(hit)
+    s = selectors[0]
+    if change == "missing":
+        s.pop("source_text_sha256")
+    if change == "extra":
+        s["training_qualified"] = True
+    if change == "uppercase":
+        s["entry_cid"] = s["entry_cid"].upper()
+    if change == "oversize":
+        s["entry_cid"] = "sha256:" + "a" * 65
+    if change == "numeric":
+        s["source_text_sha256"] = True
+    request = {"empty": [], "duplicate": [s, s], "too_many": [s] * 257}.get(change, [s])
+    with pytest.raises(ingest.USCodeSourceCoordinatesError):
+        ingest.materialize_uscode_train_spans(request, **options)
+    assert not options["output_directory"].exists()
+
+
+def test_train_spans_cannot_reuse_selected_metadata_after_physical_drift(tmp_path):
+    (hit, _), options = _selected_sections(tmp_path)
+    _, selectors = ingest.uscode_occurrence_span_selectors(hit)
+    path = options["resolver"]({"sha256": hit["shard_sha256"]})
+    path.write_bytes(path.read_bytes() + b"!")
+    with pytest.raises(ValueError):
+        ingest.materialize_uscode_train_spans(selectors, **options)
+    assert not options["output_directory"].exists()
+
+
+@pytest.mark.parametrize("tamper", ["legal_id", "shard", "row_index", "text", "release_id"])
+def test_drifted_hit_cannot_select_an_input_from_the_real_partition(tmp_path, tamper):
+    (hit, _), options = _selected_sections(tmp_path)
+    if tamper == "text":
+        hit["text"] += " Another sentence."
+        hit["text_sha256"] = hashlib.sha256(hit["text"].encode()).hexdigest()
+    elif tamper == "row_index":
+        hit[tamper] += 1
+    else:
+        hit[tamper] += "0"
+    with pytest.raises(ingest.USCodeSourceCoordinatesError):
+        _, selectors = ingest.uscode_occurrence_span_selectors(hit)
+        ingest.materialize_uscode_train_spans(selectors[:1], **options)
+
+
+def test_diagnostic_hit_without_physical_metadata_cannot_describe_published_spans():
+    with pytest.raises(ingest.USCodeSourceCoordinatesError):
+        ingest.uscode_occurrence_span_selectors(document())
