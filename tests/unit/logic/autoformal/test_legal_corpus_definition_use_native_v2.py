@@ -8356,8 +8356,26 @@ def _assert_source_bound_component_replay(
     assert all(eligibility[key] is record[key] is False for key in qualification.AUTHORITY_FIELDS)
     (tmp_path / "checked-source-bound-component.json").write_bytes(canonical(report))
     if retain_compiled_archive:
+        _write_checked_source_bound_graph(
+            tmp_path / "checked-source-bound-graph.json", operands[2],
+            expected_graph_sha256=options["expected_graph_sha256"], artifact_cid=record["artifact_cid"])
         _write_checked_compiled_archive(
             tmp_path / "checked-source-bound-compiled.zip", packet, whole["compiled_artifacts"])
+
+
+def _write_checked_source_bound_graph(path, graph, *, expected_graph_sha256, artifact_cid):
+    """Retain the original graph already checked by the live and retained replays."""
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+
+    checked = contracts.validate_record(graph, schema=graph_owner.REVIEWED_GRAPH_SCHEMA_V4,
+                                        fields=graph_owner.REVIEWED_GRAPH_FIELDS)
+    assert checked["profile"] == graph_owner.REVIEWED_GRAPH_PROFILE_V4
+    assert checked["record_cid"] == artifact_cid, "graph CID differs from checked eligibility"
+    raw = contracts.canonical_dag_json_bytes(checked)
+    assert sha(raw) == expected_graph_sha256, "graph bytes differ from independently selected graph digest"
+    with path.open("xb") as stream:
+        stream.write(raw)
 
 
 def _write_checked_compiled_archive(path, packet, checked_artifacts):
