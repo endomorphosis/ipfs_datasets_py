@@ -396,6 +396,8 @@ def test_lean_unsafe_axiom_is_rejected():
 
 
 def test_unavailable_lean_kernel_never_passes():
+    from dataclasses import replace
+
     backend = LeanKernelBackend(native_identity_probe=_fictional_native_identity,
         native_probe=lambda: KernelCapabilityState.unavailable(
             plane=CapabilityPlane.NATIVE,
@@ -413,6 +415,8 @@ def test_unavailable_lean_kernel_never_passes():
     assert outcome.result.authority is ResultAuthority.THEOREM
     assert outcome.result.status is not ResultStatus.PROVED
     assert "not found" in outcome.result.reason
+    assert not outcome.capability.native_available
+    assert replace(outcome).to_dict() == outcome.to_dict()
 
 
 def test_lean_wasm_plane_is_probe_only_and_not_confused_with_native_success():
@@ -2457,6 +2461,52 @@ def test_lean_outcome_rejects_inconsistent_evidence(mutation):
         changes = {"result": replace(outcome.result, witness=witness)}
     with pytest.raises(LeanKernelError, match="outcome (?:source|result|status)"):
         replace(outcome, **changes)
+
+
+@pytest.mark.parametrize(
+    ("kernel_id", "availability", "error"),
+    [
+        pytest.param("lean", CapabilityAvailability.AVAILABLE, "", id="available"),
+        pytest.param("rocq", CapabilityAvailability.AVAILABLE, "kernel ID", id="foreign-kernel"),
+        pytest.param("lean", CapabilityAvailability.UNAVAILABLE, "native availability", id="unavailable"),
+        pytest.param("lean", CapabilityAvailability.UNPROBED, "native availability", id="unprobed"),
+    ],
+)
+def test_lean_outcome_checks_reconstructed_capability(kernel_id, availability, error):
+    from dataclasses import replace
+
+    outcome, calls, _ = _bound_lean_outcome()
+    assert outcome.receipt.accepted and len(calls) == 1
+    receipt = LeanKernelReceipt.from_dict(outcome.receipt.to_dict())
+    assert receipt.native_identity is not None
+    original = outcome.capability
+    assert original.native.executable != receipt.native_identity.resolved_executable
+    capability = DualPlaneCapability(
+        kernel_id=kernel_id,
+        native=replace(
+            original.native,
+            kernel_id=kernel_id,
+            availability=availability,
+            version="advisory-fixture-version",
+            reason="fixture native absence" if availability is CapabilityAvailability.UNAVAILABLE else "",
+        ),
+        wasm=replace(original.wasm, kernel_id=kernel_id),
+        browser=replace(original.browser, kernel_id=kernel_id),
+    )
+    metadata = outcome.result.metadata.to_dict()
+    assert capability.native.version != receipt.native_identity.actual_version
+    metadata["capability"] = capability.to_dict()
+    result = replace(outcome.result, metadata=metadata)
+    if error:
+        with pytest.raises(LeanKernelError, match=error):
+            replace(outcome, receipt=receipt, result=result, capability=capability)
+    else:
+        restored = replace(outcome, receipt=receipt, result=result, capability=capability)
+        expected = outcome.to_dict()
+        expected["capability"] = capability.to_dict()
+        expected["result"] = result.to_dict()
+        assert restored.to_dict() == expected
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize("field", ["result_id", "assumptions", "bounds"])
