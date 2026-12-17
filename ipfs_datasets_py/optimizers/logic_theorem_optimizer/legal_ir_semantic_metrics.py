@@ -533,6 +533,20 @@ def semantic_equivalence_from_metrics(
 
     source = dict(payload or {})
     reference_ir, candidate_ir = _reference_candidate_pair(source)
+    if reference_ir is _CONFLICTING_IR or candidate_ir is _CONFLICTING_IR:
+        error = "conflicting_raw_ir_aliases"
+    elif (reference_ir is _MISSING) != (candidate_ir is _MISSING):
+        error = "incomplete_raw_ir_pair"
+    else:
+        error = None
+    if error is not None:
+        return SemanticEquivalenceFamilyResult(
+            family=_canonical_family_or_unscoped(family),
+            scores={},
+            missing_metrics=SEMANTIC_EQUIVALENCE_METRICS,
+            evidence_sources=("reported_ir_pair",),
+            detail={"raw_pair_error": error},
+        )
     if reference_ir is not _MISSING and candidate_ir is not _MISSING:
         computed = evaluate_legal_ir_semantic_equivalence(
             reference_ir,
@@ -673,6 +687,7 @@ class _Missing:
 
 
 _MISSING = _Missing()
+_CONFLICTING_IR = object()
 
 
 def _extract_family_payloads(
@@ -712,7 +727,8 @@ def _merge_nested_family_payload(
     for raw_family, raw_metrics in nested.items():
         family = _canonical_family_or_empty(str(raw_family))
         if family in by_family and isinstance(raw_metrics, Mapping):
-            by_family[family].update(dict(raw_metrics))
+            for key, value in raw_metrics.items():
+                _merge_family_entry(by_family[family], key, value)
 
 
 def _merge_flat_family_payload(
@@ -735,8 +751,22 @@ def _merge_flat_family_payload(
                 for alias in aliases:
                     marker = f"{alias}_"
                     if remainder.startswith(marker):
-                        by_family[family][remainder.removeprefix(marker)] = value
+                        _merge_family_entry(by_family[family], remainder.removeprefix(marker), value)
                         break
+
+
+def _merge_family_entry(destination: dict[str, Any], key: str, value: Any) -> None:
+    # Nested raw evidence has the same standing as a flat or top-level alias.
+    if key == "semantic_equivalence":
+        if isinstance(value, Mapping):
+            reference, candidate = _reference_candidate_pair(value)
+            for alias, offered in (("reference_ir", reference), ("candidate_ir", candidate)):
+                if offered is not _MISSING:
+                    destination[alias] = _merge_reported_ir(destination.get(alias, _MISSING), offered)
+    elif key in _REFERENCE_KEYS or key in _CANDIDATE_KEYS:
+        destination[key] = _merge_reported_ir(destination.get(key, _MISSING), value)
+    else:
+        destination[key] = value
 
 
 def _explicit_semantic_scores(payload: Mapping[str, Any]) -> dict[str, float]:
@@ -762,20 +792,34 @@ def _explicit_proof_deltas(payload: Mapping[str, Any]) -> dict[str, float]:
     return {}
 
 
+def _merge_reported_ir(current: Any, offered: Any) -> Any:
+    if current is _MISSING or current is offered:
+        return offered
+    try:
+        # Compare JSON values without Python's bool/int equality or lossy
+        # score rounding. Mapping insertion order has no semantic effect.
+        options = dict(sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        if json.dumps(current, **options) == json.dumps(offered, **options):
+            return current
+    except (TypeError, ValueError, RecursionError):
+        pass
+    return _CONFLICTING_IR
+
+
 def _reference_candidate_pair(payload: Mapping[str, Any]) -> tuple[Any, Any]:
-    reference = _MISSING
-    candidate = _MISSING
-    pair = payload.get("semantic_equivalence")
-    if isinstance(pair, Mapping):
-        reference, candidate = _reference_candidate_pair(pair)
-    for key in _REFERENCE_KEYS:
-        if key in payload:
-            reference = payload[key]
-            break
-    for key in _CANDIDATE_KEYS:
-        if key in payload:
-            candidate = payload[key]
-            break
+    reference = candidate = _MISSING
+    seen = set()
+    while isinstance(payload, Mapping):
+        if id(payload) in seen:
+            return _CONFLICTING_IR, _CONFLICTING_IR
+        seen.add(id(payload))
+        for key in _REFERENCE_KEYS:
+            if key in payload:
+                reference = _merge_reported_ir(reference, payload[key])
+        for key in _CANDIDATE_KEYS:
+            if key in payload:
+                candidate = _merge_reported_ir(candidate, payload[key])
+        payload = payload.get("semantic_equivalence")
     return reference, candidate
 
 
@@ -821,6 +865,8 @@ def _semantic_block_reasons(
 ) -> list[str]:
     reasons: list[str] = []
     for family, result in family_results.items():
+        if result.before.detail.get("raw_pair_error") or result.after.detail.get("raw_pair_error"):
+            reasons.append(f"{family}:invalid_raw_ir_pair")
         if config.require_complete_metrics and result.missing_metrics:
             reasons.append(f"{family}:semantic_equivalence_evidence_missing")
         if result.threshold_failures:

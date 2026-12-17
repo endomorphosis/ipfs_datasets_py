@@ -7671,3 +7671,16 @@ examples. Three regressions reproduced the missed component identity,
 bare digest, and uppercase prefixed digest. The 43 focused cases also
 cover ordinary quotations, adjacent annotations, and single-scan handling
 of quoted JSON objects.
+
+### Require consistent raw evidence for semantic promotion
+
+The family evaluator treats raw IR aliases in nested and flat metric
+blocks as claims about the same reference and candidate. An incomplete
+pair or conflicting aliases block promotion, including when missing
+numeric metrics are allowed. Equal JSON aliases remain usable, and
+explicit-only reports retain their previous role. Conflicts in scalar
+types such as Boolean and integer remain distinct.
+
+Sixteen adversarial cases reproduced the earlier approval with perfect
+explicit scores and inconsistent raw evidence. The semantic metrics,
+objective balancer and external benchmark suites passed 526 local cases.

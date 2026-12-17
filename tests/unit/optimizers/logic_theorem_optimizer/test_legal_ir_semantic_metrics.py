@@ -836,6 +836,67 @@ def test_explicit_metrics_without_a_raw_pair_keep_the_existing_contract():
     assert report.accepted
 
 
+@pytest.mark.parametrize("damage", [
+    "reference_only", "nested_candidate_only", "candidate_alias", "reference_alias",
+    "nested_conflict", "family_block_conflict", "flat_conflict", "typed_assignment_conflict",
+])
+@pytest.mark.parametrize("require_complete", [True, False])
+def test_raw_pair_conflict_or_missing_side_cannot_promote_explicit_scores(damage, require_complete):
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    alternative = _regressed_ir()
+    scores = _all_semantic_scores()
+    offered = {"view_family_metrics": {"deontic": {
+        **scores, "reference_ir": reference, "candidate_ir": candidate,
+    }}}
+    family = offered["view_family_metrics"]["deontic"]
+    if damage == "reference_only":
+        del family["candidate_ir"]
+    elif damage == "nested_candidate_only":
+        del family["reference_ir"]
+        family["semantic_equivalence"] = {"decoded_ir": family.pop("candidate_ir")}
+    elif damage == "candidate_alias":
+        family["predicted_ir"] = alternative
+    elif damage == "reference_alias":
+        family["expected_ir"] = alternative
+    elif damage == "nested_conflict":
+        family["semantic_equivalence"] = {"candidate_ir": alternative}
+    elif damage == "family_block_conflict":
+        offered["semantic_family_metrics"] = {"deontic": {"candidate_ir": alternative}}
+    elif damage == "flat_conflict":
+        offered["flat_metrics"] = {"legal_ir_semantic_family_deontic_candidate_ir": alternative}
+        offered["legal_ir_semantic_family_deontic_candidate_ir"] = candidate
+    else:
+        alternative = deepcopy(candidate)
+        alternative["counterexamples"][0]["assignment"]["notice"] = 0
+        assert alternative == candidate  # Python equality erases the assignment type.
+        family["predicted_ir"] = alternative
+
+    report = compare_legal_ir_semantic_equivalence(
+        {"view_family_metrics": {"deontic": scores}}, offered,
+        config=SemanticEquivalenceConfig(families=("deontic",), require_complete_metrics=require_complete),
+    )
+    observed = report.family_results["deontic"].after
+    assert observed.scores == {}
+    assert not observed.complete
+    assert report.accepted is False
+    assert "deontic:invalid_raw_ir_pair" in report.block_reasons
+    if damage not in {"family_block_conflict", "flat_conflict"}:
+        assert semantic_equivalence_from_metrics(family, family="deontic") == observed
+
+
+def test_agreeing_raw_aliases_across_family_blocks_remain_measurable():
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    report = compare_legal_ir_semantic_equivalence(
+        {"view_family_metrics": {"deontic": _all_semantic_scores()}},
+        {"semantic_family_metrics": {"deontic": {"canonical_ir": reference, "predicted_ir": candidate}},
+         "view_family_metrics": {"deontic": {"reference_ir": dict(reversed(tuple(reference.items()))),
+             "semantic_equivalence": {"candidate_ir": deepcopy(candidate)}}}},
+        families=("deontic",),
+    )
+    assert report.accepted
+    assert report.family_results["deontic"].after.complete
+
+
 @pytest.mark.parametrize('version,valid,unsupported', [('v2', 2, 1), ('v3', 3, 0)])
 def test_complete_candidate_shared_metrics_match_existing_evaluator(version, valid, unsupported):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as bridge
