@@ -8,6 +8,9 @@ without requiring independent review. Each receipt distinguishes source
 coverage, controlled syntax, conditional proofs and unverified legal meaning.
 See [current coverage](docs/HANDOFF.md#uslm-119-102) and
 [local training evidence](docs/TRAINING_HISTORY.md#uslm-119-102-conditional-round-trips).
+The [definition experiment](docs/TRAINING_HISTORY.md#conditional-definition-decoder)
+compares free generation, source-constrained ranking and rules on the same
+reserved readings. All three keep their own raw predictions and failures.
 
 ## Current Lean verifier profile
 

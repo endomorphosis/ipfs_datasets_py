@@ -2,6 +2,18 @@
 
 ## Alternative readings and proofs without review
 
+The definition path of `uscode_roundtrip` uses the shared copy and aligned
+continuation backends. It keeps source-only handles, the requested reading,
+raw tokens, a normalized inverse and an ordered Lean role table separate.
+For a second baseline the existing paired grammar search owner scores
+all supplied candidates at original sequence probabilities including EOS.
+An unambiguous score can pick a sequence inside the requested grammar.
+Neither engine can authorize a statutory reading. `uscode_proof_feedback`
+uses the original USCode module for counterexamples and delegates numerical
+updates to the same feedback kernel as the small ground-clause experiment.
+Its definition evidence is a replayable local batch. The separate ground
+experiment uses LegalProofCache and the v7 kernel adapter directly.
+
 The release path in `uscode_definitions` binds the quoted head, cue,
 predicate, frame and section to the USLM body. It calls the ordered
 unary fragment of `legal_source_definition_bridge_v2`, the TDFOL/native

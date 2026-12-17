@@ -160,4 +160,57 @@ def infer_paired_copy_grammar_beam(descriptor, source, direction, *, prefix_cons
         "provider_calls": 0, "download_calls": 0, **shared._FALSE}
 
 
-__all__ = ["SCHEMA", "MAX_NEW_TOKENS", "implementation_pins", "infer_paired_copy_grammar_beam"]
+def score_copy_language(loaded, source, direction, alternatives, *, policy_id, policy_sha256):
+    """Score a small, enumerated source grammar under an already reopened model.
+
+    Computes the same unnormalized sum as the grammar beam, including EOS,
+    in one batched pass over complete candidates. Unlike the independent
+    prefix policy above this method *conditions* on options supplied by the
+    caller. The caller must account for exactly how they were constructed.
+    No string in the supplied list is marked correct. No training or selection
+    against a reference is performed here.
+    """
+    import torch
+
+    require = shared._require
+    require(type(policy_id) is str and re.fullmatch(r"[A-Za-z0-9_./:-]{1,160}", policy_id) and
+            continuation._digest(policy_sha256), "bounded grammar identity required")
+    require(type(alternatives) in (tuple, list) and 2 <= len(alternatives) <= 16 and
+            direction in ("encode", "decode"), "bounded finite language required")
+    inputs = shared.tokenize(source)
+    outputs = [shared.tokenize(item) for item in alternatives]
+    require(len(inputs) < shared.MAX_TOKENS and all(len(ts) < MAX_NEW_TOKENS for ts in outputs)
+            and len({tuple(ts) for ts in outputs}) == len(outputs), "duplicate or oversized option")
+    # The domain supplies no indices, scores, label or desired output. Use
+    # the same local copy IDs as greedy inference, including unseen strings.
+    model, config = loaded["model"], loaded["config"]
+    vocab = config["vocabulary"]
+    require(not model.training and not set().union(*outputs) - set(vocab) - set(inputs),
+            "evaluation model and representable options required")
+    rows = [({"direction": direction}, inputs, ts) for ts in outputs]
+    with torch.inference_mode():
+        data, lengths, copied, target, mask, size, _ = shared._batch(torch, rows, vocab)
+        encoded, state = model.encode(data, lengths)
+        probs = model.decode(target[:, :-1], state, encoded, mask, copied, size)[0]
+        ids = target[:, 1:]
+        paths = probs.gather(-1, ids.unsqueeze(-1)).squeeze(-1)
+        require(bool(torch.isfinite(paths).all() and (paths >= 0).all() and (paths <= 1.000001).all()),
+                "invalid path probabilities")
+        scores = []
+        for row, tokens in zip(paths, outputs, strict=True):
+            path = row[:len(tokens)+1].tolist()
+            scores.append(math.fsum(map(math.log, path)) if min(path) > 0 else None)
+    ranked = sorted((i for i, value in enumerate(scores) if value is not None),
+                    key=lambda i: (-scores[i], outputs[i]))
+    winner = ranked[0] if ranked and (len(ranked) == 1 or scores[ranked[0]] > scores[ranked[1]]) else None
+    return {"schema": "shared-paired-copy-source-language/v1", "winner": winner,
+            "log_probabilities": scores, "eos_included": True, "reference_index_access": False,
+            "bounds": [2, 16], "policy_id": policy_id, "policy_sha256": policy_sha256,
+            "checkpoint_weights_sha256": loaded["training"]["final_state_sha256"],
+            "source_sha256": shared._sha(source.encode()), "direction": direction,
+            "option_sha256": [shared._sha(item.encode()) for item in alternatives],
+            "training_executed": False, "provider_calls": 0, "download_calls": 0, **shared._FALSE}
+
+
+__all__ = ["SCHEMA", "MAX_NEW_TOKENS", "implementation_pins", "infer_paired_copy_grammar_beam",
+           "score_copy_language"]

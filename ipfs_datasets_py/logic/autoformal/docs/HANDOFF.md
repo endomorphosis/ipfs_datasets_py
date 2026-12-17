@@ -2,6 +2,22 @@
 
 ## USLM 119-102
 
+The [conditional definition experiment](TRAINING_HISTORY.md#conditional-definition-decoder)
+is complete for the original 9,815 readings. On the locked holdout,
+244 of 248 were exact in both directions with the free learned decoder,
+248 with a restricted set of source-based options, and 248 by replaying
+the deterministic target grammar. The winner used matched updates with
+zero reward weight. The comparable high-reward runs had better training
+preference scores and worse validation accuracy. Keep this holdout for
+reporting only. No release claim follows.
+
+The rerun of `definition-arguments` captured the same Lean source and
+theorem inventory after an earlier output truncation. All 13,297 checks
+passed with empty axiom reports. There are 5,199 distinct arguments,
+one satisfiability witness for each and 2,899 local incompatibility proofs.
+A conflict requires the particular common assumptions in its record.
+No general resolution or mandatory reviewer is involved.
+
 The [definitions and term index](guides/uscode_source_coordinates.md#scoped-definitions)
 cover 38,183 quoted heads. 8,726 have at least one projected reading.
 The local USCode library passed 52,184 empty-axiom checks on 9,814

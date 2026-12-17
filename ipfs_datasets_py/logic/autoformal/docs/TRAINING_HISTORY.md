@@ -69,6 +69,104 @@ reserved split. Both directions and both cycles matched for 2/3 canary and
 remaining predictions passed both bodies and each applicable ground family
 build. These tiny splits contain no prohibitions. Never tune on these results.
 
+### Conditional definition decoder
+
+The definition cohort uses 9,815 conditional readings from 8,726
+occurrences. Each example begins with an extracted quoted head, the original
+cue and the complete predicate. The caller asks for an opaque or a
+coordinated reading. The preprocessing step supplies quotation conventions,
+reading type and source scope. Only the caller can pose another reading.
+The local model generates a Lean constructor term and, in the reverse
+direction, normalized text. A transient dictionary resolves each word on
+the current input only. Handles are never shared across calls. A shared
+phrase, reused spelling or rare operator is not a fact about a statute.
+
+The existing source partitions stay frozen. Reject unbound instances (30),
+cross-partition exact or near overlaps (1,919), already exposed titles in
+reserved splits (366), and within-cluster redundancies (524). Screen
+surface and encoded input/target collisions too. Keep both readings of
+one paragraph in one partition. The resulting 6,044 train, 434 validation,
+250 canary and 248 holdout readings cover 5,368 / 395 / 227 / 220 distinct
+source occurrences. Do not treat the two views of a single item as
+independent. These are tests on compiler targets within a development
+corpus. The original compiler and the corpus proof library span all titles.
+
+| Width and exposure | Parameters | Encode | Decode | Both / 434 | Encode loss | Decode loss |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8, initial | 8,406 | 0 | 0 | 0 | 1.79261 | 1.93720 |
+| 16, initial | 18,054 | 25 | 51 | 20 | 1.19092 | 1.29497 |
+| 32, initial | 41,958 | 259 | 266 | 250 | 0.55998 | 0.65961 |
+| 32, continued | 41,958 | 296 | 293 | 284 | 0.51050 | 0.60623 |
+| 64, initial | 108,198 | 385 | 395 | 376 | 0.19012 | 0.21789 |
+| 64, continued | 108,198 | 393 | 404 | 385 | 0.17529 | 0.19971 |
+| 64, uniform | 108,198 | 396 | 403 | 387 | 0.16866 | 0.19150 |
+| 64, connectives | 108,198 | 386 | 401 | 382 | 0.18060 | 0.20722 |
+| 128, initial | 314,406 | 427 | 424 | 422 | 0.04080 | 0.04642 |
+
+The first fits and ordinary continuations visit the training set over
+12 epochs in two stages each. At 64 the two additional schedules resume
+the same initial model and run nine epochs on 8,192 presentations per
+epoch, including repeats. The uniform and connective schedules both
+recover 10/18 conjunctions. No fit recovered any of the first 32 validation
+pairs in both directions with source copy disabled or output head zeroed.
+Hidden widths in this table are GRU widths, unrelated to the larger
+historical embedding profiles.
+
+Lean checked 5,410 declarations for all 676 coordinated training readings.
+Each control changes only the connective or rule operator. A concrete
+world separates the paired statements with the same names. Reopening
+the emitted module, term bindings, objects and checks supplies the contrast
+choices. The shared feedback optimizer requires the exact last parent
+stage. It therefore uses 323 distinct readings, 646 directional choices
+and 1,292 comparisons. All gradient steps use training records. A separate
+copy of the parent receives matched updates with zero reward weight.
+The half blend takes half the difference between these two updates.
+
+| Width / seed | Reward weight | Matched exact | Reward exact | Half exact | Mean checked choice probability, matched / reward |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 64 / 1729 | 0.5 | 396 | 376 | 393 | 0.5989 / 0.8559 |
+| 128 / 1729 | 0.5 | 426 | 401 | 414 | 0.6302 / 0.8869 |
+| 128 / 1730 | 0.025 | 426 | 422 | 423 | 0.6307 / 0.7840 |
+
+At both widths the learned preference improves while exact reconstruction
+falls. At width 64, for example, the high reward arm gives 0/18 conjunctions
+against 5/18 for the matched update. The last comparison has a different
+seed, so only its within-row contrast is controlled. The probability above
+is computed on the training controls. No reward depends on making a
+translation shorter or choosing one statutory interpretation.
+
+All 18 models were reopened and their validation streams replayed.
+Select by two-way exactness, worst operator or connective rate, bound
+encodings, two cycles, negative summed teacher-forced loss and smaller size.
+Tie order follows enrollment. Lock the winning width-128 matched update
+(seed 1730, 314,406 parameters) before canary and holdout inference.
+All comparisons below use that lock. The extra finite grammar forces
+source roles, spellings and boundaries, then scores three or six
+complete operator alternatives with EOS. The rules-only baseline replays
+the same translation grammar that produced the targets.
+
+| Split | Readings | Free encode / decode | Free both | Constrained both | Rules both | Free encode / decode nats per token |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| validation | 434 | 429 / 428 | 426 | 431 | 434 | 0.03647 / 0.04115 |
+| canary | 250 | 247 / 248 | 246 | 248 | 250 | 0.02793 / 0.03151 |
+| holdout | 248 | 245 / 244 | 244 | 248 | 248 | 0.02779 / 0.03192 |
+
+The two free cycles also score 426, 246 and 244. Of 27 holdout readings
+with 41+ words, 24 are exact both ways. There are just seven holdout
+conjunctions. Two canary conjunctions still fail with the grammar.
+A rules-only 100% score is expected by construction. There is no evidence
+of a learned advantage on this already supported fragment.
+
+One native import checked 3,730 declarations, sharing proof statements
+only across identical bound emissions. It includes the two generic
+lemmas, then role binding, ordered normalized fragments, lowered AST
+identity and interpretation for 932 distinct evaluation reading IDs.
+429 / 247 / 245 free encodings qualified for proof references. Each failed
+or unbound prediction stays in its own arm. This checks a conditional
+interpretation of extracted text. Source meaning, scope and the facts of
+a case remain open. These splits are now observed. Keep them closed to
+further training and checkpoint selection.
+
 ## Proof length and held-out generation
 
 The 2026-12-16 offline experiment used one fictional obligation with two

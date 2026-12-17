@@ -67,6 +67,26 @@ inputs. The hashes verify identity. They do not make arbitrary imports safe.
    The index links repeated case occurrences to shared theorems. No global
    contradiction is inferred and no remedies are applied automatically.
 
+6. `definition-pairs` binds the two source views to each unchanged graph,
+   source split and original Lean instance. `fit-definitions` uses the
+   existing local copy optimizer. The two requested reading modes never
+   provide a connective or source sense. Each raw prediction is retained.
+7. `definition-controls` builds countermodels for alternative connective
+   and operator choices using only TRAIN readings. `update-definitions`
+   replays that module's pinned process and declarations before comparing
+   matched updates and their weight-space midpoint. A model cannot supply
+   its own proposition, shorten a target or earn points for an unknown term.
+8. `evaluate-definitions` consumes the full ordered enrollment, selects
+   from replayed validation, writes `lock.json` and reads the reserved
+   sets once for inference. Compare greedy generation to scoring all
+   source-constrained alternatives and to a deterministic control. The
+   shared proof ledger `attempts.json` requires each producer's exact
+   tokens and source binding before linking the same theorem. No hidden
+   repair or replacement of a failed prediction is allowed.
+
+The saved [model results](../TRAINING_HISTORY.md#conditional-definition-decoder)
+also report cases where increasing reward reduced exact reconstruction.
+
 ## Whole U.S. Code release and self-supervised experiments
 
 The command below uses the same repository checkout, source lease, resource
@@ -138,6 +158,44 @@ lib=(--library "$OUT/library" --library-sha256 "$(file_pin "$OUT/library/receipt
 "${usc[@]}" definition-index "${inv[@]}" "${defs[@]}" "${graphs[@]}" --out "$OUT/index"
 nav=(--navigation "$OUT/index" --navigation-sha256 "$(file_pin "$OUT/index/manifest.json")")
 "${usc[@]}" definition-arguments "${graphs[@]}" "${lib[@]}" "${nav[@]}" "${native[@]}" --out "$OUT/arguments"
+"${usc[@]}" definition-pairs "${defs[@]}" "${graphs[@]}" "${lib[@]}" "${hf[@]}" --out "$OUT/dpairs"
+dp=("${hf[@]}" --pairs "$OUT/dpairs" --pairs-sha256 "$(file_pin "$OUT/dpairs/manifest.json")")
+"${usc[@]}" definition-controls "${dp[@]}" "${lib[@]}" "${native[@]}" --out "$OUT/dcontrols"
+dentry=()
+dupdate=()
+fit_definition() {
+  local width="$1" name="$2"
+  shift 2
+  "${usc[@]}" fit-definitions "${dp[@]}" --hidden "$width" --out "$OUT/$name" "$@"
+  dentry+=(--entry "$OUT/$name/report.json" "$(file_pin "$OUT/$name/report.json")")
+}
+definition_parent() {
+  dparent=(--parent-report "$OUT/$1/report.json" --parent-sha256 "$(file_pin "$OUT/$1/report.json")")
+}
+fit_definition 8 d8
+fit_definition 16 d16
+fit_definition 32 d32
+definition_parent d32
+fit_definition 32 d32b "${dparent[@]}"
+fit_definition 64 d64
+definition_parent d64
+fit_definition 64 d64b "${dparent[@]}"
+fit_definition 64 d64c "${dparent[@]}" --epochs 9 --schedule uniform
+fit_definition 64 d64d "${dparent[@]}" --epochs 9 --schedule connectives
+fit_definition 128 d128
+update_definition() {
+  local parent_name="$1" name="$2" weight="$3" seed="$4"
+  definition_parent "$parent_name"
+  "${usc[@]}" update-definitions "${dp[@]}" "${dparent[@]}" --library "$OUT/library" \
+    --evidence "$OUT/dcontrols" --evidence-sha256 "$(file_pin "$OUT/dcontrols/receipt.json")" \
+    --epochs 8 --reward-weight "$weight" --seed "$seed" --out "$OUT/$name"
+  dupdate+=(--updates "$OUT/$name/report.json" "$(file_pin "$OUT/$name/report.json")" "$OUT/dcontrols")
+}
+update_definition d64c u64 0.5 1729
+update_definition d128 u128 0.5 1729
+update_definition d128 u128b 0.025 1730
+"${usc[@]}" evaluate-definitions "${dp[@]}" "${lib[@]}" "${native[@]}" \
+  "${dentry[@]}" "${dupdate[@]}" --out "$OUT/deval"
 "${usc[@]}" pairs "${routes[@]}" "${hf[@]}" --out "$OUT/pairs"
 pairs=("${hf[@]}" --pairs "$OUT/pairs" --pairs-sha256 "$(file_pin "$OUT/pairs/manifest.json")")
 "${usc[@]}" fit "${pairs[@]}" --hidden 64 --out "$OUT/base"

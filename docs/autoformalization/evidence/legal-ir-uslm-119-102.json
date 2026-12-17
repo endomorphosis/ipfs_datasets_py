@@ -1,5 +1,1130 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "definition_arguments": {
+    "admitted": false,
+    "applicability_verified": false,
+    "arguments_sha256": "2fea375a5da6a552e68645820e1a14cd70b0488c66920804a64deebd10d40f6a",
+    "axiom_reports": 13297,
+    "binaries": {
+      "lake": "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
+      "lean": "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085"
+    },
+    "binary_match": true,
+    "compiled": {
+      "USCodeArguments.olean": "ddc48cd2585f5389bc046d14cae5e5d3da34c2ede74ce5bcd0d2cf4f4fefd369"
+    },
+    "counts": {
+      "between_clauses": 45,
+      "case:both": 3854,
+      "case:negative_only": 2185,
+      "case:neither": 247,
+      "case:positive_only": 2650,
+      "conflict_links": 4809,
+      "identical_pair": 1,
+      "support_links": 18800,
+      "unique_conclude": 5199,
+      "unique_incompatible": 2899,
+      "within_clause": 1089
+    },
+    "diagnostics": [],
+    "expected": 13297,
+    "formalized": false,
+    "governing_scope_selected": false,
+    "graphs_sha256": "14f934a4fa07c64f0f54686c0960c607ce76d5f921881de5decdac2fa3916242",
+    "human_review_required": false,
+    "imported_objects": 139,
+    "library_sha256": "7c2839f779f8b8f8c1624b9e86f6253c89aecfefc908cf1c8bd2e6da79282dba",
+    "meaning_selected": false,
+    "module": "USCodeArguments",
+    "native_seconds": 916.5454930689884,
+    "navigation_sha256": "cab125b450d0317bd277c88b0169ec4a1ca49a21054263bb4e47ee399c66d292",
+    "passed": true,
+    "process_sha256": "204c109fd0a29a7c46c3d629923112cd66fb5d11a0ed7785c3929bc3b495f51d",
+    "producer_sha256": "b983fbb6e78df259dd6b30572f4af2c15ff0e9775259398cdcb459db5f512747",
+    "schema": "legal-uslm-definition-arguments/v1",
+    "scope": "Minimal local supports with separate satisfying examples. Incompatibility is conditional on both readings and stated facts. No facts or applicability asserted.",
+    "semantic_gold": false,
+    "source_match": true,
+    "source_semantics_verified": false,
+    "source_sha256": "53572dd458f4005f622870da6fcecb89877f2231718a4a6fe5677ae35261123a",
+    "theorems_sha256": "b60d5f77447fe19f122917186dd89896c2a1193476928883f64bc10cd5ac78b6",
+    "toolchain": "leanprover/lean4:v4.34.1",
+    "training_qualified": false,
+    "receipt_sha256": "56ecb775ef3a877a7bcc6ce353c33f65ba1e855025f454a08040e2c0a840901c",
+    "attempt": "definition-arguments-02",
+    "capture_retry_only": true
+  },
+  "definition_training": {
+    "paired": {
+      "sha256": "d3b123d5e7c81c859d3222b989ba5e1a82d41f76ef9cb04bfefae5a26742d13f",
+      "files": {
+        "canary": {
+          "operation": "representation_promotion",
+          "rows": 250,
+          "sha256": "334fbb5553a7c92140a6bd58e73c20fda01b1b32fbb2b53f1d1ce15bfca5247c",
+          "sources": 227
+        },
+        "holdout": {
+          "operation": "heldout_evaluation",
+          "rows": 248,
+          "sha256": "3d4a91319391cf5bf35978d3c3b74e88117b6de8a0c35eb4a9eff6d73d514755",
+          "sources": 220
+        },
+        "train": {
+          "operation": "training",
+          "rows": 6044,
+          "sha256": "f6f96d8c4e2506d254aeb8e12cc44ae55b2bad08ba59a45ced4ff14cbdd0cb7b",
+          "sources": 5368
+        },
+        "validation": {
+          "operation": "hparam_selection",
+          "rows": 434,
+          "sha256": "93e7499babd7ec6a20ec7f45d785fa76f6c6cc60c6407731b766cf1ab3f66c4b",
+          "sources": 395
+        }
+      },
+      "counts": {
+        "canary:all": 8,
+        "canary:any": 15,
+        "canary:atom": 227,
+        "canary:equivalence": 222,
+        "canary:exclusion": 4,
+        "canary:inclusion": 24,
+        "cohort:canary": 250,
+        "cohort:holdout": 248,
+        "cohort:train": 6044,
+        "cohort:validation": 434,
+        "excluded:exposed_title": 366,
+        "excluded:near_or_exact_overlap": 1919,
+        "excluded:redundant_cluster": 524,
+        "excluded:unbound": 30,
+        "holdout:all": 7,
+        "holdout:any": 21,
+        "holdout:atom": 220,
+        "holdout:equivalence": 212,
+        "holdout:exclusion": 9,
+        "holdout:inclusion": 27,
+        "screened": 9815,
+        "train:all": 264,
+        "train:any": 412,
+        "train:atom": 5368,
+        "train:equivalence": 5256,
+        "train:exclusion": 118,
+        "train:inclusion": 670,
+        "validation:all": 18,
+        "validation:any": 21,
+        "validation:atom": 395,
+        "validation:equivalence": 378,
+        "validation:exclusion": 9,
+        "validation:inclusion": 47
+      },
+      "decisions": "8189ed1c5889e3898a3374d23b0a7040729d6174cfb4f51c075521a6d07e26b0",
+      "near": 0.82,
+      "rechecked_cluster_and_alias_partitions": true
+    },
+    "contrasts": {
+      "admitted": false,
+      "axiom_reports": 5410,
+      "binaries": {
+        "lake": "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
+        "lean": "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085"
+      },
+      "binary_match": true,
+      "canary_read": false,
+      "checked_rows": 676,
+      "compiled": {
+        "USCodeContrasts.olean": "6403ad1a78be1535d5b412d3c398b623fa90d6d9c72a8440323793b84cdd3286"
+      },
+      "contrasts_sha256": "90adabf9b27b0ad6678de8829e35645e4913fd35d3ab61fa9bd7d5f65f730da4",
+      "controls": 1352,
+      "correct_translation_proved": false,
+      "diagnostics": [],
+      "expected": 5410,
+      "formalized": false,
+      "holdout_read": false,
+      "imported_objects": 139,
+      "legal_gold": false,
+      "library": "7c2839f779f8b8f8c1624b9e86f6253c89aecfefc908cf1c8bd2e6da79282dba",
+      "manifest": "d3b123d5e7c81c859d3222b989ba5e1a82d41f76ef9cb04bfefae5a26742d13f",
+      "meaning_selected": false,
+      "module": "USCodeContrasts",
+      "native_seconds": 261.6187671329826,
+      "passed": true,
+      "process_sha256": "7019ee7768c851ce893534885e6cac37e5d433ebdf84a77013b71a430ac07c30",
+      "producer": "7af9623fe6f29760e77b53aa7f8821c5bf61037f9dbeeced6d337149b766b6bc",
+      "review_required": false,
+      "schema": "legal-uslm-definition-contrast/v1",
+      "scope": "Binary conditional translation credit on checked contrasts. No meaning selected.",
+      "source_match": true,
+      "source_semantics_verified": false,
+      "source_sha256": "ad641ab2681d75410525dbcb48d64ebda6f88e1e4bc0ca2db281677131730b49",
+      "theorems_sha256": "266ecb3393d34897bdc90d7a3af85614ce819f282291bda5b1fe0c37cd0527af",
+      "train_readings": 6044,
+      "validation_read": false,
+      "receipt_sha256": "d8da1d03f22225bd02f4978cd882c20ef29cc3caefd636df07b24bfd9ddbcada"
+    },
+    "frozen": {
+      "admitted": false,
+      "attempts_sha256": "6982f43330865a535e99347bfb5286fec10216c8de4b5b550dd16337e86fbb30",
+      "axiom_reports": 3730,
+      "binaries": {
+        "lake": "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
+        "lean": "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085"
+      },
+      "binary_match": true,
+      "canary_read": true,
+      "compiled": {
+        "USCodePredictions.olean": "6e1bef5e62ecc140470630fa27d9f58b151f7620277b7b8c9b6ba4485a7ef32c"
+      },
+      "correct_translation_proved": false,
+      "diagnostics": [],
+      "enrolled": [
+        "ef33ab2c49dc9088a98a24d5f3c564a58fdc5d2bb6867dc7029560b47d4d75f8",
+        "b7e4e20a855c8c88c1eedd99e3b3ed98784259bf193a43d2e36267d1a2830ace",
+        "14fbc043fa93e53c7e4b1f59dde9494643fc2f7696ba522b340aed73f2d305a6",
+        "02a251c057851850ec881fed7c6563fbaa9e9fe64911ed466e6a59e1dfb2be43",
+        "4fea8cb77b7a72d10223d43fedeed21cb0d944cd568b0d0f5a3ff49635933326",
+        "cb7c7f658f2c14360b2b8c4f933405eee3fd7b24656adb56550805bc48c533c3",
+        "c80590ae8a069574a0184b07b8c67639a9923de43c168579ba547ffc710578d3",
+        "a44e8e72fd0bb1f9aa41f624d17ea232d73ea65d592b6e73101d09a1a0b4b742",
+        "10e4ae7f2a7731cfd4c03579acdc6df3d44653ef06d17b354dddf2981c644e45"
+      ],
+      "expected": 3730,
+      "formalized": false,
+      "greedy": true,
+      "holdout_read": true,
+      "imported_objects": 139,
+      "legal_gold": false,
+      "library": "7c2839f779f8b8f8c1624b9e86f6253c89aecfefc908cf1c8bd2e6da79282dba",
+      "lock_sha256": "7dd629412e1473a8382905cc6d2b2c6f544a6caa21eb43b7cd0549b4bb1a504c",
+      "manifest": "d3b123d5e7c81c859d3222b989ba5e1a82d41f76ef9cb04bfefae5a26742d13f",
+      "meaning_selected": false,
+      "module": "USCodePredictions",
+      "native_seconds": 16.707574633997865,
+      "passed": true,
+      "policy": "validation both, worst form, binding, cycles, negative summed NLL, smaller width",
+      "process_sha256": "ba072829b9bb04ca3c168a178c4a83c9874b804d052a4404254d538af7bc201c",
+      "producer": "be2577d5630f1a6b652367cd5ea21dc3724ce7cdd610acadb4ec19b881c6b712",
+      "provider_calls": 0,
+      "review_required": false,
+      "schema": "legal-uslm-definition-locked-evaluation/v1",
+      "scope": "Conditional lexical roles, ordered normalized fragments, typed AST and denotation. No claim of governing meaning. Source literals are joined by a local reversible table.",
+      "search_pins": {
+        "backend_sha256": "0097b0128e21bcf386380490ae39023c9a15a44111088fb913f9fab5c366c9a3",
+        "continuation_backend_sha256": "a2237be0874c71686347cf9e3b9ab7cf2a68fd72aa30a369a9c33cd6f57f422b",
+        "copy_backend_sha256": "bb23ea196d90e3fd8fc667599cf2904793f2f27c90f7ff82ba34aacc10c8f238",
+        "grammar_search_sha256": "654b07e93fd2e16a90d0629d605ede7875a50a79be5ffa96a9182b9d0c8eed18",
+        "native_batching_sha256": "6538fc6f4bf3c7e7ba94c7ef8b4fa00833ca4f728b4bf90a2684096b2f70dc5a",
+        "native_kernel_sha256": "954bcdee38c8f55f0d9d57045b9f2648aac7efcdf105b3655f410dea1249f2e1"
+      },
+      "search_policy": "conditional-definition-bindings/v1",
+      "secondary": [
+        "constrained",
+        "rules_only"
+      ],
+      "seconds": 331.5339813650353,
+      "selected": "ae3f8e2ba08546586daf00cabfd318014d54b2011ff732279f0a71d1938dff88",
+      "selected_arm": "matched",
+      "selected_checkpoint": "a22b262a3ca769b9a1986ece9a66e60db359ea4196dd15da1758f3ff72927510",
+      "selection_uses_free_generation_only": true,
+      "source_match": true,
+      "source_semantics_verified": false,
+      "source_sha256": "65f4113966810af2083b052abcbec7c985a3f78241b0e0e9d9442a739e8c6018",
+      "splits": [
+        "validation",
+        "canary",
+        "holdout"
+      ],
+      "theorems_sha256": "da98d8e328c91bb92c794d54c827301ad5b734f454b752b2a9ecbd011f8496e3",
+      "training_feedback": false,
+      "updates": 0,
+      "updates_enrolled": [
+        "b0436e420ec709041838e19560452749080529c7b724c703272788e480b1b7c4",
+        "93c91b7f1098e14cb81ad48d92f9d2a867208bf4d38e9caa1e868711fc3c2ab0",
+        "ae3f8e2ba08546586daf00cabfd318014d54b2011ff732279f0a71d1938dff88"
+      ],
+      "validation_replayed": true,
+      "weights": "c13c8a325b1a585617fca1f365efed164689b1e0a285c7e0704e652e855dd92c",
+      "report_sha256": "8ceff86420f2a4dfbccef00ed1fd8eb01088a834228557f9df0522f431099fcd",
+      "results": {
+        "validation": {
+          "train_collision": false,
+          "data_sha256": "93e7499babd7ec6a20ec7f45d785fa76f6c6cc60c6407731b766cf1ab3f66c4b",
+          "predictions_sha256": "712c8983a6b3a28c56d00be465eda30199e2c02e9f759b1e43cbd367bc47c604",
+          "grammar_sha256": "410bc0d8ed450f8fd5c73a19580458f10314daa60b9f24ecbc3587416328b2d8",
+          "nats": {
+            "decode": 0.041146583100703564,
+            "encode": 0.036472592266076125
+          },
+          "greedy": {
+            "01_20:both": 187,
+            "01_20:n": 189,
+            "21_40:both": 184,
+            "21_40:n": 187,
+            "41+:both": 55,
+            "41+:n": 58,
+            "all:both": 15,
+            "all:n": 18,
+            "any:both": 21,
+            "any:n": 21,
+            "atom:both": 390,
+            "atom:n": 395,
+            "both_exact": 426,
+            "bound": 429,
+            "connective_exact": 431,
+            "decode_exact": 428,
+            "encode_exact": 429,
+            "equivalence:both": 370,
+            "equivalence:n": 378,
+            "exclusion:both": 9,
+            "exclusion:n": 9,
+            "inclusion:both": 47,
+            "inclusion:n": 47,
+            "normalized_form": 433,
+            "operator_exact": 433,
+            "parsed": 433,
+            "readings": 434,
+            "through_lean_exact": 426,
+            "through_prose_exact": 426
+          },
+          "constrained": {
+            "all:both": 15,
+            "all:n": 18,
+            "any:both": 21,
+            "any:n": 21,
+            "atom:both": 395,
+            "atom:n": 395,
+            "both_exact": 431,
+            "bound": 432,
+            "decode_exact": 433,
+            "encode_exact": 432,
+            "equivalence:both": 375,
+            "equivalence:n": 378,
+            "exclusion:both": 9,
+            "exclusion:n": 9,
+            "inclusion:both": 47,
+            "inclusion:n": 47,
+            "readings": 434
+          },
+          "rules_only": {
+            "all:both": 18,
+            "all:n": 18,
+            "any:both": 21,
+            "any:n": 21,
+            "atom:both": 395,
+            "atom:n": 395,
+            "both_exact": 434,
+            "bound": 434,
+            "decode_exact": 434,
+            "encode_exact": 434,
+            "equivalence:both": 378,
+            "equivalence:n": 378,
+            "exclusion:both": 9,
+            "exclusion:n": 9,
+            "inclusion:both": 47,
+            "inclusion:n": 47,
+            "readings": 434
+          }
+        },
+        "canary": {
+          "train_collision": false,
+          "data_sha256": "334fbb5553a7c92140a6bd58e73c20fda01b1b32fbb2b53f1d1ce15bfca5247c",
+          "predictions_sha256": "3d012b639c09fe9793820dd6a6a3b3f80b6da84931c674b520a3912a3b51b03a",
+          "grammar_sha256": "efe0a5df59d0433979c3a4b9ade86273d7f88d3761d7d04f5f1dc6a8645383fb",
+          "nats": {
+            "decode": 0.03150974035959717,
+            "encode": 0.027934664788315026
+          },
+          "greedy": {
+            "01_20:both": 125,
+            "01_20:n": 127,
+            "21_40:both": 90,
+            "21_40:n": 92,
+            "41+:both": 31,
+            "41+:n": 31,
+            "all:both": 6,
+            "all:n": 8,
+            "any:both": 14,
+            "any:n": 15,
+            "atom:both": 226,
+            "atom:n": 227,
+            "both_exact": 246,
+            "bound": 247,
+            "connective_exact": 248,
+            "decode_exact": 248,
+            "encode_exact": 247,
+            "equivalence:both": 218,
+            "equivalence:n": 222,
+            "exclusion:both": 4,
+            "exclusion:n": 4,
+            "inclusion:both": 24,
+            "inclusion:n": 24,
+            "normalized_form": 250,
+            "operator_exact": 250,
+            "parsed": 250,
+            "readings": 250,
+            "through_lean_exact": 246,
+            "through_prose_exact": 246
+          },
+          "constrained": {
+            "all:both": 6,
+            "all:n": 8,
+            "any:both": 15,
+            "any:n": 15,
+            "atom:both": 227,
+            "atom:n": 227,
+            "both_exact": 248,
+            "bound": 248,
+            "decode_exact": 250,
+            "encode_exact": 248,
+            "equivalence:both": 220,
+            "equivalence:n": 222,
+            "exclusion:both": 4,
+            "exclusion:n": 4,
+            "inclusion:both": 24,
+            "inclusion:n": 24,
+            "readings": 250
+          },
+          "rules_only": {
+            "all:both": 8,
+            "all:n": 8,
+            "any:both": 15,
+            "any:n": 15,
+            "atom:both": 227,
+            "atom:n": 227,
+            "both_exact": 250,
+            "bound": 250,
+            "decode_exact": 250,
+            "encode_exact": 250,
+            "equivalence:both": 222,
+            "equivalence:n": 222,
+            "exclusion:both": 4,
+            "exclusion:n": 4,
+            "inclusion:both": 24,
+            "inclusion:n": 24,
+            "readings": 250
+          }
+        },
+        "holdout": {
+          "train_collision": false,
+          "data_sha256": "3d4a91319391cf5bf35978d3c3b74e88117b6de8a0c35eb4a9eff6d73d514755",
+          "predictions_sha256": "397991cd61485d448250967f8333eb0b744aa73b41add2a7b762e84c3a7c9456",
+          "grammar_sha256": "db31d2e5d67aeabd475eb9f75ab3665ce0c339eebc09ee6778fe6eec2b0af673",
+          "nats": {
+            "decode": 0.03192479915986248,
+            "encode": 0.027788689421746206
+          },
+          "greedy": {
+            "01_20:both": 130,
+            "01_20:n": 131,
+            "21_40:both": 90,
+            "21_40:n": 90,
+            "41+:both": 24,
+            "41+:n": 27,
+            "all:both": 7,
+            "all:n": 7,
+            "any:both": 20,
+            "any:n": 21,
+            "atom:both": 217,
+            "atom:n": 220,
+            "both_exact": 244,
+            "bound": 245,
+            "connective_exact": 246,
+            "decode_exact": 244,
+            "encode_exact": 245,
+            "equivalence:both": 209,
+            "equivalence:n": 212,
+            "exclusion:both": 9,
+            "exclusion:n": 9,
+            "inclusion:both": 26,
+            "inclusion:n": 27,
+            "normalized_form": 246,
+            "operator_exact": 246,
+            "parsed": 246,
+            "readings": 248,
+            "through_lean_exact": 244,
+            "through_prose_exact": 244
+          },
+          "constrained": {
+            "all:both": 7,
+            "all:n": 7,
+            "any:both": 21,
+            "any:n": 21,
+            "atom:both": 220,
+            "atom:n": 220,
+            "both_exact": 248,
+            "bound": 248,
+            "decode_exact": 248,
+            "encode_exact": 248,
+            "equivalence:both": 212,
+            "equivalence:n": 212,
+            "exclusion:both": 9,
+            "exclusion:n": 9,
+            "inclusion:both": 27,
+            "inclusion:n": 27,
+            "readings": 248
+          },
+          "rules_only": {
+            "all:both": 7,
+            "all:n": 7,
+            "any:both": 21,
+            "any:n": 21,
+            "atom:both": 220,
+            "atom:n": 220,
+            "both_exact": 248,
+            "bound": 248,
+            "decode_exact": 248,
+            "encode_exact": 248,
+            "equivalence:both": 212,
+            "equivalence:n": 212,
+            "exclusion:both": 9,
+            "exclusion:n": 9,
+            "inclusion:both": 27,
+            "inclusion:n": 27,
+            "readings": 248
+          }
+        }
+      }
+    },
+    "fits": [
+      {
+        "epochs_per_stage": 12,
+        "parameters": 8406,
+        "hidden": 8,
+        "seed": 1729,
+        "steps": 2280,
+        "parent": null,
+        "weights": "56812545640eb9652a622b9ee35e515490ec1f12782feee72372fb2ad1b32cae",
+        "producer": "bd53542866bf378f403b14404cd1250e584b4290eb8b97c3bd92cdc2353238b5",
+        "report_sha256": "ef33ab2c49dc9088a98a24d5f3c564a58fdc5d2bb6867dc7029560b47d4d75f8",
+        "run": "definition-fit-h8-01",
+        "training_pairs": 12088,
+        "schedule": "once",
+        "seconds": 125.172,
+        "checkpoint_sha256": "31fac4bf09cb4ea7ee674fcd8a8230deb17b659d7df83ad8b2dd581d6d0cab78",
+        "exposure": "TRAIN units visited per epoch including repetitions",
+        "validation": {
+          "encode_exact": 0,
+          "decode_exact": 0,
+          "both_exact": 0,
+          "operator_exact": 0,
+          "connective_exact": 0,
+          "all:both": 0,
+          "any:both": 0,
+          "41+:both": 0,
+          "through_lean_exact": 0,
+          "through_prose_exact": 0
+        },
+        "nats": {
+          "decode": 1.937202,
+          "encode": 1.7926084
+        },
+        "ablation_first_32": {
+          "no_copy": 0,
+          "zero_head": 0
+        }
+      },
+      {
+        "epochs_per_stage": 12,
+        "parameters": 18054,
+        "hidden": 16,
+        "seed": 1729,
+        "steps": 2280,
+        "parent": null,
+        "weights": "9be29346191fe17311d10dde327b6f94453cd4bbb83aab46b8154c03ea523559",
+        "producer": "bd53542866bf378f403b14404cd1250e584b4290eb8b97c3bd92cdc2353238b5",
+        "report_sha256": "b7e4e20a855c8c88c1eedd99e3b3ed98784259bf193a43d2e36267d1a2830ace",
+        "run": "definition-fit-h16-01",
+        "training_pairs": 12088,
+        "schedule": "once",
+        "seconds": 146.422,
+        "checkpoint_sha256": "1d64b4e1d3f60bb7705f66524054e4a2f17630c18674664ac1e083db6858e7e4",
+        "exposure": "TRAIN units visited per epoch including repetitions",
+        "validation": {
+          "encode_exact": 25,
+          "decode_exact": 51,
+          "both_exact": 20,
+          "operator_exact": 287,
+          "connective_exact": 330,
+          "all:both": 0,
+          "any:both": 0,
+          "41+:both": 0,
+          "through_lean_exact": 20,
+          "through_prose_exact": 20
+        },
+        "nats": {
+          "decode": 1.2949656,
+          "encode": 1.1909198
+        },
+        "ablation_first_32": {
+          "no_copy": 0,
+          "zero_head": 0
+        }
+      },
+      {
+        "epochs_per_stage": 12,
+        "parameters": 41958,
+        "hidden": 32,
+        "seed": 1729,
+        "steps": 2280,
+        "parent": null,
+        "weights": "a363d74a94262f700d00c20e05e50b8e30f5ab5748fb5c1ea2745dba80bdc1ba",
+        "producer": "bd53542866bf378f403b14404cd1250e584b4290eb8b97c3bd92cdc2353238b5",
+        "report_sha256": "14fbc043fa93e53c7e4b1f59dde9494643fc2f7696ba522b340aed73f2d305a6",
+        "run": "definition-fit-h32-01",
+        "training_pairs": 12088,
+        "schedule": "once",
+        "seconds": 162.672,
+        "checkpoint_sha256": "7f9d2eb516413a1f09153918d5590d8975f1fb2161a50427698214a9910ae841",
+        "exposure": "TRAIN units visited per epoch including repetitions",
+        "validation": {
+          "encode_exact": 259,
+          "decode_exact": 266,
+          "both_exact": 250,
+          "operator_exact": 333,
+          "connective_exact": 326,
+          "all:both": 0,
+          "any:both": 5,
+          "41+:both": 7,
+          "through_lean_exact": 250,
+          "through_prose_exact": 251
+        },
+        "nats": {
+          "decode": 0.6596058,
+          "encode": 0.5599835
+        },
+        "ablation_first_32": {
+          "no_copy": 0,
+          "zero_head": 0
+        }
+      },
+      {
+        "epochs_per_stage": 12,
+        "parameters": 41958,
+        "hidden": 32,
+        "seed": 1729,
+        "steps": 2280,
+        "parent": "14fbc043fa93e53c7e4b1f59dde9494643fc2f7696ba522b340aed73f2d305a6",
+        "weights": "c2dac94ea6324c18cb5717aea14b4439c4ad645f612c91ba4896e3d114f2be28",
+        "producer": "bd53542866bf378f403b14404cd1250e584b4290eb8b97c3bd92cdc2353238b5",
+        "report_sha256": "02a251c057851850ec881fed7c6563fbaa9e9fe64911ed466e6a59e1dfb2be43",
+        "run": "definition-fit-h32-02",
+        "training_pairs": 12088,
+        "schedule": "once",
+        "seconds": 167.54,
+        "checkpoint_sha256": "ce2c650a220634495917e1ddc88227f146b9b2dbda218910edcabdd9152b1f7f",
+        "exposure": "TRAIN units visited per epoch including repetitions",
+        "validation": {
+          "encode_exact": 296,
+          "decode_exact": 293,
+          "both_exact": 284,
+          "operator_exact": 374,
+          "connective_exact": 367,
+          "all:both": 0,
+          "any:both": 8,
+          "41+:both": 10,
+          "through_lean_exact": 285,
+          "through_prose_exact": 284
+        },
+        "nats": {
+          "decode": 0.6062291,
+          "encode": 0.5105008
+        },
+        "ablation_first_32": {
+          "no_copy": 0,
+          "zero_head": 0
+        }
+      },
+      {
+        "epochs_per_stage": 12,
+        "parameters": 108198,
+        "hidden": 64,
+        "seed": 1729,
+        "steps": 2280,
+        "parent": null,
+        "weights": "3ea18bd698814824bb90f5f902337c6cd1028686bb536156bdeb014d323909ef",
+        "producer": "bd53542866bf378f403b14404cd1250e584b4290eb8b97c3bd92cdc2353238b5",
+        "report_sha256": "4fea8cb77b7a72d10223d43fedeed21cb0d944cd568b0d0f5a3ff49635933326",
+        "run": "definition-fit-h64-01",
+        "training_pairs": 12088,
+        "schedule": "once",
+        "seconds": 205.611,
+        "checkpoint_sha256": "09f20d765967b3986db2a5d2cf62a8c927bdb4e1a2f267a24bf1395623acde15",
+        "exposure": "TRAIN units visited per epoch including repetitions",
+        "validation": {
+          "encode_exact": 385,
+          "decode_exact": 395,
+          "both_exact": 376,
+          "operator_exact": 423,
+          "connective_exact": 406,
+          "all:both": 1,
+          "any:both": 18,
+          "41+:both": 34,
+          "through_lean_exact": 377,
+          "through_prose_exact": 376
+        },
+        "nats": {
+          "decode": 0.2178893,
+          "encode": 0.1901198
+        },
+        "ablation_first_32": {
+          "no_copy": 0,
+          "zero_head": 0
+        }
+      },
+      {
+        "epochs_per_stage": 12,
+        "parameters": 108198,
+        "hidden": 64,
+        "seed": 1729,
+        "steps": 2280,
+        "parent": "4fea8cb77b7a72d10223d43fedeed21cb0d944cd568b0d0f5a3ff49635933326",
+        "weights": "bd5fe64e75e9b29aa49c3e9a251a2437d5f2ace9514e30550d9a3b7ded016c1d",
+        "producer": "06d3ad2445192636b1608073b20152dc02b73629709e2a4e1b4da42e1965ed62",
+        "report_sha256": "cb7c7f658f2c14360b2b8c4f933405eee3fd7b24656adb56550805bc48c533c3",
+        "run": "definition-fit-h64-02",
+        "training_pairs": 12088,
+        "schedule": "once",
+        "seconds": 216.534,
+        "checkpoint_sha256": "63674e1fd30be691e0e79e014ce7edfcc63b7603a43a662697e0b33fea69a426",
+        "exposure": "TRAIN units visited per epoch including repetitions",
+        "validation": {
+          "encode_exact": 393,
+          "decode_exact": 404,
+          "both_exact": 385,
+          "operator_exact": 424,
+          "connective_exact": 409,
+          "all:both": 6,
+          "any:both": 15,
+          "41+:both": 38,
+          "through_lean_exact": 386,
+          "through_prose_exact": 385
+        },
+        "nats": {
+          "decode": 0.199709,
+          "encode": 0.1752873
+        },
+        "ablation_first_32": {
+          "no_copy": 0,
+          "zero_head": 0
+        }
+      },
+      {
+        "epochs_per_stage": 9,
+        "parameters": 108198,
+        "hidden": 64,
+        "seed": 1729,
+        "steps": 2304,
+        "parent": "4fea8cb77b7a72d10223d43fedeed21cb0d944cd568b0d0f5a3ff49635933326",
+        "weights": "498b5da18636e7e7c7865f937a4a839140b3df12325542e24ecc803ed26989ed",
+        "producer": "b4982cbcea08c01036ef8f62b45d837ea9d8991f3cd097ecd1ba9e2b30783748",
+        "report_sha256": "c80590ae8a069574a0184b07b8c67639a9923de43c168579ba547ffc710578d3",
+        "run": "definition-fit-h64-03",
+        "training_pairs": 16384,
+        "schedule": "uniform",
+        "seconds": 211.83,
+        "checkpoint_sha256": "733c214eef851df51ff1498dd3109b405beb958d7cc040b252e19c7d2cc703f7",
+        "exposure": "TRAIN units visited per epoch including repetitions",
+        "validation": {
+          "encode_exact": 396,
+          "decode_exact": 403,
+          "both_exact": 387,
+          "operator_exact": 425,
+          "connective_exact": 412,
+          "all:both": 10,
+          "any:both": 12,
+          "41+:both": 40,
+          "through_lean_exact": 387,
+          "through_prose_exact": 389
+        },
+        "nats": {
+          "decode": 0.1915032,
+          "encode": 0.1686628
+        },
+        "ablation_first_32": {
+          "no_copy": 0,
+          "zero_head": 0
+        }
+      },
+      {
+        "epochs_per_stage": 9,
+        "parameters": 108198,
+        "hidden": 64,
+        "seed": 1729,
+        "steps": 2304,
+        "parent": "4fea8cb77b7a72d10223d43fedeed21cb0d944cd568b0d0f5a3ff49635933326",
+        "weights": "e5da6b1e3bddabe4ed697a7150342185eeed9a226ecc9b547244097b3cf77592",
+        "producer": "b4982cbcea08c01036ef8f62b45d837ea9d8991f3cd097ecd1ba9e2b30783748",
+        "report_sha256": "a44e8e72fd0bb1f9aa41f624d17ea232d73ea65d592b6e73101d09a1a0b4b742",
+        "run": "definition-fit-h64-04",
+        "training_pairs": 16384,
+        "schedule": "connectives",
+        "seconds": 196.188,
+        "checkpoint_sha256": "3644f813a32303a340410394e76e313f87c9c68836fbfa3d8d263267b92309d7",
+        "exposure": "TRAIN units visited per epoch including repetitions",
+        "validation": {
+          "encode_exact": 386,
+          "decode_exact": 401,
+          "both_exact": 382,
+          "operator_exact": 424,
+          "connective_exact": 412,
+          "all:both": 10,
+          "any:both": 14,
+          "41+:both": 34,
+          "through_lean_exact": 382,
+          "through_prose_exact": 383
+        },
+        "nats": {
+          "decode": 0.2072155,
+          "encode": 0.1805997
+        },
+        "ablation_first_32": {
+          "no_copy": 0,
+          "zero_head": 0
+        }
+      },
+      {
+        "epochs_per_stage": 12,
+        "parameters": 314406,
+        "hidden": 128,
+        "seed": 1729,
+        "steps": 2280,
+        "parent": null,
+        "weights": "7005df8cf926b348c0e117f78965e82904d4530d01f17e138d16f15a2fe311c3",
+        "producer": "b4982cbcea08c01036ef8f62b45d837ea9d8991f3cd097ecd1ba9e2b30783748",
+        "report_sha256": "10e4ae7f2a7731cfd4c03579acdc6df3d44653ef06d17b354dddf2981c644e45",
+        "run": "definition-fit-h128-01",
+        "training_pairs": 12088,
+        "schedule": "once",
+        "seconds": 340.679,
+        "checkpoint_sha256": "6f28d3dd521342466645bc0485075a6c6365be87dfffc2644144e3d4ee4f83dd",
+        "exposure": "TRAIN units visited per epoch including repetitions",
+        "validation": {
+          "encode_exact": 427,
+          "decode_exact": 424,
+          "both_exact": 422,
+          "operator_exact": 433,
+          "connective_exact": 431,
+          "all:both": 14,
+          "any:both": 20,
+          "41+:both": 53,
+          "through_lean_exact": 422,
+          "through_prose_exact": 422
+        },
+        "nats": {
+          "decode": 0.0464166,
+          "encode": 0.0407991
+        },
+        "ablation_first_32": {
+          "no_copy": 0,
+          "zero_head": 0
+        }
+      }
+    ],
+    "updates": [
+      {
+        "producer": "47f506b40a73480bd889916afa162612fb5e31f971046b06d7c11b17f156e35d",
+        "comparisons": 1292,
+        "choices_sha256": "0306354fb3e7b66576a29027ededa6c4adfed33ee472d2ce44bad60cd97a1da3",
+        "parent": "c80590ae8a069574a0184b07b8c67639a9923de43c168579ba547ffc710578d3",
+        "contrast_readings": 323,
+        "eligible_stage": 1,
+        "examples_in_stage": 3021,
+        "scheduled_pairs": 8192,
+        "epochs": 8,
+        "seed": 1729,
+        "learning_rate": 0.00075,
+        "hidden": 64,
+        "parameters": 108198,
+        "report_sha256": "b0436e420ec709041838e19560452749080529c7b724c703272788e480b1b7c4",
+        "run": "definition-update-h64-01",
+        "seconds": 244.032,
+        "arms": {
+          "matched": {
+            "checkpoint": "6162b86e4a34d8e7859271d8aa61e8de2e87aa576c73942d403b9399ecbecbfa",
+            "weights": "9f0302d1835f67da21316819ef49319413eaa1136fc20be35572713a45d6b75e",
+            "report": "43626920f7ede621e7e0c4aa2b4f26fa800a7720aee4f6b2253abc337e41c426",
+            "nats": {
+              "decode": 0.1826656,
+              "encode": 0.1607393
+            },
+            "validation": {
+              "both_exact": 396,
+              "encode_exact": 400,
+              "decode_exact": 413,
+              "through_lean_exact": 398,
+              "through_prose_exact": 397,
+              "all:both": 5,
+              "any:both": 17
+            },
+            "updates": 1024,
+            "schedule_sha256": "f2e0629241acc0b834fb2cfe688088db37630ea710f0dcc10cf08de40dca94f0",
+            "reward_weight": 0,
+            "seconds": 98.70688485191204,
+            "initial": {
+              "mean_reward": 0.6026485174802065,
+              "correctly_ranked": 1212
+            },
+            "final": {
+              "mean_reward": 0.5989193547251793,
+              "correctly_ranked": 1247
+            }
+          },
+          "checked": {
+            "checkpoint": "861046ebfde7c5d16f11174d177395859cd1299ba162c0b69e6e6e5f71393966",
+            "weights": "5bfe67718e560e3fbbf38d74c17ea8ba85724ac59e8fee3acd926a1549fca268",
+            "report": "b4cf1375ac2070f9504639a98fa7de1dd9268d0e071cf3b255d5af465440e30d",
+            "nats": {
+              "decode": 0.1903161,
+              "encode": 0.1834452
+            },
+            "validation": {
+              "both_exact": 376,
+              "encode_exact": 380,
+              "decode_exact": 403,
+              "through_lean_exact": 377,
+              "through_prose_exact": 376,
+              "all:both": 0,
+              "any:both": 11
+            },
+            "updates": 1024,
+            "schedule_sha256": "f2e0629241acc0b834fb2cfe688088db37630ea710f0dcc10cf08de40dca94f0",
+            "reward_weight": 0.5,
+            "seconds": 98.27419107104652,
+            "initial": {
+              "mean_reward": 0.6026485174802065,
+              "correctly_ranked": 1212
+            },
+            "final": {
+              "mean_reward": 0.8559058607547276,
+              "correctly_ranked": 1284
+            }
+          },
+          "half": {
+            "checkpoint": "9979707f46b5f5626d3a37252ee015fdb5c94cb7faada677e8b3849c32142fce",
+            "weights": "2e8e5249910af2ab24ecdba14d54c0725d9dbc5af5a527aa187f9a58caed76d4",
+            "report": "ac345c6d004355431e6f323c18c4d7b88dc1974cf20bd3d6e6c21707fa304209",
+            "nats": {
+              "decode": 0.1847302,
+              "encode": 0.1637139
+            },
+            "validation": {
+              "both_exact": 393,
+              "encode_exact": 394,
+              "decode_exact": 409,
+              "through_lean_exact": 397,
+              "through_prose_exact": 393,
+              "all:both": 5,
+              "any:both": 18
+            },
+            "updates": 0,
+            "coefficient": 0.5
+          }
+        }
+      },
+      {
+        "producer": "47f506b40a73480bd889916afa162612fb5e31f971046b06d7c11b17f156e35d",
+        "comparisons": 1292,
+        "choices_sha256": "0306354fb3e7b66576a29027ededa6c4adfed33ee472d2ce44bad60cd97a1da3",
+        "parent": "10e4ae7f2a7731cfd4c03579acdc6df3d44653ef06d17b354dddf2981c644e45",
+        "contrast_readings": 323,
+        "eligible_stage": 1,
+        "examples_in_stage": 3021,
+        "scheduled_pairs": 6042,
+        "epochs": 8,
+        "seed": 1729,
+        "learning_rate": 0.00075,
+        "hidden": 128,
+        "parameters": 314406,
+        "report_sha256": "93c91b7f1098e14cb81ad48d92f9d2a867208bf4d38e9caa1e868711fc3c2ab0",
+        "run": "definition-update-h128-01",
+        "seconds": 328.777,
+        "arms": {
+          "matched": {
+            "checkpoint": "6536487c62053c74c512293cf6df93c40b9aec0c9679a04085a79cdf08be9a20",
+            "weights": "a01b09302e3b40f991103702514c21147797a248d8091e6637d3c149b6bbf1d6",
+            "report": "c2eccc7f1a590d69e8d59da82a7be5d7a9ba1d199553781c4950a765d18303a1",
+            "nats": {
+              "decode": 0.0410135,
+              "encode": 0.0360241
+            },
+            "validation": {
+              "both_exact": 426,
+              "encode_exact": 428,
+              "decode_exact": 430,
+              "through_lean_exact": 426,
+              "through_prose_exact": 426,
+              "all:both": 15,
+              "any:both": 20
+            },
+            "updates": 760,
+            "schedule_sha256": "538fd8bbe552c82f54219275eaabe38e71bc0a972f1fcce74f41d6ef2a4e3a37",
+            "reward_weight": 0,
+            "seconds": 133.0176848700503,
+            "initial": {
+              "mean_reward": 0.6210122925947326,
+              "correctly_ranked": 1282
+            },
+            "final": {
+              "mean_reward": 0.6302180268078027,
+              "correctly_ranked": 1285
+            }
+          },
+          "checked": {
+            "checkpoint": "0b52b9b1bde398c4011fad7f261995f9a3752cbd015c88670fa88ca4a887486c",
+            "weights": "1e8f4739691a83199aa94345f10b33bb8b133fa7a620503e300177ee06ffb930",
+            "report": "5b89d637ce216a08a4e8b1ed58a398da9f4c316bf3d03426a545c045ca700d99",
+            "nats": {
+              "decode": 0.0461738,
+              "encode": 0.0497799
+            },
+            "validation": {
+              "both_exact": 401,
+              "encode_exact": 409,
+              "decode_exact": 418,
+              "through_lean_exact": 401,
+              "through_prose_exact": 401,
+              "all:both": 2,
+              "any:both": 14
+            },
+            "updates": 760,
+            "schedule_sha256": "538fd8bbe552c82f54219275eaabe38e71bc0a972f1fcce74f41d6ef2a4e3a37",
+            "reward_weight": 0.5,
+            "seconds": 131.20651859499048,
+            "initial": {
+              "mean_reward": 0.6210122925947326,
+              "correctly_ranked": 1282
+            },
+            "final": {
+              "mean_reward": 0.8868826557608211,
+              "correctly_ranked": 1289
+            }
+          },
+          "half": {
+            "checkpoint": "cb6e091acbb923fba23aaac04e539410623bf22e32e7874193d3d84dab4fca54",
+            "weights": "2ea9fec6110e8ddd76659ed08718c400f83f5fd1512f3f6414ae5fdd2316f50b",
+            "report": "2415cdf44cc30f1f29621741f38eee845072877d827bd857e8028724e51ac0c3",
+            "nats": {
+              "decode": 0.0423087,
+              "encode": 0.03887
+            },
+            "validation": {
+              "both_exact": 414,
+              "encode_exact": 417,
+              "decode_exact": 425,
+              "through_lean_exact": 414,
+              "through_prose_exact": 414,
+              "all:both": 6,
+              "any:both": 20
+            },
+            "updates": 0,
+            "coefficient": 0.5
+          }
+        }
+      },
+      {
+        "producer": "11bcff06661978b57f373d28373507c39810a4187ff7a7a6e51e4bb1f44844de",
+        "comparisons": 1292,
+        "choices_sha256": "0306354fb3e7b66576a29027ededa6c4adfed33ee472d2ce44bad60cd97a1da3",
+        "parent": "10e4ae7f2a7731cfd4c03579acdc6df3d44653ef06d17b354dddf2981c644e45",
+        "contrast_readings": 323,
+        "eligible_stage": 1,
+        "examples_in_stage": 3021,
+        "scheduled_pairs": 6042,
+        "epochs": 8,
+        "seed": 1730,
+        "learning_rate": 0.00075,
+        "hidden": 128,
+        "parameters": 314406,
+        "report_sha256": "ae3f8e2ba08546586daf00cabfd318014d54b2011ff732279f0a71d1938dff88",
+        "run": "definition-update-h128-02",
+        "seconds": 307.299,
+        "arms": {
+          "matched": {
+            "checkpoint": "a22b262a3ca769b9a1986ece9a66e60db359ea4196dd15da1758f3ff72927510",
+            "weights": "c13c8a325b1a585617fca1f365efed164689b1e0a285c7e0704e652e855dd92c",
+            "report": "25a91e15ad9660ddc19a46635a941039d7353bd35ae1ef532ba7598dd3808886",
+            "nats": {
+              "decode": 0.0411466,
+              "encode": 0.0364726
+            },
+            "validation": {
+              "both_exact": 426,
+              "encode_exact": 429,
+              "decode_exact": 428,
+              "through_lean_exact": 426,
+              "through_prose_exact": 426,
+              "all:both": 15,
+              "any:both": 21
+            },
+            "updates": 760,
+            "schedule_sha256": "132274838ae98cc30d05f4f89ec0a5a67666e18ec8d04fbaad4b74c0e6d85f28",
+            "reward_weight": 0,
+            "seconds": 124.10065418796148,
+            "initial": {
+              "mean_reward": 0.6210122925947326,
+              "correctly_ranked": 1282
+            },
+            "final": {
+              "mean_reward": 0.6307416264855825,
+              "correctly_ranked": 1287
+            }
+          },
+          "checked": {
+            "checkpoint": "e05cc444d8dd895b3cc5b63bb8718c3579204e37096bb9366f56d4bb146f4731",
+            "weights": "96954eea57caf3a1e012aaf81a057a07464bb69d957ead9107244d0314176b43",
+            "report": "9e61e020e8418a03bfee6e7acbfd43d59eafe5cb7014434aded8542b3c8d7a56",
+            "nats": {
+              "decode": 0.0417269,
+              "encode": 0.0369677
+            },
+            "validation": {
+              "both_exact": 422,
+              "encode_exact": 426,
+              "decode_exact": 424,
+              "through_lean_exact": 422,
+              "through_prose_exact": 422,
+              "all:both": 13,
+              "any:both": 21
+            },
+            "updates": 760,
+            "schedule_sha256": "132274838ae98cc30d05f4f89ec0a5a67666e18ec8d04fbaad4b74c0e6d85f28",
+            "reward_weight": 0.025,
+            "seconds": 120.35417796298862,
+            "initial": {
+              "mean_reward": 0.6210122925947326,
+              "correctly_ranked": 1282
+            },
+            "final": {
+              "mean_reward": 0.7840110161356143,
+              "correctly_ranked": 1284
+            }
+          },
+          "half": {
+            "checkpoint": "826462a35b347a31c1ff986b894fe5a96ea4b745429c1a6929ad85d5014ebc6d",
+            "weights": "9dd96811672c41554ea240ce48a51e87c5984e92f975a60f0f2b0ac887a5f210",
+            "report": "afe4df3bf534210afc884a479974fe1cc0e3d5fd82e9f5d267e4b4218758e92b",
+            "nats": {
+              "decode": 0.0410644,
+              "encode": 0.0362422
+            },
+            "validation": {
+              "both_exact": 423,
+              "encode_exact": 427,
+              "decode_exact": 427,
+              "through_lean_exact": 423,
+              "through_prose_exact": 423,
+              "all:both": 13,
+              "any:both": 21
+            },
+            "updates": 0,
+            "coefficient": 0.5
+          }
+        }
+      }
+    ],
+    "scope": "Machine-generated conditional grammar. A perfect deterministic score only reproduces the source compiler. Retain every distinct reading."
+  },
   "definitions": {
     "families": [
       "UnaryFOL",

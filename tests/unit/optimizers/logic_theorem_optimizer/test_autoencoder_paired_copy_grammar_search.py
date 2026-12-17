@@ -176,6 +176,27 @@ def test_bounds_and_policy_identity_reject_before_checkpoint_loading(settings):
         run({}, "agent must inspect cache .", **settings)
 
 
+def test_enumerated_language_preserves_scores_and_rejects_unreachable_strings(checkpoint):
+    source = "agent must inspect unseenasteroid ."
+    observed = run(checkpoint, source)
+    choices = [r["generated_text"] for r in observed["rows"]]
+    assert len(choices) > 1
+    loaded = continuation.load_paired_copy_continuation(checkpoint)
+
+    def score(options):
+        return search.score_copy_language(loaded, source, "encode", options, **POLICY)
+    direct = score(choices)
+    assert direct["winner"] == 0 and direct["eos_included"] and not direct["reference_index_access"]
+    flipped = score(choices[::-1])
+    assert flipped["winner"] == len(choices)-1
+    assert flipped["log_probabilities"][::-1] == pytest.approx(direct["log_probabilities"])
+    for value, row in zip(direct["log_probabilities"], observed["rows"], strict=True):
+        assert value == pytest.approx(row["log_probability"], abs=1e-4)
+    for bad in (choices[:1], choices*2, [choices[0], "missingonbothsides"], [*choices, " "+choices[0]]):
+        with pytest.raises(ValueError):
+            score(bad)
+
+
 def test_no_intent_imports_or_training_path_in_generic_module():
     source = Path(search.__file__).read_text()
     assert "intent_ir" not in source and "rich_grammar" not in source

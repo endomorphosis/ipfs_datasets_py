@@ -177,6 +177,44 @@ def test_argument_import_proof_checks_and_rejects_changes(tmp_path, monkeypatch)
     files, paths, index = d._prepare_project([one], toolchain)
     monkeypatch.setattr(d, "projection_rows", lambda *a, **kw: iter([one]))
     text, expected, details = d._argument_project(None, "a"*64, index, [])
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as p, uscode_proof_feedback as feedback
+    rows = list(p._definition_rows(rec, one, index["bindings"][0], index["instances"]))
+    predictions = []
+    for row in rows:
+        forecast = {"id": row["id"], "row_sha256": u.sha(u.wire(row)), "instance": row["instance"],
+                   "encode_exact": True, "decode_exact": True, "source_bound": True}
+        for direction, target in (("encode", "term"), ("decode", "normalized")):
+            forecast[direction] = {"value": row[target], "stream": p._definition_pair(row, direction)["target"].split(),
+                                  "target_access": False, "generated": True, "ended": True}
+        predictions.append(forecast)
+    source, names, kept = p._definition_module(rows, predictions, index)
+    assert len(rows) == 2 and len(names) == 10 and all(len(item["proofs"]) == 4 for item in kept)
+    corrupt = deepcopy(predictions)
+    corrupt[0]["encode"]["stream"].pop()
+    with pytest.raises(ValueError):
+        p._definition_module(rows, corrupt, index)
+    fail = dict(predictions[0], source_bound=False, encode_exact=False,
+                encode={"target_access": False, "generated": False})
+    _, partial, kept = p._definition_module(rows, [fail, predictions[1]], index)
+    assert len(partial) == 6 and not kept[0]["proofs"] and not kept[0]["eligible"]
+    shared, full, attempts = p._share_prediction_check(rows, {
+        "greedy": [fail, predictions[1]], "rules_only": predictions}, index)
+    assert shared == source and full == names
+    assert attempts["unique_bound_rows"] == 2
+    assert not attempts["arms"]["greedy"][0]["proofs"]
+    assert attempts["arms"]["rules_only"][0]["proofs"]
+    definition_checks = tmp_path/"contrasts"
+    controls, checked, contrasts = feedback._contrast_module(rows, index)
+    assert len(contrasts) == 1 and len(checked) == 10
+    chosen, = contrasts
+    choices = feedback._definition_choices(rows, {chosen["id"]: chosen})
+    assert len(choices) == 2 and all(len(set(item["rejected"])) == 2 for item in choices)
+    changed = deepcopy(chosen)
+    changed["rivals"][0]["members"].append("changed")
+    with pytest.raises(ValueError):
+        feedback._definition_choices(rows, {chosen["id"]: changed})
+    with pytest.raises(ValueError):
+        feedback._contrast_module([dict(r, split="validation") for r in rows], index)
     counts = details["counts"]
     assert counts["unique_incompatible"] and len(expected) == counts["unique_conclude"]*2 + counts["unique_incompatible"]
     assert len(details["checks"]) == 1 and text.startswith("import USCode\n")
@@ -196,6 +234,15 @@ def test_argument_import_proof_checks_and_rejects_changes(tmp_path, monkeypatch)
         observed = d._import_local(inputs, text, expected, executable=exe, binaries=check["binaries"],
                                    module="USCodeArguments", out=tmp_path)
         assert observed["passed"] and observed["axiom_reports"] == len(expected)
+        prediction = tmp_path/"forecasts"
+        prediction.mkdir()
+        decoded = d._import_local(inputs, source, names, executable=exe, binaries=check["binaries"],
+                                   module="USCodePredictions", out=prediction)
+        assert decoded["passed"] and decoded["axiom_reports"] == len(names)
+        definition_checks.mkdir()
+        checked_controls = d._import_local(inputs, controls, checked, executable=exe, binaries=check["binaries"],
+                                    module="USCodeContrasts", out=definition_checks)
+        assert checked_controls["passed"] and checked_controls["axiom_reports"] == len(checked)
         (library/"compiled/USCode.olean").write_bytes(b"changed")
         with pytest.raises(ValueError, match="changed compiled"):
             d._library_inputs(library, check, check["binaries"])

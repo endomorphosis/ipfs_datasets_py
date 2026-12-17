@@ -395,6 +395,49 @@ def release_main(argv: list[str]) -> int:
     arguments.add_argument("--lake", type=Path, required=True)
     arguments.add_argument("--toolchain", required=True)
     arguments.add_argument("--out", type=Path, required=True)
+    dcohort = commands.add_parser("definition-pairs", help="split source-bound definition readings")
+    for field in ("definitions", "graphs", "library"):
+        dcohort.add_argument("--"+field, type=Path, required=True)
+        dcohort.add_argument("--"+field+"-sha256", required=True)
+    dtrain = commands.add_parser("fit-definitions", help="fit a small bidirectional definition model")
+    dtrain.add_argument("--pairs", type=Path, required=True)
+    dtrain.add_argument("--pairs-sha256", required=True)
+    dtrain.add_argument("--hidden", type=int, default=8)
+    dtrain.add_argument("--epochs", type=int, default=12)
+    dtrain.add_argument("--seed", type=int, default=1729)
+    dtrain.add_argument("--parent-report", type=Path)
+    dtrain.add_argument("--parent-sha256")
+    dtrain.add_argument("--schedule", choices=("once", "connectives", "uniform"), default="once")
+    deval = commands.add_parser("evaluate-definitions", help="lock a model and check reserved definitions")
+    deval.add_argument("--pairs", type=Path, required=True)
+    deval.add_argument("--pairs-sha256", required=True)
+    deval.add_argument("--library", type=Path, required=True)
+    deval.add_argument("--library-sha256", required=True)
+    deval.add_argument("--entry", nargs=2, action="append", required=True, metavar=("REPORT", "SHA256"))
+    deval.add_argument("--lake", type=Path, required=True)
+    deval.add_argument("--toolchain", required=True)
+    dchecks = commands.add_parser("definition-controls", help="check training contrasts against the Lean library")
+    for field in ("pairs", "library"):
+        dchecks.add_argument("--"+field, type=Path, required=True)
+        dchecks.add_argument("--"+field+"-sha256", required=True)
+    dchecks.add_argument("--lake", type=Path, required=True)
+    dchecks.add_argument("--toolchain", required=True)
+    deval.add_argument("--updates", nargs=3, action="append", default=[], metavar=("REPORT", "SHA256", "EVIDENCE"))
+    dupdate = commands.add_parser("update-definitions", help="matched training on Lean contrast witnesses")
+    for field in ("pairs", "library", "evidence", "parent-report"):
+        dupdate.add_argument("--"+field, type=Path, required=True)
+        if field != "library":
+            dupdate.add_argument("--"+field.replace("-report", "")+"-sha256", required=True)
+    dupdate.add_argument("--epochs", type=int, default=8)
+    dupdate.add_argument("--reward-weight", type=float, default=0.5)
+    dupdate.add_argument("--seed", type=int, default=1729)
+    for command in (dcohort, dtrain, deval, dchecks, dupdate):
+        command.add_argument("--corpus", type=Path, required=True)
+        command.add_argument("--source-census", type=Path, required=True)
+        command.add_argument("--source-sha256", required=True)
+        command.add_argument("--partitions", type=Path, required=True)
+        command.add_argument("--partitions-sha256", required=True)
+        command.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -598,6 +641,74 @@ def release_main(argv: list[str]) -> int:
                      toolchain=args.toolchain, out=args.out)
                 print(json.dumps({k: result[k] for k in ("passed", "expected", "axiom_reports", "counts")}))
                 return 0 if result["passed"] else 1
+        if args.command == "definition-controls":
+            from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=9300,
+                                         child_process_slots=2, timeout=180):
+                _, partitions = uslm.reopen_partitions(args.corpus, args.source_census, args.partitions,
+                         inventory_sha256=args.source_sha256, partition_sha256=args.partitions_sha256)
+                result = feedback.prove_definition_controls(args.pairs, manifest_sha256=args.pairs_sha256,
+                         partitions=partitions, library=args.library, library_sha256=args.library_sha256,
+                         lake_executable=args.lake, toolchain=args.toolchain, out=args.out)
+                print(json.dumps({"passed": result["passed"], "sha256": uslm.file_sha(args.out/"receipt.json"),
+                     "expected": result["expected"], "checked": result["axiom_reports"],
+                     "training": result["checked_rows"]}))
+                return 0 if result["passed"] else 1
+        if args.command == "update-definitions":
+            from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+            with acquire_resource_lease(ResourceLane.TRAINER, cpu_slots=1, memory_mb=4800,
+                                        child_process_slots=0, timeout=180):
+                import torch
+                torch.set_num_threads(1)
+                _, partitions = uslm.reopen_partitions(args.corpus, args.source_census, args.partitions,
+                         inventory_sha256=args.source_sha256, partition_sha256=args.partitions_sha256)
+                result = feedback.train_definition_updates(args.pairs, manifest_sha256=args.pairs_sha256,
+                         partitions=partitions, library=args.library, evidence=args.evidence,
+                         evidence_sha256=args.evidence_sha256, parent_report=args.parent_report,
+                         parent_sha256=args.parent_sha256, out=args.out, epochs=args.epochs, seed=args.seed,
+                         reward_weight=args.reward_weight)
+                print(json.dumps({"sha256": uslm.file_sha(args.out/"report.json"),
+                        "validation": {name: arm["validation"]["counts"]["both_exact"]
+                                       for name, arm in result["arms"].items()}}))
+                return 0
+        if args.command == "evaluate-definitions":
+            from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=9300,
+                                         child_process_slots=2, timeout=180):
+                import torch
+                torch.set_num_threads(1)
+                _, partitions = uslm.reopen_partitions(args.corpus, args.source_census, args.partitions,
+                         inventory_sha256=args.source_sha256, partition_sha256=args.partitions_sha256)
+                result = pairs.evaluate_definition_models(args.pairs, manifest_sha256=args.pairs_sha256,
+                         partitions=partitions, models=[(Path(path), pin) for path, pin in args.entry],
+                         updates=[(Path(path), pin, Path(ev)) for path, pin, ev in args.updates],
+                         library=args.library, library_sha256=args.library_sha256, lake_executable=args.lake,
+                         toolchain=args.toolchain, out=args.out)
+                print(json.dumps({"passed": result["passed"], "sha256": uslm.file_sha(args.out/"report.json"),
+                     "selected": result["selected"], "axioms": result["axiom_reports"],
+                     "compiled": {k: r["compiled"] for k, r in result["results"].items()}}))
+                return 0 if result["passed"] else 1
+        if args.command in ("definition-pairs", "fit-definitions"):
+            from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+            prepare = args.command == "definition-pairs"
+            with acquire_resource_lease(ResourceLane.VALIDATION if prepare else ResourceLane.TRAINER,
+                    cpu_slots=1, memory_mb=4800, child_process_slots=0, timeout=180):
+                _, partitions = uslm.reopen_partitions(args.corpus, args.source_census, args.partitions,
+                            inventory_sha256=args.source_sha256, partition_sha256=args.partitions_sha256)
+                if prepare:
+                    result = pairs.prepare_definition_pairs(args.definitions, args.graphs, args.library,
+                        definitions_sha256=args.definitions_sha256, graphs_sha256=args.graphs_sha256,
+                        library_sha256=args.library_sha256, partitions=partitions, out=args.out)
+                    print(json.dumps({"sha256": uslm.file_sha(args.out/"manifest.json"), "counts": result["counts"]}))
+                else:
+                    import torch
+                    torch.set_num_threads(1)
+                    result = pairs.train_definition_model(args.pairs, manifest_sha256=args.pairs_sha256,
+                         partitions=partitions, out=args.out, hidden=args.hidden, epochs=args.epochs, seed=args.seed,
+                         parent_report=args.parent_report, parent_sha256=args.parent_sha256, schedule=args.schedule)
+                    print(json.dumps({"sha256": uslm.file_sha(args.out/"report.json"),
+                          "validation": result["arms"]["validation"]["counts"], "seconds": result["total_seconds"]}))
+                return 0
     raise ValueError("unknown release command")
 
 

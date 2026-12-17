@@ -448,12 +448,20 @@
         "train_local",
         "train_aligned",
         "train_spans",
-        "request_for_rule"
+        "request_for_rule",
+        "definition_term",
+        "parse_definition_term",
+        "definition_prose",
+        "prepare_definition_pairs",
+        "read_definition_pairs",
+        "train_definition_model",
+        "reopen_definition_model",
+        "evaluate_definition_models"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"
       ],
-      "notes": "Split-restricted unreviewed syntax hypotheses and local model round trips.",
+      "notes": "Split-restricted syntax hypotheses, role-bound Lean terms and local definition and norm models.",
       "task_ids": [
         "LIR-06",
         "LIR-12",
@@ -478,12 +486,15 @@
         "learn_policy",
         "train_matched",
         "evaluate_frozen",
-        "project_predictions"
+        "project_predictions",
+        "prove_definition_controls",
+        "train_definition_updates",
+        "reopen_definition_updates"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"
       ],
-      "notes": "Checked source fidelity to conditional hypotheses and length-shaped cache feedback.",
+      "notes": "Checked conditional hypotheses, length-shaped cache feedback and matched learning from native definition contrasts.",
       "task_ids": [
         "LIR-14",
         "LIR-15",

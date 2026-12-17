@@ -784,3 +784,319 @@ def evaluate_frozen(directory, *, out, fitted, fitted_sha256, lake_executable, t
               "lock_sha256": file_sha(out/"lock.json")}
     (out/"report.json").write_bytes(wire(result))
     return result
+
+
+_DEFINITION_FEEDBACK = "legal-uslm-definition-contrast/v1"
+_DEFINITION_MATCHED = "legal-uslm-definition-update/v1"
+
+
+def _rivals(row):
+    """Two syntactically sound counterfactuals at the same bound occurrence.
+
+    They are controls for faithfulness to a requested reading, never candidate
+    statutes, nor evidence that a different natural-language reading is false.
+    """
+    from itertools import product
+
+    op, head, mode, (a, b) = pairs.parse_definition_term(row["term"])
+    require(mode in ("all", "any") and len(set(row["roles"])) == 3 and pairs._binding(row, row["term"])
+            and row["split"] == "train" and row["reading"] == "coordinated", "training contrast needs three roles")
+    rivals = [(op, {"all": "any", "any": "all"}[mode]),
+              ({"equivalence": "inclusion", "inclusion": "equivalence", "exclusion": "inclusion"}[op], mode)]
+    def holds(operator, join, h, x, y):
+        group = (x and y) if join == "all" else (x or y)
+        if operator == "equivalence":
+            return h == group
+        return not group or (h if operator == "inclusion" else not h)
+
+    for i, (revised, join) in enumerate(rivals):
+        term = pairs.definition_term(revised, head, join, [a, b])
+        require(not pairs._binding(row, term), "negative choice coincides with the goal")
+        for case in product((False, True), repeat=3):
+            original = holds(op, mode, *case)
+            if holds(revised, join, *case) != original:
+                break
+        else:
+            raise ValueError("cannot distinguish controls")
+        yield {"term": term, "difference": ("connective", "direction")[i], "target_holds": original,
+               "members": [r for r, yes in zip(row["roles"], case, strict=True) if yes]}
+
+
+def _counterexample(row, label, rival):
+    """One checked separating model. No forgery of a Lean failure or negative grade."""
+    require(rival in list(_rivals(row)), "unbound alternative")
+    assignment = "(membership "+json.dumps(rival["members"])+")"
+    left = row["instance"]+".formula_0 "+assignment+" 0"
+    right = "means "+assignment+" mapping ("+rival["term"]+") 0"
+    positive, negative = (left, right) if rival["target_holds"] else (right, left)
+    name = "different_"+rival["difference"]
+    proof = (f"namespace {label}\ntheorem {name}_bound : bound mapping ({rival['term']}) := Eq.refl _\n"
+             f"#print axioms {name}_bound\n"
+             f"theorem {name} : ({positive}) ∧ ¬ ({negative}) := by\n"
+             "  constructor\n"
+             "  · intro x\n    cases x\n    try unfold holds\n    unfold membership\n    decide\n"
+             "  · intro h\n    have obs := h ()\n    revert obs\n    try unfold holds\n    unfold membership\n    decide\n"
+             f"#print axioms {name}\nend {label}\n")
+    return proof, "LegalNativeAstPreservation.DefinitionDecoder."+label+"."+name
+
+
+def _contrast_module(rows, index):
+    """Reproduce the original term and its role table before proving differences."""
+    bindings = {r["id"]: r for r in index["bindings"]}
+    require(len(bindings) == len(index["bindings"]), "duplicate library source")
+    paths, module = {}, "USCodeContrasts.lean"
+    for name in ("semantic_roundtrip", "well_scoped"):
+        paths["LegalNativeAstPreservation.DefinitionDecoder."+name] = module
+    clauses, contrasts = [pairs._DEFINITION_LEAN], []
+    for row in rows:
+        if row["mode"] == "atom" or len(set(row["roles"])) < 3:
+            continue
+        declaration = bindings[row["source"]]
+        require(declaration["hypothesis_sha256"] == row["hypothesis_sha256"] and
+                {"instance": row["instance"], "name": row["reading"], "graph_cid": row["graph_cid"]}
+                in declaration["readings"], "unbound definition contrast")
+        part, names = pairs._definition_term_check(row, row["term"], recovered=row["normalized"])
+        clauses.append(part)
+        label = names[0].split(".")[-2]
+        rivals = list(_rivals(row))
+        for alt in rivals:
+            proof, theorem = _counterexample(row, label, alt)
+            names.extend((theorem+"_bound", theorem))
+            clauses.append(proof)
+        require(len(set(names)) == 8 and not set(paths).intersection(names), "repeated contrast theorem")
+        paths.update({name: module for name in names})
+        contrasts.append({"id": row["id"], "row_sha256": sha(wire(row)), "instance": row["instance"],
+                          "obligations": names, "rivals": rivals})
+    clauses.append("end LegalNativeAstPreservation.DefinitionDecoder\n")
+    require(contrasts, "no distinct coordinated training readings")
+    return "".join(clauses), paths, contrasts
+
+
+def _definition_training(directory, manifest_sha256, partitions):
+    train = pairs.read_definition_pairs(directory, manifest_sha256=manifest_sha256,
+                  partitions=partitions, split="train", operation="training")
+    return train, _pinned(directory/"manifest.json", manifest_sha256)
+
+
+def prove_definition_controls(directory, *, manifest_sha256, partitions, library, library_sha256,
+                              lake_executable, toolchain, out):
+    """Populate a local checked batch, without inspecting model forecasts or reserved labels."""
+    from . import uscode_definitions as defs
+
+    train, manifest = _definition_training(directory, manifest_sha256, partitions)
+    require(manifest["library_sha256"] == library_sha256, "wrong target library")
+    receipt, index, inputs, exe = defs.local_library(library, library_sha256, graphs_sha256=manifest["graphs_sha256"],
+                                                     lake_executable=lake_executable, toolchain=toolchain)
+    source, paths, checks = _contrast_module(train, index)
+    out.mkdir(parents=True, exist_ok=False)
+    (out/"contrasts.json").write_bytes(wire(checks))
+    native = defs._import_local(inputs, source, paths, executable=exe, binaries=receipt["binaries"],
+                                 module="USCodeContrasts", out=out)
+    require(file_sha(out/"contrasts.json") == sha(wire(checks)), "changed contrasts")
+    result = {**native, "schema": _DEFINITION_FEEDBACK, "producer": file_sha(Path(__file__)),
+              "library": library_sha256, "manifest": manifest_sha256, "train_readings": len(train),
+              "checked_rows": len(checks) if native["passed"] else 0, "controls": len(checks)*2,
+              "contrasts_sha256": sha(wire(checks)), "validation_read": False,
+              "holdout_read": False, "canary_read": False, "meaning_selected": False,
+              "scope": "Binary conditional translation credit on checked contrasts. No meaning selected.",
+              **pairs._LIMITS}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def _replay_contrasts(train, manifest, manifest_sha256, *, library, evidence, evidence_sha256):
+    """Cold file replay. Only use a pinned locally checked library and its expected process."""
+    from . import legal_corpus_lake as corpus, uscode_definitions as defs
+
+    receipt = _pinned(evidence/"receipt.json", evidence_sha256)
+    require(receipt["schema"] == _DEFINITION_FEEDBACK and receipt["manifest"] == manifest_sha256 and
+            receipt["library"] == manifest["library_sha256"] and receipt["train_readings"] == len(train)
+            and receipt["module"] == "USCodeContrasts" and receipt["source_match"] and receipt["binary_match"]
+            and receipt["passed"] is True and not receipt["diagnostics"]
+            and all(receipt[k] is False for k in (*pairs._LIMITS, "canary_read", "validation_read",
+                    "holdout_read", "meaning_selected")), "not a training contrast")
+    lib = _pinned(library/"receipt.json", receipt["library"])
+    require(lib["graphs_sha256"] == manifest["graphs_sha256"] and receipt["binaries"] == lib["binaries"]
+            and all(file_sha(Path(k)) == v for k, v in lib["binaries"].items()), "library process identity")
+    require(len(defs._library_inputs(library, lib, lib["binaries"])) == receipt["imported_objects"],
+            "imported objects differ")
+    index = _pinned(library/"index.json", lib["index_sha256"])
+    source, paths, checks = _contrast_module(train, index)
+    require(sha(source.encode()) == receipt["source_sha256"] == file_sha(evidence/"USCodeContrasts.lean")
+            and file_sha(evidence/"USCodeContrasts.olean") == receipt["compiled"]["USCodeContrasts.olean"]
+            and _pinned(evidence/"contrasts.json", receipt["contrasts_sha256"]) == checks
+            and _pinned(evidence/"theorems.json", receipt["theorems_sha256"]) == paths
+            and receipt["checked_rows"] == len(checks) and receipt["controls"] == len(checks)*2,
+            "changed contrast population or Lean module")
+    observation = _pinned(evidence/"process.json", receipt["process_sha256"])
+    command = observation["command"]
+    require(command[0] in lib["binaries"] and Path(command[0]).name == "lean" and
+            command[1:] == ["USCodeContrasts.lean", "-o", "USCodeContrasts.olean"]
+            and observation["returncode"] == 0 and observation["pid"] and observation["workspace_cleaned"]
+            and not any(observation[key] for key in ("error", "timed_out", "workspace_limit_exceeded",
+                    "resource_exhausted", "unavailable", "output_truncated", "cancelled")), "failed native process")
+    reports, errors, clean = corpus._empty_axiom_observations(observation["stdout"], observation["stderr"],
+                                                             list(paths), source_overrides=paths)
+    require(clean and not errors and len(paths) == len(reports) == receipt["expected"] == receipt["axiom_reports"],
+            "missing checked contrasts")
+    return {c["id"]: c for c in checks}
+
+
+def _definition_choices(stage, contrasts):
+    """Reconstruct contrast streams in the *original* local alphabet, once per train ID."""
+    choices = []
+    for row in stage:
+        record = contrasts.get(row["id"])
+        if not record:
+            continue
+        require(record["row_sha256"] == sha(wire(row)) and record["instance"] == row["instance"]
+                and list(_rivals(row)) == record["rivals"] and len(set(record["obligations"])) == 8,
+                "changed contrast observation")
+        alternatives = [r["term"] for r in record["rivals"]]
+        for direction in ("encode", "decode"):
+            forward = direction == "encode"
+            pair = pairs._definition_pair(row, direction)
+            _, table = pairs._encode_definition_input(row["wording"] if forward else row["term"],
+                                                       direction, row["reading"] if forward else None)
+            mapping = {word: token for token, word in table.items()}
+            rejected = []
+            for term in alternatives:
+                value = term if forward else pairs.definition_prose(term)
+                target = pairs._alias_stream(value, "decode" if forward else "encode", mapping)
+                require(pairs._from_model(target.split(), direction, table) == value,
+                        "contrast cannot be expressed using just this input")
+                rejected.append(target)
+            require(len(set([pair["target"], *rejected])) == 3, "indistinguishable checked alternatives")
+            choices.append({"id": pair["id"], "target": pair["target"], "rejected": rejected, "reward": 1.0})
+    require(choices and len(choices) == len({r["id"] for r in choices}), "unbound contrast choice set")
+    return choices
+
+
+def _definition_update_data(train, validation, parent, contrasts):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+
+    def digest(value):
+        return feedback.sha(feedback.raw(value))
+    groups = pairs._definition_batches(train)
+    schedule = parent.get("schedule", "once")
+    inputs = [pairs._training_pairs(group, schedule) for group in groups]
+    require([digest(group) for group in inputs] == parent["inputs"]
+            and digest(pairs._direction_pairs(validation)[:16]) == parent["tune"]
+            and parent["train_readings"] == len(train) and parent["validation_readings"] == len(validation),
+            "different source cohorts")
+    # The shared numerical kernel requires the same training pairs as its direct
+    # parent. Only the last complete stage is eligible. Do not count repetitions
+    # as independent contrast observations or fabricate a new parent lineage.
+    choices = _definition_choices(groups[-1], contrasts)
+    return inputs[-1], choices, {"eligible_stage": len(groups)-1, "examples_in_stage": len(groups[-1]),
+            "scheduled_pairs": len(inputs[-1]), "contrast_readings": len(choices)//2,
+            "comparisons": 2*len(choices), "choices_sha256": digest(choices)}
+
+
+def _update_setup(directory, manifest_sha256, partitions, library, evidence, evidence_sha256, path, digest):
+    train, manifest = _definition_training(directory, manifest_sha256, partitions)
+    contrasts = _replay_contrasts(train, manifest, manifest_sha256, library=library, evidence=evidence,
+                                   evidence_sha256=evidence_sha256)
+    parent, _ = pairs.reopen_definition_model(path, digest, manifest_sha256=manifest_sha256)
+    validation = pairs.read_definition_pairs(directory, manifest_sha256=manifest_sha256, partitions=partitions,
+                                               split="validation", operation="hparam_selection")
+    inputs, choices, summary = _definition_update_data(train, validation, parent, contrasts)
+    return validation, parent, inputs, choices, summary
+
+
+def train_definition_updates(directory, *, manifest_sha256, partitions, library, evidence, evidence_sha256,
+                             parent_report, parent_sha256, out, epochs=8, seed=1729, reward_weight=0.5):
+    """Two matched CE updates with/without expected contrast reward, plus a half delta."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+    import time
+    import torch
+
+    require(torch.get_num_threads() == 1 and type(epochs) is int and 1 <= epochs <= 100
+            and type(seed) is int and 0 <= seed < 2**31
+            and type(reward_weight) is float and 0 < reward_weight <= 2, "bounded CPU update")
+    started = time.monotonic()
+    validation, parent, inputs, choices, summary = _update_setup(directory, manifest_sha256, partitions, library,
+                                      evidence, evidence_sha256, parent_report, parent_sha256)
+    options = {"parent_descriptor": parent["checkpoint"], "evidence_sha256": evidence_sha256}
+    design = {"schema": _DEFINITION_MATCHED, "reward_weight": reward_weight, **summary, "manifest_sha256": manifest_sha256,
+              "library_sha256": file_sha(library/"receipt.json"), "evidence_sha256": evidence_sha256,
+              "parent": parent_sha256, "parent_checkpoint": parent["checkpoint"], "parameters": parent["parameters"],
+              "hidden": parent["hidden"], "train_readings": parent["train_readings"],
+              "validation_readings": len(validation), "epochs": epochs, "seed": seed, "learning_rate": 0.00075,
+              "canary_read": False, "holdout_read": False, "validation_used_for_gradients": False,
+              "producer": file_sha(Path(__file__)), "greedy": True, "review_required": False, "provider_calls": 0,
+              "meaning_selected": False, "reward": "binary, fixed requested syntax, two checked counterexamples",
+              "proof_length": "fixed proof recipes, no reward for shortening statements or prose", **pairs._LIMITS}
+    out.mkdir(parents=True, exist_ok=False)
+    (out/"design.json").write_bytes(wire(design))
+    candidates, arms = {}, {}
+    for name, strength in [("matched", 0.0), ("checked", reward_weight)]:
+        candidates[name] = feedback.train_updates(inputs, choices, **options, out=out/name,
+            learning_rate=design["learning_rate"], epochs=epochs, reward_weight=strength, seed=seed, max_seconds=1800)
+    candidates["half"] = feedback.matched_blend(candidates["matched"], candidates["checked"],
+                                               **options, out=out/"half")
+    for name, desc in candidates.items():
+        loaded = feedback.load_update(desc, **options)
+        scores = pairs._definition_metrics(loaded, validation)
+        dest = out/name/"validation.json"
+        dest.write_bytes(wire(scores))
+        state = loaded["training"]
+        arms[name] = {"checkpoint": desc, "weights": state["final_state_sha256"],
+                      "validation": {k: v for k, v in scores.items() if k != "predictions"} | {"sha256": file_sha(dest)},
+                      "update": {k: state[k] for k in ("update", "updates", "initial", "final",
+                                    "reward_weight", "coefficient", "seconds", "schedule_sha256") if k in state}}
+    report = {**design, "arms": arms, "seconds": time.monotonic()-started,
+              "design_sha256": file_sha(out/"design.json")}
+    (out/"report.json").write_bytes(wire(report))
+    return report
+
+
+def reopen_definition_updates(path, digest, *, evidence, library, manifest_sha256, manifest, train,
+                              validation, parents):
+    """Verify a complete three-arm enrollment and all training proof bindings before selection."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+
+    report = _pinned(path, digest)
+    design = _pinned(path.parent/"design.json", report["design_sha256"])
+    require(report["schema"] == _DEFINITION_MATCHED and report["manifest_sha256"] == manifest_sha256 and
+            report["library_sha256"] == manifest["library_sha256"] and report["parent"] in parents and
+            set(report["arms"]) == {"matched", "checked", "half"} and
+            all(report[k] == v for k, v in design.items()) and all(report[k] is False for k in
+                (*pairs._LIMITS, "holdout_read", "canary_read", "meaning_selected", "validation_used_for_gradients")),
+            "incomplete matched feedback design")
+    parent = parents[report["parent"]]
+    require(parent["checkpoint"] == report["parent_checkpoint"] and parent["parameters"] == report["parameters"]
+            and report["validation_readings"] == len(validation) and parent["hidden"] == report["hidden"],
+            "different feedback parent")
+    observations = _replay_contrasts(train, manifest, manifest_sha256, library=library, evidence=evidence,
+                                     evidence_sha256=report["evidence_sha256"])
+    inputs, _, summary = _definition_update_data(train, validation, parent, observations)
+    require(all(report[k] == v for k, v in summary.items()), "different contrast inputs")
+    options = dict(parent_descriptor=parent["checkpoint"], evidence_sha256=report["evidence_sha256"])
+    stages = report["arms"]
+    states, result = {}, []
+    for name in ("matched", "checked", "half"):
+        arm = stages[name]
+        loaded = feedback.load_update(arm["checkpoint"], **options)
+        state = loaded["training"]
+        states[name] = state
+        require(state["final_state_sha256"] == arm["weights"] and
+                all(state[k] == v for k, v in arm["update"].items()), "changed update summary")
+        if name != "half":
+            require(state["update"] == "same_pairs_aligned_expected_pairwise_reward" and
+                    state["choices_sha256"] == report["choices_sha256"] and state["train_count"] == len(inputs)
+                    and state["choices"]*2 == report["comparisons"] and
+                    state["reward_weight"] == (report.get("reward_weight", 0.5) if name == "checked" else 0.0) and
+                    all(state[k] == report[k] for k in ("epochs", "learning_rate", "seed")),
+                    "changed scheduled update")
+        else:
+            require(state["update"] == "matched_weight_interpolation" and state["coefficient"] == 0.5
+                    and not state["updates"] and state["control"] == stages["matched"]["checkpoint"]["sha256"]
+                    and state["treatment"] == stages["checked"]["checkpoint"]["sha256"]
+                    and all(states["matched"][k] == states["checked"][k] for k in
+                               ("schedule_sha256", "updates", "copy_dropout", "initial")), "wrong weight donors")
+        result.append((path.parent/name/"validation.json", loaded, {
+            "feedback_arm": name, "weights": arm["weights"], "checkpoint": arm["checkpoint"],
+            "manifest_sha256": manifest_sha256, "parameters": report["parameters"],
+            "validation_readings": report["validation_readings"], "arms": {"validation": arm["validation"]}}))
+    return result
