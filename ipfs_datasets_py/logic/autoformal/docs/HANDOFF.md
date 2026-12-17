@@ -191,6 +191,15 @@ recovered the original component in a fresh process after fixture cleanup.
 The 20 obligations in that retained packet remain uncompiled. The fixture
 has no authority for training, corpus admission or publication.
 
+### Carry reviewed context into the conditional kernel request
+
+LIR-14 and LIR-21. The [physical release command](guides/legal_corpus_definition_use_native_v2.md#reconcile-a-modal-claim-with-a-current-release)
+can join a saved modal handoff to current source and meaning review.
+It preserves the transport hash and checks the selected units and
+review time. Supplying independent bounds also prepares the exact
+two-premise request. The signed fictional path uses authored type
+observations. A valid request leaves proof pending and both masks zero.
+
 ### Verify a managed modal type capture offline
 
 LIR-14 and LIR-21. The original admitted caller can retain a V7 type

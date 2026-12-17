@@ -596,3 +596,71 @@ def prepare_reviewed_physical_whole_norm_kernel_request_v2(
 
 
 __all__ += ['prepare_reviewed_physical_whole_norm_kernel_request_v2']
+
+
+def prepare_retained_source_bound_modal_kernel_request_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, *,
+        expected_projection_sha256, expected_unit_id, expected_definition_unit_id, bounds,
+        expected_closure_attachment_sha256=None, **reader_arguments):
+    """Plan one quantified V7 kernel request from exact retained capture evidence.
+
+    A release caller can commit to its independently replayed closure
+    attachment. The digest joins the records and carries no review, dispatch
+    or proof authority. Bounds describe a future execution request.
+    """
+    from . import legal_corpus_definition_use_preservation_kernel_claims_v2 as owner
+    from ..ir_core import protocols
+
+    proposed = _bounds_snapshot(bounds)
+    if expected_closure_attachment_sha256 is not None:
+        _pin(expected_closure_attachment_sha256, 'selected closure attachment')
+    checked = owner.validate_retained_source_bound_modal_kernel_claim_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw,
+        expected_projection_sha256=expected_projection_sha256, **reader_arguments)
+    wire = _wire(checked.to_dict())
+    _need(_sha(wire) == expected_projection_sha256, 'modal projection document differs from verified bytes')
+    doc = _parse(wire)
+    claim, = checked.claims
+    obligation, = claim.obligations
+    units = (doc['norm'], doc['source_definition'])
+    refs = tuple(dict.fromkeys(row['source_occurrence_cid'] for row in units))
+    _need(expected_unit_id != expected_definition_unit_id
+          and (expected_unit_id, expected_definition_unit_id) == tuple(row['unit_id'] for row in units)
+          and refs == claim.source_refs == obligation.source_refs,
+          'selected modal norm or governing definition differs from the verified projection')
+    context = doc['kernel_context']
+    _need(claim.declaration_id == doc['theorem'] and not claim.assumptions and not obligation.assumption_ids
+          and claim.metadata['quantified_hypothesis_count'] == 2
+          and context['external_assumption_ids'] == []
+          and _sha(claim.statement.encode('utf-8')) == context['kernel_statement_sha256'],
+          'exact closed modal kernel type with two quantified premises required')
+    payload = {
+        'schema': 'legal-corpus-source-bound-physical-modal-kernel-request/v1',
+        'encoding': ENCODING, 'theorem_name': doc['theorem'],
+        'kernel_proposition_json': claim.statement,
+        'kernel_statement_sha256': context['kernel_statement_sha256'],
+        'kernel_context': context, 'kernel_context_sha256': doc['kernel_context_sha256'],
+        'kernel_projection_sha256': expected_projection_sha256,
+        'retained_capture_provenance': doc['checked_capture_provenance'],
+        'norm_unit_id': expected_unit_id, 'source_definition_unit_ids': [expected_definition_unit_id],
+        'source_refs': list(refs), 'fixture_only': doc['fixture_only'],
+        'quantified_hypothesis_count': 2, 'external_assumption_count': 0, 'premises_remain_quantified': True,
+        'resource_policy': RESOURCE_POLICY, 'dispatch_qualified': False,
+        'execution_profile_qualified': False, 'authority': AUTHORITY,
+        'training_mask': 0, 'evaluation_gold_mask': 0,
+    }
+    if expected_closure_attachment_sha256 is not None:
+        payload['closure_attachment_sha256'] = expected_closure_attachment_sha256
+    identity = _sha(_wire({'payload': payload, 'claim': claim.digest,
+                           'obligation': obligation.digest, 'bounds': proposed}))
+    request = protocols.BackendRequest.for_claim(
+        claim, obligation.obligation_id, request_id='planned_physical_modal:' + identity,
+        query_kind=protocols.QueryKind.THEOREM_PROOF, bounds=protocols.ExecutionBounds(**proposed),
+        requested_backend_id=BACKEND_ID, payload=payload)
+    _need(owner.projection_sha256(projection) == owner.projection_sha256(checked) == expected_projection_sha256
+          and _bounds_snapshot(bounds) == proposed,
+          'modal kernel projection or bounds changed during request preparation')
+    return request
+
+
+__all__ += ['prepare_retained_source_bound_modal_kernel_request_v2']

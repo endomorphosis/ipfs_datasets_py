@@ -130,6 +130,29 @@ include any tighter inherited file ceiling. They describe the earlier
 run and grant no resources on the replay host. An eligible conditional
 type still needs a separate proof check and legal review.
 
+## Reconcile a modal claim with a current release
+
+Use `validate-closure` with the existing physical V4 profile
+`reviewed-source-use-whole-norm-physical-source-replay/v1`. Choose
+`--retained-type-profile source-bound-physical-modal-v7` to attach the
+saved V7 handoff. Supply the original request, its digest, the complete
+saved selection and the independent replay inputs above. The current
+review and source inputs are required. Keep the digest of the source
+transport separate from the digest of its decoded commitments.
+
+The observation in the current review must be at least as recent as
+the original observation. The original request, graph, preservation,
+admission, reviewed context, norm and definition must still agree.
+Revocation of either source or meaning review prevents the join.
+
+To prepare the conditional request as a separate result, pass both
+`--kernel-request-bounds` and `--kernel-request-bounds-sha256`.
+The pinned JSON contains exactly `timeout_ms`, `max_steps`,
+`max_memory_bytes` and `max_output_bytes`. The returned request names
+the checked declaration and both quantified premises. It commits to
+the closure attachment. Planning performs no dispatch. The caller
+receives no proof receipt, release decision or training permission.
+
 ## CLI4 physical-R controls preserve native and corpus gates — 2026-11-15
 
 The explicit CLI4 profile uses exactly 15 physical-R bodies, one real backends namespace metadata record, original Source42 mapping and the unchanged source-exact importer. Guarded real-parent imports, memory-only pregrant evidence, strict actual child frames and request/plan/profile/guard/PID-birth health joins retain legacy refusals and resource authority.

@@ -1501,6 +1501,113 @@ def test_retained_modal_kernel_projection_replays_all_times_and_pointwise_claim(
         historical(result, *args, expected_projection_sha256=owner.projection_sha256(result))
 
 
+@pytest.mark.parametrize("mixed", [False, True], ids=["fol", "mixed"])
+def test_retained_modal_kernel_request_uses_exact_quantified_claim(mixed):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+    from ipfs_datasets_py.logic.ir_core import protocols
+
+    _, args, options = _modal_projection_input(mixed=mixed)
+    projection = owner.prepare_retained_source_bound_modal_kernel_claim_v2(*args, **options)
+    document = projection.to_dict()
+    claim, = projection.claims
+    obligation, = claim.obligations
+    origin = args[0]
+    bounds = protocols.ExecutionBounds()
+    pin = owner.projection_sha256(projection)
+    attachment = sha(b"selected current closure attachment")
+    inputs = dict(expected_projection_sha256=pin, expected_unit_id=document["norm"]["unit_id"],
+                  expected_definition_unit_id=document["source_definition"]["unit_id"], bounds=bounds,
+                  expected_closure_attachment_sha256=attachment, **options)
+    plan = planner.prepare_retained_source_bound_modal_kernel_request_v2
+    request = plan(projection, *args, **inputs)
+    payload = request.to_dict()["payload"]
+    assert request.query_kind is protocols.QueryKind.THEOREM_PROOF
+    assert request.requested_backend_id == planner.BACKEND_ID != origin.requested_backend_id
+    assert request.claim_digest == claim.digest != origin.claim_digest
+    assert request.obligation_digest == obligation.digest != origin.obligation_digest
+    assert request.declaration_id == origin.declaration_id == claim.declaration_id
+    assert request.assumption_ids == obligation.assumption_ids == ()
+    assert request.bounds == bounds and protocols.BackendRequest.from_dict(request.to_dict()) == request
+    assert payload["kernel_proposition_json"] == claim.statement
+    assert payload["kernel_statement_sha256"] == sha(claim.statement.encode())
+    assert payload["kernel_context"] == document["kernel_context"]
+    assert payload["kernel_projection_sha256"] == pin
+    assert payload["retained_capture_provenance"] == document["checked_capture_provenance"]
+    assert payload["retained_capture_provenance"]["planned_request_sha256"] == origin.digest
+    assert payload["closure_attachment_sha256"] == attachment
+    assert payload["quantified_hypothesis_count"] == 2 and payload["premises_remain_quantified"] is True
+    assert payload["external_assumption_count"] == 0
+    assert payload["source_refs"] == list(claim.source_refs)
+    assert payload["source_definition_unit_ids"] == [document["source_definition"]["unit_id"]]
+    assert payload["dispatch_qualified"] is payload["execution_profile_qualified"] is False
+    assert payload["training_mask"] == payload["evaluation_gold_mask"] == 0
+    assert not any(payload["authority"].values())
+    assert plan(projection, *args, **inputs) == request
+    for change in ({"bounds": replace(bounds, max_steps=bounds.max_steps - 1)},
+                   {"expected_closure_attachment_sha256": sha(b"another current review")},
+                   {"expected_closure_attachment_sha256": None}):
+        planned = plan(projection, *args, **(inputs | change))
+        assert planned.request_id != request.request_id and planned.digest != request.digest
+
+
+@pytest.mark.parametrize(("changed", "reason"), [
+    ({"expected_unit_id": "another-norm"}, "selected modal norm or governing definition"),
+    ({"expected_definition_unit_id": "another-definition"}, "selected modal norm or governing definition"),
+    ({"expected_projection_sha256": "0" * 64}, "projection profile or pin"),
+    ({"expected_stdout_sha256": "0" * 64}, "exact pinned bounded physical elaboration log bytes"),
+    ({"expected_closure_attachment_sha256": False}, "independent lowercase SHA256"),
+])
+def test_retained_modal_kernel_request_refuses_foreign_selections(changed, reason):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+    from ipfs_datasets_py.logic.ir_core import protocols
+
+    _, args, options = _modal_projection_input(mixed=True)
+    projection = owner.prepare_retained_source_bound_modal_kernel_claim_v2(*args, **options)
+    document = projection.to_dict()
+    inputs = dict(expected_projection_sha256=owner.projection_sha256(projection), bounds=protocols.ExecutionBounds(),
+                  expected_unit_id=document["norm"]["unit_id"],
+                  expected_definition_unit_id=document["source_definition"]["unit_id"], **options)
+    with pytest.raises(ValueError, match=reason):
+        planner.prepare_retained_source_bound_modal_kernel_request_v2(projection, *args, **(inputs | changed))
+
+
+def test_retained_modal_kernel_request_rechecks_evidence_and_consumed_document(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+    from ipfs_datasets_py.logic.ir_core import protocols
+
+    _, args, options = _modal_projection_input(mixed=True)
+    projection = owner.prepare_retained_source_bound_modal_kernel_claim_v2(*args, **options)
+    document = projection.to_dict()
+    bounds = protocols.ExecutionBounds()
+    inputs = dict(bounds=bounds, expected_unit_id=document["norm"]["unit_id"],
+                  expected_definition_unit_id=document["source_definition"]["unit_id"])
+    plan = planner.prepare_retained_source_bound_modal_kernel_request_v2
+    request = plan(projection, *args, expected_projection_sha256=owner.projection_sha256(projection), **inputs, **options)
+
+    other_stdout = b"note: separately retained transcript\n" + args[2]
+    changed_args = (*args[:2], other_stdout, args[3])
+    changed_options = options | {"expected_stdout_sha256": sha(other_stdout)}
+    changed = owner.prepare_retained_source_bound_modal_kernel_claim_v2(*changed_args, **changed_options)
+    alternate = plan(changed, *changed_args, expected_projection_sha256=owner.projection_sha256(changed),
+                     **inputs, **changed_options)
+    assert alternate.claim_digest == request.claim_digest
+    assert alternate.obligation_digest == request.obligation_digest
+    assert alternate.request_id != request.request_id and alternate.digest != request.digest
+
+    good_to_dict = owner.KernelClaimProjection.to_dict
+
+    def altered_projection(self):
+        data = good_to_dict(self)
+        del data["kernel_context"]["quantified_modal_congruence_premise"]
+        return data
+
+    pin = owner.projection_sha256(projection)
+    with monkeypatch.context() as patch:
+        patch.setattr(owner.KernelClaimProjection, "to_dict", altered_projection)
+        with pytest.raises(ValueError, match="modal projection document differs from verified bytes"):
+            plan(projection, *args, expected_projection_sha256=pin, **inputs, **options)
+
+
 def _damage_modal_type(capture, mixed, damage):
     before, *_ = _physical_mixed_capture_fixture() if mixed else _physical_fol_capture_fixture()
 
