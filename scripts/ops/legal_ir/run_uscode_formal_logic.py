@@ -758,6 +758,15 @@ def release_main(argv: list[str]) -> int:
     for name in ("extensions","enumerations"):
         observed.add_argument("--"+name,type=Path,required=True)
         observed.add_argument("--"+name+"-sha256",required=True)
+    def enumerated_inputs(cmd):
+        extension_inputs(cmd)
+        for name in ("extensions","enumerations","enumerated"):
+            cmd.add_argument("--"+name,type=Path,required=True)
+            cmd.add_argument("--"+name+"-sha256",required=True)
+    def enumerated_options():
+        return dict(**action_options(),**{k:getattr(args,k) for name in ("enumerations","enumerated")
+                                          for k in (name,name+"_sha256")})
+    enumerated_inputs(commands.add_parser("constructions",help="compare directed and attributed status readings"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1447,6 +1456,15 @@ def release_main(argv: list[str]) -> int:
                     enumerations_sha256=args.enumerations_sha256,out=args.out,**action_options())
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
                     "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
+                return int(not result["passed"])
+        if args.command=="constructions":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
+                                        child_process_slots=2,timeout=240):
+                result=defs.build_constructions(**enumerated_options(),out=args.out)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
+                    "counts":result["counts"],"profiles":result["profiles"],
+                    "axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
                 return int(not result["passed"])
     raise ValueError("unknown release command")
 

@@ -626,3 +626,50 @@ def test_implicit_join_control_retains_activation_and_incompatible_assignments()
     changed["connector_options"]=["or"]
     with pytest.raises(ValueError,match="arity or reading"):
         c.enumeration_programs(changed)
+
+
+def test_scoped_status_answers_differ_from_deontic_force():
+    groups=[_list_example("definition",2,k) for k in c._CONTEXT_OPS]
+    _,_,records=_list_code(groups)
+    tables=c.definition_contexts(records)
+    modal=c.modal_contrasts()
+    frames=c._construction_frames(modal,tables)
+    result=c.construction_contrasts(frames,[("membership","O"),("membership","P"),
+                  ("membership","PN"),("treatment","O"),("construction","NMay"),("deeming","ON")])
+    assert len(result)==5
+    assert result["control/P"]["status"] is None
+    assert result["control/P"]["actions"]==["allowed"]
+    assert result["control/PN"]["control"]=="exclusion"
+    yes=result["inclusion/O"]["contexts"]["shared"]
+    assert yes["pivot"]["active_pivots"]==6 and not yes["pivot"]["pair_counts"].get("opposed")
+    hit,=yes["identified"]["pairs"]
+    assert hit["coexistence_witnessed"] and hit["both_active_separation_witnessed"]
+    assert hit["counts"]["right_only"]>0 and hit["counts"]["left_only"]>0
+    neg=result["exclusion/NMay"]
+    assert neg["actions"]==["forbidden","noPermission"] and not neg["status_admitted"]
+    no=neg["contexts"]["shared"]["identified"]
+    assert no["complete_joint_examples"]>0
+    assert not no["pairs"][-1]["both_active_separation_witnessed"]
+    assert neg["contexts"]["independent"]["identified"]["pairs"][-1]["both_active_separation_witnessed"]
+    assert all(a["meaning_selected"] is False for a in result.values())
+    with pytest.raises(ValueError):
+        c.construction_readings("extent","ON")
+    with pytest.raises(ValueError):
+        c.construction_readings("membership","NMay")
+    modal["contexts"]["shared"]["interpretations"].pop()
+    with pytest.raises(ValueError):
+        c._construction_frames(modal,tables)
+
+
+def test_pivot_requires_both_answers_to_be_feasible_before_opposition():
+    frames=[{"atoms":{"ConductMarker":v},"modal":{"O":[1]}} for v in ([],[[0,0]])]
+    rows=[observation("left",True,False),observation("right",False,True)]
+    out=c._pivotal_head(frames,rows)
+    assert out["pair_counts"]=={"opposed":1}
+    assert out["examples"]["opposed"]["cases"]==["left","right"]
+    rows[1]["values"][1]=False
+    assert c._pivotal_head(frames,rows)["pair_counts"]=={"infeasible":1}
+    with pytest.raises(ValueError):
+        c._pivotal_head(frames[:1],rows[:1])
+    with pytest.raises(ValueError):
+        c._pivotal_head([frames[0]]*2,rows)

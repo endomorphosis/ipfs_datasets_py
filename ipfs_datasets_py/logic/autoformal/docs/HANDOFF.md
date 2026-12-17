@@ -2,6 +2,12 @@
 
 ## USLM 119-102
 
+[Status and directions](guides/uscode_source_coordinates.md#status-and-directions-to-assign-it)
+add 7,940 touched blocks. There are 251,320 untouched nonempty
+blocks after this stage. The 17 same-owner, same-prefix potential
+oppositions still depend on assignment, role and head identity.
+Inspect ambiguous collection readings and deictic references.
+
 [Further enumerations](guides/uscode_source_coordinates.md#silent-connectors-and-continuations)
 bring the conditional union to 432,530 blocks. The remaining 259,260
 nonempty blocks include 128,715 anonymous group pieces with no

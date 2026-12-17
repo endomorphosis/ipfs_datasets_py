@@ -358,3 +358,37 @@ def test_enumeration_boundary_preserves_omissions_and_outer_join(inputs,join):
         assert [a+b for a,b in pieces]==inputs
     if join is None:
         assert u.list_boundaries(inputs)==("no_final_connective",None)
+
+
+@pytest.mark.parametrize("s,reason",[
+    ("The order shall apply only to fruit.","restrictive_or_negative"),
+    ("The order shall apply to fruit only if it ripens.","reverse_implication"),
+    ("The term shall include all of the following—","open_group"),
+    ("Nothing in this section shall authorize payment.","other_verb"),
+    ("No crop shall be treated as fruit.","negative_argument"),
+    ("A crop shall not mean an animal.","nonaffirmative_extent"),
+    ("Nothing in this section shall be construed to require what an agency may allow.","embedded_modal"),
+    ("There shall be a payment.","other_verb"),
+    ("The order shall apply.","open_target"),
+])
+def test_attribution_preserves_uncertain_scopes(s,reason):
+    parent=_more_modal(s)
+    assert parent["gap"]=="constitutive_or_scope"
+    assert u.construction_segment(s,parent)=={"status":"open","gap":reason}
+
+
+@pytest.mark.parametrize("modal,mode",[("shall","NShall"),("may","NMay"),("must","NMust")])
+def test_attribution_nothing_in_restricts_origin(modal,mode):
+    s=f"Nothing in this section {modal} be construed to prohibit entry."
+    parent=_more_modal(s)
+    result=u.construction_segment(s,parent)
+    assert result["relation"]=="construction" and result["mode"]==mode
+    assert result["instrument"] and result["embedded_operator"]=="prohibit"
+    assert "no_underlying_action_inference" in result["assumptions"]
+    assert s[slice(*result["positions"]["argument"])]=="this section"
+    assert s[slice(*result["positions"]["target"])]=="to prohibit entry"
+    assert parent["status"]=="open"
+    with pytest.raises(ValueError):
+        u.construction_segment(s,dict(parent,cues=[]))
+    with pytest.raises(ValueError):
+        u.construction_segment(s,dict(parent,status="hypothesis"))

@@ -818,3 +818,59 @@ def test_an_independent_tail_does_not_become_a_condition_or_get_credit(tmp_path)
     assert bad["status"]=="open" and bad["gap"]=="nonterminal_continuation"
     closed,_=_extra_list(tmp_path,"The officer shall inspect—",".",status=' status="repealed"')
     assert closed["gap"]=="owner_or_status" and not closed.get("program")
+
+
+def _status(s,block=1,owner=1):
+    prev=u.modal_segment(s,key=f"usc01.xml:{block}:0",flags=0,kind="s",container="content")
+    prev.update(member="usc01.xml",block=block,node=block,owner=owner,part=[0,len(s)],position=[0,0],
+                split="TRAIN",part_sha256=u.sha(s.encode()),block_sha256=u.sha(s.encode()),related=[])
+    return d._construction_source(prev,s,u.sha(u.wire(prev)))
+
+
+def test_attributed_head_direction_scope_and_permission_control():
+    s="In this café, a tomato shall be treated as a fruit."
+    t="In this café, a tomato shall not be treated as a fruit."
+    selected=[_status(s),_status(t,2),_status("This label may include a vegetable.",3)]
+    assert selected[0]["direction"]=="inclusion" and selected[1]["direction"]=="exclusion"
+    assert selected[0]["prefix"]=="In this café, " and selected[0]["head_slot"]=="target"
+    assert selected[0]["slots"]["argument"]["text"]=="a tomato"
+    assert selected[0]["slots"]["argument"]["utf8_start"]==selected[0]["slots"]["argument"]["char_start"]+1
+    assert selected[2]["direction"] is None and selected[2]["head_slot"]=="argument"
+    assert all(not any(r[k] for k in d._LIMITS) and not r["fact_of_action_inferred"] for r in selected)
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+    records={}
+    for j,k in enumerate(contrast._CONTEXT_OPS):
+        sig=("definition",0,"collective",k,"","")
+        records[sig]=dict(program=list(sig),instance="LegalRelationalAstPreservation.Instance"+"f"*64,index=j)
+    items=list(d._construction_terms(selected,records))
+    assert items[0]["label_key"]==items[1]["label_key"]!=items[2]["label_key"]
+    assert items[0]["body_key"]==items[1]["body_key"] and items[2]["body_key"] is None
+    assert items[2]["interpretation"]=="unresolved" and items[2]["slot_values"]["body"]=="missing"
+    assert d._context_cell(items[0],items[1])==(0,2,"inclusion","exclusion")
+    line,observation=d._construction_line(selected[0],s,items[0])
+    assert b"inclusion" not in line and b"required" not in line and s.encode() not in line
+    assert s.encode() in observation and b"required" in observation and b"inclusion" in observation
+    with pytest.raises(ValueError):
+        d._construction_line(selected[0],s,items[1])
+    with pytest.raises(ValueError):
+        d._construction_line(selected[0],s+" ",items[0])
+    altered=deepcopy(selected[0])
+    altered["slots"]["argument"]["utf8_start"]-=1
+    with pytest.raises(ValueError):
+        d._construction_line(altered,s,items[0])
+
+
+def test_construction_block_coverage_preserves_gaps_and_overlap(tmp_path):
+    content=b"m\t1\t1\t\t1\t0\nm\t2\t0\tgroup\t0\t0\nm\t3\t0\t\t0\t1\nm\t4\t0\ttail\t0\t0\n"
+    (tmp_path/"blocks.tsv").write_bytes(content)
+    header={"files":{"blocks.tsv":u.sha(content)},
+            "counts":{"blocks":4,"blank":1,"attached_blocks":1,"untouched_nonempty":2}}
+    counts=Counter(hypothesis=3)
+    table=list(d._construction_blocks(tmp_path,header,{("m",1):1,("m",2):2},counts))
+    assert len(table)==4 and counts["gained"]==counts["overlap"]==counts["untouched_nonempty"]==1
+    for missing in (("m",3),("m",5)):
+        with pytest.raises(ValueError):
+            list(d._construction_blocks(tmp_path,header,{missing:1},Counter(hypothesis=1)))
+    (tmp_path/"blocks.tsv").write_bytes(content[:-3])
+    with pytest.raises(ValueError):
+        list(d._construction_blocks(tmp_path,header,{},Counter()))

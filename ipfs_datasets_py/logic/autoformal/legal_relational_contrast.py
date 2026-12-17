@@ -4161,3 +4161,199 @@ theorem incompatible {live : Prop} (h : live) (f : Facts) (p q : RelationalFOL)
     require(len(set(names))==len(names)>0 and targets.keys().isdisjoint(names),"repeated enumeration theorem")
     targets.update(dict.fromkeys(names,"USCodeEnumerations.lean"))
     return code+body+"\nend USCodeEnumerations\n"+"".join("#print axioms "+name+"\n" for name in names), targets, records
+
+
+def construction_readings(relation, mode):
+    """The extensional reading is optional. An asserted permission does not grant a status."""
+    from . import uscode_uslm as u
+
+    require(relation in u._CONSTRUCTION.values() and mode in ("O","P","ON","PN","NShall","NMay","NMust")
+            and (not mode.startswith("N") or relation in u._SOURCE_USE)
+            and (relation!="extent" or mode=="O"), "unknown form of attribution")
+    status = ("equivalence" if relation=="extent" else
+              "inclusion" if mode=="O" else None if mode in ("P","PN") else "exclusion")
+    return status, _CUE_READINGS[mode]
+
+
+def _construction_frames(modal, tables):
+    """A status at the observation point and a modal judgment are independent until linked."""
+    require(modal["schema"]=="legal-guarded-modal-contrasts/v2" and not modal["meaning_selected"]
+            and wire(modal["cue_readings"])==wire(_CUE_READINGS),"changed modal reading set")
+    out={}
+    for profile,shared in (("independent",False),("shared",True)):
+        ctx=modal["contexts"][profile]
+        models=ctx["interpretations"]
+        rows=ctx["comparison"]["observations"]
+        require(not ctx["errors"] and models==list(_modal_models(shared))
+                and ctx["comparison"]["alternatives"]==list(_MODAL_FORMS),"unexpected status profile")
+        cases=[]
+        for frame,item in zip(models,rows,strict=True):
+            category,live,head=([0,0] in frame["atoms"][k+"Marker"] for k in ("Category","Applies","Conduct"))
+            require(frame["case"]==item["case"] and item["active"]==[category and live]*len(_MODAL_FORMS)
+                    and all(type(x) is bool for x in item["values"]), "changed duty or activation")
+            statuses={}
+            for key in _CONTEXT_OPS:
+                a,b=tables[f"{key}/{key}/equal"]["cases"]
+                cell=b if category else a
+                require(cell["values"]==[category]*2, "misordered response")
+                statuses[key]=[not live or h in cell["shared"] for h in (False,True)]
+            cases.append({"case":frame["case"],"category":category,"live":live,"at_zero":head,
+                          "status":statuses, "modals":dict(zip(_MODAL_FORMS,item["values"],strict=True))})
+        out[profile]={"frames":models,"cases":cases}
+    return out
+
+
+def _pivotal_head(models, rows):
+    """Flip just the answer at point zero. Save a witness before calling two answers opposed."""
+    groups={}
+    for m,r in zip(models,rows,strict=True):
+        if not all(r["active"]):
+            continue
+        p=m["atoms"]["ConductMarker"]
+        key=wire([m["modal"],[v for v in p if v!=[0,0]]])
+        side=int([0,0] in p)
+        g=groups.setdefault(key,{})
+        require(side not in g and all(type(x) is bool for x in r["values"]), "duplicate or partial pivot")
+        g[side]=r
+    counts=Counter()
+    first={}
+    for pair in groups.values():
+        require(pair.keys()=={0,1},"missing head alternative")
+        a,b=pair[0],pair[1]
+        for i,j in combinations(range(len(a["values"])),2):
+            x,y=[[h for h in (0,1) if pair[h]["values"][k]] for k in (i,j)]
+            if not x or not y:
+                outcome="infeasible"
+            elif set(x).isdisjoint(y):
+                outcome="opposed"
+            else:
+                outcome="compatible"
+            counts[outcome]+=1
+            first.setdefault(outcome,{"cases":[a["case"],b["case"]],"indices":[i,j],"left":x,"right":y})
+    return {"active_pivots":len(groups),"pair_counts":dict(counts),"examples":first}
+
+
+def construction_contrasts(frames, signatures):
+    """Test whether treating a direction as a present status changes anything on shared facts."""
+    result={}
+    for relation,mode in sorted(signatures):
+        status,actions=construction_readings(relation,mode)
+        # Even a lone 'may' has an explicitly *counterfactual* overstatement control.
+        baseline=status or ("exclusion" if mode=="PN" else "inclusion")
+        key=(status or "control")+"/"+mode
+        if key in result:
+            continue
+        contexts={}
+        options=[baseline,*actions]
+        for profile,bank in frames.items():
+            common=[]
+            loose=[]
+            for case in bank["cases"]:
+                active=case["category"] and case["live"]
+                def row(h,tag):
+                    return {"case":case["case"]+tag,"active":[active]*len(options),
+                            "values":[case["status"][baseline][h],*(case["modals"][a] for a in actions)]}
+                common.append(row(case["at_zero"],""))
+                if active:
+                    loose.extend(row(b,str(int(b))) for b in (False,True))
+            a=compare_truths(common, alternatives=options,assumptions=
+                "One object. Both context and body must hold. Identify status with the directed predicate at point 0.")
+            b=compare_truths(loose, alternatives=options,assumptions=
+                "Same active frames. The status and the directed predicate may differ.")
+            pivot=_pivotal_head(bank["frames"],common)
+            # Retain the frames once, with indices shared by all comparisons.
+            contexts[profile]={"identified":{k:v for k,v in a.items() if k!="observations"},
+                "independent_status":{k:v for k,v in b.items() if k!="observations"},"pivot":pivot,
+                "identified_rows":len(common),"independent_rows":len(loose)}
+        result[key]={"status":status,"actions":list(actions),"control":None if status else baseline,
+                     "contexts":contexts,"status_admitted":False,"meaning_selected":False}
+    return result
+
+
+def construction_proofs():
+    """Consume the previously proved status and modal templates without treating a source as omniscient."""
+    import re
+
+    code=r'''import USCode
+import USCodeEnumerations
+
+namespace USCodeAttribution
+open LegalRelationalAstPreservation USCodeBody USCodeLists USCodeModal USCodeMeanings
+open USCodeAlternatives USCodeConjunctions
+set_option autoImplicit false
+def data : String := include_str "attribution.tsv"
+
+-- A judgment attributes a reading to a specified instrument or context.
+-- It is not an inference from that source to the truth of the attributed proposition.
+structure Origin (I P : Type) where
+  supports : I → P → Prop
+  actual : P → Prop
+
+variable {I P : Type}
+
+def Reserved (m : Origin I P) (i : I) (q : P) := ¬ m.supports i q
+
+theorem neitherFollows (i : I) (q : P) :
+    (∃ m : Origin I P, Reserved m i q ∧ m.actual q) ∧
+    (∃ m : Origin I P, Reserved m i q ∧ ¬ m.actual q) :=
+  ⟨⟨⟨fun _ _ => False,fun _ => True⟩,fun h => h,trivial⟩,
+   ⟨⟨fun _ _ => False,fun _ => False⟩,fun h => h,fun h => h⟩⟩
+
+theorem otherGround {q : P} (i j : I) (diff : i ≠ j) :
+    ∃ m : Origin I P, Reserved m i q ∧ m.supports j q :=
+  ⟨⟨fun k _ => k = j,fun _ => False⟩,diff,rfl⟩
+
+theorem opposedAtOneOrigin (m : Origin I P) (i : I) (q : P) (on : m.supports i q)
+    (reserved : Reserved m i q) : False := reserved on
+
+theorem guardReservation (m : Origin I P) (i : I) (q : P) (context trigger : Prop) :
+    Conditional context .exclusion (m.supports i q) trigger ↔
+      (context → trigger → Reserved m i q) := Iff.rfl
+
+theorem guardAttribution (m : Origin I P) (i : I) (q : P) (context trigger : Prop) :
+    Conditional context .inclusion (m.supports i q) trigger ↔
+      (context → trigger → m.supports i q) := Iff.rfl
+
+theorem sharedKey {a b : Prop} (active : a) (enabled : b) :
+    ¬ ∃ h, Conditional a .inclusion h b ∧ Conditional a .exclusion h b :=
+  fun ⟨_,y,n⟩ => n active enabled (y active enabled)
+
+theorem separatedKeys (a b : Prop) :
+    ∃ x y, Conditional a .inclusion x b ∧ Conditional a .exclusion y b :=
+  separateSatisfiable .inclusion .exclusion b b a a
+
+-- Even if the current status equals the directed predicate at point 0,
+-- modal force and the observation can differ when another point is ideal.
+theorem dutyWithoutHere :
+    ∃ ideal act : Nat → Prop, (∃ t, ideal t) ∧ (∀ t, ideal t → act t) ∧ ¬ act 0 :=
+  ⟨fun t => t = 1,fun t => t = 1,⟨1,rfl⟩,fun _ a => a,fun h => Nat.noConfusion h⟩
+
+theorem hereWithoutDuty :
+    ∃ ideal act : Nat → Prop, (∃ t, ideal t) ∧ act 0 ∧ ¬ (∀ t, ideal t → act t) :=
+  ⟨fun t => t = 1,fun t => t = 0,⟨1,rfl⟩,rfl,fun h => Nat.noConfusion (h 1 rfl)⟩
+
+theorem permissionWithoutHere :
+    ∃ ideal act : Nat → Prop, (∃ t, ideal t ∧ act t) ∧ ¬ act 0 :=
+  ⟨fun t => t = 1,fun t => t = 1,⟨1,rfl,rfl⟩,fun h => Nat.noConfusion h⟩
+
+def testStatus (term : RelationalFOL) (b live h : Bool) : Bool :=
+  (!live) || evaluate (Point b h) term 0
+'''
+    for key in _CONTEXT_OPS:
+        code+=f'''
+theorem check_{key} (b live h : Bool) :
+    (live = true → Replies formula_{key} b h) ↔
+      testStatus formula_{key} b live h = true :=
+  USCodeAlternatives.implies Iff.rfl (response_{key} b h)
+
+theorem model_{key} (b live h : Bool) :
+    Conditional (live = true) .{key} (h = true) (b = true) ↔
+      testStatus formula_{key} b live h = true := by
+  cases live <;> cases b <;> cases h <;> unfold Conditional Means <;> decide
+'''
+    code+=r'''
+theorem checkInstruction (f : Frame) (r : Reading) :
+    projected r f.context () 0 ↔ unqualified f r = true := reflectedSingle f r
+'''
+    targets={"USCodeAttribution."+k:"USCodeAttribution.lean" for k in re.findall(r"^theorem (\w+)",code,re.M)}
+    return code+"\nend USCodeAttribution\n"+"".join("#print axioms "+n+"\n" for n in targets),targets

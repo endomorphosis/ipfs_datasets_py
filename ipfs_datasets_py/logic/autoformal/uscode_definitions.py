@@ -4480,19 +4480,7 @@ def _meaning_sweep(terms, edges, records, out):
     counts["distinct_blocks"] = len({(r["member"],r["block"]) for r in rows if not r["gap"]})
     counts["new_blocks"] = len({(r["member"],r["block"]) for r in rows if not r["gap"]}-
                                {(r["member"],r["block"]) for r in rows if r["prior"]!="residual"})
-    totals = None
-    with (out/"groups.jsonl").open("xb") as f:
-        for label, group, cells in _meaning_profiles(rows,tables):
-            if label is None:
-                summary, totals = group, cells
-                break
-            f.write(wire({"label":label,"members":group,"pairs":sum(cells.values())}))
-            counts["groups"]+=1
-            ledger.extend(row("G",label,",".join(map(str,group))))
-            def cell(s,m,a,b):
-                return ((s*4+m)*4+ops.index(a))*4+ops.index(b)
-            bins = sorted((cell(*k),v) for k,v in cells.items())
-            expected.extend(row("G",label,",".join(str(k)+":"+str(v) for k,v in bins)))
+    summary,totals=_meaning_groups(rows,tables,ledger,expected,out,counts)
     require(totals is not None and totals["same_spelling"]==totals["pairs_compared"]+totals["pairs_incomplete"]
             and counts["terms"]==len(terms) and counts["resolved_slots"]+counts["op:unresolved"]==len(terms),
             "incomplete term analysis")
@@ -4936,7 +4924,7 @@ def local_term_contexts(*, meanings, meanings_sha256, definitions, definitions_s
     return checked,inputs,exe,records
 
 
-def _modal_population(additional, additional_sha256, local):
+def _modal_population(additional, additional_sha256, local, *, gap=None):
     m = _pinned_json(additional/"manifest.json",additional_sha256)
     require(m["schema"]==_MODAL_REMAINDER and all(m[k] is False for k in _LIMITS) and
             all(m[k]==local[k] for k in ("inventory_sha256","unified_sha256","bodies_sha256",
@@ -4984,6 +4972,9 @@ def _modal_population(additional, additional_sha256, local):
                             require(r["readings"]==[list(contrast._CUE_READINGS[t]) for t in r["roles"]["modes"]]
                                     and all(r["readings"]) and len(r["cues"])==len(r["readings"]),
                                     "changed modal alternative set")
+                            if gap is None:
+                                yield r,p[8],sha(raw)
+                        elif gap is not None and r["gap"]==gap:
                             yield r,p[8],sha(raw)
                     events.append((status,r))
                     codes.append(status if r is None else r.get("gap",r.get("profile")))
@@ -5864,6 +5855,413 @@ def build_enumeration_corpus(*,enumerations,enumerations_sha256,out,**local):
             "scope":"Groupings are unnamed predicates. A definition, description or duty is conditional on a "
                     "mapping and applicable scope. Observations of opposite forced answers vary one head. "
                     "Unresolved continuations are preserved. No governing interpretation is assigned.",
+            "import_passed":imported["passed"],"dispatch":replay,
+            "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+_CONSTRUCTIONS = "legal-uslm-attributed-status/v1"
+
+
+def local_enumeration_corpus(*,enumerated,enumerated_sha256,enumerations,enumerations_sha256,**local):
+    """Consume only this chain of locally checked objects. Replay the ordered formula catalogue."""
+    from . import corpus_index as index
+
+    parent,inputs,exe,*_=local_modal_extensions(**local)
+    received=_checked_capture(enumerated,enumerated_sha256,parent={**_tree_pins(local),
+        "enumerations_sha256":enumerations_sha256,"source_archive":parent["source_archive"]},
+        schema=_ENUM_CORPUS,module="USCodeEnumerations",binaries=parent["binaries"],inputs=inputs)
+    header,groups,demands=_enumeration_plans(enumerations,enumerations_sha256,local)
+    (code,paths,records),prior=_enumeration_library(demands,local)
+    counts=received["counts"]
+    require(received["source_sha256"]==sha(code.encode()) and received["theorems_sha256"]==sha(wire(paths))
+            and received["dispatch"]["source_sha256"]==sha(_ENUM_READBACK.encode())
+            and counts["bindings"]==sum(groups.values()) and counts["templates"]==len(records)
+            and counts["new_templates"]==sum(v["index"]>=prior for v in records.values())
+            and counts["observed_rows"]==received["dispatch"]["rows"]==
+                counts["comparisons"]+counts["pieces"]+counts["bindings"], "different enumeration capture")
+    ordered=sorted(records.items(),key=lambda t:t[1]["index"])
+    require(received["files"]["formulas.jsonl"]==sha(b"".join(
+            wire(index._formula_selector(k,v)) for k,v in ordered)), "different enumeration selectors")
+    return received,inputs,exe,header,records
+
+
+def _construction_source(prior,text,digest):
+    """Do not modify the original abstention or deliver a permission as extensional membership."""
+    from . import legal_relational_contrast as contrast
+
+    source=u.construction_segment(text,prior)
+    parent={k:prior[k] for k in ("id","member","block","node","owner","part","position","flags",
+               "kind","split","container","part_sha256","block_sha256","related")}
+    require(sha(text.encode())==prior["part_sha256"] and digest==sha(wire(prior)), "changed source disposition")
+    item={**parent,**source,"prior_sha256":digest,**_LIMITS}
+    if source["status"]=="open":
+        return item
+    ranges=source["positions"]
+    spans={k:_span(text,*v) for k,v in ranges.items()}
+    a,b=ranges["argument"]
+    prefix=text[:a]
+    require(prefix+" ".join(spans[k]["text"] for k in ("argument","modal","verb","target"))
+            +spans["end"]["text"]==text, "construction does not round trip")
+    kind=source["relation"]
+    direction,actions=contrast.construction_readings(kind,source["mode"])
+    key=(direction or "control")+"/"+source["mode"]
+    group,category=(("argument","target") if kind in u._TARGET_FIRST else ("target","argument"))
+    return {**item,"prefix":prefix,"slots":spans,"case_key":key,"direction":direction,
+            "instructions":list(actions),"head_slot":group,"condition_slot":category,
+            "question":"attributed_relation","fact_of_action_inferred":False}
+
+
+def _construction_terms(selected,records):
+    """Group by exact relation and head. A spelling and an XML owner only suggest correspondence."""
+    terms=[]
+    for i,r in enumerate(selected):
+        head=r["head_slot"]
+        body=r["condition_slot"]
+        word=r["slots"][head]["text"]
+        subject=r["slots"][body]["text"]
+        owner=(r["member"],r["owner"] or r["id"])
+        terminal=r["id"] if r["direction"] else None
+        terms.append({"id":r["id"],"sequence":i,"member":r["member"],"owner":r["owner"],
+            "frame":(*owner,r["prefix"]),"head":{"text":r["relation"]+"|"+word},
+            "selector":r["direction"],"gap":None if terminal else "no_asserted_status",
+            "numbered":False,"terminal":terminal,"phrase":subject,"chain":[]})
+    return _meaning_terms(terms,records)
+
+
+def _construction_line(row,text,item):
+    """Read back the exact selectors, not the proposed status or a free-text label."""
+    p=row["positions"]
+    i=item["sequence"]
+    values=row["slots"]
+    require(row["id"]==item["id"] and item["interpretation"]==(row["direction"] or "unresolved")
+            and item["head"]["text"]==row["relation"]+"|"+values[row["head_slot"]]["text"] and
+            item["phrase"]==values[row["condition_slot"]]["text"] and
+            row["part_sha256"]==sha(text.encode()) and
+            all(values[k]==_span(text,*v) for k,v in p.items()),"misbound relation")
+    body=item["body_key"]
+    line=_tsv("T",row["id"],i,p["argument"][0],*p["modal"],p["verb"][1],p["target"][1],
+              item["label_key"],item["scope_key"],item["owner_key"],"-" if body is None else body)
+    words=[v[k] for slot in ("argument","modal","verb","target") for v in (values[slot],)
+           for k in ("utf8_start","utf8_end","text")]
+    response=_tsv("T",row["id"],row["node"],row["owner"],*row["position"],row["flags"],row["kind"],
+        row["relation"],row["mode"],",".join(row["instructions"]),row["prefix"],*words,
+        item["interpretation"],item["frame_fact"],text)
+    return line,response
+
+
+def _construction_blocks(enumerations,header,additions,counts):
+    path=enumerations/"blocks.tsv"
+    require(file_sha(path)==header["files"]["blocks.tsv"],"unbound construction baseline")
+    with path.open("rb") as stream:
+        for raw in stream:
+            member,number,base,tag,last,blank=raw.decode().removesuffix("\n").split("\t")
+            b=int(number)
+            old,empty=bool(int(last)),bool(int(blank))
+            extra=additions.pop((member,b),0)
+            require(last in ("0","1") and blank in ("0","1") and
+                    not (empty and (old or extra)), "blank clause with mapping")
+            counts["blocks"]+=1
+            counts["uses"]+=extra
+            counts["blank"]+=empty
+            counts["previous_blocks"]+=old
+            counts["gained"]+=int(bool(extra) and not old)
+            counts["overlap"]+=int(bool(extra) and old)
+            counts["attached_blocks"]+=int(old or bool(extra))
+            counts["untouched_nonempty"]+=int(not (empty or old or extra))
+            yield _tsv(member,b,int(old),extra,int(old or bool(extra)),int(empty))
+    start=header["counts"]
+    require(not additions and file_sha(path)==header["files"]["blocks.tsv"] and
+            counts["previous_blocks"]==start["attached_blocks"] and counts["blank"]==start["blank"]
+            and counts["uses"]==counts["hypothesis"] and
+            counts["blocks"]==start["blocks"]==counts["blank"]+counts["attached_blocks"]+
+                counts["untouched_nonempty"] and counts["untouched_nonempty"]+counts["gained"]==
+                start["untouched_nonempty"], "incomplete attribution ledger")
+
+
+def _construction_fields(frames):
+    from . import legal_relational_contrast as contrast
+    for profile,record in frames.items():
+        for model,case in zip(record["frames"],record["cases"],strict=True):
+            require(model["case"]==case["case"],"different attribution model")
+            fields=_model_fields(model,0)
+            yield (_tsv("F",profile,case["case"],*fields[2:-1]),
+                   _tsv("F",profile,case["case"],int(case["at_zero"]),int(case["category"] and case["live"]),
+                   "".join(str(int(x)) for k in contrast._CONTEXT_OPS for x in case["status"][k])+
+                   "".join(str(int(case["modals"][k])) for k in contrast._MODAL_FORMS)))
+
+
+def _meaning_groups(terms,tables,ledger,expected,out,counts):
+    from . import legal_relational_contrast as contrast
+
+    totals=None
+    ops=(*contrast._CONTEXT_OPS,"unresolved")
+    with (out/"groups.jsonl").open("xb") as stream:
+        for label, group, cells in _meaning_profiles(terms,tables):
+            if label is None:
+                summary,totals=group,cells
+                break
+            counts["groups"]+=1
+            stream.write(wire({"label":label,"members":group,"pairs":sum(cells.values())}))
+            ledger.extend(_tsv("G",label,",".join(map(str,group))))
+            def cell(s,m,a,b):
+                return ((s*4+m)*4+ops.index(a))*4+ops.index(b)
+            bins=sorted((cell(*k),v) for k,v in cells.items())
+            expected.extend(_tsv("G",label,",".join(str(k)+":"+str(v) for k,v in bins)))
+    require(totals is not None and totals["same_spelling"]==totals["pairs_compared"]+totals["pairs_incomplete"],
+            "unaccounted spelling or pair")
+    return summary,totals
+
+
+# Share the authenticated term-profile direction, grouping and F-logic checks.
+_CONSTRUCTION_READBACK=(_MEANING_READBACK.split("def inspectTerm")[0].replace(
+    "import USCodeMeanings","import USCodeAttribution")+
+    "def checkEntries"+_MEANING_READBACK.split("def checkEntries")[1].split("def main")[0])+r'''
+open USCodeAttribution USCodeConjunctions
+
+def inspectStatus (fields : List String) : Option String := do
+  let [profile,key,cat,live,action,o,p,f] := fields | none
+  let [b,v] ← (cat++live).toList.mapM binary | none
+  let frame : Frame := ⟨b,v,(false,false), ← itemPair action, ← tableOf o, ← tableOf p, ← tableOf f⟩
+  let mut bits := ""
+  for expr in [formula_equivalence,formula_exclusion,formula_inclusion] do
+    for h in [false,true] do
+      bits := bits ++ encodeBit (testStatus expr b v h)
+  for r in [Reading.required,.allowed,.forbidden,.requiredOmission,.noPermission,.allowedOmission,.noDuty] do
+    bits := bits ++ encodeBit (unqualified frame r)
+  return String.intercalate "\t" ["F",profile,key,encodeBit frame.conduct.1,encodeBit (b && v),bits]
+
+def attributed (s : String) : Option String :=
+  match s with
+  | "apply" => some "application"
+  | "include" => some "membership"
+  | "consist of" | "mean" => some "extent"
+  | "be treated" => some "treatment"
+  | "be considered" => some "consideration"
+  | "be deemed" => some "deeming"
+  | "be construed" => some "construction"
+  | "be interpreted" => some "interpretation"
+  | "be known as" => some "designation"
+  | "be regarded as" => some "regard"
+  | "take effect" => some "commencement"
+  | _ => none
+
+def inspectAttribution (p : Part) (key : String) (idx : Nat)
+    (fields : List String) : Option (Entry × String) := do
+  let kind ← match p.form with
+    | .fragment _ => some "f"
+    | .sentence _ => some "s"
+    | _ => none
+  let s := p.form.source
+  let [seqNo,ls,cs,ce,ve,te,hk,fk,ok,bk] := fields | none
+  let [n,a,b,c,d,e,headId,scopeId,ownerId] ←
+    [seqNo,ls,cs,ce,ve,te,hk,fk,ok].mapM String.toNat? | none
+  guard (idx == n && a+1 < b && b < c && c+1 < d && d+1 < e && e < s.length)
+  guard (sliceRole s (b-1) b == " " && sliceRole s c (c+1) == " " && sliceRole s d (d+1) == " ")
+  guard ([".",";",", and",", or","; and","; or"].contains (sliceRole s e s.length))
+  let intro := sliceRole s 0 a
+  let actor := sliceRole s a (b-1)
+  let cue := sliceRole s b c
+  let relation ← attributed (sliceRole s (c+1) d)
+  let target := sliceRole s (d+1) e
+  let instrument := intro.toLower == "nothing in "
+  let (mode,tag) ← if instrument then do
+      guard (["construction","interpretation","deeming","consideration","treatment","regard"].contains relation)
+      match cue with
+      | "shall" => some (Mode.negativeShall,"NShall")
+      | "may" => some (Mode.negativeMay,"NMay")
+      | "must" => some (Mode.negativeMust,"NMust")
+      | _ => none
+    else do
+      guard (intro.isEmpty || intro.endsWith ", ")
+      let (m,label) ← decodeMode actor cue
+      guard (["O","ON","P","PN"].contains label)
+      pure (m,label)
+  let names := (alternatives mode).map readingName
+  guard (!names.isEmpty && (relation != "extent" || tag=="O"))
+  let dir := if tag=="P" || tag=="PN" then 3 else if tag != "O" then 1 else
+             if relation=="extent" then 0 else 2
+  let body ← if bk=="-" then some none else some <$> bk.toNat?
+  guard ((dir == 3) == body.isNone)
+  let reversed := ["application","membership","extent"].contains relation
+  let name := relation ++ "|" ++ (if reversed then actor else target)
+  let item : Entry := ⟨name,headId,scopeId,ownerId,body,dir,[],idx,if reversed then target else actor⟩
+  let output := ["T",key,toString p.node,toString p.owner,toString p.charPos,toString p.bytePos,
+      toString p.flags,kind,relation,tag,String.intercalate "," names,intro]
+      ++ role s a (b-1) ++ role s b c ++ role s (c+1) d ++ role s (d+1) e
+      ++ [opName dir,item.fact idx,s]
+  return (item,String.intercalate "\t" output)
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut targets : Std.HashMap String (List String) := {}
+    let mut batches := #[]
+    for line in USCodeAttribution.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      match line.toString.splitOn "\t" with
+      | "F" :: fields =>
+        let some r := inspectStatus fields | throw (IO.userError "wrong status table")
+        h.putStrLn r
+      | "T" :: key :: rest =>
+        if targets.contains key then throw (IO.userError "duplicate construction")
+        targets := targets.insert key rest
+      | ["G",key,ids] => batches := batches.push (key,ids)
+      | _ => throw (IO.userError "untyped construction")
+    let requested := targets
+    let mut items : Array Entry := #[]
+    for book in books do
+      items ← book.foldM items fun prev p _ => do
+        let key := s!"{book.member}:{p.block}:{p.offset}"
+        if let some fields := requested[key]? then
+          let some (item,ans) := inspectAttribution p key prev.size fields |
+            throw (IO.userError ("bad attribution " ++ key))
+          h.putStrLn ans
+          return prev.push item
+        return prev
+      IO.println book.member
+    unless requested.size == items.size && (checkEntries items).isSome do throw (IO.userError "misbound term")
+'''+"    let mut census"+_MEANING_READBACK.split("    let mut census")[1]
+
+
+def _attribution_tables(local,records):
+    from . import corpus_index as index, legal_relational_contrast as contrast
+
+    root=local["unified"]
+    files=_pinned_json(root/"receipt.json",local["unified_sha256"])["files"]
+    modal=_pinned_json(root/"contrasts.json",files["contrasts.json"])
+    formulas=_pinned_json(root/"formulas.json",files["formulas.json"])
+    current=contrast.modal_contrasts()
+    for k,ctx in current["contexts"].items():
+        # The module that emits models changed since the parent was built.
+        # Check the exact semantic products while retaining both producer identities.
+        original=modal["contexts"][k]
+        require(all(wire(original[name])==wire(v) for name,v in ctx.items() if name!="producer_sha256")
+                and set(original)==set(ctx), "unaligned attribution frames")
+    require(set(contrast._MODAL_FORMS)==set(formulas) and all(
+        v["request_sha256"]==sha(contrast._modal_request(k)) and
+        all(v[p]["exact_native_ast_roundtrip"] for p in ("tdfol","deontic_fol"))
+        for k,v in formulas.items()),"changed modal projection")
+    root=local["meanings"]
+    files=_pinned_json(root/"receipt.json",local["meanings_sha256"])["files"]
+    selected=_pinned_json(root/"formulas.json",files["formulas.json"])
+    tables=_pinned_json(root/"tables.json",files["tables.json"])
+    require(wire(tables)==wire(contrast.definition_contexts(records)) and
+            set(selected)==set(contrast._CONTEXT_OPS) and
+            all(index._formula_selector(tuple(v["program"]),contrast._collective_template(records,k))==v
+                for k,v in selected.items()), "wrong attribution status templates")
+    bindings={"directions":selected,"directives":{k:{key:v[key] for key in ("instance","request_sha256",
+        "report_sha256")} for k,v in formulas.items()},"table_sha256":files["tables.json"],
+        "attribution_markers":{"GroupMarker":"condition_slot","HeadMarker":"head_slot",
+            "CategoryMarker":"condition_slot","AppliesMarker":"live_context",
+            "ConductMarker":"directed_attribution"}}
+    return tables,contrast._construction_frames(modal,tables),bindings
+
+
+def _construction_sweep(stream,*,header,enumerations,out,records,tables,frames,bindings):
+    """Check all original dispositions, then compare statuses on one model and under identification."""
+    from . import legal_relational_contrast as contrast
+
+    counts,additions,choices=Counter(),Counter(),Counter()
+    selected,texts=[],[]
+    ledger,expected=bytearray(),bytearray()
+    for line,result in _construction_fields(frames):
+        ledger.extend(line)
+        expected.extend(result)
+        counts["frames"]+=1
+    with (out/"inventory.jsonl").open("xb") as output:
+        for prior,text,digest in stream:
+            row=_construction_source(prior,text,digest)
+            counts["enrolled"]+=1
+            counts[row["status"]]+=1
+            if row["status"]=="open":
+                counts["gap:"+row["gap"]]+=1
+            else:
+                row["sequence"]=len(selected)
+                selected.append(row)
+                texts.append(text)
+                choices[row["relation"],row["mode"]]+=1
+                additions[(row["member"],row["block"])]+=1
+                counts["relation:"+row["relation"]]+=1
+                counts["mode:"+row["mode"]]+=1
+                counts["direction:"+(row["direction"] or "none")]+=1
+                counts["instrument"]+=row["instrument"]
+                if row["embedded_operator"]:
+                    counts["embedded:"+row["embedded_operator"]]+=1
+                counts["instruction_uses"]+=len(row["instructions"])
+                counts["status_uses"]+=bool(row["direction"])
+                counts["readings"]+=len(row["instructions"])+bool(row["direction"])
+                counts["split:"+str(row["split"])]+=1
+            output.write(wire(row))
+    terms=list(_construction_terms(selected,records))
+    with (out/"terms.jsonl").open("xb") as ts,(out/"terms.flr").open("xb") as fs:
+        for row,text,info in zip(selected,texts,terms,strict=True):
+            line,result=_construction_line(row,text,info)
+            ledger.extend(line)
+            expected.extend(result)
+            ts.write(wire(info))
+            fs.write((info["frame_fact"]+"\n").encode())
+    profiles,totals=_meaning_groups(terms,tables,ledger,expected,out,counts)
+    with (out/"blocks.tsv").open("xb") as f:
+        f.writelines(_construction_blocks(enumerations,header,additions,counts))
+    comparisons=contrast.construction_contrasts(frames,choices)
+    for row in selected:
+        comparison=comparisons[row["case_key"]]
+        require(row["direction"]==comparison["status"] and row["instructions"]==comparison["actions"],
+                "different construction trial")
+        if not row["direction"]:
+            continue
+        for name,profile in comparison["contexts"].items():
+            joint=profile["identified"]
+            counts[name+":joint"]+=int(joint["complete_joint_examples"]>0)
+            counts[name+":divergent"]+=int(any(p["both_active_separation_witnessed"] for p in joint["pairs"]))
+            counts[name+":opposing"]+=int(bool(profile["pivot"]["pair_counts"].get("opposed")))
+    counts["observed_rows"]=expected.count(b"\n")
+    counts["signatures"]=len(choices)
+    counts["alternatives"]=len(comparisons)
+    require(len(selected)==counts["hypothesis"]==sum(choices.values())>0 and counts["observed_rows"]==
+            ledger.count(b"\n")==len(selected)+counts["frames"]+counts["groups"] and
+            counts["enrolled"]==len(selected)+counts["open"], "incomplete attributed status audit")
+    files={name:file_sha(out/name) for name in ("inventory.jsonl","terms.jsonl","terms.flr",
+                                                "groups.jsonl","blocks.tsv")}
+    signatures=[{"relation":k,"mode":m,"uses":n} for (k,m),n in sorted(choices.items())]
+    for k,data in {"attribution.tsv":ledger,"frames.json":wire(frames),"comparisons.json":wire(comparisons),
+                   "signatures.json":wire(signatures),"formulas.json":wire(bindings),
+                   "profiles.json":wire(profiles)}.items():
+        (out/k).write_bytes(data)
+        files[k]=sha(data)
+    return files,bytes(ledger),bytes(expected),counts,totals
+
+
+def build_constructions(*,out,**local):
+    """Check conditional relations, action/status controls and every active context grouping."""
+    from . import legal_relational_contrast as contrast, corpus_index as index
+    from . import legal_statutory_context as context, legal_flat_scope_dependencies_v3 as flat
+    from ..parsers import flogic
+
+    parent,inputs,exe,header,records=local_enumeration_corpus(**local)
+    tables,frames,bindings=_attribution_tables(local,records)
+    data,stream=_modal_population(local["additional"],local["additional_sha256"],local,
+                                 gap="constitutive_or_scope")
+    out.mkdir(parents=True,exist_ok=False)
+    files,table,expected,counts,totals=_construction_sweep(stream,header=header,
+        enumerations=local["enumerations"],out=out,records=records,tables=tables,frames=frames,bindings=bindings)
+    require(counts["enrolled"]==data["counts"]["gap:constitutive_or_scope"],"changed relation census")
+    code,paths=contrast.construction_proofs()
+    imported=_import_local({**inputs,"attribution.tsv":table},code,paths,executable=exe,
+                           binaries=parent["binaries"],module="USCodeAttribution",out=out)
+    replay=(_compiled_replay(inputs,receipt=imported,script_source=_CONSTRUCTION_READBACK,
+                expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_CONSTRUCTIONS,**_tree_pins(local),**_LIMITS,**imported,"counts":counts,
+            "files":files,"profiles":totals,"objects":len(inputs),"imports_include_data":True,
+            "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+            "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast,index,flat,context,flogic)},
+            "scope":"Source-dependent status and instructions to ascribe it are distinct hypotheses. "
+                    "Both need an outer context, a relation, a bearer or object and applicable scope. "
+                    "A reading about what follows from one instrument does not decide its target. "
+                    "Equal wording, owner or modeled antecedents do not establish identity. "
+                    "No status is asserted for plain permission. No external or legal determination.",
             "import_passed":imported["passed"],"dispatch":replay,
             "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
     (out/"receipt.json").write_bytes(wire(result))

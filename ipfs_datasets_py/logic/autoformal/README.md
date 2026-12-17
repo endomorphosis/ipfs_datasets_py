@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Status and directions](docs/guides/uscode_source_coordinates.md#status-and-directions-to-assign-it)
+compare what holds with what an instrument directs. A permission
+cue leaves the corresponding membership question open.
+
 [Enumerations](docs/guides/uscode_source_coordinates.md#silent-connectors-and-continuations)
 test where an unstated join changes the outcome. The run checks
 11,359 conditional mappings and tracks 43,108 anonymous groupings
@@ -139,7 +143,8 @@ A complete meaning for the retained §7214 occurrence remains pending.
 For §7213 the [approval check](docs/ARCHITECTURE.md#approval-and-permission)
 keeps “only with the approval of the Secretary of the Army” visible.
 The flat compiler abstains and the decoder stops before inference.
-The two unsigned readings still need independent review.
+The two unsigned readings can be compared as hypotheses. The older
+signed admission process retains its own review requirement.
 
 The [nested governing definition check](docs/ARCHITECTURE.md#nested-governing-definitions)
 keeps the chosen definition bound to each generated instance even when the

@@ -2,6 +2,14 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_uslm.construction_segment` consumes earlier open
+`constitutive_or_scope` records. `uscode_definitions.build_constructions`
+shares the term grouping and contrast machinery with the quoted
+term pass. `legal_relational_contrast.construction_proofs` uses
+the local Lean closure to check the status and directive templates.
+Neither an attribution to one instrument nor its denial decides
+the truth of the attributed proposition.
+
 `uscode_uslm.enumeration_boundaries` and
 `uscode_definitions.prepare_enumerations` retain residual flat
 groupings and continuations. `legal_relational_contrast` reuses

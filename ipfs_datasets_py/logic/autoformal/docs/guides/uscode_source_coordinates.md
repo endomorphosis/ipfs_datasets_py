@@ -1230,6 +1230,91 @@ attachments and assumed mappings still need semantic work.
 The receipt and the earlier development probes are recorded in
 [the release evidence](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
 
+## Status and directions to assign it
+
+Use the `cur` array from the enumeration run and the original checked
+objects. Keep both earlier ledgers. This inspection has no human review
+requirement.
+
+```bash
+enrolled=("${cur[@]}" --enumerated "$OUT/enumeration-corpus"
+          --enumerated-sha256 "$(file_pin "$OUT/enumeration-corpus/receipt.json")")
+"${usc[@]}" constructions "${enrolled[@]}" --out "$OUT/constructions"
+```
+
+`inventory.jsonl` keeps the findings and all 20,523 remaining
+abstentions among 31,620 parts previously routed to
+`constitutive_or_scope`. The new 11,097 mappings include 805
+“nothing in” constructions. Exact argument, modal, verb and target
+positions plus a prefix and ending reconstruct each part. A
+classification about application to a class or inclusion of an
+item uses that class or item as its condition. A phrase such as
+“treated as” gives a candidate status to the preceding argument.
+The remainder of the phrase stays opaque. Unresolved dates, embedded
+negation, references and qualification can change the result.
+
+`formulas.json` binds three status and seven modal templates from
+earlier checked modules. Compare a present status with a direction to
+assign it. Keep the directed predicate separate in one experiment.
+In the other experiment, identify it with the status at point zero.
+Both interpretations depend on a mapping and live context. Under a
+restriction on what follows from one instrument, a separate
+authorization or prohibition of the underlying action is still open.
+The model permits either truth value for the attributed proposition.
+`USCodeAttribution` gives constructive examples for both possibilities
+and for support by a different origin.
+
+| Conditional bindings | Uses |
+|---|---:|
+| Inclusion | 6,237 |
+| Exclusion | 3,688 |
+| Equivalence | 129 |
+| No status proposed for a permission cue | 1,043 |
+| Modal readings for the act of attribution | 15,716 |
+
+`frames.json` and `comparisons.json` preserve the actual assignments
+and their measurements. A paired change of only the bit at point zero
+counts as opposition if each reading has an answer but their solution
+sets are disjoint. Keep infeasible and inactive cases separate.
+All 10,054 bindings with a status have both a coexistence and a
+separation witness. None show opposition under the shared nonempty
+ideal subsets. Every signature has a potential opposition under the
+independent one-point operator tables. This diagnoses the assumptions
+on the operators. The seven repeated comparison templates are not
+independent observations of real-world disagreement. Treat the extra
+status for a permission as a control only.
+
+The term experiment uses a different comparison. Group by the
+relation and the exact prospective head spelling in `terms.jsonl`.
+`terms.flr` gives each occurrence its own F-logic frame. The 767
+groups have 37,838 pairs. For 1,450 pairs at least one reading has
+no status. For 36,388 comparable pairs, all admit a shared answer
+under some assignment. Relaxing identification always admits
+separate answers. The two free body predicates can force opposite
+answers for 8,279 pairs when sharing one head.
+
+| Source relationship | Compared | Can force opposite answers |
+|---|---:|---:|
+| Same XML owner and same prefix | 420 | 17 |
+| Same XML owner with different prefixes | 91 | 8 |
+| Different owners | 35,877 | 8,254 |
+
+Here the owner can be a whole section. Phrases such as “this
+paragraph” can name different paragraphs. “The Administrator shall
+include” can direct an actor to include an item in a document.
+The initial membership comparison deliberately keeps a possible
+collection reading as a hypothesis. A shared agent or repeated
+pronoun alone does not license that reading. The counts test
+explicit assumptions and should not be used as legal error labels.
+
+The run added 7,940 previously untouched blocks and overlapped
+2,775 already touched blocks. Conditional coverage is 440,470 of
+692,662 blocks, leaving 251,320 nonempty blocks with none. Some
+proposals cover a fragment. Lean matched 12,046 observations over
+all bindings, groups and 182 model assignments. All 17 theorem
+reports were free of axiom dependencies. The earlier reader and
+theorem probe failures are retained with the results.
+
 ## Training on coordinated actions
 
 Use the release arrays through `more` above in the same shell. Use a

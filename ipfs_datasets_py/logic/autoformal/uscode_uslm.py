@@ -2107,3 +2107,119 @@ def enumeration_boundaries(texts):
     if any(word and word != marks[-1] for word in marks):
         return "mixed_connectives", None
     return marks[-1], parts
+
+
+# Additional readings of the original constitutive_or_scope abstentions.
+# These are relations on attributed statuses. No operation is performed by this parser.
+_CONSTRUCTION = {
+    "apply":"application", "include":"membership", "consist of":"extent", "mean":"extent",
+    "be treated":"treatment", "be deemed":"deeming", "be considered":"consideration",
+    "be regarded as":"regard", "be construed":"construction", "be interpreted":"interpretation",
+    "be known as":"designation", "take effect":"commencement",
+}
+_SOURCE_USE = frozenset(("construction","interpretation","deeming","consideration","treatment","regard"))
+_TARGET_FIRST = frozenset(("application","membership","extent"))
+_ONLY_EFFECT = re.compile(r"^(?:only|solely|exclusively|never|not|neither|no|unless|except|nor)\b",re.I)
+_READING_USE = re.compile(r"^(?:(?:as )?to |as )?(authorize|permit|require|prohibit|forbid|"
+                          r"preclude|bar|limit|affect|restrict|prevent|allow|mandate)\b",re.I)
+
+
+def construction_segment(text, previous):
+    """Pair a scoped relation with alternative modal readings of that *relation*.
+
+    Retain the lexical operator, the full tail and the position of each boundary.
+    Even in "nothing in X shall be construed to require Y" the interpreted
+    proposition concerns X's contribution. The truth and permissibility of Y
+    itself remain independent. A 'may' does not establish a classification.
+    """
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_context as context
+
+    require(previous.get("gap") == "constitutive_or_scope" and previous.get("status") == "open",
+            "expected an unfilled construction")
+    raw = modal_segment(text,key=previous["id"],flags=previous["flags"],kind=previous["kind"],
+                        container=previous["container"])
+    require(raw.get("gap")=="constitutive_or_scope" and all(raw[k]==previous.get(k)
+            for k in ("cues","issues","shielded")), "changed construction evidence")
+
+    def gap(name):
+        return {"status":"open","gap":name}
+
+    if len(raw["cues"]) != 1:
+        return gap("embedded_modal")
+    if raw["container"]=="chapeau" or text.endswith(("—",":","-")):
+        return gap("open_group")
+    end=_RESIDUAL_END.search(text)
+    if not end:
+        return gap("unclosed")
+    hi=end.start()
+    a,b=raw["cues"][0]
+    masked=flat._mask(text,flat._protect(text)[0])
+    cue=text[a:b]
+    tier=_MODES[cue]
+    if text[b:b+1]!=" " or a==0 or text[a-1]!=" ":
+        return gap("open_argument")
+    # _META_CLAUSE also recognizes cues before the modal. Require an
+    # exact outer relation here, without crossing a quote or an argument.
+    match=_META_CLAUSE.match(masked,a)
+    if not match or match.end()<=b or text[a:match.end()]!=match[0]:
+        return gap("other_verb")
+    c=match.end()
+    word=text[b+1:c]
+    relation=_CONSTRUCTION.get(word)
+    if not relation:
+        return gap("reference_or_other_relation")
+    if c>=hi or text[c]!=" " or c+1>=hi:
+        return gap("open_target")
+    tail=text[c+1:hi]
+    if not tail.strip() or not any(ch.isalnum() for ch in tail):
+        return gap("open_target")
+    if _ONLY_EFFECT.match(masked[c+1:hi]):
+        return gap("restrictive_or_negative")
+    if re.search(r"(?:^| )only (?:if|when|to)\b",masked[c+1:hi],re.I):
+        return gap("reverse_implication")
+    reserved=masked.startswith(("Nothing in ","nothing in "))
+    assumptions=["outer_relation","applicable_context","predicate_mapping","attribution_agent_unresolved"]
+    if reserved:
+        if relation not in _SOURCE_USE or cue not in ("may","shall","must"):
+            return gap("other_negative_scope")
+        start=len("Nothing in ")
+        if a-1<=start or not text[start:a-1].strip() or _INNER_NEGATION.search(masked[start:a-1]):
+            return gap("unresolved_instrument")
+        tier=_NEG_MODES[cue]
+        assumptions.append("restricted_source_of_inference")
+    else:
+        header=_modal_header(text,[flat.MODAL.match(masked,a)],masked)
+        # Use only the header boundary. The modal cue excludes the relational verb.
+        if "gap" in header:
+            return gap(header["gap"])
+        start=header["bearer"][0]
+        if header["modes"][0]!=tier:
+            return gap("negative_argument")
+        if header["prefix"]:
+            assumptions.append("prefix_applies")
+        if masked[start:a].strip().lower() in ("there","it","anything","nothing","this","which","that"):
+            return gap("unresolved_argument")
+    if raw["flags"]:
+        assumptions.extend(n for j,n in enumerate(_BODY_FLAGS) if raw["flags"] & (1<<j))
+    if raw["kind"]=="f":
+        assumptions.append("fragment_completion")
+    if flat.ANAPHORA.search(masked):
+        assumptions.append("antecedent_required")
+    annotations=[{"kind":v["kind"],"range":[v["char_start"],v["char_end"]]}
+                 for v in context.source_cues(masked)]
+    if flat.QUALIFIER.search(masked) or any(v["kind"] in ("limiting_scope","condition") for v in annotations):
+        assumptions.append("condition_attachment_required")
+    if _INNER_NEGATION.search(masked[c+1:]):
+        assumptions.append("opaque_tail_polarity")
+    if relation=="commencement" or any(v["kind"]=="temporal" for v in annotations):
+        assumptions.append("time_mapping_required")
+    if relation in ("construction","interpretation") or reserved:
+        assumptions.append("no_underlying_action_inference")
+    if relation=="extent" and tier!="O":
+        return gap("nonaffirmative_extent")
+    act=_READING_USE.match(masked[c+1:hi]) if reserved or relation in ("construction","interpretation") else None
+    return {"status":"hypothesis","relation":relation,"mode":tier,"instrument":reserved,
+            "positions":{"argument":[start,a-1],"modal":[a,b],"verb":[b+1,c],
+                         "target":[c+1,hi],"end":[hi,len(text)]},
+            "annotations":annotations,"assumptions":assumptions,
+            "embedded_operator":act[1].lower() if act else None}
