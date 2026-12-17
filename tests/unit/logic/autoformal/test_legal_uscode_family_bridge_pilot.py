@@ -886,3 +886,64 @@ def test_indexed_context_check_does_not_drop_every_paragraph_marker(actor):
     src, pred = _literal_prediction(actor, "may", "file", "a report")
     req = pilot.indexed_request_for_prediction(src, pred, "a"*64)
     assert req["candidate"]["source_text"] == src["source_text"]
+
+
+@pytest.mark.parametrize("word,field", [("if", "conditions"), ("unless", "exceptions")])
+@pytest.mark.parametrize("separator", [" ", ", "])
+@pytest.mark.parametrize("cue", ["may", "must", "shall", "must not", "shall not", "may not"])
+def test_trailing_guard_lens_copies_unicode_literal_and_preserves_delimiter(word, field, separator, cue):
+    actor, action, obj, payload = "The café", "retain", "the résumé", "the agent consents"
+    text = actor + " " + cue + " " + action + " " + obj + separator + word + " " + payload + "."
+    value = pilot.trailing_guard_positions(text)
+    assert set(value) == {"actor", "modality", "action", "object", "guard", "field", "marker", "separator"}
+    assert (value["field"], value["separator"]) == (field, separator)
+    assert [text[slice(*value[k])] for k in ("actor", "modality", "action", "object", "marker", "guard")] == [
+        actor, cue, action, obj, word, payload]
+
+
+@pytest.mark.parametrize("text", [
+    "The agency shall file records.",
+    "The agency shall file records except when the auditor objects.",
+    "The agency shall file records if licensed unless the judge objects.",
+    "The agency shall file records if licensed or if exempt.",
+    "If licensed, the agency shall file records.",
+    "The agency shall, if qualified, file records.",
+    "The agency shall file records only if the court orders.",
+    "The agency shall file records only, if the court orders.",
+    "The agency shall file records if and only if the court orders.",
+    "The agency shall file records even if the court disagrees.",
+    "The agency shall file records as if the court agreed.",
+    "The agency shall file records unless and until the court agrees.",
+    "The agency shall determine if the court agrees.",
+    "The agency shall determine eligibility if the court agrees, unless directed otherwise.",
+    "The agency shall file records subject to approval if requested by counsel.",
+    "The agency shall file records if the agent must consent.",
+    "The agency shall file records unless within 30 days.",
+    "The agency shall file records if always.",
+    "The agency shall file records if  the clerk consents.",
+    "The agency shall file records,  if the clerk consents.",
+    "The agency shall file records , if the clerk consents.",
+    "The agency shall file records if the clerk consents .",
+    "The agency shall file records if .",
+    "The agency shall file records unless—the court objects.",
+    "The agency shall file records if the clerk agrees; the client decides.",
+    "The agency shall file records if the clerk agrees. The judge dissents.",
+    "The agency shall file records under , if required by law.",
+    "The agency shall file records IF the clerk agrees.",
+    "No agency shall file records if the clerk consents.",
+    "The agency shall not only file records if the clerk consents.",
+    "(i) shall file records if the clerk consents.",
+    "The agency shall file records if the clerk consents",
+    "The agency shall file records if the clerk consents..",
+    "The agency shall file records, provided, if the clerk consents.",
+    "The agency shall file records if the clerk consents provided, application is timely.",
+    "The agency shall file records if the clerk consents\tto it.",
+    "The agency shall file records if the clerk consents\u2028to it.",
+    "The agency shall file records if the clerk consents\0to it.",
+    "The meeting on May 2, 2018 if authorized by law.",
+    "Fees May Apply .—\nThe agency applies fees if the court agrees.",
+    0, None, "", pytest.param("x" * 16385, id="over-size"),
+])
+def test_trailing_guard_lens_withholds_incomplete_or_competing_context(text):
+    with pytest.raises(pilot.Refusal):
+        pilot.trailing_guard_positions(text)

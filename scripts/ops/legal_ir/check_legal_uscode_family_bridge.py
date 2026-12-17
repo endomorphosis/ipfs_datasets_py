@@ -298,6 +298,67 @@ def _validate_indexed_context(text, start, end):
              "heading_contains_modal_cue")
 
 
+# This profile is narrower than ordinary literal copy. The only additional
+# declaration is a single opaque proposition after a final "if" or "unless".
+_GUARD_MARKER = re.compile(
+    r"\b(?:if|unless|except|provided\s*,?\s+that|subject\s+to|notwithstanding|but\s+only|"
+    r"whenever|when|as\s+long\s+as|in\s+the\s+event\s+that|whether|regardless|provided(?=\s*,)|"
+    r"so\s+long\s+as|on\s+condition\s+that)\b", re.IGNORECASE)
+_GUARD_PREFIX = re.compile(
+    r"\b(?:only|even|except|as|and|but|what|whether|than|or|however|any|where|unless|provided|"
+    r"which|that|particularly|also|then|nor|solely|especially|so|not|just|determine|verify|"
+    r"ascertain|inquire|decide|ask|check|consider)$", re.IGNORECASE)
+_CLOCK_WORD = re.compile(
+    r"\b(?:within|before|after|until|during|upon|always|eventually|days?|hours?|weeks?|months?|"
+    r"years?|earlier|later|annually|deadline|time|date|expires?|expiration)\b", re.IGNORECASE)
+
+
+def trailing_guard_positions(text):
+    """Describe a restricted literal layout, without choosing a legal reading.
+
+    Offsets are half-open Unicode code point intervals. The connective and
+    punctuation are outside the copied argument. No leading, chained or
+    reversed implication is interpreted here. This screen is conservative
+    and cannot decide grammatical attachment or legal scope.
+    """
+    _require(type(text) is str and 0 < len(text) <= 16384, "bounded_guard_source_required")
+    _require(text.isprintable() and text == text.strip() and text.endswith(".") and not text.endswith("..")
+             and not re.search(r'[;:—“”"!?]|\.\s|\s[.,]|  ', text), "guard_needs_clause_context")
+    _require(not _CLOCK_WORD.search(text), "guard_requires_clock_profile")
+    cues = list(_CUE_PATTERN.finditer(text))
+    _require(len(cues) == 1 and cues[0][0] in CUES, "single_lowercase_guard_modality_required")
+    cue = cues[0]
+    start, end = cue.span()
+    _validate_literal_cue(text, start, end, CUES[cue[0]])
+    _validate_indexed_context(text, start, end)
+    _require(start > 1 and text[start-1] == " " and text[end:end+1] == " "
+             and not re.search(r"\b(?:no|neither|none|nothing|not|never|nor)\b", text[:start], re.IGNORECASE)
+             and not re.match(r"(?:only|merely|just|never|not)\b", text[end+1:], re.IGNORECASE),
+             "guard_requires_simple_actor_and_force")
+    found = list(_GUARD_MARKER.finditer(text))
+    _require(len(found) == 1 and found[0][0] in ("if", "unless"), "single_trailing_guard_required")
+    marker = found[0]
+    left, right = marker.span()
+    _require(left > end + 2 and text[left-1] == " " and text[right:right+1] == " ",
+             "expected_trailing_guard_boundary")
+    sep = ", " if text[left-2] == "," else " "
+    stop = left - len(sep)
+    split = text.find(" ", end + 1, stop)
+    _require(end + 1 < split < stop - 1, "expected_action_and_guarded_object")
+    main, payload = text[:stop], text[right+1:-1]
+    _require(not main.endswith((",", "-", " ")) and not _GUARD_PREFIX.search(main)
+             and not re.match(r"(?:and|or|only|even)\b", payload, re.IGNORECASE)
+             and len(payload.split()) >= 2 and payload == payload.strip()
+             and not payload.endswith(("-", ",")) and not payload.startswith(","),
+             "unsupported_guard_attachment")
+    fields = {"actor": [0, start - 1], "modality": [start, end], "action": [end + 1, split],
+              "object": [split + 1, stop], "guard": [right + 1, len(text) - 1], "marker": [left, right]}
+    for a, b in fields.values():
+        literal = text[a:b]
+        _require(literal and literal == literal.strip() and len(literal.encode()) <= 4096, "bounded_guard_field_required")
+    return {**fields, "separator": sep, "field": "conditions" if marker[0] == "if" else "exceptions"}
+
+
 def indexed_request_for_prediction(source, prediction, checkpoint_sha256):
     """Restrict the existing binding to a contiguous literal copy with a final period.
 
