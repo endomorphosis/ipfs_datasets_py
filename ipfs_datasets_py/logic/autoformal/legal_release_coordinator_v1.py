@@ -838,7 +838,7 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     _need(not direct or reviewed_version in (3, 4), "direct packet requires its explicit V3 domain")
     source_bound = _bound_source_options is not None
     if source_bound:
-        _need(reviewed_version == 4 and direct and parent_context is None and _captured_native_context is None,
+        _need(reviewed_version == 4 and direct and parent_context is None,
               "signed source history requires source-only physical V4 replay")
     if direct:
         _release_direct_v3_policy()
@@ -1305,8 +1305,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     retain byte/stat custody. This is no remote, native or corpus admission.
     """
     if _bound_source_options is not None:
-        _need(reviewed_version == 4 and original_parent_handle is None
-              and _observe_checked_context is None and _observe_law_viewer is None,
+        _need(reviewed_version == 4 and original_parent_handle is None,
               "signed source history requires source-only physical V4 replay")
     parent_context = None
     parent_callback_states = None
@@ -1391,6 +1390,11 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 else _validate_uscode_release_byte_closure_v3)
 
     core_validator = selected_core()
+    bound_source_pins = None
+    if _bound_source_options is not None:
+        from . import corpus_source_bindings as sources
+
+        bound_source_pins = sources._pins()
 
     # Selected reviewed owners retain their own opening and closing pins.
     def physical_owner_snapshot():
@@ -1423,6 +1427,9 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             retained_callbacks = _dual_view_callbacks()
             _release_callback_fence_v3(retained_callbacks, _DUAL_VIEW_CALLBACK_STATES)
             callbacks += retained_callbacks
+        if bound_source_pins is not None:
+            callbacks += (sources._pins, sources.history._pins,
+                          sources.validate_bound_norm_component_for_admission_v1)
         return callbacks
 
     def physical_owner_fence():
@@ -1435,6 +1442,9 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
               "physical delegate callback changed during complete replay")
         if reviewed_version in (3, 4):
             _release_callback_fence_v3(current, physical_callback_states)
+        if bound_source_pins is not None:
+            _need(sources._pins() == bound_source_pins,
+                  "bound source producer generation changed during complete replay")
         if parent_context is not None:
             _release_callback_fence_v3((_release_original_parent_context_v3,
                 _release_original_parent_fence_v3, _release_original_parent_authentication_v3), parent_callback_states)
@@ -1748,6 +1758,9 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             else:
                 opened = core_replay(captured_context)
                 _need(len(captured_context) == 1, "one complete checked physical replay context required")
+            if bound_source_pins is not None:
+                _need(opened["bound_component_identity"]["producer_pins"] == bound_source_pins,
+                      "bound source producer pins differ from the opened component")
             if dual_view:
                 join = _load_dual_view_join(artifact("source_span_entity_join", "source_span_entity_join"),
                                            materials[dual_view_join_id]["sha256"])
@@ -2356,6 +2369,8 @@ def _declared_physical_release_eligibility(request_raw, report):
         "formal_assumptions": admission["formal_assumptions"],
         "preservation_obligations": expected_obligations,
         "retained_native": retained_native,
+        **({key: report[key] for key in ("bound_component_identity", "bound_component_inputs_sha256")}
+           if "bound_component_identity" in report else {}),
         **({"current_review_observation": current_review} if current_review is not None else {}),
         **({"checked_native_observation": checked_native} if checked_native is not None else {}),
     })
@@ -2778,15 +2793,25 @@ def _assess_release_current_review(args, kwargs, admission, selection):
     }
 
 
-def _observe_physical_v4_current_review(context, selection):
+def _observe_physical_v4_current_review(context, selection, *, source_options=None):
     from . import corpus_contracts as contracts
 
-    assessed = _assess_release_current_review(context["args"], context["kwargs"], context["admission"], selection)
+    custody = {}
+    if source_options is None:
+        assessed = _assess_release_current_review(context["args"], context["kwargs"], context["admission"], selection)
+    else:
+        identity = context["graph"]["admission_record"]["bound_component_identity"]
+        assessed = _assess_release_source_bound_current_review(
+            context["args"], context["kwargs"], context["admission"], selection,
+            expected_bound_component_identity=identity, **source_options)
+        custody = {"bound_component_identity": identity,
+                   "bound_component_inputs_sha256": source_options["expected_bound_component_inputs_sha256"]}
     return contracts.seal_record({
         "schema": "legal-corpus-physical-v4-current-review-observation/v1",
         "request_sha256": context["physical_request_sha256"],
         "graph_sha256": context["pins"]["graph"],
         "admission_sha256": context["pins"]["admission"],
+        **custody,
         **assessed,
     })
 
@@ -3079,11 +3104,24 @@ def _bind_physical_v4_law_viewer(request_raw, report, receipt_raw, receipt_sha25
     })
 
 
+def _physical_bound_source_selection(bound_component_inputs, expected_bound_component_inputs_sha256):
+    if bound_component_inputs is None and expected_bound_component_inputs_sha256 is None:
+        return None
+    from . import corpus_contracts as contracts, legal_norm_interpretation_review_v1 as norm
+
+    _need(type(bound_component_inputs) is dict, "complete bound component inputs required")
+    contracts.require_sha256(expected_bound_component_inputs_sha256, "expected bound component inputs SHA256")
+    snapshot, digest = norm._snapshot(bound_component_inputs)
+    _need(digest == expected_bound_component_inputs_sha256, "independent bound component inputs pin differs")
+    return {"bound_component_inputs": snapshot, "expected_bound_component_inputs_sha256": digest}
+
+
 def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         include_declared_eligibility=False, current_review=None, checked_native=None,
         replay_retained_artifacts=False, retained_paired_cache_files=None,
         whole_project_artifact_sha256s=None, law_viewer_readback=None,
-        verify_original_law_viewer_readback=None):
+        verify_original_law_viewer_readback=None, bound_component_inputs=None,
+        expected_bound_component_inputs_sha256=None):
     """Replay source-only V4 bytes, optionally joining two live observations.
 
     A caller may independently select current trust digests, evaluation time
@@ -3091,6 +3129,13 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     registry and policy. Its optional current_trust registry and policy can veto
     reuse under their independently supplied pins. The caller's clock and
     registry freshness remain outside this validator's authentication scope.
+
+    A source-bound component supplies the complete signed source history and
+    its independent digest separately from the request. Current review
+    also checks the original source-binding claims at the selected time and
+    applies any independently selected current source-binding trust veto.
+    The existing complete source-bound Native observer handles original
+    Native results for these components.
 
     With current review, checked_native may supply an original V5 handle and
     its exact planned whole-norm request, realization, packet and independent
@@ -3118,6 +3163,10 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     _release_v4_policy()
     _need(type(include_declared_eligibility) is bool, "explicit boolean eligibility selection required")
     _need(type(replay_retained_artifacts) is bool, "explicit boolean retained physical artifact replay required")
+    if bound_component_inputs is not None or expected_bound_component_inputs_sha256 is not None:
+        _need(checked_native is None, "source-bound physical replay requires its separate Native observer")
+    source_options = _physical_bound_source_selection(
+        bound_component_inputs, expected_bound_component_inputs_sha256)
     _need((law_viewer_readback is None) == (verify_original_law_viewer_readback is None),
           "law viewer readback requires its separate original-owner verifier")
     if law_viewer_readback is not None:
@@ -3158,11 +3207,11 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     observer = None
     observations = []
     if current_review is not None:
-        selection = _physical_v4_current_review_selection(current_review)
+        selection = _physical_v4_current_review_selection(current_review, source_bound=source_options is not None)
         native_selection = None if checked_native is None else _physical_v4_checked_native_selection(checked_native)
 
         def observer(context):
-            review = _observe_physical_v4_current_review(context, selection)
+            review = _observe_physical_v4_current_review(context, selection, source_options=source_options)
             checked = whole_project = None
             if native_selection is not None:
                 checked, whole_project = _observe_physical_v4_checked_native(
@@ -3183,7 +3232,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         expected_request_sha256=expected_request_sha256, reviewed_version=4,
         _native_transport="direct-packet/v1", _observe_checked_context=observer,
         replay_retained_artifacts=replay_retained_artifacts,
-        _retained_paired_cache_files=retained_paired_cache_files, _observe_law_viewer=viewer_observer)
+        _retained_paired_cache_files=retained_paired_cache_files, _observe_law_viewer=viewer_observer,
+        **({"_bound_source_options": source_options} if source_options is not None else {}))
     whole_project = None
     if observer is not None:
         _need(len(observations) == 1, "exactly one closed current review observation required")
@@ -3213,6 +3263,13 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
                 **scope, dimensions=dimensions, theorem_requested=previous["theorem_requested"])
             report["declared_whole_project_qualification"] = record
             report["declared_whole_project_eligibility"] = qualification.derive_eligibility(record, **scope)
+    if source_options is not None:
+        from . import legal_norm_interpretation_review_v1 as norm
+
+        _need(report.get("bound_component_inputs_sha256") == expected_bound_component_inputs_sha256
+              and norm._snapshot(source_options["bound_component_inputs"])[1]
+                  == norm._snapshot(bound_component_inputs)[1] == expected_bound_component_inputs_sha256,
+              "bound component inputs changed during physical release replay")
     return report
 
 
@@ -3517,18 +3574,15 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
     """
     from . import corpus_contracts as contracts
     from . import legal_corpus_definition_use_lake_v2 as wire
-    source_options = None
-    if bound_component_inputs is not None or expected_bound_component_inputs_sha256 is not None:
+    source_options = _physical_bound_source_selection(
+        bound_component_inputs, expected_bound_component_inputs_sha256)
+    if source_options is not None:
         from . import corpus_norm_definition_adapter as graphs
         from . import legal_corpus_shared_lake as shared
         from . import legal_norm_interpretation_review_v1 as norm
 
-        _need(type(bound_component_inputs) is dict, "complete bound component inputs required")
-        contracts.require_sha256(expected_bound_component_inputs_sha256, "expected bound component inputs SHA256")
-        bound_snapshot, bound_pin = norm._snapshot(bound_component_inputs)
-        _need(bound_pin == expected_bound_component_inputs_sha256, "independent bound component inputs pin differs")
-        source_options = {"bound_component_inputs": bound_snapshot,
-            "expected_bound_component_inputs_sha256": bound_pin}
+        bound_snapshot = source_options["bound_component_inputs"]
+        bound_pin = source_options["expected_bound_component_inputs_sha256"]
 
     def callbacks():
         current = (validate_uscode_release_closure_v4, _reviewed_json_artifact_v3,

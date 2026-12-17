@@ -190,6 +190,22 @@ the retained original units. The opening and closing replays use the
 review time pinned by the request. Native execution and proof qualification
 remain separate operations.
 
+The Python entry point `validate_uscode_release_closure_v4` accepts the same
+source input pair. It replays the signed history on opening and closing
+and checks its producer generation after the physical file descriptors
+close. To add `current_review`, supply the independently selected review
+time, original admission trust pins, and current dependency observations.
+A separate `current_source_binding_trust` selection can veto the original
+source-binding claims at that time. The current-review observation and
+optional declared eligibility evidence carry the source history identity and
+input digest.
+
+The same closure can bind an independently pinned law viewer receipt
+through its original readback verifier while holding the physical source
+files. The viewer observation is scoped to the law repository. For checked
+Native evidence of the complete source-bound component, call
+`observe_reviewed_source_bound_native_component_v1` with its original handle.
+
 Use the same input pair with the Native physical preflight, build, and
 packet-replay APIs. The joined build receipt uses
 `legal-reviewed-source-bound-physical-definition-realization-native-build/v3`.

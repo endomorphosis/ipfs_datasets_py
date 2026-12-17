@@ -7908,3 +7908,21 @@ with the same rendered text and content identifier.
 Six controls reproduced the collisions. The corrected reconstruction
 keeps those actors distinct and preserves ordinary reversible
 capitalization. All 346 compiler and decompiler checks passed locally.
+
+### Join signed source custody to physical V4 review and viewer checks
+
+The V4 release coordinator accepts the separately pinned source-history
+envelope used by the existing physical realization path. It checks current
+source-review trust at the selected time before joining law viewer evidence.
+Its complete physical replay keeps the selected source identity through the
+current review and declared eligibility records. The Native observer for
+the complete source-bound component retains its original handle contract.
+
+The custody fence checks the source-binding and history producers after
+closing the physical files. An adversarial fixture had returned source
+replay and viewer verification after a modeled history producer change
+at that boundary. The corrected result refuses the generation change.
+Seven selected cases passed with signed fictional inputs and offline
+viewer fixtures, including revoked source trust and the two existing
+unbound V4 observations. Conditional proof and corpus admission remain
+pending.

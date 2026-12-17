@@ -3720,6 +3720,146 @@ def _source_bound_physical_context_packet(root):
             ("bound_component_inputs", "expected_bound_component_inputs_sha256")})
 
 
+@pytest.mark.parametrize("revoked", [False, True], ids=["current", "source-review-revoked"])
+def test_source_bound_physical_v4_joins_current_review_and_exact_viewer(
+        source_bound_physical_context_packet, revoked):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+    packet = source_bound_physical_context_packet
+    options = packet["source_options"]
+    control = packet["control"]
+    kwargs = control["kwargs"]
+    current = {name: kwargs[name] for name in ("at_time_utc", "observed_artifact_sha256s", "observed_pins")}
+    current.update(registry_sha256=kwargs["expected_registry_sha256"],
+                   policy_sha256=kwargs["expected_policy_sha256"])
+    current["current_source_binding_trust"] = _lir02_current_source_trust(
+        options["bound_component_inputs"], current["at_time_utc"], revoked=revoked)
+    _, modeled = _modeled_immutable_law_viewer_v4(packet["request"])
+    selected = _immutable_law_viewer_receipt_wire(modeled)
+    seen = []
+
+    def verify_original(raw, digest):
+        seen.append((raw, digest))
+        return (raw, digest) == (selected["receipt_raw"], selected["expected_receipt_sha256"])
+
+    def closure():
+        return release.validate_uscode_release_closure_v4(
+            packet["raw"], expected_request_sha256=packet["request_sha256"],
+            include_declared_eligibility=True, current_review=current, law_viewer_readback=selected,
+            verify_original_law_viewer_readback=verify_original, **options)
+
+    if revoked:
+        with pytest.raises(ValueError, match="current_trust_principal_revoked"):
+            closure()
+        assert seen == []
+        return
+
+    result = closure()
+    observation = result["current_review_observation"]
+    evidence = result["declared_eligibility_evidence"]
+    assert result["local_source_cache_entity_bindings_verified"] is True
+    assert observation["request_sha256"] == packet["request_sha256"]
+    for item in (result, observation, evidence):
+        assert item["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+        assert item["bound_component_identity"] == control["graph"]["admission_record"]["bound_component_identity"]
+    assert evidence["current_review_observation"] == observation
+    assert observation["current_source_binding_trust"]["registry_sha256"] == (
+        current["current_source_binding_trust"]["expected_registry_sha256"])
+    assert seen == [(selected["receipt_raw"], selected["expected_receipt_sha256"])]
+    assert result["immutable_law_viewer_readback"]["closure_request_sha256"] == packet["request_sha256"]
+    assert result["immutable_law_viewer_readback_verified"] is True
+    assert result["fixture_only"] is True
+    assert result["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    assert result["release_ready"] is result["admitted"] is result["proof_verified"] is False
+
+
+def test_source_bound_physical_v4_does_not_accept_the_legacy_checked_native_handle():
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    with pytest.raises(ValueError, match="source-bound physical replay requires its separate Native observer"):
+        release.validate_uscode_release_closure_v4(
+            b"not a physical request", expected_request_sha256="0" * 64,
+            bound_component_inputs={}, expected_bound_component_inputs_sha256="0" * 64, checked_native={})
+
+
+def test_source_bound_physical_v4_refuses_source_history_drift_after_descriptors_close(
+        source_bound_physical_context_packet, monkeypatch):
+    import errno
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_history, legal_release_coordinator_v1 as release
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+    packet = source_bound_physical_context_packet
+    kwargs = packet["control"]["kwargs"]
+    options = packet["source_options"]
+    current = {name: kwargs[name] for name in ("at_time_utc", "observed_artifact_sha256s", "observed_pins")}
+    current.update(registry_sha256=kwargs["expected_registry_sha256"],
+                   policy_sha256=kwargs["expected_policy_sha256"],
+                   current_source_binding_trust=_lir02_current_source_trust(
+                       options["bound_component_inputs"], kwargs["at_time_utc"]))
+    _, modeled = _modeled_immutable_law_viewer_v4(packet["request"])
+    viewer = _immutable_law_viewer_receipt_wire(modeled)
+
+    paths = packet["request"]["physical_inputs"]
+    entity, law = paths["entity_path"], paths["law_path"]
+    history_path = Path(corpus_source_history.__file__).resolve()
+    read_bytes, open_fd, close_fd = Path.read_bytes, os.open, os.close
+    before = read_bytes(history_path)
+    assert hashlib.sha256(before).hexdigest() == (
+        packet["control"]["graph"]["admission_record"]["bound_component_identity"]["producer_pins"][str(history_path)])
+    live, closed, events = {}, [], []
+    drift = []
+
+    def tracked_open(path, *args, **kwargs):
+        caller = sys._getframe(1)
+        fd = open_fd(path, *args, **kwargs)
+        if caller.f_code.co_name == "held_file" and caller.f_code.co_filename == release.__file__:
+            assert str(path) in (law, entity) and fd not in live
+            live[fd] = str(path)
+        return fd
+
+    def tracked_close(fd):
+        close_fd(fd)
+        if fd in live:
+            events.append(live.pop(fd))
+            closed.append(fd)
+
+    def modeled_read(path):
+        raw = read_bytes(path)
+        if path == history_path and events == ["verified-viewer", entity, law]:
+            drift.append(path)
+            return raw + b"\n# modeled source history generation after physical cleanup\n"
+        return raw
+
+    def verify_original(raw, digest):
+        assert set(live.values()) == {law, entity}
+        assert (raw, digest) == (viewer["receipt_raw"], viewer["expected_receipt_sha256"])
+        events.append("verified-viewer")
+        return True
+
+    monkeypatch.setattr(os, "open", tracked_open)
+    monkeypatch.setattr(os, "close", tracked_close)
+    monkeypatch.setattr(Path, "read_bytes", modeled_read)
+    try:
+        with pytest.raises(ValueError, match="(?i)(source|bound).*(producer|generation)"):
+            report = release.validate_uscode_release_closure_v4(
+                packet["raw"], expected_request_sha256=packet["request_sha256"],
+                current_review=current, law_viewer_readback=viewer,
+                verify_original_law_viewer_readback=verify_original, **options)
+            pytest.fail(f"post-close source-history drift escaped with source replay "
+                        f"{report['local_source_cache_entity_bindings_verified']} and viewer "
+                        f"{report['immutable_law_viewer_readback_verified']}")
+    finally:
+        assert events == ["verified-viewer", entity, law] and not live and len(closed) == 2
+        for fd in closed:
+            with pytest.raises(OSError) as unavailable:
+                os.fstat(fd)
+            assert unavailable.value.errno == errno.EBADF
+        assert read_bytes(history_path) == before
+    assert drift
+
+
 def test_source_bound_physical_context_replays_both_independent_inputs(source_bound_physical_context_packet):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_norm_definition_adapter as graphs, legal_release_coordinator_v1 as release,
@@ -6030,15 +6170,11 @@ def _immutable_law_viewer_receipt_wire(receipt):
     return {"receipt_raw": raw, "expected_receipt_sha256": hashlib.sha256(raw).hexdigest()}
 
 
-@pytest.fixture(scope="module")
-def immutable_law_viewer_v4_case(physical_source_use_whole_norm_control_v2):
+def _modeled_immutable_law_viewer_v4(request):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
-    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
     from ipfs_datasets_py.retrieval.hf_graphrag.resolver import MappingTransport
     from scripts.ops.legal_data import canary_uscode_hf_release as canary
 
-    control = physical_source_use_whole_norm_control_v2
-    request = control["physical_request"]
     artifacts = {row["artifact_id"]: row for row in request["artifacts"]}
     package = artifacts[request["component"]["hf_package"]]
     decoded = wire.decode_parent_replay_value_v1(
@@ -6046,7 +6182,6 @@ def immutable_law_viewer_v4_case(physical_source_use_whole_norm_control_v2):
     files = {row["relative_path"]: row["content"] for row in decoded["artifacts"]}
     join = json.loads(artifacts[request["component"]["source_span_entity_join"]]["payload"])
     intake = join["source_metadata_intake"]
-    assert control["admission"]["fixture_only"] is True
     observed = canary.run_remote_viewer_canary(
         repo_id=request["datasets"][0]["repository_id"], revision=request["datasets"][0]["revision"],
         request_raw=intake["request_raw_utf8"].encode("utf-8"), expected_request_sha256=intake["request_sha256"],
@@ -6054,6 +6189,16 @@ def immutable_law_viewer_v4_case(physical_source_use_whole_norm_control_v2):
     assert observed["transport_scope"] == "injected" and observed["network_invoked"] is False
     # Model an independently verified live receipt only within these fictional controls.
     modeled = {**observed, "transport_scope": "live_hub", "network_invoked": True}
+    return observed, modeled
+
+
+@pytest.fixture(scope="module")
+def immutable_law_viewer_v4_case(physical_source_use_whole_norm_control_v2):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    control = physical_source_use_whole_norm_control_v2
+    assert control["admission"]["fixture_only"] is True
+    observed, modeled = _modeled_immutable_law_viewer_v4(control["physical_request"])
     legacy = release.validate_uscode_release_closure_v4(
         control["physical_request_raw"], expected_request_sha256=control["physical_request_sha256"])
     return control, observed, modeled, legacy
