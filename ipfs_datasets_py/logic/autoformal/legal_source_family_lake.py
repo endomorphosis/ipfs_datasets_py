@@ -86,6 +86,19 @@ def _inputs(requests):
     return json.loads(raw)
 
 
+def _prelude():
+    return "namespace LegalSourceFamily\n" + emitters.PRELUDE + "\nend LegalSourceFamily\n"
+
+
+def _regenerate_adapter(entry):
+    report = bridge.prepare_source_family(**entry)
+    bridge.validate_source_family(report, **entry)
+    body = report["lean_body"]
+    if type(body) is not str or not body.strip() or shared._REFUSED.search(body):
+        raise ValueError("refused Lean keyword or placeholder in emitted source")
+    return report
+
+
 def prepare_source_family_legal(requests, *, toolchain):
     """Regenerate each family adapter; unsupported entries block the whole batch."""
     if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
@@ -95,7 +108,7 @@ def prepare_source_family_legal(requests, *, toolchain):
     inputs = _inputs(requests)
     files = {
         "lakefile.toml": _LAKEFILE, "lean-toolchain": toolchain + "\n",
-        "LegalSourceFamily/Prelude.lean": "namespace LegalSourceFamily\n" + emitters.PRELUDE + "\nend LegalSourceFamily\n",
+        "LegalSourceFamily/Prelude.lean": _prelude(),
     }
     candidates, imports = [], []
     for index, entry in enumerate(inputs):
@@ -109,12 +122,8 @@ def prepare_source_family_legal(requests, *, toolchain):
             "request_sha256": _sha(_json(entry)), "status": "unsupported", "module": None,
         }
         try:
-            result = bridge.prepare_source_family(candidate, entry["interpretation"],
-                entry["occurrence_bindings"], family=entry["family"])
-            bridge.validate_source_family(result, **entry)
+            result = _regenerate_adapter(entry)
             body = result["lean_body"]
-            if type(body) is not str or not body.strip() or shared._REFUSED.search(body):
-                raise ValueError("refused Lean keyword or placeholder in emitted source")
             module = f"LegalSourceFamily.Candidate{index:04d}"
             content = f"import LegalSourceFamily.Prelude\nnamespace {module}\n{body}\nend {module}\n"
             files[module.replace(".", "/") + ".lean"] = content
@@ -216,5 +225,115 @@ def build_source_family_legal(requests, *, toolchain, lake_executable,
     return SourceFamilyReceipt(_json(receipt))
 
 
-__all__ = ["prepare_source_family_legal", "validate_preparation", "build_source_family_legal",
+_GROUND_VIEWS = ("Deontic", "TemporalGround", "Dcec")
+
+
+def _ground_aliases(rule, reports):
+    """Map only constants attested in each of the three exact symbol tables."""
+    mappings = [{row["value"]: row["symbol"] for row in report["symbol_table"] if row["kind"] == "constant"}
+                for report in reports]
+    result = []
+    for value in dict.fromkeys((rule["actor"], rule["object"])):
+        if not value:
+            continue
+        constant, temporal, function = [mapping.get(value) for mapping in mappings]
+        if (not isinstance(function, str) or not re.fullmatch(r"S[0-9a-f]{64}", function)
+                or constant != temporal or constant != "entity:" + function[1:]):
+            raise ValueError("ground entity symbols disagree")
+        result.append({"function": function, "constant": constant})
+    if not 1 <= len(result) <= 2:
+        raise ValueError("a ground actor and optional object are required")
+    return result
+
+
+def _ground_conversion(aliases):
+    # Only content addresses from _ground_aliases may enter code, never user literals.
+    clauses = "".join(f'if k = "{pair["function"]}" then i.constant "{pair["constant"]}" else '
+                      for pair in aliases)
+    return ("def adaptGround {E A : Type} (i : Interpretation E A) : Interpretation E A :=\n"
+            "  { i with function := fun k args => match args with\n"
+            "    | [] => " + clauses + "i.function k []\n"
+            "    | _ :: _ => i.function k args }")
+
+
+def prepare_ground_family_comparison(requests, *, toolchain):
+    """Generate one self-contained Lean file for ordered, source-identical triples.
+
+    Each triple must use deontic FOL, ground TDFOL and DCEC, in that order.
+    The first two expressions use constants. The third is evaluated under
+    an explicit interpretation that gives the corresponding nullary functions
+    those same values. No assumption about an arbitrary unmodified DCEC
+    interpretation is introduced. The caller still has to check the generated
+    Lean file and its named axiom reports separately.
+    """
+    if type(toolchain) is not str or not shared._TOOLCHAIN.fullmatch(toolchain):
+        raise ValueError("explicit version-pinned Lean toolchain required")
+    if _pins() != _IMPORTED_PINS:
+        raise ValueError("source family gate producer changed since import")
+    inputs = _inputs(requests)
+    families = bridge.SUPPORTED_FAMILIES
+    size = len(families)
+    if len(inputs) % size:
+        raise ValueError("complete ground family triples required")
+
+    parts = [_prelude(), "namespace LegalSourceFamily"]
+    comparisons = []
+    for offset in range(0, len(inputs), size):
+        group = inputs[offset:offset + size]
+        if tuple(entry["family"] for entry in group) != families:
+            raise ValueError("expected an ordered triple of deontic_fol, tdfol and dcec")
+        first = group[0]
+        if any(_json({**entry, "family": first["family"]}) != _json(first) for entry in group[1:]):
+            raise ValueError("ground comparisons require the same source, interpretation and bindings")
+        if type(first["occurrence_bindings"]) is not list or len(first["occurrence_bindings"]) != 1:
+            raise ValueError("a single occurrence is required")
+        candidate = first["candidate"]
+        namespace = f"OccurrenceView{offset // size:04d}"
+        parts.append(f"namespace {namespace}")
+        reports = []
+        rows = []
+        for view, entry in zip(_GROUND_VIEWS, group, strict=True):
+            report = _regenerate_adapter(entry)
+            body = report["lean_body"]
+            inverse = bridge.read_ground_lean_rule(body, family=entry["family"], symbol_table=report["symbol_table"])
+            if _json(inverse.to_dict()) != _json(candidate["canonical_ir"]):
+                raise ValueError("ground Lean inverse differs from source-bound rule")
+            reports.append(report)
+            rows.append({"family": entry["family"], "body_sha256": _sha(body),
+                         "bridge_sha256": _sha(_json(report)), "request_sha256": _sha(_json(entry))})
+            parts.append(f"namespace {view}\n{body}end {view}")
+
+        aliases = _ground_aliases(candidate["canonical_ir"]["rules"][0], reports)
+        parts.extend((_ground_conversion(aliases),
+                      "theorem preserved {E A : Type} (i : Interpretation E A) :\n"
+                      "    Deontic.Occurrence0000.formula_0 i = TemporalGround.Occurrence0000.formula_0 i ∧\n"
+                      "    TemporalGround.Occurrence0000.formula_0 i = Dcec.Occurrence0000.formula_0 (adaptGround i) :=\n"
+                      "  ⟨rfl, rfl⟩",
+                      f"end {namespace}"))
+        comparisons.append({"candidate_id": candidate["candidate_id"], "source_sha256": candidate["source_sha256"],
+                            "canonical_ir_sha256": reports[0]["canonical_ir_sha256"],
+                            "goal": f"LegalSourceFamily.{namespace}.preserved", "aliases": aliases, "families": rows})
+    parts.append("end LegalSourceFamily")
+    parts.extend("#print axioms " + row["goal"] for row in comparisons)
+    source = "\n\n".join(parts) + "\n"
+    if len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source):
+        raise ValueError("unsafe or oversized ground comparison")
+    if _pins() != _IMPORTED_PINS:
+        raise ValueError("source family gate producer changed during preparation")
+    return {**_SCOPE, "schema": "legal-source-ground-family-comparison/v1", "toolchain": toolchain,
+            "input_sha256": _sha(_json(inputs)), "comparisons": comparisons, "lean_source": source,
+            "lean_sha256": _sha(source), "producer_pins": dict(_IMPORTED_PINS), "backend_executed": False,
+            "scope": "Equality of ground denotations under explicit nullary conversion. Legal meaning is unreviewed."}
+
+
+def validate_ground_family_comparison(report, requests, *, toolchain):
+    """Verify by regeneration from the original requests. A report cannot authorize its own source."""
+    expected = prepare_ground_family_comparison(requests, toolchain=toolchain)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("ground comparison differs from authoritative regeneration")
+    return True
+
+
+__all__ = ["prepare_ground_family_comparison", "validate_ground_family_comparison",
+           "prepare_source_family_legal", "validate_preparation", "build_source_family_legal",
            "SourceFamilyPreparation", "SourceFamilyReceipt", "SCHEMA", "MAX_ROWS"]

@@ -194,3 +194,121 @@ def test_native_lowercase_target_reaches_invalid_nonfirst_candidate():
             max_workspace_bytes=128 * 1024**2)))
     assert result.pid is not None and result.returncode != 0
     assert "Candidate0001" in result.stdout + result.stderr
+
+
+
+def _ground_requests(**options):
+    from tests.unit.logic.autoformal.test_legal_source_family_bridge import case
+
+    candidate, interpretation, binding = case(qualified=False, **options)
+    return [deepcopy({"candidate": candidate, "interpretation": interpretation,
+                      "occurrence_bindings": binding, "family": name})
+            for name in ("deontic_fol", "tdfol", "dcec")]
+
+
+@pytest.mark.parametrize("force", ["O", "P", "F"])
+@pytest.mark.parametrize("obj", ["", "ledger", "Agency"])
+def test_ground_comparison_checks_actual_lean_terms_and_symbol_correspondence(force, obj):
+    requests = _ground_requests(modality=force, obj=obj)
+    before = deepcopy(requests)
+    report = gate.prepare_ground_family_comparison(requests, toolchain=TOOLCHAIN)
+    assert requests == before
+    assert gate.validate_ground_family_comparison(report, requests, toolchain=TOOLCHAIN)
+    assert report["input_sha256"] == gate._sha(gate._json(requests))
+    assert report["schema"] == "legal-source-ground-family-comparison/v1"
+    assert not any(report[k] for k in ("proof_authority", "admitted", "backend_executed", "formalized",
+        "source_semantics_verified", "cross_family_equivalence_verified", "all_logic_families_supported"))
+    code = report["lean_source"]
+    assert gate._sha(code) == report["lean_sha256"]
+    assert "#print axioms LegalSourceFamily.OccurrenceView0000.preserved" in code
+    assert "⟨rfl, rfl⟩" in code and "consistency" not in code
+    row, = report["comparisons"]
+    assert row["goal"] == "LegalSourceFamily.OccurrenceView0000.preserved"
+    assert row["source_sha256"] == requests[0]["candidate"]["source_sha256"]
+    expected = []
+    for literal in dict.fromkeys(["Agency"] + ([obj] if obj else [])):
+        pin = gate.bridge.digest({"kind": "constant", "value": literal})
+        expected.append({"function": "S" + pin, "constant": "entity:" + pin})
+        assert code.count(f'if k = "S{pin}" then i.constant "entity:{pin}"') == 1
+    assert row["aliases"] == expected
+    assert "| _ :: _ => i.function k args" in code
+    for entry, saved in zip(requests, row["families"], strict=True):
+        emitted = gate.bridge.prepare_source_family(**entry)
+        assert saved["body_sha256"] == gate._sha(emitted["lean_body"])
+        assert saved["bridge_sha256"] == gate._sha(gate._json(emitted))
+        assert saved["family"] == entry["family"]
+        assert emitted["lean_body"] in code
+
+
+def test_ground_comparison_keeps_untrusted_literals_out_of_lean_and_indexes_both_goals():
+    odd = 'Málaga #eval "False"'
+    first = _ground_requests(actor=odd, obj="αβ")
+    second = [request(f, identity="separate") for f in ("deontic_fol", "tdfol", "dcec")]
+    report = gate.prepare_ground_family_comparison(first + second, toolchain=TOOLCHAIN)
+    goals = [x["goal"] for x in report["comparisons"]]
+    assert goals == ["LegalSourceFamily.OccurrenceView0000.preserved",
+                     "LegalSourceFamily.OccurrenceView0001.preserved"]
+    assert [x["candidate_id"] for x in report["comparisons"]] == ["candidate-test", "separate"]
+    assert all(report["lean_source"].count("#print axioms " + goal) == 1 for goal in goals)
+    assert "#eval" not in report["lean_source"] and "αβ" not in report["lean_source"]
+
+
+@pytest.mark.parametrize("fault", [
+    "empty", "partial", "reordered", "duplicate", "alternative", "id", "input",
+    "interpretation", "occurrence", "qualified", "source_change", "repeated", "toolchain",
+])
+def test_ground_comparison_requires_complete_source_identical_fragment(fault):
+    requests = _ground_requests(repeat=fault == "repeated")
+    if fault == "empty":
+        requests = []
+    if fault == "partial":
+        requests.pop()
+    if fault == "reordered":
+        requests.reverse()
+    if fault == "duplicate":
+        requests += deepcopy(requests)
+    if fault == "alternative":
+        requests[1]["family"] = "fol"
+    if fault == "id":
+        requests[1]["candidate"]["candidate_id"] = "other"
+    if fault == "input":
+        requests[1]["lean_source"] = "example : True := by trivial"
+    if fault == "interpretation":
+        requests[2]["interpretation"]["modal_context"] = "different"
+    if fault == "occurrence":
+        requests[2]["occurrence_bindings"][0]["occurrence_id"] += "-different"
+    if fault == "qualified":
+        requests = [request(f, qualifiers=True) for f in ("deontic_fol", "tdfol", "dcec")]
+    if fault == "source_change":
+        requests[2] = _ground_requests(modality="P")[2]
+    with pytest.raises(ValueError):
+        gate.prepare_ground_family_comparison(requests, toolchain="latest" if fault == "toolchain" else TOOLCHAIN)
+
+
+@pytest.mark.parametrize("change", ["proof", "predicate", "redirect", "renamed", "authority", "pin", "goal"])
+def test_ground_comparison_requires_regeneration_even_after_rehash(change):
+    items = _ground_requests()
+    report = gate.prepare_ground_family_comparison(items, toolchain=TOOLCHAIN)
+    before = deepcopy(report)
+    row = report["comparisons"][0]
+    if change == "proof":
+        report["lean_source"] = report["lean_source"].replace("⟨rfl, rfl⟩", "by sorry")
+    if change == "predicate":
+        report["lean_source"] = report["lean_source"].replace("deontic:O", "deontic:P", 1)
+    if change == "redirect":
+        row["aliases"][0]["constant"] = row["aliases"][1]["constant"]
+    if change == "renamed":
+        items[0]["occurrence_bindings"][0]["occurrence_id"] += "-changed"
+        for r in items[1:]:
+            r["occurrence_bindings"] = deepcopy(items[0]["occurrence_bindings"])
+    if change == "authority":
+        report["formalized"] = 0
+    if change == "pin":
+        report["producer_pins"].clear()
+    if change == "goal":
+        row["goal"] = "Other"
+    report["lean_sha256"] = gate._sha(report["lean_source"])
+    report["input_sha256"] = gate._sha(gate._json(items))
+    assert gate._json(report) != gate._json(before)
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_ground_family_comparison(report, items, toolchain=TOOLCHAIN)
