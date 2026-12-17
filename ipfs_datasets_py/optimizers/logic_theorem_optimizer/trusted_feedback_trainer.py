@@ -685,7 +685,10 @@ def _normalize_feedback(
             item = {}
         else:
             item = {str(key): child for key, child in value.items()}
-            raw_record = item.pop("proof_feedback_record", None)
+            if "proof_feedback_record" in item:
+                raw_record = item.pop("proof_feedback_record")
+                if raw_record is None:
+                    return {}, None, ()
         nested = item.get("guidance") or item.get("feedback")
         if isinstance(nested, Mapping):
             envelope = item

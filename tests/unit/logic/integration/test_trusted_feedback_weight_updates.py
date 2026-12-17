@@ -185,6 +185,73 @@ def test_production_updates_apply_accepted_hammer_and_verified_leanstral(samples
     assert train.text not in json.dumps(autoencoder.state.feature_legal_ir_view_logits)
 
 
+@pytest.mark.parametrize("explicit_null", (False, True), ids=["legacy", "typed-null"])
+@pytest.mark.parametrize("layout", ("direct", "guidance-envelope", "feedback-item", "batch-envelope"))
+def test_trusted_feedback_does_not_fall_back_when_selected_proof_is_null(
+    samples, monkeypatch, explicit_null, layout,
+):
+    train, holdout = samples
+    versions = _versions()
+    autoencoder = AdaptiveModalAutoencoder(compute_device="python")
+    trainer = TrustedFeedbackTrainer(autoencoder, expected_versions=versions,
+        config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True))
+    before = autoencoder.state.to_dict()
+    item = _hammer(train.sample_id, "fictional-missing-checked-proof", versions)
+    marker = {"proof_feedback_record": None} if explicit_null else {}
+    if layout == "direct":
+        offered = {**item, **marker}
+    elif layout == "guidance-envelope":
+        offered = {"guidance": item, **marker}
+    elif layout == "feedback-item":
+        offered = {"feedback": {**item, **marker}}
+    else:
+        offered = {"feedback_records": [item], **marker}
+
+    updates = []
+
+    def stop_before_update(*_args, **kwargs):
+        updates.append(kwargs["feedback_id"])
+        return False
+
+    monkeypatch.setitem(trainer.train.__globals__, "_apply_bounded_sample_update", stop_before_update)
+    report = trainer.train(offered, {train.sample_id: train},
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id))
+    assert report.candidate_count == report.accounted_count == 1
+    assert report.applied_count == 0 and autoencoder.state.to_dict() == before
+    if explicit_null:
+        assert updates == []
+        assert report.invalid_count == 1
+        assert report.block_reasons == {"invalid_feedback": 1}
+    else:
+        assert updates == [item["guidance_id"]]
+        assert report.block_reasons == {"no_bounded_learning_target": 1}
+
+
+@pytest.mark.parametrize("explicit_null", (False, True), ids=["legacy", "typed-null"])
+@pytest.mark.parametrize("wrapped", (False, True), ids=["direct", "envelope"])
+def test_legacy_guidance_refuses_null_typed_marker_before_view_update(
+    samples, monkeypatch, explicit_null, wrapped,
+):
+    train, _ = samples
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.to_dict()
+    item = _hammer(train.sample_id, "fictional-legacy-null-proof", _versions())
+    marker = {"proof_feedback_record": None} if explicit_null else {}
+    offered = {"guidance": item, **marker} if wrapped else {**item, **marker}
+    targets = []
+
+    def stop_before_update(guidance):
+        targets.append(guidance)
+        return {}
+
+    monkeypatch.setattr(model, "_leanstral_guidance_target_distribution", stop_before_update)
+    report = model.apply_leanstral_guidance(offered, {train.sample_id: train})
+    assert report["candidate_count"] == 1
+    assert report["applied_count"] == 0 and model.state.to_dict() == before
+    assert report["skipped_invalid_count"] == int(explicit_null)
+    assert len(targets) == int(not explicit_null)
+
+
 def test_all_required_skip_counters_are_explicit_and_weights_are_unchanged(samples) -> None:
     train, holdout = samples
     versions = _versions()

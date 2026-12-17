@@ -353,7 +353,8 @@ def test_ablation_with_id_only_holdout_keeps_diagnostics_without_isolation_credi
     assert len(report.arm_results) == 2 * len(PROOF_FEEDBACK_ABLATION_ARMS)
 
 
-def test_ablation_refuses_unmatched_typed_feedback_before_cloning(monkeypatch):
+@pytest.mark.parametrize("null_marker", (False, True), ids=["typed-proof", "typed-null"])
+def test_ablation_refuses_unmatched_typed_feedback_before_cloning(monkeypatch, null_marker):
     from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
         LegalIRProofFeedbackRecord,
     )
@@ -370,7 +371,9 @@ def test_ablation_refuses_unmatched_typed_feedback_before_cloning(monkeypatch):
         pytest.fail("typed ablation reached cloning without a matched typed control")
 
     monkeypatch.setattr(proof_feedback_ablation, "_clone_autoencoder", fail_before_clone)
-    for offered in (feedback, feedback.to_dict(), {"proof_feedback_record": feedback}):
+    offered_items = ({"proof_feedback_record": None, "verified_guidance": [{"trusted": True}]},) if null_marker else (
+        feedback, feedback.to_dict(), {"proof_feedback_record": feedback})
+    for offered in offered_items:
         with pytest.raises(ValueError, match="requires a matched typed control"):
             run_proof_feedback_ablation(None, (), (), proof_feedback=[offered],
                 expected_versions=versions)

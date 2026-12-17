@@ -1306,14 +1306,14 @@ def _sample_identity_digest(sample: LegalSample) -> str:
 
 
 def carries_typed_proof_feedback(value: Any) -> bool:
-    """Recognize typed records and atomic envelopes before guidance projection."""
+    """Recognize typed envelopes even when their supplied record is invalid."""
     if isinstance(value, LegalIRProofFeedbackRecord):
         return True
     if not isinstance(value, Mapping):
         return False
     return (
         value.get("schema_version") == LEGAL_IR_PROOF_FEEDBACK_SCHEMA_VERSION
-        or value.get("proof_feedback_record") is not None
+        or "proof_feedback_record" in value
     )
 
 
