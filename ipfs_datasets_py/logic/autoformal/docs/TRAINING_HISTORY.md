@@ -1,5 +1,39 @@
 # Training and experiment history
 
+## Learning to copy complete action phrases
+
+Kept the 19,879-parameter architecture and the existing multiword actor
+and object training plan. Changed 90 of its 264 training actions from
+one word to two or three words, with 30 changes per modality. All other
+source fields, labels, example order, 24 tuning rows, initializations,
+and 768 updates per fit matched the retained controls. The action strings
+passed the existing exact controlled-source training projection. The
+fresh 54-clause panel matched unseen action heads between its atomic and
+phrasal cohorts. Predictions and Lean preparation were frozen before
+opening the individually authored references.
+
+| Exact Lean-checked rule | Retained 1729 → varied | Retained 1733 → varied |
+| --- | ---: | ---: |
+| All fresh clauses | 18 → 22 / 54 | 18 → 26 / 54 |
+| Unseen phrasal actions | 0 → 8 / 18 | 0 → 8 / 18 |
+| Earlier exposed clauses, exact prediction only | 34 → 24 / 54 | 26 → 26 / 54 |
+
+On the unseen phrasal subset the learned action span was exactly copied
+on 18/18 and 17/18, up from 1/18 for each retained control. The first seed's
+earlier-panel modality accuracy fell from 36/54 to 27/54. Its familiar
+atomic subset also lost two complete rules. These regressions remain part
+of the comparison.
+
+Installed Lean checked 29 distinct complete predictions, using the
+three-byte `rfl` proof for each reference equivalence. A separate control
+confirmed that the same proof could not validate a truncated action. All
+29 typed rules and 18 original wordings were recovered from compiled
+artifacts. All-attempt normalized edit loss fell from 0.699 to 0.624 and
+from 0.697 to 0.564, charging one for each unverified output. The separate
+deterministic parser check recovered 54/54. The weights remain experimental
+and the sources are fictional controlled clauses.
+[Frozen fits, source-only outputs, and native receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/learned-action-phrase-En73SA2N/HANDOFF-learned-action-phrases.json)
+
 ## Copying unseen multiword actor and object spans
 
 At the existing 19,879-parameter size, trained two variants on the same

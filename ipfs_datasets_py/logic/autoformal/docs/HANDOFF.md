@@ -81,6 +81,13 @@ proposition with empty axiom dependencies. The mapping and predicate
 strings preserve the action wording. Legal applicability and admission
 remain pending review.
 
+The [action phrase training comparison](TRAINING_HISTORY.md#learning-to-copy-complete-action-phrases)
+used this route for the full source-to-Lean-to-source experiment. Both
+small-model seeds verified eight unseen phrase clauses after training.
+The first seed lost ten exact predictions on the earlier exposed panel,
+largely alongside worse modality assignment. Keep the phrase-copy gains
+and the retention losses together when comparing the experimental weights.
+
 ### Decode unseen dates and named events
 
 The [span adapter](../../../optimizers/logic_theorem_optimizer/legal_span_effective_event.py)
