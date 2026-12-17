@@ -338,7 +338,14 @@ def _restrict_role_rankings(rankings, tokens, slots, pinned, top_k):
     # shortest retained action ends would conflict with the entire action domain.
     earliest_object = min((tokens[span[2]]["end"] for span in rankings["action"][0][:top_k]),
                           default=slots["object_end"])
-    restrict("object", lambda start, end: earliest_object <= start and end <= slots["object_end"])
+    terminal = tokens[-1]
+    bare_delimiter = terminal["text"] in (".", ";", "!", "?") and terminal["end"] == slots["object_end"]
+
+    def object_span(start, end):
+        return (earliest_object <= start and end <= slots["object_end"]
+                and not (bare_delimiter and (start, end) == (terminal["start"], terminal["end"])))
+
+    restrict("object", object_span)
 
 
 def _domain_summary(domains, rankings):

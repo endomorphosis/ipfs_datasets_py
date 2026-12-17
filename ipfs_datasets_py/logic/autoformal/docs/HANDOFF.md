@@ -1,5 +1,34 @@
 # Current handoff
 
+## Verify the official review census through batch 3,072
+
+The pinned OLRC writer completed another 512 batches. The reader
+rechecked the prior 2,560 receipt hashes and reopened each new bundle
+against the measured inventory. Those batches add 4,605 distinct
+document anchors, 36,824 paired spans, and 16,006 pending review
+requests. Preparation now covers 33,490 of 50,181 anchors in the
+selected 119-102 plan, with 276,055 paired spans and 120,442 pending
+requests. The continuation has completed 3,072 of 4,993 batches.
+These counts measure documentary preparation. Statutory review and
+verified Lean coverage remain pending.
+
+The source-conditioned span selector now excludes a bare final
+period, semicolon, exclamation mark or question mark from the
+object domain before the span limit is applied. An object may still
+contain punctuation, and the empty-object branch keeps its original
+score. The owning suites passed 170 ordinary cases. The two opt-in
+cases passed separately with installed Lake. Prior experiment choices
+and their source checks remain tied to the pre-change checkout.
+
+The typed distinct-count and trace paths were checked independently.
+The count oracle responds to changes in role order, event frame and
+distinct objects. The temporal successor responds to a position's
+propositional label. The existing path still needs a binding from the
+selected trace position to a typed time frame and the ordered role
+valuation for that position before it can express both together.
+
+[Corpus readback, selector checks, and counted-trace boundary](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-grouped-member-replay-W6oBcUPW/CLOSED-remaining-resume3072-and-contextual-ranker-transfer-v02.json)
+
 ## Share XML member reads across adjacent batches
 
 The batch CLI accepts `--batches-per-read` with a width from one to four.

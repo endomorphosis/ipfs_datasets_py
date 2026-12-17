@@ -1,5 +1,46 @@
 # Training and experiment history
 
+## Compare bounded role-boundary weight edits on two frozen panels
+
+Two local fits each updated three lexical-boundary weights while
+freezing the 25 weights of the existing checked-reward ranker. Both
+used 132 fictional training clauses and 420 previously checked
+alternatives. Top-1 accuracy remained 93 of 95 informative training
+clauses. Mean probability assigned to an exact alternative moved
+from 0.89031 to about 0.8914. The third feature had no support among
+the informative clauses and its weight stayed zero.
+
+The unchanged decoder made 24 source-only forward passes on 12 new
+fictional clauses. The overlap audit covers 966 distinct texts across
+14 declared populations. Candidate selection used one choice per
+policy and clause against the same frozen candidate rosters.
+Reference scoring followed the Lean builds and compiled-only prose
+readback. For retention, 17 exact saved candidate receipts and their
+compiled outputs were revalidated, with zero new builds.
+
+| Panel and policy | Verified typed round trips | Exact typed rule | Both clauses exact | Mean word-edit loss against reference prose |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh, source-conditioned first | 12 / 12 | 5 / 12 | 2 / 6 | 0.0753 |
+| Fresh, each of the four fitted rankers | 12 / 12 | 11 / 12 | 5 / 6 | 0.0119 |
+| Retention, source-conditioned first | 12 / 12 | 4 / 12 | 1 / 6 | 0.1183 |
+| Retention, each of the four fitted rankers | 12 / 12 | 7 / 12 | 3 / 6 | 0.0522 |
+
+The two augmented fits chose exactly the same candidates as the two
+previous fits on all 24 clauses. The existing ranker remains in use.
+The controlled inverse consumes compiled modules. The lower reference
+loss on the new fictional panel measures normalized canonical prose.
+Mean word-edit loss against the original fictional sources was 0.6222
+for the fitted rankers on that panel. Original byte restoration and
+statutory accuracy were outside this experiment.
+
+Initial choice freezing stopped on an arm-order assertion. A second
+attempt found six proposed objects consisting of a terminal period
+in one source. For the frozen comparison, those six options retained
+their baseline scores and received a zero contribution from the new
+features. A separate regression then fixed their eligibility in the
+selector. The historical choices and references remain unchanged.
+
+[TRAIN fit, isolated reference scores, and archived comparison inputs](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-grouped-member-replay-W6oBcUPW/CLOSED-remaining-resume3072-and-contextual-ranker-transfer-v02.json)
 
 ## Check fresh whole-clause reconstruction on frozen decoder heads
 

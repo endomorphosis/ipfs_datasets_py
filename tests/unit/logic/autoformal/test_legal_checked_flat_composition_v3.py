@@ -850,3 +850,69 @@ def test_compiled_flat_prose_replay_separates_colliding_action_and_object(tmp_pa
     monkeypatch.setattr(extended_compiler, 'compile_flat_rules', change_object)
     with pytest.raises(RuntimeError, match='controlled prose replay differs from observed flat rules'):
         gate.readback_compiled_calendar(artifacts, **kwargs)
+
+
+def _high_bare_delimiter_scores(plan, object_text):
+    """Fictional independent heads with a dominant final punctuation candidate."""
+    rows = _conditioned_scores(plan, object_present=True)
+    scores = rows[0]["scores"]
+    tokens = scores["tokens"]
+    starts = [-20.0] * len(tokens)
+    ends = [-20.0] * len(tokens)
+    if object_text:
+        text = plan["clauses"][0]["source_text"]
+        left = text.index(object_text)
+        right = left + len(object_text)
+        starts[next(index for index, token in enumerate(tokens) if token["start"] == left)] = 40.0
+        ends[next(index for index, token in enumerate(tokens) if token["end"] == right)] = 50.0
+    starts[-1], ends[-1] = 100.0, 20.0
+    scores["start_logits"]["object"] = starts
+    scores["end_logits"]["object"] = ends
+    return rows
+
+
+@pytest.mark.parametrize("delimiter", [".", ";", "!", "?"])
+@pytest.mark.parametrize("lexical_object", ["", "notice"])
+def test_source_conditioning_refuses_bare_clause_end_before_object_top_k(delimiter, lexical_object):
+    text = "Registry may file" + (" " + lexical_object if lexical_object else "") + delimiter
+    source, plan, _ = example(text)
+    scores = _high_bare_delimiter_scores(plan, lexical_object)
+    before = deepcopy(scores)
+    report = checked.propose_source_conditioned_flat_candidates(
+        source, plan, scores, expected_plan_sha256=plan["plan_sha256"],
+        top_k=1, candidate_limit=2, object_presence_alternatives=True)
+    clause, = report["clauses"]
+    roster = clause["search_report"]
+    assert report["status"] == "proposed"
+    assert clause["rejected_candidates"] == []
+    expected = {"", lexical_object}
+    actual = {candidate["clause_prediction"]["rule"]["object"] for candidate in clause["proposals"]}
+    assert actual == expected
+    assert len(clause["proposals"]) == len(expected)
+    branches = roster["object_presence_alternatives"]["branches"]
+    assert [candidate["feasible"] for candidate in branches] == [True, bool(lexical_object)]
+    assert roster["candidate_summary"]["object"]["retained_count"] == int(bool(lexical_object))
+    assert scores == before
+
+
+@pytest.mark.parametrize("lexical_object,terminal", [('"."', "."), ("C++", "."), ("Stop!", "")])
+def test_source_conditioning_keeps_complete_object_with_meaningful_punctuation(lexical_object, terminal):
+    source, plan, _ = example(f"Registry may file {lexical_object}{terminal}")
+    scores = _high_bare_delimiter_scores(plan, lexical_object)
+    if not terminal:
+        # The exclamation mark belongs to the full lexical span, while the
+        # same delimiter in isolation has the lower start score.
+        scores[0]["scores"]["start_logits"]["object"][-1] = 0.0
+    original = deepcopy(scores)
+    report = checked.propose_source_conditioned_flat_candidates(
+        source, plan, scores, expected_plan_sha256=plan["plan_sha256"],
+        top_k=1, candidate_limit=2, object_presence_alternatives=True)
+    clause, = report["clauses"]
+    assert not clause["rejected_candidates"]
+    actual = {candidate["clause_prediction"]["rule"]["object"] for candidate in clause["proposals"]}
+    assert actual == {"", lexical_object}
+    present, = [candidate["clause_prediction"] for candidate in clause["proposals"]
+                if candidate["clause_prediction"]["rule"]["object"]]
+    pointer, = present["attachments"]["object"]
+    assert source["source_text"][pointer["char_start"]:pointer["char_end"]] == lexical_object
+    assert scores == original
