@@ -28,6 +28,10 @@ The [numbered list path](docs/guides/uscode_source_coordinates.md#coordinated-li
 checks whether all alternatives can hold together, whether two active rules
 can differ, and whether the same facts can force opposite classifications.
 
+[Scoped applications](docs/guides/uscode_source_coordinates.md#scoped-comparisons-and-rule-applications)
+check coexisting models, opposing classifications and the additional
+premises needed to use a classification in a conditional rule.
+
 ## Current Lean verifier profile
 
 New proof receipts and cache reuse require `lean-kernel-verification/v7`.

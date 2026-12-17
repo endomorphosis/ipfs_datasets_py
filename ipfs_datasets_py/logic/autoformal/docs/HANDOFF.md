@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+[Scoped comparisons](guides/uscode_source_coordinates.md#scoped-comparisons-and-rule-applications)
+retain 669 reading pairs in two predicate mappings. All have a compatible
+case and 654 have a conditional conflict. The 1,936 additional term
+nominations have 8,763 combinations of classifications and rule readings.
+Use the actual premises of each composition. All 6,118 Lean dependencies
+were empty. No choice of applicable law is implied.
+
 The [numbered graphs](guides/uscode_source_coordinates.md#source-graphs-for-numbered-clauses)
 link 118,776 readings to 140,787 current blocks. Earlier fragments
 include 5,738 definition introductions with 17,214 readings now bound

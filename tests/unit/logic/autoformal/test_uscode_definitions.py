@@ -471,3 +471,60 @@ def test_coordinated_source_graph_keeps_roles_and_local_endpoints(tmp_path,lead,
     with pytest.raises(ValueError,match="readback"):
         ci._coordinated_graph((row,job[1],dict(refs,readback_sha256="0"*64),job[3]),meta,terms)
     assert ci._coordinated_graph(job,meta,terms)==(record,packed)
+
+
+def test_list_membership_witnesses_and_guarded_compositions():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    pc = ("qualified",2,"gate","required","or","exception")
+    pairs = [("definition",0,"collective",kind,"","") for kind in ("inclusion","exclusion")]
+    toolchain = "leanprover/lean4:v4.34.1"
+    files,*_ = c._modal_templates(toolchain,requests={"allowed":c._modal_request("allowed")})
+    _,_,records = c.list_proof_source({pc,*pairs},toolchain=toolchain,
+                                      template_sources={k:c.sha(v.encode()) for k,v in files.items()})
+    rules,occurrences = {},[]
+    for ident,pr in zip(["a","b"],pairs,strict=True):
+        r = records[pr]
+        rules[ident] = [dict(source=ident,kind="list",name=pr[2],operator=pr[3],instance=r["instance"],
+                             graph="cid",scope="frame",head="HeadMarker",
+                             markers={"HeadMarker":"H","GroupMarker":"M"},
+                             expression=r["description_logic"]["expression"])]
+        for origin in ["list","single"]:
+            occurrences.append(dict(reference=dict(article="A",definition=ident,readings=[],frame="frame"),
+                   choices=[{"name":"required","index":records[pc]["index"]}],readings=["required"],
+                   flags=[],kind=origin,rule_id="rule"))
+    def build():
+        return d._scoped_proofs((rules,[["a","b"]],occurrences,Counter(nominations=4)),records)
+    code,names,data,counts = build()
+    assert counts["pairs"]==1 and counts["same_literal:opposite"]==counts["occurrence:coexist"]==1
+    assert counts["compositions"]==4 and code.count("#print axioms ")==len(names)
+    row = json.loads(data["pairs.jsonl"])
+    assert not row["legal_contradiction_asserted"] and not row["human_review_required"]
+    for result in row["profiles"].values():
+        assert result["proofs"]["left_forces_present"]["target"] in names
+        assert result["proofs"]["coexist_absent"]["target"] in names
+    cases = [json.loads(line)["applications"][0] for line in data["uses.jsonl"].splitlines()]
+    assert all(a["theorem"] in names and a["requires_exact_category_equivalence"] for a in cases)
+    assert cases[0]["requires_external_gate"] and cases[0]["requires_live_guard"]
+    assert cases[1]["bridge"]=="USCodeScoped.inSentence"
+    assert cases[2]["result"]==cases[3]["result"]=="excludes_category"
+    assert cases[2]["application"] is None and cases[3]["bridge"]=="USCodeScoped.blockSentence"
+    assert "relDenote j" in code and 'j.atom "AppliesMarker"' in code
+    assert not any(term in code for term in ["sorry","native_decide","admit"])
+    with pytest.raises(ValueError,match="polarity"):
+        d._compose_scoped(rules["b"][0],records[pc],blocked=False)
+    broken = deepcopy(records[pc])
+    broken["tdfol"]["native_ast"]["formula"]["left"]["left"]["right"]["name"] = "Other"
+    with pytest.raises(ValueError,match="category guard"):
+        d._activate_step(broken)
+    occurrences[0]["reference"]["frame"] = "different"
+    with pytest.raises(ValueError,match="scope mismatch"):
+        build()
+
+
+def test_use_entry_preserves_negation_and_unsupported_references():
+    heads = {"x":dict(frame="frame",scope_status="literal_scope_hypothesis",readings=[])}
+    ref = dict(article="No",definition="x",frame="frame",readings=[])
+    with pytest.raises(ValueError,match="negation"):
+        list(d._use_entry("x","list","O",["required"],[],[ref],heads,[]))
+    with pytest.raises(ValueError,match="unsafe class"):
+        d._opposition_inputs(dict(markers={"HeadMarker":"A","untrusted":"B"},head="HeadMarker"),{"B":True})

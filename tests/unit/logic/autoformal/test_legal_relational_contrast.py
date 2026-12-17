@@ -376,3 +376,41 @@ def test_alternatives_change_under_independent_operator_tables():
     records[modal[0]]["tdfol"] = records[modal[2]]["tdfol"]
     with pytest.raises(ValueError, match="formula altered"):
         c.list_contrasts(records, groups)
+
+
+def _classification(origin, direction, *, scope="local", group="botanical"):
+    expression = c._list_ontology(("definition",0,"collective",direction,"",""))["expression"]
+    return dict(scope=scope,source=origin,head="HeadMarker",operator=direction,expression=expression,
+                markers={"HeadMarker":"fruit","GroupMarker":group})
+
+
+def test_shared_name_changes_scope_of_forced_conflict():
+    a = _classification("a","equivalence")
+    b = _classification("b","equivalence")
+    answers = c.definition_responses(a,b)
+    x,y = answers["occurrence"],answers["same_literal"]
+    assert (x["contexts"],x["counts"]["coexist"],x["counts"]["opposite"]) == (4,2,2)
+    assert x["fixed_head_worlds"]==8 and not x["legal_contradiction_asserted"]
+    assert (y["contexts"],y["counts"]["coexist"],y["counts"]["opposite"]) == (2,2,0)
+    assert y["witnesses"]["coexist_present"]=={"botanical":True}
+    for changed in [dict(source="a"),dict(scope="other"),
+                    dict(markers={"HeadMarker":"vegetable","GroupMarker":"botanical"})]:
+        with pytest.raises(ValueError):
+            c.definition_responses(a,dict(b,**changed))
+
+
+def test_guarded_exclusion_has_open_worlds():
+    a = _classification("a","inclusion")
+    b = _classification("b","exclusion")
+    catalog = c.definition_responses(a,b)
+    distinct = catalog["occurrence"]["counts"]
+    assert distinct["opposite"]==1 and distinct["coexist"]==3 and distinct["both_open"]==1
+    assert distinct["left_only_active"]==distinct["right_only_active"]==1
+    shared = catalog["same_literal"]
+    assert shared["counts"]["both_open"]==1 and shared["counts"]["opposite"]==1
+    assert shared["witnesses"]["left_forces_present"]=={"botanical":True}
+    assert shared["witnesses"]["both_open"]=={"botanical":False}
+    assert not shared["counts"]["right_forces_present"] and not shared["counts"]["left_infeasible"]
+    wrong = dict(a,expression=("implies",("atom","HeadMarker"),("atom","GroupMarker")))
+    with pytest.raises(ValueError,match="polarity"):
+        c.definition_responses(wrong,b)

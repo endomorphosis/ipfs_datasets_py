@@ -360,7 +360,8 @@
         "prove_list_templates",
         "local_list_templates",
         "build_list_corpus",
-        "local_list_corpus"
+        "local_list_corpus",
+        "prove_scoped_uses"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -568,7 +569,9 @@
         "list_programs",
         "list_proof_source",
         "list_contrasts",
-        "list_semantics_source"
+        "list_semantics_source",
+        "compare_scoped_memberships",
+        "definition_responses"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

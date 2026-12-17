@@ -3013,3 +3013,74 @@ theorem {prefix}Open :
     targets = {"USCodeCoordination."+t: "USCodeCoordination.lean"
                for t in re.findall(r"^theorem (\w+)", source, re.M)}
     return (source+"\nend USCodeCoordination\n"+"".join("#print axioms "+t+"\n" for t in targets), targets)
+
+
+
+def _operand_bits(rule, names, truth, universe, head, present):
+    """Evaluate a unary class axiom twice while holding non-head memberships fixed."""
+    op = rule["operator"]
+    query = rule["markers"][rule["head"]]
+    require(query==head and op in ("equivalence","inclusion","exclusion"), "different head or direction")
+    atoms = {key:(universe if present else 0) if value==head else truth[value]
+             for key,value in rule["markers"].items()}
+    expr = rule["expression"]
+    body = {"equivalence":lambda:expr[2], "inclusion":lambda:expr[1], "exclusion":lambda:expr[1][2]}[op]()
+    active = _evaluate_bits(body,atoms,universe)
+    right = universe if (present!=(op=="exclusion")) else 0
+    expected = (active if present else universe^active) if op=="equivalence" else ((universe^active)|right)
+    allowed = _evaluate_bits(expr,atoms,universe)
+    require(allowed==expected and _atoms(expr)==set(atoms) and set(truth)==set(names),
+            "definition table does not preserve polarity and body")
+    return allowed, active if op!="equivalence" else universe
+
+
+def compare_scoped_memberships(left,right):
+    """Exact two-rule Boolean census for one label, per explicit predicate mapping and object.
+
+    The head varies last. Count only forced conflicts with satisfying models for both readings,
+    and differentiate those from guard changes and individually impossible premises.
+    """
+    head = left["markers"][left["head"]]
+    require(left["scope"]==right["scope"] and head==right["markers"][right["head"]]
+            and left["source"]!=right["source"], "incompatible scope or origin")
+    names = sorted((set(left["markers"].values()) | set(right["markers"].values()))-{head})
+    # A single self-reference can leave no other symbols. Keep that one assignment explicit.
+    truth, universe = _table(names) if names else ({},1)
+    def table(rule):
+        neg, a = _operand_bits(rule,names,truth,universe,head,False)
+        pos, b = _operand_bits(rule,names,truth,universe,head,True)
+        return neg,pos,a,b
+
+    an,ap,aa,ab = table(left)
+    bn,bp,ba,bb = table(right)
+    masks = {"coexist_absent":an&bn, "coexist_present":ap&bp,
+             "left_forces_present":ap&~an&bn&~bp, "right_forces_present":bp&~bn&an&~ap,
+             "both_open":an&ap&bn&bp, "left_infeasible":universe^(an|ap), "right_infeasible":universe^(bn|bp),
+             "joint_active_present":ap&bp&ab&bb, "joint_active_absent":an&bn&aa&ba,
+             "left_only_active":(aa&~ba)|(ab&~bb), "right_only_active":(ba&~aa)|(bb&~ab),
+             "active_disagreement":((an^bn)&aa&ba)|((ap^bp)&ab&bb)}
+    masks["coexist"] = masks["coexist_absent"] | masks["coexist_present"]
+    masks["opposite"] = masks["left_forces_present"] | masks["right_forces_present"]
+    disallowed = masks["left_infeasible"] | masks["right_infeasible"]
+    require(not (masks["coexist"] & masks["opposite"]) and
+            (masks["coexist"]|masks["opposite"]|disallowed)==universe, "lost response class")
+    return {"label":head, "classes":names, "contexts":universe.bit_count(),
+            "counts":{k:v.bit_count() for k,v in masks.items()},
+            "witnesses":{k:_witness(v,names) for k,v in masks.items() if v},
+            "fixed_head_worlds":2*universe.bit_count(), "legal_contradiction_asserted":False}
+
+
+def definition_responses(left, right):
+    """Both ways to name local predicates are hypotheses. Do not import identities by default."""
+    require(left["scope"]==right["scope"] and left["source"]!=right["source"], "incompatible definition pair")
+    local = []
+    for r in (left,right):
+        replacement = {}
+        for k,v in r["markers"].items():
+            if v==r["markers"][r["head"]]:
+                replacement[k]=v
+            else:
+                replacement[k]=sha(wire([r["source"],v]))
+        local.append({**r,"markers":replacement})
+    return {"occurrence":compare_scoped_memberships(*local),
+            "same_literal":compare_scoped_memberships(left,right)}

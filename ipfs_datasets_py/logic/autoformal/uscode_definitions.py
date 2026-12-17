@@ -2840,3 +2840,537 @@ def local_list_corpus(lists, templates, coordinated, *, lists_sha256, templates_
             groups[entry["group"]] += 1
     require(dict(groups) == {k: v["uses"] for k, v in observations["groups"].items()}, "list group coverage changed")
     return receipt, inputs, exe, records, observations, links
+
+
+
+_USLM_SCOPED = "legal-uslm-scoped-list-uses/v1"
+
+
+def _pinned_json(path, expected):
+    raw = path.read_bytes()
+    require(sha(raw)==expected, "changed local input "+path.name)
+    return json.loads(raw)
+
+
+def _scoped_heads(lookup, navigation):
+    from . import corpus_index as index
+
+    require(lookup["schema"]==index._USLM_INDEX and all(lookup[k] is False for k in index._USLM_LIMITS),
+            "unsupported navigation table")
+    path = navigation/"definitions.jsonl"
+    require(file_sha(path)==lookup["files"][path.name], "definition navigation digest")
+    with path.open("rb") as stream:
+        heads = {r["definition_id"]: r for r in map(json.loads,stream)}
+    require(len(heads)==lookup["counts"]["heads"], "changed head population")
+    return heads
+
+
+def _graph_relations(list_graphs, list_graphs_sha256, compiled, templates, links, heads):
+    """Read all physical graph slices and rejoin each interpretation to its checked formula."""
+    from . import corpus_index as index, legal_relational_contrast as contrast
+    from . import legal_source_definition_bridge_v2 as bridge
+
+    meta = index._sealed_cache(list_graphs,list_graphs_sha256,index._USLM_LIST_GRAPH)
+    require(all(meta[k+"_sha256"]==compiled[k+"_sha256"] for k in
+                ("lists","coordinated","inventory","navigation","bodies","crosswalk","templates")),
+            "wrong graph ancestry")
+    demand = {p:index._formula_selector(p,t) for p,t in templates.items()}
+    selectors = _pinned_json(list_graphs/"selectors.json",meta["files"]["selectors.json"])
+    require(selectors==sorted(demand.values(),key=lambda r:r["index"]), "changed list formulas")
+    _,rows = _list_records(compiled["lists"],compiled["lists_sha256"])
+    assets = index.list_graph_rows(list_graphs,graphs_sha256=list_graphs_sha256)
+    for row,graph in zip((r for r in rows if r["status"]=="hypothesis"),assets,strict=True):
+        key = row["id"]
+        require(graph["id"]==key and graph["bindings"]==links[key]
+                and graph["source_blocks"]==[v["block"] for v in row["pieces"]]
+                and graph["warnings"]==row["warnings"] and graph["split"]==row["split"]
+                and graph["family"]==row["program"]["family"] and graph["mode"]==row["program"]["mode"],
+                "different graph instance")
+        for p,reading in zip(contrast.list_programs(row),graph["programs"],strict=True):
+            require(list(p)==reading["program"] and demand[p]["index"]==reading["index"], "graph marker shift")
+        if graph["family"]=="definition":
+            p = row["program"]
+            prior = heads[p["definition"]]
+            symbol = "D"+bridge.digest({"scope":p["frame"],"literal":p["head"]["text"],"arity":1})
+            require(p["definition"]==graph["definition"] and graph["frame"]==p["frame"]==prior["frame"]
+                    and graph["symbol"]==symbol and prior["head"]==p["head"] and not prior["readings"]
+                    and prior["hypothesis_sha256"]==p["head_sha256"] and "structural_fragment" in prior["gaps"]
+                    and p["scope_status"]==prior["scope_status"], "missing earlier structural fragment")
+        yield row,graph
+
+
+def _scoped_list_rules(item, graph, packed, templates):
+    """Bind unordered truth assignments only *after* deriving all ordered operands from the graph."""
+    from . import legal_source_definition_bridge_v2 as bridge, corpus_index as index
+    p = item["program"]
+    records = {r["record_cid"]:r for r in packed["records"]}
+    require(packed["snapshot"]["record_cid"]==graph["snapshot_cid"] and len(records)==len(packed["records"])
+            and records[graph["anchor_cids"]["head"]]["span_text"]==p["head"]["text"], "different packed term")
+    for entry in graph["programs"]:
+        program = tuple(entry["program"])
+        source = records[entry["interpretation_cid"]]
+        template = templates[program]
+        slots = index._list_slots(program,graph["anchor_cids"],graph["item_cids"])
+        require(slots==source["slot_cids"] and source["observation"]==graph["bindings"] and
+                source["selector"]==index._formula_selector(program,template), "different slot binding")
+        symbols = {}
+        for name,refs in slots.items():
+            literals = [records[cid]["span_text"] for cid in refs]
+            require(all(x.strip() for x in literals), "empty term marker")
+            # A tuple and a single unbroken phrase are distinct even with equal concatenation.
+            label = literals[0] if len(literals)==1 else {"ordered":literals,"form":name=="GroupMarker"}
+            symbols[name] = "D"+bridge.digest({"scope":p["frame"],"literal":label,"arity":1})
+        require(symbols["HeadMarker"]==graph["symbol"], "different scoped head")
+        yield dict(source=p["definition"],scope=p["frame"],kind="list",head="HeadMarker",
+                   name=program[2],operator=p["mode"],markers=symbols,instance=template["instance"],
+                   graph=graph["snapshot_cid"],assertion=entry["node_cid"],index=entry["index"],
+                   expression=template["description_logic"]["expression"])
+
+
+def _ordinary_rules(heads, graphs, graphs_sha256, library_index, needed):
+    requested = {k:{v["name"] for v in heads[k]["readings"]} for k in needed if heads[k]["readings"]}
+    for key,frame,instance,operator,p in _modal_instances(graphs,graphs_sha256,library_index,requested):
+        head = p["occurrences"][0]["symbol"]
+        require(frame==heads[key]["frame"] and p["occurrences"][0]["span"]==heads[key]["head"]
+                and all(v["scope_key"]==frame for v in p["symbols"].values())
+                and all(s["symbol"]==head for s in heads[key]["readings"]), "changed single-block head")
+        yield dict(source=key,scope=frame,kind="single",head=head,name=p["name"],operator=operator,
+                   markers={name:name for name in p["symbols"]},instance=instance,
+                   graph=p["graph"]["snapshot"]["record_cid"],expression=p["description_logic"]["expression"])
+
+
+def _use_entry(rule_id, kind, mode, readings, choices, refs, lookup, flags):
+    """An exact lookup preserves assumptions. A reference has no applicability by itself."""
+    from . import legal_relational_contrast as contrast
+    require(readings==list(contrast._CUE_READINGS[mode]), "changed reading profile")
+    for match in refs:
+        origin = lookup[match["definition"]]
+        require(match["frame"]==origin["frame"] and origin["scope_status"]=="literal_scope_hypothesis"
+                and match["readings"]==[r["name"] for r in origin["readings"]]
+                and (not readings or (match["article"]=="No")==mode.startswith("N")),
+                "moved reference, stale candidates or lost negation")
+        yield dict(rule_id=rule_id,kind=kind,mode=mode,readings=readings,choices=choices,
+                   reference=match,flags=flags,governing_scope_assumed=True,**_LIMITS)
+
+
+def _scoped_material(graphs, list_graphs, navigation, *, graphs_sha256, list_graphs_sha256, compiled,
+                     templates, links, out):
+    """Recover term groups and every use of either layout. Retain earlier abstentions."""
+    nav = _pinned_json(navigation/"manifest.json",compiled["navigation_sha256"])
+    library = _pinned_json(compiled["library"]/"receipt.json",compiled["library_sha256"])
+    modal = _pinned_json(compiled["unified"]/"receipt.json",compiled["unified_sha256"])
+    require(nav["graphs_sha256"]==library["graphs_sha256"]==modal["graphs_sha256"]==graphs_sha256
+            and nav["inventory_sha256"]==compiled["inventory_sha256"] and modal["navigation_sha256"]
+            ==compiled["navigation_sha256"],"unrelated body observations")
+    library_index = _pinned_json(compiled["library"]/"index.json",library["index_sha256"])
+    heads = _scoped_heads(nav,navigation)
+    jobs, rules, uses, counts = set(), defaultdict(list), [], Counter()
+    stream = _graph_relations(list_graphs,list_graphs_sha256,compiled,templates,links,heads)
+    with (list_graphs/"graphs.jsonl").open("rb") as data:
+        for r,g in stream:
+            p = r["program"]
+            if g["family"]=="definition":
+                data.seek(g["start"])
+                raw = data.read(g["size"])
+                require(sha(raw)==g["sha256"] and p["definition"] not in rules, "different packed graph")
+                alternatives = list(_scoped_list_rules(r,g,json.loads(raw),templates))
+                rules[p["definition"]] = alternatives
+                counts["list_definitions"] += 1
+                continue
+            choices = [{"name":q["program"][3],"index":q["index"],"node":q["node_cid"],
+                        "graph":g["snapshot_cid"]} for q in g["programs"]]
+            uses.extend(_use_entry(r["id"],"list",p["mode"],p["readings"],choices,p["nominations"],heads,r["warnings"]))
+    path = compiled["unified"]/"readings.jsonl"
+    require(file_sha(path)==modal["files"]["readings.jsonl"],"changed modal ledger")
+    with path.open("rb") as stream:
+        for r in map(json.loads,stream):
+            counts["modal_rows"] += 1
+            if r["nominations"]:
+                uses.extend(_use_entry(r["id"],"single",r["mode"],r["readings"],
+                            [{"name":v} for v in r["readings"]],r["nominations"],heads,r["flags"]))
+    require(counts["modal_rows"]==modal["counts"]["cue"], "missing modal row")
+    jobs.update(r["reference"]["definition"] for r in uses if r["kind"]=="list")
+    groups = defaultdict(list)
+    for key,h in heads.items():
+        if (h["readings"] or key in rules) and h["scope_status"]=="literal_scope_hypothesis":
+            groups[h["frame"],h["head"]["text"]].append(key)
+    compared = [keys for keys in groups.values() if len(keys)>1 and any(k in rules for k in keys)]
+    jobs.update(k for group in compared for k in group)
+    for rule in _ordinary_rules(heads,graphs,graphs_sha256,library_index,jobs):
+        rules[rule["source"]].append(rule)
+    counts["rule_groups"] = len(rules)
+    counts["definitions_in_compared_groups"] = sum(map(len,compared))
+    counts["compared_scoped_groups"] = len(compared)
+    counts["nominations"] = len(uses)
+    return rules,compared,uses,counts
+
+
+
+_SCOPED_LOGIC = r'''import USCode
+import USCodeCoordination
+
+namespace USCodeScoped
+open LegalRelationalAstPreservation USCodeBody USCodeModal
+set_option autoImplicit false
+
+-- The previous single-block and list libraries expose two different Lean types.
+-- The two local views carry exactly the same membership predicate on names.
+def chosen (n : String) (others : List String) (b : Bool) : List String :=
+  if b then n :: others else others
+
+def unary (n : String) (others : List String) (b : Bool) :
+    LegalNativeAstPreservation.Interpretation Unit Unit :=
+  LegalNativeAstPreservation.membership (chosen n others b)
+
+def listed (n : String) (others : List String) (b : Bool) : Interpretation Unit Unit :=
+  { (USCodeCoordination.witness false).interpretation with
+    atom := fun key _ _ => (chosen n others b).contains key = true }
+
+theorem sameAtoms (n : String) (others : List String) (b : Bool) (k : String) (t : Nat) :
+    (unary n others b).atom k [()] t ↔ (listed n others b).atom k [()] t := Iff.rfl
+
+theorem opposed {p q : Bool → Prop}
+    (a : p true) (b : ¬ p false) (c : q false) (d : ¬ q true) :
+    p true ∧ q false ∧ ∀ v : Bool, ¬ (p v ∧ q v) :=
+  ⟨a, c, fun v => by cases v
+                     · exact fun h => b h.1
+                     · exact fun h => d h.2⟩
+
+variable {E A : Type}
+
+def uses (i : Interpretation E A) (x : E) (t : Nat) (gate result : Prop) : Prop :=
+  i.atom "CategoryMarker" [x] t → i.atom "AppliesMarker" [x] t → gate → result
+
+theorem connect (i : Interpretation E A) (x : E) (t : Nat) (gate result : Prop)
+    (classification : Prop) (identification : i.atom "CategoryMarker" [x] t ↔ classification)
+    (member : classification) (step : uses i x t gate result) (live : i.atom "AppliesMarker" [x] t)
+    (qualified : gate) : result :=
+  step (identification.mpr member) live qualified
+
+theorem blockUse (i : Interpretation E A) (x : E) (t : Nat)
+    (classification : Prop) (identification : i.atom "CategoryMarker" [x] t ↔ classification)
+    (outside : ¬ classification) : ¬ i.atom "CategoryMarker" [x] t :=
+  fun member => outside (identification.mp member)
+
+theorem inSentence {piece : Part} {r : Reading} {e : E}
+    {meaning : Part → Reading → Context E → Prop} {c : Context E} {t : Nat}
+    (x : E) (classification : Prop) (identification : c.category x t ↔ classification)
+    (member : classification) (selected : Routed piece r c e t meaning) (live : c.applies x t) :
+    content c x t r := applyReading selected x (identification.mpr member) live
+
+theorem blockSentence {c : Context E} {t : Nat}
+    (x : E) (classification : Prop) (identification : c.category x t ↔ classification)
+    (outside : ¬ classification) : ¬ c.category x t :=
+  fun member => outside (identification.mp member)
+'''
+
+
+def _member_term(axiom):
+    """Only the bounded, ordered unary ontology fragment can supply a classification antecedent."""
+    expr, mode = axiom["expression"], axiom["operator"]
+    head = axiom["head"]
+    require(mode in ("equivalence","inclusion","exclusion"), "unknown implication")
+    def atom(name):
+        if axiom["kind"]=="list":
+            require(re.fullmatch(r"HeadMarker|GroupMarker|Item(?:0|[1-9]\d?)",name), "foreign list marker")
+        else:
+            require(axiom["kind"]=="single" and re.fullmatch(r"D[a-f0-9]{64}",name), "foreign concept")
+        return 'i.atom "' + name + '" [x] t'
+    def term(e):
+        if e[0]=="atom" and len(e)==2:
+            return atom(e[1])
+        require(e[0] in ("and","or") and len(e)==3, "unknown class operand")
+        return "("+term(e[1])+(" ∧ " if e[0]=="and" else " ∨ ")+term(e[2])+")"
+    if mode=="equivalence":
+        require(expr[0]=="iff" and list(expr[1])==["atom",head], "equivalence shape")
+        body = expr[2]
+    elif mode=="inclusion":
+        require(expr[0]=="implies" and list(expr[2])==["atom",head], "inclusion shape")
+        body = expr[1]
+    else:
+        require(expr[0]=="not" and expr[1][0]=="and" and list(expr[1][1])==["atom",head], "exclusion shape")
+        body = expr[1][2]
+    return atom(head),term(body)
+
+
+def _class_step(rule):
+    instance = rule["instance"]
+    label, body = _member_term(rule)
+    if rule["kind"]=="single":
+        require(re.fullmatch(r"LegalNativeAstPreservation\.Instance[a-f0-9]{64}",instance),"unbound ordinary instance")
+        return instance+".apply_body",None
+    require(re.fullmatch(r"LegalRelationalAstPreservation\.Instance[a-f0-9]{64}",instance),
+            "unbound list instance")
+    name = "classify"+instance.split("Instance")[-1]
+    conclusion = ("¬ " if rule["operator"]=="exclusion" else "")+label
+    proof = "(h x).mpr premise" if rule["operator"]=="equivalence" else "h x premise"
+    code = (f"theorem {name} (i : Interpretation E A) (t : Nat) (h : {instance}.formula_0 i t)"
+            f" (x : E) (premise : {body}) : {conclusion} := {proof}\n")
+    return "USCodeScoped."+name,code
+
+
+def _activate_step(template):
+    p = template["program"]
+    instance = template["instance"]
+    require(p[0] in ("modal","qualified") and re.fullmatch(
+        r"LegalRelationalAstPreservation\.Instance[a-f0-9]{64}",instance), "non-modal list use")
+    name = "apply"+instance.split("Instance")[-1]
+    gate,action = _guard_consequence(template,"i")
+    term = "fun cat live gate => h x ⟨⟨cat, live⟩, gate⟩" if p[2]=="gate" else "fun cat live _ => h x ⟨cat, live⟩"
+    return "USCodeScoped."+name, (f"theorem {name} (i : Interpretation E A) (t : Nat) "
+        f"(h : {instance}.formula_0 i t) (x : E) : uses i x t {gate} {action} :=\n  {term}\n")
+
+
+def _opposition_inputs(rule, assignment):
+    labels = rule["markers"]
+    key = rule["head"]
+    require(all(re.fullmatch(r"HeadMarker|GroupMarker|Item(?:0|[1-9]\d?)|D[a-f0-9]{64}",k) for k in labels)
+            and all(type(v) is bool for v in assignment.values()),"unsafe class values")
+    # In this fragment the body must not contain a second marker for the head.
+    require([k for k,v in labels.items() if v==labels[key]]==[key],"recursive head needs an explicit binding")
+    names = sorted(k for k,v in labels.items() if k!=key and assignment[v])
+    return {"instance":rule["instance"],"kind":rule["kind"],"head":key,"positive":names}
+
+
+def _response_proof(mode, lhs, rhs):
+    """Compile the actual library formulas. A conflict must include a model for each side."""
+    label = "Witness"+sha(wire([mode,lhs,rhs]))
+    terms = []
+    for rule in (lhs,rhs):
+        prefix = "LegalNativeAstPreservation" if rule["kind"]=="single" else "LegalRelationalAstPreservation"
+        require(re.fullmatch(re.escape(prefix)+r"\.Instance[a-f0-9]{64}",rule["instance"]), "unsafe Lean namespace")
+        view = "unary" if rule["kind"]=="single" else "listed"
+        atom = json.dumps(rule["head"])+" "+json.dumps(rule["positive"])
+        terms.append((rule["instance"]+".formula_0 ("+view+" "+atom+" b) 0",view))
+    lines = ["namespace "+label,"def l (b : Bool) : Prop := "+terms[0][0],
+             "def r (b : Bool) : Prop := "+terms[1][0]]
+    conflict = mode=="opposite"
+    bit = "true" if mode=="coexist_present" else "false"
+    claim = "l true ∧ r false ∧ ∀ b, ¬ (l b ∧ r b)" if conflict else f"l {bit} ∧ r {bit}"
+    lines += ["theorem verified : "+claim+" := by"]
+    sides = (("l",0,True),("l",0,False),("r",1,True),("r",1,False)) if conflict else (("l",0,True),("r",1,True))
+    lines.append("  refine opposed (p := l) (q := r) ?_ ?_ ?_ ?_" if conflict else "  constructor")
+    for role,i,truth in sides:
+        lines.extend(["  · intro x","    cases x"] if truth else [
+            "  · intro h","    have obs := h ()","    revert obs"])
+        view = terms[i][1]
+        lines.extend(["    unfold "+view+(" LegalNativeAstPreservation.membership" if view=="unary" else ""), "    decide"])
+    lines += ["end "+label]
+    return "USCodeScoped."+label+".verified","\n".join(lines)+"\n"
+
+
+def _scoped_pairs(groups, rules, emit, counts):
+    from itertools import combinations, product
+    from . import legal_relational_contrast as contrast
+
+    for keys in groups:
+        for x,y in combinations(sorted(keys),2):
+            if all(rules[k][0]["kind"]=="single" for k in (x,y)):
+                continue
+            counts["physical_pairs"] += 1
+            for a,b in product(rules[x],rules[y]):
+                counts["pairs"] += 1
+                profiles = contrast.definition_responses(a,b)
+                for profile,evidence in profiles.items():
+                    witnesses = evidence["witnesses"]
+                    proofs = {}
+                    for case in ("left_forces_present","right_forces_present","coexist_present","coexist_absent"):
+                        if case not in witnesses:
+                            continue
+                        left,right = (b,a) if case=="right_forces_present" else (a,b)
+                        order = ["right","left"] if left is b else ["left","right"]
+                        assignment = witnesses[case]
+                        if profile=="occurrence":
+                            def local(row):
+                                return {v:assignment[sha(wire([row["source"],v]))]
+                                    for v in row["markers"].values() if v!=row["markers"][row["head"]]}
+                            one,two = local(left),local(right)
+                        else:
+                            one=two=assignment
+                        l,r = _opposition_inputs(left,one),_opposition_inputs(right,two)
+                        kind = case if case.startswith("coexist") else "opposite"
+                        proofs[case] = {"target":emit(*_response_proof(kind,l,r)),"order":order,
+                                        "first":l,"second":r}
+                    evidence["proofs"] = proofs
+                    counts[profile+":witness_uses"] += len(proofs)
+                    counts[profile+":contexts"] += evidence["contexts"]
+                    for status in ("opposite","coexist","left_infeasible","right_infeasible","active_disagreement"):
+                        counts[profile+":"+status] += bool(evidence["counts"][status])
+                        counts[profile+":"+status+":contexts"] += evidence["counts"][status]
+                yield {"left":[x,a["name"]],"right":[y,b["name"]],"scope":a["scope"],"profiles":profiles,
+                       "both_applicable_established":False,"legal_contradiction_asserted":False,**_LIMITS}
+
+
+def _guard_consequence(template,variable):
+    from . import legal_native_ast_preservation as render
+
+    p = template["program"]
+    outer = template["tdfol"]["native_ast"]
+    body = outer["formula"]
+    require(outer["quantifier"]["value"]=="∀" and outer["variable"]["name"]=="x"
+            and body["operator"]["value"]=="→", "different binder or guard")
+    def denote(node):
+        syntax,_,_ = render._relational_native_syntax({**outer,"formula":node})
+        tag = '(.universal "x" '
+        require(syntax.startswith(tag) and syntax.endswith(")"), "different binder spelling")
+        return "(relDenote "+variable+" "+syntax[len(tag):-1]+' (updateEnvironment emptyEnvironment "x" x) t)'
+    action = denote(body["right"])
+    premise = body["left"]
+    gate = "True"
+    if p[2]=="gate":
+        require(p[0]=="qualified" and premise["operator"]["value"]=="∧","different premise")
+        gate = denote(premise["right"])
+        premise = premise["left"]
+    require(premise["operator"]["value"]=="∧" and premise["left"]["name"]=="CategoryMarker"
+            and premise["right"]["name"]=="AppliesMarker","missing category guard")
+    return gate,action
+
+
+
+def _compose_scoped(rule, target, *, blocked):
+    """Instantiate a checked head rule and a checked action rule with separate interpretations."""
+    definition, _ = _class_step(rule)
+    symbol, body = _member_term(rule)
+    require(blocked==(rule["operator"]=="exclusion"), "definition polarity changed")
+    # The declaration and rule may use different entity predicates and different agent types.
+    prefix = ("LegalNativeAstPreservation." if rule["kind"]=="single" else "")
+    left = rule["instance"]
+    mode = "single" if target is None else "list"
+    label = "step"+sha(wire([definition,mode,blocked, None if blocked or target is None else target["index"]]))
+    lines = [f"theorem {label} {{D : Type}} (i : {prefix}Interpretation E D) (x : E) (t : Nat)",
+             f"    (definition : {left}.formula_0 i t) (premise : {body})"]
+    membership = f"({definition} i t definition x premise)"
+    if target is None:
+        lines += [f"    (c : Context E) (identification : c.category x t ↔ {symbol})"]
+        if blocked:
+            lines += ["    : ¬ c.category x t :=", "  blockSentence x _ identification "+membership]
+        else:
+            lines += ["    {piece : Part} {r : Reading} {e : E} {mapping : Part → Reading → Context E → Prop}",
+                      "    (selected : Routed piece r c e t mapping) (live : c.applies x t) : content c x t r :=",
+                      "  inSentence x _ identification "+membership+" selected live"]
+    else:
+        lines += ["    (j : Interpretation E A)",
+                  f'    (identification : j.atom "CategoryMarker" [x] t ↔ {symbol})']
+        if blocked:
+            lines += ['    : ¬ j.atom "CategoryMarker" [x] t :=', "  blockUse j x t _ identification "+membership]
+        else:
+            gate, action = _guard_consequence(target,"j")
+            trigger,_ = _activate_step(target)
+            lines += [f'    (norm : {target["instance"]}.formula_0 j t)',
+                      f'    (live : j.atom "AppliesMarker" [x] t) (gate : {gate}) : {action} :=',
+                      f'  connect j x t _ _ _ identification {membership} ({trigger} j t norm x) live gate']
+    return "USCodeScoped."+label,"\n".join(lines)+"\n"
+
+
+
+def _activation_pairs(rules, uses, records, emit, counts):
+    """Cross only per-mode readings. No inference without positive classification and all guards."""
+    catalog = {v["index"]:v for v in records.values()}
+    seen = set()
+    for occurrence in uses:
+        match = occurrence["reference"]
+        target = match["definition"]
+        is_list = occurrence["kind"]=="list"
+        old = bool(match["readings"])
+        symbol = rules[target][0]["kind"] if target in rules else None
+        origin = "list" if is_list else "single"
+        family = origin+":"+("single" if old else symbol or "unavailable")
+        counts["nominations:"+family] += 1
+        state, proposed = None, []
+        if not occurrence["readings"]:
+            state = "unsupported_polarity"
+        elif not is_list and old:
+            state = "retained_in_prior_ledger"
+        elif symbol is None:
+            require(not old, "lost single definition")
+            state = "no_reading"
+        else:
+            require(old==(symbol=="single"), "overwritten earlier result")
+            state = "conditional_only"
+            seen.add((origin,occurrence["rule_id"]))
+            counts["conditional_negative_subject"] += match["article"]=="No"
+            counts["conditional_with_flags"] += bool(occurrence["flags"])
+            for classification in rules[target]:
+                name,code = _class_step(classification)
+                if code is not None:
+                    emit(name,code)
+                require(classification["scope"]==match["frame"], "scope mismatch")
+                negative = classification["operator"]=="exclusion"
+                for choice in occurrence["choices"]:
+                    require(choice["name"] in occurrence["readings"], "different modal alternative")
+                    step = None
+                    if is_list:
+                        instance = catalog[choice["index"]]
+                        require(instance["program"][3]==choice["name"], "changed list cue")
+                        step = emit(*_activate_step(instance))
+                    bridge = "USCodeScoped."+(
+                        ("blockUse" if negative else "connect") if is_list else
+                        ("blockSentence" if negative else "inSentence"))
+                    counts["exclusion_uses" if negative else "positive_uses"] += 1
+                    checked = emit(*_compose_scoped(classification,instance if is_list else None,blocked=negative))
+                    proposed.append({"theorem":checked,"classification":name,"reading":classification["name"],
+                        "definition_graph":classification["graph"],"choice":choice,"bridge":bridge,
+                        "application":None if negative else step,
+                        "result":"excludes_category" if negative else "guarded_consequence",
+                        "requires_exact_category_equivalence":True,
+                        "requires_live_guard":not negative,
+                        "requires_external_gate":bool(is_list and not negative and instance["program"][2]=="gate")})
+            counts["interpretation_pairs:"+family] += len(proposed)
+        counts["status:"+state] += 1
+        yield dict(occurrence,status=state,applications=proposed)
+    counts["distinct_conditional_rule_locations"] = len(seen)
+
+
+def _scoped_proofs(material, records):
+    rules,compared,uses,counts = material
+    emitted = {}
+    def emit(name,code):
+        require(code and name.startswith("USCodeScoped.") and emitted.setdefault(name,code)==code,
+                "conflicting proof declarations")
+        return name
+    pairs = list(_scoped_pairs(compared,rules,emit,counts))
+    counts["distinct_witnesses"] = len(emitted)
+    applications = list(_activation_pairs(rules,uses,records,emit,counts))
+    counts["classification_steps"] = sum(k.startswith("USCodeScoped.classify") for k in emitted)
+    counts["list_use_steps"] = sum(k.startswith("USCodeScoped.apply") for k in emitted)
+    counts["compositions"] = sum(k.startswith("USCodeScoped.step") for k in emitted)
+    names = ["USCodeScoped."+n for n in re.findall(r"^theorem (\w+)",_SCOPED_LOGIC,re.M)]+list(emitted)
+    require(len(set(names))==len(names) and len(applications)==counts["nominations"]
+            and len(pairs)==counts["pairs"],"incomplete theorem roster")
+    code = (_SCOPED_LOGIC+"\n".join(emitted.values())+"\nend USCodeScoped\n"+
+            "".join("#print axioms "+n+"\n" for n in names))
+    files = {"scoped.jsonl":b"".join(wire(r) for key in sorted(rules) for r in rules[key]),
+             "pairs.jsonl":b"".join(map(wire,pairs)), "uses.jsonl":b"".join(map(wire,applications))}
+    return code,dict.fromkeys(names,"USCodeScoped.lean"),files,counts
+
+
+def prove_scoped_uses(*, inventory, crosswalk, graphs, graphs_sha256, list_graphs, list_graphs_sha256, navigation, out, **compiled):
+    """Reopen both source families and check coexisting and opposite models against the compiled predicates."""
+    from . import legal_relational_contrast as contrast, corpus_index as index
+    iv = u.open_inventory(inventory,manifest_sha256=compiled["inventory_sha256"])
+    u.open_crosswalk(crosswalk,inventory_sha256=compiled["inventory_sha256"],crosswalk_sha256=compiled["crosswalk_sha256"])
+    checked,modules,exe,records,_,links = local_list_corpus(**compiled)
+    require(checked["source_archive"]==iv["archive_sha256"], "different corpus release")
+    material = _scoped_material(graphs,list_graphs,navigation,graphs_sha256=graphs_sha256,
+                     list_graphs_sha256=list_graphs_sha256,compiled=compiled,templates=records,links=links,out=out)
+    code,paths,files,counts = _scoped_proofs(material,records)
+    out.mkdir(parents=True,exist_ok=False)
+    digests = {}
+    for name,bits in files.items():
+        (out/name).write_bytes(bits)
+        digests[name] = sha(bits)
+    result = _import_local(modules, code, paths, executable=exe, binaries=checked["binaries"],
+                           module="USCodeScoped", out=out)
+    u._stage_checked_files(out,digests,keep=False)
+    receipt = {"schema":_USLM_SCOPED, "graphs_sha256":graphs_sha256,"list_graphs_sha256":list_graphs_sha256,
+               **{k:val for k,val in compiled.items() if k.endswith("_sha256") or k=="toolchain"},
+               "source_archive":checked["source_archive"],"counts":counts,"files":digests,
+               "scope":"Each comparison fixes a shared category, one object and time. Other predicates are"
+                       " provision-local or shared by exact operand identity within the proposed frame."
+                       " Counts by Boolean enumeration. Selected models checked against the original Lean formulas."
+                       " Rule applications are conditional compositions of the named lemmas. No application to a real case.",
+               "producer":file_sha(Path(__file__)),
+               "dependencies":{m.__name__:file_sha(Path(m.__file__)) for m in (u,index,contrast)},
+               **result, **_LIMITS}
+    (out/"receipt.json").write_bytes(wire(receipt))
+    return receipt

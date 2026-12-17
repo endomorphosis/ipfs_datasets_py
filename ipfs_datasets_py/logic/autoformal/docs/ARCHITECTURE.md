@@ -2,6 +2,12 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_definitions.prove_scoped_uses` reconnects single and numbered
+definitions to their original templates. The [two comparisons](guides/uscode_source_coordinates.md#scoped-comparisons-and-rule-applications)
+in `legal_relational_contrast.definition_responses` vary only the identity
+of the non-head predicates. Each conditional application preserves the
+guard, reading, exclusion direction and category equivalence.
+
 [Numbered clause graphs](guides/uscode_source_coordinates.md#source-graphs-for-numbered-clauses)
 combine `Context.bind`, the local `corpus_graph` snapshot and the compiled
 list readback. Each occurrence belongs to its own source version.

@@ -586,6 +586,11 @@ def release_main(argv: list[str]) -> int:
         qs.add_argument("--"+name,type=Path,required=True)
         qs.add_argument("--"+name+"-sha256",required=True)
     qs.add_argument("--out",type=Path,required=True)
+    uses = commands.add_parser("list-uses", help="check scoped term support and conditional rule applications")
+    coordinated_inputs(uses,compiled=True)
+    for name in ("graphs", "list-graphs"):
+        uses.add_argument("--"+name,type=Path,required=True)
+        uses.add_argument("--"+name+"-sha256",required=True)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1065,6 +1070,17 @@ def release_main(argv: list[str]) -> int:
                 result = corpus_index.compare_uslm_quotations(out=args.out, **options)
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"manifest.json"),"counts":result["counts"]}))
                 return 0
+        if args.command == "list-uses":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as definitions
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=12400,
+                                        child_process_slots=2,timeout=180):
+                result = definitions.prove_scoped_uses(graphs=args.graphs,graphs_sha256=args.graphs_sha256,
+                     list_graphs=args.list_graphs,list_graphs_sha256=args.list_graphs_sha256,
+                     coordinated=args.coordinated,coordinated_sha256=args.coordinated_sha256,
+                     out=args.out,**coordinated_options())
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"counts":result["counts"],
+                        "passed":result["passed"],"axiom_reports":result["axiom_reports"]}))
+                return int(not result["passed"])
     raise ValueError("unknown release command")
 
 

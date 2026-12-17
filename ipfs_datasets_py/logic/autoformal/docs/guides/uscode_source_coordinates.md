@@ -808,6 +808,66 @@ sequences. Of 1,389 definition introductions matched with this profile,
 also have an ordered current crosswalk to one current parent. Reused text
 can occur in notes or differ in legal effect across editions.
 
+## Scoped comparisons and rule applications
+
+Use the same local build, graph pins and ordered bindings as above.
+
+```bash
+"${usc[@]}" list-uses "${coord[@]}" "${graphs[@]}" "${listgraphs[@]}" --out "$OUT/list-uses"
+```
+
+`scoped.jsonl` contains all 17,214 list definition readings and 624
+single-block readings needed for comparisons or applications. Match an
+exact head in a candidate enclosing frame and keep both physical records.
+`pairs.jsonl` covers 237 definitions in 115 repeated groups, 123 physical
+pairs and 669 pairs of interpretations. Of these readings, 387 compare
+two lists and 282 compare a list to a single block. The earlier 46
+single-block comparisons stay separate.
+
+Fix one object and time. For each context (an assignment to all other
+predicates), vary the truth of the head. A reading may force membership,
+force nonmembership, leave both possible, or have no model. Count opposition
+only if each rule has a model and they force contrary answers. An inactive
+implication never supplies a negative answer. Count coexistence when there
+is at least one common answer. No reviewer, training label or presumption
+of exclusivity enters these checks.
+
+| Operand identity within the hypothetical frame | Contexts | Opposed | Compatible | Infeasible |
+| --- | ---: | ---: | ---: | ---: |
+| Separate by provision | 48,396 | 12,295 | 36,101 | 0 |
+| Shared exact phrases or ordered groups | 48,332 | 12,259 | 36,073 | 0 |
+
+Four pairs share a non-head operand across provisions. With either mapping,
+all 669 pairs have a compatible context and 654 also have an opposing
+context. Counts are exhaustive in the stated unary Boolean fragment, up to
+12 other symbols. They describe a space of assumptions and give no
+frequency estimate for real cases. For each witnessed direction of conflict
+and each common answer, follow `proofs` to its ordered pair of original
+formulas and fixed inputs. Lean checks one witness per populated class.
+There are 4,096 witness references to 1,467 distinct declarations.
+The Python counts cover the remaining assignments.
+
+`uses.jsonl` retains all 11,529 reference nominations. Of these, 4,972
+already had a single-block ledger, 4,619 have no definition reading and
+two lack supported polarity. The other 1,936 nominations concern 1,853
+rule locations. This includes 420 single rules pointing to lists, 1,365
+list rules pointing to single definitions and 151 list-to-list references.
+Keep the 1,759 flagged nominations and the 33 negative subjects visible.
+The 8,763 combinations include 276 exclusion conclusions and 8,487
+conditional consequences. A positive use needs the definition, a body
+witness, the exact category identification, the selected rule and a live
+guard. A separate gate must also hold for gated conditions. Exclusion blocks
+this category and says nothing about the opposite normative outcome.
+The single-block theorem quantifies over the selected routed reading.
+
+The full `USCodeScoped` build checks 6,118 empty axiom reports, including
+4,315 shared compositions, with the original two interpretation types.
+The first probe failed to decide some formula instances. A second
+compiled with four dependencies on `propext` and was rejected. Rendering
+the original guarded formula directly fixed that issue. The final probes
+checked 133 and 32 declarations. The build does not establish that these
+hypotheses actually govern the same case. No repair is applied to source.
+
 ## Explicit cache transport profile
 
 The explicit cache transport profile is installed with the same source bytes tested in immutable private candidate copies. The [candidate qualification](../../../../../workspace/test-logs/federal-corpus-audits/coordinate-cache-20261020-01/candidate-validation-retry/qualification.json) records **36 passed cases / 108 passed phases** and 75 hash-checked sealed files, with original source/native/storage release. Its receipt remains explicitly candidate-only: installation binds those tested byte identities, without claiming a separate runtime test of the installed checkout. The earlier 31-case qualification below covers the supplied-text inventory and replay API.
