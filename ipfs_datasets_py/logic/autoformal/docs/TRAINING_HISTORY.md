@@ -250,6 +250,26 @@ The historical training, initial telemetry failure and checker preparation
 failure remain attached to their original run. No migrated checkpoint,
 new training or v7 native result is claimed here.
 
+### Current Lean proof length and cache replay
+
+Local Lean 4.34.1 verified both strategies on an authored training clause
+and a separately authored held-out clause. The two checked training
+submissions used 18 and 50 proof bytes, including their supplemental
+proofs. One expected-reward update raised the shorter strategy's
+probability from 0.50000 to 0.50366. Held-out expected reward moved from
+0.96809 to 0.96819. These are fixed proof recipes on fictional clauses.
+
+A separate same-obligation experiment obtained two checked proofs with
+16 and 47 proof bytes. Learning from the reopened cache raised the shorter
+recipe's probability to 0.50356 and made zero additional Lean calls.
+Swapped bodies, reused source identities, stale feedback and held-out
+feedback remained ineligible. The setup attempt stopped before
+compilation on a shared scheduler capacity mismatch and an outdated
+fixture file pin. The passing run used a dedicated one-child test
+scheduler and the checked current fixture bytes.
+
+[Local proof and replay evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/current-verified-proof-feedback-9apSqzFI/verified-proof-length-and-replay.json)
+
 ## Local structured provider-policy recovery qualification — 2026-11-28
 
 The existing supervisor's `codexErrorInfo: "cyberPolicy"` classification passed 103 owning unit/CLI tests and 191 subtests. Seven new adversarial methods plus one CLI method retain refused-operation aliases, historical holds, evidence, counters, unknown-cleanup scope, and goal/resource restrictions; unrelated provider errors keep their existing treatment. All original test methods were retained. The failed baseline (16 assertions and two missing-hold index errors) remains preserved at /tmp/legal-policy-stop-recovery-7n41wzei/red-structured-policy-qualification.json. Final evidence: [local qualification](/tmp/legal-policy-stop-recovery-7n41wzei/green-cli-structured-policy-qualification.json).

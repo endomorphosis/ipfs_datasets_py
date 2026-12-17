@@ -83,7 +83,7 @@ LEGAL_IR_HISTORICAL_HAMMER_EXECUTION_RESULT_SCHEMA_VERSION = (
 
 # This fixed profile versions the authority-validation contract, independently
 # of preserved transport schemas and historical receipt/source identities.
-LEGAL_IR_HISTORICAL_HAMMER_AUTHORITY_PROFILE = "strict-proof-boolean-authority-v5"
+LEGAL_IR_HISTORICAL_HAMMER_AUTHORITY_PROFILE = "strict-proof-boolean-authority-v6"
 
 
 CANONICAL_HISTORICAL_CYCLE_FILE_COUNT = 115
@@ -1664,6 +1664,8 @@ class HistoricalHammerProofFeedbackReplay:
                     _classify_result(actual, candidate=candidate, context=context) != ReplayFailureClass.NONE
                     or raw.backend != actual.backend
                     or raw.checker != actual.checker
+                    or raw.proof_receipt_id != actual.proof_receipt_id
+                    or raw.reconstruction_receipt_id != actual.reconstruction_receipt_id
                 ):
                     raise _HistoricalHammerRouteBindingError("executor proof disagrees with attached route")
             return raw

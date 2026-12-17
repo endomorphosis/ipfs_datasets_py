@@ -198,6 +198,10 @@ def test_historical_replay_binds_verified_route_before_cache_and_feedback(tmp_pa
     def executor(candidate, context):
         calls.append(candidate.content_address)
         if transport == "wrapped-route":
+            if damage == "matching":
+                return ReplayExecutorResult.from_route_result(
+                    route, candidate=candidate, context=context, trust_root_id="lean-kernel-current",
+                )
             return _fresh(candidate, context, route_result=route, trust_root_id="lean-kernel-current")
         return route
 
@@ -599,8 +603,10 @@ def test_mutated_executor_authority_is_rechecked_before_cache_or_feedback(tmp_pa
 
 @pytest.mark.parametrize("legacy_profile", [None, "strict-proof-boolean-authority-v2",
                                             "strict-proof-boolean-authority-v3",
-                                            "strict-proof-boolean-authority-v4"],
-                         ids=["pre-strict", "v2-flattened-aliases", "v3-unbound-route", "v4-unchecked-wrapper"])
+                                            "strict-proof-boolean-authority-v4",
+                                            "strict-proof-boolean-authority-v5"],
+                         ids=["pre-strict", "v2-flattened-aliases", "v3-unbound-route",
+                              "v4-unchecked-wrapper", "v5-unbound-receipt-ids"])
 def test_legacy_cache_cannot_supply_current_training_feedback(tmp_path, legacy_profile):
     # The historical positive envelope cannot recover omitted authority evidence.
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_proof_feedback_replay as owner
@@ -642,8 +648,15 @@ def test_legacy_cache_cannot_supply_current_training_feedback(tmp_path, legacy_p
         coordinator._context(candidate, legacy_key),
         execution_fingerprint=legacy_fingerprint,
     )
-    # Every field is now an ordinary boolean, exactly as after old coercion.
-    coordinator.cache.put(legacy_key, _fresh(candidate, legacy_context))
+    # Old cache entries project the wrapper and omit the original route.
+    archived = _fresh(candidate, legacy_context)
+    if legacy_profile == "strict-proof-boolean-authority-v5":
+        archived = ReplayExecutorResult.from_route_result(
+            _fixture_verified_route(candidate), candidate=candidate, context=legacy_context,
+            trust_root_id="production-root-v3",
+        )
+        archived = replace(archived, proof_receipt_id=archived.reconstruction_receipt_id)
+    coordinator.cache.put(legacy_key, archived)
     legacy_path = coordinator.cache.path_for(legacy_key)
     original_legacy_bytes = legacy_path.read_bytes()
 
@@ -756,22 +769,30 @@ def test_agreeing_executor_mapping_authority_aliases_retain_feedback_and_cache(t
 
 @pytest.mark.parametrize("case", [
     "proved-route", "failed-route", "precheck", "downgrade", "backend", "untyped-route",
+    "proof-receipt-id", "reconstruction-receipt-id",
 ])
 def test_wrapped_proof_agrees_with_attached_route_status(tmp_path, case):
     cycles, _ = _inventory(tmp_path)
 
     def executor(candidate, context):
         route = _fixture_verified_route(candidate)
+        canonical = ReplayExecutorResult.from_route_result(
+            route, candidate=candidate, context=context, trust_root_id="lean-kernel-current",
+        )
         if case == "failed-route":
             route = replace(route, status=ProofRouteStatus.THEOREM_FAILED)
         elif case == "precheck":
             route = replace(route, status=ProofRouteStatus.PASSED)
         elif case == "downgrade":
             route = replace(route, trust_level=ProofTrustLevel.BACKEND)
-        wrapped = _fresh(
-            candidate, context, route_result=route, trust_root_id="lean-kernel-current",
-            backend="unrelated" if case == "backend" else "z3",
+        wrapped = replace(
+            canonical, route_result=route,
+            backend="unrelated" if case == "backend" else canonical.backend,
         )
+        if case == "proof-receipt-id":
+            return replace(wrapped, proof_receipt_id=canonical.reconstruction_receipt_id)
+        if case == "reconstruction-receipt-id":
+            return replace(wrapped, reconstruction_receipt_id=canonical.proof_receipt_id)
         if case == "untyped-route":
             return {**wrapped.to_cache_dict(), "route_result": {"status": "failed"}}
         return wrapped

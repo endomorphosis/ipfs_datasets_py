@@ -392,12 +392,13 @@ evidence. Separate checks loaded both historical training records and
 confirmed that v7 withholds reuse. The [experiment history](TRAINING_HISTORY.md#proof-length-and-held-out-generation)
 keeps the original v5 results separate.
 
-Next, run the existing pinned Lean 4.34.1 job under the resource owner.
-It now includes the distinct-source policy comparison and the cold-cache
-comparison. Verify the current proof bindings and zero additional compiler
-calls during cache learning. Both new native cases and managed SQL remain
-unrun in this qualification. The pending statutory worksheets and their
-independent review requirements are unchanged.
+Both selected local Lean 4.34.1 cases now pass. The strategy update
+favored the shorter of two checked submissions. It improved expected
+reward on a separate fictional source where both recipes passed.
+Reopening the proof cache reproduced the length preference without
+invoking Lean during learning. The [local measurements](TRAINING_HISTORY.md#current-lean-proof-length-and-cache-replay)
+record the initial setup failures and resulting proof checks.
+Managed SQL and statutory review remain separate.
 
 ## Lean policy and independent review evidence
 
@@ -627,8 +628,15 @@ statement and formula identity with the goal returned by Hammer. A syntax
 or contract flag cannot prove a generated graph edge. The graph route
 needs the source triple at the exact integer position. Historical replay
 compares positive summaries with their attached typed routes before
-caching. Its current profile is `strict-proof-boolean-authority-v5`.
-Keep older receipts with the sources and profiles that produced them.
+caching. Under `strict-proof-boolean-authority-v6`, both receipt IDs must
+match the IDs derived from that route. The v6 fingerprint keeps earlier
+cache entries outside current replay. Keep older receipts with the
+sources and profiles that produced them.
+
+Two substituted receipt IDs and a pre-fix cache hit reproduced before
+the change. The corrected replay, feedback and trainer selection passed
+693 cases. Positive controls still emit the checked receipt pair and
+reuse it under the current profile.
 
 For LIR-20 and LIR-21, admission checks the same split snapshot used
 to rank a query. The release check compares both the outer viewer row ID

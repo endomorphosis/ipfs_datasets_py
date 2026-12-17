@@ -207,9 +207,10 @@ with the source triple. Deterministic attestations require literal
 booleans. When an executor attaches a route to a positive wrapper,
 [historical replay](../../../optimizers/logic_theorem_optimizer/legal_ir_proof_feedback_replay.py)
 derives a second result from the reconstruction and checks the trust
-policy, backend and checker before saving the wrapper. Wrapper receipt
-IDs remain distinct from reconstruction IDs. The new cache profile
-excludes older summaries that omitted the live route.
+policy, backend, checker and both receipt IDs before saving the wrapper.
+The proof ID binds the selected obligation and reconstruction receipt.
+The v6 authority profile gives newly validated outcomes separate cache
+keys. Earlier entries remain readable under their original keys.
 
 The [release coordinator](../legal_release_coordinator_v1.py) compares
 canonical reviewed source-version bytes. A nonblank packaged scope
