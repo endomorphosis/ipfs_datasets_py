@@ -634,7 +634,8 @@ def _consume_reviewed_contexts(binding, training_rows, *, split_manifest,
     _check_rich_source_replay(bound, bound_component_inputs, expected_bound_component_inputs_sha256,
                               committed_sha256)
     replay = {"bound_component_inputs": bound_component_inputs} if committed_sha256 is not None else {}
-    _require(callable(consumer), "explicit rich-context consumer required")
+    _require(callable(consumer) or (consumer is None and _allow_empty_selection),
+             "explicit rich-context consumer required")
     _require(type(max_context_bytes) is int and 1 <= max_context_bytes <= MAX_REVIEWED_CONTEXT_BYTES,
              "bounded complete context byte allowance required")
     pins = implementation_pin()
@@ -664,8 +665,8 @@ def _consume_reviewed_contexts(binding, training_rows, *, split_manifest,
         _require(enrolled is not None, "query source differs from enrolled split source")
         bound._check_split_example_source(enrolled, query["source_text"], manifest.metadata, reviewed=True)
 
-    def construct(rows):
-        # Only the existing consumer supplies these detached, revalidated rows.
+    def construct(rows, receipt=None):
+        # Reviewed rows are detached and authenticated before construction.
         if heldout_evaluation is not None:
             training_dependency_manifest_sha256 = _require_disjoint_heldout_review(
                 heldout_evaluation, admission_inputs, rows, queries, manifest, _admission_version=_admission_version,
@@ -722,8 +723,9 @@ def _consume_reviewed_contexts(binding, training_rows, *, split_manifest,
             raw = bound._preflight(context)
             _require(len(raw) <= max_context_bytes, "complete rich context exceeds byte allowance; truncation refused")
             result.append(context)
-        receipt = validate_binding(binding, training_rows, split_manifest=split_manifest,
-            admission_inputs=admission_inputs, exposure_records=exposure_records, **replay)
+        if receipt is None:
+            receipt = validate_binding(binding, training_rows, split_manifest=split_manifest,
+                admission_inputs=admission_inputs, exposure_records=exposure_records, **replay)
         _require(receipt["status"] == "ready", "present reviewed training admission is blocked")
         _require(receipt.get("bound_component_inputs_sha256") == committed_sha256,
                  "replayed bound component commitment differs from TRAIN binding")
@@ -742,7 +744,8 @@ def _consume_reviewed_contexts(binding, training_rows, *, split_manifest,
             payload.update(heldout_dependency_group_sha256=heldout_evaluation["dependency_group_sha256"],
                            training_dependency_manifest_sha256=training_dependency_manifest_sha256)
         try:
-            return consumer(json.loads(bound._preflight(payload)))
+            detached = json.loads(bound._preflight(payload))
+            return detached if consumer is None else consumer(detached)
         finally:
             if replay:
                 _check_rich_source_replay(bound, bound_component_inputs, expected_bound_component_inputs_sha256,
@@ -750,6 +753,18 @@ def _consume_reviewed_contexts(binding, training_rows, *, split_manifest,
             for guard, value, label in zip(guards, originals, ("queries", "retrieval selections")):
                 bound._check(guard, value, label)
             _require(pins == implementation_pin(), "rich-context implementation changed during dispatch")
+
+    if consumer is None:
+        # The aggregate owner supplies a detached snapshot and fences its
+        # complete inputs before and after this callback-free calculation.
+        receipt = validate_binding(binding, training_rows, split_manifest=split_manifest,
+            admission_inputs=admission_inputs, exposure_records=exposure_records, **replay)
+        if receipt["status"] != "ready":
+            raise bound.SourceSpanConsumerBindingError(
+                "reviewed source-span consumer batch is blocked", receipt=receipt)
+        rows = json.loads(binding._rows_json)
+        bound._check(binding._guards[0], rows, "detached complete reviewed consumer rows")
+        return construct(rows, receipt)
 
     return consume_binding(binding, training_rows,
         split_manifest=split_manifest, admission_inputs=admission_inputs,
@@ -1332,11 +1347,22 @@ def consume_reviewed_contexts_v4(*, schema, components, split_manifest, query_ro
     full TRAIN union must equal the frozen heldout population when supplied.
     Replays and aggregate byte checks bracket the one external callback.
     """
+    _require(callable(consumer), "explicit aggregate context consumer required")
+    return _prepare_reviewed_contexts_v4(schema=schema, components=components, split_manifest=split_manifest,
+        query_rows=query_rows, retrieval_rows=retrieval_rows,
+        expected_query_rows_sha256=expected_query_rows_sha256,
+        expected_retrieval_rows_sha256=expected_retrieval_rows_sha256,
+        heldout_evaluation=heldout_evaluation, max_context_bytes=max_context_bytes, _consumer=consumer)
+
+
+def _prepare_reviewed_contexts_v4(*, schema, components, split_manifest, query_rows, retrieval_rows,
+        expected_query_rows_sha256, expected_retrieval_rows_sha256,
+        heldout_evaluation=None, max_context_bytes=262144, _consumer=None):
+    """Build current aggregate DATA, bracketing the public callback if supplied."""
     import json
     from . import legal_span_consumer_binding as bound
     _require(type(schema) is str and schema == AGGREGATE_CONTEXT_V4_SCHEMA,
              "explicit V4 aggregate context schema required")
-    _require(callable(consumer), "explicit aggregate context consumer required")
     _require(type(max_context_bytes) is int and 1 <= max_context_bytes <= MAX_REVIEWED_CONTEXT_BYTES,
              "bounded complete aggregate context byte allowance required")
     _require(type(components) is list and 1 <= len(components) <= 32,
@@ -1410,19 +1436,19 @@ def consume_reviewed_contexts_v4(*, schema, components, split_manifest, query_ro
     def replay():
         fence()
         payloads = []
-        for item in components:
+        for current, item in zip(components, frozen["components"], strict=True):
             identity = item["admission_id"]
             local_rows = item["training_rows"]
             local_selections = [{"id": selection["id"], "source_sha256": selection["source_sha256"],
                 "index_sha256": bound._guard(local_rows).sha256,
                 "retrieved_ids": [ref["id"] for ref in selection["retrieved_refs"]
                                   if ref["admission_id"] == identity]} for selection in selections]
-            payload = _consume_reviewed_contexts(item["binding"], local_rows,
-                split_manifest=split_manifest, admission_inputs=item["admission_inputs"],
+            payload = _consume_reviewed_contexts(current["binding"], local_rows,
+                split_manifest=frozen["split_manifest"], admission_inputs=item["admission_inputs"],
                 exposure_records=item["exposure_records"], query_rows=queries, retrieval_rows=local_selections,
                 expected_query_rows_sha256=bound._guard(queries).sha256,
                 expected_retrieval_rows_sha256=bound._guard(local_selections).sha256,
-                consumer=lambda value: value, heldout_evaluation=heldout_evaluation,
+                consumer=None, heldout_evaluation=frozen["heldout_evaluation"],
                 _admission_version="v3", _aggregate_training_ids=all_ids, _allow_empty_selection=True,
                 max_context_bytes=max_context_bytes, **{key: item[key] for key in source_fields if key in item})
             payloads.append((identity, payload))
@@ -1453,22 +1479,25 @@ def consume_reviewed_contexts_v4(*, schema, components, split_manifest, query_ro
             training_admission_inputs_sha256=bound._guard([
                 {"admission_id": item["admission_id"],
                  "admission_inputs_sha256": bound.reviewed_admission_inputs_sha256(item["admission_inputs"])}
-                for item in components]).sha256,
+                for item in frozen["components"]]).sha256,
             examples_are_complete=True, query_target_access=False, inference_context_permission_verified=False,
             legal_applicability_established=False, proof_authority=False, corpus_admitted=False,
             training_executed=False, ranking_authenticated=False)
         if heldout_evaluation is not None:
-            result["heldout_dependency_group_sha256"] = heldout_evaluation["dependency_group_sha256"]
+            result["heldout_dependency_group_sha256"] = frozen["heldout_evaluation"]["dependency_group_sha256"]
         _require(len(bound._preflight(result)) <= RICH_MAX_BYTES,
                  "complete aggregate payload exceeds byte allowance; truncation refused")
         fence()
         return result
 
     payload = replay()
+    raw = bound._preflight(payload)
+    if _consumer is None:
+        return json.loads(raw)
     try:
-        return consumer(json.loads(bound._preflight(payload)))
+        return _consumer(json.loads(raw))
     finally:
-        _require(bound._preflight(replay()) == bound._preflight(payload),
+        _require(bound._preflight(replay()) == raw,
                  "aggregate TRAIN context changed during callback")
 
 
@@ -1531,9 +1560,9 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
         provenance.append(dict(query_id=query["id"], split_sample_id=query["split_sample_id"], endpoint_refs=endpoint_refs))
     context = dict(schema=AGGREGATE_CONTEXT_V4_SCHEMA, components=components, split_manifest=manifest,
         query_rows=queries, retrieval_rows=selections)
-    payload = consume_reviewed_contexts_v4(**context,
+    payload = _prepare_reviewed_contexts_v4(**context,
         expected_query_rows_sha256=bound._guard(queries).sha256,
-        expected_retrieval_rows_sha256=bound._guard(selections).sha256, consumer=lambda value: value)
+        expected_retrieval_rows_sha256=bound._guard(selections).sha256)
     _require(admission.norm._snapshot(original)[1] == input_sha
              and admission.norm._snapshot(frozen)[1] == input_sha,
              "ranked aggregate inputs changed during preparation")

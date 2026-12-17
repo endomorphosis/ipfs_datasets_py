@@ -1268,14 +1268,19 @@ def aggregate_v4_software_case(monkeypatch):
         query_rows=[query], retrieval_rows=selections, chosen=chosen, torch_attempts=attempted)
 
 
-def _consume_aggregate_v4_software(case, consumer, **overrides):
+def _aggregate_v4_software_inputs(case):
     options = {name: case[name] for name in (
         "components", "split_manifest", "query_rows", "retrieval_rows")}
     options.update(schema=structured.AGGREGATE_CONTEXT_V4_SCHEMA,
         expected_query_rows_sha256=case["helper"].digest(options["query_rows"]),
-        expected_retrieval_rows_sha256=case["helper"].digest(options["retrieval_rows"]), consumer=consumer)
+        expected_retrieval_rows_sha256=case["helper"].digest(options["retrieval_rows"]))
+    return options
+
+
+def _consume_aggregate_v4_software(case, consumer, **overrides):
+    options = _aggregate_v4_software_inputs(case)
     options.update(overrides)
-    return structured.consume_reviewed_contexts_v4(**options)
+    return structured.consume_reviewed_contexts_v4(**options, consumer=consumer)
 
 
 def test_aggregate_v4_keeps_complete_component_custody_without_numerical_execution(aggregate_v4_software_case):
@@ -1310,6 +1315,75 @@ def test_aggregate_v4_keeps_complete_component_custody_without_numerical_executi
     for item in components:
         assert all(item["binding"].receipt()[key] is False for key in (
             "proof_authority", "lean_corpus_authority", "corpus_admitted", "training_executed"))
+
+
+@pytest.mark.parametrize("callback_raises", [False, True], ids=["return", "raise"])
+def test_aggregate_v4_preparation_matches_public_payload_with_one_replay_per_component(
+        aggregate_v4_software_case, monkeypatch, callback_raises):
+    case = aggregate_v4_software_case
+    bound = case["bound"]
+    validate = bound._validate_reviewed_source_span_consumer_binding
+    binding_ids = [id(item["binding"]) for item in case["components"]]
+    replays = []
+
+    def trace_validation(binding, *args, **kwargs):
+        replays.append(id(binding))
+        return validate(binding, *args, **kwargs)
+
+    monkeypatch.setattr(bound, "_validate_reviewed_source_span_consumer_binding", trace_validation)
+    prepared = structured._prepare_reviewed_contexts_v4(**_aggregate_v4_software_inputs(case))
+    assert replays == binding_ids
+    prepared_bytes = bound._preflight(prepared)
+    replays.clear()
+
+    received, sentinel = [], object()
+    failure = RuntimeError("original fixture callback failure")
+
+    def inspect(payload):
+        assert replays == binding_ids
+        assert bound._preflight(payload) == prepared_bytes
+        received.append(payload)
+        payload["rows"][0]["retrieved_refs"][0]["id"] = "fixture:callback-local-selection"
+        if callback_raises:
+            raise failure
+        return sentinel
+
+    if callback_raises:
+        with pytest.raises(RuntimeError) as caught:
+            _consume_aggregate_v4_software(case, inspect)
+        assert caught.value is failure
+    else:
+        assert _consume_aggregate_v4_software(case, inspect) is sentinel
+    assert replays == binding_ids * 2
+    assert len(received) == 1
+    assert bound._preflight(prepared) == prepared_bytes
+    received_bytes = bound._preflight(received[0])
+
+    prepared_row = prepared["rows"][0]
+    prepared_row["retrieved_refs"][0]["id"] = "fixture:detached-selection"
+    prepared_row["examples"][0]["canonical_ir"].clear()
+    assert bound._preflight(received[0]) == received_bytes
+    received_row = received[0]["rows"][0]
+    assert case["retrieval_rows"][0]["retrieved_refs"][0]["id"] == case["chosen"]["id"]
+    assert case["chosen"]["canonical_ir"] == received_row["examples"][0]["canonical_ir"]
+    assert case["torch_attempts"] == []
+
+
+def test_aggregate_v4_preparation_refuses_corrupted_binding_rows(aggregate_v4_software_case):
+    case = aggregate_v4_software_case
+    bound = case["bound"]
+    unselected = case["components"][1]
+    binding = unselected["binding"]
+    original_rows = unselected["training_rows"]
+    original_bytes = bound._preflight(original_rows)
+    assert binding._rows_json == original_bytes
+    corrupted = copy.deepcopy(original_rows)
+    corrupted[0]["source_text"] += " Changed stored source."
+    object.__setattr__(binding, "_rows_json", bound._preflight(corrupted))
+
+    with pytest.raises(ValueError, match="detached complete reviewed consumer rows"):
+        structured._prepare_reviewed_contexts_v4(**_aggregate_v4_software_inputs(case))
+    assert bound._preflight(original_rows) == original_bytes
 
 
 @pytest.mark.parametrize("during_callback", [False, True])

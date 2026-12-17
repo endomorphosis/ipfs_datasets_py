@@ -3759,6 +3759,26 @@ def _aggregate_v4_heldout_case(*, split_overlap=None, defer_heldout_check=False,
     return ch, options, payload
 
 
+def test_aggregate_v4_refuses_callback_change_to_complete_heldout_receipt():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    ch, options, _ = _aggregate_v4_heldout_case()
+    context = options["reviewed_training_context"]
+    heldout = options["binding"].receipt()["heldout_evaluation"]
+    training_ids = tuple(heldout["training_example_ids"])
+    assert len(training_ids) > 1
+
+    def reorder_training_ids(_payload):
+        heldout["training_example_ids"].reverse()
+
+    with pytest.raises(ValueError, match="aggregate context inputs changed during dispatch"):
+        structured.consume_reviewed_contexts_v4(**context,
+            expected_query_rows_sha256=ch.digest(context["query_rows"]),
+            expected_retrieval_rows_sha256=ch.digest(context["retrieval_rows"]),
+            consumer=reorder_training_ids, heldout_evaluation=heldout)
+    assert tuple(heldout["training_example_ids"]) == training_ids[::-1]
+
+
 def test_aggregate_v4_actual_evaluator_dispatches_both_complete_components_and_definitions():
     ch, options, payload = _aggregate_v4_heldout_case()
     calls=[]
@@ -5340,6 +5360,7 @@ def test_reviewed_aggregate_rich_retention_is_historical_metadata_only_and_ignor
     monkeypatch.setattr(fixture["ch"].owner, "validate_reviewed_source_span_consumer_binding_v3", no_live_replay)
     monkeypatch.setattr(fixture["ch"].owner, "consume_reviewed_source_span_binding_v3", no_live_replay)
     monkeypatch.setattr(structured, "consume_reviewed_contexts_v4", no_live_replay)
+    monkeypatch.setattr(structured, "_prepare_reviewed_contexts_v4", no_live_replay)
     monkeypatch.setattr(builtins, "__import__", metadata_only)
     assert _producer_digest(reordered.to_dict()) == _producer_digest(after.to_dict())
     report = _compare_reviewed_retention(before, reordered)

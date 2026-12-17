@@ -1686,10 +1686,10 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
             require(snapshot(inputs["query_rows"]) == [{"id": row["id"], "source_text": row["source_text"]}
                     for row in row_copy] and snapshot(inputs["split_manifest"]) == manifest_copy,
                     "aggregate TRAIN context must bind exact heldout sources and common manifest")
-            payload = structured.consume_reviewed_contexts_v4(**inputs,
+            payload = structured._prepare_reviewed_contexts_v4(**inputs,
                 expected_query_rows_sha256=structured.reviewed_context_inputs_sha256(inputs["query_rows"]),
                 expected_retrieval_rows_sha256=structured.reviewed_context_inputs_sha256(inputs["retrieval_rows"]),
-                consumer=lambda complete: complete, heldout_evaluation=heldout)
+                heldout_evaluation=heldout)
             require(retrieval == {row["id"]: [{"id": example["id"], "content": example}
                     for example in row["examples"]] for row in payload["rows"]},
                     "offered examples differ from complete aggregate TRAIN context")
