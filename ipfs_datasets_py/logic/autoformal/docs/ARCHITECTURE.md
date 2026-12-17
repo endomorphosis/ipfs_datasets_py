@@ -29,11 +29,19 @@ characters in the kernel.
 ## Checked proof strategies
 
 [Checked feedback](../../integration/reasoning/legal_ir_proof_feedback.py)
-assigns a positive proof to the selected sample's partition key. A record
-can carry a valid digest and a consistent TRAIN label for some other key.
-The target checks the selected sample ID against that key and recomputes
-the feedback ID after reading the sample. The primary trainer and auxiliary
-heads both use this check.
+recomputes the selected sample's partition key for both successful proofs
+and negative observations. An otherwise valid counterexample cannot
+borrow a TRAIN key from another sample. The primary trainer and auxiliary
+heads check the current target before using an observation.
+
+For a checked positive, supply `ProofFeedbackVersions` with
+`checked_lean_toolchain_sha256` set to the stable digest of the complete,
+independently selected proof context's `toolchain` mapping. Use
+`stable_digest` on the plain JSON mapping, including native identity
+metadata. Both projection and consumption compare the digest. A version
+label alone cannot identify an executable. Legacy versions with the field
+absent retain their original fingerprints and remain readable. Recheck
+the proof against a selected toolchain before offering new feedback.
 
 [Leanstral](../../modal/leanstral.py) compares two to eight fixed strategy
 IDs. For fresh submissions, `train_leanstral_proof_policy` checks the

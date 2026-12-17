@@ -287,6 +287,22 @@ occurrence. The governing edition, definition choices and independent
 legal reviews remain pending. Keep the original worksheet and producer
 identities when those inputs arrive.
 
+## Bind proof feedback to the current toolchain and split
+
+LIR-22 now requires the complete [checked toolchain identity](ARCHITECTURE.md#checked-proof-strategies)
+when selecting positive feedback. Changing the executable without
+changing the displayed version and omitting the digest both failed
+the new gates. Negative observations must use the selected sample’s
+own partition. Before the change, six fictional records with foreign
+keys reached an auxiliary update.
+
+All 32 focused checks passed, including the cold-cache case that
+rejects a fictional compiler. The combined local software selection
+passed 1,889 cases. One optional Z3 case skipped. Nine installed Lean
+tests and one managed SQL test were outside the selection. The native
+fixture uses the digest of the independently frozen toolchain mapping.
+Its installed-checker variant still needs a separate authorized run.
+
 ## Checked proof feedback and strategy selection
 
 LIR-14, LIR-15 and LIR-22 now connect verified Lean proposals and checked
