@@ -4,6 +4,7 @@ from dataclasses import replace
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 
@@ -299,6 +300,106 @@ def interpreted_effective_calendar(row):
                 lower_inclusive=True,
             )
     return sidecar
+
+
+_WINDOW_END = "effective through 2000-03-01"
+_WINDOW_DEADLINE = "before 2000-03-04"
+_WINDOW_SOURCE = (
+    _EFFECTIVE_NORM + ' Temporal: effective from 2000-02-29; ' + _WINDOW_END
+    + '; "' + _WINDOW_DEADLINE + '".'
+)
+
+
+def effective_window_candidate(source=_WINDOW_SOURCE, identifier="calendar:window"):
+    return calendar.candidate_from_effective_date_prose(source, candidate_id=identifier)
+
+
+def interpreted_effective_window(row):
+    sidecar = interpreted_effective_calendar(row)
+    for formula in sidecar["formulas"]:
+        end = formula.get("effective_through")
+        if end is not None:
+            end.update(date="2000-03-01", date_ordinal=730180,
+                       placement="activation_at_evaluation_origin_before_modality",
+                       upper_inclusive=True)
+    return sidecar
+
+
+@pytest.mark.parametrize(("modal_text", "operator"), [("must", "O"), ("may", "P"), ("must not", "F")])
+def test_effective_window_lowers_bounds_at_the_origin_and_preserves_deadline(modal_text, operator):
+    source = _WINDOW_SOURCE.replace(" must ", " " + modal_text + " ")
+    row = effective_window_candidate(source)
+    sidecar = interpreted_effective_window(row)
+    result = calendar.prepare_canonical_qualified(row, sidecar)
+    assert result["schema"] == calendar.EFFECTIVE_SCHEMA
+    assert result["source_sha256"] == hashlib.sha256(source.encode()).hexdigest()
+    assert result["typed_source_ir"]["statements"][0]["temporal"] == [
+        {"effective_from": "2000-02-29"}, {"effective_through": "2000-03-01"}, _WINDOW_DEADLINE]
+    assert previous.reconstruct_canonical(result["native_projection"], result["reversible_mapping"]) == row["canonical_ir"]
+    lowered = result["lowering_details"]
+    start, = lowered["effective_interpretations"]
+    end, = lowered["effective_through_interpretations"]
+    deadline, = lowered["calendar_interpretations"]
+    assert start["date_ordinal"] == 730179 and end["date_ordinal"] == 730180
+    assert end["source_text"] == _WINDOW_END and end["source_statement_index"] == 0
+    assert end["canonical_temporal_index"] == 2 and end["native_condition_index"] == 2
+    assert deadline["date_ordinal"] == 730183 and deadline["native_condition_index"] == 0
+    body = result["lean_body"]
+    assert "effectiveFromActive_0 t ∧ effectiveThroughActive_0 t" in body
+    assert "t ≤ 730180" in body and "u < 730183" in body
+    assert '"deontic:' + operator + '"' in body
+    assert result["source_semantics_verified"] is result["admitted"] is False
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("date", "2000-02-29"),
+    ("date_ordinal", 730179),
+    ("date_ordinal", True),
+    ("source_text", "effective from 2000-02-29"),
+    ("canonical_temporal_index", 1),
+    ("source_index", 1),
+    ("placement", "witness_date_inside_modality"),
+    ("upper_inclusive", False),
+    ("upper_inclusive", 1),
+])
+def test_effective_window_refuses_missing_or_altered_upper_boundary_evidence(field, value):
+    row = effective_window_candidate()
+    sidecar = interpreted_effective_window(row)
+    declaration = sidecar["formulas"][0]
+    declaration["effective_through"][field] = value
+    with pytest.raises(ValueError, match="explicit effective-through declaration differs"):
+        calendar.prepare_canonical_qualified(row, sidecar)
+
+
+def test_effective_window_gate_blocks_batch_with_uninterpreted_end():
+    window = effective_window_candidate()
+    legacy = effective_calendar_candidate()
+    rows = [
+        {"candidate": window, "interpretation": interpreted_effective_window(window)},
+        {"candidate": legacy, "interpretation": interpreted_effective_calendar(legacy)},
+    ]
+    assert "effective_through" not in rows[1]["interpretation"]["formulas"][0]
+    toolchain = "leanprover/lean4:v4.34.1"
+    preparation = gate.prepare_qualified_legal(rows, toolchain=toolchain)
+    assert preparation.to_dict()["status"] == "prepared"
+    gate.validate_preparation(preparation)
+    assert "LegalCalendar/Candidate0000.lean" in dict(preparation.files)
+    rows[0]["interpretation"]["formulas"][0]["effective_through"] = None
+    blocked = gate.prepare_qualified_legal(rows, toolchain=toolchain)
+    assert blocked.to_dict()["status"] == "blocked"
+    assert all(not name.endswith(".lean") for name, _ in blocked.files)
+
+
+def test_effective_through_only_is_an_origin_guard_without_an_invented_start():
+    row = effective_window_candidate(_EFFECTIVE_NORM + " Temporal: " + _WINDOW_END + ".")
+    sidecar = interpreted_effective_window(row)
+    assert sidecar["formulas"][0]["effective_from"] is None
+    result = calendar.prepare_canonical_qualified(row, sidecar)
+    assert result["lowering_details"]["effective_interpretations"] == []
+    end, = result["lowering_details"]["effective_through_interpretations"]
+    assert end["date_ordinal"] == 730180
+    assert "effectiveFromActive_" not in result["lean_body"]
+    assert "effectiveThroughActive_0 t → " in result["lean_body"]
 
 
 def test_unlowered_effective_window_source_does_not_become_an_undated_norm():
@@ -616,6 +717,116 @@ def effective_semantic_source():
 
 def effective_semantic_false_claim_source():
     return effective_semantic_source() + _EFFECTIVE_FALSE_CLAIM
+
+
+_WINDOW_DENOTATION = '''
+def declaredWindow {E A : Type} (i : Interpretation E A) (t : Nat) : Prop :=
+  0 < t ∧ (730179 ≤ t → t ≤ 730180 →
+    i.modal "deontic:O" [] (some "explicit-calendar:proleptic-gregorian-day1")
+      (fun origin => 0 < origin ∧ ∃ witness, origin ≤ witness ∧ witness < 730183 ∧
+        i.atom "retain" [i.constant "agency", i.constant "record"] witness) t)
+
+theorem windowMatchesIndependentDenotation {E A : Type} (i : Interpretation E A) (t : Nat) :
+    WindowCalendar.qualifiedLegalFormula_0 i t ↔ declaredWindow i t := by
+  unfold WindowCalendar.qualifiedLegalFormula_0 WindowCalendar.effectiveFromActive_0
+    WindowCalendar.effectiveThroughActive_0 declaredWindow
+  constructor
+  · intro actual
+    refine ⟨actual.1, ?_⟩
+    intro lower upper
+    exact actual.2 ⟨⟨actual.1, lower⟩, ⟨actual.1, upper⟩⟩
+  · intro expected
+    refine ⟨expected.1, ?_⟩
+    intro active
+    exact expected.2 active.1.2 active.2.2
+
+#print axioms windowMatchesIndependentDenotation
+
+def windowDayForward (p : String → Nat → Prop) : Interpretation Unit Unit :=
+  { toy p with modal := fun _ _ _ body t => body (t + 1) }
+
+def windowDayBack (p : String → Nat → Prop) : Interpretation Unit Unit :=
+  { toy p with modal := fun _ _ _ body t => body (t - 1) }
+
+-- The boundary day activates the rule even if the modality shifts its body.
+-- The witness after that day remains inside the separately declared deadline.
+example : WindowCalendar.qualifiedLegalFormula_0 (windowDayForward (fun _ t => t = 730181)) 730180 := by
+  refine ⟨by decide, ?_⟩
+  intro _
+  exact ⟨by decide, 730181, by decide, by decide, rfl⟩
+
+example : ¬ WindowCalendar.qualifiedLegalFormula_0 (toy (fun _ _ => False)) 730180 := by
+  intro obligation
+  have active : WindowCalendar.effectiveFromActive_0 730180 ∧ WindowCalendar.effectiveThroughActive_0 730180 := by
+    unfold WindowCalendar.effectiveFromActive_0 WindowCalendar.effectiveThroughActive_0
+    decide
+  obtain ⟨_, _, _, _, impossible⟩ := obligation.2 active
+  exact impossible
+
+-- A past modal origin cannot reopen the rule on the day after the upper bound.
+example : WindowCalendar.qualifiedLegalFormula_0 (windowDayBack (fun _ _ => False)) 730181 := by
+  refine ⟨by decide, ?_⟩
+  intro active
+  exact False.elim ((by decide : ¬ 730181 ≤ 730180) active.2.2)
+
+example : ¬ WindowCalendar.qualifiedLegalFormula_0 (toy (fun _ _ => True)) 0 := by
+  intro result
+  exact (by decide : ¬ 1 ≤ 0) result.1
+'''
+
+
+def effective_window_semantic_source():
+    row = effective_window_candidate()
+    result = calendar.prepare_canonical_qualified(row, interpreted_effective_window(row))
+    return "\n".join([emitters.PRELUDE, TOY, "namespace WindowCalendar\n" + result["lean_body"]
+                      + "\nend WindowCalendar", _WINDOW_DENOTATION])
+
+
+def test_real_lake_effective_window_matches_independent_denotation(tmp_path):
+    result = run_lake(tmp_path, effective_window_semantic_source())
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = "'windowMatchesIndependentDenotation' does not depend on any axioms"
+    logged_report = re.compile(r"(?:info: (?:[^:]*?/)?CalendarWitness\.lean:[0-9]+:[0-9]+: )?" + re.escape(report))
+    assert sum(logged_report.fullmatch(line.strip()) is not None for line in result.stdout.splitlines()) == 1, result.stdout
+    print(report)
+
+
+def test_real_lake_effective_window_detects_removed_origin_end(tmp_path):
+    source = effective_window_semantic_source()
+    body, witnesses = source.split(_WINDOW_DENOTATION)
+    clause = "effectiveFromActive_0 t ∧ effectiveThroughActive_0 t →"
+    assert body.count(clause) == 1 and not witnesses
+    mutant = body.replace(clause, "effectiveFromActive_0 t →") + _WINDOW_DENOTATION
+    result = run_lake(tmp_path, mutant)
+    assert result.returncode != 0
+    diagnostics = result.stdout + result.stderr
+    assert "error:" in diagnostics and "CalendarWitness.lean:" in diagnostics
+    theorem_line = next(i for i, line in enumerate(mutant.splitlines(), 1)
+                       if line.startswith("theorem windowMatchesIndependentDenotation"))
+    proof_diagnostics = [
+        int(match.group(1)) for match in re.finditer(r"CalendarWitness\.lean:([0-9]+):[0-9]+:", diagnostics)
+    ]
+    assert any(theorem_line <= line < theorem_line + 14 for line in proof_diagnostics), diagnostics
+
+
+def test_real_calendar_gate_builds_exact_window_without_promoting_meaning(tmp_path):
+    executable = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
+    if not executable:
+        pytest.skip("set explicit installed Lake executable")
+    window = effective_window_candidate()
+    old = effective_calendar_candidate()
+    rows = [
+        {"candidate": window, "interpretation": interpreted_effective_window(window)},
+        {"candidate": old, "interpretation": interpreted_effective_calendar(old)},
+    ]
+    receipt = gate.build_qualified_legal(rows, toolchain="leanprover/lean4:v4.34.1",
+        lake_executable=executable, output_directory=tmp_path / "build").to_dict()
+    assert receipt["build_passed"] and receipt["manifest_coverage_passed"]
+    assert receipt["compiled_modules"] == [
+        "LegalCalendar.Prelude", "LegalCalendar.Candidate0000", "LegalCalendar.Candidate0001", "LegalCalendar"]
+    assert receipt["candidates"][0]["lowering"]["effective_through_interpretations"][0]["date_ordinal"] == 730180
+    assert receipt["candidates"][1]["lowering"].get("effective_through_interpretations") is None
+    assert receipt["source_semantics_verified"] is receipt["proof_authority"] is receipt["admitted"] is False
 
 
 def test_real_lake_effective_date_inclusive_start_and_outer_modal_guard(tmp_path):

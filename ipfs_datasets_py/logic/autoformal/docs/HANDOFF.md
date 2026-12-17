@@ -8111,3 +8111,21 @@ all three full shared-JSON v3 source and context wires. Seven separate
 capacity and custody controls also passed. The structural backend
 abstained on each query. This measures the context handoff rather than
 pretrained generation or legal quality.
+
+### Lower explicitly interpreted effective-date windows
+
+The existing calendar compiler now lowers an authored
+`effective through YYYY-MM-DD` declaration to an inclusive activation
+boundary at the caller's evaluation date. The sidecar binds the source
+statement, original formula, temporal position, Gregorian ordinal,
+inclusivity and placement. A start and end can apply together. The
+separately declared before-deadline still controls its own witness
+interval. Start-only records retain their existing shape.
+
+The composed software suite passed 631 cases and 26 subtests. Eight
+installed AArch64 Lean 4.34.1 cases passed through the bounded resource
+owner. The independent denotation theorem over arbitrary
+interpretations checked without axioms. Removing the outer end guard
+made Lean reject that theorem. Boundary witnesses also distinguish the
+evaluation day from a modality-shifted witness day. This is an explicit
+fictional interpretation, with no admission or statutory review.

@@ -1,4 +1,4 @@
-"""Explicit Gregorian start dates and deadlines for canonical legal rules.
+"""Explicit Gregorian activation windows and deadlines for canonical legal rules.
 
 The old duration bridge is unchanged. Calendar declarations preserve absolute
 dates as day ordinals; they never replace a date with an inferred duration.
@@ -32,11 +32,14 @@ _CALENDAR_CHOICES = {"temporal_kind": "before_calendar_date", "calendar": "prole
     "ordinal_epoch": "0001-01-01", "ordinal_epoch_value": 1, "time_domain": "discrete_nat_days",
     "origin": "caller_supplied_evaluation_date_ordinal", "lower_inclusive": True,
     "upper_inclusive": False, "expired_deadline_policy": "empty_witness_interval"}
-_EFFECTIVE_LITERAL = re.compile(r"effective from ([0-9]{4}-[0-9]{2}-[0-9]{2})")
+_EFFECTIVE_LITERAL = re.compile(r"effective (from|through) ([0-9]{4}-[0-9]{2}-[0-9]{2})")
 _EFFECTIVE_PREFIX = re.compile(r"\s*effective(?:\s+|[-_])(from|through)\b", re.IGNORECASE)
 _EFFECTIVE_SOURCE_MARKER = re.compile(r"(?: Temporal: |; )effective (?:from|through)\b")
-_EFFECTIVE_CHOICES = {"placement": "activation_at_evaluation_origin_before_modality",
-                      "lower_inclusive": True}
+_EFFECTIVE_PLACEMENT = "activation_at_evaluation_origin_before_modality"
+_EFFECTIVE_CHOICES = {
+    "effective_from": {"placement": _EFFECTIVE_PLACEMENT, "lower_inclusive": True},
+    "effective_through": {"placement": _EFFECTIVE_PLACEMENT, "upper_inclusive": True},
+}
 digest = previous.digest
 
 
@@ -110,10 +113,11 @@ def _has_calendar(candidate):
                for rule in rules)
 
 
-def _effective_literal(literal):
-    if type(literal) is not str or not (match := _EFFECTIVE_LITERAL.fullmatch(literal)):
-        raise ValueError("exact effective from YYYY-MM-DD calendar literal required")
-    return _civil_calendar_date(match[1])
+def _effective_literal(literal, direction):
+    if (type(literal) is not str or not (match := _EFFECTIVE_LITERAL.fullmatch(literal))
+            or match[1] != direction):
+        raise ValueError(f"exact effective {direction} YYYY-MM-DD calendar literal required")
+    return _civil_calendar_date(match[2])
 
 
 def _has_effective_date(candidate):
@@ -149,16 +153,16 @@ def _has_effective_date(candidate):
 
 
 def _rule_temporals(rule):
-    start = deadline = None
+    bounds, deadline = {}, None
     for index, literal in enumerate(rule["temporal"]):
         effective_match = _EFFECTIVE_PREFIX.match(literal)
         if effective_match:
-            if effective_match[1].casefold() == "through":
-                raise ValueError("effective-through requires a reviewed upper-bound lowering")
-            if start is not None:
-                raise ValueError("one explicit effective-from date per rule")
-            _effective_literal(literal)
-            start = (index, literal)
+            direction = effective_match[1].casefold()
+            field = "effective_" + direction
+            if field in bounds:
+                raise ValueError(f"one explicit effective-{direction} date per rule")
+            _effective_literal(literal, direction)
+            bounds[field] = (index, literal)
         else:
             if deadline is not None:
                 raise ValueError("one deadline temporal atom per rule")
@@ -167,9 +171,9 @@ def _rule_temporals(rule):
             elif not previous._DURATION.fullmatch(literal):
                 raise ValueError("unsupported temporal atom")
             deadline = (index, literal)
-    if start is not None and deadline is not None and not deadline[1].startswith("before "):
-        raise ValueError("effective-from requires an explicit absolute before-deadline when combined")
-    return start, deadline
+    if bounds and deadline is not None and not deadline[1].startswith("before "):
+        raise ValueError("effective dates require an explicit absolute before-deadline when combined")
+    return bounds, deadline
 
 
 def _compile_effective_source(source_text):
@@ -211,7 +215,7 @@ def _effective_source_candidate(source_text, candidate_id):
             if type(atom) is extended_contracts.EffectiveFrom:
                 temporal.append("effective from " + atom.effective_from)
             elif type(atom) is extended_contracts.EffectiveThrough:
-                raise ValueError("effective-through requires a reviewed upper-bound lowering")
+                temporal.append("effective through " + atom.effective_through)
             elif type(atom) is str and not _EFFECTIVE_PREFIX.match(atom):
                 temporal.append(atom)
             else:
@@ -296,9 +300,9 @@ def _candidate(candidate, *, effective=False):
 
 def _declaration_skeleton(rule, formula, index, effective):
     if effective:
-        start, deadline = _rule_temporals(rule)
+        bounds, deadline = _rule_temporals(rule)
     else:
-        start = None
+        bounds = {}
         deadline = (0, rule["temporal"][0]) if rule["temporal"] else None
     temporal = None
     if deadline is not None:
@@ -314,13 +318,12 @@ def _declaration_skeleton(rule, formula, index, effective):
         "exceptions": [{"source_index": j, "source_text": literal, "expression": None}
                        for j, literal in enumerate(rule["exceptions"])], "temporal": temporal}
     if effective:
-        effective_from = None
-        if start is not None:
-            temporal_index, literal = start
-            effective_from = dict.fromkeys((*_EFFECTIVE_CHOICES, "date", "date_ordinal"))
-            effective_from.update(source_index=len(rule["conditions"]) + temporal_index,
-                canonical_temporal_index=temporal_index, source_text=literal)
-        result["effective_from"] = effective_from
+        result["effective_from"] = None
+        for field, (temporal_index, literal) in bounds.items():
+            boundary = dict.fromkeys((*_EFFECTIVE_CHOICES[field], "date", "date_ordinal"))
+            boundary.update(source_index=len(rule["conditions"]) + temporal_index,
+                            canonical_temporal_index=temporal_index, source_text=literal)
+            result[field] = boundary
     return result
 
 
@@ -393,30 +396,43 @@ def _calendar_body(formula, declaration, literal_bindings):
         "expired_interval": "empty_witness_set", "date_literal": temporal["source_text"]}
 
 
-def _effective_lowering_copy(formula, declaration, expected_start):
+def _effective_lowering_copy(formula, declaration, declared):
     adjusted = dict(declaration)
-    start = adjusted.pop("effective_from")
-    if expected_start is None:
-        if start is not None:
-            raise ValueError("undeclared effective-from cannot become an activation guard")
-        return formula, adjusted, None
-    start_text = expected_start["source_text"]
-    expected = {**expected_start, **_EFFECTIVE_CHOICES, **_effective_literal(start_text)}
-    previous._closed(start, set(expected), "effective-from declaration")
-    for field, value in expected.items():
-        if type(start[field]) is not type(value) or start[field] != value:
-            raise ValueError("explicit effective-from declaration differs: " + field)
-    start_index = expected["source_index"]
     conditions = formula["conditions"]
-    if conditions[start_index] != start_text:
-        raise ValueError("effective-from source index differs")
-    # The reversible mapping and formula hash keep the original slot. Only the
-    # lowering copy drops it before native expression binding.
-    lowered_formula = {**formula, "conditions": conditions[:start_index] + conditions[start_index + 1:]}
+    bounds, indices = {}, set()
+    for field, choices in _EFFECTIVE_CHOICES.items():
+        if field not in declared:
+            continue
+        offered = adjusted.pop(field)
+        slot = declared[field]
+        label = field.replace("_", "-")
+        if slot is None:
+            if offered is not None:
+                raise ValueError(f"undeclared {label} cannot become an activation guard")
+            continue
+        text = slot["source_text"]
+        direction = field.removeprefix("effective_")
+        expected = {**slot, **choices, **_effective_literal(text, direction)}
+        previous._closed(offered, set(expected), label + " declaration")
+        for key, value in expected.items():
+            if type(offered[key]) is not type(value) or offered[key] != value:
+                raise ValueError(f"explicit {label} declaration differs: {key}")
+        index = expected["source_index"]
+        if index in indices or conditions[index] != text:
+            raise ValueError(label + " source index differs")
+        bounds[field] = expected
+        indices.add(index)
+    if not indices:
+        return formula, adjusted, bounds
+    # Preserve the reversible mapping and original receipt indices. Only the
+    # projection passed to the native expression renderer filters date bounds.
+    lowered_formula = {**formula, "conditions": [
+        literal for index, literal in enumerate(conditions) if index not in indices]}
     temporal = adjusted["temporal"]
-    if temporal is not None and temporal["source_index"] > start_index:
-        adjusted["temporal"] = {**temporal, "source_index": temporal["source_index"] - 1}
-    return lowered_formula, adjusted, expected
+    if temporal is not None:
+        adjusted["temporal"] = {**temporal, "source_index": temporal["source_index"] -
+                               sum(index < temporal["source_index"] for index in indices)}
+    return lowered_formula, adjusted, bounds
 
 
 def prepare_canonical_qualified(candidate, interpretation):
@@ -443,7 +459,8 @@ def prepare_canonical_qualified(candidate, interpretation):
         declarations, formulas = interpretation["formulas"], projection["payload"]["formulas"]
         if type(declarations) is not list or len(declarations) != len(formulas):
             raise ValueError("complete ordered formula declarations required")
-        lines, typed_temporal, typed_starts, bindings, operators = [], [], [], {}, []
+        lines, typed_temporal, bindings, operators = [], [], {}, []
+        typed_bounds = {field: [] for field in _EFFECTIVE_CHOICES}
         for index, (formula, declaration, declared) in enumerate(zip(formulas, declarations, skeleton["formulas"])):
             previous._closed(declaration, set(declared), "formula declaration")
             if (type(declaration["formula_index"]) is not int or declaration["formula_index"] != index or
@@ -457,10 +474,9 @@ def prepare_canonical_qualified(candidate, interpretation):
                     raise ValueError("canonical temporal facet must be interpreted exactly")
             elif temporal is not None:
                 raise ValueError("activation condition cannot become temporal")
-            explicit_start = None
+            bounds = {}
             if effective:
-                formula, declaration, explicit_start = _effective_lowering_copy(
-                    formula, declaration, declared["effective_from"])
+                formula, declaration, bounds = _effective_lowering_copy(formula, declaration, declared)
             if temporal is not None and temporal["source_text"].startswith("before "):
                 body, typed = _calendar_body(formula, declaration, bindings)
                 typed_temporal.append(dict(typed, formula_index=index, canonical_temporal_index=0,
@@ -469,15 +485,22 @@ def prepare_canonical_qualified(candidate, interpretation):
             else:
                 body, ops = native._formula(formula, declaration, "deontic", bindings)
                 operators.extend(ops)
-            if explicit_start is not None:
-                active = f"effectiveFromActive_{index}"
-                ordinal = explicit_start["date_ordinal"]
-                lines.append(f"def {active} : Nat → Prop := fun t => 1 ≤ t ∧ {ordinal} ≤ t")
-                body = f"(fun t => 1 ≤ t ∧ ({active} t → ({body}) t))"
-                typed_starts.append(dict(explicit_start, formula_index=index,
-                    native_condition_index=explicit_start["source_index"],
+            active_guards = []
+            for field, bound in bounds.items():
+                ordinal = bound["date_ordinal"]
+                if field == "effective_from":
+                    active, comparison = f"effectiveFromActive_{index}", f"{ordinal} ≤ t"
+                else:
+                    active, comparison = f"effectiveThroughActive_{index}", f"t ≤ {ordinal}"
+                lines.append(f"def {active} : Nat → Prop := fun t => 1 ≤ t ∧ {comparison}")
+                active_guards.append(f"{active} t")
+                typed_bounds[field].append(dict(bound, formula_index=index,
+                    native_condition_index=bound["source_index"],
                     source_statement_index=typed_source["canonical_to_source_statement_index"][index]))
-                operators.append("effective_from_date")
+                operators.append(field + "_date")
+            if active_guards:
+                guard = " ∧ ".join(active_guards)
+                body = f"(fun t => 1 ≤ t ∧ ({guard} → ({body}) t))"
             lines.append(f"def qualifiedLegalFormula_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Nat → Prop := " + body)
             lines.append(f"def originalFormulaProvenance_{index} : String := " + native.string(base._wire(formula["provenance"]).decode()))
         if previous.reconstruct_canonical(projection, mapping) != candidate["canonical_ir"]:
@@ -503,9 +526,15 @@ def prepare_canonical_qualified(candidate, interpretation):
             schema, profile, profile_path = EFFECTIVE_SCHEMA, EFFECTIVE_PROFILE, "/explicit-effective-date/v1"
             evidence = {**typed_source, "typed_source_ir_sha256": skeleton["typed_source_ir_sha256"]}
             lowered.update(supported_family_profile="deontic/" + profile,
-                           effective_interpretations=typed_starts)
-            lowered["assumptions"].append(
-                "An authored inclusive start gates rule activation at the evaluation origin outside the modality.")
+                           effective_interpretations=typed_bounds["effective_from"])
+            if typed_bounds["effective_from"]:
+                lowered["assumptions"].append(
+                    "An authored inclusive start gates rule activation at the evaluation origin outside the modality.")
+            if typed_bounds["effective_through"]:
+                lowered["effective_through_interpretations"] = typed_bounds["effective_through"]
+                lowered["assumptions"].append(
+                    "An authored inclusive end limits rule activation at the evaluation origin. "
+                    "Any separately declared deadline still governs its own witness interval.")
             if _effective_producer_pins() != pins:
                 raise ValueError("effective-date source or lowering producer pins changed")
         payload = {"schema": schema, **evidence, "original": projection, "interpretation": interpretation,
