@@ -146,6 +146,27 @@ blank review packets are not compatible submissions. A real definition-use
 binding, complete supported norm, scoped lookup evidence, native build and downstream admission remain
 separate work.
 
+## Explicit unary inclusion
+
+Use `prepare_definition_inclusion_v1` with the same pinned V2 sampler inputs
+and a request with `schema=INCLUSION_REQUEST_SCHEMA` and
+`profile=INCLUSION_PROFILE`. `validate_definition_inclusion_v1` regenerates
+the report against those original inputs.
+
+This profile supports one complete contributor containing a standalone quoted
+term clause of the form `The term “Head” includes an Included Class.`. The
+head, literal `includes` cue and one included class are exact source spans.
+The supported grammar allows a bounded list label and an optional article.
+Clauses with qualifiers, extra words between the selected roles or additional
+contributor text remain unsupported.
+
+The generated relation is `forall x, included(x) → head(x)`. Its distinct
+report schema and producer pins keep it outside the legacy `means`
+biconditional adapter. It retains source occurrences and open context
+requirements. Governing scope, cross-declaration symbol identity, legal
+review, Lean execution and corpus or training eligibility remain separate
+qualification requirements.
+
 ## Plaintext parent definitions
 
 `prepare_parent_definition_v1` accepts the complete literal field already
