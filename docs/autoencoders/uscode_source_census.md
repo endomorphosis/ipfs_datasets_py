@@ -171,8 +171,10 @@ identities. Output from this command carries documentary source evidence.
 
 ## Plan batches from the release roster
 
-Generate a physical review plan from the exact V2 inventory produced by
-`official-xml --include-footnote-segments`.
+Generate a physical review plan from the exact V3 inventory produced by
+`official-xml --include-physical-span-counts`. That option includes the
+footnote roster and measures sentence expansion using the same source
+geometry as physical preparation.
 
 ```bash
 python scripts/ops/legal_ir/census_uscode_sources.py official-xml-review-plan \
@@ -184,16 +186,29 @@ python scripts/ops/legal_ir/census_uscode_sources.py official-xml-review-plan \
 `planning-report.json` accounts for every main-section occurrence and lists
 why each omitted occurrence was held. `batch-plan.json` keeps all ranges of
 each planned occurrence in one batch and uses the current document, selector,
-and source byte limits. It preserves literal identifiers. The V2 roster
-does not carry sentence expansion or serialized artifact sizes. The existing
-physical writer still checks those limits against the selected source.
+and source byte limits. With V3 it also packs against the existing
+full-sentence and clipped-span limits. A single occurrence over a limit
+is held intact. Literal identifiers, footnote selections, and source order
+are preserved. The compatible V2 input has only geometry and byte counts.
+The physical writer checks the resulting artifact sizes during preparation.
 
 Pass the emitted `batch-plan.json` and its reported SHA-256 to
 `official-xml-review --prepare-physical-source`. `--max-new-batches N`
 adds at most N batches after verifying the entire completed prefix. Use
 the same plan hash and output directory on every continuation.
 
-For release 119-102 the plan covers 46,129 of 60,444 main-section
+The V3 plan for release 119-102 covers 46,004 sections in 5,186 batches
+and accounts for 383,646 clipped spans. A clipped count is left unset for
+an individually over-limit sentence population. The planner records that
+section separately without exceeding the coordinate work bound. The ten
+sections that stopped the V2 run prepared successfully in V3 batches 36
+and 37 with their original source identities and all 192 clipped spans.
+The first 256 completed V3 batches contain 2,378 distinct source documents,
+8,258 pending review requests, and 16,813 paired source spans.
+
+[Measured reconstruction of the failing batch](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uslm-measured-span-plan-DW2bZjjP/CLOSED-span-aware-official-release-plan.json)
+
+For release 119-102 the original V2 plan covered 46,129 of 60,444 main-section
 occurrences in 4,614 batches. The report retains 10,128 incomplete
 structural selections and 4,187 structurally complete occurrences with
 section identifiers that contain an en dash. The first 35 batches

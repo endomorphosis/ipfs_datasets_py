@@ -1259,3 +1259,110 @@ def test_review_plan_cli_rejects_repinned_inconsistent_inventory(tmp_path, mutat
     with pytest.raises(ValueError, match="roster|occurrence|segment|inventory"):
         main(args)
     assert not output.exists()
+
+
+def _span_plan_sentences(count):
+    return " ".join(f"Keep record {number}." for number in range(1, count + 1))
+
+
+def _official_review_span_plan_fixture(tmp_path, sections):
+    inputs = _write_inputs(tmp_path, [("usc01.xml", _document("".join(sections)))])
+    cli = Path(__file__).resolve().parents[3] / "scripts/ops/legal_ir/census_uscode_sources.py"
+    main = runpy.run_path(str(cli))["main"]
+    inventory_output = tmp_path / "inventory-output"
+    main(["official-xml", "--include-physical-span-counts", "--output-directory", str(inventory_output),
+          *(argument for key, value in inputs.items() for argument in ("--" + key.replace("_", "-"), str(value)))])
+    inventory_path = inventory_output / "inventory.json"
+    inventory_raw = inventory_path.read_bytes()
+    output = tmp_path / "plan-output"
+    main(["official-xml-review-plan", "--inventory-json", str(inventory_path),
+          "--expected-inventory-sha256", sha256(inventory_raw).hexdigest(), "--output-directory", str(output)])
+    return main, inputs, json.loads(inventory_raw), output
+
+
+def test_review_plan_cli_packs_clipped_spans_and_replays_v3_inventory(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import paired_span_census
+
+    # The first footnote splits one sentence into two selected clips. The
+    # second section has a full documentary sentence outside its selection.
+    footnote = _footnote_xml().replace("Annotation.", "Annotation")
+    sections = [
+        '<section identifier="/us/usc/t1/s1"><content>' + _span_plan_sentences(63) +
+        f' Before the marker{footnote} after the marker.</content></section>',
+        '<section identifier="/us/usc/t1/s2"><heading>Documentary heading. </heading><content>' +
+        _span_plan_sentences(64) + "</content></section>",
+        '<section identifier="/us/usc/t1/s3"><content>' + _span_plan_sentences(64) + "</content></section>",
+    ]
+    main, inputs, inventory, output = _official_review_span_plan_fixture(tmp_path, sections)
+    assert inventory["operative_roster"]["schema"] == "uscode-official-xml-operative-roster/v3"
+    member, = inventory["member_inventory"]
+    first, second, third = member["operative_sections"]
+    assert [section["physical_span_counts"] for section in (first, second, third)] == [
+        {"full_sentences": 64, "clipped_spans": 65},
+        {"full_sentences": 65, "clipped_spans": 64},
+        {"full_sentences": 64, "clipped_spans": 64},
+    ]
+    plan_path = output / "batch-plan.json"
+    plan_raw = plan_path.read_bytes()
+    first_batch, second_batch = json.loads(plan_raw)["batches"]
+    assert [selector["occurrence_id"] for selector in first_batch["selectors"]] == [first["occurrence_id"]] * 2
+    assert [selector["footnote_segment"] for selector in first_batch["selectors"]] == [0, 1]
+    assert [selector["occurrence_id"] for selector in second_batch["selectors"]] == [
+        second["occurrence_id"], third["occurrence_id"],
+    ]
+    report = json.loads((output / "planning-report.json").read_bytes())
+    assert report["planned_sections"] == 3 and report["unplanned_sections"] == 0
+
+    replay = tmp_path / "review-output"
+    main(["official-xml-review", "--release-point", RELEASE_POINT, "--prepare-physical-source",
+          "--xml-archive", str(inputs["xml_archive"]), "--expected-archive-sha256", inputs["expected_archive_sha256"],
+          "--batch-plan-json", str(plan_path), "--expected-batch-plan-sha256", sha256(plan_raw).hexdigest(),
+          "--output-directory", str(replay)])
+    populations = []
+    for ordinal in (1, 2):
+        batch = replay / f"batch-{ordinal:06d}"
+        assert (batch / "completed.json").is_file()
+        manifest = json.loads((batch / "attempt-000001" / "physical-source-inputs.json").read_bytes())
+        bundle = paired_span_census.load_paired_census_bundle(manifest["paired"]["manifest"]["path"])
+        populations.append([span["source"]["text"] for span in bundle["paired_spans"]])
+        assert bundle["goals"] == []
+    assert [len(population) for population in populations] == [65, 128]
+    assert populations[0][-2:] == ["Before the marker", "after the marker."]
+
+
+def test_review_plan_cli_holds_one_section_over_the_clipped_span_limit(tmp_path):
+    sections = [
+        '<section identifier="/us/usc/t1/s1"><content>' + _span_plan_sentences(128) + "</content></section>",
+        '<section identifier="/us/usc/t1/s2"><content>' + _span_plan_sentences(129) + "</content></section>",
+        '<section identifier="/us/usc/t1/s3" status="repealed"><content>Former rule.</content></section>',
+    ]
+    _, _, inventory, output = _official_review_span_plan_fixture(tmp_path, sections)
+    member, = inventory["member_inventory"]
+    at_limit, over_limit, unresolved = member["operative_sections"]
+    assert at_limit["physical_span_counts"] == {"full_sentences": 128, "clipped_spans": 128}
+    assert over_limit["physical_span_counts"] == {"full_sentences": 129, "clipped_spans": 129}
+    assert unresolved["physical_span_counts"] is None
+    batch, = json.loads((output / "batch-plan.json").read_bytes())["batches"]
+    selector, = batch["selectors"]
+    assert selector["occurrence_id"] == at_limit["occurrence_id"]
+    report = json.loads((output / "planning-report.json").read_bytes())
+    assert (report["planned_sections"], report["unplanned_sections"]) == (1, 2)
+    unplanned = {row["occurrence_id"]: row["blockers"] for row in report["unplanned"]}
+    assert "document_clipped_span_count_exceeds_paired_bound" in unplanned[over_limit["occurrence_id"]]
+    assert "incomplete_body_selection" in unplanned[unresolved["occurrence_id"]]
+
+
+def test_review_plan_cli_holds_over_coordinate_limit_without_clipped_counts(tmp_path):
+    section = '<section identifier="/us/usc/t1/s1"><content>' + _span_plan_sentences(8193) + "</content></section>"
+    _, _, inventory, output = _official_review_span_plan_fixture(tmp_path, [section])
+    member, = inventory["member_inventory"]
+    row, = member["operative_sections"]
+    assert row["complete_body_selection_with_footnote_segments"] is True
+    assert row["physical_span_counts"] == {"full_sentences": 8193, "clipped_spans": None}
+    report = json.loads((output / "planning-report.json").read_bytes())
+    assert (report["planned_sections"], report["batch_count"], report["unplanned_sections"]) == (0, 0, 1)
+    unplanned, = report["unplanned"]
+    assert unplanned["occurrence_id"] == row["occurrence_id"]
+    assert unplanned["blockers"] == ["document_sentence_count_exceeds_coordinate_bound"]
+    assert report["batch_plan"] is None
+    assert not (output / "batch-plan.json").exists()

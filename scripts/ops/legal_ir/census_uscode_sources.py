@@ -42,6 +42,8 @@ def _official_xml(argv):
                         help="Record exact main-section body selectors and scope blockers")
     parser.add_argument("--include-footnote-segments", action="store_true",
                         help="Include the operative roster and exact runs around linked inline footnotes")
+    parser.add_argument("--include-physical-span-counts", action="store_true",
+                        help="Include the footnote roster and exact full and clipped sentence counts")
     args = vars(parser.parse_args(argv))
     output = args.pop("output_directory")
     report = inventory_official_xml_archive(**args)
@@ -209,10 +211,22 @@ def _build_olrc_batch_plan(inventory):
     if (type(archive) is not dict or set(archive) != {"bytes", "sha256"}
             or type(archive["sha256"]) is not str or _OLRC_SHA256.fullmatch(archive["sha256"]) is None
             or type(archive["bytes"]) is not int or not 0 < archive["bytes"] <= catalog._MAX_ARCHIVE_BYTES
-            or type(summary) is not dict or summary.get("schema") != "uscode-official-xml-operative-roster/v2"
+            or type(summary) is not dict or summary.get("schema") not in (
+                "uscode-official-xml-operative-roster/v2", "uscode-official-xml-operative-roster/v3")
             or type(members) is not list or not members or type(release) is not str
             or catalog.parse_release_point_id(release)[0] != release):
-        raise ValueError("exact archive, release and V2 operative roster required")
+        raise ValueError("exact archive, release and V2 or V3 operative roster required")
+
+    measured = summary["schema"] == "uscode-official-xml-operative-roster/v3"
+    max_document_text = uscode_ingest.SOURCE_COORDINATE_LIMITS["max_text_bytes"]
+    max_full_spans = max_clipped_spans = 0
+    if measured:
+        from ipfs_datasets_py.logic.autoformal import paired_span_census
+
+        if summary.get("physical_span_count_profile") != catalog._physical_span_count_profile():
+            raise ValueError("OLRC physical span count profile differs from current coordinate producers")
+        max_full_spans = uscode_ingest.SOURCE_COORDINATE_LIMITS["max_spans"]
+        max_clipped_spans = paired_span_census.MAX_ROWS
 
     documents = []
     physical_ids, title_names = Counter(), set()
@@ -270,24 +284,49 @@ def _build_olrc_batch_plan(inventory):
                 reasons.append("unsupported_physical_section_identifier")
             if end - start > catalog._MAX_REVIEW_RAW_BYTES:
                 reasons.append("document_xml_exceeds_batch_bound")
-            if text_bytes > uscode_ingest.SOURCE_COORDINATE_LIMITS["max_text_bytes"]:
+            if text_bytes > max_document_text:
                 reasons.append("document_text_exceeds_coordinate_bound")
             if len(selectors) > catalog._MAX_REVIEW_SELECTORS:
                 reasons.append("document_selector_count_exceeds_batch_bound")
-            documents.append((source, selectors, canonical_id, end - start, text_bytes, reasons))
+            full_spans = clipped_spans = 0
+            if measured:
+                if "physical_span_counts" not in row:
+                    raise ValueError("physical span counts disposition missing from OLRC roster row")
+                counts = row["physical_span_counts"]
+                if complete and text_bytes <= max_document_text:
+                    if type(counts) is not dict or set(counts) != {"full_sentences", "clipped_spans"}:
+                        raise ValueError("exact physical span counts required for a complete OLRC view")
+                    full_spans, clipped = counts["full_sentences"], counts["clipped_spans"]
+                    if type(full_spans) is not int or not 0 < full_spans <= chars:
+                        raise ValueError("exact positive OLRC sentence count required")
+                    if full_spans > max_full_spans:
+                        if clipped is not None:
+                            raise ValueError("clipped count cannot be measured above the OLRC sentence limit")
+                    elif type(clipped) is not int or not 0 < clipped <= chars:
+                        raise ValueError("exact positive OLRC clipped span count required")
+                    else:
+                        clipped_spans = clipped
+                elif counts is not None:
+                    raise ValueError("OLRC physical span counts require a complete bounded view")
+                if full_spans > max_full_spans:
+                    reasons.append("document_sentence_count_exceeds_coordinate_bound")
+                if clipped_spans > max_clipped_spans:
+                    reasons.append("document_clipped_span_count_exceeds_paired_bound")
+            documents.append((source, selectors, canonical_id, end - start, text_bytes, full_spans, clipped_spans, reasons))
     if (summary.get("main_sections") != main_count
             or summary.get("complete_body_selections_with_footnote_segments") != complete_count):
         raise ValueError("OLRC operative roster summary differs from its main section records")
 
     batches, unplanned, selected = [], [], []
     document_count = raw_total = text_total = planned = 0
+    full_total = clipped_total = planned_full = planned_clipped = 0
 
     def append_batch(selectors):
         catalog._xml_review_batch(selectors, require_operative=True)
         batches.append({"selectors": selectors,
                         "expected_selection_sha256": corpus_source_review.olrc_xml_selection_sha256(selectors)})
 
-    for source, selectors, identity, raw_size, text_size, reasons in documents:
+    for source, selectors, identity, raw_size, text_size, full_spans, clipped_spans, reasons in documents:
         if physical_ids[identity] > 1:
             reasons.append("ambiguous_physical_section_identifier")
         if reasons:
@@ -297,14 +336,21 @@ def _build_olrc_batch_plan(inventory):
                 or len(selected) + len(selectors) > catalog._MAX_REVIEW_SELECTORS
                 or raw_total + raw_size > catalog._MAX_REVIEW_RAW_BYTES
                 or text_total + text_size > min(catalog._MAX_REVIEW_TEXT_BYTES,
-                                                uscode_ingest.SOURCE_COORDINATE_LIMITS["max_total_text_bytes"])):
+                                                uscode_ingest.SOURCE_COORDINATE_LIMITS["max_total_text_bytes"])
+                or full_total + full_spans > max_full_spans
+                or clipped_total + clipped_spans > max_clipped_spans):
             append_batch(selected)
             selected = []
             document_count = raw_total = text_total = 0
+            full_total = clipped_total = 0
         selected.extend(selectors)
         document_count += 1
         raw_total += raw_size
         text_total += text_size
+        full_total += full_spans
+        clipped_total += clipped_spans
+        planned_full += full_spans
+        planned_clipped += clipped_spans
         planned += 1
     if selected:
         append_batch(selected)
@@ -316,6 +362,9 @@ def _build_olrc_batch_plan(inventory):
               "planned_sections": planned, "planned_selectors": sum(len(batch["selectors"]) for batch in batches),
               "batch_count": len(batches), "unplanned_sections": len(unplanned), "unplanned": unplanned,
               "preparation_limits_require_replay": True, "legal_admission": False}
+    if measured:
+        report.update(physical_span_count_profile=summary["physical_span_count_profile"],
+                      planned_full_sentences=planned_full, planned_clipped_spans=planned_clipped)
     return plan, report
 
 

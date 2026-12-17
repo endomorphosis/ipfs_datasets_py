@@ -1,5 +1,24 @@
 # Current handoff
 
+## Pack official source batches using measured spans
+
+`official-xml --include-physical-span-counts` measures the complete
+document's sentences before clipping to proven operative regions. It uses
+the same coordinate code as physical preparation. If a document exceeds the
+sentence limit, the roster retains the complete count without constructing
+its clips. The planner keeps an over-capacity occurrence intact and records
+why it is held.
+
+The measured 119-102 plan covers 46,004 main sections in 5,186 batches,
+with 383,646 clipped spans expected. The first 256 batches produced 2,378
+distinct source documents, 8,258 pending review requests, and 16,813
+paired source spans. Reopening every bundle reproduced the measured clip
+counts. Resume retained the first 64 completion receipts byte for byte.
+Review decisions, training eligibility, and Lean proof evidence remain
+separate. Serialized artifact limits are checked during preparation.
+
+[Measured plan and source readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uslm-measured-span-plan-DW2bZjjP/CLOSED-span-aware-official-release-plan.json)
+
 ## Plan physical source review from the pinned release roster
 
 The release planner keeps each occurrence's complete set of literal
@@ -8,10 +27,10 @@ occurrences across 4,614 batches. The report keeps an exact disposition
 for the remaining 14,315. `--max-new-batches` advances a bounded prefix
 without changing the plan identity or replacing verified completions.
 
-The first 35 batches have completion records. The next batch's 192 clipped
-spans exceed the physical paired bundle limit of 128, even though the batch
-fits the roster's selector and byte bounds. Planning with exact clipped
-counts is needed to advance past this batch and retain the existing bound.
+The original V2 run completed 35 batches. The next batch's 192 clipped
+spans exceeded the physical paired bundle limit of 128. The V2 roster had
+measured its selectors and source bytes only. The V3 plan above packs those
+occurrences using measured clip counts and keeps the original run intact.
 
 [Release plan and physical preparation receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uslm-release-plan-vljRebMo/CLOSED-official-release-plan-and-prepared-prefix.json)
 

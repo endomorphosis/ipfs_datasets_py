@@ -2455,18 +2455,34 @@ class _XmlSectionRosterEntry:
     chars: int = 0
     utf8_bytes: int = 0
     digest: Any = field(default_factory=hashlib.sha256)
+    text_parts: list[str] | None = None
+
+
+def _physical_span_count_profile():
+    from ipfs_datasets_py.logic.autoformal import constitution_inventory, uscode_ingest
+
+    return {
+        "coordinate_profile": uscode_ingest.SOURCE_REGION_COORDINATE_PROFILE,
+        "producer_sha256": {
+            name: hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
+            for name, module in (("constitution_inventory", constitution_inventory), ("uscode_ingest", uscode_ingest))
+        },
+    }
 
 
 class _XmlOperativeRoster:
     """Collect source-addressable section body regions during the inventory pass."""
 
-    def __init__(self, remaining_regions, *, include_footnote_segments, remaining_footnote_segments):
+    def __init__(self, remaining_regions, *, include_footnote_segments, remaining_footnote_segments,
+                 span_counter=None, span_text_bound=0):
         self.active = {}
         self.rows = []
         self.statuses = []
         self.remaining_regions = remaining_regions
         self.include_footnote_segments = include_footnote_segments
         self.remaining_footnote_segments = remaining_footnote_segments
+        self.span_counter = span_counter
+        self.span_text_bound = span_text_bound
 
     def start(self, parser, stack, name, attributes, provision):
         depth = len(stack)
@@ -2508,6 +2524,8 @@ class _XmlOperativeRoster:
                 doc.blockers.add("status_marked_ancestry")
             if _USLM + "section" in stack:
                 doc.blockers.add("nested_main_section")
+            if self.span_counter is not None and not doc.blockers:
+                doc.text_parts = []
             self.active[depth] = doc
 
     def data(self, text, depth):
@@ -2521,6 +2539,11 @@ class _XmlOperativeRoster:
             doc.digest.update(raw)
             if depth == base + 1 and substantive:
                 doc.blockers.add("unassigned_section_character_data")
+            if doc.text_parts is not None:
+                if not doc.blockers and doc.utf8_bytes <= self.span_text_bound:
+                    doc.text_parts.append(text)
+                else:
+                    doc.text_parts = None
             if doc.active_region is not None:
                 region = doc.active_region
                 region.digest.update(raw)
@@ -2534,7 +2557,7 @@ class _XmlOperativeRoster:
             doc.span.finish(parser, doc.chars, doc.utf8_bytes)
             if not doc.regions:
                 doc.blockers.add("no_body_regions")
-            self.rows.append({
+            row = {
                 "occurrence_id": doc.provision["occurrence_id"],
                 "identifier": doc.provision["identifier"],
                 "status": doc.status,
@@ -2545,7 +2568,18 @@ class _XmlOperativeRoster:
                 "view_sha256": doc.digest.hexdigest(),
                 "blockers": sorted(doc.blockers),
                 "regions": doc.regions,
-            })
+            }
+            if self.span_counter is not None:
+                row["physical_span_counts"] = None
+                if doc.text_parts is not None and not doc.blockers and all(
+                    not part["blockers"] or part.get("footnote_segments") for part in doc.regions
+                ):
+                    ranges = [
+                        (item["start_char"], item["end_char"])
+                        for part in doc.regions for item in part.get("footnote_segments", (part,))
+                    ]
+                    row["physical_span_counts"] = self.span_counter("".join(doc.text_parts), ranges)
+            self.rows.append(row)
         parent = self.active.get(depth - 1)
         for active in self.active.values():
             if active.active_region is not None and active.active_region.footnotes is not None:
@@ -2578,6 +2612,8 @@ class _XmlOperativeRoster:
                     not row["blockers"]
                     and all(not part["blockers"] or part.get("footnote_segments") for part in row["regions"])
                 )
+                if self.span_counter is not None and not row["complete_body_selection_with_footnote_segments"]:
+                    row["physical_span_counts"] = None
         return sorted(self.rows, key=lambda row: row["xml_start_byte"])
 
 
@@ -2841,17 +2877,27 @@ def _materialize_xml_review_batch(archive, entries, archive_ref, canonical, vers
 
 def inventory_official_xml_archive(*, release_point, release_index, expected_index_sha256,
                                    xml_archive, expected_archive_sha256, include_operative_roster=False,
-                                   include_footnote_segments=False):
+                                   include_footnote_segments=False, include_physical_span_counts=False):
     """Inventory a pinned OLRC bulk XML ZIP and compare physical and listed membership.
 
     Locations are byte starts in the original decompressed XML member. Context
     records XML ancestry, and repeated identifiers keep separate physical
     occurrences. Section and court-rule elements have separate populations.
     The optional roster adds exact main-section body selectors and scope blockers.
+    The optional physical span count measures coordinate replay for complete bodies.
     The output conveys documentary coverage only.
     """
-    if type(include_operative_roster) is not bool or type(include_footnote_segments) is not bool:
+    if any(type(flag) is not bool
+           for flag in (include_operative_roster, include_footnote_segments, include_physical_span_counts)):
         raise UscodeReleaseCatalogError("explicit USLM operative roster flag required")
+    span_counter, span_text_bound, span_profile = None, 0, None
+    if include_physical_span_counts:
+        from ipfs_datasets_py.logic.autoformal import uscode_ingest
+
+        span_counter = uscode_ingest._source_region_span_counts
+        span_text_bound = uscode_ingest.SOURCE_COORDINATE_LIMITS["max_text_bytes"]
+        span_profile = _physical_span_count_profile()
+    include_footnote_segments |= include_physical_span_counts
     include_operative_roster |= include_footnote_segments
     canonical, congress, release = parse_release_point_id(release_point)
     if release_point != canonical:
@@ -2876,6 +2922,7 @@ def inventory_official_xml_archive(*, release_point, release_index, expected_ind
                     roster = (_XmlOperativeRoster(
                         remaining_regions, include_footnote_segments=include_footnote_segments,
                         remaining_footnote_segments=_MAX_OPERATIVE_BODY_REGIONS - footnote_segment_count,
+                        span_counter=span_counter, span_text_bound=span_text_bound,
                     ) if include_operative_roster else None)
                     with archive.open(entry) as xml:
                         report = _xml_provisions(xml, entry, archive_sha256=expected_archive_sha256,
@@ -2941,6 +2988,13 @@ def inventory_official_xml_archive(*, release_point, release_index, expected_ind
                 additional_complete_body_selections=complete_with_footnotes - complete_selections,
                 body_regions_with_footnote_segments=split_regions,
                 footnote_segments=footnote_segment_count,
+            )
+        if include_physical_span_counts:
+            if _physical_span_count_profile() != span_profile:
+                raise UscodeReleaseCatalogError("physical span count producers changed during archive inventory")
+            result["operative_roster"].update(
+                schema="uscode-official-xml-operative-roster/v3",
+                physical_span_count_profile=span_profile,
             )
     return result
 

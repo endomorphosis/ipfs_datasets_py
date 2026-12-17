@@ -313,6 +313,7 @@ SOURCE_COORDINATE_PROFILE = "python_whitespace_collapse_sentence_inventory/v1"
 SOURCE_REGION_COORDINATE_SCHEMA = "uscode-source-coordinates/v2"
 SOURCE_REGION_COORDINATE_PROFILE = "source_regions_sentence_inventory/v1"
 SOURCE_REGION_SPAN_ID_SCHEMA = "uscode-source-region-span/v1"
+_SOURCE_SENTENCE_DELIMITER = re.compile(r"(?<=[.!?])\s+")
 SOURCE_COORDINATE_LIMITS = {
     "max_documents": 128,
     "max_text_bytes": 1024 * 1024,
@@ -483,6 +484,39 @@ def _source_region_intersections(
     return clips
 
 
+def _source_sentence_ranges(
+    text: str, normalized: str, sentences: Iterable[str]
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    ranges = []
+    cursor = 0
+    for sentence in sentences:
+        start = normalized.find(sentence, cursor)
+        if start < cursor:
+            raise USCodeSourceCoordinatesError("ordered normalized source occurrence differs")
+        cursor = start + len(sentence)
+        ranges.append((start, cursor))
+    positions = _source_coordinates_boundaries(text, [position for pair in ranges for position in pair])
+    return [(positions[start], positions[end]) for start, end in ranges], ranges
+
+
+def _source_region_span_counts(text: str, regions: list[tuple[int, int]]) -> dict[str, int | None]:
+    """Measure the existing sentence and clip populations before assigning IDs."""
+    normalized = _clean(text)
+    if not normalized:
+        return {"full_sentences": 0, "clipped_spans": 0}
+    full_count = 1 + sum(1 for _ in _SOURCE_SENTENCE_DELIMITER.finditer(normalized))
+    if full_count > SOURCE_COORDINATE_LIMITS["max_spans"]:
+        return {"full_sentences": full_count, "clipped_spans": None}
+    sentences = _sentences(normalized)
+    if len(sentences) != full_count:
+        raise USCodeSourceCoordinatesError("sentence inventory profile changed")
+    ranges, _ = _source_sentence_ranges(text, normalized, sentences)
+    # Intersections of ordered disjoint interval sets are bounded by the sum
+    # of their populations. The coordinate owner still enforces its limits.
+    clips = _source_region_intersections(text, ranges, regions, len(ranges) + len(regions))
+    return {"full_sentences": full_count, "clipped_spans": len(clips)}
+
+
 def uscode_source_coordinates_sha256(report: Mapping[str, Any]) -> str:
     """Hash the FULL canonical report, including its content seal."""
     return hashlib.sha256(_source_coordinates_wire(
@@ -555,7 +589,7 @@ def _inventory_uscode_source_coordinates(
             span_count += 1
             if span_count > bounds["max_spans"]:
                 raise USCodeSourceCoordinatesError("complete source span count exceeds bound")
-            for _ in re.finditer(r"(?<=[.!?])\s+", normalized):
+            for _ in _SOURCE_SENTENCE_DELIMITER.finditer(normalized):
                 span_count += 1
                 if span_count > bounds["max_spans"]:
                     raise USCodeSourceCoordinatesError("complete source span count exceeds bound")
@@ -597,17 +631,9 @@ def _inventory_uscode_source_coordinates(
         selected = grouped.get(view["document_ordinal"], [])
         if not selected:
             continue
-        ranges = []
-        cursor = 0
-        for span in selected:
-            start = view["normalized_text"].find(span["text"], cursor)
-            if start < cursor:
-                raise USCodeSourceCoordinatesError("ordered normalized source occurrence differs")
-            cursor = start + len(span["text"])
-            ranges.append((start, cursor))
-        source_positions = _source_coordinates_boundaries(
-            view["source_text"], [position for pair in ranges for position in pair])
-        source_ranges = [(source_positions[start], source_positions[end]) for start, end in ranges]
+        source_ranges, ranges = _source_sentence_ranges(
+            view["source_text"], view["normalized_text"], (span["text"] for span in selected),
+        )
         if scoped:
             clips = _source_region_intersections(
                 view["source_text"], source_ranges, regions_by_document[ordinal],
@@ -629,7 +655,7 @@ def _inventory_uscode_source_coordinates(
                 )).hexdigest(),
             }
         else:
-            positions = list(source_positions.values())
+            positions = [position for pair in source_ranges for position in pair]
             occurrences = [
                 (span, source_start, source_end, start, end)
                 for span, (source_start, source_end), (start, end) in zip(selected, source_ranges, ranges)
