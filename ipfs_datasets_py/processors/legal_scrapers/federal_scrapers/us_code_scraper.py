@@ -22,7 +22,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree as ET
 
 import anyio
@@ -111,8 +111,8 @@ CHAPTER_STAT_CITATION_RE = re.compile(
 DOCID_COMMENT_RE = re.compile(r"<!--\s*documentid:[^>]*-->", re.IGNORECASE)
 DOCID_SECTION_KEY_RE = re.compile(r"documentid:\s*[0-9A-Za-z]+_([0-9A-Za-z._\-]+)", re.IGNORECASE)
 USHOUSE_RELEASE_LINK_RE = re.compile(
-    r"releasepoints/us/pl/(?P<congress>\d+)/(?P<release>[A-Za-z0-9]+)/"
-    r"htm_usc(?P<title_code>[0-9]{2}[a-z]?)@(?P<tag>[0-9]+-[A-Za-z0-9]+)\\.zip",
+    r"/download/releasepoints/us/pl/(?P<congress>[0-9]+)/(?P<release>[A-Za-z0-9]+)/"
+    r"htm_usc(?P<title_code>[0-9]{2}[a-z]?)@(?P<tag>[0-9]+-[A-Za-z0-9]+)\.zip",
     re.IGNORECASE,
 )
 
@@ -393,7 +393,21 @@ def build_public_law_url(congress: str, law_number: str) -> str:
 
 
 def _ushouse_download_page_url() -> str:
-    return "https://uscode.house.gov/download/download.shtml"
+    return "https://uscode.house.gov/download.html"
+
+
+def _ushouse_releasepoint_match(url: str) -> Optional[re.Match[str]]:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if (parts.scheme != "https" or parts.netloc.lower() != "uscode.house.gov"
+            or parts.query or parts.fragment):
+        return None
+    match = USHOUSE_RELEASE_LINK_RE.fullmatch(parts.path)
+    if match is None or match["tag"].lower() != f"{match['congress']}-{match['release']}".lower():
+        return None
+    return match
 
 
 def _ushouse_title_code(title_num: str) -> str:
@@ -429,22 +443,19 @@ def _load_ushouse_download_links(session: "requests.Session") -> Dict[str, str]:
     if int(response.status_code) != 200:
         raise RuntimeError(f"Failed to load US House download page: HTTP {response.status_code}")
 
-    text = str(response.text or "")
-    matches = list(USHOUSE_RELEASE_LINK_RE.finditer(text))
-    if not matches:
-        raise RuntimeError("No US House releasepoint links found on download page")
-
+    soup = BeautifulSoup(response.text or "", "html.parser")
     links: Dict[str, str] = {}
-    for match in matches:
-        code = str(match.group("title_code") or "").lower()
-        rel = str(match.group(0) or "").strip()
-        if not code or not rel:
+    for anchor in soup.find_all("a", href=True):
+        try:
+            url = urljoin(page_url, str(anchor["href"]).strip())
+        except ValueError:
             continue
-        if code not in links:
-            links[code] = urljoin("https://uscode.house.gov/download/", rel)
+        match = _ushouse_releasepoint_match(url)
+        if match is not None:
+            links.setdefault(match["title_code"].lower(), url)
 
     if not links:
-        raise RuntimeError("Unable to parse US House title links")
+        raise RuntimeError("No US House releasepoint links found on download page")
 
     _USHOUSE_DOWNLOAD_LINKS_BY_CODE = dict(links)
     return dict(links)
@@ -655,41 +666,25 @@ def _download_title_zip_ushouse(
     max_attempts: int = DEFAULT_USCODE_DOWNLOAD_RETRIES,
     year: Optional[int] = None,
 ) -> Dict[str, Any]:
-    cache_dir.mkdir(parents=True, exist_ok=True)
-
-    source_url: Optional[str] = None
-    source_release: Optional[str] = None
-    source_congress: Optional[int] = None
-
     if year is not None:
-        congress = _year_to_congress(int(year))
-        release = _discover_ushouse_release_for_congress(session, congress)
-        if release:
-            source_congress = int(congress)
-            source_release = str(release)
-            source_url = _ushouse_releasepoint_title_zip_url(
-                congress=source_congress,
-                release=source_release,
-                title_num=title_num,
-            )
-
-    if not source_url:
-        links = _load_ushouse_download_links(session)
+        source_congress = _year_to_congress(int(year))
+        source_release = _discover_ushouse_release_for_congress(session, source_congress)
+        if source_release is None:
+            raise RuntimeError(f"No US House releasepoint found for Congress {source_congress}")
+        source_url = _ushouse_releasepoint_title_zip_url(
+            congress=source_congress, release=source_release, title_num=title_num,
+        )
+    else:
         code = _ushouse_title_code(title_num).lower()
-        source_url = links.get(code)
-        if source_url:
-            match = USHOUSE_RELEASE_LINK_RE.search(source_url)
-            if match:
-                source_congress = int(match.group("congress"))
-                source_release = str(match.group("release"))
+        source_url = _load_ushouse_download_links(session).get(code)
+        match = _ushouse_releasepoint_match(source_url) if source_url else None
+        if match is None or source_url is None or match["title_code"].lower() != code:
+            raise RuntimeError(f"No US House releasepoint source URL found for title {title_num}")
+        source_congress, source_release = int(match["congress"]), match["release"]
 
-    if not source_url:
-        raise RuntimeError(f"No US House releasepoint source URL found for title {title_num}")
-
+    cache_dir.mkdir(parents=True, exist_ok=True)
     year_part = str(int(year)) if year is not None else "latest"
-    out_name = f"USHOUSE-USCODE-{year_part}-title{title_num}"
-    if source_congress is not None and source_release is not None:
-        out_name += f"-c{source_congress}-r{source_release}"
+    out_name = f"USHOUSE-USCODE-{year_part}-title{title_num}-c{source_congress}-r{source_release}"
     out_path = cache_dir / f"{out_name}.zip"
 
     zip_path = _download_zip_from_url(
@@ -702,7 +697,7 @@ def _download_title_zip_ushouse(
     )
 
     section_url_base = source_url.rsplit("/", 1)[0] if "/" in source_url else source_url
-    source_package = f"USHOUSE-USCODE-{source_congress or 'latest'}-{source_release or 'latest'}-title{title_num}"
+    source_package = f"USHOUSE-USCODE-{source_congress}-{source_release}-title{title_num}"
 
     return {
         "zip_path": zip_path,
@@ -889,13 +884,17 @@ def _extract_section_number_and_heading(heading_text: str) -> tuple[str, str]:
 def _extract_sections_from_zip(
     zip_path: Path,
     *,
-    year: int,
+    year: Optional[int],
     title_num: str,
     title_name: str,
     include_metadata: bool,
     source_package: Optional[str] = None,
     section_url_base: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
+    if year is None and (not source_package or not section_url_base):
+        raise ValueError("Undated ZIP extraction requires an identified source package and URL")
+    edition_year = int(year) if year is not None else None
+
     def _iter_documentid_chunks(html_text: str) -> Iterator[str]:
         markers = list(DOCID_COMMENT_RE.finditer(html_text))
         for idx, marker in enumerate(markers):
@@ -907,7 +906,9 @@ def _extract_sections_from_zip(
     def _source_url_for_entry(html_name: str) -> str:
         if section_url_base:
             return f"{str(section_url_base).rstrip('/')}/{html_name}"
-        return _govinfo_section_url(year, title_num, html_name)
+        if edition_year is None:
+            raise ValueError("GovInfo sections require an edition year")
+        return _govinfo_section_url(edition_year, title_num, html_name)
 
     def _extract_consolidated_sections(html_text: str, html_name: str) -> List[Dict[str, Any]]:
         consolidated: List[Dict[str, Any]] = []
@@ -945,8 +946,8 @@ def _extract_sections_from_zip(
                     {
                         "title_number": title_num,
                         "title_name": title_name,
-                        "year": int(year),
-                        "package": source_package or f"USCODE-{int(year)}-title{title_num}",
+                        "year": edition_year,
+                        "package": source_package or f"USCODE-{edition_year}-title{title_num}",
                         "source_url": _source_url_for_entry(html_name),
                     }
                 )
@@ -1040,8 +1041,8 @@ def _extract_sections_from_zip(
                     {
                         "title_number": title_num,
                         "title_name": title_name,
-                        "year": int(year),
-                        "package": source_package or f"USCODE-{int(year)}-title{title_num}",
+                        "year": edition_year,
+                        "package": source_package or f"USCODE-{edition_year}-title{title_num}",
                         "source_url": _source_url_for_entry(html_name),
                     }
                 )
@@ -1476,10 +1477,21 @@ def _validate_subsection_tree(nodes: List[Dict[str, Any]], *, max_depth: int = 6
     return sorted(set(issues))
 
 
+def _ushouse_release_identity(congress: Optional[int], release: Optional[str]) -> Optional[str]:
+    if congress is None and release is None:
+        return None
+    if (type(congress) is not int or congress <= 0
+            or not isinstance(release, str) or not re.fullmatch(r"[A-Za-z0-9]+", release)):
+        raise ValueError("OLRC release identity requires a valid Congress and release")
+    return f"us:pl:{congress}:{release}"
+
+
 def _build_section_jsonld(section: Dict[str, Any]) -> Dict[str, Any]:
     title_number = str(section.get("title_number") or "")
     section_number = str(section.get("section_number") or "")
     year_value = section.get("year")
+    release = _ushouse_release_identity(section.get("source_congress"), section.get("source_release"))
+    version = f"release:{release}" if release is not None else f"year:{year_value}"
     source_url = str(section.get("source_url") or "")
     title_name = str(section.get("title_name") or "")
     heading = str(section.get("heading") or "")
@@ -1491,7 +1503,7 @@ def _build_section_jsonld(section: Dict[str, Any]) -> Dict[str, Any]:
     subsections = section.get("subsections") or []
     parser_warnings = section.get("parser_warnings") or []
 
-    return {
+    record = {
         "@context": {
             "@vocab": "https://schema.org/",
             "usc": "https://uscode.house.gov/",
@@ -1500,7 +1512,7 @@ def _build_section_jsonld(section: Dict[str, Any]) -> Dict[str, Any]:
             "sourceUrl": "usc:sourceUrl",
         },
         "@type": "Legislation",
-        "@id": f"urn:uscode:title:{title_number}:section:{section_number}:year:{year_value}",
+        "@id": f"urn:uscode:title:{title_number}:section:{section_number}:{version}",
         "name": heading or f"Title {title_number} Section {section_number}",
         "isPartOf": {
             "@type": "CreativeWork",
@@ -1511,7 +1523,7 @@ def _build_section_jsonld(section: Dict[str, Any]) -> Dict[str, Any]:
         "titleNumber": title_number,
         "titleName": title_name,
         "sectionNumber": section_number,
-        "dateModified": str(year_value) if year_value is not None else None,
+        "dateModified": str(year_value) if year_value is not None and release is None else None,
         "sourceUrl": source_url,
         "chapter": chapter,
         "preamble": preamble,
@@ -1521,6 +1533,18 @@ def _build_section_jsonld(section: Dict[str, Any]) -> Dict[str, Any]:
         "subsections": subsections,
         "parser_warnings": parser_warnings,
     }
+    if release is not None:
+        record["@context"].update({
+            "sourceCongress": "usc:sourceCongress",
+            "sourceRelease": "usc:sourceRelease",
+            "requestedYear": "usc:requestedYear",
+        })
+        record.update({
+            "sourceCongress": section["source_congress"],
+            "sourceRelease": section["source_release"],
+            "requestedYear": section.get("requested_year"),
+        })
+    return record
 
 
 def _write_title_jsonld(
@@ -1529,15 +1553,30 @@ def _write_title_jsonld(
     year: Optional[int],
     sections: List[Dict[str, Any]],
     output_root: Path,
+    source_congress: Optional[int] = None,
+    source_release: Optional[str] = None,
 ) -> Path:
+    release = _ushouse_release_identity(source_congress, source_release)
+    year_part = str(year) if year is not None else "unknown"
+    version = release.replace(":", "-") if release is not None else year_part
     jsonld_dir = output_root / DEFAULT_USCODE_JSONLD_DIRNAME
     jsonld_dir.mkdir(parents=True, exist_ok=True)
-    year_part = str(year) if year is not None else "unknown"
-    out_path = jsonld_dir / f"USCODE-{year_part}-title{title_number}.jsonld"
+    out_path = jsonld_dir / f"USCODE-{version}-title{title_number}.jsonld"
+
+    # Check the complete package before truncating an existing export. An
+    # annual section may omit title and year when metadata was suppressed.
+    rows = []
+    for section in sections:
+        row = {"title_number": title_number, "year": year, **section}
+        row_release = _ushouse_release_identity(row.get("source_congress"), row.get("source_release"))
+        if (str(row["title_number"]) != str(title_number) or row["year"] != year
+                or row_release != release or (release is not None and year is not None)):
+            raise ValueError("section identity disagrees with the requested title export")
+        rows.append(row)
 
     with out_path.open("w", encoding="utf-8") as handle:
-        for section in sections:
-            record = _build_section_jsonld(section)
+        for row in rows:
+            record = _build_section_jsonld(row)
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
     return out_path
 
@@ -1591,8 +1630,6 @@ async def fetch_us_code_title(
             year=year,
             max_year_fallbacks=max_year_fallbacks,
         )
-        if not candidate_years:
-            raise RuntimeError("Unable to discover an available USCODE package year")
 
         last_error = None
         tried_years: List[int] = []
@@ -1660,25 +1697,34 @@ async def fetch_us_code_title(
 
         # Secondary official fallback source: U.S. House releasepoint HTM ZIP.
         try:
-            target_year = int(year) if year is not None else int(candidate_years[0])
+            requested_year = int(year) if year is not None else None
             ushouse = _download_title_zip_ushouse(
                 session,
                 title_num=title_num,
                 cache_dir=cache_root / "ushouse",
                 force_download=bool(force_download),
                 max_attempts=download_retries,
-                year=target_year,
+                year=requested_year,
             )
             us_zip_path = Path(str(ushouse.get("zip_path")))
+            source_congress = ushouse["source_congress"]
+            source_release = ushouse["source_release"]
             sections = _extract_sections_from_zip(
                 us_zip_path,
-                year=target_year,
+                year=None,
                 title_num=title_num,
                 title_name=title_name,
                 include_metadata=include_metadata,
                 source_package=str(ushouse.get("source_package") or "USHOUSE-USCODE"),
                 section_url_base=str(ushouse.get("section_url_base") or "").strip() or None,
             )
+            for section in sections:
+                section.update(
+                    year=None,
+                    requested_year=requested_year,
+                    source_congress=source_congress,
+                    source_release=source_release,
+                )
 
             if not keep_zip_cache:
                 try:
@@ -1692,8 +1738,8 @@ async def fetch_us_code_title(
                     "source": "ushouse-releasepoint-htm-zip",
                     "status": "success",
                     "source_url": ushouse.get("source_url"),
-                    "source_congress": ushouse.get("source_congress"),
-                    "source_release": ushouse.get("source_release"),
+                    "source_congress": source_congress,
+                    "source_release": source_release,
                 }
             )
             return {
@@ -1704,7 +1750,10 @@ async def fetch_us_code_title(
                 "source_authority_class": "official",
                 "package_source": "ushouse-releasepoint-htm-zip",
                 "scraped_at": datetime.now().isoformat(),
-                "year": target_year,
+                "year": None,
+                "requested_year": requested_year,
+                "source_congress": source_congress,
+                "source_release": source_release,
                 "zip_path": str(us_zip_path),
                 "candidate_years": candidate_years,
                 "tried_years": tried_years,
@@ -2028,6 +2077,8 @@ async def scrape_us_code(
                     year=title_data.get("year"),
                     sections=sections,
                     output_root=output_root,
+                    source_congress=title_data.get("source_congress"),
+                    source_release=title_data.get("source_release"),
                 )
                 title_data["jsonld_path"] = str(jsonld_path)
                 jsonld_paths.append(str(jsonld_path))

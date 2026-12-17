@@ -843,6 +843,16 @@ dependencies, and the original source and resource custody closed. The
 earlier resource-limit failure remains in the qualification history. The
 independent Title 10 review below remains open.
 
+### Preserve the release and the cached compiler evidence
+
+LIR-02 and LIR-23. The [source and cache checks](ARCHITECTURE.md#preserve-source-release-and-evaluation-identity)
+keep each House archive separate from annual GovInfo data and reject
+cached results that disagree with their compilation graph. The original
+catalog path failed in an earlier observation. The replacement catalog
+listed a Title 10 archive at release 119-154. This observation only
+identified a link. Offline ZIP fixtures exercise the exporter. Neither
+the catalog nor a downloaded file establishes applicability or review.
+
 ## Title 10 §7214 source replay and unsigned review
 
 LIR-05 and LIR-06 now have two blank worksheets for **one** retained §7214

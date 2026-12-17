@@ -26,6 +26,25 @@ use reflexivity for literal commitments. Both paths test string
 nonemptiness by UTF-8 byte count, which avoids reducing a list of
 characters in the kernel.
 
+## Preserve source release and evaluation identity
+
+The U.S. Code scraper uses the [House catalog](https://uscode.house.gov/download.html)
+for current OLRC archives. The archive host, title, release path and
+filename tag must agree. A dated request must resolve within the
+requested Congress. An unavailable release leaves that route unavailable.
+Exported sections and filenames carry the Congress and release. The
+requested year stays separate from any publication date. Annual GovInfo
+files retain their year. Mixed title or release rows fail before the
+exporter opens the destination file.
+
+LegalIR evaluation artifacts that include a graph carry the same
+compiler payload, embedding and graph identity as the corresponding
+nodes. The runner can supply separate scores, per-view results and extra
+metadata. Graph loading, cache writes and cold reads check the shared
+fields even if the outer checksum is valid. A corrupt disk
+entry counts as a miss and can be recomputed. Older artifacts without
+a graph retain their existing format.
+
 ## Compare methods on the same evidence
 
 In `evaluate_complete_norm_retrieval_rankings`, source identity must agree

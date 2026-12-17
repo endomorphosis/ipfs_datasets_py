@@ -41,6 +41,7 @@ except ImportError:  # pragma: no cover - Windows fallback still single-flights 
 
 LEGAL_IR_EVALUATION_CACHE_SCHEMA_VERSION: Final = "legal-ir-evaluation-cache-v1"
 LEGAL_IR_EVALUATION_ARTIFACT_SCHEMA_VERSION: Final = "legal-ir-evaluation-artifact-v1"
+LEGAL_IR_ARTIFACT_GRAPH_KEY: Final = "_legal_ir_artifact_graph"
 LEGAL_IR_EVALUATION_RESULT_SCHEMA_VERSION: Final = "legal-ir-evaluation-result-v1"
 DETERMINISTIC_COMPILER_STATE_HASH: Final = "deterministic-compiler-state-independent-v1"
 DEFAULT_MAX_ENTRY_BYTES: Final = 8 * 1024 * 1024
@@ -269,7 +270,7 @@ class LegalIREvaluationArtifact:
         object.__setattr__(self, "metadata", _mapping(self.metadata, name="metadata"))
         try:
             embedding = tuple(float(value) for value in self.embedding)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise InvalidEvaluationArtifactError("embedding must be numeric") from exc
         if any(not math.isfinite(value) for value in embedding):
             raise InvalidEvaluationArtifactError("embedding contains a non-finite value")
@@ -569,6 +570,14 @@ class LegalIREvaluationResultCache:
             }
 
 
+def _validate_embedded_artifact_graph(artifact: LegalIREvaluationArtifact) -> None:
+    if LEGAL_IR_ARTIFACT_GRAPH_KEY in artifact.compiler_artifact:
+        # The graph owner uses the evaluation artifact and cache types above.
+        from .legal_ir_evaluation_artifacts import LegalIRArtifactGraphBundle
+
+        LegalIRArtifactGraphBundle.from_evaluation_artifact(artifact)
+
+
 class LegalIREvaluationCache:
     """Thread- and process-safe persistent cache of typed evaluation artifacts."""
 
@@ -665,6 +674,7 @@ class LegalIREvaluationCache:
 
         if not isinstance(artifact, LegalIREvaluationArtifact):
             raise TypeError("artifact must be LegalIREvaluationArtifact")
+        _validate_embedded_artifact_graph(artifact)
         payload = artifact.to_dict()
         envelope = {
             "schema_version": LEGAL_IR_EVALUATION_CACHE_SCHEMA_VERSION,
@@ -875,13 +885,14 @@ class LegalIREvaluationCache:
             return None
         try:
             artifact = LegalIREvaluationArtifact.from_dict(payload)
+            if artifact.key != key:
+                with self._lock:
+                    self._stats["stale_entries"] += 1
+                return None
+            _validate_embedded_artifact_graph(artifact)
         except (TypeError, ValueError, InvalidEvaluationArtifactError):
             with self._lock:
                 self._stats["corrupt_entries"] += 1
-            return None
-        if artifact.key != key:
-            with self._lock:
-                self._stats["stale_entries"] += 1
             return None
         if self._artifact_expired(artifact):
             with self._lock:
