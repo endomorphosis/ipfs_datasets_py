@@ -111,6 +111,12 @@ callback, the closing replay rejects the result and clears eligibility masks
 on the refusal receipt. The preparation receipt remains historical, and the
 caller remains responsible for callback side effects.
 
+When a reviewed training cycle's direct parent is an explicit withdrawal, each
+successor assessment must be at or after the parent record's declared UTC
+withdrawal time. Staging checks that time before it writes a successor, and
+decoder preparation repeats the check before consulting the tokenizer. The
+assessment clock and the source binding's legal-as-of date serve separate purposes.
+
 ## Held-out evaluation with reviewed TRAIN examples
 
 The reviewed retrieval profiles have a separate contract from the

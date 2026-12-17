@@ -9308,7 +9308,11 @@ def _mixed_continuation_bind_stage(fixture, tmp_path, label, parent_ref, *, kind
         return stage
     if kind in {'growth', 'corrected', 'superseded', 'readmission'}:
         old_ids = {row['id'] for row in data.rows}
-        campaign._reviewed_mixed_cycle_second_component(data)
+        additional_case = campaign._reviewed_mixed_cycle_second_component(data)
+        if kind == 'readmission':
+            additional_key = additional_case['declaration']['component_id']
+            data.options['admission_inputs'][additional_key] = campaign._mixed_reviewed_readmission_replay(
+                data, additional_case)
         rows = data.options['successor_rows']
         if kind != 'growth':
             rows = [row for row in rows if row['id'] not in old_ids]

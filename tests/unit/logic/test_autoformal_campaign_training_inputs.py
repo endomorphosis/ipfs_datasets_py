@@ -3366,7 +3366,22 @@ def test_reviewed_mixed_cycle_v4_legacy_worker_refuses_before_restore_or_numeric
     assert not Path(payload["output_directory"]).exists()
 
 
-def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_preserve_history(tmp_path, monkeypatch):
+def _mixed_reviewed_readmission_replay(data, case):
+    current = dict(case, policy=data.deepcopy(case["policy"]), reviews=data.deepcopy(case["reviews"]))
+    for claim in current["reviews"]:
+        claim["issued_at_utc"] = "2026-10-19T12:02:00Z"
+        claim["expires_at_utc"] = "2026-10-20T11:00:00Z"
+    data.helper.fixture.reviewed_resign_v2(current)
+    data.helper.assert_signatures_valid(current)
+    replay = data.fixtures.reviewed_public_admission_inputs(data.helper.fixture, data.admission, current)
+    replay["at_time_utc"] = "2026-10-19T12:03:00Z"
+    return replay
+
+
+@pytest.mark.parametrize("attempt", ("fresh", "stale-stage", "stale-preparation"))
+def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_preserve_history(
+        tmp_path, monkeypatch, attempt):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as review
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
 
@@ -3412,16 +3427,28 @@ def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_p
             **dict(data.kwargs, stage_artifact=retired_ref, expected_stage_sha256=retired_ref["sha256"],
                    tokenizer=NoRetirementTokenization()))
 
+    if attempt != "fresh":
+        withdrawn_at = withdrawal["withdrawal_provenance"]["declared_at_utc"]
+        historical_case = {**data.case, **{key: data.deepcopy(data.case[key])
+                           for key in ("registry", "policy", "reviews")}}
+        key = historical_case["registry"]["keys"][0]
+        key["revoked_at_utc"] = withdrawn_at
+        historical_case["registry"]["revocation_generation"] += 1
+        data.helper.fixture.reviewed_resign_v2(historical_case)
+        stale = data.fixtures.reviewed_public_admission_inputs(data.helper.fixture, data.admission, historical_case)
+        assert review._time(stale["at_time_utc"]) < review._time(withdrawn_at)
+        assert data.admission.assess_reviewed_norm_admission_v3(**stale)["semantic_use_eligible"]
+        current_assessment = data.admission.assess_reviewed_norm_admission_v3(
+            **dict(stale, at_time_utc=withdrawn_at))
+        assert current_assessment["semantic_use_eligible"] is False
+        assert any("key_revoked" in item["blockers"] for item in current_assessment["review_authority"]["reviews"])
+
     # Independent signers issue fresh current reviews after retirement. Keep the
     # old preparation/targets intact and use new immutable example revision IDs.
-    for claim in data.case["reviews"]:
-        claim["issued_at_utc"] = "2026-10-19T12:02:00Z"
-        claim["expires_at_utc"] = "2026-10-20T11:00:00Z"
-    data.helper.fixture.reviewed_resign_v2(data.case)
-    data.helper.assert_signatures_valid(data.case)
-    replay = data.fixtures.reviewed_public_admission_inputs(data.helper.fixture, data.admission, data.case)
-    replay["at_time_utc"] = "2026-10-19T12:03:00Z"
+    replay = _mixed_reviewed_readmission_replay(data, data.case)
     assert replay["expected_reviews_sha256"] != data.kwargs["current_admission_inputs"][data.key]["expected_reviews_sha256"]
+    if attempt == "stale-stage":
+        replay = stale
     history = data.deepcopy(retired_history)
     history.update(scope_kind="complete_declared_history", parent_history_artifact=retired["history_artifact"])
     rows = [dict(data.deepcopy(row), id=row["id"] + ":readmitted-revision") for row in data.rows]
@@ -3445,6 +3472,13 @@ def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_p
                                "admission_inputs_sha256": consumer.reviewed_admission_inputs_sha256(replay)}])
     current = SimpleNamespace(options=readmit, fixtures=data.fixtures, kwargs=dict(data.kwargs))
     _reviewed_mixed_cycle_rebind(current)
+    if attempt == "stale-stage":
+        before_staging = data.registry.stage_calls
+        with pytest.raises(ValueError, match="assessment precedes the declared withdrawal"):
+            inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **readmit)
+        assert data.registry.stage_calls == before_staging
+        assert not readmit["output_directory"].exists()
+        return
     final_ref = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **readmit)
     final = _reviewed_doc(data.registry, final_ref)
     assert final["schema"] == inputs.REVIEWED_MIXED_CYCLE_SCHEMA and final["parent_artifact"] == retired_ref
@@ -3461,6 +3495,14 @@ def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_p
         context["id"] = row["id"]
     current.kwargs.update(stage_artifact=final_ref, expected_stage_sha256=final_ref["sha256"],
         source_contexts=contexts, expected_source_contexts_sha256=data.fixtures.digest(contexts))
+    if attempt == "stale-preparation":
+        stale_inputs = {data.key: stale}
+        current.kwargs.update(current_admission_inputs=stale_inputs,
+            expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(stale_inputs),
+            tokenizer=NoRetirementTokenization())
+        with pytest.raises(ValueError, match="assessment precedes the declared withdrawal"):
+            inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **current.kwargs)
+        return
     prepared = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **current.kwargs)
     assert prepared["schema"] == inputs.REVIEWED_MIXED_DECODER_INPUT_SCHEMA
     assert prepared["receipt"]["schema"] == "reviewed-decoder-training-input-receipt/v4"
@@ -3793,6 +3835,13 @@ def _reviewed_source_bound_ancestry_fixture(tmp_path_factory):
         split_manifest=_reviewed_doc(data.registry, amended_stage["split_manifest_artifact"]))
     retired = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **withdrawal,
         bound_component_inputs=None, expected_bound_component_inputs_sha256=None)
+    make_pin = data.fixtures.owner.reviewed_admission_inputs_sha256
+    replay = _mixed_reviewed_readmission_replay(data, data.case)
+    admissions = {data.key: replay}
+    components = [dict(item, admission_inputs_sha256=make_pin(replay)) for item in data.options["successor_components"]]
+    data.options.update(admission_inputs=admissions, successor_components=components,
+        expected_successor_components_sha256=data.fixtures.digest(components))
+    data.kwargs.update(current_admission_inputs=admissions, expected_admission_inputs_sha256=make_pin(admissions))
     readmitted, contexts = _source_bound_ancestry_successor(data, retired, path / "readmitted", readmission=True)
     current = readmitted, _source_bound_ancestry_prepare(data, readmitted, exposures=contexts)
     pins = worker._reviewed_decoder_source_pins(admission_profile=data.options["admission_profile"], source_bound=True)

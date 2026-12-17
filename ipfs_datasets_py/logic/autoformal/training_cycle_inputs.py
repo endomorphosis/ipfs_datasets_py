@@ -534,8 +534,29 @@ def _reviewed_restore_replay_inputs(transport, read_artifact, *, schema, digest_
     return result
 
 
-def _reviewed_withdrawal(value, expected_sha256, parent_ref, transition, history_sha, lineage, *, transition_sha=None, lineage_sha=None):
+def _reviewed_withdrawal_time(stamp):
     from datetime import datetime, timedelta
+
+    _reviewed_need(type(stamp) is str and 0 < len(stamp) <= 64, "issuer-declared UTC timestamp required")
+    try:
+        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ValueError("issuer-declared UTC timestamp required") from error
+    _reviewed_need(parsed.tzinfo is not None and parsed.utcoffset() == timedelta(0),
+                   "issuer-declared UTC timestamp required")
+    return parsed
+
+
+def _reviewed_check_readmission_time(admitted, withdrawn_at, require):
+    if withdrawn_at is not None:
+        from .legal_graph_review import _time
+
+        require(type(admitted) is dict, "complete reviewed admission input mapping required")
+        require(_time(admitted.get("at_time_utc")) >= withdrawn_at,
+                "current admission assessment precedes the declared withdrawal")
+
+
+def _reviewed_withdrawal(value, expected_sha256, parent_ref, transition, history_sha, lineage, *, transition_sha=None, lineage_sha=None):
     import hashlib
     _reviewed_need(value is not None and expected_sha256 is not None,
                    "independent explicit withdrawal provenance required")
@@ -555,14 +576,7 @@ def _reviewed_withdrawal(value, expected_sha256, parent_ref, transition, history
                    and value["checkpoint_lineage_sha256"] == lineage_sha
                    and value["reason_refs"] == [reasons[key] for key in sorted(reasons)],
                    "withdrawal provenance or exhaustive retirement reasons differ")
-    stamp = value["declared_at_utc"]
-    _reviewed_need(type(stamp) is str and 0 < len(stamp) <= 64, "issuer-declared UTC timestamp required")
-    try:
-        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    except ValueError as error:
-        raise ValueError("issuer-declared UTC timestamp required") from error
-    _reviewed_need(parsed.tzinfo is not None and parsed.utcoffset() == timedelta(0),
-                   "issuer-declared UTC timestamp required")
+    _reviewed_withdrawal_time(value["declared_at_utc"])
     return value
 
 
@@ -926,6 +940,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
     parent, parent_rows, previous_history, parent_records = None, [], None, {}
     parent_components = None
     parent_is_v3 = False
+    withdrawn_at = None
     if transition_kind == "bootstrap":
         _reviewed_need(allow_bootstrap and parent_artifact is None and expected_parent_sha256 is None,
                        "explicit bootstrap opt-in, null parent and null parent commitment required")
@@ -984,6 +999,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                 hashlib.sha256(_reviewed_wire(parent["withdrawal_provenance"])).hexdigest(),
                 parent["parent_artifact"], parent["transition"],
                 hashlib.sha256(_reviewed_wire(previous_history)).hexdigest(), parent["checkpoint_lineage"])
+            withdrawn_at = _reviewed_withdrawal_time(parent["withdrawal_provenance"]["declared_at_utc"])
             prior = _reviewed_json(read_historical_artifact(parent["parent_artifact"]))
             prior_bound = (parent_bound and type(prior) is dict
                            and prior.get("schema") == REVIEWED_SOURCE_BOUND_MIXED_CYCLE_SCHEMA)
@@ -1113,6 +1129,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                 for module in modules}
     producers = implementation()
     def verify_binding(binding, selected, exposures, admitted, bound=None):
+        _reviewed_check_readmission_time(admitted, withdrawn_at, _reviewed_need)
         replay = {} if bound is None else {"bound_component_inputs": bound}
         receipt = admission_contract["validate"](binding, selected, split_manifest=split_manifest,
             admission_inputs=admitted, exposure_records=exposures, **replay)
@@ -1899,6 +1916,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
         return artifact, source_bound
 
     parent_rows, parent_records, previous_history = [], {}, None
+    withdrawn_at = None
     replay_history = history
     if stage["transition_kind"] == "bootstrap":
         _reviewed_decoder_need(stage["parent_artifact"] is None and history.get("parent_history_artifact") is None,
@@ -1948,14 +1966,16 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
             _reviewed_decoder_need(not any(parent["transition"][key] for key in ("retained", "added", "corrected")),
                                    "historical withdrawal must contain retirement-only transitions")
             _reviewed_transition(parent["transition"], prior_rows, [], {}, {}, registry)
-            _reviewed_withdrawal(parent["withdrawal_provenance"],
-                hashlib.sha256(_reviewed_wire(parent["withdrawal_provenance"])).hexdigest(),
-                parent["parent_artifact"], parent["transition"], parent["history_artifact"]["sha256"],
-                parent["checkpoint_lineage"])
         elif _source_bound:
             _reviewed_decoder_need(parent["transition_kind"] in {"bootstrap", "successor"}
                                    and parent_rows and parent["withdrawal_provenance"] is None,
                                    "historical positive decoder parent must have active inputs")
+        if parent["transition_kind"] == "withdrawal":
+            _reviewed_withdrawal(parent["withdrawal_provenance"],
+                hashlib.sha256(_reviewed_wire(parent["withdrawal_provenance"])).hexdigest(),
+                parent["parent_artifact"], parent["transition"], parent["history_artifact"]["sha256"],
+                parent["checkpoint_lineage"])
+            withdrawn_at = _reviewed_withdrawal_time(parent["withdrawal_provenance"]["declared_at_utc"])
         if parent_source_bound and parent_rows:
             parent_bound_memberships = _reviewed_component_parent_memberships(
                 parent["consumer_receipt"], parent_rows, consumer, admission_version=_admission_version)
@@ -2015,6 +2035,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                        "separately pinned source context differs from admitted source facts")
 
     def bind_training(selected, exposed, admitted, rows_sha, exposed_sha, admitted_sha, bound_kwargs):
+        _reviewed_check_readmission_time(admitted, withdrawn_at, _reviewed_decoder_need)
         binding = admission_contract["prepare"](selected,
             expected_rows_sha256=rows_sha, split_manifest=manifest,
             expected_split_manifest_sha256=stage["split_manifest_artifact"]["sha256"],
