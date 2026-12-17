@@ -583,3 +583,201 @@ def test_ordinary_numbers_and_embedded_name_are_not_mistaken_for_months(actor):
         f["char_end"] += delta
     trigger["trigger_span"] = [x + delta for x in trigger["trigger_span"]]
     assert pilot.indexed_request_for_prediction(source, prediction, "c"*64)["candidate"]["source_text"] == text
+
+
+def _ground_terms(cue="shall", operation="retain", *, suffix="records"):
+    """Only the emitted term and dictionary reach the reverse search."""
+    src, answer = example(text=f"The agency {cue} {operation} records.",
+                          cue=cue, modality=pilot.CUES[cue], action=operation)
+    if suffix != "records":
+        text = src["source_text"].replace("records.", suffix + ".")
+        src.update(source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+        answer["source_sha256"] = src["source_sha256"]
+        answer["canonical_ir"]["rules"][0]["object"] = suffix
+        answer["span_diagnostics"]["facets"]["object"].update(text=suffix, char_end=len(text)-1)
+    req = pilot.indexed_request_for_prediction(src, answer, "a"*64)
+    terms = []
+    for family in pilot.FAMILIES:
+        report = pilot.bridge.prepare_source_family(**req, family=family)
+        terms.append({"family": family, "lean_body": report["lean_body"], "symbol_table": report["symbol_table"]})
+    return terms
+
+
+@pytest.mark.parametrize("cue,possible", [
+    ("shall", ["must", "shall"]), ("must", ["must", "shall"]), ("may", ["may"]),
+    ("may not", ["must not", "shall not", "may not"]),
+])
+def test_inverse_quotes_use_exactly_the_declared_lexicon_for_the_ir(cue, possible):
+    terms = _ground_terms(cue)
+    assert pilot.ground_wording_options(terms) == [f"The agency {x} retain records." for x in possible]
+    if cue == "must":
+        assert terms == _ground_terms("shall")  # two wordings really are indistinguishable
+
+
+@pytest.mark.parametrize("issue", ["wrong_order", "partial", "extra", "source_hint", "body",
+                                   "dictionary", "disagreement", "composite", "duplicate"])
+def test_no_external_text_or_unchecked_family_can_choose_the_spelling(issue):
+    terms = _ground_terms()
+    if issue == "wrong_order":
+        terms.reverse()
+    elif issue == "partial":
+        terms.pop()
+    elif issue == "extra":
+        terms.append(terms[0])
+    elif issue == "source_hint":
+        terms[0]["source_text"] = "An expected quote."
+    elif issue == "body":
+        terms[1]["lean_body"] += "\n"
+    elif issue == "dictionary":
+        terms[0]["symbol_table"][0]["value"] = "modified"
+    elif issue == "disagreement":
+        terms[1] = _ground_terms(cue="may")[1]
+    elif issue == "duplicate":
+        terms[1] = terms[0]
+    else:
+        # Compose through the generic compiler in order to test the narrower inverse.
+        src, ans = example(text="The agency shall retain or destroy records.", action="retain or destroy")
+        req = pilot.request_for_prediction(src, ans, "model")
+        for term in terms:
+            report = pilot.bridge.prepare_source_family(**req, family=term["family"])
+            term.update(lean_body=report["lean_body"], symbol_table=report["symbol_table"])
+    with pytest.raises(ValueError):
+        pilot.ground_wording_options(terms)
+
+
+@pytest.mark.parametrize("scenario,expected", [
+    ("empty", "no_match"), ("one", "unique_span"), ("partial", "not_whole_span"),
+    ("two_copies", "multiple_alignments"), ("both", "multiple_alignments"),
+    ("one_and_partial", "multiple_alignments"), ("other_split", None),
+    ("mismatch", None), ("query_order", None), ("discarded_query", None), ("route", None), ("alias_conflict", None),
+])
+def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_path, monkeypatch, scenario, expected):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    parts = SimpleNamespace(sha256="d"*64, inventory=SimpleNamespace(sha256="e"*64))
+    revision = "b"*40
+    pin = SimpleNamespace(sha256="a"*64)
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
+    calls = []
+
+    def search(quotes, **options):
+        assert options["revision"] == revision and options["train_partitions"] is parts
+        assert options["release_root"] == tmp_path and options["locate_spans"] is True
+        assert "insert_phrases" not in options
+        assert list(quotes) == ["The agency must retain records.", "The agency shall retain records."]
+        calls.append(quotes)
+        locs, queries = [], []
+        for i, text in enumerate(quotes):
+            hits = (0 if scenario == "empty" or i == 1 and scenario not in {"both", "one_and_partial", "alias_conflict"}
+                    else 2 if scenario == "two_copies" else 1)
+            status = ("no_match" if not hits else "multiple_alignments" if hits > 1 else
+                      "not_whole_span" if scenario == "partial" or i and scenario == "one_and_partial" else "unique_span")
+            selector = span = None
+            if status == "unique_span":
+                h = hashlib.sha256(text.encode()).hexdigest()
+                key = "6"*64 if scenario == "alias_conflict" else h
+                selector = {"source_span_id": "uscode-span-" + key, "entry_cid": "sha256:" + "7"*64,
+                            "source_text_sha256": h, "shard_sha256": "9"*64, "coordinate_report_sha256": "a"*64}
+                span = {"source_span_id": selector["source_span_id"], "source_text_sha256": h,
+                        "source_text": "wrong" if scenario == "mismatch" else text}
+            locs.append(dict(query_index=i, alignments=hits, status=status, selector=selector, source_span=span))
+            queries.append(dict(quote=text, occurrences=hits, quote_sha256=hashlib.sha256(text.encode()).hexdigest()))
+        if scenario == "query_order":
+            queries.reverse()
+        elif scenario == "discarded_query":
+            locs.pop()
+        return dict(schema="uscode-published-quotes/v1", normalization="identity",
+                    fetch_trace={"verification_state": "verified", "route_justified": scenario != "route"},
+                    queries=queries, quote_locations=locs, manifest_sha256=pin.sha256,
+                    match_count=sum(q["occurrences"] for q in queries),
+                    population=dict(inventory_sha256=parts.inventory.sha256, partitions_sha256=parts.sha256,
+                                    split="test" if scenario == "other_split" else "train"),
+                    release_id=f"hf:justicedao/ipfs_uscode@{revision}#manifest-sha256:{pin.sha256}",
+                    training_qualified=False, legal_authority=False, proof_authority=False)
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", search)
+    options = dict(release_root=tmp_path, partitions=parts, revision=revision)
+    terms = [_ground_terms("shall"), _ground_terms("must")]
+    if expected is None:
+        with pytest.raises(ValueError):
+            pilot.recover_indexed_wording(terms, **options)
+        return
+    answer = pilot.recover_indexed_wording(terms, **options)
+    assert len(calls) == 1 and answer["unique_queries"] == 2
+    assert answer["rows"][0] == answer["rows"][1]
+    for row in answer["rows"]:
+        assert row["status"] == expected and row["terms_sha256"] == pilot._digest(terms[0])
+        if expected == "unique_span":
+            assert row["text"] == "The agency must retain records." and row["selector"]["source_span_id"]
+        else:
+            assert row["text"] is None and row["selector"] is None
+    assert answer["index_accessed"] and not answer["source_withheld"]
+    assert not any(answer[k] for k in ("proof_authority", "legal_authority", "formalized", "training_qualified",
+                                       "semantic_acceptance", "lean_checked", "model_executed"))
+
+
+def test_wording_splits_by_actual_wire_limit_and_deduplicates_at_request_level():
+    q = ["ab" + str(i) for i in range(71)]
+    assert list(pilot._wording_batches(q)) == [q[:64], q[64:]]
+    values = [("ç" * 1980) + str(i) for i in range(21)]
+    assert list(pilot._wording_batches(values)) == [values[:16], values[16:]]
+    with pytest.raises(ValueError):
+        list(pilot._wording_batches(["ç"*2049]))
+
+
+def test_wording_legacy_mode_is_not_an_index_query(tmp_path):
+    with pytest.raises(SystemExit):
+        pilot.main(["--evaluation-summary", "frozen", "--lake-executable", "lake", "--recover-wording",
+                    "--output", str(tmp_path), "--toolchain", TOOLCHAIN])
+
+
+@pytest.mark.parametrize("mode", ["terms", "wrong_body", "wrong_table", "changed_file"])
+def test_review_wording_transfers_only_body_and_table_from_matching_comparisons(mode, tmp_path, monkeypatch):
+    src, answer = example()
+    req = pilot.indexed_request_for_prediction(src, answer, "a"*64)
+    requests = [dict(req, family=f) for f in pilot.FAMILIES]
+    groups = pilot._indexed_comparisons(tmp_path, requests, TOOLCHAIN)
+    calls = []
+
+    def recover(triples, *, release_root, revision, partitions):
+        assert release_root is tmp_path and revision == "b"*40 and partitions is token
+        assert triples == [_ground_terms()]
+        calls.append(triples)
+        return {"rows": [{"status": "no_match"}]}
+
+    token = object()
+    monkeypatch.setattr(pilot, "recover_indexed_wording", recover)
+    local = dict(release_root=tmp_path, revision="b"*40)
+
+    if mode == "terms":
+        result = pilot._review_wording(tmp_path, requests, groups, local, token)
+        assert result["counts"] == {"no_match": 1}
+        assert pilot.evaluation.read(result["terms"]) == calls[0] and len(calls) == 1
+        assert pilot.evaluation.read(result["answer"]) == {"rows": [{"status": "no_match"}]}
+    else:
+        if mode == "changed_file":
+            (tmp_path / "comparison-000.lean").write_text("replacement")
+        else:
+            report = pilot.evaluation.read(groups[0]["report"])
+            key = "body_sha256" if mode == "wrong_body" else "bridge_sha256"
+            report["comparisons"][0]["families"][1][key] = "1"*64
+            groups[0]["report"] = pilot.evaluation.write(tmp_path / "modified.json", report)
+        with pytest.raises(ValueError, match="wording"):
+            pilot._review_wording(tmp_path, requests, groups, local, token)
+        assert not calls and not (tmp_path / "terms.json").exists()
+
+
+@pytest.mark.parametrize("option", ["--quote", "--legal-id"])
+def test_recovery_enabled_only_on_explicit_flag(tmp_path, monkeypatch, option):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+    monkeypatch.setattr(cli, "_load_train_split", lambda *_: object())
+    args = [option, "x", "--output", str(tmp_path), "--toolchain", TOOLCHAIN, "--graphrag-root", str(tmp_path),
+            "--train-split", "a", "1"*64, "b", "2"*64, "--graphrag-revision", "3"*40,
+            "--grounded-checkpoint", "model", "4"*64]
+    mode = "prepare_indexed_review" if option == "--quote" else "prepare_indexed_section_review"
+    flags = []
+    monkeypatch.setattr(pilot, mode, lambda *_, **options: flags.append(options["recover_wording"]) or {})
+    assert pilot.main(args) == 0
+    assert pilot.main(args + ["--recover-wording"]) == 0
+    assert flags == [False, True]
