@@ -5364,3 +5364,41 @@ def test_reviewed_heldout_JSON_annotations_scan_quoted_objects_once(
     structured._screen_reviewed_heldout_context({"source_text": json.dumps(notes)},
         heldout_evaluation=heldout, reference_rows=references)
     assert seen == list(range(32))
+
+
+@pytest.mark.parametrize("closing_offset", [0, 1, 2], ids=["rollback", "equal", "later"])
+def test_final_rich_policy_cannot_roll_back_current_query_review(rich_policy_exit_case, closing_offset):
+    from datetime import datetime, timedelta
+
+    options = rich_policy_exit_case
+    query = options["admission_inputs"]
+    prepared_time = datetime.fromisoformat(query["at_time_utc"].replace("Z", "+00:00"))
+
+    def instant(offset):
+        return (prepared_time + timedelta(seconds=offset)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    entry_time = instant(1)
+    closing_time = instant(closing_offset)
+    query["at_time_utc"] = entry_time
+    policy_calls, producer_calls = [], []
+
+    def policy(_receipt):
+        policy_calls.append(query["at_time_utc"])
+        if len(policy_calls) == 2:
+            query["at_time_utc"] = closing_time
+        return None
+
+    def producer(arguments):
+        producer_calls.append(query["at_time_utc"])
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    options["context_policy_guard"] = policy
+    if closing_offset == 0:
+        with pytest.raises(ValueError, match="review evaluation time rollback"):
+            _producer_evaluate(options, producer)
+    else:
+        result = _producer_evaluate(options, producer)
+        assert _producer_payload(result)["comparison"]["outcome_counts"]["abstained"] == len(options["rows"])
+    assert policy_calls == [entry_time, entry_time]
+    assert producer_calls == [entry_time]
+    assert query["at_time_utc"] == closing_time

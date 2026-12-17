@@ -7324,3 +7324,17 @@ acceptances. Local compatibility controls retain exact or omitted
 cross-reference bodies and matching or omitted release points.
 The release CLI path now selects the existing legal workflow for both
 pushes and pull requests.
+
+## Verify release writes and producer review time
+
+The local release coordinator verifies the named artifact or receipt bytes
+after publication and directory sync. The retained-handoff CLI owns its
+staging descriptor through final verification and cleans up its own names
+when opening the stream or publishing fails. An inode whose ownership
+cannot be verified is left for inspection.
+
+Reviewed V2, V3 and V4 evaluations keep the review time returned by
+canonical admission replay. They refuse a backwards time across the final
+rich-context policy callback, even if the earlier time would still be
+eligible. These local regressions use filesystem and fictional review
+fixtures. They establish software behavior at these boundaries.

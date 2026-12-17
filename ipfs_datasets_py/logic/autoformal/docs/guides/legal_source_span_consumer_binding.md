@@ -169,3 +169,13 @@ This is an exact structural check. A paraphrase or a different encoding can
 escape it. Rechecking saved context neither replays a current training
 admission nor revalidates its review signatures. Historical reports retain
 their original digests and scope.
+
+## Review time at the producer boundary
+
+Reviewed V2, V3 and V4 evaluations replay current query admission after the
+producer and on both sides of the final rich-context policy callback. The
+review time in each verified replay must be at least as recent as the last
+verified review time used by the evaluator. Equal times and later eligible
+times are supported. A callback that restores an earlier eligible time
+causes the evaluation to refuse its result. The caller supplies the review
+inputs and remains responsible for callback side effects.
