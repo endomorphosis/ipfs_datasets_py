@@ -98,7 +98,7 @@ def document_selection(records, sources, *, toolchain):
 
 
 def score_documents(generation, sources, references):
-    """Preserve split/merge and unsupported-acceptance errors as scored outcomes."""
+    """Bind the scored document source and keep genuine prediction errors."""
     records = generation['rows']
     expected = {row['candidate_id']: row for row in references}
     require(len(records) == len(sources) == len(references) and len(expected) == len(references)
@@ -110,16 +110,22 @@ def score_documents(generation, sources, references):
     details = []
     for record in records:
         identity = record['candidate_id']; source = source_by_id[identity]; target = expected[identity]
-        require(record['source_sha256'] == target['source_sha256'] == source['source_sha256'], 'document target/source differs')
+        text = source.get('source_text')
+        require(type(text) is str and
+            record['source_sha256'] == target['source_sha256'] == source['source_sha256'] == compose.text_sha256(text),
+            'document target/source differs')
         require(type(target['supported']) is bool and record['status'] in ('composed', 'abstained'), 'document status or support profile differs')
         supported = target['supported']; value = record['composition']
         require((record['status'] == 'composed') is (value is not None), 'document status/composition differs')
+        plan = value.get('source_plan') if type(value) is dict else None
+        require(value is None or (type(plan) is dict and plan.get('source') == source),
+                'document composition source differs')
         actual = None if value is None else value['source_rule_list']
         wanted = [row['rule'] for row in target['clauses']] if supported else None
         accepted = value is not None
         canonical_exact = bool(supported and accepted and actual == wanted)
         actual_intervals = [(clause.get('char_start'), clause.get('char_end')) for clause in
-            value.get('source_plan', {}).get('clauses', [])] if accepted else []
+            plan.get('clauses', [])] if accepted else []
         target_intervals = [(clause['char_start'], clause['char_end']) for clause in target['clauses']] if supported else []
         boundaries_exact = bool(supported and accepted and actual_intervals == target_intervals)
         exact = canonical_exact and boundaries_exact
