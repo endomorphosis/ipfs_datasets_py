@@ -2,6 +2,12 @@
 
 ## USLM 119-102
 
+[Quantity equations](guides/uscode_source_coordinates.md#quantitative-alternatives)
+add 2,782 previously untouched positions. Of 692,662 blocks, 463,340
+have at least one conditional mapping and 228,450 nonempty blocks remain.
+Inspect assumptions about units, conversions and scope. The 181
+alternative subtractions have both agreement and disagreement witnesses.
+
 [Final introductions](guides/uscode_source_coordinates.md#final-fragments-of-list-introductions)
 add 13,551 previously untouched blocks. Count each formula's active
 cases separately. The union is 460,558 partially mapped blocks. The

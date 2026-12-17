@@ -1075,3 +1075,47 @@ def test_qualified_intro_counts_eligibility_per_alternative():
     entry["profiles"]["shared"]["observations"][0]["case"]="b"
     with pytest.raises(ValueError,match="assignment"):
         d._introduction_statistics(sig,entry)
+
+
+def test_operand_separator_survives_lean_and_cannot_join_a_different_list(tmp_path):
+    s="An amount is computed as the excess of—"
+    r,xs=_extra_list(tmp_path,s," over")
+    assert r["status"]=="group" and r["gap"]=="aggregate"
+    roles=d._quantity_operands(r,xs)
+    assert roles["readings"]==["difference","excess"]
+    first=roles["operands"][0]
+    assert first["value"]["text"]=="fruït" and first["separator"]==" over"
+    assert first["value"]["utf8_end"]==6
+    link=dict(group="g1",indices=[1,2,3],record_sha256=u.sha(u.wire(r)))
+    a,b=d._enumeration_line(r,xs,"g1",link["indices"])
+    link.update(line_sha256=u.sha(a),readback_sha256=u.sha(b))
+    line,answer=d._quantity_line(r,link,xs,roles)
+    assert b"excess" not in line and answer.count(b"\n")==5
+    assert "fruït\t over".encode() in answer and b"Difference2,Excess2" in answer
+    with pytest.raises(ValueError,match="changed quantitative list"):
+        d._quantity_line(r,{**link,"indices":[3,2,1]},xs,roles)
+    first["value"]["char_end"]+=1
+    with pytest.raises(ValueError,match="changed quantity"):
+        d._quantity_line(r,link,xs,roles)
+
+
+@pytest.mark.parametrize("label,join,key",[
+    ("number of","; and","unclear_measure"),("amount of","; or","unclear_measure"),
+    ("excess of","; or","no_over"),("product of"," over","different_marker"),
+    ("lesser of","","unmarked_relation")])
+def test_quantity_head_does_not_bypass_operand_checks(tmp_path,label,join,key):
+    r,xs=_extra_list(tmp_path,"The "+label+"—",join)
+    roles=d._quantity_operands(r,xs)
+    assert roles["status"]=="open" and roles["gap"]==key and "readings" not in roles
+
+
+def test_arithmetic_no_answer_injected_into_controls():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    probes=c._quantity_models(2)
+    lines=list(d._quantity_controls({2:probes}))
+    assert len(lines)==52 and len(set(a for a,_ in lines))==52
+    assert any(b"1/3\t1/3" in a for a,_ in lines)
+    for req,answer in lines:
+        assert len(req.split(b"\t"))==5 and len(answer.split(b"\t"))==11
+        assert req.split(b"\t")[:3]==answer.split(b"\t")[:3]
+    assert "guard (0 < y)" in d._quantity_readback()

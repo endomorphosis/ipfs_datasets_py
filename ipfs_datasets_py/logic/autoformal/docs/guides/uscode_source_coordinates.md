@@ -1557,6 +1557,69 @@ overlap earlier attachments. The additional 13,551 bring the partial
 union to 460,558 of 692,662 normalized blocks. This leaves 231,232
 nonempty blocks untouched by these mappings and 872 blank.
 
+## Quantitative alternatives
+
+```bash
+introduced=("${audited[@]}" --introductions "$OUT/introductions"
+            --introductions-sha256 "$(file_pin "$OUT/introductions/receipt.json")")
+"${usc[@]}" quantities "${introduced[@]}" --out "$OUT/quantities"
+```
+
+The quantity pass uses the same 43,108 anonymous groups. It enrolls
+the 1,087 where the earlier list recognizer found a measure at the
+end of the heading. The old distinct-object counting fragment does
+not implement these arithmetic operations. This path uses the same
+typed first-order expression owner and the strict native FOL route.
+It preserves every nonnumerical part of the source. Inspect the
+previous `group` selector as a separate possible reading.
+
+* `inventory.jsonl` keeps source operands ordered. The exact spelling
+  of the operator and any separator inside an item is preserved. The
+  196 internal markers include “over”, “by” and “times”. Every equation
+  refers to its own result slot, ordered arguments and checked template.
+* `formulas.json` has typed equality and a strict native `Equal`
+  predicate with the corresponding function and constant slots.
+  `bridge` theorems apply only under the declared interpretation with
+  equality and arithmetic parameters. Operand values, units, rounding,
+  weighting, adjustments and the enclosing legal effect require
+  additional assumptions. A clause with an embedded modal remains
+  visible as such. No modal conclusion follows from this equation.
+* `controls.json` compares rational outputs on identical input tuples.
+  For example, on inputs 1 and 3, signed subtraction gives −2, distance
+  gives 2 and a floor of zero gives 0. Both proposed readings of
+  “excess of” agree on 30 of the 52 two-input probes and disagree on 22.
+  The same split occurs with signed and absolute difference. The
+  141 excess and 40 difference occurrences share these templates.
+  The weights of the probe cases are arbitrary. No frequencies of
+  disagreement in actual statutory applications are inferred.
+
+The two proofs of incompatibility assume a shared result and distinct
+values. Separate results can always be assigned on valid inputs. The
+initial direct use of Lean's `Rat` arithmetic introduced `propext`,
+`Quot.sound` and `Classical.choice`. The final theorems take arithmetic
+as parameters. All 30 structural checks have empty axiom lists. Concrete
+`Rat` execution is a separate finite replay against Python `Fraction`,
+including signed, nonintegral and tied inputs. This is not an axiom-free
+proof of rational arithmetic. The source run uses arities 2 to 5, with
+18 referenced templates and 5 additional controls. A development run
+also tested arities 6 through 9.
+
+| Source pass | Count |
+|---|---:|
+| Numerical subexpressions | 1,046 |
+| Candidate equations | 1,227 |
+| Unclear measure, arity or relation | 41 |
+| Unassigned continuations | 157 |
+| Finite assignments | 449 |
+| Values checked | 2,401 |
+| Matched rows including source and group readback | 5,936 |
+
+The 3,238 block uses overlap earlier work at 456 positions. The
+2,782 new positions bring partial coverage to 463,340 of 692,662
+normalized blocks, leaving 228,450 untouched nonempty and 872 blank.
+For 767 quantitative subexpressions a numeric literal or symbol was
+detected. No numeric literal is accepted as its legal value by this pass.
+
 ## Training on status and participant readings
 
 Use the arrays above through `attrib` and the pinned partition inputs.

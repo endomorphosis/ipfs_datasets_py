@@ -4844,3 +4844,219 @@ end USCodeIntroductions
     new={"USCodeIntroductions."+k:"USCodeIntroductions.lean" for k in re.findall(r"^theorem (\w+)",body,re.M)}
     require(not new.keys()&paths.keys() and len(new)>0,"missing introduction proof")
     return code+body+"".join("#print axioms "+n+"\n" for n in new),{**paths,**new},records
+
+
+_QUANTITY_READINGS={
+    "sum of":("total",),"total of":("total",),"aggregate of":("total",),
+    "lesser of":("least",),"smaller of":("least",),
+    "greater of":("greatest",),"larger of":("greatest",),"maximum of":("greatest",),
+    "product of":("product",),"average of":("mean",),
+    "difference between":("difference","distance"),"excess of":("difference","excess")}
+_QUANTITY_FOLDS=("total","product","least","greatest","mean")
+_QUANTITY_PAIRS=("difference","distance","excess")
+
+
+def quantity_options(label,arity):
+    """Exact arithmetic on supplied amounts. Do not infer measurement units or actual amounts."""
+    require(type(arity) is int and 2<=arity<=61,"invalid quantity arity")
+    names=_QUANTITY_READINGS.get(label,())
+    if arity>9 or arity!=2 and set(names).intersection(_QUANTITY_PAIRS):
+        return ()
+    return names
+
+
+def _quantity_value(name,values):
+    from fractions import Fraction
+    from math import prod
+    require(name in _QUANTITY_FOLDS+_QUANTITY_PAIRS and 2<=len(values)<=9 and
+            all(type(v) in (int,Fraction) for v in values),"invalid quantity assignment")
+    if name=="least":
+        return min(values)
+    if name=="greatest":
+        return max(values)
+    if name=="product":
+        return prod(values)
+    if name=="total":
+        return sum(values)
+    if name=="mean":
+        return Fraction(sum(values),len(values))
+    require(len(values)==2,"unbound difference")
+    delta=values[0]-values[1]
+    return delta if name=="difference" else abs(delta) if name=="distance" else max(0,delta)
+
+
+def _quantity_models(n):
+    """Perturb each input. Include ties, order reversals and nonintegral, zero and signed operands."""
+    from fractions import Fraction
+    from itertools import product
+    require(type(n) is int and 2<=n<=9,"quantity model bound")
+    models={}
+    def add(xs):
+        vals=tuple(map(Fraction,xs))
+        models.setdefault(vals,"r"+str(len(models)))
+    if n<=3:
+        for xs in product((-2,-1,0,Fraction(1,2),1,2,3),repeat=n):
+            add(xs)
+    for k in (-1,0,Fraction(1,3),1,2):
+        add([k]*n)
+    for k in range(n):
+        for v in (-2,0,Fraction(2,3),2):
+            row=[1]*n
+            row[k]=v
+            add(row)
+    add(range(1,n+1))
+    add(range(n,0,-1))
+    names=_QUANTITY_FOLDS+(_QUANTITY_PAIRS if n==2 else ())
+    rows=[]
+    for values,key in models.items():
+        amounts={name:_quantity_value(name,values) for name in names}
+        rows.append(dict(case=key,inputs=list(map(str,values)),outputs={k:str(v) for k,v in amounts.items()}))
+    comparisons=[]
+    for j,x in enumerate(names):
+        for y in names[j+1:]:
+            same=[r["case"] for r in rows if r["outputs"][x]==r["outputs"][y]]
+            distinct=[r["case"] for r in rows if r["outputs"][x]!=r["outputs"][y]]
+            require(same and distinct,"unwitnessed arithmetic control")
+            comparisons.append(dict(left=x,right=y,compatible=len(same),incompatible=len(distinct),
+                                    equal_case=same[0],different_case=distinct[0]))
+    return dict(arity=n,operations=names,cases=rows,comparisons=comparisons)
+
+
+def _quantity_projection(op,n):
+    """The native Equal predicate is interpreted by equality only in the named Lean interpretation."""
+    from ..syntax_core import ast,signatures
+    from . import legal_family_routes as routes
+    require(type(n) is int and 2<=n<=9 and op in _QUANTITY_FOLDS+(_QUANTITY_PAIRS if n==2 else ()),
+            "unsupported aggregate")
+    name=op.capitalize()+str(n)
+    quantity=signatures.LogicSort("Quantity")
+    atoms=["Result"]+["Item"+str(k) for k in range(n)]
+    slots=["q:"+a.lower() for a in atoms]
+    terms=[ast.mk_constant("slot:"+a,a,quantity) for a in atoms]
+    root=ast.mk_equality("quantity",terms[0],ast.mk_application("operator",name,terms[1:],sort=quantity))
+    sig=signatures.LogicSignature("quantity:"+name,family="first_order",profile="many_sorted",sorts=(quantity,),
+        symbols=tuple([signatures.declare_constant(a,quantity) for a in atoms]+[
+                      signatures.declare_function(name,[quantity]*n,quantity)]))
+    expr=ast.TypedExpression("amount:"+name,root,sig)
+    require(ast.TypedExpression.from_dict(expr.to_dict())==expr,"amount expression changed")
+    raw="Equal("+slots[0]+","+name+"("+",".join(slots[1:])+"))"
+    args=[dict(node_type="Constant",name=s,sort=None) for s in slots]
+    expected=dict(node_type="Predicate",name="Equal",arguments=[args[0],
+                 dict(node_type="FunctionApplication",function_name=name,arguments=args[1:],sort=None)])
+    parsed=routes.prepare_native_fragment(family="fol",formula=raw,expected_ast=expected)
+    pins=parsed.pop("producer_pins")
+    return dict(name=name,operation=op,arity=n,slots=dict(zip(atoms,slots,strict=True)),
+        signature="rational_quantities_after_conversion",typed=expr.to_dict(),native=parsed,
+        route_sha256=sha(wire(sorted(pins.values()))),lean="USCodeQuantity.bridge"+name,
+        units_assumed=True,unit_conversion_checked=False,source_assignment_verified=False)
+
+
+_QUANTITY_CORE=r'''import USCode
+import USCodeIntroductions
+import Init.Data.Rat
+namespace USCodeQuantity
+open LegalRelationalAstPreservation USCodeModal
+set_option autoImplicit false
+def data : String := include_str "quantities.tsv"
+
+inductive Op where
+  | total | product | least | greatest | mean | difference | distance | excess
+  deriving Repr, DecidableEq
+def pairOnly (op : Op) : Bool := [.difference,.distance,.excess].contains op
+
+-- All arithmetic is conditional on a prior conversion of the ordered operands.
+-- Only the validated arities below have a numerical reading.
+structure Arithmetic where
+  zero : Rat
+  plus : Rat → Rat → Rat
+  times : Rat → Rat → Rat
+  minus : Rat → Rat → Rat
+  byCount : Rat → Nat → Rat
+
+variable (a : Arithmetic)
+
+def amount (a : Arithmetic) (op : Op) (xs : List Rat) : Rat :=
+  match xs with
+  | [] => a.zero
+  | x :: rest =>
+    match op with
+    | .total => rest.foldl a.plus x
+    | .product => rest.foldl a.times x
+    | .least => rest.foldl min x
+    | .greatest => rest.foldl max x
+    | .mean => a.byCount (rest.foldl a.plus x) (rest.length+1)
+    | .difference => a.minus x (rest.headD a.zero)
+    | .distance => max (a.minus x (rest.headD a.zero)) (a.minus (rest.headD a.zero) x)
+    | .excess => max (a.minus x (rest.headD a.zero)) a.zero
+def defined (op : Op) (xs : List Rat) : Bool :=
+  2 ≤ xs.length && xs.length ≤ 9 && (!pairOnly op || xs.length == 2)
+def equation (a : Arithmetic) (op : Op) (xs : List Rat) (out : Rat) : Prop :=
+  defined op xs = true ∧ out = amount a op xs
+
+theorem unique (op : Op) (xs : List Rat) (u v : Rat)
+    (ha : equation a op xs u) (hb : equation a op xs v) : u = v := ha.2.trans hb.2.symm
+theorem reconcile (l r : Op) (xs : List Rat) (hl : defined l xs = true) (hr : defined r xs = true) :
+    (∃ v, equation a l xs v ∧ equation a r xs v) ↔ amount a l xs = amount a r xs :=
+  ⟨fun ⟨_,h₁,h₂⟩ => h₁.2.symm.trans h₂.2,
+   fun h => ⟨_,⟨hl,rfl⟩,⟨hr,h⟩⟩⟩
+theorem clash (l r : Op) (xs : List Rat) (diff : amount a l xs ≠ amount a r xs) :
+    ¬ ∃ v, equation a l xs v ∧ equation a r xs v :=
+  fun ⟨_,h₁,h₂⟩ => diff (h₁.2.symm.trans h₂.2)
+theorem clashViaValue (l r : Op) (xs : List Rat) (diff : amount a l xs ≠ amount a r xs) :
+    ¬ ∃ v, equation a l xs v ∧ equation a r xs v :=
+  fun ⟨v,h₁,h₂⟩ => diff ((reconcile a l r xs h₁.1 h₂.1).mp ⟨v,h₁,h₂⟩)
+theorem separate (l r : Op) (xs : List Rat) (hl : defined l xs = true) (hr : defined r xs = true) :
+    ∃ u v, equation a l xs u ∧ equation a r xs v := ⟨_,_,⟨hl,rfl⟩,⟨hr,rfl⟩⟩
+theorem balance (x y z : Rat) (h : equation a .difference [x,y] z) : z = a.minus x y := h.2
+theorem floorAtZero (x y z : Rat) (h : equation a .excess [x,y] z) : z = max (a.minus x y) a.zero := h.2
+
+def valuation (env : String → Rat) (fn : String → List Rat → Rat) : Interpretation Rat Unit where
+  constant := env
+  function := fn
+  agent := fun _ => ()
+  atom := fun key args _ =>
+    key = "Equal" ∧ args.length = 2 ∧
+       args.headD (env "q:result") = args.tail.headD (env "q:result")
+  cognitive := fun _ _ _ _ => False
+  modal := fun _ _ _ _ _ => False
+  frame := fun _ _ _ => False
+  frameScalar := fun _ _ => env "q:result"
+  member := fun _ _ => False
+  subclass := fun _ _ => False
+
+'''
+
+
+def quantity_proofs(arities):
+    """Generate only finite symbol sets. Native bodies come through the strict FOL bridge."""
+    import re
+    require(arities and all(type(n) is int and 2<=n<=9 for n in arities),"invalid arithmetic roster")
+    pieces=[_QUANTITY_CORE]
+    selectors={}
+    functions=[]
+    lemmas=[]
+    options=[]
+    for n in sorted(set(arities)):
+        for op in _QUANTITY_FOLDS+(_QUANTITY_PAIRS if n==2 else ()):
+            r=_quantity_projection(op,n)
+            name=r["name"]
+            body=r["native"]["lean_body"]
+            require(body.startswith("def formula_0 ") and body.count("def formula_0 ")==1,"unexpected equation body")
+            pieces.append(body.replace("def formula_0 ","def native"+name+" ")+"\n")
+            functions.append('  if fn == "'+name+'" then amount a .'+op+' xs else\n')
+            selectors[name]=r
+            args="["+",".join('env "q:item'+str(i)+'"' for i in range(n))+"]"
+            lemmas.append(f'''
+theorem bridge{name} (env : String → Rat) (t : Nat) :
+    native{name} (valuation env (interpret a)) t ↔ equation a .{op} {args} (env "q:result") :=
+  ⟨fun v => ⟨rfl,v.2.2⟩,fun v => ⟨rfl,rfl,v.2⟩⟩
+''')
+            options.append(f'("{name}",{n},Op.{op})')
+    pieces.append("\ndef interpret (a : Arithmetic) (fn : String) (xs : List Rat) : Rat :=\n"+
+                  "".join(functions)+"  a.zero\n")
+    pieces.extend(lemmas)
+    pieces.append("def checked : Array (String × Nat × Op) := #["+",".join(options)+"]\nend USCodeQuantity\n")
+    code="".join(pieces)
+    paths={"USCodeQuantity."+n:"USCodeQuantity.lean" for n in re.findall(r"^theorem (\w+)",code,re.M)}
+    require(all(s["lean"] in paths for s in selectors.values()),"unbound quantity name")
+    return code+"".join("#print axioms "+k+"\n" for k in paths),paths,selectors

@@ -8103,3 +8103,323 @@ def local_introductions(*,introductions,introductions_sha256,**local):
             and counts["observed_rows"]==record["dispatch"]["rows"]==counts["frames"]+
                 2*counts["hypothesis"]+counts["pieces"],"changed final introductions")
     return record,objects,exe
+
+
+def _quantity_controls(models):
+    from fractions import Fraction
+    for n,profile in sorted(models.items()):
+        for r in profile["cases"]:
+            inputs=[Fraction(v) for v in r["inputs"]]
+            require(len(inputs)==n,"wrong operand count")
+            amounts=[Fraction(r["outputs"][op]) for op in profile["operations"]]
+            def display(value):
+                return f"{value.numerator}/{value.denominator}"
+            yield _tsv("C",n,r["case"],*(display(v) for v in inputs)),_tsv(
+                  "C",n,r["case"],*(display(v) for v in amounts))
+
+
+def _quantity_readback():
+    from . import legal_relational_contrast as contrast
+    rules=[]
+    for label,names in contrast._QUANTITY_READINGS.items():
+        require(re.fullmatch(r"[a-z ]+",label) and all(re.fullmatch(r"[a-z]+",v) for v in names),
+                "invalid arithmetic vocabulary")
+        rules.append('  | "'+label+'" => some ['+",".join('("'+v.capitalize()+'",.'+v+')' for v in names)+']')
+    return _ENUM_READBACK.split("def main")[0].replace("import USCodeEnumerations",
+        "import USCodeQuantity")+r'''
+open USCodeQuantity
+
+-- This executable instantiates the structural theorem's arithmetic parameters.
+-- Keep the results separate from the axiom-free template checks.
+def rational : Arithmetic :=
+  ⟨0,(· + ·),(· * ·),(· - ·),fun x n => x / (n : Rat)⟩
+
+def quantity (s : String) : Option Rat := do
+  let [a,b] := s.splitOn "/" | none
+  let x ← a.toInt?
+  let y ← b.toNat?
+  guard (0 < y)
+  return mkRat x y
+
+def inspectValues (fields : List String) : Option String := do
+  let n :: key :: args := fields | none
+  let xs ← args.mapM quantity
+  guard (xs.length == (← n.toNat?))
+  let mut out := ["C",n,key]
+  for (name,k,op) in checked do
+    if xs.length == k then
+      guard (defined op xs)
+      let v := interpret rational name xs
+      guard (v == amount rational op xs)
+      out := out ++ [s!"{v.num}/{v.den}"]
+  guard (out.length > 3)
+  return String.intercalate "\t" out
+
+def rolesFor (s : String) : Option (List (String × Op)) :=
+  match s.toLower with
+'''+ "\n".join(rules)+r'''
+  | _ => none
+
+def readAmount (parts : Array Segment) (row : List String) : Option String := do
+  let "Q" :: member :: beginPos :: endings :: label :: ids :: sizes :: count :: [] := row | none
+  let start ← beginPos.toNat?
+  let limits := (← (sizes.splitOn ",").mapM String.toNat?).toArray
+  let ends := (← (endings.splitOn ",").mapM String.toNat?).toArray
+  let n ← count.toNat?
+  guard (0 < start && 2 ≤ n && n ≤ 9 && ends.size == n+1)
+  let first ← parts[start-1]?
+  let headSize ← limits[0]?
+  let a ← ends[0]?
+  guard (a < headSize && headSize ≤ first.words.length)
+  let word := sliceRole first.words a headSize
+  let options ← rolesFor word
+  let mut programs := #[]
+  for (k,op) in options do
+    let name := k ++ count
+    guard (checked.contains (name,n,op) && (!pairOnly op || n == 2))
+    programs := programs.push name
+  let source ← recoverEnumeration parts ["L",member,beginPos,label,ids,sizes,count,"group","0","0","0","0","0","0"]
+  let mut fields := ["Q",member++":"++beginPos, String.intercalate "," programs.toList] ++ role first.words a headSize
+  for j in [1:n+1] do
+    let part ← parts[start+j-1]?
+    let stop ← ends[j]?
+    let cap ← limits[j]?
+    guard (0 < stop && stop ≤ cap && cap ≤ part.words.length)
+    let suffix := sliceRole part.words stop cap
+    if stop < cap then
+      guard (n == 2 && j == 1)
+      guard (if word.toLower == "excess of" then suffix.endsWith " over" else
+        word.toLower == "product of" && (suffix.endsWith " by" || suffix.endsWith " times"))
+    fields := fields ++ role part.words 0 stop ++ [suffix]
+  return String.intercalate "\t" fields ++ "\n" ++ source
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut groups : Std.HashMap String (Array (List String)) := {}
+    for line in USCodeQuantity.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      match line.toString.splitOn "\t" with
+      | "C" :: args =>
+        let some result := inspectValues args | throw (IO.userError "invalid assignment")
+        h.putStrLn result
+      | "Q" :: member :: args =>
+        groups := groups.alter member (fun v => some ((v.getD #[]).push ("Q" :: member :: args)))
+      | _ => throw (IO.userError "unsupported arithmetic row")
+    for book in books do
+      let rows := groups.getD book.member #[]
+      if !rows.isEmpty then
+        let parts ← book.foldM #[] appendPart
+        for row in rows do
+          let some res := readAmount parts row | throw (IO.userError "wrong quantity roles")
+          h.putStrLn res
+        groups := groups.erase book.member
+      IO.println book.member
+    unless groups.isEmpty do throw (IO.userError "unexpected book")
+'''
+
+
+_QUANTITIES="legal-uslm-quantity-equations/v1"
+
+
+def _quantity_operands(row,material):
+    """Isolate the numerical subexpression only. Treat every operand as an opaque quantity."""
+    from . import legal_relational_contrast as contrast, legal_flat_scope_dependencies_v3 as flat
+    def stem(j):
+        p=row["pieces"][j]
+        return material[p["block"]][0].row["text"][:p["stop"][0]]
+    require(row["status"]=="group" and row["mapping"]=="group" and row["gap"]=="aggregate",
+            "unbound quantitative group")
+    head=stem(0)
+    marker=_ENUM_MEASURES.search(head)
+    require(marker and marker.end()==len(head),"unmatched quantitative operator")
+    name=marker[0].lower()
+    n=len(row["children"])
+    result=dict(operator=_span(head,*marker.span()),arity=n)
+    def stop(gap):
+        return dict(result,status="open",gap=gap)
+    readings=contrast.quantity_options(name,n)
+    if not readings:
+        return stop("unclear_measure" if name not in contrast._QUANTITY_READINGS else "arity")
+    if name=="excess of" and row["connective"]:
+        return stop("no_over")
+    if row["connective"] is None and name not in ("product of","excess of"):
+        return stop("unmarked_relation")
+    operands=[]
+    warnings=set(row["warnings"])-{"no_outer_rule","unstated_connective"}
+    warnings.update(("unit_and_conversion","operand_mapping","formula_scope","rounding","outer_effect"))
+    if len(readings)>1:
+        warnings.add("alternative_subtraction")
+    if "mean" in readings:
+        warnings.add("weight_and_period")
+    for j in range(1,n+1):
+        text=stem(j)
+        end=len(text)
+        if j==1 and row["connective"] is None:
+            match=re.search(r"[,;]? (over|by|times)$",text,re.ASCII|re.I)
+            if not match or not match.start() or n!=2:
+                return stop("unmarked_relation")
+            if (name=="excess of")!=(match[1].lower()=="over"):
+                return stop("different_marker")
+            end=match.start()
+        if not text[:end].strip() or text[:end].strip()!=text[:end]:
+            return stop("empty_quantity")
+        if flat.MODAL.search(text[:end]):
+            warnings.add("embedded_modal")
+        if re.search(r"[\d$%]",text[:end]):
+            warnings.add("numeric_literal_unparsed")
+        piece=row["pieces"][j]
+        operands.append(dict(block=piece["block"],node=piece["node"],value=_span(text,0,end),
+                             separator=text[end:],source_sha256=piece["sha256"]))
+    if row["continuation"]:
+        warnings.add("unresolved_continuation")
+    return dict(result,status="hypothesis",readings=list(readings),operands=operands,
+                markers=[v.capitalize()+str(n) for v in readings],warnings=sorted(warnings))
+
+
+def _quantity_line(row,link,material,roles):
+    require(roles["status"]=="hypothesis" and roles==_quantity_operands(row,material),
+            "changed quantity roles")
+    original,read=_enumeration_line(row,material,link["group"],link["indices"])
+    require(sha(original)==link["line_sha256"] and sha(read)==link["readback_sha256"]
+            and link["record_sha256"]==sha(wire(row)),"changed quantitative list")
+    op=roles["operator"]
+    ends=[op["char_start"]]
+    slots=[op["utf8_start"],op["utf8_end"],op["text"]]
+    for v in roles["operands"]:
+        p=v["value"]
+        ends.append(p["char_end"])
+        slots.extend([p["utf8_start"],p["utf8_end"],p["text"],v["separator"]])
+    cutoffs=",".join(str(p["stop"][0]) for p in row["pieces"])
+    return (_tsv("Q",row["member"],row["block"],",".join(map(str,ends)),link["group"],
+                 ",".join(map(str,link["indices"])),cutoffs,roles["arity"]),
+            _tsv("Q",row["id"],",".join(roles["markers"]),*slots)+read)
+
+
+def _quantity_sweep(local,out):
+    from . import legal_relational_contrast as contrast
+
+    source=_modal_sources(local)
+    counts,blocks=Counter(),Counter()
+    table,expected=bytearray(),bytearray()
+    arities=set()
+    staged=[]
+    for row,link,material,_,_ in _anonymous_enumerations(local,source):
+        counts["scanned"]+=1
+        if row["gap"]!="aggregate":
+            continue
+        counts["enrolled"]+=1
+        roles=_quantity_operands(row,material)
+        entry=dict(id=row["id"],member=row["member"],block=row["block"],node=row["node"],owner=row["owner"],
+                   source_sha256=row["sha256"],prior=link,continuation=row["continuation"],
+                   pieces=row["pieces"],connective=row["connective"],split=row["split"],
+                   surrounding=row["surroundings"],**roles,**_LIMITS)
+        staged.append(entry)
+        counts[entry["status"]]+=1
+        counts["label:"+entry["operator"]["text"].lower()]+=1
+        if entry["status"]=="open":
+            counts["gap:"+entry["gap"]]+=1
+            continue
+        n=entry["arity"]
+        arities.add(n)
+        line,read=_quantity_line(row,link,material,roles)
+        entry.update(line_sha256=sha(line),readback_sha256=sha(read))
+        table.extend(line)
+        expected.extend(read)
+        counts["branches"]+=len(roles["readings"])
+        counts["alternatives"]+=len(roles["readings"])>1
+        counts["inner_marker"]+=int(bool(roles["operands"][0]["separator"]))
+        counts["unassigned_continuation"]+=bool(row["continuation"])
+        counts["pieces"]+=len(row["pieces"])
+        counts["block_uses"]+=n+1
+        blocks.update((row["member"],q["block"]) for q in row["pieces"][:n+1])
+        counts.update("warning:"+label for label in roles["warnings"])
+    code,paths,selectors=contrast.quantity_proofs(arities)
+    profiles={n:contrast._quantity_models(n) for n in sorted(arities)}
+    used=set()
+    with (out/"inventory.jsonl").open("xb") as f:
+        for entry in staged:
+            if entry["status"]=="hypothesis":
+                n=entry["arity"]
+                operands=[entry["member"]+":"+str(w["block"])+"/operand" for w in entry["operands"]]
+                parts={"Result":entry["id"]+"/result",**{"Item"+str(i):v for i,v in enumerate(operands)}}
+                links=[]
+                for op,name in zip(entry["readings"],entry["markers"],strict=True):
+                    r=selectors[name]
+                    require(r["arity"]==n and r["operation"]==op and set(parts)==set(r["slots"]),
+                            "unmatched operand identity")
+                    links.append(dict(template=name,lean=r["lean"],sha256=sha(wire(r)),
+                                      slots={v:parts[k] for k,v in r["slots"].items()}))
+                    used.add(name)
+                entry["equations"]=links
+                if len(links)>1:
+                    pair,=[w for w in profiles[n]["comparisons"]
+                           if {w["left"],w["right"]}==set(entry["readings"])]
+                    entry["same_result_tests"]=pair
+            f.write(wire(entry))
+    with (out/"blocks.tsv").open("xb") as f:
+        prior=_pinned_json(local["introductions"]/"receipt.json",local["introductions_sha256"])
+        for line in _construction_blocks(local["introductions"],prior,blocks,counts,total="block_uses"):
+            f.write(line)
+    assignments,answers=map(b"".join,zip(*_quantity_controls(profiles)))
+    table,expected=assignments+bytes(table),answers+bytes(expected)
+    counts.update(templates=len(used),control_only=len(selectors)-len(used),arities=len(arities),
+                  frames=assignments.count(b"\n"),evaluations=sum(len(v["cases"])*len(v["operations"])
+                  for v in profiles.values()),observed_rows=expected.count(b"\n"))
+    require(counts["scanned"]==source.header("enumerations")["counts"]["group"] and
+            counts["enrolled"]==counts["hypothesis"]+counts["open"]==len(staged)
+            and table.count(b"\n")==counts["frames"]+counts["hypothesis"] and counts["observed_rows"]==
+                counts["frames"]+2*counts["hypothesis"]+counts["pieces"],"wrong quantitative census")
+    files={k:file_sha(out/k) for k in ("blocks.tsv","inventory.jsonl")}
+    for name,buf in (("quantities.tsv",table),("formulas.json",wire(selectors)),
+                     ("controls.json",wire({str(n):r for n,r in profiles.items()}))):
+        (out/name).write_bytes(buf)
+        files[name]=sha(buf)
+    return code,paths,files,table,expected,counts,sorted(arities)
+
+
+def build_quantities(*,out,**local):
+    """Check exact rational subexpressions under explicitly supplied conversions and units."""
+    from . import legal_relational_contrast as contrast, legal_family_routes, legal_flat_scope_dependencies_v3
+    from ..syntax_core import ast,signatures
+    parent,objects,exe=local_introductions(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    code,paths,files,table,expected,counts,arities=_quantity_sweep(local,out)
+    imported=_import_local({**objects,"quantities.tsv":table},code,paths,executable=exe,
+                           binaries=parent["binaries"],module="USCodeQuantity",out=out)
+    replay=(_compiled_replay(objects,receipt=imported,script_source=_quantity_readback(),
+                expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_QUANTITIES,**_tree_pins(local),**_LIMITS,**imported,"arities":arities,
+        "counts":counts,"objects":len(objects),"files":files,"imports_include_data":True,
+        "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+        "producers":{m.__name__:file_sha(Path(m.__file__)) for m in
+                     (u,contrast,legal_family_routes,legal_flat_scope_dependencies_v3,ast,signatures)},
+        "scope":"Quantitative subexpressions over supplied operands. Theorems compare structural "
+                "interpretations of FOL Equal and an equation with arithmetic parameters. The executable "
+                "instantiates these with Rat for finite arithmetic checks. These are separate observations. "
+                "No conversion, unit, monetary amount, rounding, date, threshold or legal effect is certified.",
+        "import_passed":imported["passed"],"dispatch":replay,
+        "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_quantities(*,quantities,quantities_sha256,**local):
+    from . import legal_relational_contrast as contrast
+    parent,objects,exe=local_introductions(**local)
+    record=_checked_capture(quantities,quantities_sha256,
+        parent={**_tree_pins(local),"source_archive":parent["source_archive"]},
+        schema=_QUANTITIES,module="USCodeQuantity",binaries=parent["binaries"],inputs=objects)
+    counts=record["counts"]
+    ns=record["arities"]
+    code,paths,selectors=contrast.quantity_proofs(ns)
+    require(ns==sorted(set(ns)) and counts["arities"]==len(ns)
+            and counts["templates"]+counts["control_only"]==len(selectors) and
+            record["source_sha256"]==sha(code.encode()) and record["theorems_sha256"]==sha(wire(paths))
+            and record["dispatch"]["source_sha256"]==sha(_quantity_readback().encode())
+            and record["files"]["formulas.json"]==sha(wire(selectors))
+            and record["files"]["controls.json"]==sha(wire({str(n):contrast._quantity_models(n) for n in ns}))
+            and counts["enrolled"]==counts["hypothesis"]+counts["open"] and counts["uses"]==counts["block_uses"]
+            and counts["observed_rows"]==record["dispatch"]["rows"]==counts["frames"]+
+                2*counts["hypothesis"]+counts["pieces"],"changed arithmetic inventory")
+    return record,objects,exe

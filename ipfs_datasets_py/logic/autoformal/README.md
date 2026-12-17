@@ -6,6 +6,11 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Quantity equations](docs/guides/uscode_source_coordinates.md#quantitative-alternatives)
+test sums, products, comparisons and alternative subtraction rules
+on identical inputs. The source operands keep their order and units
+remain a separate obligation.
+
 [Multi-sentence list introductions](docs/guides/uscode_source_coordinates.md#final-fragments-of-list-introductions)
 compare how a previous sentence can affect a rule over the listed items.
 See the separate applicability counts and conditional counterexamples.

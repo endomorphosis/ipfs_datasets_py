@@ -2,6 +2,12 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_definitions.build_quantities` selects ordered operands from
+the original anonymous groupings. `legal_relational_contrast.quantity_proofs`
+uses the typed syntax owner, strict FOL route and native Lean emitter.
+An axiom-free structural result about supplied arithmetic and a concrete
+rational interpreter check have separate scopes.
+
 `uscode_definitions.build_introductions` reopens the anonymous lists,
 sentence boundaries and term index. `introduction_proofs` extends
 the existing templates and compares context, guard and conjunction.

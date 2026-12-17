@@ -807,3 +807,45 @@ def test_introduction_reuses_the_inherited_array_and_keeps_premises_explicit():
     prior[p]["request_sha256"]="0"*64
     with pytest.raises(ValueError,match="different final clause"):
         c.introduction_proofs({p:2},prior,toolchain="local",template_sources={})
+
+
+def test_quantity_profiles_do_not_assume_one_subtraction():
+    from fractions import Fraction
+    assert c.quantity_options("excess of",2)==("difference","excess")
+    assert c.quantity_options("difference between",2)==("difference","distance")
+    for key,size in [("number of",3),("amount of",2),("excess of",4),("difference between",3)]:
+        assert not c.quantity_options(key,size)
+    for k,x in {"difference":-4,"distance":4,"excess":0,"total":2,"least":-1,
+                "greatest":3,"mean":1,"product":-3}.items():
+        assert c._quantity_value(k,[-1,3])==x
+    assert c._quantity_value("mean",[1,0,1])==Fraction(2,3)
+    assert c._quantity_value("product",[Fraction(3,2),Fraction(2,7)])==Fraction(3,7)
+    with pytest.raises(ValueError):
+        c._quantity_value("excess",[1,2,3])
+    with pytest.raises(ValueError):
+        c._quantity_value("mean",[1,True])
+    controls=c._quantity_models(2)
+    observations={v["case"]:v["outputs"] for v in controls["cases"]}
+    assert len(observations)==52 and len(controls["comparisons"])==28
+    for r in controls["comparisons"]:
+        a,b=r["left"],r["right"]
+        assert r["compatible"]+r["incompatible"]==52
+        for field,equal in (("equal_case",True),("different_case",False)):
+            cell=observations[r[field]]
+            assert (cell[a]==cell[b])==equal
+
+
+def test_arithmetic_function_survives_strict_fol_and_uses_ordered_slots():
+    from ipfs_datasets_py.logic.syntax_core import ast
+    code,paths,table=c.quantity_proofs({2})
+    assert "USCodeQuantity.clashViaValue" in paths and "USCodeQuantity.clash" in paths
+    assert "theorem bridgeDifference2" in code and "sorry" not in code
+    selector=table["Difference2"]
+    assert ast.TypedExpression.from_dict(selector["typed"]).root.arguments[1].symbol=="Difference2"
+    assert selector["native"]["exact_native_ast_roundtrip"] and not selector["source_assignment_verified"]
+    assert selector["native"]["formula"]=="Equal(q:result,Difference2(q:item0,q:item1))"
+    assert 'equation a .difference [env "q:item0",env "q:item1"] (env "q:result")' in code
+    with pytest.raises(ValueError):
+        c.quantity_proofs([False])
+    with pytest.raises(ValueError):
+        c._quantity_projection("distance",3)
