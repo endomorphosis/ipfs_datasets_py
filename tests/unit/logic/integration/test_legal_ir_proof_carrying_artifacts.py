@@ -282,6 +282,35 @@ def test_artifact_packages_all_evidence_and_validates_for_consumers(tmp_path) ->
     assert loaded.to_dict() == payload
 
 
+@pytest.mark.parametrize("consumer", ["validate", "load", "export"])
+@pytest.mark.parametrize("fingerprint", ["matching", "omitted", "mismatched"])
+def test_consumers_check_carried_policy_fingerprint(tmp_path, consumer: str, fingerprint: str) -> None:
+    artifact = _artifact()
+    payload = artifact.to_dict()
+    if fingerprint == "omitted":
+        del payload["verification_policy"]["policy_sha256"]
+    elif fingerprint == "mismatched":
+        # Change the persisted policy pin without resealing the package or its policy.
+        payload["verification_policy"]["policy_sha256"] = "0" * 64
+
+    def read_policy():
+        if consumer == "validate":
+            result = validate_legal_ir_proof_carrying_artifact(payload)
+            assert result.valid
+            return result.policy.to_dict()
+        if consumer == "load":
+            path = tmp_path / "proof-carrying.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            return load_legal_ir_proof_carrying_artifact(path, validate=True).verification_policy.to_dict()
+        return export_legal_ir_interchange(json.dumps(payload), "proof").payload["verification_policy"]
+
+    if fingerprint == "mismatched":
+        with pytest.raises(LegalIRProofArtifactError, match="Verification policy SHA256 differs from its payload"):
+            read_policy()
+    else:
+        assert read_policy() == artifact.verification_policy.to_dict()
+
+
 def test_consumer_rejects_stale_payload_and_manifest_expectations() -> None:
     payload = _artifact().to_dict()
     payload["legal_ir_outputs"]["deontic"]["rule_ids"].append("rule-added-after-proof")
