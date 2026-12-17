@@ -8747,6 +8747,14 @@ The five direct release-point cases also pass with both fixes present.
 The resulting evidence qualifies the software joins on fictional
 inputs. Statutory approval and release authorization are separate.
 
+### Reuse validation within one reviewed operation
+
+Signed norm admission replays the complete source evidence once on its detached input, then checks that input against the captured digest at the second preparation boundary. The operation also checks the live handoff, admission and trust inputs, including the separate detached trust copy. Standalone preparation and validation retain their independent source replays. Four mutation cases cover changes to the live handoff, the detached replay, the evidence during preparation and the detached trust copy.
+
+On a signed fictional V3 fixture, one observed admission went from two full source replays in 3.22 seconds to one in 2.00 seconds. Eighteen local admission and downstream consumer cases passed.
+
+The Hugging Face release validator decodes its immutable manifest, release metadata, quality and reproducibility records once per call while retaining artifact, digest and root checks. The same wire fixture used five control-plane decodes per validation, down from nine. Five local release cases passed. Release subclasses retain their existing virtual reader calls.
+
 ### Bound Lean executable hashing before compiler admission
 
 The existing kernel hashes exactly the executable size observed at
