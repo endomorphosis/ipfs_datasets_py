@@ -46,6 +46,8 @@ from ..cache_protocol import authority_rank
 from ..process import (
     BoundedToolRunner,
     CancellationSignal,
+    NativeProcessIdentity,
+    NativeToolLifecycleObservation,
     ToolRunLimits,
     ToolRunRequest,
     ToolRunResult,
@@ -1384,8 +1386,21 @@ def evaluate_lean_kernel_output(
     if process.cancelled:
         diagnostics.append("lean invocation was cancelled")
         return False, None, bound_diagnostics(diagnostics)
-    if process.resource_exhausted or process.output_truncated:
+    if process.resource_exhausted or process.output_truncated or process.workspace_limit_exceeded:
         diagnostics.append("lean invocation exceeded a resource or output bound")
+        return False, None, bound_diagnostics(diagnostics)
+    if process.workspace_cleaned is not True:
+        diagnostics.append("lean compiler workspace cleanup was not confirmed")
+        return False, None, bound_diagnostics(diagnostics)
+    lifecycle = process.native_lifecycle
+    if lifecycle is not None and (
+        type(lifecycle) is not NativeToolLifecycleObservation
+        or type(lifecycle.leader) is not NativeProcessIdentity
+        or type(lifecycle.leader.pid) is not int
+        or type(process.pid) is not int or process.pid <= 0
+        or lifecycle.leader.pid != process.pid or lifecycle.cleanup_confirmed is not True
+    ):
+        diagnostics.append("lean compiler process cleanup was not confirmed for the returned invocation")
         return False, None, bound_diagnostics(diagnostics)
 
     error_messages = _lean_error_diagnostics(process.stdout, process.stderr)

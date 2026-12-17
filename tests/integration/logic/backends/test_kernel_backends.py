@@ -3088,6 +3088,58 @@ def test_lean_compiler_result_requires_selected_runtime(monkeypatch, runtime, fa
 
 
 @pytest.mark.parametrize(
+    ("process_changes", "lifecycle_changes", "reason"),
+    [
+        pytest.param({}, {}, "", id="clean"),
+        pytest.param({"workspace_limit_exceeded": True}, {},
+                     "lean invocation exceeded a resource or output bound", id="workspace-limit"),
+        pytest.param({"workspace_cleaned": False}, {},
+                     "lean compiler workspace cleanup was not confirmed", id="workspace-cleanup"),
+        pytest.param({}, {"leader_reaped": False},
+                     "lean compiler process cleanup was not confirmed for the returned invocation", id="live-leader"),
+        pytest.param({"pid": 124}, {},
+                     "lean compiler process cleanup was not confirmed for the returned invocation", id="different-leader"),
+    ],
+)
+def test_lean_compiler_requires_clean_final_custody(monkeypatch, process_changes, lifecycle_changes, reason):
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.backends.process import NativeProcessIdentity, NativeToolLifecycleObservation
+
+    runner, invocations = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    original_run = runner.run
+    leader = NativeProcessIdentity(123, 4, 2, 123, 123)
+    lifecycle = NativeToolLifecycleObservation(
+        parent_pid=2, parent_birth_ticks=1, leader=leader, observed_descendants=(),
+        leader_reaped=True, descendant_tracking_complete=True, group_scan_complete=True,
+        remaining_group_members=(), remaining_tracked_descendants=(),
+        readers_started=2, readers_joined=2, stdin_writer_started=0, stdin_writer_joined=0,
+        workspace_device=7, workspace_inode=8, workspace_removed=True,
+    )
+
+    def modeled_result(tool_request, **kwargs):
+        result = original_run(tool_request, **kwargs)
+        assert result.returncode == 0 and result.command == tool_request.argv
+        return replace(result, **({"pid": leader.pid,
+            "native_lifecycle": replace(lifecycle, **lifecycle_changes)} | process_changes))
+
+    monkeypatch.setattr(runner, "run", modeled_result)
+    backend = LeanKernelBackend(
+        runner=runner, native_identity_probe=_fictional_native_identity,
+        native_probe=lambda: _available_native("lean", "fixture-not-an-executed-compiler"),
+    )
+    outcome = backend.run(_request(
+        family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True",
+    ))
+
+    assert len(invocations) == 1
+    assert outcome.result.status is (ResultStatus.ERROR if reason else ResultStatus.PROVED)
+    assert outcome.result.reason == reason
+    assert outcome.receipt.accepted is outcome.receipt.expected_proposition_checked is (not reason)
+    assert (outcome.receipt.axiom_report is None) is bool(reason)
+
+
+@pytest.mark.parametrize(
     ("runtime", "output_truncated"),
     [
         pytest.param(ToolRuntime.NATIVE, False, id="native"),
