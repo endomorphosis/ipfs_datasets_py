@@ -2736,7 +2736,7 @@ def _reviewed_replay_binary_observations(receipt, expected, toolchain, observati
               and probe["command"] == [names[name], "--version"]
               and type(probe["returncode"]) is int and probe["returncode"] == 0
               and type(probe["stdout"]) is str and type(probe["stderr"]) is str
-              and _installed_version_matches(probe["stdout"], probe["stderr"], version),
+              and _installed_version_matches(probe["stdout"], probe["stderr"], version, tool=name),
               "retained version probe differs from selected toolchain")
     return names["lake"]
 

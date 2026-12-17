@@ -9351,3 +9351,11 @@ different dependency generation.
 The selected record order and the per-record inputs are checked before
 replaying the span-to-section bridge. The regenerated bridge must match
 the independently pinned digest and that exact ordered population.
+
+### Bind each compiler version banner to its own command
+
+The Lake and Lean version probes require the banner for their own tool
+and the selected Lean version. The same role check applies during
+receipt replay, including retained preservation and elaboration
+packets. A swapped banner or two banners from one tool can no longer
+satisfy a compiler-pair check.

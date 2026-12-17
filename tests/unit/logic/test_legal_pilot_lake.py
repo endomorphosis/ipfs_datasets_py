@@ -15,8 +15,10 @@ TOOLCHAIN = "leanprover/lean4:v4.34.1"
 
 
 @pytest.mark.parametrize("surface", ["live", "reviewed-replay", "corpus-replay"])
-@pytest.mark.parametrize("observation", ["genuine-shape", "second-version", "duplicate", "prefixed",
-                                         "same-line-conflict", "stderr-warning", "stderr-version"])
+@pytest.mark.parametrize("observation", [
+    "genuine-shape", "reordered-rows", "swapped-banners", "two-lake-banners", "two-lean-banners",
+    "second-version", "duplicate", "prefixed", "same-line-conflict", "stderr-warning", "stderr-version",
+])
 def test_native_toolchain_observation_requires_one_complete_version_banner(tmp_path, monkeypatch, surface, observation):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_build_v2 as build
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_native_v2 as native
@@ -29,7 +31,13 @@ def test_native_toolchain_observation_requires_one_complete_version_banner(tmp_p
         "commit 5045d0056413266e57c625dcd7c365b10e377c52, Release)\n"
     )
     lean_stderr = ""
-    if observation == "second-version":
+    if observation == "swapped-banners":
+        lake_stdout, lean_stdout = lean_stdout, lake_stdout
+    elif observation == "two-lake-banners":
+        lean_stdout = lake_stdout
+    elif observation == "two-lean-banners":
+        lake_stdout = lean_stdout
+    elif observation == "second-version":
         lean_stdout += "Lean (version 4.34.2, another build)\n"
     elif observation == "duplicate":
         lake_stdout += lake_stdout
@@ -49,6 +57,8 @@ def test_native_toolchain_observation_requires_one_complete_version_banner(tmp_p
     probes = {name: {"command": [str(paths[name]), "--version"], "returncode": 0,
                     "stdout": stdout, "stderr": stderr}
               for name, stdout, stderr in (("lake", lake_stdout, ""), ("lean", lean_stdout, lean_stderr))}
+    if observation == "reordered-rows":
+        probes = {"lean": probes["lean"], "lake": probes["lake"]}
 
     def run_probe(_self, request):
         result = probes[Path(request.argv[0]).name]
@@ -70,7 +80,7 @@ def test_native_toolchain_observation_requires_one_complete_version_banner(tmp_p
         else:
             build._probes(probes, paths["lake"], TOOLCHAIN)
 
-    if observation in ("genuine-shape", "stderr-warning"):
+    if observation in ("genuine-shape", "reordered-rows", "stderr-warning"):
         observe()
     else:
         with pytest.raises(ValueError, match="version.*(?:differ|does not match)"):
