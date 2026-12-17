@@ -7251,3 +7251,30 @@ different pairs. This includes every three-vertex directed graph with
 optional loops as a reference, with two comparisons per reference.
 NetworkX was used only for the independent check. These results do
 not establish legal source correspondence, admission or Lean proof.
+
+### Check the original result sort of legacy deontic formulas
+
+The candidate syntax validators and reviewed V2 and V3 admission
+require the built-in Bool result sort on each legacy O/P/F node.
+The independent Object preservation witness now checks that same
+source fact. The mixed witness already required Bool.
+
+The historical lowerer can emit identical Lean text for a valid
+Boolean modal and a modal with a different explicit result sort.
+Keep its byte-pinned source epoch available for existing compact
+checkpoint inspection. The reviewed and preservation paths check
+the original typed value before qualifying that projection.
+
+The guarded mixed fixture exercises conditional obligation,
+permission, and prohibition on finite authored models. Four
+mutations change conjunction, exception polarity, the actor to
+whom the exception applies, or the position of the guard relative
+to the modality. Each changes an independently expected result,
+and authoritative replay refuses the substituted report. These
+checks exercised software preparation without a native build.
+
+All 1,022 selected software tests passed, including the retained
+compact codec and counted-threshold paths. One installed Lean test
+was outside this software run. The direct lowerer change remains
+an integration candidate for a source epoch that can retain the
+historical checkpoint's trainer and head implementation identities.

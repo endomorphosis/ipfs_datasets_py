@@ -538,6 +538,30 @@ def test_reviewed_v3_alternate_view_of_same_raw_paragraph_requires_distinct_use_
             case["declaration"], **prepare_args(case))
 
 
+@pytest.mark.parametrize("domain", ["v2-object", "v3-mixed"])
+def test_reviewed_preparation_refuses_non_boolean_legacy_modal(sibling, v2_saved, mixed_case, domain):
+    mixed = domain == "v3-mixed"
+    case = mixed_case if mixed else cloned(v2_saved[0])
+    unit = case["declaration"]["units"][2 if mixed else 1]
+    request = json.loads(case["relational_inputs"][unit["unit_id"]]["request_raw"])
+    node = next(node for _, node in relational_fixture._mixed_typed_nodes(request["expression"]["root"])
+                if node["kind"] == "extension")
+    sort = (relational_fixture.OBJECT if mixed else
+            signatures.LogicSort("Bool", kind="parametric", arguments=(relational_fixture.OBJECT,)))
+    node["sort"] = sort.to_dict()
+    relational_fixture._mixed_reseal_expression(request)
+    prepare_report = (relational.prepare_mixed_relational_norm_v1 if mixed
+                      else relational.prepare_relational_norm_v1)
+    report_sha = (relational.mixed_relational_norm_report_sha256 if mixed
+                  else relational.relational_norm_report_sha256)
+    _reviewed_dependency_fixture_report(case, unit, request, prepare_report, report_sha)
+    fixture.reviewed_refresh_manifest_v2(case)
+    prepare_admission = (sibling.prepare_reviewed_norm_admission_v3 if mixed
+                         else legacy.prepare_reviewed_norm_admission_v2)
+    with pytest.raises(ValueError, match="legacy modal result must be exact Bool"):
+        prepare_admission(case["declaration"], **prepare_args(case))
+
+
 @pytest.mark.parametrize("parent_edges", [
     ((1, 2), (2, 1)),
     ((0, 1),),

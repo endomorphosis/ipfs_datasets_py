@@ -685,6 +685,16 @@ class _ReviewedSourceUseTracker:
             self.logical_norm_intervals.append((logical_parent, start, end))
 
 
+def _require_legacy_modal_bool(expression):
+    """Check the original result sort before qualifying a legacy modal projection."""
+    from ..syntax_core import ast
+
+    root = ast.LogicNode.from_dict(expression["root"])
+    _need(all(node.sort == ast.BOOL_SORT for node in root.walk()
+              if node.kind is ast.NodeKind.EXTENSION and node.extension.payload_schema == "legacy.deontic/v1"),
+          "unsupported result sort. A legacy modal result must be exact Bool")
+
+
 def _reviewed_units(body, source_inputs, relational_inputs):
     source, _, relational, _ = _reviewed_owners()
     units = body["units"]
@@ -724,6 +734,7 @@ def _reviewed_units(body, source_inputs, relational_inputs):
         _keys(ir_inputs, {"request_raw", "report", "expected_report_sha256"}, "complete relational replay inputs")
         report = relational.validate_relational_norm_v1(ir_inputs["report"], ir_inputs["request_raw"],
             expected_request_sha256=unit["relational_request_sha256"], expected_report_sha256=ir_inputs["expected_report_sha256"])
+        _require_legacy_modal_bool(report["typed_expression"])
         _need(unit["kind"] != "norm" or report["counts"]["modal_nodes"] > 0,
               "reviewed normative use must retain an O/P/F modality")
         coverage = unit["coverage"]
@@ -1339,6 +1350,7 @@ def _validate_complete_norm_candidate_shape(candidate, *, known_source_binding, 
     try:
         fragment = prepare(request_raw,
             expected_request_sha256=hashlib.sha256(request_raw).hexdigest())
+        _require_legacy_modal_bool(fragment["typed_expression"])
     except ValueError as error:
         message = str(error)
         if "unsupported" in message or message.startswith("only ") and message.endswith(" supported"):
