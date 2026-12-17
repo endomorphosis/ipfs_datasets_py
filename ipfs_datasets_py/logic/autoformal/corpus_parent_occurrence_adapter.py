@@ -130,16 +130,17 @@ def _plain(value, maximum):
     def string(item, *, key=False):
         # Each code point requires at least one JSON byte. Refuse before making
         # a UTF8 or escaped-string copy, then account exactly without allocation.
-        if len(item) + 2 > remaining_bytes or key and len(item) > 4096:
+        length = len(item)
+        if length + 2 > remaining_bytes or key and length > 4096:
             _fail("complete JSON string/key byte bound exceeded before encoding")
-        consume(2)  # quotation delimiters
         if item.isascii():
-            # Scan only the characters that expand on the wire. Leave the
-            # byte limit in force before allocating an encoded string.
-            consume(len(item))
+            consume(length + 2)  # includes quotation delimiters
+            if item.isprintable() and '"' not in item and "\\" not in item:
+                return
             for match in _JSON_ASCII_ESCAPE.finditer(item):
                 consume(1 if match.group() in '\"\\\b\f\n\r\t' else 5)
             return
+        consume(2)
         utf8_size = 0
         for char in item:
             code = ord(char)

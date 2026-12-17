@@ -5166,6 +5166,10 @@ The existing original inference parent restored the matched pristine CPU T5 mode
 
 The bounded JSON preflight scans ASCII escape characters without changing serialized bytes or byte limits. All 90 owning serialization cases passed. The earlier setup refusal and child deadline are retained. The successful managed run used the same limits, rechecked artifacts and admission after the child exited, and closed its Source and resource leases. The inner fixture kept its disk reservation for saved artifacts. Evidence covers fictional source binding, checkpoint custody, and output accounting. Independent legal review, formal validity, trained-model benefit, and production cost remain open. [Exact source, fixture and run evidence](/tmp/P8-V12-b1256-regenerated-fictional-data-XbptNbvP/actual-closed-V12-original-parent-v03-software-qualification.json)
 
+Printable ASCII without quotes or backslashes now takes the exact byte charge, including delimiters, without an escape scan. Escaped ASCII and Unicode retain the existing encoding, bounds and diagnostics. Newly prepared source histories record the current producer source hash. Retained signed histories continue to require their original producer revision.
+
+On a four-unit signed fictional fixture, median CPU time for complete bound-source replay fell from 8.97 to 8.19 seconds over three replays per version. Both versions produced the same ordered source text and typed expressions.
+
 
 ## Evidence604 — Check source-bound V5 stage ancestry
 

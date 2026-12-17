@@ -939,6 +939,7 @@ def test_JSON_escaping_counts_toward_replay_budget_before_bulk_serialization(
 @pytest.mark.parametrize("text", [
     "",
     "plain source record" * 300,
+    "\x7f",
     "".join(map(chr, range(128))),
     'Quoted "source"\\field\n\t\b\f\r\x00\x1f\x7f',
     "Café and \u6cd5 with a non-BMP character \U0001f4d6",
@@ -957,6 +958,8 @@ def test_bounded_json_counts_exact_canonical_string_bytes(owner, monkeypatch, te
 
 
 def test_bounded_json_rejects_oversized_key_and_unpaired_surrogate(owner):
+    boundary = {"x" * 4096: None}
+    assert owner._plain(boundary, 8192) == canonical(boundary)
     with pytest.raises(contracts.CorpusContractError, match="bounded JSON strings|byte bound"):
         owner._plain({"x" * 4097: None}, 8192)
     with pytest.raises(contracts.CorpusContractError, match="valid UTF8 JSON strings"):
