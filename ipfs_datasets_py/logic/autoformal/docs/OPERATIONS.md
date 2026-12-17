@@ -21,6 +21,12 @@ separately. The comparison leaves published edges untouched. A train
 source can point to holdout text, so leave this evidence outside the
 training data path.
 
+For [stored-vector search](guides/uscode_source_coordinates.md#find-related-sections-from-a-stored-occurrence),
+pass the exact `entry_cid` to `--similar-to-entry`. Keep the origin and
+vector provenance with each result. Use `--context-query` only for
+explicit lexical hints. Published search vectors lack the independent
+input bindings required for supervised teacher features.
+
 ## Unattended provider policy-stop handling
 
 Use the existing `agent-turn-recovery --inputs frontier.json --observation owner-turn.json --output checkpoint.json` command as the saved-turn failure hook of the existing supervisor. Copy the original structured error without dropping `codexErrorInfo`. The exact value `"cyberPolicy"` establishes a review hold even when the message is absent, null or localized; legacy policy selectors and the known refusal message remain supported.

@@ -498,6 +498,7 @@
     },
     {
       "apis": [
+        "retrieve_related_uscode_sections",
         "review_uscode_retrieval",
         "compare_uscode_reference_views",
         "inventory_uscode_documents",
@@ -515,7 +516,8 @@
         "selected-coordinate-three-cache-join-20261020-01",
         "ipfs-uscode-release-reuse-20261217",
         "ipfs-uscode-reference-review-20261217",
-        "ipfs-uscode-lookup-20261217"
+        "ipfs-uscode-lookup-20261217",
+        "ipfs-uscode-stored-20261217"
       ],
       "id": "source-coordinates",
       "notes": "Supplied-text coordinate and explicit cache/worker transport owners are implemented; see uscode-source-coordinates for distinct qualification scopes and portable report bytes. Raw physical-row capture/default corpus integration and automatic publication remain open. Newer opt-in raw/paired/context/join transport is separately qualified and committed on431c9c7; see selected_git_delivery. Legacy historical transport flags retain their original observation scope; default adoption/publication and semantic/crosswalk gates remain separate.",
@@ -11221,7 +11223,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-17T04:27:41+00:00",
+  "last_updated_at_utc": "2026-12-17T04:57:18+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41052,6 +41054,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Replayed 60,084 potential reference positions, checked 625 links to 430 passages, and compared exact lookups with a 64-query training-split retrieval diagnostic. No legal meaning, training qualification or proof credit.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 694,
+      "id": "ipfs-uscode-stored-20261217",
+      "observed_bytes": 13915,
+      "observed_sha256": "fbb80b06d302aceb122ba15be59d897a0655d9fb501df200a237bf798116add7",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/stored-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Replayed stored-vector and optional lexical rankings on training-split reference pairs, including a 128-pair comparison disjoint from an earlier 64-pair pilot. No legal, model qualification or proof claim.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

@@ -13,6 +13,16 @@ of the Parquet rows and XML children confirmed 625 links to 430 distinct
 text intervals. Preserve all unresolved links. Never infer statutory scope
 or optimization eligibility from these mechanical matches.
 
+## Find related material without a model
+
+[Use an indexed occurrence](guides/uscode_source_coordinates.md#find-related-sections-from-a-stored-occurrence)
+to search published vectors, with optional BM25 context. Evidence
+`ipfs-uscode-stored-20261217` covers a 64-pair pilot followed by 128
+disjoint pairs. Vector search alone found 66 of 128 known targets in
+the first ten. The corresponding automatic fusion found 61. This is
+retrieval evidence on selected training records. Review citations,
+scope and legal dependencies separately.
+
 ## Reference discrepancies in the indexed source
 
 Use the [House comparison](guides/uscode_source_coordinates.md#check-for-missing-references-in-the-indexed-text)

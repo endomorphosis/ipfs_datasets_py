@@ -84,6 +84,66 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Find related sections from a stored occurrence
+
+Start with an exact lookup. Choose an occurrence by inspecting the text,
+its hash and its `entry_cid`. A section can occur more than once. Use
+that CID as the query to search the existing published 384D vectors
+without loading a model, embedding a query or building a local index.
+This example uses the occurrence of 38 U.S.C. § 7361 at `91ca1838`.
+
+```bash
+ORIGIN=sha256:528add480e2d8f9bfb664d662b35d0fba92283adc1ce247685ebc63d98c29bca
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --similar-to-entry "$ORIGIN" --top-k 10 --with-graph \
+  --retrieve-only "$OUT/related.json"
+```
+
+`origin` preserves the exact section occurrence. `vector_source` gives
+the shard, physical row and digests for the stored query vector.
+Every other occurrence of that same legal ID is also excluded before
+the ranking cutoff. `--train-split` applies to both origin and candidates.
+One-hop citations remain distinct from neighbors in vector space.
+
+Optionally add `--context-query 'medical center research corporation'`
+to include BM25. With a top ten request, each scoring method contributes
+up to 100 candidates. The combined score adds `0.5 / (60 + rank)`
+for each available rank. Keep the full response to inspect component
+scores, the corpus population and the files consulted. A budget failure
+requires a smaller request or an explicit review of the client limits.
+
+Use `retrieve_related_uscode_sections` in `uscode_ingest` for one origin.
+For batched scoring, `UscodeQueryClient.published_similarity_many` takes
+1 to 64 distinct CIDs and an optional list of one lexical query per CID.
+Set limits for the whole batch, including every comparison and all shards.
+The client checks vector rows across the release, retains at most 256 MiB
+of normalized eligible matrix data, and breaks equal scores by CID.
+Other memory, including the Parquet decoder, is additional.
+
+### Local reference recovery diagnostic
+
+The diagnostic selected 128 pairs from 39 source title labels with simple
+reference geometry and 256 distinct source groups in the training split.
+It excludes the earlier 64 pairs, their groups and their exact full texts.
+The query uses source text alone in the automatic arm. A single punctuation
+cue was available for 28 queries. The other 100 used opening words. The
+second arm was given the position of the gap. Neither arm was given
+the target identifier during ranking.
+
+| Ranked method | Automatic top 1 / 5 / 10 | Supplied position top 1 / 5 / 10 |
+|---|---:|---:|
+| Stored vector | 29 / 62 / 66 | 29 / 62 / 66 |
+| BM25 | 17 / 32 / 39 | 18 / 37 / 42 |
+| Equal rank fusion | 23 / 49 / 61 | 27 / 54 / 63 |
+
+Stored-vector search found 63 of 107 same-title targets and 3 of 21
+cross-title targets among the first ten. Automatic fusion gained five
+and lost ten against stored vectors. Leave fusion optional. All 53,760
+reported ranks were independently reconstructed. These are descriptive
+results on selected training records. They confer no holdout, teacher
+input, legal interpretation or proof credit. A citation with a known
+locator should use an exact lookup first.
+
 ## Check for missing references in the indexed text
 
 For human review, compare the retrieved text to a second, immutable
