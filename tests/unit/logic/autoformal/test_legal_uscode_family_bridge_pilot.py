@@ -387,3 +387,199 @@ def test_indexed_review_rechecks_occurrence_and_deduplicates_inference(tmp_path,
         assert (path / "comparison-000.lean").read_bytes() == comparison["lean_source"].encode()
         assert [r["family"] for r in requests] == list(pilot.FAMILIES)
         assert requests[0]["candidate"]["source_text"] == src["source_text"]
+
+
+def test_section_cli_routes_one_literal_id_without_insertion_or_legacy_execution(tmp_path, monkeypatch, capsys):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+
+    def forbidden(*a, **kw):
+        pytest.fail("unselected execution")
+
+    monkeypatch.setattr(pilot, "run", forbidden)
+    monkeypatch.setattr(pilot, "prepare_indexed_review", forbidden)
+    token = object()
+    monkeypatch.setattr(cli, "_load_train_split", lambda *a: token)
+    calls = []
+    monkeypatch.setattr(pilot, "prepare_indexed_section_review",
+                        lambda *a, **kw: calls.append((a, kw)) or {"path": "checked"})
+    common = ["--output", str(tmp_path / "out"), "--toolchain", TOOLCHAIN, "--graphrag-root", str(tmp_path),
+              "--train-split", "a", "1" * 64, "c", "2" * 64, "--graphrag-revision", "a" * 40,
+              "--grounded-checkpoint", "model", "b" * 64]
+    section = ["--legal-id", "usc:us:1:2"]
+    options = ["--entry-cid", "sha256:" + "d" * 64, "--span-offset", "9", "--span-limit", "32"]
+    for mode in (["--quote", "text"], ["--evaluation-summary", "frozen", "--lake-executable", "lake"]):
+        for option in (section, options[:2], options[2:4], options[4:]):
+            with pytest.raises(SystemExit):
+                pilot.main(common + mode + option)
+    for option in (["--insert-phrase", "shall"], ["--lake-executable", "lake"], section):
+        with pytest.raises(SystemExit):
+            pilot.main(common + section + option)
+    assert not calls
+    assert pilot.main(common + section + options) == 0
+    (args, kwargs), = calls
+    assert args == ("usc:us:1:2", common[1])
+    assert kwargs["partitions"] is token and kwargs["entry_cid"] == options[1]
+    assert kwargs["span_offset"] == 9 and kwargs["span_limit"] == 32
+    assert '"path": "checked"' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("offset,limit,cid", [(-1, 1, None), (True, 1, None), (0, False, None),
+                                                (0, 0, None), (0, 65, None), (1, 1, "alias")])
+def test_bad_section_parameters_are_refused_before_output(tmp_path, offset, limit, cid):
+    with pytest.raises(ValueError):
+        pilot.prepare_indexed_section_review("usc:us:1:2", tmp_path / "result", revision="a"*40,
+            release_root=tmp_path, partitions=object(), entry_cid=cid, span_offset=offset, span_limit=limit,
+            checkpoint="absent", checkpoint_sha256="b"*64, toolchain=TOOLCHAIN)
+    assert not (tmp_path / "result").exists()
+
+
+@pytest.mark.parametrize("mode", ["implicit", "alias", "explicit", "absent", "wrong_cid", "past_end",
+                                  "holdout", "wrong_legal_id", "reused_entry", "graph_scope",
+                                  "physical_drift", "missing_alias", "misplaced_graph_node"])
+def test_indexed_section_replays_unambiguous_page_or_stops(tmp_path, monkeypatch, mode):
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_uscode_inventory import _build, _release, _row
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_source_partitions import _parts, _only_split
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import ArtifactDescriptor
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_uscode_import import read_corpus_shard
+
+    source, prediction = example()
+    root = tmp_path / "release"
+    rows = [_row(1, text="Café. " + source["source_text"] + " Further text.")]
+    if mode in ("alias", "explicit", "missing_alias", "reused_entry"):
+        rows.append(_row(2, legal_id="usc:us:5:1", section="1"))
+    fixture = _release(root, [rows])
+    release = fixture.release
+    parts = _parts(_build(fixture), policy=_only_split("train"))
+    shard, = release.corpus_shards
+    physical = root / shard.relative_path
+    physical.parent.mkdir(parents=True)
+    physical.write_bytes(fixture.resolve(shard.reference).read_bytes())
+    records = read_corpus_shard(release, shard.relative_path, resolver=fixture.resolve).records
+    pin = ArtifactDescriptor("manifest.json", release.manifest_reference["bytes"], release.manifest_reference["sha256"])
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
+    section_id = "usc:us:5:1"
+    cid = rows[0]["entry_cid"]
+
+    def lookup(ids, **kw):
+        assert ids == [section_id]
+        assert kw["with_graph"] and kw["train_partitions"] is parts and kw["release_root"] == root
+        hits = []
+        for record in records:
+            hit = {k: getattr(record, k) for k in (
+                "entry_cid", "legal_id", "text", "text_sha256", "title", "section", "canonical_citation",
+                "record_sha256", "row_index", "release_point", "release_id")}
+            hit.update(retrieval_profile="uscode-direct-root/v1", retrieval_method="exact_legal_id",
+                       legal_id_occurrences=len(rows), shard=shard.relative_path, shard_sha256=shard.sha256)
+            hits.append(hit)
+        if mode == "absent":
+            hits.clear()
+        elif mode == "physical_drift":
+            physical.write_bytes(b"modified")
+        elif mode == "wrong_legal_id":
+            hits[0]["legal_id"] = "usc:us:5:2"
+        elif mode == "reused_entry":
+            hits[1] = dict(hits[0])
+        elif mode == "missing_alias":
+            hits.pop()
+        graph_id = "sha256:" + "3" * 64
+        return dict(schema="uscode-published-sections/v1", missing=[] if hits else ids,
+                    occurrences={section_id: len(hits)}, results=hits, release_id=release.release_id,
+                    graph={"section_nodes": {section_id: [graph_id]} if hits else {},
+                           "nodes": {graph_id: {"node_type": "section", "legal_id":
+                               "usc:us:5:2" if mode == "misplaced_graph_node" else section_id}} if hits else {},
+                           "context_complete": False, "source_occurrences_bound": False, "legal_authority": False,
+                           "proof_authority": False, "cited_legal_ids": [], "edges": []},
+                    cited_documents={}, manifest_sha256=pin.sha256,
+                    population=dict(split="holdout" if mode == "holdout" else "train",
+                        graph_policy="all" if mode == "graph_scope" else "selected_section_endpoints_only",
+                        semantic_isolation_verified=False, inventory_sha256=parts.inventory.sha256,
+                        partitions_sha256=parts.sha256),
+                    training_qualified=False, proof_authority=False, legal_authority=False)
+
+    def decode(texts, *unused):
+        assert texts == [source["source_text"]] and mode in ("implicit", "explicit")
+        return _inference_example([prediction])
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_sections", lookup)
+    monkeypatch.setattr(pilot, "_indexed_generation", decode)
+    output = tmp_path / "out"
+    entry = cid if mode == "explicit" else "sha256:" + "9" * 64 if mode == "wrong_cid" else None
+
+    def prepare():
+        return pilot.prepare_indexed_section_review(section_id, output, revision=release.revision, release_root=root,
+                   partitions=parts, entry_cid=entry, span_offset=3 if mode == "past_end" else 1, span_limit=1,
+                   checkpoint="unused", checkpoint_sha256="a"*64, toolchain=TOOLCHAIN)
+
+    if mode in ("holdout", "wrong_legal_id", "reused_entry", "graph_scope", "physical_drift",
+                "missing_alias", "misplaced_graph_node"):
+        with pytest.raises(ValueError):
+            prepare()
+        assert not (output / "summary.json").exists()
+        return
+    summary = pilot.evaluation.read(prepare())
+    assert summary["schema"] == "legal-uscode-local-section-review/v1"
+    assert summary["section"]["legal_id"] == section_id
+    assert not any(summary[k] for k in ("training_qualified", "admitted", "formalized", "backend_executed",
+                                        "lean_checked", "proof_authority", "legal_authority", "source_semantics_verified"))
+    if mode in ("implicit", "explicit"):
+        section = summary["section"]
+        assert section["status"] == "page" and section["selected_entry_cid"] == cid
+        assert section["next_span_offset"] == 2 and section["total_spans"] == 3
+        assert section["span_offset"] == 1 and section["span_count"] == 1
+        assert summary["candidate_count"] == 1 and len(summary["groups"]) == 1 and summary["inference_performed"]
+        actual, = pilot.evaluation.read(summary["verified"])["rows"]
+        assert actual["selector"]["entry_cid"] == cid and actual["char_start"] == 6 and actual["byte_start"] == 7
+        assert len(pilot.evaluation.read(summary["requests"])) == 3
+    else:
+        assert summary["section"]["status"] == {"alias": "ambiguous_entry", "absent": "missing_from_train",
+                "wrong_cid": "entry_not_found", "past_end": "no_span_at_offset"}[mode]
+        assert not summary["inference_performed"] and not summary["groups"] and not (output / "parents").exists()
+
+
+@pytest.mark.parametrize("cue,start,action", [
+    ("May", "issued prior to", "1,"),
+    ("MAY", "The board", "3RD"),
+    ("may", "The board", "2nd"),
+    ("May", "The board", "2001"),
+    ("May", "The board on 5", "received"),
+    ("May", "The board on the 4th day of", "received"),
+])
+def test_month_is_never_selected_as_a_permission_even_with_exact_pointers(cue, start, action):
+    # Regression from the layout diagnostic at 22 USC 1393. A perfect
+    # surface copy can assign May as a permission and 1, as the action.
+    source, prediction = example(text=f"The agency {start} {cue} {action} records.",
+                                 modality="P", cue=cue, action=action)
+    actor = "The agency " + start
+    prediction["canonical_ir"]["rules"][0]["actor"] = actor
+    prediction["span_diagnostics"]["facets"]["actor"].update(text=actor, char_end=len(actor))
+    with pytest.raises(pilot.Refusal, match="calendar"):
+        pilot.indexed_request_for_prediction(source, prediction, "a" * 64)
+    decisions, requests = pilot._indexed_decisions(
+        [dict(source, query_indices=[0])], _inference_example([prediction]), "a" * 64)
+    assert not requests and decisions[0]["status"] == "refused"
+    assert decisions[0]["reason"] == "calendar_month_not_modal_permission"
+
+
+@pytest.mark.parametrize("cue,modality", [("May", "P"), ("MAY", "P"), ("may", "P"), ("may not", "F")])
+def test_calendar_check_preserves_nondate_cues(cue, modality):
+    source, prediction = example(text=f"The agency {cue} retain records.", modality=modality, cue=cue)
+    assert pilot.indexed_request_for_prediction(source, prediction, "b"*64)["candidate"]["canonical_ir"] == prediction["canonical_ir"]
+
+
+@pytest.mark.parametrize("actor", ["A party under section 5", "Executors of the estate of Mayfield"])
+def test_ordinary_numbers_and_embedded_name_are_not_mistaken_for_months(actor):
+    text = actor + " may retain records."
+    source, prediction = example(text="The agency may retain records.", modality="P", cue="may")
+    delta = len(actor) - len("The agency")
+    source.update(source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+    prediction["source_sha256"] = source["source_sha256"]
+    facets = prediction["span_diagnostics"]["facets"]
+    facets["actor"].update(text=actor, char_end=len(actor))
+    prediction["canonical_ir"]["rules"][0]["actor"] = actor
+    trigger = prediction["grounding_diagnostics"]
+    for f in (trigger["trigger"], facets["action"], facets["object"]):
+        f["char_start"] += delta
+        f["char_end"] += delta
+    trigger["trigger_span"] = [x + delta for x in trigger["trigger_span"]]
+    assert pilot.indexed_request_for_prediction(source, prediction, "c"*64)["candidate"]["source_text"] == text

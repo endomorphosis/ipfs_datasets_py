@@ -2378,3 +2378,59 @@ def test_quote_insertions_stop_on_excessive_hits_and_exhausted_budget(tmp_path):
     tight = _published_client(root, tmp_path / "tiny", max_rows=50)
     with pytest.raises(QueryBudgetExhausted):
         tight.published_quotes(["x x"], manifest=pin, insert_phrases=["absent"])
+
+
+def test_exact_section_scope_keeps_complete_aliases_and_excludes_other_graph_endpoints(tmp_path):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    pin = _published_export(tmp_path / "release", graph=True)
+    client = _published_client(tmp_path / "release", tmp_path / "cache")
+    ids = ["usc:us:5:552", "usc:us:5:553"]
+    a, b, c = [f"sha256:{n:064x}" for n in (1, 2, 3)]
+    page = client.published_sections(ids, manifest=pin, with_graph=True, eligible_entry_cids=[b, a])
+    assert page["document_count"] == 2 and page["population"]["published_document_count"] == 3
+    assert [r["entry_cid"] for r in page["results"]] == [a, b]
+    assert page["missing"] == ids[1:] and page["occurrences"] == {ids[0]: 2, ids[1]: 0}
+    assert not page["graph"]["edges"] and not page["cited_documents"]
+    assert set(page["graph"]["section_nodes"]) == {ids[0]}
+    assert {n["legal_id"] for n in page["graph"]["nodes"].values()} == {ids[0]}
+    absent = client.published_sections(ids[:1], manifest=pin, with_graph=True, eligible_entry_cids=[c])
+    assert absent["results"] == [] and absent["missing"] == ids[:1]
+    assert not absent["graph"]["nodes"] and not absent["graph"]["edges"]
+    assert absent["graph"]["scanned"] == {"nodes": 0, "edges": 0}
+    assert not absent["cited_documents"] and absent["population"]["semantic_isolation_verified"] is False
+    both = client.published_sections(ids[:1], manifest=pin, with_graph=True, eligible_entry_cids=[a, b, c])
+    assert [r["entry_cid"] for r in both["cited_documents"][ids[1]]] == [c]
+    assert [e["edge_type"] for e in both["graph"]["edges"]] == ["CITES"]
+    plain = client.published_sections(ids[:1], manifest=pin, with_graph=True)
+    assert "population" not in plain and "document_count" not in plain
+    assert len(plain["graph"]["edges"]) == 2
+    for bad in ([a], [c, c], [], [f"sha256:{0:064x}"]):
+        with pytest.raises(UscodeQueryInputError):
+            client.published_sections(ids, manifest=pin, with_graph=True, eligible_entry_cids=bad)
+
+
+def test_train_filtered_section_wrapper_requires_a_real_split_before_io(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    root = tmp_path / "release"
+    pin = _published_export(root, graph=True)
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
+    kwargs = dict(repo_id=REPO_ID, revision=PINNED_REVISION, release_root=root, with_graph=True)
+    ids = ["usc:us:5:552", "usc:us:5:553"]
+    with pytest.raises(ValueError, match="verified SourcePartitions"):
+        ingest.retrieve_uscode_sections(ids, train_partitions=object(), **kwargs)
+    sentinel = object()
+    a, b = [f"sha256:{n:064x}" for n in (1, 2)]
+
+    def authorized(parts, release_id):
+        assert parts is sentinel
+        assert release_id == f"hf:{REPO_ID}@{PINNED_REVISION}#manifest-sha256:{pin.sha256}"
+        return [a, b], {"split": "train", "partitions_sha256": "a" * 64}
+
+    monkeypatch.setattr(ingest, "_training_population", authorized)
+    page = ingest.retrieve_uscode_sections(ids, train_partitions=sentinel, **kwargs)
+    assert page["population"]["split"] == "train" and page["population"]["partitions_sha256"] == "a" * 64
+    assert page["missing"] == ids[1:] and not page["cited_documents"]
+    assert len(page["results"]) == 2 and all(h["ambiguous_legal_id"] for h in page["results"])
+    assert not page["legal_authority"] and not page["proof_authority"] and not page["training_qualified"]

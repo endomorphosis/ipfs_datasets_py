@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT))
 
 from ipfs_datasets_py.logic.autoformal import legal_source_family_bridge as bridge
 from ipfs_datasets_py.logic.autoformal import legal_source_family_lake as gate
+from ipfs_datasets_py.logic.bridge import multiview
 from scripts.ops.legal_ir import evaluate_legal_uscode_fidelity as evaluation
 
 SCHEMA = "legal-uscode-decoder-family-pilot/v1"
@@ -86,6 +87,15 @@ def _trigger(source, prediction, modality):
     # A saved pointer cannot authorize choosing one of several statutory norms.
     matches = list(_CUE_PATTERN.finditer(source))
     _require(len(matches) == 1 and matches[0].span() == (start, end), "ambiguous_or_partial_modality_cue")
+    if text.lower() == "may":
+        # Keep the shared bridge's month/day exclusion. Cover month/year and
+        # explicit day-first dates too. Never search for a replacement modal.
+        calendar = (not multiview._contextual_modal_cue_count(_CUE_PATTERN, source)
+                    or re.match(r"\s+(?:of\s+)?\d{4}\b", source[end:], re.IGNORECASE)
+                    or re.search(r"\b(?:on|by|after|before|until|from|as of|through|to)\s+(?:the\s+)?"
+                                 r"\d{1,2}(?:st|nd|rd|th)?(?:\s+day)?(?:\s+of)?\s+\Z",
+                                 source[:start], re.IGNORECASE))
+        _require(not calendar, "calendar_month_not_modal_permission")
     return {"start_char": start, "end_char": end, "source_text": text, "canonical_value": modality}
 
 
@@ -144,6 +154,7 @@ def partition_requests(requests):
 
 def _pins():
     return bridge.producer_pins() | gate._pins() | {
+        str(Path(multiview.__file__).resolve()): hashlib.sha256(Path(multiview.__file__).read_bytes()).hexdigest(),
         str(Path(__file__).resolve()): hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         str(Path(evaluation.__file__).resolve()): hashlib.sha256(Path(evaluation.__file__).read_bytes()).hexdigest()}
 
@@ -363,6 +374,33 @@ def _indexed_selection(locations):
     return indices, selectors
 
 
+def _open_indexed_review(output, revision, release_root, partitions, toolchain, checkpoint_sha256):
+    _require(release_root is not None and partitions is not None, "local_root_and_train_split_required")
+    _require(type(toolchain) is str and gate.shared._TOOLCHAIN.fullmatch(toolchain), "pinned_toolchain_required")
+    _require(type(checkpoint_sha256) is str and re.fullmatch("[0-9a-f]{64}", checkpoint_sha256),
+             "checkpoint_sha256_required")
+    output = Path(output).absolute()
+    _require(output.resolve() == output, "canonical_output_path_required")
+    output.mkdir(mode=0o700, exist_ok=False)
+    pins = _pins() | _indexed_pins()
+    local = dict(repo_id="justicedao/ipfs_uscode", revision=revision, release_root=release_root)
+    return output, pins, local
+
+
+def _validate_indexed_lookup(page, local, partitions, *, kind):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    revision = local["revision"]
+    manifest = ingest.published_uscode_manifest(local["repo_id"], revision)
+    _require(manifest is not None and page["manifest_sha256"] == manifest.sha256
+             and page["release_id"] == f"hf:justicedao/ipfs_uscode@{revision}#manifest-sha256:{manifest.sha256}"
+             and all(page[k] is False for k in ("training_qualified", "legal_authority", "proof_authority")),
+             f"{kind}_scope_differs")
+    population = page["population"]
+    _require(population["split"] == "train" and population["partitions_sha256"] == partitions.sha256
+             and population["inventory_sha256"] == partitions.inventory.sha256, f"{kind}_population_differs")
+
+
 def prepare_indexed_review(quotes, output, *, revision, release_root, partitions, checkpoint,
                            checkpoint_sha256, toolchain, insert_phrases=None):
     """Search local train parents and prepare review material without executing Lean.
@@ -373,30 +411,101 @@ def prepare_indexed_review(quotes, output, *, revision, release_root, partitions
     """
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
-    _require(release_root is not None and partitions is not None, "local_root_and_train_split_required")
-    _require(type(toolchain) is str and gate.shared._TOOLCHAIN.fullmatch(toolchain), "pinned_toolchain_required")
-    _require(type(checkpoint_sha256) is str and re.fullmatch("[0-9a-f]{64}", checkpoint_sha256),
-             "checkpoint_sha256_required")
-    output = Path(output).absolute()
-    _require(output.resolve() == output, "canonical_output_path_required")
-    output.mkdir(mode=0o700, exist_ok=False)
-    pins = _pins() | _indexed_pins()
-    local = dict(repo_id="justicedao/ipfs_uscode", revision=revision, release_root=release_root)
+    output, pins, local = _open_indexed_review(
+        output, revision, release_root, partitions, toolchain, checkpoint_sha256)
     page = ingest.retrieve_uscode_quotes(quotes, train_partitions=partitions, insert_phrases=insert_phrases,
                                         locate_spans=True, **local)
-    manifest = ingest.published_uscode_manifest(local["repo_id"], revision)
-    _require(manifest is not None and page["manifest_sha256"] == manifest.sha256
-             and page["release_id"] == f"hf:justicedao/ipfs_uscode@{revision}#manifest-sha256:{manifest.sha256}"
-             and len(page["quote_locations"]) == len(quotes)
-             and all(page[k] is False for k in ("training_qualified", "legal_authority", "proof_authority")),
-             "quote_scope_differs")
-    population = page["population"]
-    _require(population["split"] == "train" and population["partitions_sha256"] == partitions.sha256
-             and population["inventory_sha256"] == partitions.inventory.sha256, "quote_population_differs")
-    lookup = evaluation.write(output / "lookup.json", page)
+    _validate_indexed_lookup(page, local, partitions, kind="quote")
     locations = page["quote_locations"]
-    indices, selectors = _indexed_selection(locations)
+    _require(len(locations) == len(quotes), "quote_scope_differs")
+    return _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
+                                  checkpoint_sha256, toolchain)
 
+
+def _section_page(page, legal_id, entry_cid, offset, limit):
+    """Resolve one occurrence. Retain ambiguous identities for an explicit choice."""
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    hits = page["results"]
+    graph = page["graph"]
+    _require(page["schema"] == "uscode-published-sections/v1"
+             and page["population"]["graph_policy"] == "selected_section_endpoints_only"
+             and page["population"]["semantic_isolation_verified"] is False
+             and type(hits) is list and page["occurrences"] == {legal_id: len(hits)}
+             and page["missing"] == ([] if hits else [legal_id])
+             and all(graph[k] is False for k in ("context_complete", "source_occurrences_bound",
+                                                  "legal_authority", "proof_authority")),
+             "section_population_differs")
+    ids = []
+    for hit in hits:
+        cid = hit["entry_cid"]
+        _require(type(cid) is str and re.fullmatch("sha256:[0-9a-f]{64}", cid)
+                 and hit["legal_id"] == legal_id and hit["release_id"] == page["release_id"]
+                 and hit["retrieval_method"] == "exact_legal_id"
+                 and type(hit["legal_id_occurrences"]) is int and hit["legal_id_occurrences"] == len(hits),
+                 "section_occurrence_differs")
+        ids.append(cid)
+    _require(len(set(ids)) == len(ids), "duplicate_section_entry")
+    nodes = graph["section_nodes"].get(legal_id, [])
+    _require(set(graph["section_nodes"]) == ({legal_id} if hits else set())
+             and len(nodes) == int(bool(hits))
+             and all(graph["nodes"][key]["node_type"] == "section"
+                     and graph["nodes"][key]["legal_id"] == legal_id for key in nodes),
+             "section_graph_identity_differs")
+    info = {"legal_id": legal_id, "section_nodes": nodes, "entry_cids": ids,
+            "requested_entry_cid": entry_cid, "selected_entry_cid": None,
+            "span_offset": offset, "span_limit": limit, "total_spans": None,
+            "span_count": 0, "next_span_offset": None}
+    if not hits:
+        return dict(info, status="missing_from_train"), []
+    if entry_cid is None and len(hits) != 1:
+        return dict(info, status="ambiguous_entry"), []
+    if entry_cid is not None and entry_cid not in ids:
+        return dict(info, status="entry_not_found"), []
+    selected = hits[0 if entry_cid is None else ids.index(entry_cid)]
+    report, selectors = ingest.uscode_occurrence_span_selectors(selected)
+    n = len(selectors)
+    _require(len(report["spans"]) == n, "section_selector_count_differs")
+    info.update(selected_entry_cid=selected["entry_cid"], total_spans=n)
+    if offset >= n:
+        return dict(info, status="no_span_at_offset"), []
+    end = min(n, offset + limit)
+    locations = [{"query_index": i - offset, "span_ordinal": i, "status": "unique_span",
+                  "alignments": 1, "selector": selectors[i], "source_span": report["spans"][i]}
+                 for i in range(offset, end)]
+    return dict(info, status="page", span_count=end - offset, next_span_offset=end if end < n else None), locations
+
+
+def prepare_indexed_section_review(legal_id, output, *, revision, release_root, partitions, checkpoint,
+                                   checkpoint_sha256, toolchain, entry_cid=None, span_offset=0, span_limit=64):
+    """Review a bounded page in one train-split section by its published ID.
+
+    Page positions are zero-based. A section node identifies a legal ID,
+    never a particular occurrence. Re-read every selected source span from
+    the pinned corpus. Adjacent graph text is never sent to the decoder.
+    """
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    _require(type(span_offset) is int and span_offset >= 0 and type(span_limit) is int
+             and 1 <= span_limit <= 64, "section_page_bounds")
+    _require(entry_cid is None or type(entry_cid) is str and re.fullmatch("sha256:[0-9a-f]{64}", entry_cid),
+             "section_entry_cid_required")
+    output, pins, local = _open_indexed_review(
+        output, revision, release_root, partitions, toolchain, checkpoint_sha256)
+    page = ingest.retrieve_uscode_sections([legal_id], train_partitions=partitions, with_graph=True, **local)
+    _validate_indexed_lookup(page, local, partitions, kind="section")
+    info, locations = _section_page(page, legal_id, entry_cid, span_offset, span_limit)
+    page["section_locations"] = locations
+    return _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
+                                  checkpoint_sha256, toolchain, section=info)
+
+
+def _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
+                           checkpoint_sha256, toolchain, *, section=None):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    lookup = evaluation.write(output / "lookup.json", page)
+    indices, selectors = _indexed_selection(locations)
     verified = frozen = generation_ref = None
     sources, decisions, requests = [], [], []
     if selectors:
@@ -430,9 +539,11 @@ def prepare_indexed_review(quotes, output, *, revision, release_root, partitions
     groups = _indexed_comparisons(output, requests, toolchain)
     _require((_pins() | _indexed_pins()) == pins, "pilot_or_gate_producer_changed")
     return evaluation.write(output / "summary.json", {
-        "schema": "legal-uscode-local-indexed-review/v1", "release_id": page["release_id"],
-        "population": population, "toolchain": toolchain, "producer_pins": pins, "families": list(FAMILIES),
-        "lookup": lookup, "query_count": len(locations),
+        **({"schema": "legal-uscode-local-indexed-review/v1", "query_count": len(locations)}
+           if section is None else {"schema": "legal-uscode-local-section-review/v1", "section": section,
+                                    "query_indices_mean": "zero-based position within the requested span page"}),
+        "release_id": page["release_id"], "population": page["population"], "toolchain": toolchain, "producer_pins": pins, "families": list(FAMILIES),
+        "lookup": lookup,
         "location_counts": dict(Counter(r["status"] for r in locations)), "unique_spans": len(sources),
         "verified": verified, "sources": frozen, "generation": generation_ref,
         "requested_checkpoint_sha256": checkpoint_sha256, "inference_performed": bool(sources),
@@ -450,6 +561,10 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--evaluation-summary", help="Run the original 18-model frozen evaluation through Lake.")
     mode.add_argument("--quote", action="append", help="Review exact local train-split quotes. No Lean execution.")
+    mode.add_argument("--legal-id", action="append", help="Review one indexed train section by its canonical ID.")
+    parser.add_argument("--entry-cid", help="Choose a physical occurrence for a repeated legal ID.")
+    parser.add_argument("--span-offset", type=int, help="Zero-based position in this section.")
+    parser.add_argument("--span-limit", type=int, help="Review one to 64 consecutive spans. Defaults to 64.")
     parser.add_argument("--output", required=True)
     parser.add_argument("--toolchain", required=True)
     parser.add_argument("--lake-executable")
@@ -460,20 +575,31 @@ def main(argv=None):
     parser.add_argument("--insert-phrase", action="append", help="Search all single insertions before review.")
     args = parser.parse_args(argv)
     local = (args.graphrag_root, args.graphrag_revision, args.train_split, args.grounded_checkpoint)
+    if args.legal_id is not None:
+        if len(args.legal_id) != 1 or args.insert_phrase:
+            parser.error("use one --legal-id without --insert-phrase")
+    elif any(v is not None for v in (args.entry_cid, args.span_offset, args.span_limit)):
+        parser.error("section selection options require --legal-id")
     if args.evaluation_summary is not None:
         if not args.lake_executable or any(v is not None for v in local) or args.insert_phrase:
             parser.error("--evaluation-summary requires --lake-executable and no local index options")
         print(run(args.evaluation_summary, args.output, toolchain=args.toolchain, lake_executable=args.lake_executable))
     else:
         if not all(local) or args.lake_executable is not None:
-            parser.error("--quote requires --graphrag-root, --graphrag-revision, --train-split, "
+            parser.error("local index review requires --graphrag-root, --graphrag-revision, --train-split, "
                          "--grounded-checkpoint and no --lake-executable")
         from scripts.ops.legal_ir.run_uscode_on_sparse_graphrag import _load_train_split
 
-        result = prepare_indexed_review(
-            args.quote, args.output, revision=args.graphrag_revision, release_root=args.graphrag_root,
-            partitions=_load_train_split(args.train_split), checkpoint=args.grounded_checkpoint[0],
-            checkpoint_sha256=args.grounded_checkpoint[1], toolchain=args.toolchain, insert_phrases=args.insert_phrase)
+        options = dict(revision=args.graphrag_revision, release_root=args.graphrag_root,
+                       partitions=_load_train_split(args.train_split), checkpoint=args.grounded_checkpoint[0],
+                       checkpoint_sha256=args.grounded_checkpoint[1], toolchain=args.toolchain)
+        if args.legal_id:
+            result = prepare_indexed_section_review(
+                args.legal_id[0], args.output, entry_cid=args.entry_cid,
+                span_offset=0 if args.span_offset is None else args.span_offset,
+                span_limit=64 if args.span_limit is None else args.span_limit, **options)
+        else:
+            result = prepare_indexed_review(args.quote, args.output, insert_phrases=args.insert_phrase, **options)
         print(json.dumps(result, sort_keys=True))
     return 0
 

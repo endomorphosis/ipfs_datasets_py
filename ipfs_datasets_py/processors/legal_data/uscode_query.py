@@ -2078,12 +2078,16 @@ class UscodeQueryClient:
 
     def published_sections(
         self, legal_ids: Sequence[str], *, manifest: ArtifactDescriptor, with_graph: bool = False,
+        eligible_entry_cids: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         """Look up literal section identifiers without ranking or picking an alias.
 
         Results contain every document with the requested ID. When enabled,
         graph evidence and all occurrences of declared citations are separate.
         An absent ID does not trigger nearest-neighbor substitution.
+        A population filter must include every occurrence for each retained
+        ID. Missing then means absent from that population. Graph subjects,
+        adjacent sections and cited documents are restricted to it too.
         """
         from .uscode_identity import parse_legal_id
 
@@ -2098,11 +2102,14 @@ class UscodeQueryClient:
             raise UscodeQueryInputError("duplicate literal legal_id")
         self.reset_session(keep_manifest=False)
         wire = _PublishedUscodeRows(self.engine, manifest, vectors=False, graph=with_graph, lexical=False)
-        wire.documents()
-        context = wire.reference_context(legal_ids) if with_graph else None
+        wire.documents(eligible_entry_cids)
+        subjects = legal_ids if wire.selected_sections is None else [
+            key for key in legal_ids if key in wire.selected_sections
+        ]
+        context = wire.reference_context(subjects) if with_graph else None
         groups = {key: [] for key in legal_ids}
         for cid, (_, _, key) in wire.by_cid.items():
-            if key in groups:
+            if key in groups and cid in wire.population:
                 groups[key].append(cid)
         selected = {cid for keys in groups.values() for cid in keys}
         if len(selected) > MAX_TOP_K:
@@ -2116,6 +2123,8 @@ class UscodeQueryClient:
                         for key in legal_ids for cid in sorted(groups[key])],
             "occurrences": {key: len(groups[key]) for key in legal_ids},
             "missing": [key for key in legal_ids if not groups[key]],
+            **({"document_count": len(wire.population), **wire.population_evidence()}
+               if eligible_entry_cids is not None else {}),
             "graph": context,
             "cited_documents": cited,
             "fetch_trace": self.engine.fetch_trace(),

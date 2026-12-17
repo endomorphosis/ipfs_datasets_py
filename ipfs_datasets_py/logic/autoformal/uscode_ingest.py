@@ -351,18 +351,33 @@ def retrieve_uscode_training_ranks(
 def retrieve_uscode_sections(
     legal_ids: Sequence[str], *, repo_id: str, revision: str,
     release_root: Any | None = None, cache_dir: Any | None = None, with_graph: bool = False,
+    train_partitions: Any | None = None,
 ) -> dict[str, Any]:
-    """Return exact publisher occurrences and optional one-hop graph evidence."""
+    """Return exact publisher occurrences and optional one-hop graph evidence.
+
+    A supplied frozen split scopes both direct matches and graph endpoints
+    to training sections. An absent result says nothing about other splits.
+    """
     from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
     from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryLimits
 
     manifest = published_uscode_manifest(repo_id, revision)
     if manifest is None:
         raise ValueError("exact section lookup requires a recognized immutable ipfs_uscode release")
+    release_id = f"hf:{repo_id}@{revision}#manifest-sha256:{manifest.sha256}"
+    entries = selection = None
+    if train_partitions is not None:
+        entries, selection = _training_population(train_partitions, release_id)
     limits = QueryLimits(max_bytes=128 * 1024**2, max_rows=524288, max_shards=128,
                          max_nodes=150000, max_edges=225000, max_depth=1, max_time_ms=180000)
     client = UscodeQueryClient(_uscode_resolver(repo_id, revision, release_root, cache_dir), limits=limits)
-    return client.published_sections(legal_ids, manifest=manifest, with_graph=with_graph)
+    page = client.published_sections(legal_ids, manifest=manifest, with_graph=with_graph,
+                                     eligible_entry_cids=entries)
+    if selection is not None:
+        if page["release_id"] != release_id:
+            raise ValueError("section lookup release changed")
+        page["population"].update(selection)
+    return page
 
 
 def retrieve_uscode_quotes(
