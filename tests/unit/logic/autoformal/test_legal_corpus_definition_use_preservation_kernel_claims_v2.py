@@ -2051,6 +2051,69 @@ def test_retained_modal_kernel_request_rechecks_evidence_and_consumed_document(m
             plan(projection, *args, expected_projection_sha256=pin, **inputs, **options)
 
 
+@pytest.mark.parametrize("mixed", [False, True], ids=["fol", "mixed"])
+def test_retained_modal_kernel_replay_rechecks_the_original_body_and_exact_type(mixed):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+    from ipfs_datasets_py.logic.ir_core import protocols
+
+    _, args, options = _modal_projection_input(mixed=mixed)
+    projection = owner.prepare_retained_source_bound_modal_kernel_claim_v2(*args, **options)
+    doc = projection.to_dict()
+    input_pins = dict(expected_projection_sha256=owner.projection_sha256(projection),
+                      expected_unit_id=doc["norm"]["unit_id"],
+                      expected_definition_unit_id=doc["source_definition"]["unit_id"],
+                      expected_closure_attachment_sha256=sha(b"selected closure"),
+                      bounds=protocols.ExecutionBounds(max_steps=71_000), **options)
+    request = planner.prepare_retained_source_bound_modal_kernel_request_v2(projection, *args, **input_pins)
+    prepare_replay = preparer.prepare_retained_source_bound_modal_kernel_replay_v2
+    replay = prepare_replay(projection, *args, expected_kernel_request_sha256=request.digest, **input_pins)
+    base = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
+        args[0], args[1], expected_request_sha256=options["expected_request_sha256"])
+    manifest = replay.to_dict()
+    path = manifest["probe_module"] + ".lean"
+    sources, base_sources = dict(replay.files), dict(base.files)
+    added = sources[path].removeprefix(base_sources[path])
+    assert sources[path] == base_sources[path] + added and added
+    assert {name: source for name, source in sources.items() if name != path} == {
+        name: source for name, source in base_sources.items() if name != path}
+    assert manifest["expected_modules"] == base.to_dict()["expected_modules"]
+    assert manifest["request_sha256"] == request.digest
+    assert manifest["source_request_sha256"] == args[0].digest
+    assert manifest["source_probe_preparation_sha256"] == preparer.preparation_sha256(base)
+    assert manifest["replay_source_sha256"] == sha(sources[path].encode())
+    assert manifest["kernel_statement_sha256"] == sha(projection.claims[0].statement.encode())
+    assert manifest["bounds"] == request.bounds.to_dict()
+    assert manifest["preparation_only"] is True
+    assert manifest["fresh_native_execution_performed"] is manifest["proof_authority"] is False
+    assert manifest["training_mask"] == manifest["evaluation_gold_mask"] == 0
+    assert "Json.parse expectedJson" in added and "unless actual == expected" in added
+    assert "exprJson current.type" in added and "current.levelParams.map nameJson" in added
+    assert "let updated : TheoremVal := { current with name := selected, all := [selected] }" in added
+    assert "kernel.addDeclCore maxSteps 1024 decl none" in added
+    assert "Expr.equal replayed.type current.type" in added and "Expr.equal replayed.value current.value" in added
+    assert "replayed.levelParams == current.levelParams" in added
+    assert "setEnv" not in added and "addDeclWithoutChecking" not in added
+    invocation = sources[path].split("\n")[manifest["replay_report_line"] - 1]
+    prefix = (f"run_elab CorpusPreservationElaboration.recheckModal `{request.declaration_id} "
+              f"`ModalChecked_{request.digest} ")
+    assert invocation.startswith(prefix)
+    literal, tail = invocation.removeprefix(prefix).rsplit(" 71000 ", maxsplit=1)
+    assert json.loads(literal) == projection.claims[0].statement
+    assert json.loads(tail) == request.digest
+    assert prepare_replay(projection, *args, expected_kernel_request_sha256=request.digest, **input_pins) == replay
+
+    with pytest.raises(ValueError, match="independent modal kernel request pin"):
+        prepare_replay(projection, *args, expected_kernel_request_sha256=args[0].digest, **input_pins)
+    for change in ({"expected_closure_attachment_sha256": sha(b"another closure")},
+                   {"bounds": replace(request.bounds, max_steps=71_001)}):
+        with pytest.raises(ValueError, match="independent modal kernel request pin"):
+            prepare_replay(projection, *args, expected_kernel_request_sha256=request.digest, **(input_pins | change))
+    foreign_sources = (*args[1][:-1], (args[1][-1][0], args[1][-1][1] + "\n"))
+    with pytest.raises(ValueError, match="original UTF-8 project"):
+        prepare_replay(projection, args[0], foreign_sources, *args[2:],
+                       expected_kernel_request_sha256=request.digest, **input_pins)
+
+
 def _damage_modal_type(capture, mixed, damage):
     before, *_ = _physical_mixed_capture_fixture() if mixed else _physical_fol_capture_fixture()
 

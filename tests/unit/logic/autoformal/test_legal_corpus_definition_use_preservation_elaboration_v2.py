@@ -1876,3 +1876,129 @@ def test_managed_modal_claim_cli_refuses_invalid_selection_without_writes(physic
     tool, refused = run_cli([*portable, *managed, "--output", str(destination)], cwd=f.output.parent)
     assert tool.returncode != 0 and reason in refused["error"], refused
     assert not destination.exists()
+
+
+@pytest.fixture(scope="module")
+def retained_modal_kernel_replay_inputs():
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_claims_v2 as claims
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+    from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
+    from tests.unit.logic.autoformal.test_legal_corpus_definition_use_preservation_kernel_claims_v2 import (
+        _modal_projection_input,
+    )
+
+    case, args, options = _modal_projection_input(mixed=True)
+    projection = claims.prepare_retained_source_bound_modal_kernel_claim_v2(*args, **options)
+    document = projection.to_dict()
+    options = dict(options, expected_projection_sha256=claims.projection_sha256(projection),
+                   expected_unit_id=document["norm"]["unit_id"],
+                   expected_definition_unit_id=document["source_definition"]["unit_id"],
+                   bounds=ExecutionBounds(max_steps=100, max_output_bytes=128 * 1024))
+    request = planner.prepare_retained_source_bound_modal_kernel_request_v2(projection, *args, **options)
+    return case, (projection, *args), dict(options, expected_kernel_request_sha256=request.digest)
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    (None, None),
+    ("crlf", None),
+    ("missing", "replay observation"),
+    ("duplicate", "replay observation"),
+    ("malformed-second-marker", "replay observation"),
+    ("stderr-marker", "replay observation"),
+    ("foreign-request", "replay observation"),
+    ("wrong-location", "replay observation"),
+    ("inline", "replay observation"),
+    ("unterminated", "replay observation"),
+    ("equal-heartbeats", "heartbeat interval"),
+    ("over-steps", "requested limits"),
+    ("noncanonical-heartbeats", "replay observation"),
+    ("integer-overflow", "heartbeat interval"),
+    ("over-streams", "requested limits"),
+    ("foreign-error", "Lean error"),
+    ("stderr-json-error", "Lean error"),
+    ("bad-axioms", "axiom observations"),
+    ("changed-type", "differs from retained"),
+    ("wrong-stream-pin", "log bytes"),
+    ("wrong-preparation-pin", "preparation pin"),
+])
+def test_retained_modal_kernel_replay_requires_fresh_bound_diagnostics(
+    retained_modal_kernel_replay_inputs, damage, reason,
+):
+    read = elaboration_native.read_retained_source_bound_modal_kernel_replay_v2
+    case, args, selected = retained_modal_kernel_replay_inputs
+    preparation = owner.prepare_retained_source_bound_modal_kernel_replay_v2(*args, **selected)
+    manifest = preparation.to_dict()
+    replay_pin = owner.preparation_sha256(preparation)
+    request_pin = selected["expected_kernel_request_sha256"]
+    line = manifest["replay_report_line"]
+    marker = (f"info: ./PhysicalWholeNormElaboration.lean:{line}:0: "
+              f"MODAL_KERNEL_REPLAY:{request_pin}:123:223\n").encode()
+    stdout = "ℹ [3/4] Built a different module (3ms)\n".encode() + b"".join(
+        reversed(case["stdout"].splitlines(keepends=True)),
+    )
+    stderr = b"build diagnostics complete\n"
+    match damage:
+        case "crlf":
+            stdout, marker, stderr = (raw.replace(b"\n", b"\r\n") for raw in (stdout, marker, stderr))
+        case "missing":
+            marker = b""
+        case "duplicate":
+            marker += marker
+        case "malformed-second-marker":
+            stdout += b"info: MODAL_KERNEL_REPLAY\n"
+        case "stderr-marker":
+            stderr += marker
+        case "foreign-request":
+            marker = marker.replace(request_pin.encode(), b"0" * 64)
+        case "wrong-location":
+            marker = marker.replace(f":{line}:0:".encode(), f":{line - 1}:0:".encode())
+        case "inline":
+            marker = b"unrelated prefix " + marker
+        case "unterminated":
+            marker = marker.rstrip(b"\n")
+        case "equal-heartbeats":
+            marker = marker.replace(b":123:223", b":123:123")
+        case "over-steps":
+            marker = marker.replace(b":123:223", b":123:224")
+        case "noncanonical-heartbeats":
+            marker = marker.replace(b":123:223", b":0123:223")
+        case "integer-overflow":
+            marker = marker.replace(b":123:223", b":123:9223372036854775808")
+        case "over-streams":
+            stderr = b"n" * (selected["bounds"].max_output_bytes - len(stdout) - len(marker) + 1)
+        case "foreign-error":
+            stdout += b"error: AnotherModule.lean:1:0: compilation refused\n"
+        case "stderr-json-error":
+            stderr += b'{"severity":"error","data":"compilation refused"}\n'
+        case "bad-axioms":
+            stdout = stdout.replace(b"does not depend on any axioms", b"depends on axioms: [testAx]", 1)
+        case "changed-type":
+            fresh_row = deepcopy(case["row"])
+            for key in ("original_type", "alias_type"):
+                name = fresh_row[key]["binder_name"]
+                fresh_row[key]["binder_name"] = {"kind": "str", "parent": {"kind": "anonymous"},
+                                                  "value": "differentlyNamedBinder"}
+                assert name != fresh_row[key]["binder_name"]
+            fresh_row["expr_equal"] = fresh_row["original_type"] == fresh_row["alias_type"]
+            stdout = stdout.replace(canonical(case["row"]), canonical(fresh_row), 1)
+        case "wrong-preparation-pin":
+            replay_pin = "0" * 64
+    stdout += marker
+    expected_stdout = "0" * 64 if damage == "wrong-stream-pin" else sha(stdout)
+    options = dict(selected, expected_replay_preparation_sha256=replay_pin,
+                   expected_report_stdout_sha256=expected_stdout, expected_report_stderr_sha256=sha(stderr))
+    if reason is not None:
+        with pytest.raises(ValueError, match=reason):
+            read(*args, stdout, stderr, **options)
+        return
+
+    assert not stdout.startswith(case["stdout"])
+    result = read(*args, stdout, stderr, **options)
+    assert (result["start"], result["end"], result["steps"]) == (123, 223, 100)
+    assert result["request_sha256"] == request_pin and result["preparation_sha256"] == replay_pin
+    assert result["stdout_sha256"] == sha(stdout) and result["stderr_sha256"] == sha(stderr)
+    assert result["type_capture_sha256"] == manifest["retained_type_capture_sha256"]
+    assert result["native_execution_authenticated"] is result["proof_usable"] is False
+    assert result["dispatch_qualified"] is result["execution_profile_qualified"] is False
+    assert result["proof_receipt_issued"] is False and not any(result["authority"].values())
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0

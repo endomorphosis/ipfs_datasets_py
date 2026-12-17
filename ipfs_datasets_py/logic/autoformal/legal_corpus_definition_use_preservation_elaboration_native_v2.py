@@ -1924,3 +1924,90 @@ def validate_retained_managed_modal_type_capture_v2(
 
 
 __all__ += ["validate_retained_managed_modal_type_capture_v2"]
+
+
+def read_retained_source_bound_modal_kernel_replay_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, report_stdout, report_stderr, *,
+        expected_kernel_request_sha256, expected_replay_preparation_sha256, expected_report_stdout_sha256,
+        expected_report_stderr_sha256, **request_inputs):
+    """Read a request-bound modal body-recheck report produced by a Lake build.
+
+    The original streams pin the selected type capture. The replay report
+    independently reproduces that capture and supplies one raw heartbeat
+    interval. These bytes cannot authenticate execution or issue a theorem receipt.
+    """
+    from . import legal_corpus_definition_use_preservation_elaboration_v2 as preparer
+    from ..backends.kernel.lean import _lean_error_diagnostics
+
+    _pin(expected_kernel_request_sha256, "planned modal kernel request")
+    _pin(expected_replay_preparation_sha256, "modal body replay preparation")
+    _pin(expected_report_stdout_sha256, "modal body replay standard output")
+    _pin(expected_report_stderr_sha256, "modal body replay standard error")
+    _need(type(report_stdout) is bytes and 0 < len(report_stdout) <= MAX_CAPTURE_BYTES
+          and type(report_stderr) is bytes and len(report_stderr) <= MAX_CAPTURE_BYTES
+          and _sha(report_stdout) == expected_report_stdout_sha256
+          and _sha(report_stderr) == expected_report_stderr_sha256,
+          "exact pinned bounded modal kernel replay log bytes required")
+
+    replay = preparer.prepare_retained_source_bound_modal_kernel_replay_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw,
+        expected_kernel_request_sha256=expected_kernel_request_sha256, **request_inputs)
+    _need(preparer.preparation_sha256(replay) == expected_replay_preparation_sha256,
+          "independent modal kernel replay preparation pin differs")
+    manifest = replay.to_dict()
+    bounds = manifest["bounds"]
+    _need(len(report_stdout) + len(report_stderr) <= bounds["max_output_bytes"],
+          "modal kernel replay streams exceed requested limits")
+
+    try:
+        report_text = report_stdout.decode("utf-8"), report_stderr.decode("utf-8")
+    except UnicodeError as error:
+        raise ValueError("modal kernel replay logs require exact UTF-8") from error
+    _need(not _lean_error_diagnostics(*report_text), "Lean error or malformed modal kernel replay diagnostic")
+
+    marker = b"MODAL_KERNEL_REPLAY"
+    lines = report_stdout.split(b"\n")
+    candidates = [line.removesuffix(b"\r") for line in lines[:-1] if marker in line]
+    _need(len(candidates) == 1 and marker not in lines[-1] and marker not in report_stderr,
+          "one complete modal kernel replay observation on stdout required")
+    path = manifest["probe_module"].replace(".", "/") + ".lean"
+    location = f"{path}:{manifest['replay_report_line']}:0: ".encode("ascii")
+    match = re.fullmatch(
+        rb"info: (?:\./)*" + re.escape(location) + marker + b":" + expected_kernel_request_sha256.encode("ascii")
+        + rb":(0|[1-9][0-9]{0,18}):(0|[1-9][0-9]{0,18})",
+        candidates[0],
+    )
+    _need(match is not None, "exact request-bound modal kernel replay observation required")
+    start, end = int(match[1]), int(match[2])
+    _need(start < end < 2**63, "positive bounded raw modal heartbeat interval required")
+    _need(end - start <= bounds["max_steps"], "modal kernel replay steps exceed requested limits")
+
+    base = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
+        planned_request, original_files, expected_request_sha256=manifest["source_request_sha256"])
+    capture = read_planned_physical_whole_norm_type_capture_v2(
+        base, report_stdout, report_stderr, expected_preparation_sha256=manifest["source_probe_preparation_sha256"],
+        expected_stdout_sha256=expected_report_stdout_sha256, expected_stderr_sha256=expected_report_stderr_sha256)
+    capture_pin = _sha(capture)
+    _need(capture_pin == manifest["retained_type_capture_sha256"],
+          "fresh modal type capture differs from retained physical type evidence")
+    _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN, "modal kernel replay reader changed")
+    return {
+        "schema": "legal-corpus-source-bound-physical-modal-kernel-replay-observation/v1",
+        "profile": manifest["profile"], "fixture_only": manifest["fixture_only"],
+        "request_sha256": expected_kernel_request_sha256, "preparation_sha256": expected_replay_preparation_sha256,
+        "source_request_sha256": manifest["source_request_sha256"],
+        "source_probe_preparation_sha256": manifest["source_probe_preparation_sha256"],
+        "theorem": manifest["original_theorem"], "alias": manifest["alias_theorem"],
+        "kernel_statement_sha256": manifest["kernel_statement_sha256"],
+        "type_capture_sha256": capture_pin, "replay_source_sha256": manifest["replay_source_sha256"],
+        "stdout_sha256": expected_report_stdout_sha256, "stderr_sha256": expected_report_stderr_sha256,
+        "step_scope": "Lean.Kernel.Environment.addDeclCore and theorem readback",
+        "step_unit": "raw allocation heartbeats", "start": start, "end": end, "steps": end - start,
+        "peak_memory_bytes": None, "dispatch_qualified": False, "execution_profile_qualified": False,
+        "native_execution_authenticated": False, "fresh_native_execution_performed": False,
+        "proof_usable": False, "proof_receipt_issued": False,
+        "training_mask": 0, "evaluation_gold_mask": 0, "authority": dict(AUTHORITY),
+    }
+
+
+__all__ += ["read_retained_source_bound_modal_kernel_replay_v2"]
