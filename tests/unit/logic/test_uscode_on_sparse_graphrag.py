@@ -1092,3 +1092,85 @@ def test_literal_quote_cli_retrieves_unranked_occurrences_only(tmp_path, monkeyp
     assert json.loads(target.read_bytes()) == {"results": [], "match_count": 0}
     assert calls == [([" Café  ", "Café"], dict(repo_id="justicedao/ipfs_uscode", revision=rev, release_root=None,
                                               cache_dir=None, with_graph=True, train_partitions="selected"))]
+
+
+def test_offline_training_rank_batch_cli_pins_inputs_and_optional_vectors(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+
+    script = _module()
+    rev = "91ca1838853ac82d7a12dd4ab47d9686f47667f9"
+    selected = ["sha256:" + "a"*64]
+    terms = [" record", "Café  ", " record"]
+    source = tmp_path / "batch.json"
+    source.write_text(json.dumps(dict(queries=terms, fit_entry_cids=selected)), encoding="utf8")
+    stored = tmp_path / "query-vectors.json"
+    stored.write_bytes(b"stub")
+    calls = []
+    token = object()
+
+    def ranks(queries, **options):
+        calls.append((queries, options))
+        return {"queries": [], "text_hydrated": False}
+
+    monkeypatch.setattr(uscode_ingest, "retrieve_uscode_training_ranks", ranks)
+    monkeypatch.setattr(script, "_load_train_split", lambda _: token)
+    split = ["--train-split", "inv", "0"*64, "split", "1"*64]
+    request = ["--rank-batch", str(source)]
+    release = ["--graphrag-root", str(tmp_path), "--graphrag-revision", rev]
+    dest = tmp_path / "result.json"
+    out = ["--retrieve-only", str(dest)]
+    base = release + request + split + out
+    rec = ["--rank-receipt", str(stored), "f"*64]
+    root = ["--rank-sources", str(tmp_path)]
+    for args in (release + request + out, release + request + split, request + split + out,
+                 split + out + rec + root, base + rec, base + root):
+        with pytest.raises(SystemExit):
+            script.main(args)
+    for option in (["--query", "query"], ["--hits", "x"], ["--with-graph"], ["--quote", "words"],
+                   ["--database", "x"], ["--schedule-queue", "y"], ["--graphrag-cache", "c"],
+                   ["--legal-id", "usc:us:5:1"], ["--query-receipt", "x", "b"*64, "q"],
+                   ["--top-k", "0"], ["--graphrag-revision", "d"*40]):
+        with pytest.raises(SystemExit):
+            script.main(base + option)
+    with pytest.raises(SystemExit):
+        script.main(base, searcher=lambda *_: None)
+    assert not calls and not dest.exists()
+    assert script.main(base + rec + root + ["--top-k", "20"]) == 0
+    data = json.loads(dest.read_bytes())
+    assert data == {"queries": [], "text_hydrated": False,
+                    "batch_sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
+    with pytest.raises(SystemExit):
+        script.main(base)
+    (words, kwargs), = calls
+    assert words == terms
+    assert kwargs["train_partitions"] is token and kwargs["fit_entry_cids"] == selected
+    assert kwargs["top_k"] == 20 and kwargs["candidate_k"] == 100
+    assert kwargs["query_receipts"] == [dict(path=stored, sha256="f"*64, bytes=4)]
+    assert kwargs["query_source_resolver"]({"sha256": "3"*64}) == tmp_path / ("3"*64 + ".txt")
+    source.write_bytes(b'{"queries":["test"]}')
+    dest2 = tmp_path / "bm25.json"
+    assert script.main(release + request + split + ["--retrieve-only", str(dest2)]) == 0
+    assert len(calls) == 2 and calls[1][0] == ["test"] and calls[1][1]["query_receipts"] is None
+    assert calls[1][1]["fit_entry_cids"] is None and calls[1][1]["query_source_resolver"] is None
+
+
+def test_offline_training_rank_batch_cli_refuses_ambiguous_requests(tmp_path, monkeypatch):
+    import pytest
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+
+    script = _module()
+    src, dest = tmp_path / "in.json", tmp_path / "out.json"
+    monkeypatch.setattr(script, "_load_train_split", lambda _: pytest.fail("invalid batch read a partition"))
+    monkeypatch.setattr(uscode_ingest, "retrieve_uscode_training_ranks", lambda *_: pytest.fail("invalid search"))
+    args = ["--graphrag-root", str(tmp_path), "--graphrag-revision", "91ca1838853ac82d7a12dd4ab47d9686f47667f9",
+            "--train-split", "inv", "0"*64, "split", "1"*64, "--retrieve-only", str(dest), "--rank-batch", str(src)]
+    for body in (b"[]", b"{}", b'{"queries":["one"],"queries":["two"]}', b'{"queries":[]}',
+                 b'{"queries":["test"],"fit_entry_cids":null}', b'{"queries":["test"],"extra":false}',
+                 b'{"queries":[1]}', b"\xff", b"["*3000, b" "*(8*1024**2+1)):
+        src.write_bytes(body)
+        with pytest.raises(SystemExit):
+            script.main(args)
+        assert not dest.exists()

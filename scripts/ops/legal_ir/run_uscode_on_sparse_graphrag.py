@@ -4,6 +4,7 @@
 Use --retrieve-only for a pinned occurrence export without compilation or
 queue activity. A saved query receipt enables hybrid ranking without inference.
 Use --similar-to-entry for cosine search from one stored occurrence vector.
+Use --rank-batch with --train-split to rank many local queries without loading text.
 
 Retrieved documents are compiled. Failed jobs go to the accelerate supervisor
 todo loop and a Hugging Face todo package. They are not sent to the
@@ -263,6 +264,54 @@ def _compare_uslm(result: dict, args: argparse.Namespace) -> dict:
     )
 
 
+def _save_retrieval(result, args):
+    data = json.dumps(result, ensure_ascii=False, sort_keys=True, allow_nan=False)
+    with args.retrieve_only.open("x", encoding="utf-8") as output:
+        output.write(data + "\n")
+    print(f"saved retrieval results to {args.retrieve_only}")
+    return 0
+
+
+def _training_rank_batch(args):
+    import hashlib
+    from ipfs_datasets_py.logic.autoformal.uscode_ingest import retrieve_uscode_training_ranks
+
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("duplicate rank batch field")
+        return obj
+
+    limit = 8 * 1024**2
+    with args.rank_batch.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("rank batch exceeds 8 MiB")
+    data = json.loads(raw.decode("utf8"), object_pairs_hook=unique)
+    if (type(data) is not dict or set(data) not in ({"queries"}, {"queries", "fit_entry_cids"})
+            or type(data["queries"]) is not list or not 1 <= len(data["queries"]) <= 1024
+            or any(type(q) is not str or not q.strip() or len(q) > 512 for q in data["queries"])
+            or ("fit_entry_cids" in data and type(data["fit_entry_cids"]) is not list)):
+        raise ValueError("expected queries and optionally fit_entry_cids as lists")
+    receipts = resolver = None
+    if args.rank_receipt:
+        if len(args.rank_receipt) > 16:
+            raise ValueError("at most sixteen rank receipts")
+        receipts = [dict(path=Path(name), sha256=pin, bytes=Path(name).stat().st_size)
+                    for name, pin in args.rank_receipt]
+
+        def resolver(artifact):
+            return args.rank_sources / (artifact["sha256"] + ".txt")
+
+    result = retrieve_uscode_training_ranks(
+        data["queries"], repo_id=args.graphrag_repo_id, revision=args.graphrag_revision,
+        release_root=args.graphrag_root, train_partitions=_load_train_split(args.train_split),
+        fit_entry_cids=data.get("fit_entry_cids"), top_k=args.top_k or 10,
+        candidate_k=max(100, args.top_k or 0), query_receipts=receipts, query_source_resolver=resolver,
+    )
+    return dict(result, batch_sha256=hashlib.sha256(raw).hexdigest())
+
+
 def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hits", type=Path, help="Sparse GraphRAG hit JSON (offline).")
@@ -285,10 +334,16 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--lookup-uslm-targets", action="store_true",
                         help="Look up one hop of explicit House section IDs in the same annotated release.")
     parser.add_argument("--retrieve-only", type=Path,
-                        help="Write hydrated retrieval JSON to a new file and stop before compilation or queueing.")
+                        help="Write retrieval JSON to a new file and stop before compilation or queueing.")
     parser.add_argument("--top-k", type=int, help="Number of results for --retrieve-only.")
     parser.add_argument("--query-receipt", nargs=3, metavar=("RECEIPT", "SHA256", "QUERY_FILE"),
                         help="Combine BM25 with a saved GTE-small diagnostic query. No model is run.")
+    parser.add_argument("--rank-batch", type=Path, metavar="JSON",
+                        help="Local order and scores for queries over --train-split or its fit_entry_cids subset.")
+    parser.add_argument("--rank-receipt", action="append", nargs=2, metavar=("FILE", "SHA256"),
+                        help="Replay saved GTE-small query vectors for --rank-batch. Repeat per receipt.")
+    parser.add_argument("--rank-sources", type=Path, metavar="DIR",
+                        help="Local directory of <sha256>.txt diagnostic inputs for --rank-receipt.")
     parser.add_argument("--train-split", nargs=4,
                         metavar=("INVENTORY", "INVENTORY_SHA256", "PARTITIONS", "PARTITIONS_SHA256"),
                         help="Score only the train split in the verified source partitions.")
@@ -323,6 +378,29 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--max-validation-seconds", type=int, default=None)
     args = parser.parse_args(argv)
+    if args.rank_batch is None and (args.rank_receipt or args.rank_sources):
+        parser.error("--rank-receipt and --rank-sources require --rank-batch")
+    if args.rank_batch is not None:
+        from ipfs_datasets_py.logic.autoformal.uscode_ingest import published_uscode_manifest
+        from ipfs_datasets_py.retrieval.hf_graphrag.query import QueryEngineError
+
+        if (not args.graphrag_root or not args.train_split or not args.retrieve_only
+                or not published_uscode_manifest(args.graphrag_repo_id, args.graphrag_revision)
+                or searcher is not None or args.graphrag_cache or args.hits or args.database or args.schedule_queue
+                or args.query or args.legal_id or args.quote or args.query_receipt or args.context_query
+                or args.similar_to_entry or args.with_graph or args.compare_uslm or args.lookup_uslm_targets):
+            parser.error("--rank-batch requires local pinned --graphrag-root, --train-split and --retrieve-only")
+        if bool(args.rank_receipt) != bool(args.rank_sources):
+            parser.error("supply --rank-receipt and --rank-sources together")
+        if args.top_k is not None and not 1 <= args.top_k <= 1000:
+            parser.error("--top-k must be between 1 and 1000")
+        if args.retrieve_only.exists() or args.retrieve_only.is_symlink():
+            parser.error("--retrieve-only needs a new output path")
+        try:
+            result = _training_rank_batch(args)
+        except (OSError, ValueError, QueryEngineError, RecursionError) as exc:
+            parser.error(str(exc))
+        return _save_retrieval(result, args)
     if args.quote:
         from ipfs_datasets_py.logic.autoformal.uscode_ingest import published_uscode_manifest
 
@@ -421,11 +499,7 @@ def main(argv: list[str] | None = None, *, searcher: Any | None = None) -> int:
                 result.update(_compare_uslm(result, args))
             except (OSError, ValueError) as exc:
                 parser.error(str(exc))
-        data = json.dumps(result, ensure_ascii=False, sort_keys=True, allow_nan=False)
-        with args.retrieve_only.open("x", encoding="utf-8") as output:
-            output.write(data + "\n")
-        print(f"saved retrieval results to {args.retrieve_only}")
-        return 0
+        return _save_retrieval(result, args)
     if args.hits is not None and not args.hits.is_file():
         print(f"hits file is missing: {args.hits}")
         return 2
