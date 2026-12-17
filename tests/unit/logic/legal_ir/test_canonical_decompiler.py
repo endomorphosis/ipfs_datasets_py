@@ -630,6 +630,68 @@ def test_modal_guard_preserves_actions_with_nonmodal_word_prefix():
     assert result.text == "Agency must notify owner."
 
 
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("action", "object_atom", "separated_object", "facet"), [
+    ("release", "records_except_sealed_records", "records", "object"),
+    ("release_except", "sealed_records", "", "action"),
+], ids=("opaque-object", "action-object-boundary"))
+def test_opaque_except_clause_cannot_become_a_typed_exception(
+    calendar_profile, action, object_atom, separated_object, facet,
+):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    opaque = CanonicalRule("P", "clerk", action, object_atom)
+    separated = CanonicalRule("P", "clerk", "release", separated_object, exceptions=("sealed_records",))
+    assert opaque.rule_cid != separated.rule_cid
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=tuple(sorted({"release", action})),
+        objects=tuple(sorted({object_atom, separated_object} - {""})),
+        qualifiers=("sealed_records",),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    opaque_surface = f"Clerk may {action.replace('_', ' ')} {object_atom.replace('_', ' ')}."
+    inferred = compiler.compile(CompilerRequest(opaque_surface, "implicit-exception", vocabulary))
+    assert inferred.status is OperationStatus.SUCCESS
+    assert inferred.canonical_ir == CanonicalRoundTripIR((separated,))
+
+    def request(rule):
+        ir = CanonicalRoundTripIR((rule,))
+        return _calendar_request(ir) if calendar_profile else _request(rule)
+
+    refused = SourceWithheldCanonicalDecompiler(profile=request(opaque).profile).decompile(request(opaque))
+    typed_request = request(separated)
+    owner = SourceWithheldCanonicalDecompiler(profile=typed_request.profile)
+    typed = owner.decompile(typed_request)
+    assert typed.status is OperationStatus.SUCCESS
+    rebuilt = compiler.compile(CompilerRequest(typed.text, "explicit-exception", vocabulary))
+    assert rebuilt.status is OperationStatus.SUCCESS
+    assert rebuilt.canonical_ir == typed_request.canonical_ir
+
+    assert refused.status is OperationStatus.ABSTAINED
+    assert refused.text is None and refused.text_cid is None
+    assert refused.component_trace == ()
+    assert refused.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert refused.error.details == {"facet": facet, "delimiter": "except"}
+
+
+def test_except_substring_in_opaque_object_retains_its_role():
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("P", "clerk", "release", "records_excepted_under_policy")
+    request = _request(rule)
+    result = SourceWithheldCanonicalDecompiler().decompile(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == "Clerk may release records excepted under policy."
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=("release",), objects=("records_excepted_under_policy",),
+    )
+    rebuilt = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(result.text, "ordinary-excepted-token", vocabulary)
+    )
+    assert rebuilt.status is OperationStatus.SUCCESS
+    assert rebuilt.canonical_ir == request.canonical_ir
+
+
 @pytest.mark.parametrize("actor_word", ["must", "may"])
 def test_actor_modal_words_cannot_collide_with_the_rule_modal_boundary(actor_word):
     first_modality, second_modality, second_action = (

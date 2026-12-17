@@ -7926,3 +7926,36 @@ Seven selected cases passed with signed fictional inputs and offline
 viewer fixtures, including revoked source trust and the two existing
 unbound V4 observations. Conditional proof and corpus admission remain
 pending.
+
+### Replay signed revisions of direct official-source applications
+
+The source-history owner uses the original official-source input profile
+through genesis, fresh revision and final validation. It replays exact
+document and occurrence inputs, checks revision signatures against the
+official subject and preserves the original context status of each
+request. Current candidate use requires fresh revision authority.
+Incomplete or mixed replay frames refuse before epoch regeneration.
+
+The local signed fictional fixture exercised nine selected candidate
+answers and a separate revocation case. The direct route into the
+source-binding owner still needs to carry the official occurrence and
+context through to bound-norm preparation. The Title 10 questions,
+governing context and independent meaning reviews remain pending.
+
+### Check compiler custody before issuing a fresh Lean proof receipt
+
+The kernel now requires confirmed cleanup and a healthy workspace result.
+When a lifecycle observation is supplied, its compiler PID and reaped
+state must match the completed compiler. The local fault controls use
+authored tool results. A separate run passed all nine opt-in cases on
+installed AArch64 Lean 4.34.1, including expected-type and dependency
+policy checks and proof-cache reuse.
+
+### Preserve saved evaluation and reconstruction evidence
+
+The external benchmark refuses conflicting decompiler text aliases and
+disagreeing declarations of a required round trip. Failed packets stay
+in the evaluation denominator. Canonical reconstruction withholds a
+sentence when an opaque action or object would recompile as a separate
+typed exception. Explicit typed exceptions and ordinary words such as
+`excepted` still round-trip in the local tests.

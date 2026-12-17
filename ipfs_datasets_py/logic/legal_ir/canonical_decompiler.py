@@ -193,6 +193,27 @@ def _phrase_in_text(text: str, phrase: str) -> bool:
     return f" {phrase.casefold()} " in f" {text.casefold()} "
 
 
+def _require_unambiguous_predicate_exception(action: str, object_surface: str) -> None:
+    """Refuse a parser-recognized suffix exception hidden in the predicate."""
+    predicate = f"{action} {object_surface}".rstrip()
+    if "except" not in predicate.casefold():
+        return
+
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _EXCEPTION_PATTERNS
+
+    for kind, pattern in _EXCEPTION_PATTERNS:
+        if kind != "except":
+            continue
+        # Only a suffix can replace the typed exception boundary here. Scan
+        # both roles together since the introducer can end the action atom.
+        clause = re.compile(pattern, re.IGNORECASE).search(predicate, pos=1)
+        if clause is not None:
+            facet = "action" if clause.start() < len(action) else "object"
+            raise _UnsupportedQualifierSurface(
+                facet, "except", message="opaque exception requires a separate typed exception facet",
+            )
+
+
 def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
     """Refuse a typed temporal facet hidden in an opaque predicate surface.
 
@@ -281,10 +302,11 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
         )
     _require_unambiguous_qualifier_surface(action, "action")
     parts = [actor, _MODAL_PHRASES[rule.modality], action]
+    object_surface = _readable_atom(rule.object)
     if rule.object:
-        object_surface = _readable_atom(rule.object)
         _require_unambiguous_qualifier_surface(object_surface, "object")
         parts.append(object_surface)
+    _require_unambiguous_predicate_exception(action, object_surface)
 
     sentence = " ".join(parts)
     temporal = _temporal_not_already_in_object(rule)
