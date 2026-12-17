@@ -9269,6 +9269,21 @@ Every carried proof evidence binding is checked against the summary
 reconstructed for its obligation. An exact repeat remains valid. A stale
 binding gives the same validation error anywhere in the artifact, and
 proof interchange carries that error with the preserved evidence.
+
+### Borrow an SDK parent for the original V7 native build
+
+The source-bound physical issuer accepts an optional live parent lease.
+Its SDK child covers both compiler version probes and the original Lake
+invocation. The child remains charged through confirmed process and
+workspace cleanup. The existing per-command limits and any enclosing
+proof deadline still apply.
+
+`read_reviewed_physical_definition_realization_sdk_custody_v2` reads the
+separate custody observation from the original issued handle with the
+same live parent and exact receipt and packet pins. The original proof
+receipt keeps its existing fields. The observation concerns SDK
+reservation and cleanup in the issuing process. Source and storage
+admission and legal approval have their own evidence.
 The seven Boolean evidence fields use the same checks as policy flags.
 A string or list cannot take the place of a proof or trust verdict, even
 when conversion to a Boolean would preserve the package fingerprint.

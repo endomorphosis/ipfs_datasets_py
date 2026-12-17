@@ -187,7 +187,9 @@ def _installed_version_matches(stdout: str, stderr: str, expected: str) -> bool:
             and re.search(r"\bversion\s+[0-9]", lean.group(2) or "", re.IGNORECASE) is None)
 
 
-def _installed_toolchain(lake_executable: str, toolchain: str) -> tuple[Path, dict[str, str], dict[str, Any]]:
+def _installed_toolchain(lake_executable: str, toolchain: str, *,
+                         admitted_probe_memory_bytes: int | None = None,
+                         cancellation=None) -> tuple[Path, dict[str, str], dict[str, Any]]:
     executable = Path(lake_executable).expanduser().absolute()
     # Native binaries avoid elan downloading or replacing the pinned compiler.
     if not executable.is_file() or executable.is_symlink() or not executable.read_bytes()[:4] == b"\x7fELF":
@@ -200,9 +202,20 @@ def _installed_toolchain(lake_executable: str, toolchain: str) -> tuple[Path, di
     expected = _TOOLCHAIN.fullmatch(toolchain).group(1)
     probes = {}
     for name, path in (("lake", executable), ("lean", lean)):
-        version = runtime.run(process.ToolRunRequest(
+        owned = admitted_probe_memory_bytes is not None
+        request = process.ToolRunRequest(
             argv=(str(path), "--version"),
-            limits=process.ToolRunLimits(timeout_seconds=5, max_output_bytes=16_384)))
+            owned_process_observation=owned,
+            limits=process.ToolRunLimits(timeout_seconds=5, max_output_bytes=16_384,
+                                         resident_memory_bytes=admitted_probe_memory_bytes))
+        if owned:
+            version = runtime.run(request, cancellation=cancellation)
+            lifecycle = version.native_lifecycle
+            if (type(lifecycle) is not process.NativeToolLifecycleObservation
+                    or lifecycle.leader.pid != version.pid or not lifecycle.cleanup_confirmed):
+                raise ValueError("admitted compiler version probe requires observed cleanup")
+        else:
+            version = runtime.run(request)
         if not version.ok or version.output_truncated or not _installed_version_matches(version.stdout, version.stderr, expected):
             raise ValueError("installed " + name + " version does not match explicit toolchain")
         probes[name] = {"command": list(version.command), "stdout": version.stdout,
