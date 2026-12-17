@@ -8509,6 +8509,41 @@ SHA-256 is
 `10938a55ea9b35d930912e154f05d21ad60ac36def90c811e33624980c7a7e98`.
 Paired quality measurement and physical V7/V8 CLI execution remain open.
 
+### Compare CPU attention and eager prefill partitioning
+
+An admitted one-thread AArch64 operator probe used the SmolLM attention
+shape with nine query heads, three key/value heads and BF16. At 4,190
+tokens eager attention took about 1.59 seconds. Both the default grouped
+query call and the explicit repeated-head fused CPU call took about
+6.62 seconds. The profiler observed the CPU flash operator in both cases.
+The operator observation SHA-256 is
+`317141009f39b7aacf23c29006761f945614166ee5df8a19bfe793c53178ea13`.
+
+A separate synthetic eager comparison retained the full causal mask.
+At 4,190 tokens, 512-query blocks took 0.57 seconds against 1.57 seconds
+for the full call. Changing future keys and values left earlier query
+outputs intact. The largest observed absolute difference from full eager
+was 0.001953125. The synthetic comparison SHA-256 is
+`341ff1ab3fd626105b6318dcdaeae14b67381a41bf8033f471ee6d25ee56b60e`.
+
+A guarded diagnostic captured the actual 4,179-token signed fictional
+frame and kept the fresh zero-step `b514fd90` checkpoint pair. With full
+eager, prefill took 50.27 seconds. Five eager chunks of at most 1,024
+tokens took 28.90 seconds. On the same three fixed continuation inputs,
+the second greedy selection changed from token 34 to 504. The cache
+hashes also differed. The prefill still exceeded the existing 20-second
+row allowance. The native diagnostic closed in 164.60 seconds with
+3,185,926,144 bytes peak sampled RSS under its 3 GiB allowance. It
+verified the original model and optimizer pair after the comparison.
+The first diagnostic attempt stopped on a logging error before any
+model forward. Its original closeout remains available.
+
+Keep full eager as the qualified baseline. The fixed-continuation
+diagnostic establishes a latency and numerical tradeoff on one frame.
+Complete generation, paired quality and physical CLI execution remain
+open. The native comparison SHA-256 is
+`6b0854c90cbc64b57aea8c8c01229012b3db69de822eda5c4d70bc508c9cd02b`.
+
 ### Bound Lean executable hashing before compiler admission
 
 The existing kernel hashes exactly the executable size observed at
