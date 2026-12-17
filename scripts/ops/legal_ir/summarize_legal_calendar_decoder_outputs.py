@@ -18,6 +18,7 @@ from scripts.ops.legal_ir.summarize_legal_qualified_decoder_outputs import (
 from scripts.ops.legal_ir.compare_legal_decoder_architectures import write
 
 POLICY = "synthetic-activation-waiver-gregorian-calendar/v1"
+_FLAT_REPLAY_PROFILE = "compiled-flat-deontic-prose-replay/v1"
 
 
 def expected_interpretation(candidate):
@@ -120,9 +121,16 @@ def _completed_flat_readback(build, readback):
             build["returncode"] == 0 and all(build[k] is True for k in (
                 "build_passed", "manifest_coverage_passed", "compiled_module_artifacts_retained",
                 "binary_pins_match", "backend_executed", "workspace_cleaned")), "completed retained calendar build required")
+    controlled = readback["profile"] == _FLAT_REPLAY_PROFILE
     require(readback["schema"] == "legal-calendar-compiled-readback/v1" and
-            readback["profile"] == "compiled-flat-deontic-readback/v1" and
+            readback["profile"] in ("compiled-flat-deontic-readback/v1", _FLAT_REPLAY_PROFILE) and
             readback["source_text_staged"] is False, "source-withheld flat readback required")
+    if controlled:
+        from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_flat_rules
+        from ipfs_datasets_py.logic.legal_ir.extended_decompiler import FLAT_DEONTIC_PROSE_PROFILE
+
+        require(readback.get("controlled_prose_profile") == FLAT_DEONTIC_PROSE_PROFILE,
+                "unsupported controlled prose profile for compiled scoring")
     require(all(build[field] == readback[field] for field in ("toolchain", "binary_sha256", "artifact_sha256")),
             "readback differs from the selected build's artifacts or toolchain")
 
@@ -154,11 +162,19 @@ def _completed_flat_readback(build, readback):
             require(type(ir) is dict and set(ir) == {"rules"} and type(ir["rules"]) is list and
                     len(ir["rules"]) == count and 1 <= count <= 64,
                     "reconstructed rule inventory differs")
+            if controlled:
+                prose = row.get("controlled_prose")
+                require(type(prose) is str and prose.strip(), "reconstructed rule requires controlled prose")
+                rules = compile_flat_rules(prose)
+                require(rules is not None and ir["rules"] == [rule.to_dict() for rule in rules],
+                        "controlled prose differs from reconstructed typed IR")
             proofs.extend(f"calendarReadback{index:04d}_{ordinal:02d}" for ordinal in range(count))
             completed += 1
         else:
             require(row["status"] == "unsupported" and ir is None and count == 0,
                     "unsupported compiled rows cannot supply a reconstruction")
+            if controlled:
+                require(row.get("controlled_prose") is None, "unsupported rows cannot supply controlled prose")
     expected_status = "passed" if completed == len(recovered_rows) else ("partial" if completed else "unsupported")
     require(readback["status"] == expected_status and
             set(execution) == ({"observation", "equivalence"} if proofs else {"observation"}) and
@@ -184,13 +200,19 @@ def normalized_prose_token_loss(predicted, reference):
     return previous[-1] / max(1, len(output))
 
 
-def _render_flat_ir(ir):
+def _render_flat_ir(ir, *, allow_unavailable=False):
     from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRule
     from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
 
     require(type(ir) is dict and set(ir) == {"rules"} and type(ir["rules"]) is list
             and 1 <= len(ir["rules"]) <= 64, "canonical flat prose rule inventory required")
-    return "\n".join(decompile_rule(CanonicalRule.from_dict(rule)) for rule in ir["rules"])
+    rules = tuple(CanonicalRule.from_dict(rule) for rule in ir["rules"])
+    try:
+        return "\n".join(map(decompile_rule, rules))
+    except ValueError:
+        if not allow_unavailable:
+            raise
+        return None
 
 
 def score_flat_compiled_reference_batch(build_ref, readback_ref, target_ref, *, measure_normalized_prose=False):
@@ -202,12 +224,14 @@ def score_flat_compiled_reference_batch(build_ref, readback_ref, target_ref, *, 
     selected target reference bind the expected typed rules. This comparison
     carries no statutory or training authority. Optional normalized prose
     loss compares deterministic renderings and includes every built row.
-    Failed or non-preserving readback receives unit loss. Missing candidates
-    outside the build roster are the caller's responsibility.
+    Failed or non-preserving readback and unavailable plain renderings in
+    the controlled profile receive unit loss. Missing candidates outside the
+    build roster are the caller's responsibility.
     """
     require(type(measure_normalized_prose) is bool, "normalized prose measurement requires a Boolean")
     build, readback = read_ref(build_ref), read_ref(readback_ref)
     candidates, recovered_rows = _completed_flat_readback(build, readback)
+    controlled = readback["profile"] == _FLAT_REPLAY_PROFILE
     source_ids = {row["candidate_id"] for row in candidates}
     require(len(source_ids) == len(candidates), "duplicate compiled candidate identity")
     references = read_ref(target_ref)["targets"]
@@ -215,6 +239,7 @@ def score_flat_compiled_reference_batch(build_ref, readback_ref, target_ref, *, 
     require(len(gold) == len(references) and set(gold) == source_ids, "authored target coverage differs")
     counts = Counter()
     results = []
+    unavailable_renderings = 0
     for built, recovered in zip(candidates, recovered_rows, strict=True):
         identity = built["candidate_id"]
         target = gold[identity]
@@ -231,12 +256,17 @@ def score_flat_compiled_reference_batch(build_ref, readback_ref, target_ref, *, 
                "readback_status": recovered["status"], "emitted_ir_preserved": preserves,
                "exact_authored_reference_match": exact}
         if measure_normalized_prose:
-            target_prose = _render_flat_ir(expected)
+            target_prose = _render_flat_ir(expected, allow_unavailable=controlled)
             observed_prose = recovered.get("normalized_prose")
-            canonical_prose = None if ir is None else _render_flat_ir(ir)
+            canonical_prose = None if ir is None else _render_flat_ir(ir, allow_unavailable=controlled)
             require(observed_prose == canonical_prose, "compiled prose differs from reconstructed typed IR")
+            if controlled and ir is not None:
+                require(bool(recovered.get("normalized_prose_reason")) == (canonical_prose is None),
+                        "compiled prose availability reason differs from rendering")
+            unavailable_renderings += target_prose is None or (ir is not None and observed_prose is None)
             row["normalized_prose_token_loss"] = (
-                normalized_prose_token_loss(observed_prose, target_prose) if preserves else 1.)
+                normalized_prose_token_loss(observed_prose, target_prose)
+                if preserves and observed_prose is not None and target_prose is not None else 1.)
         results.append(row)
     report = {"schema": "legal-flat-compiled-reference-comparison/v1", "rows": results,
               "totals": {"built": len(candidates), **dict(counts)}, "build": build_ref,
@@ -246,6 +276,11 @@ def score_flat_compiled_reference_batch(build_ref, readback_ref, target_ref, *, 
     if measure_normalized_prose:
         report["normalized_prose"] = {"rows": len(results), "failed_readback_loss": 1.,
             "mean_token_loss": fsum(row["normalized_prose_token_loss"] for row in results) / len(results)}
+        if controlled:
+            report["normalized_prose"].update(unavailable_rendering_rows=unavailable_renderings,
+                                               unavailable_rendering_loss=1.)
+    if controlled:
+        report["controlled_prose_recompiled"] = True
     return report
 
 

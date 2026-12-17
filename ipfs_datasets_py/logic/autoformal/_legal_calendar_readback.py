@@ -358,18 +358,20 @@ _MAX_ARTIFACT_BYTES = 8 * 1024**2
 _MAX_OBSERVATION_BYTES = 16 * 1024**2
 _PROFILE = "compiled-effective-date-event-deadline-readback/v1"
 _FLAT_PROFILE = "compiled-flat-deontic-readback/v1"
+_FLAT_REPLAY_PROFILE = "compiled-flat-deontic-prose-replay/v1"
+_FLAT_PROFILES = (_FLAT_PROFILE, _FLAT_REPLAY_PROFILE)
 
 
 def _producer_pins(profile=_PROFILE):
     modules = (pilot, elaboration, process, resource_admission, emitters,
                extended_compiler, extended_contracts, extended_decompiler, compiler_repairs)
-    if profile == _FLAT_PROFILE:
+    if profile in _FLAT_PROFILES:
         modules += (canonical_contracts, canonical_decompiler, qualified)
     paths = [Path(__file__).resolve(), *(Path(module.__file__).resolve() for module in modules)]
     return {str(path): pilot._sha(path.read_bytes()) for path in paths}
 
 
-_IMPORTED_PINS = {profile: _producer_pins(profile) for profile in (_PROFILE, _FLAT_PROFILE)}
+_IMPORTED_PINS = {profile: _producer_pins(profile) for profile in (_PROFILE, *_FLAT_PROFILES)}
 _READ_VALUES = r'''
 private def closedValue (name : Name) : Elab.Term.TermElabM Expr := do
   let .defnInfo info ← getConstInfo name | throwError "expected a calendar definition"
@@ -510,6 +512,9 @@ def _recover(logical, modules, output_paths, profile):
         record = json.loads(logical.output_files[path])
         row = {"module": module, "status": "unsupported", "typed_ir": None,
                "normalized_prose": None, "formula_count": 0, "reason": None}
+        extra = {}
+        if profile == _FLAT_REPLAY_PROFILE:
+            row.update(controlled_prose=None, normalized_prose_reason=None)
         try:
             if record == {"unsupported": True}:
                 raise ValueError("calendar definitions fall outside the closed observation profile")
@@ -517,11 +522,24 @@ def _recover(logical, modules, output_paths, profile):
             names = [f"{module}.qualifiedLegalFormula_{ordinal}" for ordinal in range(len(indexed))]
             if not names or [entry.get("formula_name") for entry in indexed] != names:
                 raise RuntimeError("compiled calendar readback returned a different declaration inventory")
-            if profile == _FLAT_PROFILE:
+            if profile in _FLAT_PROFILES:
                 rules = tuple(_flat_rule(entry) for entry in indexed)
+                if profile == _FLAT_REPLAY_PROFILE:
+                    controlled_prose = extended_decompiler.decompile_flat_rules(rules)
+                    reparsed = extended_compiler.compile_flat_rules(controlled_prose)
+                    if reparsed != rules:
+                        raise RuntimeError("controlled prose replay differs from observed flat rules")
+                    rules = reparsed
+                    extra["controlled_prose"] = controlled_prose
+                try:
+                    # Declaration boundaries already determine the line breaks.
+                    prose = "\n".join(map(canonical_decompiler.decompile_rule, rules))
+                except ValueError as error:
+                    if profile != _FLAT_REPLAY_PROFILE:
+                        raise
+                    prose = None
+                    extra["normalized_prose_reason"] = str(error)
                 typed = {"rules": [rule.to_dict() for rule in rules]}
-                # Declaration boundaries already determine the line breaks.
-                prose = "\n".join(map(canonical_decompiler.decompile_rule, rules))
                 propositions = tuple(map(_flat_proposition, rules))
             else:
                 ir = ExtendedEffectiveDateLegalIR(tuple(_normalized_norm(entry) for entry in indexed))
@@ -535,7 +553,7 @@ def _recover(logical, modules, output_paths, profile):
             row["reason"] = str(error)
         else:
             row.update(status="reconstructed", typed_ir=typed, normalized_prose=prose,
-                       formula_count=len(names))
+                       formula_count=len(names), **extra)
             checks.extend((f"calendarReadback{index:04d}_{ordinal:02d}", formula, proposition)
                           for ordinal, (formula, proposition) in enumerate(zip(names, propositions, strict=True)))
         rows.append(row)
@@ -560,6 +578,9 @@ def readback_compiled_calendar(
     effective-date profile, Lean checks the formula from reparsed normalized
     prose. For the flat profile, Lean checks the recovered typed rule and
     the canonical decompiler renders normalized prose from that rule.
+    With compiled-flat-deontic-prose-replay/v1, the controlled prose is
+    reparsed without the observed rule as input. Lean checks the reparsed
+    rules and the report carries controlled prose and plain prose separately.
     """
     profile = _PROFILE if profile is None else profile
     if type(profile) is not str or profile not in _IMPORTED_PINS:
@@ -602,5 +623,7 @@ def readback_compiled_calendar(
               "binary_sha256": binaries, "version_probe": probes,
               "rows": rows, "execution": execution, "source_text_staged": False,
               "source_semantics_verified": False, "proof_authority": False, "admitted": False}
+    if profile == _FLAT_REPLAY_PROFILE:
+        report["controlled_prose_profile"] = extended_decompiler.FLAT_DEONTIC_PROSE_PROFILE
     report["receipt_sha256"] = pilot._sha(pilot._json(report))
     return report

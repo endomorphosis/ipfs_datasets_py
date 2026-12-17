@@ -168,6 +168,36 @@ def test_failed_compiled_reconstruction_counts_in_normalized_prose_loss(tmp_path
     assert measured["normalized_prose"]["mean_token_loss"] == .5
     assert measured["normalized_prose"]["rows"] == 2
 
+    replay = gate.readback_compiled_calendar({path: (build / "compiled" / path).read_bytes() for path in pins},
+        expected_artifact_sha256=pins, lake_executable=lake, toolchain=toolchain,
+        profile="compiled-flat-deontic-prose-replay/v1")
+    assert replay["status"] == "passed"
+    separated = replay["rows"][1]
+    assert separated["normalized_prose"] is None and separated["normalized_prose_reason"]
+    assert '"retain" "records within 1 day".' in separated["controlled_prose"]
+    assert separated["typed_ir"] == swallowed["canonical_ir"]
+    replay_path = tmp_path / "replay.json"
+    replay_path.write_text(json.dumps(replay), encoding="utf-8")
+    paths = [build_path, replay_path, target_path]
+
+    def refs():
+        return [{"path": str(path), "sha256": summary.sha(path)} for path in paths]
+
+    measured_replay = summary.score_flat_compiled_reference_batch(*refs(), measure_normalized_prose=True)
+    assert measured_replay["controlled_prose_recompiled"] is True
+    assert measured_replay["totals"]["emitted_ir_preserved"] == 2
+    assert measured_replay["totals"]["exact_reference"] == 1
+    assert measured_replay["normalized_prose"]["mean_token_loss"] == .5
+    assert measured_replay["normalized_prose"]["unavailable_rendering_rows"] == 1
+
+    # Even canonical quoted text from a different rule is insufficient.
+    replay["rows"][1]["controlled_prose"] = replay["rows"][0]["controlled_prose"]
+    replay.pop("receipt_sha256")
+    replay["receipt_sha256"] = summary.digest(replay)
+    replay_path.write_text(json.dumps(replay), encoding="utf-8")
+    with pytest.raises(ValueError, match="controlled prose differs from reconstructed typed IR"):
+        summary.score_flat_compiled_reference_batch(*refs()[:2], {"path": "/unopened"})
+
 
 def test_normalized_prose_loss_uses_casefolded_unicode_tokens_and_counts_edits():
     assert summary.normalized_prose_token_loss("ＦＩＬＥ  Straße.\n", "file STRASSE.") == 0.

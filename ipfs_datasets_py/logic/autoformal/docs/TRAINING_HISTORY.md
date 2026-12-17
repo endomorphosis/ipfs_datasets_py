@@ -1,5 +1,27 @@
 # Training and experiment history
 
+## Replay compiled flat rules through source-withheld controlled prose
+
+Replayed the two retained fictional object-presence cohorts from the
+independently pinned compiled artifacts. The procedure ran no decoder,
+fit, or Lean build. It read owned formula declarations, rendered the
+observed types, then reparsed the quoted text alone. The installed Lean
+kernel checked equivalence of each re-emitted proposition with its
+compiled definition. Neither the original source nor an authored reference
+was input to the replay.
+
+All 236 entries across 32 retained batches recovered the exact emitted
+typed IR. The plain renderer collapsed eight pairs of distinct rules to
+identical sentences. In each pair the action/object boundary differed.
+The corresponding controlled text distinguished every pair. Legacy plain
+prose was byte-identical in all 236 rows, and authored-reference scoring
+gave the same exact and loss results after replay. A separate native
+negative shows that the quoted route can also preserve an emitted object
+containing an unrenderable plain temporal phrase. Typed preservation
+receives credit in that case while the plain rendering receives unit loss.
+
+[Retained native and reference-score replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/compiled-flat-prose-replay-08aOSjjQ/CLOSED-compiled-flat-prose-replay.json)
+
 ## Learn object presence from checked alternatives
 
 The existing decoder supplied frozen span scores to both search arms. Their

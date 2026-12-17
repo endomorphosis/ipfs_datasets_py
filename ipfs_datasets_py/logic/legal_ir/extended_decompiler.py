@@ -9,15 +9,19 @@ from __future__ import annotations
 import json
 
 from ..TDFOL.compiler_repairs import render_temporal_deadline
+from .canonical_contracts import CanonicalRule
 from .extended_contracts import (
     DefinitionV2, EffectiveFrom, ExtendedDeadlineLegalIR, ExtendedEffectiveDateLegalIR,
-    ExtendedLegalIR, NormV2, PolicyV2,
+    ExtendedLegalIR, MAX_STATEMENTS, NormV2, PolicyV2,
 )
 
 EXTENDED_REALIZER_PROFILE = "source-withheld-quoted-legal-clauses/v2"
 TYPED_DEADLINE_PROSE_PROFILE = "source-withheld-typed-legal-deadlines/v1"
 EFFECTIVE_DATE_PROSE_PROFILE = "source-withheld-typed-legal-effective-dates/v1"
+FLAT_DEONTIC_PROSE_PROFILE = "source-withheld-quoted-flat-deontic/v1"
 MAX_RENDERED_UTF8_BYTES = 1024 * 1024
+_FLAT_CLAUSE_LABELS = (("conditions", "Conditions"), ("exceptions", "Exceptions"), ("temporal", "Temporal"))
+_EXTENDED_CLAUSE_LABELS = (("scope", "Scope"), *_FLAT_CLAUSE_LABELS)
 
 
 def decompile_extended(ir: ExtendedLegalIR, *, profile: str = EXTENDED_REALIZER_PROFILE) -> str:
@@ -37,6 +41,24 @@ def decompile_extended(ir: ExtendedLegalIR, *, profile: str = EXTENDED_REALIZER_
     if type(ir) is not expected:
         raise ValueError("extended IR type differs from selected prose profile")
     ExtendedLegalIR.__post_init__(ir)
+    return _decompile_statements(ir.statements)
+
+
+def decompile_flat_rules(rules: tuple[CanonicalRule, ...]) -> str:
+    """Render ordered flat rules with quoted slots, including an empty object."""
+    if type(rules) is not tuple or not 1 <= len(rules) <= MAX_STATEMENTS:
+        raise ValueError("flat prose requires a bounded nonempty tuple of rules")
+    for rule in rules:
+        if type(rule) is not CanonicalRule:
+            raise ValueError("flat prose requires exact canonical rules")
+        validated = CanonicalRule(rule.modality, rule.actor, rule.action, rule.object,
+                                  rule.conditions, rule.exceptions, rule.temporal)
+        if validated != rule or (rule.object and not rule.object.strip()):
+            raise ValueError("flat prose requires canonical rules and an exact empty object for absence")
+    return _decompile_statements(rules)
+
+
+def _decompile_statements(statements):
     parts, size = [], 0
 
     def write(value):
@@ -63,10 +85,10 @@ def decompile_extended(ir: ExtendedLegalIR, *, profile: str = EXTENDED_REALIZER_
             else:
                 write(render_temporal_deadline(value))
 
-    for index, statement in enumerate(ir.statements):
+    for index, statement in enumerate(statements):
         if index:
             write("\n")
-        if type(statement) is NormV2:
+        if type(statement) in (NormV2, CanonicalRule):
             write("Norm: ")
             atom(statement.actor)
             write(" " + {"O": "must", "P": "may", "F": "must not"}[statement.modality] + " ")
@@ -86,8 +108,8 @@ def decompile_extended(ir: ExtendedLegalIR, *, profile: str = EXTENDED_REALIZER_
         else:
             raise ValueError("unsupported extended statement type")
         write(".")
-        for field, label in (("scope", "Scope"), ("conditions", "Conditions"),
-                             ("exceptions", "Exceptions"), ("temporal", "Temporal")):
+        labels = _FLAT_CLAUSE_LABELS if type(statement) is CanonicalRule else _EXTENDED_CLAUSE_LABELS
+        for field, label in labels:
             values = getattr(statement, field)
             if values:
                 write(" " + label + ": ")

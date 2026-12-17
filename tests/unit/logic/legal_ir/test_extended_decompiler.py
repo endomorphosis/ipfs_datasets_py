@@ -192,6 +192,82 @@ def test_collection_and_statement_bounds_refuse_without_dropping_extra_material(
     assert compile_extended(line + ' Scope: ' + '; '.join(['"x"'] * 129) + '.') is None
 
 
+def test_flat_quoted_prose_preserves_order_duplicates_and_predicate_boundaries():
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRule
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_flat_rules
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import (
+        FLAT_DEONTIC_PROSE_PROFILE, decompile_flat_rules,
+    )
+
+    phrase = CanonicalRule("O", "clerk", "file notice")
+    atom_with_object = CanonicalRule("O", "clerk", "file", "notice")
+    assert decompile_rule(phrase) == decompile_rule(atom_with_object)
+    rules = (phrase, atom_with_object, phrase)
+    expected = "\n".join((
+        'Norm: "clerk" must "file notice" "".',
+        'Norm: "clerk" must "file" "notice".',
+        'Norm: "clerk" must "file notice" "".',
+    ))
+    assert FLAT_DEONTIC_PROSE_PROFILE == "source-withheld-quoted-flat-deontic/v1"
+    assert decompile_flat_rules(rules) == expected
+    assert compile_flat_rules(expected) == rules
+    assert compile_extended(expected) is None
+
+
+def test_flat_quoted_prose_retains_unicode_and_escaped_literals():
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRule
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_flat_rules
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import decompile_flat_rules
+
+    literal = 'Māori clerk 🚢; " Conditions: fake". \\'
+    rules = (CanonicalRule("F", literal, "file_under quoted list", literal,
+                           conditions=(literal,), exceptions=("board\norders",),
+                           temporal=("within 3 days",)),
+             CanonicalRule("P", literal, "wait"))
+    text = decompile_flat_rules(rules)
+    assert "Māori" in text and r'\n' in text and r'\" Conditions: fake\"' in text
+    assert len(text.split("\n")) == 2
+    assert compile_flat_rules(text) == rules
+
+
+@pytest.mark.parametrize("text", [
+    'Norm: "clerk" must "file".',
+    'Norm: "" must "file" "notice".',
+    'Norm: "clerk" must "" "notice".',
+    'Norm: "clerk" must "file" "  ".',
+    'Norm: "clerk" must "file" "notice". Conditions: "".',
+    'Norm: "clerk" must "file" "notice". Conditions: "x"; "x".',
+    'Norm: "clerk" must "file" "notice". Conditions: "y"; "x".',
+    'Norm: "clerk" must "file" "notice". Conditions: "x". Conditions: "y".',
+    'Norm: "clerk" must "file" "notice". Scope: "x".',
+    'Norm: "clerk" must "file" "notice". Source: "hidden wording".',
+    'Norm: "clerk" must "file" "notice".\n',
+    r'Norm: "\u0061" must "file" "notice".',
+    'Norm: "clerk" must "file" "notice".\nPolicy: "a" supports "b".',
+])
+def test_flat_quoted_prose_refuses_noncanonical_partial_or_out_of_scope_text(text):
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_flat_rules
+
+    assert compile_flat_rules(text) is None
+
+
+def test_flat_quoted_prose_refuses_overflow_without_truncation():
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRule
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_flat_rules
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import decompile_flat_rules
+
+    line = 'Norm: "clerk" must "file" "".'
+    rule = CanonicalRule("O", "clerk", "file")
+    assert compile_flat_rules("\n".join([line] * 128)) == (rule,) * 128
+    assert compile_flat_rules("\n".join([line] * 129)) is None
+    assert compile_flat_rules("é" * (MAX_RENDERED_UTF8_BYTES // 2 + 1)) is None
+    with pytest.raises(ValueError, match="flat prose requires"):
+        decompile_flat_rules((rule,) * 129)
+    with pytest.raises(ValueError, match="truncation refused"):
+        decompile_flat_rules((CanonicalRule("O", "é" * 4096, "file"),) * 128)
+
+
 # Independently authored semantic trees and expected controlled legal prose.
 # These are fictional syntax fixtures; no statutory meaning review is implied.
 from ipfs_datasets_py.logic.syntax_core import ast as prose_ast, signatures as prose_signatures

@@ -912,6 +912,23 @@ def test_real_lake_roundtrips_flat_norms_with_only_compiled_artifacts(tmp_path):
         assert operation["lifecycle"]["leader_reaped"] and operation["lifecycle"]["cleanup_confirmed"]
     assert len(set(result["execution"]["equivalence"]["axiom_free_theorems"])) == 4
 
+    replay = gate.readback_compiled_calendar(
+        artifacts, expected_artifact_sha256=receipt["artifact_sha256"], lake_executable=lake,
+        toolchain=toolchain, profile="compiled-flat-deontic-prose-replay/v1",
+    )
+    assert replay["status"] == result["status"]
+    assert replay["execution"]["equivalence"]["axiom_free_theorems"] == (
+        result["execution"]["equivalence"]["axiom_free_theorems"])
+    for item, original in zip(replay["rows"], result["rows"], strict=True):
+        assert item["status"] == original["status"]
+        assert item["typed_ir"] == original["typed_ir"]
+        assert item["normalized_prose"] == original["normalized_prose"]
+        if item["status"] == "unsupported":
+            assert item["controlled_prose"] is None
+    assert 'Norm: "archivist" may "inspect" "".' in replay["rows"][0]["controlled_prose"]
+    assert 'Temporal: "within 10 days".' in replay["rows"][1]["controlled_prose"]
+    assert 'Temporal: "for at least 2 hours".' in replay["rows"][2]["controlled_prose"]
+
 
 @pytest.mark.parametrize(("source", "modality"), [
     (_COMPOSED_SOURCE, "O"),

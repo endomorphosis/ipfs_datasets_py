@@ -257,7 +257,9 @@ def readback_compiled_calendar(
     receipt's `artifact_sha256`, and values are the retained binary contents.
     Supply the independently selected receipt digests as `expected_artifact_sha256`.
     Select `compiled-flat-deontic-readback/v1` for literal flat deontic
-    rules. The default reads effective-date rules with event deadlines.
+    rules or `compiled-flat-deontic-prose-replay/v1` to also reparse their
+    controlled prose before kernel checking. The default reads effective-date
+    rules with event deadlines.
     """
     from ._legal_calendar_readback import readback_compiled_calendar as readback
 

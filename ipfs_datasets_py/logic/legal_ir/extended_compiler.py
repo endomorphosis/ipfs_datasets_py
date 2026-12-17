@@ -10,14 +10,15 @@ import json
 import re
 
 from ..TDFOL.compiler_repairs import parse_temporal_deadline
+from .canonical_contracts import CanonicalRule
 from .extended_contracts import (
     DefinitionV2, EffectiveFrom, ExtendedDeadlineLegalIR, ExtendedEffectiveDateLegalIR,
     ExtendedLegalIR, MAX_STATEMENTS, NormV2, PolicyV2,
 )
 from .extended_decompiler import (
     EFFECTIVE_DATE_PROSE_PROFILE, EXTENDED_REALIZER_PROFILE, MAX_RENDERED_UTF8_BYTES,
-    TYPED_DEADLINE_PROSE_PROFILE,
-    decompile_extended,
+    TYPED_DEADLINE_PROSE_PROFILE, _EXTENDED_CLAUSE_LABELS, _FLAT_CLAUSE_LABELS,
+    decompile_extended, decompile_flat_rules,
 )
 
 _DEADLINE_CLAUSE = re.compile(r"[^.;]+")
@@ -79,7 +80,7 @@ class _ClauseReader:
         raise ValueError("unknown statement operator")
 
 
-def _statement(text, *, typed_deadlines, typed_effective_dates=False):
+def _statement(text, *, typed_deadlines=False, typed_effective_dates=False, flat=False):
     reader = _ClauseReader(text)
     if reader.starts("Norm: "):
         reader.take("Norm: ")
@@ -87,7 +88,10 @@ def _statement(text, *, typed_deadlines, typed_effective_dates=False):
         modality = reader.choice(((" must not ", "F"), (" must ", "O"), (" may ", "P")))
         action = reader.atom()
         reader.take(" ")
-        values, kind = dict(modality=modality, actor=actor, action=action, object=reader.atom()), NormV2
+        values = dict(modality=modality, actor=actor, action=action, object=reader.atom())
+        kind = CanonicalRule if flat else NormV2
+    elif flat:
+        raise ValueError("flat prose requires a norm")
     elif reader.starts("Definition: "):
         reader.take("Definition: ")
         term = reader.atom()
@@ -101,8 +105,7 @@ def _statement(text, *, typed_deadlines, typed_effective_dates=False):
     else:
         raise ValueError("unsupported statement kind")
     reader.take(".")
-    for field, label in (("scope", "Scope"), ("conditions", "Conditions"),
-                         ("exceptions", "Exceptions"), ("temporal", "Temporal")):
+    for field, label in (_FLAT_CLAUSE_LABELS if flat else _EXTENDED_CLAUSE_LABELS):
         prefix = " " + label + ": "
         if reader.starts(prefix):
             reader.take(prefix)
@@ -119,6 +122,28 @@ def _statement(text, *, typed_deadlines, typed_effective_dates=False):
     return kind(**values)
 
 
+def _bounded_lines(text):
+    if len(text) > MAX_RENDERED_UTF8_BYTES or len(text.encode("utf-8")) > MAX_RENDERED_UTF8_BYTES:
+        raise ValueError("controlled prose exceeds the UTF-8 byte bound")
+    lines = text.split("\n", MAX_STATEMENTS)
+    if len(lines) > MAX_STATEMENTS:
+        raise ValueError("controlled prose exceeds the statement bound")
+    return lines
+
+
+def compile_flat_rules(text: str) -> tuple[CanonicalRule, ...] | None:
+    """Read only complete canonical quoted flat prose, preserving rule order."""
+    if type(text) is not str or not text.strip():
+        raise ValueError("source must be nonempty text")
+    try:
+        rules = tuple(_statement(line, flat=True) for line in _bounded_lines(text))
+        # CanonicalRule normalizes qualifier order and duplicates. Require an
+        # exact rendering match so that normalization cannot erase input.
+        return rules if decompile_flat_rules(rules) == text else None
+    except (ValueError, UnicodeError, RecursionError):
+        return None
+
+
 def compile_extended(text: str, *, profile: str = EXTENDED_REALIZER_PROFILE) -> ExtendedLegalIR | None:
     """Compile the whole supported controlled span; otherwise abstain.
 
@@ -130,14 +155,8 @@ def compile_extended(text: str, *, profile: str = EXTENDED_REALIZER_PROFILE) -> 
         raise ValueError("supported extended prose profile required")
     if type(text) is not str or not text.strip():
         raise ValueError("source must be nonempty text")
-    if len(text) > MAX_RENDERED_UTF8_BYTES:
-        return None
     try:
-        if len(text.encode("utf-8")) > MAX_RENDERED_UTF8_BYTES:
-            return None
-        lines = text.split("\n", MAX_STATEMENTS)
-        if len(lines) > MAX_STATEMENTS:
-            return None
+        lines = _bounded_lines(text)
         typed_deadlines = profile == TYPED_DEADLINE_PROSE_PROFILE
         typed_effective_dates = profile == EFFECTIVE_DATE_PROSE_PROFILE
         statements = tuple(_statement(line, typed_deadlines=typed_deadlines,

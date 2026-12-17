@@ -1,5 +1,33 @@
 # Current handoff
 
+## Reparse controlled prose recovered from compiled Lean
+
+Select `compiled-flat-deontic-prose-replay/v1` on
+`readback_compiled_calendar` with the complete independently selected
+compiled artifact mapping. The observer reads the owned formula
+definitions. It renders the observed rules as quoted controlled prose and
+passes only that text to `compile_flat_rules`. Lean then checks the
+propositions generated from the reparsed rules. The profile preserves
+each rule's typed fields and declaration order, including an explicit empty
+object. A changed or missing parsed rule stops the replay.
+
+The receipt carries `controlled_prose` and `normalized_prose` separately.
+Two different action/object boundaries can render as the same plain
+sentence. When the plain renderer refuses, the controlled replay can still
+preserve the type and records the plain rendering failure. The existing
+authored-reference scorer reparses the controlled text before it reads the
+reference. Optional plain-prose loss charges unit loss for unavailable
+plain renderings on the whole built roster.
+
+The new profile replayed 236 retained compiled entries across 32 batches
+with exact typed recovery and axiom-free Lean checks. It distinguished all
+eight historical identical-sentence groups. The authored-reference and
+plain-loss results on those entries matched the earlier results. This
+profile measures the round trip of the emitted flat rules and does not
+recover legal interpretation or original bytes.
+
+[Compiled replay, retained scoring, and qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/compiled-flat-prose-replay-08aOSjjQ/CLOSED-compiled-flat-prose-replay.json)
+
 ## Search both object-presence alternatives
 
 Set `object_presence_alternatives=True` on

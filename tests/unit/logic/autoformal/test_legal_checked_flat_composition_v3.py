@@ -683,3 +683,73 @@ def test_real_lake_flat_action_phrases_survive_compiled_only_readback(tmp_path):
     assert readback['execution']['equivalence']['axiom_free_theorems'] == [
         'calendarReadback0000_00', 'calendarReadback0000_01',
     ]
+
+
+def test_compiled_flat_prose_replay_separates_colliding_action_and_object(tmp_path, monkeypatch):
+    import hashlib
+    import os
+    from shutil import rmtree
+
+    from ipfs_datasets_py.logic.autoformal import legal_calendar_lake as gate, legal_canonical_calendar as calendar
+    from ipfs_datasets_py.logic.legal_ir import extended_compiler
+
+    lake = os.environ.get('IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE')
+    if not lake:
+        pytest.skip('set explicit installed Lake executable')
+    toolchain = 'leanprover/lean4:v4.34.1'
+    clause = 'Café Board shall admit a claim if the register is open.'
+    source, plan, predictions = _flat_phrase_inputs([
+        (clause, {'modality': 'O', 'actor': 'Café Board', 'action': 'admit a claim',
+                  'conditions': ['the register is open']}),
+        (clause, {'modality': 'O', 'actor': 'Café Board', 'action': 'admit', 'object': 'a claim',
+                  'conditions': ['the register is open']}),
+    ])
+    composed = _check_flat_phrases(source, plan, predictions)
+    assert composed['status'] == 'composed'
+    candidate = composition.calendar_candidate(composed['composition'], expected_plan_sha256=plan['plan_sha256'])
+    interpretation = calendar.flat_action_interpretation_skeleton(
+        candidate, plan, predictions, expected_plan_sha256=plan['plan_sha256'])
+    for formula in interpretation['formulas']:
+        if 'action' in formula:
+            formula['action']['semantics'] = 'opaque_source_action_predicate'
+        formula.update(activation_scope='all_conditions_at_evaluation_origin',
+                       exception_scope='activation_time_waiver')
+        for binding in formula['conditions']:
+            binding['expression'] = {'op': 'atom', 'predicate': {
+                'name': 'declared_qualifier', 'arguments': [binding['source_text']]}}
+    build = tmp_path / 'build'
+    receipt = gate.build_qualified_legal(
+        [{'candidate': candidate, 'interpretation': interpretation}], toolchain=toolchain, lake_executable=lake,
+        output_directory=build, retain_compiled_modules=True,
+    ).to_dict()
+    assert receipt['build_passed'] and receipt['compiled_module_artifacts_retained']
+    compiled = build / 'compiled'
+    artifacts = {path.relative_to(compiled).as_posix(): path.read_bytes() for path in compiled.rglob('*.olean')}
+    assert {path: hashlib.sha256(raw).hexdigest() for path, raw in artifacts.items()} == receipt['artifact_sha256']
+    rmtree(build)
+    kwargs = dict(expected_artifact_sha256=receipt['artifact_sha256'], lake_executable=lake,
+                  toolchain=toolchain, profile='compiled-flat-deontic-prose-replay/v1')
+    report = gate.readback_compiled_calendar(artifacts, **kwargs)
+    assert report['status'] == 'passed'
+    assert report['controlled_prose_profile'] == 'source-withheld-quoted-flat-deontic/v1'
+    assert report['source_text_staged'] is report['source_semantics_verified'] is False
+    assert report['admitted'] is report['proof_authority'] is False
+    row, = report['rows']
+    identical_sentence = 'Café Board must admit a claim if the register is open.'
+    assert row['normalized_prose'].splitlines() == [identical_sentence, identical_sentence]
+    assert row['normalized_prose_reason'] is None
+    controlled = row['controlled_prose']
+    assert '"admit a claim" ""' in controlled and '"admit" "a claim"' in controlled
+    assert len(set(controlled.splitlines())) == 2
+    reparse = extended_compiler.compile_flat_rules
+    assert row['typed_ir'] == {'rules': [rule.to_dict() for rule in reparse(controlled)]} == candidate['canonical_ir']
+    assert report['execution']['equivalence']['axiom_free_theorems'] == [
+        'calendarReadback0000_00', 'calendarReadback0000_01',
+    ]
+
+    def change_object(text):
+        return reparse(text.replace('"admit" "a claim"', '"admit" "a different claim"'))
+
+    monkeypatch.setattr(extended_compiler, 'compile_flat_rules', change_object)
+    with pytest.raises(RuntimeError, match='controlled prose replay differs from observed flat rules'):
+        gate.readback_compiled_calendar(artifacts, **kwargs)
