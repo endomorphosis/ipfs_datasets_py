@@ -897,11 +897,13 @@ def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
 
     The inverse receives only the candidate prose and its fixed profile.
     The date and workday context is used after reconstruction. Due date
-    equality compares ordered dates at their original statement positions
-    in that context. Candidate-only date evaluation failures keep the
-    reconstruction measurements and leave date agreement unresolved. The
-    support and abstention counts describe prose reconstruction.
+    equality compares ordered dates, statement positions, and the typed norms
+    carrying those deadlines. Different deadline clauses on the same norm can
+    produce the same date in that context. Candidate-only date evaluation
+    failures keep the reconstruction measurements and leave date agreement
+    unresolved. The support and abstention counts describe prose reconstruction.
     """
+    from dataclasses import replace
     from datetime import date
 
     from ipfs_datasets_py.logic.TDFOL.compiler_repairs import (
@@ -923,13 +925,18 @@ def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
     def due_dates_by_statement(ir):
         result = []
         for statement_index, statement in enumerate(ir.statements):
-            if type(statement) is NormV2:
-                for deadline in statement.temporal:
-                    if type(deadline) is TemporalDeadline:
-                        _require(deadline.anchor in anchors, "missing civil date for deadline anchor")
-                        due = evaluate_civil_deadline(deadline, anchors[deadline.anchor],
-                                                      workday_calendar=workday_calendar)
-                        result.append((statement_index, due.isoformat()))
+            if type(statement) is not NormV2:
+                continue
+            deadlines = tuple(item for item in statement.temporal if type(item) is TemporalDeadline)
+            if not deadlines:
+                continue
+            remaining = tuple(item for item in statement.temporal if type(item) is not TemporalDeadline)
+            attachment = replace(statement, temporal=remaining)
+            for deadline in deadlines:
+                _require(deadline.anchor in anchors, "missing civil date for deadline anchor")
+                due = evaluate_civil_deadline(deadline, anchors[deadline.anchor],
+                                              workday_calendar=workday_calendar)
+                result.append((statement_index, attachment, due.isoformat()))
         return result
 
     profile = TYPED_DEADLINE_PROSE_PROFILE
@@ -954,8 +961,8 @@ def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
         "abstention_count": int(candidate is None),
         "normalized_reference_prose": reference_prose,
         "normalized_candidate_prose": candidate_prose,
-        "reference_due_dates": [due for _, due in reference_dates],
-        "candidate_due_dates": None if candidate_dates is None else [due for _, due in candidate_dates],
+        "reference_due_dates": [due for _, _, due in reference_dates],
+        "candidate_due_dates": None if candidate_dates is None else [due for _, _, due in candidate_dates],
         "measurements": {
             **measurements,
             "due_dates_exact": None if candidate_dates is None else candidate_dates == reference_dates,

@@ -1627,6 +1627,10 @@ def test_effective_date_calendar_type_refuses_duplicates_and_invalid_values():
     ("none", True),
     ("different-unit", True),
     ("different-statement", False),
+    ("different-norm-at-same-position", False),
+    ("different-scope", False),
+    ("different-exception", False),
+    ("undated-norm-change", True),
 ])
 def test_civil_deadline_same_due_date_preserves_statement_attachment(change, expected_due_dates_exact):
     from datetime import date
@@ -1644,6 +1648,14 @@ def test_civil_deadline_same_due_date_preserves_statement_attachment(change, exp
         candidate = reference_text.replace("calendar day", "business day")
     elif change == "different-statement":
         candidate = agency + "\n" + clerk + timing
+    elif change == "different-norm-at-same-position":
+        candidate = clerk + timing + "\n" + agency
+    elif change == "different-scope":
+        candidate = agency + ' Scope: "region A".' + timing + "\n" + clerk
+    elif change == "different-exception":
+        candidate = agency + ' Exceptions: "authorized waiver".' + timing + "\n" + clerk
+    elif change == "undated-norm-change":
+        candidate = agency + timing + "\n" + clerk.replace('"clerk"', '"registrar"')
     else:
         candidate = reference_text
 
@@ -1658,6 +1670,39 @@ def test_civil_deadline_same_due_date_preserves_statement_attachment(change, exp
     assert measurements["due_dates_exact"] is expected_due_dates_exact, measurements
     assert measurements["proof_validity_verified"] is measurements["source_correspondence_verified"] is False
 
+
+def test_civil_deadline_multiple_dates_remain_ordered_on_one_norm():
+    from datetime import date
+
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import TYPED_DEADLINE_PROSE_PROFILE
+
+    norm = 'Norm: "agency" must "file" "report". Temporal: '
+    first = 'within 1 calendar day after event "notice"'
+    second = 'within 2 calendar days after event "notice"'
+    reference_text = norm + first + "; " + second + "."
+    reference = compile_extended(reference_text, profile=TYPED_DEADLINE_PROSE_PROFILE)
+    assert reference is not None
+    context = {"anchor_dates": {"notice": date(2024, 5, 28)},
+               "workday_calendar": _civil_deadline_may_2024_calendar()}
+
+    equivalent = scorer.score_deadline_legal_text_roundtrip(
+        reference, reference_text.replace("1 calendar day", "1 business day"), **context)
+    assert equivalent["reference_due_dates"] == equivalent["candidate_due_dates"] == [
+        "2024-05-29", "2024-05-30"]
+    assert equivalent["measurements"]["due_dates_exact"] is True
+    assert equivalent["measurements"]["complete_typed_structure_exact"] is False
+
+    reordered = scorer.score_deadline_legal_text_roundtrip(
+        reference, norm + second + "; " + first + ".", **context)
+    assert reordered["candidate_due_dates"] == ["2024-05-30", "2024-05-29"]
+    assert reordered["measurements"]["due_dates_exact"] is False
+
+    unresolved = scorer.score_deadline_legal_text_roundtrip(
+        reference, norm + first + "; " + second.replace('"notice"', '"missing"') + ".", **context)
+    assert unresolved["status"] == "candidate_deadline_unresolved"
+    assert unresolved["candidate_due_dates"] is None
+    assert unresolved["measurements"]["due_dates_exact"] is None
 
 
 _QUOTED_ROUNDTRIP_PROFILE = "source-withheld-quoted-legal-clauses/v2"
