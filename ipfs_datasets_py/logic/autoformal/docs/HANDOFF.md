@@ -8967,6 +8967,37 @@ suites. The inputs were fictional. These runs establish software behavior
 under the tested fixtures and provide no new reviewed statutory decisions
 or training checkpoints.
 
+### Verify translation, publication and comparison claims at handoff
+
+Translation receipts respect the existing direction catalog. A direction
+without a supported inverse cannot carry a semantic-preservation claim.
+Structural review directions retain their review mode, including on
+saved receipt replay. Four false acceptances reproduced before the fix.
+The focused local compiler, renderer and bridge suites passed 579 cases.
+An earlier broader run retained 51 environment-related failures involving
+a missing research adapter and loading CUDA-linked Torch libraries.
+
+The local release coordinator rechecks the exact published bytes using its
+open file descriptor and compares the final file generation with the name
+in the release directory. Four controls reproduce same-inode changes to
+artifacts and receipts during linking and directory sync. The coordinator
+refuses each change, removes its own file and leaves the path retryable.
+The 33 local coordinator cases also preserve an unrelated publisher's
+replacement. These are local publication checks at the time of completion.
+
+Saved decoder comparisons verify that hybrid arms and their seeds used the
+same ordered projected input digests across the challenge, held-out,
+regression, tuning and transfer panels. The standalone baselines and
+challenge interventions keep their existing checks. Six mismatches
+reproduced before the fix. All 53 preparation and comparison cases passed
+on saved fictional inputs. No model was run in this qualification.
+
+The retained Title 10 pilot already exercises signed fictional admission
+and Native checking through the existing consumer. Real §101, §7213 and
+§7214 decisions still require authenticated substantive review of the
+selected edition, applicability and meaning. This work adds no reviews
+or corpus eligibility.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against
