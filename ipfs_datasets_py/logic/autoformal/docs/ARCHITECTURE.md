@@ -1,5 +1,23 @@
 # Architecture and owner map
 
+## Alternative readings and proofs without review
+
+`uscode_uslm` supplies source occurrences to the existing corpus and split
+contracts. `legal_relational_contrast` compares unreviewed formulas through the
+typed and native or rendered trees, then checks selected witnesses with Lean.
+It preserves absent premises, unknowns, both true, both false and each direction
+of separation. A disagreement is a property of a model under declared
+assumptions. A contradiction requires a common context with incompatible
+requirements. An explicit incompatibility premise can be essential.
+
+`uscode_roundtrip` uses the shared paired-copy and scope-span models.
+`uscode_proof_feedback` binds machine-extracted source, obligation, generated
+Lean, native receipts and proof choices. It only rewards shorter proofs
+within one statement and toolchain. The existing reviewed-target producer
+keeps its distinct contract. This research path never invents a signature,
+changes a historical partition, or converts a failed prediction into a
+training success.
+
 ## Leanstral audits and submitted proofs
 
 The [registry](../../modal/leanstral_theorems.py) builds the expected

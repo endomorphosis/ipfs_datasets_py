@@ -289,7 +289,199 @@ def save_progress(path: Path, progress: dict[str, Any]) -> None:
     temporary.replace(path)
 
 
+def release_main(argv: list[str]) -> int:
+    """Local release commands use the existing checkout and resource owners."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_source_lease import source_lease
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.resource_scheduler import (
+        ResourceLane, acquire_resource_lease,
+    )
+
+    parser = argparse.ArgumentParser(prog="run_uscode_formal_logic.py release")
+    commands = parser.add_subparsers(dest="command", required=True)
+    ingest = commands.add_parser("ingest", help="inventory all USLM titles and appendices")
+    ingest.add_argument("--archive", type=Path, required=True)
+    ingest.add_argument("--sha256", required=True)
+    ingest.add_argument("--release", required=True)
+    ingest.add_argument("--out", type=Path, required=True)
+    audit = commands.add_parser("verify", help="independently audit USLM inventory")
+    audit.add_argument("--archive", type=Path, required=True)
+    audit.add_argument("--sha256", required=True)
+    align = commands.add_parser("align", help="match using the existing frozen source census")
+    pairs = commands.add_parser("pairs", help="prepare split-isolated self-supervised syntax pairs")
+    pairs.add_argument("--routes", type=Path, required=True)
+    pairs.add_argument("--routes-sha256", required=True)
+    fit = commands.add_parser("fit", help="train the existing small LegalIR bidirectional copy model")
+    fit.add_argument("--pairs", type=Path, required=True)
+    fit.add_argument("--pairs-sha256", required=True)
+    fit.add_argument("--strategy", choices=("copy", "alignment", "matched", "spans", "normalized", "repeat"), default="copy")
+    fit.add_argument("--parent-report", type=Path)
+    fit.add_argument("--parent-sha256")
+    fit.add_argument("--hidden", type=int, default=8)
+    fit.add_argument("--epochs", type=int, default=100)
+    fit.add_argument("--seed", type=int, default=1729)
+    fit.add_argument("--out", type=Path, required=True)
+    feedback = commands.add_parser("feedback", help="check weak hypotheses and source fidelity controls")
+    feedback.add_argument("--lean", type=Path, required=True)
+    feedback.add_argument("--limit", type=int)
+    feedback.add_argument("--split", choices=("train", "validation"), required=True)
+    policy = commands.add_parser("proof-policy", help="train on cold proof cache comparisons")
+    policy.add_argument("--evidence", type=Path, required=True)
+    policy.add_argument("--evidence-sha256", required=True)
+    project = commands.add_parser("project", help="build source-bound logic families for predictions")
+    project.add_argument("--split", choices=("train", "validation"), required=True)
+    project.add_argument("--lake", type=Path, required=True)
+    project.add_argument("--toolchain", required=True)
+    for command in (feedback, policy, project):
+        command.add_argument("--pairs", type=Path, required=True)
+        command.add_argument("--pairs-sha256", required=True)
+        command.add_argument("--parent-report", type=Path, required=True)
+        command.add_argument("--parent-sha256", required=True)
+        command.add_argument("--out", type=Path, required=True)
+    for command in (align, pairs, fit, feedback, policy, project):
+        command.add_argument("--corpus", type=Path, required=True)
+        command.add_argument("--source-census", type=Path, required=True)
+        command.add_argument("--source-sha256", required=True)
+        command.add_argument("--partitions", type=Path, required=True)
+        command.add_argument("--partitions-sha256", required=True)
+    route = commands.add_parser("route", help="scan all bodies for source-linked candidate routes")
+    contrast = commands.add_parser("contrast", help="check alternative readings and countermodels")
+    contrast.add_argument("--lake", type=Path, required=True)
+    contrast.add_argument("--toolchain", required=True)
+    for command in (route, contrast, pairs):
+        command.add_argument("--crosswalk", type=Path, required=True)
+        command.add_argument("--crosswalk-sha256", required=True)
+    for command in (audit, align, route, contrast, pairs):
+        command.add_argument("--inventory", type=Path, required=True)
+        command.add_argument("--inventory-sha256", required=True)
+        command.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args(argv)
+    with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
+        from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
+
+        if args.command == "ingest":
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=4096,
+                                        child_process_slots=0, timeout=180):
+                result = uslm.ingest(args.archive, expected_sha256=args.sha256,
+                                     release=args.release, out=args.out)
+                print(json.dumps({"manifest_sha256": uslm.file_sha(args.out/"manifest.json"),
+                                  "members": len(result["members"]), "counts": result["counts"]}))
+                return 0
+        if args.command == "verify":
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=3072,
+                                        child_process_slots=0, timeout=180):
+                result = uslm.verify_inventory(args.archive, args.inventory, archive_sha256=args.sha256,
+                                               manifest_sha256=args.inventory_sha256)
+                with args.out.open("xb") as f:
+                    f.write(uslm.wire(result))
+                print(json.dumps({"audit_sha256": uslm.file_sha(args.out), "blocks": result["blocks"]}))
+                return 0
+        if args.command == "align":
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=5500,
+                                        child_process_slots=0, timeout=180):
+                release, partitions = uslm.reopen_partitions(
+                    args.corpus, args.source_census, args.partitions,
+                    inventory_sha256=args.source_sha256, partition_sha256=args.partitions_sha256)
+                result = uslm.crosswalk(args.out, directory=args.inventory,
+                    manifest_sha256=args.inventory_sha256, release=release, partitions=partitions,
+                    release_path=args.corpus)
+                print(json.dumps({"manifest_sha256": uslm.file_sha(args.out/"manifest.json"),
+                                  "counts": result["counts"]}))
+                return 0
+        if args.command == "route":
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=2048,
+                                        child_process_slots=0, timeout=180):
+                result = uslm.route_blocks(args.inventory, args.crosswalk,
+                    inventory_sha256=args.inventory_sha256, crosswalk_sha256=args.crosswalk_sha256,
+                    out=args.out, progress=lambda *row: print(*row, flush=True))
+                print(json.dumps({"manifest_sha256": uslm.file_sha(args.out/"manifest.json"),
+                                  "counts": result["counts"]}))
+                return 0
+        if args.command == "contrast":
+            from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=3072,
+                                        child_process_slots=4, timeout=180):
+                result = contrast.build_retained_contrasts(REPO_ROOT, args.inventory, args.crosswalk,
+                    inventory_sha256=args.inventory_sha256, crosswalk_sha256=args.crosswalk_sha256,
+                    toolchain=args.toolchain, lake_executable=args.lake, out=args.out)
+                print(json.dumps({"receipt_sha256": uslm.file_sha(args.out/"receipt.json"),
+                                  "theorems": len(result["dependencies"]), "passed": result["passed"],
+                                  "errors": result["diagnostics"]}))
+                return 0 if result["passed"] else 1
+        if args.command == "pairs":
+            from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=4096,
+                                        child_process_slots=0, timeout=180):
+                _, partitions = uslm.reopen_partitions(args.corpus, args.source_census, args.partitions,
+                    inventory_sha256=args.source_sha256, partition_sha256=args.partitions_sha256)
+                result = pairs.prepare_cohort(args.inventory, args.crosswalk, args.routes,
+                    inventory_sha256=args.inventory_sha256, crosswalk_sha256=args.crosswalk_sha256,
+                    routes_sha256=args.routes_sha256, partitions=partitions, out=args.out)
+                print(json.dumps({"manifest_sha256": uslm.file_sha(args.out/"manifest.json"),
+                                  "counts": result["counts"]}))
+                return 0
+        if args.command == "fit":
+            from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+            with acquire_resource_lease(ResourceLane.TRAINER, cpu_slots=1, memory_mb=4096,
+                                        child_process_slots=0, timeout=180):
+                import torch
+                torch.set_num_threads(1)
+                _, partitions = uslm.reopen_partitions(args.corpus, args.source_census, args.partitions,
+                    inventory_sha256=args.source_sha256, partition_sha256=args.partitions_sha256)
+                options = dict(manifest_sha256=args.pairs_sha256, partitions=partitions,
+                               epochs=args.epochs, seed=args.seed, out=args.out)
+                if args.strategy in ("alignment", "matched", "normalized", "repeat"):
+                    if args.strategy in ("normalized", "repeat"):
+                        options.update(variant=args.strategy)
+                    if not args.parent_report or not args.parent_sha256:
+                        raise ValueError("continuation requires a pinned parent report")
+                    if args.strategy == "matched":
+                        options.update(alignment_weight=0.0, coverage_weight=0.0)
+                    result = pairs.train_aligned(args.pairs, report_path=args.parent_report,
+                                                 report_sha256=args.parent_sha256, **options)
+                else:
+                    if args.parent_report or args.parent_sha256:
+                        raise ValueError("a new model may not take a parent")
+                    train = pairs.train_spans if args.strategy == "spans" else pairs.train_local
+                    result = train(args.pairs, hidden=args.hidden, **options)
+                print(json.dumps({"report_sha256": uslm.file_sha(args.out/"report.json"),
+                      "loss": [result["loss_first"], result["loss_last"]], "parameters": result["parameters"],
+                      "updates": result.get("updates", result.get("steps")), "seconds": result["seconds"],
+                      "validation": result["arms"]["validation"]["counts"]}))
+                return 0
+        if args.command in ("feedback", "proof-policy", "project"):
+            from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+            native = args.command in ("feedback", "project")
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN if native else ResourceLane.TRAINER,
+                    cpu_slots=2 if native else 1, memory_mb=4096, child_process_slots=2 if native else 0,
+                    timeout=180) as lease:
+                import torch
+                torch.set_num_threads(1)
+                _, partitions = uslm.reopen_partitions(args.corpus, args.source_census, args.partitions,
+                    inventory_sha256=args.source_sha256, partition_sha256=args.partitions_sha256)
+                options = dict(manifest_sha256=args.pairs_sha256, partitions=partitions,
+                    out=args.out, report_path=args.parent_report, report_sha256=args.parent_sha256)
+                if args.command == "project":
+                    result = feedback.development_projections(args.pairs, **options, split=args.split,
+                                    lake_executable=args.lake, toolchain=args.toolchain)
+                    print(json.dumps({k: result[k] for k in ("families", "enrolled", "eligible", "compiled", "builds")}))
+                    return 0 if result["compiled"] == result["eligible"] and result["eligible"] else 1
+                if native:
+                    result = feedback.harvest(args.pairs, **options, executable=args.lean, split=args.split,
+                                              limit=args.limit, lease=lease)
+                    print(json.dumps({"counts": result["counts"], "seconds": result["seconds"],
+                                      "sha256": uslm.file_sha(args.out/"evidence.json")}))
+                else:
+                    result = feedback.learn_policy(args.pairs, **options, evidence=args.evidence,
+                                                   evidence_sha256=args.evidence_sha256)
+                    print(json.dumps({k: result[k] for k in ("updates", "observations", "before", "after")}))
+                return 0
+    raise ValueError("unknown release command")
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["release"]:
+        return release_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--parquet", type=Path, default=DEFAULT_PARQUET)
     parser.add_argument("--state", type=Path, default=DEFAULT_STATE)

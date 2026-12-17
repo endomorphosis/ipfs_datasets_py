@@ -1,5 +1,14 @@
 # Legal autoformalization
 
+## Self-supervised U.S. Code formalization
+
+Start with the [existing release CLI](docs/guides/uscode_source_coordinates.md#whole-us-code-release-and-self-supervised-experiments).
+This path preserves alternative interpretations and checks their implications
+without requiring independent review. Each receipt distinguishes source
+coverage, controlled syntax, conditional proofs and unverified legal meaning.
+See [current coverage](docs/HANDOFF.md#uslm-119-102) and
+[local training evidence](docs/TRAINING_HISTORY.md#uslm-119-102-conditional-round-trips).
+
 ## Current Lean verifier profile
 
 New proof receipts and cache reuse require `lean-kernel-verification/v7`.

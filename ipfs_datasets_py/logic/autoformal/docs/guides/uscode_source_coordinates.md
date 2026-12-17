@@ -1,5 +1,107 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Whole U.S. Code release and self-supervised experiments
+
+The command below uses the same repository checkout, source lease, resource
+scheduler and bounded native runners as the other LegalIR operations. Use
+fresh output directories. The CLI refuses differing pins. All computation in
+this profile works without review evidence. Source authentication, choice of
+law, certified training labels and publication stay separate.
+
+* `ingest` extracts the numbered USLM release and preserves hierarchy, status,
+  continuation and proviso blocks. Notes and source credits have separate
+  commitments. Footnote markers are zero-width anchors. Coordinates refer to
+  the folded text in each member, joined with LF. XML offsets are not implied.
+* `verify` compares the ordered body stream and counts with a second XML reader.
+  The title, local node number and block coordinate identify an occurrence
+  even if several XML elements share an identifier.
+* `align` reopens the existing source census and partition assignment. Only
+  one unique literal occurrence can supply a train, validation, canary or
+  holdout binding. `route` applies existing boundary and representability
+  owners. Possible attachments remain visible, including following text.
+* `contrast` replays the October typed requests under explicit finite models.
+  Each pair records overlap and separation when both premises apply. Empty
+  comparisons give an undefined rate. Witnesses include both readings true,
+  the directions of separation that were found and both false. In the
+  classification example the same object admits both labels without an
+  exclusion premise. A declared same-frame exclusion conflicts with both
+  labels in one frame. Distinct frames can still admit the two labels.
+* `pairs` is a separate small syntax sample. The controlled clause and
+  uninterpreted actor, verb and object must survive recompilation. It omits
+  qualifiers, passive clauses, open dependencies, links and many other forms.
+  A supported hypothesis can still be legally wrong. A frozen role and
+  cross-split checks are required even for self-supervised updates.
+
+From the Datasets repository root set `OUT` to a new directory for results,
+`ARCHIVE` to the [House XML archive](https://uscode.house.gov/download/releasepoints/us/pl/119/102/xml_uscAll@119-102.zip),
+`CORPUS` to the local released [Parquet bundle](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9),
+`CENSUS` and `PARTITIONS` to the retained source inventory and frozen
+partitions, and `BIN` to the real installed Lean 4.34.1 bin directory.
+The retained paths relative to the original source experiment are
+`inputs-release-91ca1838`, `source-census-zq363oof/results/inventory.json` and
+`source-partitions-dwdr4pq3/results/source-partitions.json`. No new split is
+drawn. Use a local Python with lxml, PyArrow, CPU Torch and safetensors.
+
+```bash
+set -euo pipefail
+export IPFS_DATASETS_PY_MINIMAL_IMPORTS=1 IPFS_DATASETS_AUTO_INSTALL=0
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=1
+mkdir -p "$OUT"
+usc=(python -B scripts/ops/legal_ir/run_uscode_formal_logic.py release)
+file_pin() { sha256sum -- "$1" | cut -d ' ' -f1; }
+src=(--archive "$ARCHIVE" --sha256 55c8d19543c4a972a33e33532b592ac3984c83fdcb04de9f5a64ef1f8483d300)
+hf=(--corpus "$CORPUS" --source-census "$CENSUS" --partitions "$PARTITIONS"
+    --source-sha256 b40ae12d1cfed349ee571caa04daa26ec7e905f79a882a20a4e01d6e7156ef4b
+    --partitions-sha256 19f57f17e43545b725a58989a0722b0fe843c064d9567e0ca5d58d99fb9b2ff5)
+native=(--lake "$BIN/lake" --toolchain leanprover/lean4:v4.34.1)
+"${usc[@]}" ingest "${src[@]}" --release 119-102 --out "$OUT/inventory"
+inv=(--inventory "$OUT/inventory" --inventory-sha256 "$(file_pin "$OUT/inventory/manifest.json")")
+"${usc[@]}" verify "${src[@]}" "${inv[@]}" --out "$OUT/audit.json"
+"${usc[@]}" align "${inv[@]}" "${hf[@]}" --out "$OUT/crosswalk"
+join=("${inv[@]}" --crosswalk "$OUT/crosswalk" --crosswalk-sha256 "$(file_pin "$OUT/crosswalk/manifest.json")")
+"${usc[@]}" contrast "${join[@]}" "${native[@]}" --out "$OUT/contrasts"
+"${usc[@]}" route "${join[@]}" --out "$OUT/routes"
+routes=("${join[@]}" --routes "$OUT/routes" --routes-sha256 "$(file_pin "$OUT/routes/manifest.json")")
+"${usc[@]}" pairs "${routes[@]}" "${hf[@]}" --out "$OUT/pairs"
+pairs=("${hf[@]}" --pairs "$OUT/pairs" --pairs-sha256 "$(file_pin "$OUT/pairs/manifest.json")")
+"${usc[@]}" fit "${pairs[@]}" --hidden 64 --out "$OUT/base"
+parent_args() { parent=(--parent-report "$1/report.json" --parent-sha256 "$(file_pin "$1/report.json")"); }
+parent_args "$OUT/base"
+"${usc[@]}" fit "${pairs[@]}" "${parent[@]}" --strategy alignment --out "$OUT/align"
+parent_args "$OUT/align"
+"${usc[@]}" fit "${pairs[@]}" "${parent[@]}" --strategy normalized --epochs 80 --out "$OUT/normalized"
+parent_args "$OUT/normalized"
+for s in train validation; do
+  "${usc[@]}" project "${pairs[@]}" "${parent[@]}" "${native[@]}" --split "$s" --out "$OUT/project-$s"
+  "${usc[@]}" feedback "${pairs[@]}" "${parent[@]}" --lean "$BIN/lean" --split "$s" --out "$OUT/proofs-$s"
+done
+"${usc[@]}" proof-policy "${pairs[@]}" "${parent[@]}" --evidence "$OUT/proofs-train" \
+  --evidence-sha256 "$(file_pin "$OUT/proofs-train/evidence.json")" --out "$OUT/policy"
+```
+
+Keep the initial input pins and the resulting run pins outside any files being
+replayed. Commands above derive the pins of freshly generated intermediate
+outputs for the next step only. Timings, absolute source and checkpoint paths
+and the producer revision affect artifact hashes on rerun.
+
+`project` runs the existing lowercase `lake build legal` target for every
+eligible unchanged prediction in deontic FOL, TDFOL and ground DCEC. A failed
+source binding stays in the denominator. `feedback` checks two fixed recipes
+against a source-derived obligation and the actual predicted term. The theorem
+states that the tuple matches and any interpretation of those slots reads the
+two terms identically. It supplies no external fact about the actor or action.
+Each accepted proof is a v7 checked record in the existing legal proof cache.
+A cold replay binds the current statement, source, cohort, generated body,
+toolchain, request, full binding and exact CID. Altered force or duplicate words
+must cause native rejection before a comparison can be used for training.
+`proof-policy` updates the shared strategy weights from training slots only.
+The score is 1024 divided by 1024 plus the proof-body byte count, with the
+entire denominator in parentheses. Only the recipe can vary. Model text
+cannot introduce declarations or proofs.
+
+See the [measured run](../TRAINING_HISTORY.md#uslm-119-102-conditional-round-trips)
+and the [selected evidence](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
+
 `logic.autoformal.uscode_ingest` owns the new, explicitly selected coordinate inventory and its replay validator. Historical `inventory_uscode_documents` output and span identity recipes stay unchanged. This is a source mapping contract; it does not change sentence boundaries or qualify an interpretation.
 
 ```python

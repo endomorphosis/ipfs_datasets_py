@@ -1,5 +1,27 @@
 # Current handoff
 
+## USLM 119-102
+
+The working entrypoint is the [release CLI](guides/uscode_source_coordinates.md#whole-us-code-release-and-self-supervised-experiments).
+No reviewer, model service or approval file is needed for hypothesis generation,
+self-supervised training, finite comparisons, proof checking or proof reuse.
+Keep signed and historical experiments below in their own profiles.
+
+All 58 XML members have an ordered body inventory. The independent XML
+projection agrees on 692,662 blocks, including 872 blank blocks. 566,972
+blocks have unique literal links to the existing physical source partition.
+The remaining 125,690 stay distinct. 771,908 nonblank candidate units include
+345,024 unresolved fragments. References, applicability, notes and governing
+definitions can still matter to a syntactically complete row. The pinned
+[run summary](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+records denominators, failures and exact model identities.
+
+The controlled ground pilot reached 113 syntax hypotheses before filtering.
+Separate two kinds of alternatives. Multiple proofs of one fixed statement
+compete on checked length. Different readings need individual scope, overlap
+and counterexample records. Neither frequency nor proof length settles which
+reading governs a statute.
+
 ## Checked nested definitions on a fictional source component
 
 LIR-09, LIR-14 and LIR-21. The existing source-bound V2 realization

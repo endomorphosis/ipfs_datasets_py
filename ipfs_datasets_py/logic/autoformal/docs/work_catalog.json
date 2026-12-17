@@ -333,6 +333,115 @@
   "canonical_home": "ipfs_datasets_py/logic/autoformal",
   "components": [
     {
+      "id": "uscode-uslm",
+      "path": "ipfs_datasets_py/logic/autoformal/uscode_uslm.py",
+      "owner_module": "ipfs_datasets_py.logic.autoformal.uscode_uslm",
+      "ownership_role": "existing_single_owner",
+      "required": true,
+      "status": "focused_tests_qualified",
+      "apis": [
+        "ingest",
+        "verify_inventory",
+        "crosswalk",
+        "routed_contexts"
+      ],
+      "owning_tests": [
+        "tests/unit/logic/autoformal/test_uscode_uslm.py"
+      ],
+      "notes": "Release-specific body projections, physical links and open context.",
+      "task_ids": [
+        "LIR-01",
+        "LIR-02",
+        "LIR-03"
+      ],
+      "evidence_ids": [
+        "uslm-119-102-development"
+      ]
+    },
+    {
+      "id": "uscode-ground-roundtrip",
+      "path": "ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py",
+      "owner_module": "ipfs_datasets_py.logic.autoformal.uscode_roundtrip",
+      "ownership_role": "existing_single_owner",
+      "required": true,
+      "status": "focused_tests_qualified",
+      "apis": [
+        "weak_pair",
+        "prepare_cohort",
+        "read_pairs",
+        "train_local",
+        "train_aligned",
+        "train_spans",
+        "request_for_rule"
+      ],
+      "owning_tests": [
+        "tests/unit/logic/autoformal/test_uscode_roundtrip.py"
+      ],
+      "notes": "Split-restricted unreviewed syntax hypotheses and local model round trips.",
+      "task_ids": [
+        "LIR-06",
+        "LIR-12",
+        "LIR-22"
+      ],
+      "evidence_ids": [
+        "uslm-119-102-development"
+      ]
+    },
+    {
+      "id": "uscode-ground-proof-feedback",
+      "path": "ipfs_datasets_py/logic/autoformal/uscode_proof_feedback.py",
+      "owner_module": "ipfs_datasets_py.logic.autoformal.uscode_proof_feedback",
+      "ownership_role": "existing_single_owner",
+      "required": true,
+      "status": "focused_tests_qualified",
+      "apis": [
+        "problem",
+        "harvest",
+        "reload_reward",
+        "replay",
+        "learn_policy",
+        "project_predictions"
+      ],
+      "owning_tests": [
+        "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"
+      ],
+      "notes": "Checked source fidelity to conditional hypotheses and length-shaped cache feedback.",
+      "task_ids": [
+        "LIR-14",
+        "LIR-15",
+        "LIR-22"
+      ],
+      "evidence_ids": [
+        "uslm-119-102-development"
+      ]
+    },
+    {
+      "id": "relational-alternative-comparison",
+      "path": "ipfs_datasets_py/logic/autoformal/legal_relational_contrast.py",
+      "owner_module": "ipfs_datasets_py.logic.autoformal.legal_relational_contrast",
+      "ownership_role": "existing_single_owner",
+      "required": true,
+      "status": "focused_tests_qualified",
+      "apis": [
+        "compare_truths",
+        "compare_alternatives",
+        "prepare_retained_contrasts",
+        "build_retained_contrasts"
+      ],
+      "owning_tests": [
+        "tests/unit/logic/autoformal/test_legal_relational_contrast.py"
+      ],
+      "notes": "Compare coactivity, agreement and separating worlds without semantic review.",
+      "task_ids": [
+        "LIR-09",
+        "LIR-13",
+        "LIR-14"
+      ],
+      "evidence_ids": [
+        "uslm-119-102-development"
+      ]
+    },
+    {
       "apis": [
         "ReplayExecutorResult",
         "HistoricalHammerReplayPolicy",
@@ -11255,6 +11364,14 @@
   "schema": "legal-autoformal-work-catalog/v1",
   "scope": "Curated current ownership/navigation with attributed saved evidence. Observations are snapshots, not future source-hash requirements or proof admission.",
   "selected_evidence": [
+    {
+      "id": "uslm-119-102-development",
+      "path": "docs/autoformalization/evidence/legal-ir-uslm-119-102.json",
+      "scope": "All USLM members inventoried. Narrow self-supervised development subset, explicit interpretations, finite checks and current Lean receipts. No statutory gold or corpus acceptance.",
+      "status": "selected_development_observations_only",
+      "root": "datasets_repository",
+      "required_for_catalog_check": true
+    },
     {
       "id": "proof-feedback-replay-boolean-epoch-20261115",
       "path": "docs/autoformalization/evidence/legal-ir-proof-feedback-replay-boolean-epoch-20261115.json",

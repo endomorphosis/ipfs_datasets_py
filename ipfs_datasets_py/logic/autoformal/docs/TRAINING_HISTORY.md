@@ -1,5 +1,43 @@
 # Training and experiment history
 
+## USLM 119-102 conditional round trips
+
+[Evidence and pins](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+and [commands](guides/uscode_source_coordinates.md#whole-us-code-release-and-self-supervised-experiments)
+cover the local experiment. Weak syntax hypotheses from 113 literal clauses
+gave 76 training, 8 validation, 3 canary and 3 holdout rows after filtering.
+The last two splits were reserved during selection. Validation has five
+obligations and three permissions. It cannot measure prohibition accuracy.
+The new hidden widths below are independent of historical 8D, 384D, 768D
+and 4096D representation experiments.
+
+| Greedy local model | Both directions exact on 8 validation rows |
+| --- | ---: |
+| 8,381 parameters | 0 |
+| 14,957 parameters | 1 |
+| 30,413 parameters | 3 |
+| 70,541 parameters | 4 |
+| 70,541 with matched continuation | 6 |
+| 70,541 with alignment and coverage | 7 |
+
+Another 320 updates on normalized wording produced 7 exact text to Lean and 8
+exact Lean to normalized text. Lean to prose to Lean was exact on 7, versus
+5 with repeated original wording. Forward and reverse teacher-forced losses
+were 0.05778 and 0.07892 nats per token. These are development observations
+on one small sample, with no claim of generalization. Zeroing the output
+head or disabling copy yielded zero exact pairs. The unmatched prediction
+repeated a noun twice. Both proof attempts failed on that prediction.
+
+All 76 training and seven matching validation predictions compiled in each
+of the three applicable ground family projections. Two proof bodies per
+matching case passed separate Lean checks with empty axiom sets. All 152
+training controls with altered modality or word duplication failed.
+The small proof policy consumed the first 64 unique training sources after
+cold replay of all 76. Its probability on the 33-byte proof rose from 0.5 to
+0.86928 against the 128-byte alternative. The bidirectional model was held
+fixed during this update. These measurements establish conditional transport,
+reconstruction and proof choice only.
+
 ## Proof length and held-out generation
 
 The 2026-12-16 offline experiment used one fictional obligation with two

@@ -1,0 +1,820 @@
+"""Source-pinned House U.S. Code USLM ingestion for the autoformal corpus.
+
+One archive, one release. Outline and body rows share (member, node) keys.
+IDs are occurrence coordinates, even where an XML identifier is missing or
+ambiguous. The body view flattens inline markup and folds whitespace, retaining
+separate list items, introductions, continuations, references and footnotes.
+No inferred scopes, legal decisions, review or training eligibility.
+"""
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import zipfile
+
+from . import corpus_source
+from .uscode_ingest import is_formal_logic
+
+SCHEMA = "legal-uscode-uslm/v2"
+NS = "{http://xml.house.gov/schemas/uslm/1.0}"
+MAX_ARCHIVE = 256 << 20
+MAX_MEMBER = 192 << 20
+MAX_XML = 2 << 30
+MAX_ROW = 4 << 20
+_IGNORED = {"notes", "sourceCredit", "note", "toc", "index", "tableOfContents",
+            "explanation", "tableOfAuthorities"}
+_OUTLINE = {"title", "subtitle", "division", "subdivision", "chapter", "subchapter",
+            "part", "subpart", "level", "compiledAct", "article", "section", "subsection",
+            "paragraph", "subparagraph", "clause", "subclause", "item", "subitem",
+            "subsubitem", "courtRules", "courtRule", "reorganizationPlans",
+            "reorganizationPlan", "appendix", "main"}
+_BODY = {"content", "chapeau", "continuation", "proviso", "p"}
+_AUTHORITY = {"source_authenticated": False, "edition_admitted": False,
+              "governing_meaning_reviewed": False, "formalized": False}
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def wire(value) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      allow_nan=False).encode("utf8") + b"\n"
+
+
+def file_sha(path: Path) -> str:
+    with path.open("rb") as fd:
+        return hashlib.file_digest(fd, "sha256").hexdigest()
+
+
+def require(ok, problem):
+    if not ok:
+        raise ValueError(problem)
+
+
+def member_names() -> tuple[str, ...]:
+    from ...processors.legal_data.uscode_source_policy import CANONICAL_USCODE_TITLE_NUMBERS
+
+    titles = (f"usc{n:02d}.xml" for n in CANONICAL_USCODE_TITLE_NUMBERS)
+    return tuple(sorted((*titles, "usc05A.xml", "usc11a.xml", "usc18a.xml", "usc28a.xml", "usc50A.xml")))
+
+
+def _tag(element):
+    if not isinstance(element.tag, str):
+        return "#"
+    # Tables may be in the XHTML namespace.
+    return element.tag.rsplit("}", 1)[-1]
+
+
+def _head_text(el):
+    if el is None:
+        return ""
+    def visit(node):
+        yield node.text or ""
+        for child in node:
+            if _tag(child) not in _IGNORED | {"#"}:
+                yield from visit(child)
+            yield child.tail or ""
+    return " ".join("".join(visit(el)).split())
+
+
+def _parts(el, inventory):
+    """Assign each non-editorial mixed-content text event exactly once."""
+    fragments, links, flags = [], [], set()
+    kind, role = _tag(el), el.get("role")
+
+    def flush():
+        text = " ".join("".join(fragments).split())
+        if text or links or flags:
+            # Half-open coordinates in the folded body. A footnote number
+            # has a zero-width anchor and remains available in the sidecar.
+            annotations = []
+            for tag, target, label, idx in links:
+                prefix = "".join(fragments[:idx])
+                offset = len(" ".join(prefix.split()))
+                if tag != "footnoteRef" and offset and prefix[-1:].isspace():
+                    offset += 1
+                end = offset if tag == "footnoteRef" else offset + len(label)
+                if tag != "footnoteRef" and text[offset:end] != label:
+                    flags.add("markup_offsets_unresolved")
+                    offset = end = None
+                annotations.append([tag, target, label, offset, end])
+            yield kind, role, text, annotations, sorted(flags)
+        fragments.clear()
+        links.clear()
+        flags.clear()
+
+    def visit(node, table=False):
+        nonlocal kind, role
+        fragments.append(node.text or "")
+        for child in node:
+            tag = _tag(child)
+            if tag in _IGNORED or tag == "#":
+                inventory["excluded:" + tag] += 1
+                if tag == "note":
+                    flags.add("inline_note")
+            elif tag == "ref" and child.get("class") == "footnoteRef":
+                require(bool(child.get("idref")), "footnote without target")
+                links.append(["footnoteRef", child.get("idref"), _head_text(child), len(fragments)])
+            elif not table and tag in _BODY and tag != "content":
+                yield from flush()
+                prev = kind, role
+                kind, role = tag, child.get("role")
+                if tag in {"continuation", "proviso"}:
+                    flags.add("nested_" + tag)
+                yield from visit(child)
+                yield from flush()
+                kind, role = prev
+            else:
+                if tag in ("ref", "date", "a"):
+                    links.append([tag, child.get("href") or child.get("date") or "",
+                                  _head_text(child), len(fragments)])
+                if tag in ("table", "img", "sub", "sup"):
+                    flags.add(tag)
+                if tag in ("td", "th", "tr", "br", "p", "table"):
+                    fragments.append(" ")
+                yield from visit(child, table or tag == "table")
+                if tag == "table":
+                    fragments.append(" ")
+            fragments.append(child.tail or "")
+
+    yield from visit(el)
+    yield from flush()
+
+
+def parse_member(raw: bytes, *, member: str, release: str, inventory: Counter):
+    """Emit alternating outline and body records in original document order."""
+    from lxml import etree
+
+    require(member in member_names(), "unexpected USLM member name")
+    require(type(raw) is bytes and 0 < len(raw) <= MAX_MEMBER, "USLM member size")
+    require(re.fullmatch(r"[0-9]{1,4}-[0-9]{1,5}", release), "release point required")
+    require(b"<!DOCTYPE" not in raw and b"<!ENTITY" not in raw, "DTD unsupported")
+    parser = etree.XMLParser(load_dtd=False, resolve_entities=False, no_network=True,
+                             collect_ids=False, huge_tree=False)
+    doc = etree.fromstring(raw, parser=parser)
+    require(doc.tag == NS+"uscDoc" and not doc.getroottree().docinfo.doctype,
+            "expected a single DTD-free USLM document")
+    number = member[3:-4].lower().lstrip("0")
+    kind = "appendix" if number.endswith("a") else "main"
+    require([e.tag for e in doc if isinstance(e.tag, str)] == [NS+"meta", NS+kind],
+            "expected USLM metadata and exact body")
+    meta = doc.find(NS+"meta")
+    for field, expected in (("docNumber", number), ("docPublicationName", "Online@"+release)):
+        require([e.text for e in meta.findall(NS+field)] == [expected], "wrong " + field)
+    require(doc.get("identifier") in (None, "/us/usc/t"+number), "title identifier mismatch")
+    node_id = block_id = char = byte = 0
+
+    def walk(el, parent, owner, inherited):
+        nonlocal node_id, block_id, char, byte
+        tag = _tag(el)
+        require(tag in _OUTLINE and el.tag == NS+tag, "unhandled USLM node " + tag)
+        node_id += 1
+        node = node_id
+        if tag in ("section", "courtRule", "reorganizationPlan"):
+            owner = node
+        status = el.get("status")
+        blocked = status or inherited
+        inventory["node:" + tag] += 1
+        if status:
+            inventory[f"status:{tag}:{status}"] += 1
+        num = el.find(NS+"num")
+        require(not (el.text or "").strip(), "unassigned outline text")
+        yield {"node": node, "parent": parent, "owner": owner, "type": tag,
+               "identifier": el.get("identifier"), "xml_id": el.get("id"),
+               "status": status, "line": el.sourceline, "number": _head_text(num),
+               "value": None if num is None else num.get("value"),
+               "heading": _head_text(el.find(NS+"heading"))}
+        for ordinal, child in enumerate(el):
+            name = _tag(child)
+            if name in _IGNORED or name == "#":
+                inventory["excluded:" + name] += 1
+                if name in ("notes", "note", "sourceCredit"):
+                    inventory["supplement:" + name] += 1
+                    # Notes may themselves contain statutory provisions. Keep
+                    # their tree path and topic, never infer applicability.
+                    for sub in child.iter(NS+"note"):
+                        inventory["topic:" + (sub.get("topic") or "unspecified")] += 1
+                    yield {"supplement": name, "node": node, "owner": owner, "ordinal": ordinal,
+                           "line": child.sourceline, "xml_id": child.get("id"),
+                           "topic": child.get("topic"), "kind": child.get("type"),
+                           "xml_sha256": sha(etree.tostring(child, with_tail=False))}
+            elif name in ("heading", "num"):
+                inventory["label:" + name] += 1
+            elif name in _BODY:
+                require(child.tag == NS+name, "foreign body element")
+                inventory["container:" + name] += 1
+                pieces = list(_parts(child, inventory))
+                if not pieces:
+                    inventory["empty_containers"] += 1
+                    pieces.append((name, child.get("role"), "", [], ["empty"]))
+                for piece, (part, role, text, links, flags) in enumerate(pieces):
+                    encoded = text.encode()
+                    block_id += 1
+                    inventory["blocks"] += 1
+                    inventory["part:" + part] += 1
+                    inventory["chars"] += len(text)
+                    inventory["utf8"] += len(encoded)
+                    inventory["blank"] += int(not text)
+                    inventory["status_in_path"] += int(bool(blocked))
+                    inventory["no_owner"] += int(owner is None)
+                    inventory["cue"] += int(is_formal_logic(text))
+                    inventory.update("inline:" + ref[0] for ref in links)
+                    inventory.update("flag:" + flag for flag in flags)
+                    yield {"block": block_id, "node": node, "owner": owner, "part": part,
+                           "container": name, "role": role, "ordinal": ordinal, "piece": piece,
+                           "line": child.sourceline, "status_in_path": blocked,
+                           "char": char, "utf8": byte, "text": text, "sha256": sha(encoded),
+                           "links": links, "flags": flags}
+                    char += len(text) + 1
+                    byte += len(encoded) + 1
+            else:
+                yield from walk(child, node, owner, blocked)
+            require(not (child.tail or "").strip(), "unassigned outline tail")
+    yield from walk(doc.find(NS+kind), None, None, None)
+
+
+def ingest(archive: Path, *, expected_sha256: str, release: str, out: Path) -> dict:
+    """Replay a complete allowlisted release. No extraction into the source tree."""
+    with archive.open("rb") as fd:
+        data = fd.read(MAX_ARCHIVE + 1)
+    require(len(data) <= MAX_ARCHIVE and sha(data) == expected_sha256, "archive digest or size")
+    entries, totals = [], Counter()
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        require(tuple(sorted(zf.namelist())) == member_names(), "missing, duplicate or foreign member")
+        require(sum(i.file_size for i in zf.infolist()) <= MAX_XML and
+                all(0 < i.file_size <= MAX_MEMBER and not i.flag_bits & 1 for i in zf.infolist()),
+                "unexpected XML archive limits")
+        out.mkdir(parents=True, exist_ok=False)
+        for name in member_names():
+            inventory, view = Counter(), hashlib.sha256()
+            raw = zf.read(name)
+            path = out / (name + ".jsonl")
+            with path.open("xb") as writer:
+                for row in parse_member(raw, member=name, release=release, inventory=inventory):
+                    line = wire(row)
+                    require(len(line) <= MAX_ROW, "USLM row size")
+                    writer.write(line)
+                    if "block" in row:
+                        view.update(row["text"].encode() + b"\n")
+            totals.update(inventory)
+            entries.append({"member": name, "xml_sha256": sha(raw), "xml_bytes": len(raw),
+                            "rows_sha256": file_sha(path), "view_sha256": view.hexdigest(),
+                            "counts": inventory})
+    result = {"schema": SCHEMA, "archive_sha256": expected_sha256, "release": release,
+              "producer_sha256": file_sha(Path(__file__)), "members": entries, "counts": totals,
+              "normalization": "USLM-body-except-footnote-markers-fold-whitespace-LF/v2", **_AUTHORITY}
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+def open_inventory(out: Path, *, manifest_sha256: str) -> dict:
+    raw = (out/"manifest.json").read_bytes()
+    require(sha(raw) == manifest_sha256, "inventory manifest mismatch")
+    result = json.loads(raw)
+    require(result["schema"] == SCHEMA and all(result[k] is False for k in _AUTHORITY)
+            and tuple(r["member"] for r in result["members"]) == member_names(),
+            "USLM release schema, membership or authority mismatch")
+    return result
+
+
+@dataclass(slots=True)
+class Context:
+    member: str
+    row: dict
+    path: tuple[dict, ...]
+
+    @property
+    def key(self) -> str:
+        return f"{self.member}:{self.row['block']}"
+
+    def bind(self, manifest: dict):
+        """Expose a derived JSON occurrence to the existing corpus contracts.
+
+        The original XML pin is carried separately. The raw record here is the
+        derived projection including its ancestors, never a fabricated XML slice.
+        """
+        source = next(m for m in manifest["members"] if m["member"] == self.member)
+        raw = wire({"archive": manifest["archive_sha256"], "release": manifest["release"],
+                    "member": self.member, "xml": source["xml_sha256"],
+                    "ancestors": self.path, "row": self.row})
+        text = self.row["text"]
+        require(bool(text), "blank occurrence")
+        hashes = dict(expected_raw_sha256=sha(raw), extracted_text=text,
+                      expected_extracted_sha256=self.row["sha256"])
+        version = corpus_source.build_source_version(
+            source_id=manifest["archive_sha256"]+"/"+self.member,
+            release_id=manifest["release"], edition="Online@"+manifest["release"],
+            provision_id=self.key, raw_bytes=raw, media_type="application/json",
+            extraction_profile=SCHEMA, normalization_profile=manifest["normalization"], **hashes)
+        occurrence = corpus_source.build_source_occurrence(
+            version, start_char=0, end_char=len(text), start_utf8=0,
+            end_utf8=len(text.encode()), **hashes)
+        return raw, version, occurrence
+
+
+def rows(out: Path, entry: dict):
+    name = entry["member"]
+    require(name in member_names(), "foreign member")
+    with (out/(name + ".jsonl")).open("rb") as fd:
+        require(hashlib.file_digest(fd, "sha256").hexdigest() == entry["rows_sha256"],
+                "member projection mismatch")
+        fd.seek(0)
+        for line in fd:
+            require(len(line) <= MAX_ROW, "projection too large")
+            yield json.loads(line)
+
+
+def contexts(out: Path, entry: dict):
+    path, block, char, byte = [], 0, 0, 0
+    for row in rows(out, entry):
+        if "supplement" in row:
+            continue
+        if "block" not in row:
+            while path and row["parent"] != path[-1]["node"]:
+                path.pop()
+            require(row["parent"] == (path[-1]["node"] if path else None), "lost parent")
+            path.append(row)
+            continue
+        while path and path[-1]["node"] != row["node"]:
+            path.pop()
+        block += 1
+        encoded = row["text"].encode()
+        require(path and row["block"] == block and row["sha256"] == sha(encoded)
+                and (row["char"], row["utf8"]) == (char, byte), "body coordinate or text mismatch")
+        char += len(row["text"]) + 1
+        byte += len(encoded) + 1
+        yield Context(entry["member"], row, tuple(path))
+    require(block == entry["counts"].get("blocks", 0), "incomplete body inventory")
+
+
+def verify_inventory(archive: Path, out: Path, *, archive_sha256: str,
+                     manifest_sha256: str) -> dict:
+    """Independent Expat traversal checks membership, order and body text.
+
+    Ignore only whitespace differences in the independent character stream.
+    Check the published projection (including whitespace) by a second digest.
+    """
+    from xml.parsers import expat
+
+    manifest = open_inventory(out, manifest_sha256=manifest_sha256)
+    require(manifest["archive_sha256"] == archive_sha256 and file_sha(archive) == archive_sha256,
+            "release archive mismatch")
+    results = []
+    with zipfile.ZipFile(archive) as zf:
+        require(tuple(sorted(zf.namelist())) == member_names(), "archive membership changed")
+        for entry in manifest["members"]:
+            name = entry["member"]
+            require(zf.getinfo(name).file_size <= MAX_MEMBER, "member size")
+            contents = zf.read(name)
+            require(sha(contents) == entry["xml_sha256"] and b"<!DOCTYPE" not in contents,
+                    "XML changed or invalid")
+            stack, xml, body, view = [], hashlib.sha256(), hashlib.sha256(), hashlib.sha256()
+            expected, observed = Counter(), Counter()
+            outline, projected = hashlib.sha256(), hashlib.sha256()
+
+            def start(key, attrs):
+                tag = key.rsplit("}", 1)[-1]
+                skip, inside = stack[-1] if stack else (False, False)
+                skip = skip or tag in {"note", "notes", "toc", "sourceCredit", "meta",
+                                       "index", "tocItem", "tableOfContents",
+                                       "explanation", "tableOfAuthorities"}
+                if not skip and inside and tag == "ref" and attrs.get("class") == "footnoteRef":
+                    expected["footnoteRef"] += 1
+                    skip = True
+                if not skip and not inside:
+                    if tag in {"content", "p", "continuation", "chapeau", "proviso"}:
+                        expected["container:" + tag] += 1
+                        inside = True
+                    elif tag in {"num", "heading"}:
+                        skip = True
+                    elif tag != "uscDoc":
+                        expected["node:" + tag] += 1
+                        outline.update(wire([tag, attrs.get("id"), attrs.get("identifier"),
+                                             attrs.get("status")]))
+                stack.append((skip, inside))
+
+            def chars(s):
+                if stack and stack[-1] == (False, True):
+                    xml.update("".join(s.split()).encode())
+
+            parser = expat.ParserCreate(namespace_separator="}")
+            parser.StartElementHandler = start
+            parser.EndElementHandler = lambda _name: stack.pop()
+            parser.CharacterDataHandler = chars
+            parser.StartDoctypeDeclHandler = lambda *_: require(False, "forbidden DTD")
+            parser.Parse(contents, True)
+            seen, last, char, byte = 0, 0, 0, 0
+            for row in rows(out, entry):
+                if "supplement" in row:
+                    continue
+                if "block" not in row:
+                    last += 1
+                    require(row["node"] == last, "outline numbering")
+                    observed["node:" + row["type"]] += 1
+                    projected.update(wire([row["type"], row["xml_id"], row["identifier"],
+                                           row["status"]]))
+                    continue
+                if row["piece"] == 0:
+                    observed["container:" + row["container"]] += 1
+                seen += 1
+                for tag, _, _, _, _ in row["links"]:
+                    if tag == "footnoteRef":
+                        observed["footnoteRef"] += 1
+                val = row["text"]
+                raw = val.encode()
+                require((seen, char, byte, sha(raw)) == (row["block"], row["char"],
+                        row["utf8"], row["sha256"]), "inconsistent row identity")
+                body.update("".join(val.split()).encode())
+                view.update(raw + b"\n")
+                char += len(val) + 1
+                byte += len(raw) + 1
+            require(observed == expected and seen == entry["counts"].get("blocks", 0)
+                    and outline.digest() == projected.digest() and xml.digest() == body.digest()
+                    and view.hexdigest() == entry["view_sha256"], "USLM source audit failed " + name)
+            results.append(dict(member=name, blocks=seen, body_nonspace_sha256=body.hexdigest(),
+                                outline_sha256=outline.hexdigest()))
+    return {"schema": "legal-uscode-uslm-independent-audit/v1", "archive_sha256": archive_sha256,
+            "manifest_sha256": manifest_sha256, "members": results, "expat": expat.EXPAT_VERSION,
+            "blocks": sum(m["blocks"] for m in results), **_AUTHORITY}
+
+
+def reopen_partitions(release_path, source_inventory, assignments, *, inventory_sha256,
+                      partition_sha256):
+    """Reopen the authors' declared source census and frozen split. No resplit."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_source_partitions as split
+    from ...optimizers.logic_theorem_optimizer import autoencoder_uscode_import as importer
+    from ...optimizers.logic_theorem_optimizer import autoencoder_uscode_inventory as census
+
+    frozen = census.load_uscode_source_inventory(source_inventory, expected_sha256=inventory_sha256)
+    assignments = split.load_source_partitions(assignments, inventory=frozen,
+                                               expected_sha256=partition_sha256)
+    spec = frozen.to_dict()["release"]
+    require(spec["repo_id"] == "justicedao/ipfs_uscode", "different source release")
+    manifest = release_path / "manifest.json"
+    release = importer.load_uscode_release(
+        {"path": str(manifest), **spec["manifest"]}, repo_id=spec["repo_id"],
+        revision=spec["revision"])
+    require(release.release_id == spec["release_id"] and release.release_point == spec["release_point"]
+            and release.source_revision == spec["source_revision"], "source census does not bind release")
+    return release, assignments
+
+
+def _verified_documents(release, partitions, release_path):
+    """Use the existing physical reader, then recheck every frozen row identity."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_uscode_import as importer
+
+    root = release_path.resolve(strict=True)
+    paths = {release.manifest_reference["sha256"]: root/"manifest.json"}
+    for item in release.corpus_shards:
+        path = (root/item.relative_path).resolve(strict=True)
+        require(path.is_relative_to(root), "release shard outside corpus directory")
+        paths[item.sha256] = path
+    frozen = partitions.inventory.to_dict()
+    require(frozen["release"]["release_id"] == release.release_id, "different frozen release")
+    count = 0
+    for shard, artifact in zip(frozen["shards"], release.corpus_shards, strict=True):
+        require(shard["status"] == "verified" and shard["artifact"]["sha256"] == artifact.sha256
+                and shard["artifact"]["relative_path"] == artifact.relative_path,
+                "unverified or changed census shard")
+        opened = importer.read_corpus_shard(release, artifact.relative_path,
+                                            resolver=lambda reference: paths[reference["sha256"]])
+        require(opened.complete and len(opened.records) == opened.rows_scanned == artifact.row_count,
+                "all published rows must be available")
+        for record, expected in zip(opened.records, shard["rows"], strict=True):
+            meta = expected["metadata"]
+            require(record.entry_cid == expected["entry_cid"] and record.row_index == expected["row_index"]
+                    and record.text_sha256 == meta["text_sha256"]
+                    and record.record_sha256 == meta["record_sha256"]
+                    and record.document_id == meta["canonical_identity"]["document_id"]
+                    and expected["status"] == "ready_published_text", "physical source binding differs")
+            count += 1
+            yield record, dict(partitions.binding_for(record.entry_cid))
+    require(count == partitions.verification_summary()["physical_row_count"], "incomplete recheck")
+
+
+def _without_space(text):
+    return "".join(text.split())
+
+
+def _without_citations(row):
+    # A diagnostic comparison only. Omitted text never becomes decoder input.
+    keep, end = [], 0
+    for tag, _, _, left, right in row["links"]:
+        if tag != "ref":
+            continue
+        if left is None or left < end:
+            return None
+        keep.append(row["text"][end:left])
+        end = right
+    return "".join(keep) + row["text"][end:] if end else None
+
+
+def _match_block(row, candidates):
+    """Map *only* a unique exact literal to a physical Parquet parent."""
+    from . import legal_parent_text_views as parent
+
+    if not row["text"]:
+        return {"result": "blank"}
+    if not candidates:
+        return {"result": "no_section_candidate"}
+    if row["status_in_path"]:
+        return {"result": "xml_status_in_path"}
+    single = None
+    for doc, _fold, binding in candidates:
+        try:
+            spans = parent._ranges(doc.text, row["text"], parent.DEFAULT_LIMITS["max_occurrences"])
+        except parent.ParentTextViewsError:
+            return {"result": "occurrence_capacity"}
+        if len(spans) > 1 or (spans and single is not None):
+            return {"result": "repeated_literal"}
+        if spans:
+            single = doc, binding, spans[0]
+    if single:
+        doc, binding, (left, right) = single
+        if ((left and doc.text[left-1].isalnum() and doc.text[left].isalnum())
+                or (right < len(doc.text) and doc.text[right].isalnum() and doc.text[right-1].isalnum())):
+            return {"result": "inside_word"}
+        pos = parent._byte_positions(doc.text, [left, right])
+        return {"result": "unique_literal", "parent": binding["entry_cid"],
+                "split": binding["split"], "char_span": [left, right], "utf8_span": [pos[left], pos[right]]}
+    folded = _without_space(row["text"])
+    if any(folded in value for _, value, _ in candidates):
+        return {"result": "only_after_removing_whitespace"}
+    no_refs = _without_citations(row)
+    if no_refs is not None:
+        probe = _without_space(no_refs)
+        if len(probe) >= 24 and any(probe in value for _, value, _ in candidates):
+            return {"result": "only_after_removing_whitespace_and_citations"}
+    return {"result": "text_mismatch"}
+
+
+def _section_key(name, row):
+    from ...processors.legal_data.uscode_identity import normalize_section_token, IdentityParseError
+
+    if row["type"] != "section" or not row["value"]:
+        return None
+    try:
+        return name[3:-4].lstrip("0").lower(), normalize_section_token(row["value"])
+    except IdentityParseError:
+        return None
+
+
+def crosswalk(out: Path, *, directory: Path, manifest_sha256: str, release, partitions,
+              release_path: Path):
+    """Bridge existing release/split readers to USLM. Match status is not authority."""
+    from collections import defaultdict
+
+    inventory = open_inventory(directory, manifest_sha256=manifest_sha256)
+    require("us/pl/" + inventory["release"].replace("-", "/") == release.release_point,
+            "edition mismatch")
+    out.mkdir(parents=True, exist_ok=False)
+    totals, documents, owners = Counter(), defaultdict(list), {}
+    used, sections, nodes = set(), set(), Counter()
+    for doc, binding in _verified_documents(release, partitions, release_path):
+        documents[(doc.title, doc.section)].append((doc, _without_space(doc.text), binding))
+        totals["source_rows"] += 1
+    entries = []
+    with (out/"parents.jsonl").open("xb") as parent_file:
+        for candidates in documents.values():
+            for record, _, binding in candidates:
+                parent_file.write(wire({**binding, "legal_id": record.legal_id,
+                    "title": record.title, "section": record.section,
+                    "record_sha256": record.record_sha256, "text_sha256": record.text_sha256,
+                    "source_file": record.shard.relative_path, "row_index": record.row_index}))
+    for entry in inventory["members"]:
+        name = entry["member"]
+        owners.clear()
+        file = out/(name+".jsonl")
+        counts = Counter()
+        with file.open("xb") as target:
+            for row in rows(directory, entry):
+                if "supplement" in row:
+                    continue
+                if "block" not in row:
+                    if row.get("identifier"):
+                        nodes[row["identifier"]] += 1
+                    if row["type"] == "section":
+                        key = _section_key(name, row)
+                        owners[row["node"]] = key
+                        sections.add(key)
+                        num = len(documents.get(key, ()))
+                        counts["sections"] += 1
+                        counts["section_keys:" + ("multiple" if num > 1 else str(num))] += 1
+                    continue
+                candidates = documents.get(owners.get(row["owner"]), ())
+                result = _match_block(row, candidates)
+                if result.get("parent"):
+                    used.add(result["parent"])
+                    counts["exact:" + result["split"]] += 1
+                counts["blocks"] += 1
+                counts["match:" + result["result"]] += 1
+                target.write(wire({"block": row["block"], "sha256": row["sha256"],
+                                   "section_candidates": len(candidates), **result}))
+        require(counts["blocks"] == entry["counts"].get("blocks", 0), "incomplete crosswalk")
+        entries.append({"member": name, "sha256": file_sha(file), "counts": counts})
+        totals.update(counts)
+    totals["unique_linked_parents"] = len(used)
+    totals["source_rows_without_literal_join"] = totals["source_rows"] - len(used)
+    totals["source_rows_without_section"] = sum(len(v) for k, v in documents.items() if k not in sections)
+    totals["distinct_identifiers"] = len(nodes)
+    totals["repeated_identifiers"] = sum(n > 1 for n in nodes.values())
+    summary = {"schema": "legal-uslm-physical-crosswalk/v1", "counts": totals,
+               "producer_sha256": file_sha(Path(__file__)), "inventory_sha256": manifest_sha256,
+               "release_id": release.release_id, "parents_sha256": file_sha(out/"parents.jsonl"),
+               "splits": partitions.verification_summary(), "current_physical_rows_rechecked": True,
+               "members": entries, "meaning_links_established": False,
+               "statutory_training_qualified": False, **_AUTHORITY}
+    (out/"manifest.json").write_bytes(wire(summary))
+    return summary
+
+
+def joined_contexts(directory: Path, entry: dict, out: Path, link_entry: dict):
+    name = entry["member"]
+    require(link_entry["member"] == name, "mismatched crosswalk member")
+    with (out/(name + ".jsonl")).open("rb") as source:
+        require(hashlib.file_digest(source, "sha256").hexdigest() == link_entry["sha256"],
+                "crosswalk digest mismatch")
+        source.seek(0)
+        for ctx, line in zip(contexts(directory, entry), source, strict=True):
+            link = json.loads(line)
+            require((link["block"], link["sha256"]) == (ctx.row["block"], ctx.row["sha256"]),
+                    "wrong physical block")
+            yield ctx, link
+
+
+def open_crosswalk(out: Path, *, inventory_sha256: str, crosswalk_sha256: str):
+    raw = (out/"manifest.json").read_bytes()
+    require(sha(raw) == crosswalk_sha256, "crosswalk manifest mismatch")
+    report = json.loads(raw)
+    require(report["schema"] == "legal-uslm-physical-crosswalk/v1"
+            and report["inventory_sha256"] == inventory_sha256
+            and file_sha(out/"parents.jsonl") == report["parents_sha256"]
+            and tuple(m["member"] for m in report["members"]) == member_names()
+            and all(report[k] is False for k in _AUTHORITY)
+            and report["meaning_links_established"] is False
+            and report["statutory_training_qualified"] is False,
+            "incompatible source crosswalk")
+    return report
+
+
+def _attachments(directory, entry):
+    """Index potential inherited lead-ins and trailing conditions, including future rows."""
+    from collections import defaultdict
+    by_node = defaultdict(list)
+    for row in rows(directory, entry):
+        if "block" in row and (row["container"] in ("chapeau", "continuation", "proviso")
+                               or row["part"] in ("chapeau", "continuation", "proviso")):
+            by_node[row["node"]].append(row["block"])
+    return by_node
+
+
+def _candidates(ctx: Context, revision: str, attachments):
+    from . import legal_parent_sentence_candidates as boundary
+    from . import legal_source_representability as legal
+    from ...optimizers.logic_theorem_optimizer.legal_ir_eval_splits import legal_ir_split_source_fingerprint
+
+    row = ctx.row
+    text = row["text"]
+    related = [block for node in ctx.path for block in attachments.get(node["node"], ())
+               if block != row["block"]]
+    reasons = []
+    if related:
+        reasons.append("surrounding_list_or_qualification")
+    if row["container"] not in ("content", "p") or row["part"] not in ("content", "p"):
+        reasons.append("structured_fragment")
+    if row["flags"] or row["links"]:
+        reasons.append("markup_or_references")
+    if row["status_in_path"] or not row["owner"]:
+        reasons.append("status_or_owner")
+    result = {"block": row["block"], "sha256": row["sha256"], "related": related,
+              "context": reasons, "parts": [], "boundary_errors": []}
+    if not text.strip():
+        result["blank"] = True
+        return result
+    bounds = boundary.DEFAULT_LIMITS
+    try:
+        _, cuts, errors = boundary._scan(text, bounds["max_boundary_observations"],
+                                         {"count": 0, "bytes": 0}, bounds)
+        portions = boundary._partition(text, cuts, errors)
+        result["boundary_errors"] = sorted({issue["code"] for issue in errors})
+    except boundary.ParentSentenceCandidatesError as exc:
+        portions = [(0, len(text), "unresolved_fragment")]
+        result["boundary_errors"] = [str(exc)]
+    for lo, hi, kind in portions:
+        segment = {"range": [lo, hi], "kind": kind}
+        result["parts"].append(segment)
+        if kind == "raw_whitespace_gap":
+            continue
+        segment["fingerprint"] = legal_ir_split_source_fingerprint(text[lo:hi], metadata={})[0]
+        try:
+            unit = legal.bind_source_unit(text, document_id=ctx.key, document_revision=revision,
+                    occurrence_id=f"{ctx.key}:{lo}", char_start=lo, char_end=hi, region_kind="codified_body")
+            report = legal.propose_source_representability(
+                unit, text, requires_context_resolution=bool(reasons or kind == "unresolved_fragment"))
+        except legal.RepresentabilityError as exc:
+            segment.update(error=str(exc), disposition="representability_bound_or_error")
+            continue
+        segment.update(proposal=report["proposal_sha256"], unit=unit["unit_sha256"],
+                       labels=report["labels"], disposition=report["disposition"],
+                       dependencies=report["context"]["reasons"],
+                       blockers=report["selected_flat_profile_blockers"],
+                       cues=[[cue["label"], cue["source_char_start"], cue["source_char_end"]]
+                             for cue in report["evidence"] if cue["basis"] == "lexical_cue"])
+    return result
+
+
+def _route_counts(record, link):
+    counts = Counter(blocks=1)
+    if record.get("blank"):
+        counts["blank"] += 1
+    if record["boundary_errors"]:
+        counts["uncertain_boundary_blocks"] += 1
+    if record["related"]:
+        counts["blocks_with_potential_attachments"] += 1
+    for part in record["parts"]:
+        lo, hi = part["range"]
+        counts["chars"] += hi - lo
+        counts["kind:" + part["kind"]] += 1
+        if part["kind"] != "raw_whitespace_gap":
+            counts["candidates"] += 1
+            counts["partition:" + link.get("split", "unbound")] += 1
+            counts["route:" + part["disposition"]] += 1
+            counts.update("label:" + label for label in part.get("labels", ()))
+            counts.update("blocker:" + code for code in part.get("blockers", ()))
+            counts.update("dependency:" + code for code in part.get("dependencies", ()))
+    return counts
+
+
+def route_blocks(directory: Path, crosswalk: Path, *, inventory_sha256: str, crosswalk_sha256: str,
+                 out: Path, progress=None):
+    """Full census. Store coordinates, not a second text copy or a set of gold parses."""
+    from . import legal_parent_sentence_candidates as boundary
+    from . import legal_source_representability as legal
+    from ...optimizers.logic_theorem_optimizer import legal_ir_eval_splits as split
+
+    inventory = open_inventory(directory, manifest_sha256=inventory_sha256)
+    links = open_crosswalk(crosswalk, inventory_sha256=inventory_sha256,
+                           crosswalk_sha256=crosswalk_sha256)
+    header = {"schema": "legal-uslm-source-routes/v1", "inventory_sha256": inventory_sha256,
+              "crosswalk_sha256": crosswalk_sha256, "owner_sha256": file_sha(Path(__file__)),
+              "dependencies": {m.__name__: file_sha(Path(m.__file__))
+                               for m in (boundary, legal, legal.preflight, split)},
+              "policy": boundary.POLICY, "profile": legal.SCHEMA,
+              "scope": "body_candidates_only", "source_meaning_established": False,
+              "review_required_for_computation": False, **_AUTHORITY}
+    out.mkdir(parents=True, exist_ok=False)
+    totals, entries = Counter(), []
+    for entry, le in zip(inventory["members"], links["members"], strict=True):
+        name = entry["member"]
+        shard, counts = out/(name + ".jsonl"), Counter()
+        attachments = _attachments(directory, entry)
+        with shard.open("xb") as f:
+            for ctx, link in joined_contexts(directory, entry, crosswalk, le):
+                record = _candidates(ctx, inventory["archive_sha256"], attachments)
+                tally = _route_counts(record, link)
+                if record.get("blank"):
+                    tally["chars"] += len(ctx.row["text"])
+                require(tally["chars"] == len(ctx.row["text"]), "incomplete block partition")
+                totals.update(tally)
+                counts.update(tally)
+                f.write(wire(record))
+        require(all(counts[k] == entry["counts"].get(k, 0) for k in ("blocks", "blank", "chars")),
+                "source denominator mismatch")
+        entries.append({"member": name, "sha256": file_sha(shard), "counts": counts})
+        if progress is not None:
+            progress(name, totals["blocks"], totals["candidates"])
+    report = {**header, "counts": totals, "members": entries}
+    with (out/"manifest.json").open("xb") as f:
+        f.write(wire(report))
+    return report
+
+
+def routed_contexts(directory: Path, crosswalk: Path, routes: Path, *,
+                    inventory_sha256: str, crosswalk_sha256: str, routes_sha256: str):
+    inventory = open_inventory(directory, manifest_sha256=inventory_sha256)
+    links = open_crosswalk(crosswalk, inventory_sha256=inventory_sha256,
+                           crosswalk_sha256=crosswalk_sha256)
+    raw = (routes/"manifest.json").read_bytes()
+    require(sha(raw) == routes_sha256, "route manifest mismatch")
+    report = json.loads(raw)
+    require(report["schema"] == "legal-uslm-source-routes/v1"
+            and report["inventory_sha256"] == inventory_sha256
+            and report["crosswalk_sha256"] == crosswalk_sha256
+            and all(report[k] is False for k in _AUTHORITY), "incompatible route identity")
+    for entry, le, re_ in zip(inventory["members"], links["members"], report["members"], strict=True):
+        name = entry["member"]
+        require(re_["member"] == name, "route member mismatch")
+        with (routes/(name + ".jsonl")).open("rb") as f:
+            require(hashlib.file_digest(f, "sha256").hexdigest() == re_["sha256"], "route shard mismatch")
+            f.seek(0)
+            for (ctx, link), line in zip(joined_contexts(directory, entry, crosswalk, le), f, strict=True):
+                record = json.loads(line)
+                require((record["block"], record["sha256"]) == (ctx.row["block"], ctx.row["sha256"]),
+                        "route block mismatch")
+                yield ctx, link, record
