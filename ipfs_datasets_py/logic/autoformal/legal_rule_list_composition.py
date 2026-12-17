@@ -1,10 +1,10 @@
 """Source-bound composition of explicitly declared independent legal clauses.
 
-This is output plumbing for a future segmenter, not a segmenter or a semantic
-parser. Each declared clause supplies exactly one rule and explicit copied-atom
-coordinates. Source order and repeated rule occurrences survive canonical rule
-sorting through a bijective occurrence ledger. No qualifier normalization,
-cross-clause inheritance, shared scope, or nested scope is inferred.
+Each declared clause supplies one rule. The typed effective-event profile
+replays raw source-span predictions with the existing calendar adapter.
+Source order and repeated occurrences survive canonical sorting through a
+bijective occurrence ledger. The caller supplies the clause boundaries and
+independent scope.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from ..legal_ir import canonical_contracts as contracts
 
 SCHEMA = "legal-source-rule-list-composition/v1"
 PLAN_SCHEMA = "legal-flat-clause-source-plan/v1"
+EFFECTIVE_EVENT_PROFILE = "legal-rule-list-typed-effective-event/v1"
 MAX_RULES = 64
 MAX_SOURCE_BYTES = 1_000_000
 MAX_CLAUSE_CHARACTERS = 16_384
@@ -181,18 +182,39 @@ def _attachments(source, clause, rule, attachments):
     return result
 
 
-def compose_rule_list(source_plan, clause_predictions, *, expected_plan_sha256):
-    """Compose every declared clause exactly once; keep occurrence identity."""
+def _effective_event_pins(adapter):
+    path = Path(adapter.__file__).resolve()
+    return calendar._effective_producer_pins() | {str(path): hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def compose_rule_list(source_plan, clause_predictions, *, expected_plan_sha256, profile=None):
+    """Compose one prediction per clause in source order.
+
+    The default accepts caller-attached rules. EFFECTIVE_EVENT_PROFILE accepts
+    the raw single-clause span rows and validates each controlled source
+    clause before pairing it with the full document.
+    """
+    _require(profile in (None, EFFECTIVE_EVENT_PROFILE), "unsupported rule-list composition profile")
     plan = validate_source_plan(source_plan, expected_plan_sha256=expected_plan_sha256)
     _require(type(clause_predictions) is list and len(clause_predictions) == plan["clause_count"],
         "complete one-prediction-per-clause inventory required; dropping rules is forbidden")
+    adapter = None
+    if profile == EFFECTIVE_EVENT_PROFILE:
+        from ...optimizers.logic_theorem_optimizer import legal_span_effective_event as adapter
+
+        typed_pins = _effective_event_pins(adapter)
+        span_pins = adapter.span._implementation()
     rules, ledger = [], []
     for ordinal, (clause, prediction) in enumerate(zip(plan["clauses"], clause_predictions)):
-        _closed(prediction, {"clause_id", "clause_source_sha256", "rule", "attachments", "scope"}, "clause prediction")
-        _require(prediction["clause_id"] == clause["clause_id"] and prediction["clause_source_sha256"] == clause["source_sha256"],
-            "ordered exact clause identity and source hash required")
-        _scope(prediction["scope"])
-        rule = _rule(prediction["rule"])
+        if adapter is None:
+            _closed(prediction, {"clause_id", "clause_source_sha256", "rule", "attachments", "scope"}, "clause prediction")
+            _require(prediction["clause_id"] == clause["clause_id"] and prediction["clause_source_sha256"] == clause["source_sha256"],
+                "ordered exact clause identity and source hash required")
+            _scope(prediction["scope"])
+            rule = _rule(prediction["rule"])
+        else:
+            prediction = _attach_prediction(clause, prediction, clause["scope"], adapter=adapter)
+            rule = prediction["rule"]
         pointers = _attachments(plan["source"], clause, rule, prediction["attachments"])
         rules.append(rule)
         ledger.append({"occurrence_id": clause["clause_id"], "source_ordinal": ordinal,
@@ -219,13 +241,23 @@ def compose_rule_list(source_plan, clause_predictions, *, expected_plan_sha256):
         "source_order_preserved_in_ledger": True, "duplicate_rule_occurrences_preserved": True,
         "canonical_order_is_not_source_order": permutation != list(range(len(rules))),
         "qualifier_normalization_performed": False, "producer_pins": producer_pins(), **FALSE}
+    if adapter is not None:
+        source = plan["source"]
+        declared, evidence = calendar._effective_source_candidate(source["source_text"], source["candidate_id"])
+        _require(canonical == declared["canonical_ir"] and permutation == evidence["canonical_to_source_statement_index"],
+            "composed rules differ from the complete ordered controlled document")
+        _require(_effective_event_pins(adapter) == typed_pins and adapter.span._implementation() == span_pins,
+            "typed composition producer changed during replay")
+        value.update(profile=profile, producer_pins=value["producer_pins"] | typed_pins,
+                     span_validator_implementation=span_pins)
     value["composition_sha256"] = digest(value)
     return json.loads(_wire(value))
 
 
 def validate_composition(composition, *, expected_plan_sha256):
     _require(type(composition) is dict, "composition object required")
-    restored = compose_rule_list(composition["source_plan"], composition["clause_predictions"], expected_plan_sha256=expected_plan_sha256)
+    restored = compose_rule_list(composition["source_plan"], composition["clause_predictions"],
+        expected_plan_sha256=expected_plan_sha256, profile=composition.get("profile"))
     _require(_wire(restored) == _wire(composition), "composition rule coverage, order, attachments or hashes changed")
     return restored
 
@@ -269,6 +301,12 @@ def attach_span_prediction(source_plan, clause_id, prediction, *, scope, expecte
     clauses = [row for row in plan["clauses"] if row["clause_id"] == clause_id]
     _require(len(clauses) == 1, "clause must belong to committed source inventory")
     clause = clauses[0]
+    attached = _attach_prediction(clause, prediction, scope)
+    _attachments(plan["source"], clause, attached["rule"], attached["attachments"])
+    return attached
+
+
+def _attach_prediction(clause, prediction, scope, *, adapter=None):
     _require(type(prediction) is dict and prediction.get("status") == "decoded"
         and prediction.get("source_sha256") == clause["source_sha256"]
         and prediction.get("target_access") is False and prediction.get("teacher_forcing") is False,
@@ -276,11 +314,22 @@ def attach_span_prediction(source_plan, clause_id, prediction, *, scope, expecte
     ir = prediction["canonical_ir"]
     _closed(ir, {"rules"}, "single-clause IR")
     _require(type(ir["rules"]) is list and len(ir["rules"]) == 1, "single-clause decoder must supply exactly one rule")
-    rule = _rule(ir["rules"][0])
+    if adapter is None:
+        rule = _rule(ir["rules"][0])
+    else:
+        expanded = adapter.expand_prediction(clause["source_text"], prediction)
+        _require(expanded["status"] == "decoded",
+            "typed clause prediction refused: " + (expanded.get("detail") or expanded["reason"] or "incomplete"))
+        rule = expanded["canonical_ir"]["rules"][0]
     facets = prediction["span_diagnostics"]["facets"]
     _closed(facets, SPAN_FIELDS, "complete single-clause span diagnostics")
     attachments = {}
     for field in SPAN_FIELDS:
+        if adapter is not None and field == "temporal":
+            attachments[field] = [
+                {key: clause["char_start"] + item[key] for key in ("char_start", "char_end")}
+                for item in expanded["temporal_attachments"]]
+            continue
         atoms = rule[field] if field in QUALIFIERS else ([rule[field]] if rule[field] else [])
         _require(len(atoms) <= 1, "inherited span receipt supports at most one atom per facet")
         record = facets[field]
@@ -294,11 +343,10 @@ def attach_span_prediction(source_plan, clause_id, prediction, *, scope, expecte
             _require(record.get("char_start") is None and record.get("char_end") is None and record.get("text") is None,
                 "absent facet reports a source span")
             attachments[field] = []
-    _attachments(plan["source"], clause, rule, attachments)
-    return {"clause_id": clause_id, "clause_source_sha256": clause["source_sha256"], "rule": rule,
+    return {"clause_id": clause["clause_id"], "clause_source_sha256": clause["source_sha256"], "rule": rule,
         "attachments": attachments, "scope": json.loads(_wire(scope))}
 
 
 __all__ = ["prepare_source_plan", "validate_source_plan", "compose_rule_list", "validate_composition",
     "reconstruct_source_rule_list", "calendar_candidate", "prepare_calendar_composition", "attach_span_prediction",
-    "producer_pins", "digest", "text_sha256", "FLAT_SCOPE", "SCHEMA", "PLAN_SCHEMA"]
+    "producer_pins", "digest", "text_sha256", "FLAT_SCOPE", "SCHEMA", "PLAN_SCHEMA", "EFFECTIVE_EVENT_PROFILE"]

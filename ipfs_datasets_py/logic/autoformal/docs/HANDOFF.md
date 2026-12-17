@@ -1,5 +1,31 @@
 # Current handoff
 
+## Compose multiple independent calendar rules
+
+Use the [existing rule-list composer](../legal_rule_list_composition.py)
+with `profile=EFFECTIVE_EVENT_PROFILE` and a committed source plan.
+Supply one raw source-span prediction per declared clause, in source
+order. Each prediction copies its complete effective-date and event
+clause as a single span. The composer checks the original span receipt
+and keeps both expanded temporal pointers in document coordinates. It
+then checks the full controlled source against the predicted rule list
+and its occurrence order. Any abstention, missing clause, wrong source
+hash, or misattached prediction prevents document composition.
+
+Pass the composition to `calendar_candidate` and the complete
+interpretation to the existing calendar gate. Conditions, waivers,
+action phrases, dates, and event spans remain attached to their own
+rule. Compiled-only readback yields canonical order. Recover original
+rule order with the separately checked occurrence ledger and keep
+original source bytes for exact wording.
+
+The [two-rule comparison](TRAINING_HISTORY.md#composing-calendar-rules-with-frozen-weights)
+used explicitly declared controlled `Norm:` line boundaries and two
+frozen encoders. Scoped, nested, and shared qualifiers require a
+different interpretation path. The ordinary suite passed 297 cases
+with 12 native cases skipped, and all 10 cases in the pinned Lean
+selection passed locally, including the new two-rule readback.
+
 ## Qualify a rule with an event-triggered deadline
 
 The existing [qualified decoder checker](../../../../scripts/ops/legal_ir/check_legal_qualified_decoder_outputs.py)

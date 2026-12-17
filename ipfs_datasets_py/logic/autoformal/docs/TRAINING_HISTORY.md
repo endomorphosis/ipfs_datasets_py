@@ -1,5 +1,44 @@
 # Training and experiment history
 
+## Composing calendar rules with frozen weights
+
+Compared each frozen width-48 encoder with and without its existing
+qualifier overlay on 16 new fictional two-rule documents. Eight
+matched pairs exchange a condition, exception, or modality between
+rules while retaining the same values. Each rule is supplied as a
+separate controlled line. The clause text was disjoint from retained
+training and evaluation text after case and whitespace normalization.
+The fit checkpoints, length-shaped modality heads, and protected
+span outputs were fixed. Predictions, compilation, and artifact-only
+readback were frozen before the separately authored labels were opened.
+
+| Measurement | Seed 1729, frozen → overlay | Seed 1733, frozen → overlay |
+| --- | ---: | ---: |
+| Exact individual rules | 0 → 14 / 32 | 0 → 17 / 32 |
+| Whole documents exact with Lean and readback | 0 → 3 / 16 | 0 → 5 / 16 |
+| Matched pairs with both documents verified | 0 → 0 / 8 | 0 → 2 / 8 |
+| All-attempt normalized character edit loss | 1.000 → 0.839 | 1.000 → 0.730 |
+
+All direct whole-document inputs abstained under the single-rule
+adapter. With declared clause boundaries, Lean 4.34.1 checked 16 rule
+occurrences in eight distinct documents. Their compiled-only output
+matched every normalized typed reference. Character edit loss compares
+reconstructed prose in source occurrence order, using the occurrence
+ledger. Each abstention costs one. Lean refused the same three-byte
+`rfl` term for a condition reassignment and an exception reassignment
+using two of the completed matched pairs. The model still abstained
+on 13 and 11 documents, respectively.
+
+The original flat path reproduced two failures: the combined temporal
+span could not pass typed calendar replay, and the already expanded
+atoms exceeded the flat composer's bound. The first post-build
+observer mistakenly required forced process-tree termination for a
+successful natural exit. The corrected observer reused the saved
+successful build. The first scorer stopped on the pair member's record
+shape. The corrected scorer reused the same predictions and labels.
+This is a frozen-weight engineering comparison on controlled prose.
+[Exact experiment and Lean evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/effective-event-document-composition-9rh9orr8/HANDOFF-two-rule-frozen-composition.json)
+
 ## Copying complete conditions and exceptions
 
 Kept the two 31,559-parameter encoders and their checked modality heads

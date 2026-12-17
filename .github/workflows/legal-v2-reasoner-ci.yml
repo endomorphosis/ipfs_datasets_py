@@ -591,6 +591,7 @@ jobs:
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_cold_cache_proof_policy_same_obligation_and_rendered_length \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_audit_checks_complete_generated_registry \
           tests/unit/logic/autoformal/test_legal_canonical_calendar.py::test_real_lake_roundtrips_phrasal_qualifiers_from_compiled_calendar_only \
+          tests/unit/logic/autoformal/test_legal_rule_list_composition.py::test_real_lake_recovers_each_composed_effective_event_rule_from_compiled_artifacts \
           --basetemp=native-lean-cases \
           -v --tb=short --junitxml=native-lean-v3-junit.xml
         python - <<'NATIVE_LEAN_V3_JUNIT'
@@ -598,6 +599,7 @@ jobs:
         import xml.etree.ElementTree as ET
 
         calendar_case = "test_real_lake_roundtrips_phrasal_qualifiers_from_compiled_calendar_only"
+        composition_case = "test_real_lake_recovers_each_composed_effective_event_rule_from_compiled_artifacts"
         expected = Counter({
             "test_lean_native_v2_expected_type_and_dependency_policy": 1,
             "test_lean_native_v3_proof_cache_round_trip_and_exact_reuse_context": 1,
@@ -608,12 +610,11 @@ jobs:
             "test_lean_native_cold_cache_proof_policy_same_obligation_and_rendered_length": 1,
             "test_lean_native_audit_checks_complete_generated_registry": 1,
             calendar_case: 1,
+            composition_case: 1,
         })
-        expected_class = {
-            name: ("tests.unit.logic.autoformal.test_legal_canonical_calendar" if name == calendar_case
-                   else "tests.integration.logic.backends.test_kernel_backends")
-            for name in expected
-        }
+        expected_class = dict.fromkeys(expected, "tests.integration.logic.backends.test_kernel_backends")
+        expected_class[calendar_case] = "tests.unit.logic.autoformal.test_legal_canonical_calendar"
+        expected_class[composition_case] = "tests.unit.logic.autoformal.test_legal_rule_list_composition"
         root = ET.parse("native-lean-v3-junit.xml").getroot()
         cases = list(root.iter("testcase"))
         if (len(cases) != sum(expected.values())
@@ -766,6 +767,8 @@ jobs:
           tests/unit/logic/autoformal/test_legal_canonical_calendar.py::test_effective_calendar_keeps_legacy_atomic_bindings_for_phrasal_qualifiers \
           tests/unit/logic/autoformal/test_legal_canonical_calendar.py::test_effective_calendar_refuses_unbound_phrasal_qualifier_declarations \
           tests/unit/logic/autoformal/test_legal_canonical_calendar.py::test_effective_calendar_checks_phrasal_qualifiers_against_their_own_statement \
+          tests/unit/logic/autoformal/test_legal_rule_list_composition.py \
+          --deselect tests/unit/logic/autoformal/test_legal_rule_list_composition.py::test_real_lake_recovers_each_composed_effective_event_rule_from_compiled_artifacts \
           tests/unit/logic/legal_ir/test_canonical_explicit_qualifiers.py \
           tests/unit/logic/legal_ir/test_canonical_source_grounding.py \
           tests/unit/logic/test_deontic_ir.py \
