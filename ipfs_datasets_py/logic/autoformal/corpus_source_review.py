@@ -940,7 +940,10 @@ def _olrc_selection_label(source_version_cid, selection):
 def _olrc_main_section(document):
     """Return the literal title and section of a main USLM section anchor."""
     provision = document["provision"]
-    match = re.fullmatch(r"/us/usc/t([1-9][0-9]?)/s([0-9][A-Za-z0-9-]*)", provision["identifier"] or "")
+    match = re.fullmatch(
+        r"/us/usc/t([1-9][0-9]?)/s([0-9][A-Za-z0-9-]*(?:–[A-Za-z0-9][A-Za-z0-9-]*)*)",
+        provision["identifier"] or "",
+    )
     if (match is None or provision["context"] != "main"
             or provision.get("section_start_byte") != document["xml_start_byte"]
             or document["member"].lower() != f"usc{int(match[1]):02d}.xml"):

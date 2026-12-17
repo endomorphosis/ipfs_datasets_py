@@ -1,5 +1,22 @@
 # Current handoff
 
+## Preserve literal section identifiers in official XML
+
+Official USLM physical replay keeps an internal en dash in the section
+identifier. The signed law-row check compares its literal ID with the
+original XML anchor. A fictional signed V4 fixture retained both dash
+spellings through reopen and rejected swapping their law-row identities.
+
+The measured 119-102 roster now plans 50,181 main-section occurrences.
+The new plan retains every occurrence from the previous plan and adds
+4,177 literal en-dash occurrences. A disjoint supplement produced 149
+documents and 1,203 paired spans in its first 48 batches. An independent
+replay of the retained archive also recovered both operative ranges of
+the literal section `742j–2`. The old run remains resumable with 640
+verified batches and 5,740 distinct source documents.
+
+[Exact-identity implementation and preparation results](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-literal-identities-integration-JKuAC8i6/CLOSED-literal-official-section-identity.json)
+
 ## Learn from a localized Lean proof rejection
 
 Fresh proof-policy training can explicitly assign zero reward to a

@@ -208,6 +208,14 @@ The first 256 completed V3 batches contain 2,378 distinct source documents,
 
 [Measured reconstruction of the failing batch](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uslm-measured-span-plan-DW2bZjjP/CLOSED-span-aware-official-release-plan.json)
 
+The literal-ID successor keeps the two exact spellings of a section ID
+distinct when the archive contains an en dash and an ASCII hyphen.
+Its measured plan covers 50,181 main-section occurrences, including
+4,177 added to the earlier measured plan. The earlier run's first 640
+batches remain verified under the earlier producer and plan pins.
+
+[Literal-ID plan and independently reopened source artifacts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-literal-identities-integration-JKuAC8i6/CLOSED-literal-official-section-identity.json)
+
 For release 119-102 the original V2 plan covered 46,129 of 60,444 main-section
 occurrences in 4,614 batches. The report retains 10,128 incomplete
 structural selections and 4,187 structurally complete occurrences with

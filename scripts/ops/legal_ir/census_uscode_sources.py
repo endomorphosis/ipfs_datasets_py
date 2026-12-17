@@ -273,7 +273,10 @@ def _build_olrc_batch_plan(inventory):
                     "provision": anchor, "xml_start_byte": start, "member": name,
                 })
                 literal_id = f"usc:us:{title}:{section}"
-                canonical_id = uscode_identity.parse_legal_id(literal_id, strict_qualifiers=True).legal_id
+                # The citation parser folds an en dash into an ASCII hyphen.
+                # Two archive occurrences can differ by that exact character.
+                canonical_id = (literal_id if "–" in section else
+                                uscode_identity.parse_legal_id(literal_id, strict_qualifiers=True).legal_id)
                 physical_ids[canonical_id] += 1
             except (corpus_source_review.contracts.CorpusContractError, uscode_identity.UscodeIdentityError):
                 pass

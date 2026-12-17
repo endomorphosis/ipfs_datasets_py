@@ -1201,7 +1201,7 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
             "start_utf8": selector["utf8_byte_start"], "end_utf8": selector["utf8_byte_end"]}
 
 
-def _olrc_physical_selector(unit, source, law, replay, selected, identity_owner):
+def _olrc_physical_selector(unit, source, law, replay, selected):
     """Join one signed source occurrence to its exact archived USLM child."""
     document = replay["documents"][selected["document_index"]]
     version, occurrence = unit["source_version"], unit["occurrence"]
@@ -1209,13 +1209,7 @@ def _olrc_physical_selector(unit, source, law, replay, selected, identity_owner)
         title, section = _olrc_source_review._olrc_main_section(document)
     except _joined_owner_contracts_v1.CorpusContractError as error:
         raise ReleaseCoordinatorError("exact main USLM section and archive member identity required") from error
-    canonical_id = f"usc:us:{title}:{section}"
-    try:
-        reviewed_id = identity_owner.parse_legal_id(canonical_id, strict_qualifiers=True)
-        physical_id = identity_owner.parse_legal_id(law["legal_id"], strict_qualifiers=True)
-    except identity_owner.UscodeIdentityError as error:
-        raise ReleaseCoordinatorError("invalid USLM section or physical law row identity") from error
-    _need(reviewed_id == physical_id, "USLM section differs from the physical law row")
+    _need(law["legal_id"] == f"usc:us:{title}:{section}", "USLM section differs from the physical law row")
     _need((law["title"], law["section"]) == (title, section),
           "USLM title or section metadata differs from the physical law row")
     expected = _olrc_source_review._olrc_xml_source_document(
@@ -1822,8 +1816,9 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 source_input = unit_inputs[unit["unit_id"]]
                 occurrence = unit["occurrence"]
                 if olrc_xml:
-                    physical_occurrence, xml_range = _olrc_physical_selector(unit, source_input, document, replayed_xml,
-                        replayed_xml["selections"][unit_index], identity_owner)
+                    physical_occurrence, xml_range = _olrc_physical_selector(
+                        unit, source_input, document, replayed_xml, replayed_xml["selections"][unit_index],
+                    )
                 elif dual_view:
                     physical_occurrence = _official_physical_selector(unit, source_input, document,
                         official_views[ordinal], selected["physical_selector"], review_views, physical_views)

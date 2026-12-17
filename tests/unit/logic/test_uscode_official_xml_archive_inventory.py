@@ -1280,6 +1280,35 @@ def _official_review_span_plan_fixture(tmp_path, sections):
     return main, inputs, json.loads(inventory_raw), output
 
 
+def test_review_plan_keeps_exact_dash_variants_distinct(tmp_path):
+    import pyarrow.parquet as pq
+
+    sections = [
+        '<section identifier="/us/usc/t1/s3–1"><content>Keep the A record.</content></section>',
+        '<section identifier="/us/usc/t1/s3-1"><content>Return the B record.</content></section>',
+    ]
+    main, inputs, inventory, output = _official_review_span_plan_fixture(tmp_path, sections)
+    plan_path = output / "batch-plan.json"
+    plan_raw = plan_path.read_bytes()
+    planned, = json.loads(plan_raw)["batches"]
+    member, = inventory["member_inventory"]
+    assert [s["occurrence_id"] for s in planned["selectors"]] == [
+        s["occurrence_id"] for s in member["operative_sections"]
+    ]
+    report = json.loads((output / "planning-report.json").read_bytes())
+    assert report["planned_sections"] == 2 and report["unplanned"] == []
+    physical = tmp_path / "literal-physical"
+    main([
+        "official-xml-review", "--release-point", RELEASE_POINT, "--prepare-physical-source",
+        "--xml-archive", str(inputs["xml_archive"]), "--expected-archive-sha256", inputs["expected_archive_sha256"],
+        "--batch-plan-json", str(plan_path), "--expected-batch-plan-sha256", sha256(plan_raw).hexdigest(),
+        "--output-directory", str(physical),
+    ])
+    attempt = physical / "batch-000001" / "attempt-000001"
+    rows = pq.read_table(attempt / "source-documents.parquet", columns=["legal_id", "section"]).to_pylist()
+    assert rows == [{"legal_id": "usc:us:1:3–1", "section": "3–1"}, {"legal_id": "usc:us:1:3-1", "section": "3-1"}]
+
+
 def test_review_plan_cli_packs_clipped_spans_and_replays_v3_inventory(tmp_path):
     from ipfs_datasets_py.logic.autoformal import paired_span_census
 

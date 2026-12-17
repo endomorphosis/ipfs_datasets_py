@@ -574,7 +574,8 @@ def _fictional_dual_view_document(quote, *, unit_id, section, release_id, nonope
         selector=selector, shifted=shifted)
 
 
-def _fictional_uslm_documents(directory, quotes, instrument, *, boundary_crossing=False, inline_footnote=None):
+def _fictional_uslm_documents(directory, quotes, instrument, *, boundary_crossing=False,
+                              inline_footnote=None, section_labels=("1", "2", "3")):
     from xml.sax.saxutils import escape
 
     from ipfs_datasets_py.logic.autoformal import corpus_source_review
@@ -585,11 +586,11 @@ def _fictional_uslm_documents(directory, quotes, instrument, *, boundary_crossin
 
     def member(title, rows):
         sections = []
-        for section, quote in rows:
-            note = f"\n<notes><note>{escape(quote)}</note></notes>" if section == 3 else ""
-            heading = "Fictional material: " if boundary_crossing and section == 3 else "Fictional material. "
+        for ordinal, (section, quote) in enumerate(rows, 1):
+            note = f"\n<notes><note>{escape(quote)}</note></notes>" if ordinal == 3 else ""
+            heading = "Fictional material: " if boundary_crossing and ordinal == 3 else "Fictional material. "
             body = escape(quote)
-            if section == 3 and inline_footnote is not None:
+            if ordinal == 3 and inline_footnote is not None:
                 body += _footnote_xml()
                 if inline_footnote == "omitted-fragment":
                     body += " Another operative sentence in the fictional provision."
@@ -601,7 +602,7 @@ def _fictional_uslm_documents(directory, quotes, instrument, *, boundary_crossin
         return _document("".join(sections), identifier=f"/us/usc/t{title}")
 
     packet = _write_inputs(directory, [
-        ("usc01.xml", member(1, enumerate(quotes, 1))),
+        ("usc01.xml", member(1, zip(section_labels, quotes, strict=True))),
         ("usc02.xml", member(2, [(1, quotes[2])])),
     ], title_codes=("01", "02"))
     first, second = inventory_official_xml_archive(
@@ -652,6 +653,7 @@ def _fictional_uslm_documents(directory, quotes, instrument, *, boundary_crossin
         source_version = document["source_version"]
         unit_id = f"{instrument}/unit-{index}"
         unit = {"unit_id": unit_id, "source_version": source_version, "occurrence": occurrence}
+        section = section_labels[index - 1]
         view = {
             "char_start": occurrence["start_char"],
             "char_end": occurrence["end_char"],
@@ -665,7 +667,7 @@ def _fictional_uslm_documents(directory, quotes, instrument, *, boundary_crossin
                 "raw_bytes": document["raw_bytes"], "extracted_text": document["extracted_text"],
             },
             "law": {
-                "legal_id": f"usc:us:1:{index}", "title": "1", "section": str(index),
+                "legal_id": f"usc:us:1:{section}", "title": "1", "section": section,
                 "law_name": "Fictional USLM release fixture", "source_url": source_version["source_id"],
                 "raw_xml_sha256": document["expected_raw_sha256"],
                 "cohort_id": source_version["release_id"], "text": document["extracted_text"],
@@ -684,7 +686,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         with_foreign_dependency=False, provision_ids=None, source_release_ids=None,
         official_dual_view=False, nonoperative_text="", nested_case=None, entity_damage=None,
         official_uslm=False, uslm_row_title=None, uslm_boundary_crossing=False,
-        uslm_coordinate_regions="signed", uslm_inline_footnote=None):
+        uslm_coordinate_regions="signed", uslm_inline_footnote=None, uslm_literal_dash_case=None):
     import shutil
     from copy import deepcopy
     import pyarrow as pa
@@ -735,13 +737,17 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     dual_documents = []
     physical_release = instrument
     if official_uslm:
+        section_labels = ("1", "3–1", "3-1") if uslm_literal_dash_case else ("1", "2", "3")
         xml_documents, xml_inputs = _fictional_uslm_documents(
             directory, law_texts, instrument, boundary_crossing=uslm_boundary_crossing,
-            inline_footnote=uslm_inline_footnote,
+            inline_footnote=uslm_inline_footnote, section_labels=section_labels,
         )
         physical_release = xml_documents[0]["unit"]["source_version"]["release_id"]
         if uslm_row_title is not None:
             xml_documents[-1]["law"]["title"] = uslm_row_title
+        if uslm_literal_dash_case == "swapped":
+            en_dash, hyphen = (document["law"] for document in xml_documents[1:])
+            en_dash["legal_id"], hyphen["legal_id"] = hyphen["legal_id"], en_dash["legal_id"]
     for index, text in enumerate(law_texts):
         section = str(index + 1)
         identity = instrument + "/unit-" + section
@@ -1528,7 +1534,8 @@ def test_physical_closure_late_equal_byte_entity_replacement_cannot_change_held_
 # Authored compiler observations exercise contracts, never actual Lean/parent proof.
 def _mixed_physical_material(directory, *, provision_ids=None, source_release_ids=None,
         official_dual_view=False, nonoperative_text="", official_uslm=False, uslm_row_title=None,
-        uslm_boundary_crossing=False, uslm_coordinate_regions="signed", uslm_inline_footnote=None):
+        uslm_boundary_crossing=False, uslm_coordinate_regions="signed", uslm_inline_footnote=None,
+        uslm_literal_dash_case=None):
     texts = [
         "For this fictional Act, a covered officer means an officer appointed by the Board. Café.",
         "Every covered officer must file a report unless the Board expressly excuses that officer.",
@@ -1538,7 +1545,7 @@ def _mixed_physical_material(directory, *, provision_ids=None, source_release_id
         source_release_ids=source_release_ids, official_dual_view=official_dual_view,
         nonoperative_text=nonoperative_text, official_uslm=official_uslm, uslm_row_title=uslm_row_title,
         uslm_boundary_crossing=uslm_boundary_crossing, uslm_coordinate_regions=uslm_coordinate_regions,
-        uslm_inline_footnote=uslm_inline_footnote)
+        uslm_inline_footnote=uslm_inline_footnote, uslm_literal_dash_case=uslm_literal_dash_case)
 
 
 @pytest.fixture(scope="module")
@@ -6259,14 +6266,21 @@ def test_official_dual_view_rejects_repeated_quotation_with_a_valid_selector():
                                                 review_views, physical_views)
 
 
-@pytest.mark.parametrize("damage", [None, "wrong-member", "note", "row-title"],
-                         ids=["exact", "wrong-member", "note", "row-title"])
-def test_physical_v4_replays_independently_signed_olrc_uslm_source(tmp_path, damage):
+@pytest.mark.parametrize("damage,dash_case", [
+    pytest.param(None, None, id="exact"),
+    pytest.param("wrong-member", None, id="wrong-member"),
+    pytest.param("note", None, id="note"),
+    pytest.param("row-title", None, id="row-title"),
+    pytest.param(None, "matched", id="literal-en-dash"),
+    pytest.param("row-id", "swapped", id="swapped-dash-law-ids"),
+])
+def test_physical_v4_replays_independently_signed_olrc_uslm_source(tmp_path, damage, dash_case):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release, uscode_ingest
 
     material = _mixed_physical_material(
         tmp_path / "material", official_dual_view=True, official_uslm=True,
         uslm_row_title="99" if damage == "row-title" else None,
+        uslm_literal_dash_case=dash_case,
     )
     xml_inputs = material["xml_inputs"]
     units = material["units"]
@@ -6277,6 +6291,15 @@ def test_physical_v4_replays_independently_signed_olrc_uslm_source(tmp_path, dam
          "end_char": unit["occurrence"]["end_char"]}
         for ordinal, unit in enumerate(units)
     ]
+    if dash_case:
+        literal_provisions = [unit["source_version"]["provision_id"] for unit in units[1:]]
+        assert literal_provisions == ["/us/usc/t1/s3–1", "/us/usc/t1/s3-1"]
+        assert units[1]["source_version"]["record_cid"] != units[2]["source_version"]["record_cid"]
+        row_ids = [item["law"]["legal_id"] for item in material["dual_documents"][1:]]
+        assert row_ids == (
+            ["usc:us:1:3-1", "usc:us:1:3–1"] if dash_case == "swapped"
+            else ["usc:us:1:3–1", "usc:us:1:3-1"]
+        )
     if damage in {"wrong-member", "note"}:
         # Both substitutes are valid catalog selections with the same quote.
         # Replace the selector before constructing the crosswalk signatures.
@@ -6295,6 +6318,7 @@ def test_physical_v4_replays_independently_signed_olrc_uslm_source(tmp_path, dam
             "wrong-member": "USLM section differs from the physical law row",
             "note": "operative USLM selection",
             "row-title": "USLM title or section metadata differs from the physical law row",
+            "row-id": "USLM section differs from the physical law row",
         }[damage]
         with pytest.raises(release.ReleaseCoordinatorError, match=message):
             release.validate_uscode_release_closure_v4(request, expected_request_sha256=pin)
@@ -6319,6 +6343,10 @@ def test_physical_v4_replays_independently_signed_olrc_uslm_source(tmp_path, dam
         assert binding["physical_selector"] == selector
         assert binding["olrc_xml_range"] == expected_range
         assert binding["source_coordinate_span_indices"]
+    if dash_case:
+        assert [row["legal_id"] for row in crosswalk["unit_bindings"]] == [
+            "usc:us:1:1", "usc:us:1:3–1", "usc:us:1:3-1",
+        ]
     assert report["native_receipt_replayed"] is False
 
     context = release.validate_reviewed_physical_realization_context_v2(request, expected_request_sha256=pin)
