@@ -289,6 +289,44 @@ def test_validate_corrupted_snapshot_in_existing_bundle_fails(tmp_path, snapshot
     assert invalid["status"] == "error"
 
 
+def test_hf_package_decodes_control_plane_once_per_validation(monkeypatch):
+    from ipfs_datasets_py.processors.legal_data import uscode_hf_release as hf
+
+    package = hf.build_uscode_hf_release(
+        hf.fixture_family_rows(),
+        legacy_files=hf.fixture_legacy_files(),
+        dry_run=True,
+        metadata_profile=hf.WIRE_METADATA_PROFILE,
+    )
+    expected = hf.validate_uscode_hf_release(package)
+    expected_paths = [
+        hf.MANIFEST_FILENAME,
+        hf.ADMISSION_REPORT_PATH,
+        hf.QUALITY_REPORT_PATH,
+        hf.REPRODUCIBILITY_REPORT_PATH,
+        hf.RELEASE_METADATA_FILENAME,
+    ]
+    paths_by_body = {
+        package.artifact(path).content.decode("utf-8"): path for path in expected_paths
+    }
+    assert len(paths_by_body) == len(expected_paths)
+    artifact_bytes = tuple((item.relative_path, item.content) for item in package.artifacts)
+    decoded_paths = []
+
+    def record_loads(body, *args, **kwargs):
+        if isinstance(body, str) and body in paths_by_body:
+            decoded_paths.append(paths_by_body[body])
+        return json.loads(body, *args, **kwargs)
+
+    monkeypatch.setattr(hf, "json", SimpleNamespace(loads=record_loads, dumps=json.dumps))
+    for _ in range(2):
+        decoded_paths.clear()
+        assert hf.validate_uscode_hf_release(package) == expected
+        assert decoded_paths == expected_paths
+
+    assert tuple((item.relative_path, item.content) for item in package.artifacts) == artifact_bytes
+
+
 # Complete structural component; all source text, signers and review decisions
 # are the existing fictional fixture. No native runner or fake compiler is used.
 @pytest.fixture(scope="module")
