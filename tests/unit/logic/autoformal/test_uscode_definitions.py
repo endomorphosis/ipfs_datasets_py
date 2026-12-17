@@ -1227,3 +1227,18 @@ def test_split_replay_rechecks_endpoints_and_both_possible_memberships():
     for fragment in ("USCodeSplitDefinitions.data","inspectTerm parts book.member","let op ← if seq",
                      "evaluate (Point v h) t 0","recoverEnumeration parts","literal++carve++expand"):
         assert fragment in src
+
+
+def test_attachment_probe_keeps_the_two_denominators():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+    request={k:contrast._attachment_request(k) for k in (*contrast._TWO_SIDES,*contrast._LOCAL_TESTS)}
+    controls=contrast._attachment_comparisons(request)
+    ctx={"items":[False,True],"collective":False,"compatible_with_truth":[False,True,False],"present":"test"}
+    cases={"g1":dict(indices=[0,2,5],arity=2,rows={"membership":{"contexts":[ctx]}})}
+    result=d._relation_bindings(cases,controls)["g1"]
+    assert result["counts"]["witness_trials"]==2 and result["counts"]["evaluations"]==12
+    assert result["counts"]["witness_changes:and"]==1
+    assert result["counts"]["opposite_active_membership"]==4
+    assert len(list(d._attached_observations(controls)))==72
+    with pytest.raises(ValueError):
+        d._attachment_reader({})

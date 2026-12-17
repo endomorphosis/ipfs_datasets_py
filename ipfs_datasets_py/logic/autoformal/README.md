@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[List relations](docs/guides/uscode_source_coordinates.md#list-relations-and-shared-witnesses)
+compare one shared witness with separate witnesses. See the two
+counterexamples and the extra assumption that makes the proofs agree.
+
 [Multi-clause definitions](docs/guides/uscode_source_coordinates.md#one-term-with-several-definition-clauses)
 compare literal accumulation with two priority readings and show
 how the conclusions change when facts are withheld.

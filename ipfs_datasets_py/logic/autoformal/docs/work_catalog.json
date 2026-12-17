@@ -394,7 +394,9 @@
         "build_list_scopes",
         "local_list_scopes",
         "build_split_definitions",
-        "local_split_definitions"
+        "local_split_definitions",
+        "build_list_relations",
+        "local_list_relations"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -490,7 +492,8 @@
         "reported_scope",
         "power_segment",
         "list_scope",
-        "distributed_definition"
+        "distributed_definition",
+        "list_relation"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_uslm.py"
@@ -690,7 +693,8 @@
         "power_bridges",
         "power_proofs",
         "list_scope_proofs",
-        "shared_definition_proofs"
+        "shared_definition_proofs",
+        "attachment_proofs"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

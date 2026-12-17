@@ -913,6 +913,14 @@ def release_main(argv: list[str]) -> int:
     def list_scope_options():
         return dict(**power_options(),list_scopes=args.list_scopes,list_scopes_sha256=args.list_scopes_sha256)
     list_scope_inputs(commands.add_parser("split-definitions",help="contrast definitions with multiple directed predicates"))
+    def split_definition_inputs(cmd):
+        list_scope_inputs(cmd)
+        cmd.add_argument("--split-definitions",type=Path,required=True)
+        cmd.add_argument("--split-definitions-sha256",required=True)
+    def split_definition_options():
+        return dict(**list_scope_options(),split_definitions=args.split_definitions,
+                    split_definitions_sha256=args.split_definitions_sha256)
+    split_definition_inputs(commands.add_parser("list-relations",help="test alternatives for dependent list predicates"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1713,6 +1721,14 @@ def release_main(argv: list[str]) -> int:
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
                                         child_process_slots=2,timeout=240):
                 result=defs.build_split_definitions(**list_scope_options(),out=args.out)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
+                    "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
+                return int(not result["passed"])
+        if args.command=="list-relations":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
+                                        child_process_slots=2,timeout=240):
+                result=defs.build_list_relations(**split_definition_options(),out=args.out)
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
                     "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
                 return int(not result["passed"])

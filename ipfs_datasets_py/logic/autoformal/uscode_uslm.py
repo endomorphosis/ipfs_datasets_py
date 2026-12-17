@@ -2638,3 +2638,119 @@ def distributed_definition(lead,items,*,join,continuation):
     if len(ops)>4:
         return gap("alternatives_bound")
     return dict(row,status="hypothesis",clauses=clauses,assumptions=sorted(warnings))
+
+
+# Multiword endings take priority over their own suffixes. Each remains
+# a hypothesis about the join between the introduction and its children.
+_LIST_RELATIONS={
+    "relative":("who","which","that","whose","in which","under which","to whom","for whom",
+                "with respect to whom","with respect to which","who is","that is","which is",
+                "who are","that are","which are","who has","that has","which has"),
+    "example":("including","including but not limited to","including, but not limited to",
+               "including any of the following","including the following","such as","including without limitation","including, but not limited to, the following",
+               "including, without limitation, the following","including, without limitation",
+               "includes","include","shall include","shall include the following"),
+    "excepted":("excluding","does not include","shall not include","other than","except for","except"),
+    "exhaustive":("are as follows","is as follows","shall be as follows","consist of","consists of","means",
+                  "consists of the following","shall consist of","are the following","is the following"),
+    "presentation":("as follows","the following","any of the following","each of the following",
+                    "one or more of the following","at least one of the following","all of the following",
+                    "any one of the following","either of the following","of the following"),
+    "sufficient":("if","where","when","provided that","in the event that","whenever","on condition that","on the condition that"),
+    "necessary":("only if","only when","only where","only in the event that","only to the extent that","only upon"),
+    "biconditional":("if and only if",),
+    "exceptWhen":("unless","except when","except if","except where"),
+    "purpose":("in order to","for the purpose of","for purposes of","with the objective of",
+              "in order that","so as to","to ensure that","so that"),
+    "topic":("relating to","related to","in relation to","regarding","with respect to","pertaining to",
+             "concerning","applicable to","in connection with","involving"),
+    "agent":("by",),
+    "complement":("of","to","for","on","from","under","with","in","among","through","by means of",
+                  "in accordance with","based on","based upon","as a result of","for use in"),
+    "subjectTo":("subject to","conditioned upon","conditioned on","contingent upon","contingent on"),
+}
+_LIST_RELATION_KINDS={w:k for k,words in _LIST_RELATIONS.items() for w in words}
+_LIST_RELATION_END=re.compile(r"(?<!\S)(?:"+"|".join(map(re.escape,sorted(
+    _LIST_RELATION_KINDS,key=len,reverse=True)))+")$",re.I|re.ASCII)
+_LIST_NECESSARY=re.compile(r"\b(?:only|solely|except|exclusively|never|not|or|and|no|but|without|than)$",re.I)
+_LIST_EVENT=re.compile(r"\b(?:appointed|chosen|designated|selected|submitted|provided|prepared|issued|"
+    r"administered|conducted|established|filed|paid|determined|prescribed|approved|authorized|made|"
+    r"retained|employed|defined|published|taken|performed|used|completed|delivered)\b$",re.I)
+
+
+def list_relation(text,*,continuation):
+    """Keep the introduction open under a relation to the child predicates. Never infer a subject type."""
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_context as context
+    from . import uscode_definitions as definitions
+
+    require(isinstance(text,str) and text==text.strip() and not re.search(r"[\0\t\n\r]",text) and
+            type(continuation) is bool,"bad relation source")
+    hit=_LIST_RELATION_END.search(text)
+    if not hit:
+        return None
+    start,end=hit.span()
+    cue=hit[0].lower()
+    name=_LIST_RELATION_KINDS[cue]
+    s=dict(cue=[start,end],relation=name)
+    def gap(reason):
+        return dict(s,status="open",gap=reason)
+    if continuation:
+        return gap("additional_tail")
+    if start<2:
+        return gap("no_matrix")
+    if len(text.encode())>flat.MAX_SOURCE_BYTES:
+        return gap("oversize")
+    protect,issues=flat._protect(text)
+    mask=flat._mask(text,protect)
+    if issues or mask[start:]!=text[start:]:
+        return gap("uncertain_literal")
+    left=mask[:start-1]
+    end_left=start-1
+    if text[:end_left].endswith(","):
+        end_left-=1
+        left=left[:-1]
+    if text[end_left:start] not in (" ",", ") or not left or left[-1:].isspace() or not re.search(r"\w",left):
+        return gap("open_matrix")
+    if re.search(r"[,;:—-]$|\.\s+[A-Z]",left):
+        return gap("second_boundary")
+    if re.search(r"\b(?:who|whom|whose|which)$",left,re.I):
+        return gap("dangling_relative")
+    if _LIST_NECESSARY.search(left):
+        return gap("modifier")
+    if definitions._ENUM_MEASURES.search(text):
+        return gap("arithmetic")
+    if definitions._CUE.search(text) or _SHARED_HEAD.search(text[:end_left]):
+        return gap("definition_owner")
+    if name=="relative" and re.search(r"\b(?:in the event|to the extent|in the case|to ensure|whether|except|provided|provided further|provided however)$",left,re.I):
+        return gap("unassigned_restriction")
+    if name=="agent" and not _LIST_EVENT.search(left):
+        return gap("by_role")
+    if name=="relative" and cue=="that" and re.search(
+            r"\b(?:finds?|declares?|determines?|believes?|requires?|provides?|states?|ensure|assumption|"
+            r"fact|certification|showing|recommendation|means?|concludes?|so|such)$",left,re.I):
+        return gap("propositional_content")
+    if name=="relative" and re.search(r"\b(?:by|for|as|of|to|with|from|than|under|at|on|in)$",left,re.I):
+        return gap("unassigned_preposition")
+    warnings={"meaning_of_matrix","attachment","shared_context","identity_of_witnesses","outer_rule"}
+    if name in ("topic","agent","complement","purpose"):
+        warnings.add("relation_role")
+    if name=="relative":
+        warnings.add("relative_or_report")
+    if name in ("example","excepted","exhaustive","presentation"):
+        warnings.add("extent_of_class")
+    if name in ("sufficient","necessary","exceptWhen","subjectTo","biconditional"):
+        warnings.add("scope_of_condition")
+    if name in ("example","excepted","exhaustive","subjectTo") and re.search(r"\bnot\b",left,re.I):
+        return gap("negated_extent")
+    signals=context.source_cues(text)
+    if flat.MODAL.search(mask):
+        warnings.add("modal_content_unresolved")
+    if _INNER_NEGATION.search(left):
+        warnings.add("inner_negative")
+    if flat.QUALIFIER.search(left):
+        warnings.add("nested_qualifier")
+    if re.search(r"\b(?:and|or)\b",left,re.I):
+        warnings.add("embedded_coordination")
+    return dict(s,status="hypothesis",relation=name,matrix=[0,end_left],intervening=text[end_left:start],
+                shielded=[[p["char_start"],p["char_end"]] for p in protect],signals=signals,
+                assumptions=sorted(warnings))

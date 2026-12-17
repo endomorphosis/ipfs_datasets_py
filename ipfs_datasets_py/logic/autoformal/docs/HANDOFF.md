@@ -2,6 +2,12 @@
 
 ## USLM 119-102
 
+[List relations](guides/uscode_source_coordinates.md#list-relations-and-shared-witnesses)
+add 33,288 positions. The union reaches 506,208 partially mapped
+blocks, leaving 185,582 nonempty ones untouched. The two distinguishing
+models use separate witnesses. Keep 1,552 unresolved modal interiors
+and the candidate partition of longer lists explicit.
+
 [Multi-clause definitions](guides/uscode_source_coordinates.md#one-term-with-several-definition-clauses)
 add 428 positions. The partial union reaches 472,920 blocks, leaving
 218,870 nonempty blocks untouched. The 24 hypothetical literal

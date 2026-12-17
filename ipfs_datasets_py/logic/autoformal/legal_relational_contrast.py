@@ -5738,3 +5738,238 @@ def shared_definition_proofs(demand):
         reports["/".join(ops)]={**result,"uses":uses,"proofs":jobs,"profile":proofs["profile"],
             "checked_cases":checks}
     return "\n".join(lines+["end "+module,""]),paths,reports
+
+
+def _attachment_request(style):
+    from ..syntax_core import ast, signatures
+
+    sort=signatures.LogicSort("Object")
+    names={}
+    counter=iter(range(256))
+    def fresh():
+        return "attachment:"+str(next(counter))
+    def atom(name,key,*,related=False):
+        vs=["x",key] if related else [key]
+        names[name]=["matrix","item"] if related else ["bearer"]
+        return ast.mk_predicate(fresh(),name,[ast.mk_variable(fresh(),v,sort) for v in vs])
+    def conjunction(lhs,rhs):
+        return ast.mk_and(fresh(),lhs,rhs)
+    def both(a,b,join):
+        return (ast.mk_and if join=="and" else ast.mk_or)(fresh(),a,b)
+    def exists(v,body):
+        return ast.mk_exists(fresh(),[ast.Binder(v,sort)],body)
+    def linked(v):
+        return atom("Related",v,related=True)
+    def side(name,v):
+        return exists(v,conjunction(linked(v),atom(name,v)))
+    head=atom("Matrix","x")
+    if style in ("shared_and","shared_or","separate_and","separate_or"):
+        quantifier,join=style.split("_")
+        if quantifier=="shared":
+            pair=both(atom("Left","y"),atom("Right","y"),join)
+            target=exists("y",conjunction(linked("y"),pair))
+        else:
+            target=both(side("Left","y"),side("Right","z"),join)
+        expr=ast.mk_implies(fresh(),head,target)
+    else:
+        group=atom("Group","x")
+        if style=="sufficient":
+            expr=ast.mk_implies(fresh(),group,head)
+        elif style=="necessary":
+            expr=ast.mk_implies(fresh(),head,group)
+        elif style=="bothWays":
+            expr=ast.mk_iff(fresh(),head,group)
+        elif style=="exclusion":
+            expr=ast.mk_implies(fresh(),group,ast.mk_not(fresh(),head))
+        elif style in ("restrict","subtract"):
+            if style=="subtract":
+                group=ast.mk_not(fresh(),group)
+            expr=ast.mk_iff(fresh(),atom("Result","x"),conjunction(head,group))
+        elif style=="unless":
+            expr=ast.mk_implies(fresh(),ast.mk_not(fresh(),group),head)
+        else:
+            raise ValueError("unsupported outer attachment")
+    root=ast.mk_forall(fresh(),[ast.Binder("x",sort)],expr)
+    sig=signatures.LogicSignature("decl:signature",family="tdfol",profile="tdfol_default",
+        sorts=(sort,),symbols=tuple(signatures.declare_predicate(k,(sort,)*len(v)) for k,v in names.items()))
+    typed=ast.TypedExpression("decl:expression",root,sig)
+    return wire({"schema":bridge.REQUEST_SCHEMA,"interpretation_status":"authored_unreviewed_declaration",
+        "expression":typed.to_dict(),"source_binding":None,
+        "argument_roles":[{"symbol":k,"roles":v} for k,v in names.items()]})
+
+
+_TWO_SIDES=("shared_and","separate_and","shared_or","separate_or")
+_LOCAL_TESTS=("sufficient","necessary","bothWays","exclusion","restrict","subtract","unless")
+
+
+def _attachment_models(pair):
+    from itertools import product
+    if pair:
+        # Exhaust every extension of the two child predicates in this slice.
+        # Fix a single active parent and vary which objects it relates to.
+        for edge,first,second in product(range(4),repeat=3):
+            yield dict(case=f"e{edge}a{first}b{second}",worlds=1,at=0,domains={"Object":2},modal={},
+                atoms={"Matrix":[[0,0]],"Related":[[0,0,i] for i in range(2) if (edge>>i)&1],
+                       "Left":[[0,i] for i in range(2) if (first>>i)&1],
+                       "Right":[[0,i] for i in range(2) if (second>>i)&1]})
+    else:
+        for values in product((0,1),repeat=3):
+            yield dict(case="".join(map(str,values)),worlds=1,at=0,domains={"Object":1},modal={},
+                atoms={name:[[0,0]] if v else [] for name,v in zip(("Matrix","Group","Result"),values,strict=True)})
+
+
+# Fixed split points give slots in the original order. Matrix may itself
+# be a predicate requiring further interpretation. Preserve both directions.
+_ATTACHMENT_TESTS={
+    "sufficient":("sufficient","necessary","bothWays"),
+    "necessary":("necessary","sufficient","bothWays"),
+    "biconditional":("bothWays","sufficient","necessary"),
+    "subjectTo":("necessary","sufficient","restrict"),
+    "exceptWhen":("unless","exclusion","subtract"),
+    "relative":("restrict","necessary","sufficient"),
+    "example":("sufficient","bothWays"),
+    "exhaustive":("bothWays","sufficient","necessary"),
+    "excepted":("exclusion","subtract"),
+    "presentation":("bothWays","sufficient","necessary"),
+    "topic":_TWO_SIDES,
+    "agent":_TWO_SIDES,
+    "complement":_TWO_SIDES,
+    "purpose":_TWO_SIDES,
+}
+_ATTACHMENT_CLASSES={
+    "sufficient":"SubClassOf(Group, Matrix)",
+    "necessary":"SubClassOf(Matrix, Group)",
+    "bothWays":"EquivalentClasses(Matrix, Group)",
+    "exclusion":"DisjointClasses(Matrix, Group)",
+    "restrict":"EquivalentClasses(Result, and(Matrix, Group))",
+    "subtract":"EquivalentClasses(Result, and(Matrix, not(Group)))",
+    "unless":"SubClassOf(not(Group), Matrix)",
+}
+
+
+def _attachment_comparisons(requests):
+    results={}
+    for keys,key,assumption in ((_TWO_SIDES,"objects",
+             "One active parent, two possible witnesses, vary every edge and child extension."),
+            (_LOCAL_TESTS,"classes",
+             "One object, vary the matrix, group and a separate result independently.")):
+        pack={k:(requests[k],sha(requests[k])) for k in keys}
+        models=list(_attachment_models(keys==_TWO_SIDES))
+        report=compare_alternatives(pack,models,subject_sha256=sha(wire([p for _,p in pack.values()])),
+                                        assumptions=assumption)
+        require(not report["errors"],"incomplete typed list attachment comparison")
+        if key=="classes":
+            dl={k:_class_formula(v,"item") for k,v in _ATTACHMENT_CLASSES.items()}
+            for model,row in zip(models,report["comparison"]["observations"],strict=True):
+                truth={k:int(bool(v)) for k,v in model["atoms"].items()}
+                require(row["values"]==[bool(_evaluate_bits(dl[k][0],truth,1)) for k in keys],
+                        "unary projection changed truth")
+            report["description_logic"]={k:f for k,(_,f) in dl.items()}
+        results[key]=report
+    return results
+
+
+_ATTACHMENT_LEAN=r'''
+namespace USCodeAttachments
+open LegalRelationalAstPreservation USCodeLists
+set_option autoImplicit false
+def data : String := include_str "attachments.tsv"
+variable {E A : Type}
+
+def Common (edge l r : E → Prop) := ∃ x, edge x ∧ (l x ∧ r x)
+def Separate (edge l r : E → Prop) := (∃ x, edge x ∧ l x) ∧ (∃ y, edge y ∧ r y)
+
+theorem separateFromShared {e l r : E → Prop} (h : Common e l r) : Separate e l r :=
+  h.elim fun x u => ⟨⟨x,u.1,u.2.1⟩,⟨x,u.1,u.2.2⟩⟩
+
+theorem oneRelatedObject {e l r : E → Prop} (unique : ∀ x y, e x → e y → x = y)
+    (h : Separate e l r) : Common e l r :=
+  h.1.elim fun x a => h.2.elim fun y b =>
+    ⟨x,a.1,a.2, (unique x y a.1 b.1).symm ▸ b.2⟩
+
+theorem noCommonWitness :
+    Separate (E := Bool) (fun _ => True) (· = true) (· = false) ∧
+    ¬ Common (E := Bool) (fun _ => True) (· = true) (· = false) :=
+  ⟨⟨⟨true,trivial,rfl⟩,⟨false,trivial,rfl⟩⟩,fun h =>
+    h.elim fun _ r => Bool.noConfusion (r.2.1.symm.trans r.2.2)⟩
+
+theorem splitEither (e l r : E → Prop) :
+    (∃ x, e x ∧ (l x ∨ r x)) ↔ (∃ x, e x ∧ l x) ∨ (∃ y, e y ∧ r y) :=
+  ⟨fun h => h.elim fun x a => a.2.elim (fun p => .inl ⟨x,a.1,p⟩) (fun p => .inr ⟨x,a.1,p⟩),
+    fun h => h.elim (fun w => w.elim fun x a => ⟨x,a.1,.inl a.2⟩)
+                       (fun w => w.elim fun x a => ⟨x,a.1,.inr a.2⟩)⟩
+
+theorem exportBoth (a b : Prop) : (a ↔ b) ↔ (a → b) ∧ (b → a) :=
+  ⟨fun h => ⟨h.mp,h.mpr⟩, fun h => ⟨h.1,h.2⟩⟩
+
+theorem includedNeedNotExhaust : (False → True) ∧ ¬ (True → False) :=
+  ⟨fun _ => trivial,fun h => h trivial⟩
+
+theorem noOppositeFromUnless : (¬ True → True) ∧ ¬ (True → ¬ True) :=
+  ⟨fun _ => trivial,fun h => h trivial trivial⟩
+
+theorem sameObjectContradiction (result base member : Prop)
+    (a : result ↔ base ∧ member) (b : result ↔ base ∧ ¬ member) (h : result) : False :=
+  (b.mp h).2 (a.mp h).2
+
+theorem separateResults (base member : Prop) :
+    ∃ l r : Prop, (l ↔ base ∧ member) ∧ (r ↔ base ∧ ¬ member) :=
+  ⟨_,_,Iff.rfl,Iff.rfl⟩
+
+theorem joinedItems {p q : RelationalFOL} (f : Facts) (hp : supported p) (hq : supported q)
+    (both : holds f p ∧ holds f q) :
+    evaluate f p 0 = true ∧ evaluate f q 0 = true :=
+  ⟨(sound f p hp 0).mp both.1,(sound f q hq 0).mp both.2⟩
+
+theorem conjunctionTransport (i : Interpretation E A) (t : Nat) :
+    @shared_and@.formula_0 i t → @separate_and@.formula_0 i t :=
+  fun h x a => separateFromShared (e := fun y => i.atom "Related" [x,y] t)
+    (l := fun y => i.atom "Left" [y] t) (r := fun y => i.atom "Right" [y] t) (h x a)
+
+theorem disjunctionTransport (i : Interpretation E A) (t : Nat) :
+    @shared_or@.formula_0 i t ↔ @separate_or@.formula_0 i t :=
+  ⟨fun h x a => (splitEither (fun y => i.atom "Related" [x,y] t) (fun y => i.atom "Left" [y] t)
+     (fun y => i.atom "Right" [y] t)).mp (h x a),
+   fun h x a => (splitEither (fun y => i.atom "Related" [x,y] t) (fun y => i.atom "Left" [y] t)
+     (fun y => i.atom "Right" [y] t)).mpr (h x a)⟩
+
+theorem bothDirections (i : Interpretation E A) (t : Nat) :
+    @bothWays@.formula_0 i t ↔ @necessary@.formula_0 i t ∧ @sufficient@.formula_0 i t :=
+  ⟨fun h => ⟨fun x => (h x).mp,fun x => (h x).mpr⟩,fun h x => ⟨h.1 x,h.2 x⟩⟩
+end USCodeAttachments
+'''
+
+
+def attachment_proofs(*,toolchain,template_sources):
+    """Actual typed relational syntax and native model comparisons on the same roles."""
+    from . import legal_family_routes as routes
+    import re
+    requests={key:_attachment_request(key) for key in (*_LOCAL_TESTS,*_TWO_SIDES)}
+    controls=_attachment_comparisons(requests)
+    files,targets,records=_modal_templates(toolchain,requests=requests,module_name="USCodeLists")
+    module="USCodeAttachments.lean"
+    paths={key:module for key in targets}
+    lines=["import USCode","import USCodeSplitDefinitions"]
+    code=_ATTACHMENT_LEAN
+    for f in ("LegalRelationalAstPreservation/Prelude.lean","LegalRelationalAstPreservation/Semantics.lean"):
+        require(sha(files[f].encode())==template_sources[f],"incompatible relational core")
+    for key,record in records.items():
+        ident=record["instance"]
+        require(re.fullmatch(r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}",ident),
+                "noncanonical attachment identifier")
+        file=files[ident.replace(".","/")+".lean"]
+        require(file.startswith("import LegalRelationalAstPreservation.Semantics\nnamespace "+ident),
+                "unexpected formula origin")
+        lines.append(file.partition("\n")[2])
+        arg=record["tdfol"]
+        plain=routes.prepare_native_fragment(family="fol",formula=arg["formula"],expected_ast=arg["native_ast"])
+        require(plain["lean_body"]==arg["lean_body"],"changed plain projection")
+        record["fol"]=plain
+        if key in _ATTACHMENT_CLASSES:
+            record["description_logic"]=controls["classes"]["description_logic"][key]
+        code=code.replace("@"+key+"@",ident)
+    require("@" not in code,"unfilled attachment identity")
+    paths.update({"USCodeAttachments."+k:module for k in re.findall(r"^theorem (\w+)",code,re.M)})
+    lines.append(code)
+    lines.extend("#print axioms "+k for k in paths if k.startswith("USCodeAttachments."))
+    return "\n".join(lines)+"\n",paths,records,controls

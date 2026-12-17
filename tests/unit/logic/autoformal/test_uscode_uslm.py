@@ -568,3 +568,30 @@ def test_split_definition_open_cases(first,second,gap):
         assert "reference_transport" in r["assumptions"]
     else:
         assert r["status"]=="open" and r["gap"]==gap
+
+
+@pytest.mark.parametrize("s,relation,word",[
+    ("Any person who","relative","who"),
+    ("a foreign nation with respect to which","relative","with respect to which"),
+    ("a project, including, but not limited to, the following","example","including, but not limited to, the following"),
+    ("The board may authorize approval only if","necessary","only if"),
+    ("Disclosure is allowed if and only if","biconditional","if and only if"),
+    ("Certain records, except when","exceptWhen","except when"),
+    ("Goods shall be delivered by","agent","by"),
+    ("a set of","complement","of"),("the use of records relating to","topic","relating to"),
+    ("personal data other than","excepted","other than"),("The items are as follows","exhaustive","are as follows"),
+])
+def test_relation_retains_the_full_introductory_text(s,relation,word):
+    x=u.list_relation(s,continuation=False)
+    assert x["status"]=="hypothesis" and x["relation"]==relation
+    a,b=x["matrix"]
+    assert s[slice(*x["cue"])]==word and s[a:b]+x["intervening"]+word==s
+    assert u.list_relation(s,continuation=True)["status"]=="open"
+
+
+@pytest.mark.parametrize("s",["that","Board finds that","the extent by","the result depends on whether",
+    "the amount by which","for the person to whom, if","not including","provided that","unless",
+    "the total of","the officer shall not be subject to","a person referred to in the term “term” who"])
+def test_dependent_clauses_leave_the_matrix_unresolved(s):
+    h=u.list_relation(s,continuation=False)
+    assert not h or h["status"]=="open"

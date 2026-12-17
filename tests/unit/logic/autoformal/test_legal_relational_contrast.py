@@ -975,3 +975,19 @@ def test_shared_proofs_reuse_only_identical_statements_and_keep_all_cases():
     assert {p["context"] for p in item["proofs"]}==set(item["checked_cases"])
     assert "theorem retained" in src and "theorem incomplete" in src
     assert "theorem overlap" in src and "sorry" not in src and "native_decide" not in src
+
+
+def test_two_objects_can_supply_separate_witnesses_without_a_shared_one():
+    req={name:c._attachment_request(name) for name in (*c._TWO_SIDES,*c._LOCAL_TESTS)}
+    reports=c._attachment_comparisons(req)
+    objects=reports["objects"]["comparison"]
+    assert len(objects["observations"])==64
+    assert objects["pairs"][0]["counts"]=={"both_true":15,"both_false":47,"right_only":2}
+    assert objects["pairs"][-1]["disagreement"]["numerator"]==0
+    single=reports["classes"]
+    assert len(single["description_logic"])==7 and len(single["comparison"]["observations"])==8
+    assert single["comparison"]["pairs"][0]["activation_differs"]
+    assert single["comparison"]["pairs"][0]["jointly_active"]==2
+    assert not any(r["meaning_selected"] or r["errors"] for r in reports.values())
+    with pytest.raises(ValueError):
+        c._attachment_request("missing")

@@ -9558,3 +9558,370 @@ def local_split_definitions(*,split_definitions,split_definitions_sha256,**local
             and counts["observed_rows"]==record["dispatch"]["rows"]==counts["uses"]+2*counts["hypothesis"]+
                 counts["assignments"]+counts["references"],"changed shared definition inventory")
     return record,objects,exe
+
+
+def _relation_bindings(cases,choices):
+    """Compute both truth values for composed cells from earlier group membership tests."""
+    from itertools import product
+    from . import legal_relational_contrast as contrast
+    frame={}
+    for cls,report in choices.items():
+        frame[cls]={obs["case"]:obs for obs in report["comparison"]["observations"]}
+    total={}
+    for label,context in sorted(cases.items()):
+        tests=[]
+        counts=Counter()
+        for profile,rows in context["rows"].items():
+            for trial in rows["contexts"]:
+                seq=trial["items"]
+                group,any_,all_=trial["compatible_with_truth"]
+                mid=len(seq)//2
+                require([group,any_,all_]==[trial["collective"],any(seq),all(seq)] and mid,
+                        "different group result")
+                # Re-evaluate all class hypotheses on exactly this group's assignments.
+                counts["profiles"]+=1
+                for v in (group,any_,all_):
+                    for m,r in product((0,1),repeat=2):
+                        case=frame["classes"][str(m)+str(int(v))+str(r)]
+                        counts["evaluations"]+=1
+                        counts["vacuous_sufficiency"]+=not case["active"][0]
+                        counts["vacuous_necessity"]+=not case["active"][1]
+                        counts["directions_differ"]+=case["values"][0]!=case["values"][1]
+                        counts["opposite_active_membership"]+=case["active"][0] and case["active"][3] and (
+                            case["values"][0]!=case["values"][3])
+                if not group:
+                    # The two roles live on independent witnesses. The second witness
+                    # receives the complementary assignment. Other cases are in controls.
+                    for join,fold in (("and",all),("or",any)):
+                        a=int(fold(seq[:mid]))+2*int(fold([not b for b in seq[:mid]]))
+                        b=int(fold(seq[mid:]))+2*int(fold([not y for y in seq[mid:]]))
+                        case=frame["objects"][f"e3a{a}b{b}"]
+                        counts["witness_trials"]+=1
+                        counts["witness_changes:"+join]+=case["values"][0]!=case["values"][1]
+                        tests.append([profile,trial["present"],join,mid,case["case"]])
+        total[label]=dict(indices=context["indices"],arity=context["arity"],counts=dict(counts),examples=tests)
+    return total
+
+
+def _relation_candidate(selected,text,r,link,material,heads,labels,formulas,summary,groups):
+    """Assign an outer role and source symbols. Contextual operators remain explicit dependencies."""
+    from ..formalization import typed_slots
+    from . import legal_relational_contrast as contrast, corpus_index as index
+    m,b=r["member"],r["block"]
+    ctx,_,_,refs=material[b]
+    item={**_LIMITS,**selected,**{k:r[k] for k in ("id","member","block","owner","node","split","sha256")},
+        "introduction":text,"group_sha256":link["record_sha256"],"binding_sha256":sha(wire(link)),
+        "previous":r["gap"]}
+    if item["status"]=="open":
+        return item
+    n=len(r["children"])
+    parts=r["pieces"][1:]
+    require(len(parts)==n and not r["continuation"] and ctx.key==r["id"] and
+            ctx.row["sha256"]==r["sha256"] and link["record_sha256"]==sha(wire(r)) and
+            selected==u.list_relation(text,continuation=False),"wrong relation attachment")
+    g=link["group"]
+    entry=summary["groups"][g]
+    require(entry["arity"]==n and all(v["indices"]==link["indices"] for v in entry["profiles"].values()),
+            "mismatched outer group")
+    if g not in groups:
+        groups[g]=dict(indices=link["indices"],arity=n,rows=_statement_contexts(r["programs"],entry))
+    wanted=contrast._ATTACHMENT_TESTS[item["relation"]]
+    marker=_span(text,*item["cue"])
+    matrix=_span(text,*item["matrix"])
+    require(matrix["text"]+item["intervening"]+marker["text"]==text,"damaged introduction")
+    nominations=index._modal_candidates((None,)*5+(0,0,"",matrix["text"]),refs,heads,labels)
+    operands=[m+":"+str(z["block"])+"/item" for z in parts]
+    inner=[]
+    for i,program in zip(link["indices"],r["programs"],strict=True):
+        rec=formulas[i]
+        slots=index._list_slots(program,{"head":ctx.key+"/group"},operands)
+        require(rec["program"]==program and set(slots)==set(rec["markers"]),"damaged content slots")
+        inner.append(dict(index=i,slots=slots,name=program[2],formula_sha256=sha(wire(rec)),lean=rec["lean"]))
+    roles=[dict(slot_id="Matrix",surface=matrix["text"],sort="Entity"),
+           dict(slot_id="Related",surface=marker["text"],sort="Role")]
+    if len(matrix["text"])>1024:
+        return {**item,"status":"open","gap":"long_matrix"}
+    env=typed_slots.prepare_typed_slot_environment(source_text=text,slots=roles)
+    require(env["status"]=="ready" and not env["facts_asserted"] and not env["existence_asserted"] and
+            all(not s["referent_resolved"] for s in env["slots"]),"implicit witness")
+    root=sha(wire([ctx.key,matrix,marker,operands]))
+    symbols=dict(origin="s"+r["sha256"],relation=item["relation"],matrix="m"+root,
+                 group="g"+sha(wire(operands)),cue="k"+sha(wire(marker)))
+    fact,_=contrast._slot_frame("r"+root,symbols)
+    warnings=set(r["warnings"])|set(item["assumptions"])
+    warnings.discard("no_outer_rule")
+    if not r["connective"]:
+        warnings.add("unstated_connective")
+    if nominations:
+        warnings.add("term_alignment")
+    anchors={"Matrix":ctx.key+"/matrix","Group":ctx.key+"/group","Result":ctx.key+"/restricted"}
+    if wanted==contrast._TWO_SIDES:
+        anchors={"Matrix":ctx.key+"/matrix","Related":ctx.key+"/cue",
+            "Left":operands[:n//2],"Right":operands[n//2:]}
+        warnings.add("binary_partition")
+    return dict(item,tests=list(wanted),group=g,connective=r["connective"],connector_options=r["connector_options"],
+          inner=inner,anchors=anchors,spans=dict(matrix=matrix,cue=marker),frame_fact=fact,symbols=symbols,
+          parameterization=env,indices=link["indices"],operands=operands,nominations=nominations,
+          assumptions=sorted(warnings),origin=marker["text"],surroundings=r["surroundings"],
+          source_blocks=[p["block"] for p in r["pieces"]],force_selected=False)
+
+
+def _relation_table(item,r,link,material):
+    old,answer=_enumeration_line(r,material,link["group"],link["indices"])
+    _,m,b,g,ids,sizes,n,k,*coords=old.decode().removesuffix("\n").split("\t")
+    require(k=="group" and coords==["0"]*6 and int(n)==len(item["operands"]) and
+            sha(old)==link["line_sha256"] and sha(answer)==link["readback_sha256"],"rebound relation")
+    a,c=item["spans"]["matrix"],item["spans"]["cue"]
+    return (_tsv("A",m,b,g,ids,sizes,n,a["char_end"],c["char_start"]),
+            _tsv("A",item["id"],a["utf8_end"],a["text"],item["intervening"],c["utf8_start"],c["text"],
+                 item["relation"],",".join(item["tests"]))+answer)
+
+
+def _attached_observations(controls):
+    def bits(values):
+        return "".join(str(int(x)) for x in values)
+    for profile,q in sorted(controls.items()):
+        for v in q["comparison"]["observations"]:
+            yield (_tsv("V",profile,v["case"]),
+                   _tsv("V",profile,v["case"],bits(v["active"]),bits(v["values"])))
+
+
+_ATTACHMENTS="legal-uslm-list-relations/v1"
+
+
+def _attachment_sweep(local,out):
+    from . import legal_relational_contrast as contrast
+
+    source=_modal_sources(local)
+    name="split_definitions"
+    header=source.header(name)
+    prev=local[name]/"blocks.tsv"
+    require(file_sha(prev)==header["files"]["blocks.tsv"],"wrong relation baseline")
+    with prev.open("rb") as f:
+        gaps={(m,int(b)) for m,b,_,_,done,blank in (line.decode().rstrip("\n").split("\t") for line in f)
+              if done==blank=="0"}
+    require(len(gaps)==header["counts"]["untouched_nonempty"],"truncated relation baseline")
+    summary,formulas=_statement_proposals(local)
+    tables={}
+    added,counts=Counter(),Counter()
+    code,paths,records,controls=contrast.attachment_proofs(toolchain=local["toolchain"],
+            template_sources=_list_parents(local)[1])
+    ledger,answers=bytearray(),bytearray()
+    for line,answer in _attached_observations(controls):
+        ledger.extend(line)
+        answers.extend(answer)
+        counts["comparisons"]+=1
+    with (out/"inventory.jsonl").open("xb") as f,(out/"frames.flr").open("xb") as facts:
+        for r,link,material,heads,labels in _anonymous_enumerations(local,source):
+            m,b=r["member"],r["block"]
+            if (m,b) not in gaps:
+                continue
+            counts["introductions"]+=1
+            text=material[b][0].row["text"][:r["pieces"][0]["stop"][0]]
+            candidate=u.list_relation(text,continuation=bool(r["continuation"]))
+            if not candidate:
+                continue
+            item=_relation_candidate(candidate,text,r,link,material,heads,labels,formulas,summary,tables)
+            f.write(wire(item))
+            counts[item["status"]]+=1
+            counts["enrolled"]+=1
+            if item["status"]=="open":
+                counts["gap:"+item["gap"]]+=1
+                continue
+            for key in item["tests"]:
+                markers={d["symbol"] for d in records[key]["request"]["argument_roles"]}
+                require(markers<=item["anchors"].keys(),"missing outer slot")
+            line,answer=_relation_table(item,r,link,material)
+            facts.write((item["frame_fact"]+"\n").encode())
+            ledger.extend(line)
+            answers.extend(answer)
+            for piece in r["pieces"]:
+                added[m,piece["block"]]+=1
+            counts["block_uses"]+=len(r["pieces"])
+            counts["relation:"+item["relation"]]+=1
+            counts["join:"+str(r["connective"])]+=1
+            counts["split:"+str(r["split"])]+=1
+            counts["with_nominations"]+=bool(item["nominations"])
+            counts["nominations"]+=len(item["nominations"])
+            counts["untested_modal_interiors"]+="modal_content_unresolved" in item["assumptions"]
+            counts["two_witness_sides"]+=tuple(item["tests"])==contrast._TWO_SIDES
+            counts["nary_partitions"]+=tuple(item["tests"])==contrast._TWO_SIDES and len(r["children"])>2
+    joins=_relation_bindings(tables,controls)
+    counts.update(schedules=len(tables),observed_rows=answers.count(b"\n"),formulas=len(records))
+    require(counts["hypothesis"]>0 and counts["hypothesis"]+counts["open"]==counts["enrolled"] and
+            counts["observed_rows"]==counts["comparisons"]+counts["block_uses"]+2*counts["hypothesis"],
+            "incomplete attachment replay")
+    with (out/"blocks.tsv").open("xb") as f:
+        f.writelines(_construction_blocks(local[name],header,added,counts,total="block_uses"))
+    files={k:file_sha(out/k) for k in ("inventory.jsonl","frames.flr","blocks.tsv")}
+    for key,data in (("attachments.tsv",ledger),("controls.json",wire(controls)),("templates.json",wire(records)),
+                     ("joins.json",wire(joins))):
+        (out/key).write_bytes(data)
+        files[key]=sha(data)
+    return code,paths,files,bytes(ledger),bytes(answers),counts,records
+
+
+def _attachment_reader(records):
+    from . import legal_relational_contrast as contrast
+    def name(k):
+        ident=records[k]["instance"]
+        require(re.fullmatch(r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}",ident) and
+                records[k]["request_sha256"]==sha(contrast._attachment_request(k)),"foreign attachment term")
+        return ident+".typedNativeAst"
+    require(set(records)==set(contrast._TWO_SIDES+contrast._LOCAL_TESTS),"incomplete outer terms")
+    marks="\n".join('  | "'+word+'" => some ("'+kind+'","'+",".join(contrast._ATTACHMENT_TESTS[kind])+'")'
+                    for word,kind in sorted(u._LIST_RELATION_KINDS.items()))
+    return (_ENUM_READBACK.split("def main")[0].replace("import USCodeEnumerations","import USCodeAttachments")
+       +r'''
+open LegalRelationalAstPreservation
+
+def relationOf (s : String) : Option (String × String) :=
+  match s.toLower with
+'''+marks+r'''
+  | _ => none
+
+def attachSource (parts : Array Segment) (line : List String) : Option String := do
+  let ["A",m,b,g,ids,sizes,count,endMatrix,startCue] := line | none
+  let [start,n,a,c] ← [b,count,endMatrix,startCue].mapM String.toNat? | none
+  let stops ← (sizes.splitOn ",").mapM String.toNat?
+  guard (stops.length == n+1)
+  let old ← recoverEnumeration parts (["L",m,b,g,ids,sizes,count,"group"] ++ List.replicate 6 "0")
+  let piece ← parts[start-1]?
+  let stop ← stops.head?
+  let s := (piece.words.take stop).toString
+  guard (0 < a && a < c && c < stop)
+  let join := sliceRole s a c
+  guard (join == " " || join == ", ")
+  let word := (s.drop c).toString
+  let (k,tests) ← relationOf word
+  return String.intercalate "\t" ["A",m++":"++b,toString (s.take a).utf8ByteSize,
+    (s.take a).toString,join,toString (s.take c).utf8ByteSize,word,k,tests] ++ "\n" ++ old
+
+structure Obs where
+  domain : List Nat
+  atom : String → List Nat → Option Bool
+
+def evalClosed (m : Obs) : RelationalFOL → (String → Option Nat) → Option Bool
+  | .predicate s vs, env => do m.atom s (← resolveArguments env vs)
+  | .negation p, env => do return !(← evalClosed m p env)
+  | .conjunction p q, env => do return (← evalClosed m p env) && (← evalClosed m q env)
+  | .disjunction p q, env => do return (← evalClosed m p env) || (← evalClosed m q env)
+  | .equivalence p q, env => do return (← evalClosed m p env) == (← evalClosed m q env)
+  | .implication p q, env => do return !(← evalClosed m p env) || (← evalClosed m q env)
+  | .universal v p, env => do
+    let ys ← m.domain.mapM (fun j => evalClosed m p (updateEnvironment env v j))
+    return ys.all (· == true)
+  | .existential v p, env => do
+    let ys ← m.domain.mapM (fun j => evalClosed m p (updateEnvironment env v j))
+    return ys.any (· == true)
+  | .modal .., _ => none
+
+def trial (m : Obs) (p : RelationalFOL) : Option (Bool × Bool) := do
+  let v ← evalClosed m p emptyEnvironment
+  match p with
+  | .universal x (.implication a _) =>
+    let activation ← m.domain.mapM fun j => evalClosed m a (updateEnvironment emptyEnvironment x j)
+    return (activation.any (· == true),v)
+  | .universal _ (.equivalence ..) => return (true,v)
+  | _ => none
+
+def membership (n : Nat) (j : Nat) : Bool := n.testBit j
+
+def readValues (line : List String) : Option String := do
+  let ["V",profile,caseName] := line | none
+  let (m,terms) ← if profile == "classes" then do
+      let [a,b,r] ← caseName.toList.mapM binary | none
+      let obs : Obs := ⟨[0],fun k args => if args != [0] then none else
+        match k with
+        | "Matrix" => some a
+        | "Group" => some b
+        | "Result" => some r
+        | _ => none⟩
+      pure (obs,['''+",".join(map(name,contrast._LOCAL_TESTS))+r'''])
+    else do
+      guard (profile == "objects")
+      let ['e',i,'a',j,'b',k] := caseName.toList | none
+      let [e,l,r] ← [i,j,k].mapM (fun v => (String.singleton v).toNat?) | none
+      guard (e < 4 && l < 4 && r < 4)
+      let obs : Obs := ⟨[0,1],fun pred args =>
+        match pred,args with
+        | "Matrix",[x] => some (x == 0)
+        | "Related",[x,y] => some (x == 0 && membership e y)
+        | "Left",[x] => some (membership l x)
+        | "Right",[x] => some (membership r x)
+        | _,_ => none⟩
+      pure (obs,['''+",".join(map(name,contrast._TWO_SIDES))+r'''])
+  let answers ← terms.mapM (trial m)
+  let activeBits := String.join (answers.map fun x => encodeBit x.1)
+  let truth := String.join (answers.map fun x => encodeBit x.2)
+  return String.intercalate "\t" ["V",profile,caseName,activeBits,truth]
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut groups : Std.HashMap String (Array (List String)) := {}
+    for row in USCodeAttachments.data.toSlice.split '\n' do
+      if row.isEmpty then continue
+      let line := row.toString.splitOn "\t"
+      match line with
+      | "A" :: member :: _ => groups := groups.alter member (fun v => some ((v.getD #[]).push line))
+      | _ =>
+        let some result := readValues line | throw (IO.userError "invalid attachment test")
+        h.putStrLn result
+    for book in books do
+      let rows := groups.getD book.member #[]
+      if !rows.isEmpty then
+        let parts ← book.foldM #[] appendPart
+        for row in rows do
+          let some result := attachSource parts row |
+            throw (IO.userError ("invalid list relation " ++ String.intercalate ":" (row.take 3)))
+          h.putStrLn result
+      groups := groups.erase book.member
+      IO.println book.member
+    unless groups.isEmpty do throw (IO.userError "extra relation")
+''')
+
+
+def build_list_relations(*,out,**local):
+    """Test implication directions and witness identity on the compiled list source."""
+    from . import legal_relational_contrast as contrast, corpus_index as index, legal_family_routes as routes
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_context as context
+    from ..formalization import typed_slots
+    from ..parsers import description_logic, flogic
+
+    parent,objects,exe=local_split_definitions(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    code,paths,files,table,expected,counts,records=_attachment_sweep(local,out)
+    imported=_import_local({**objects,"attachments.tsv":table},code,paths,executable=exe,
+                    binaries=parent["binaries"],module="USCodeAttachments",out=out)
+    replay=(_compiled_replay(objects,receipt=imported,script_source=_attachment_reader(records),
+                expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_ATTACHMENTS,**_tree_pins(local),**_LIMITS,**imported,
+        "counts":counts,"objects":len(objects),"files":files,"imports_include_data":True,
+        "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+        "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,index,contrast,routes,flat,context,
+            typed_slots,description_logic,flogic)},
+        "scope":"Alternative local attachments under explicit hypotheses. Matrix, related object, class and "
+          "memberships are unknown. A binary split is a test of witness identity, not an English parse or "
+          "a claim of actual existence. Force, external context and choice of reading remain unresolved.",
+        "independent_review_required":False,"force_selected":False,
+        "import_passed":imported["passed"],"dispatch":replay,
+        "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_list_relations(*,list_relations,list_relations_sha256,**local):
+    parent,objects,exe=local_split_definitions(**local)
+    record=_checked_capture(list_relations,list_relations_sha256,
+        parent={**_tree_pins(local),"source_archive":parent["source_archive"]},
+        schema=_ATTACHMENTS,module="USCodeAttachments",binaries=parent["binaries"],inputs=objects)
+    counts=record["counts"]
+    terms=_pinned_json(list_relations/"templates.json",record["files"]["templates.json"])
+    require(record["dispatch"]["source_sha256"]==sha(_attachment_reader(terms).encode()) and
+            not record["independent_review_required"] and not record["force_selected"] and counts["previous_blocks"]==
+            parent["counts"]["attached_blocks"] and counts["gained"]+counts["untouched_nonempty"]==
+            parent["counts"]["untouched_nonempty"] and counts["enrolled"]==counts["hypothesis"]+counts["open"]
+            and counts["uses"]==counts["block_uses"] and counts["observed_rows"]==record["dispatch"]["rows"]==
+                counts["uses"]+2*counts["hypothesis"]+counts["comparisons"],"changed list relations")
+    return record,objects,exe

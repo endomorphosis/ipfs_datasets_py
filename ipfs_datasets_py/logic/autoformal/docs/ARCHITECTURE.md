@@ -2,6 +2,11 @@
 
 ## Alternative readings and proofs without review
 
+`list_relation` and `build_list_relations` preserve matrix, cue and
+ordered child slots. `attachment_proofs` compares the same typed
+relations in Lean and finite models. The uniqueness premise for
+combining witnesses is always explicit.
+
 `distributed_definition` recovers a quoted label before a coordinated
 sequence of directions. `build_split_definitions` follows unique
 direct references under assumptions. `shared_definition_proofs` checks

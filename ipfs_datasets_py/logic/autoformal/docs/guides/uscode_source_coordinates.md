@@ -1803,6 +1803,57 @@ There are 428 new source positions. The partial union reaches 472,920
 of 692,662 blocks. Another 218,870 nonempty blocks remain untouched
 and 872 are blank. No new model training labels follow from a conflict.
 
+## List relations and shared witnesses
+
+```bash
+definitions=("${scopes[@]}" --split-definitions "$OUT/split-definitions"
+             --split-definitions-sha256 "$(file_pin "$OUT/split-definitions/receipt.json")")
+"${usc[@]}" list-relations "${definitions[@]}" --out "$OUT/list-relations"
+```
+
+When a list names two properties, must the **same** related object
+have both? For example, take an applicant with two qualifications.
+Each satisfies one requirement and fails the other. A proof
+using separate witnesses works. A proof using a common witness fails.
+The two proofs agree if there is at most one related object.
+For disjunction, moving the quantifier inside the two alternatives
+preserves the result without the uniqueness assumption.
+
+* Look up the original matrix, cue, slot order and possible readings in
+  `inventory.jsonl`. The case index in `controls.json` varies the
+  relation and both predicates over two possible witnesses with one
+  active parent. Exactly two of 64 models distinguish the conjunctions.
+  The four variants agree on the existence of a common positive
+  example. Disjunctions agree throughout. Lean also checks the general
+  implications and counterexample in `USCodeAttachments`.
+* The other eight models vary the matrix, group and a separate result
+  on a single object. Compare both truth and activation. For instance,
+  a one-way inclusion can hold while its converse fails. “Unless”
+  alone supplies no positive proof of the opposite conclusion.
+  All seven unary hypotheses have description-logic comparisons.
+  FOL and the static TDFOL fragment share the checked typed trees.
+  F-logic frames in `frames.flr` record their source roles.
+* `joins.json` links 24 arity schedules to the earlier list alternatives.
+  Its 1,492 profiles include separate collective assessments. Of
+  17,904 tests over these profiles, 8,952 distinguish implication
+  directions. The 1,492 witness probes include six distinctions for
+  each of two ways of grouping items on either side. Both compare
+  **conjunctions** of the resulting sides. These are controlled
+  assignments shared across lists. Only small arities have exhaustive
+  input masks. The fixed midpoint in 1,773 longer lists has no claim
+  to be a linguistically correct partition.
+
+Of 26,704 remaining anonymous lists, 11,531 matched a final cue.
+There were 8,119 conditional links and 3,412 gaps, including 1,523
+additional tails. Keep the 1,147 unstated connectors, 1,552 unresolved
+modal interiors and 11 term nominations visible. A role or a slot
+does not establish that its referent exists. The initial 8,194
+development links included dangling relative clauses. The tighter
+pass retains those gaps and checks 50,712 rows, comprising 72 models,
+34,402 block uses and two further rows per link. All 68 axiom reports
+were empty. The 33,288 new positions bring the partial union to
+506,208 of 692,662 blocks, leaving 185,582 nonempty and 872 blank.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction
