@@ -183,7 +183,20 @@ def _generation_rows(report, checkpoint_sha256, control, *, latent_enabled):
     return rows
 
 
-def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recorded_metrics, *, latent_enabled):
+def _require_shared_projected_inputs(rows, shared_projected_inputs, panel, *, latent_enabled):
+    if shared_projected_inputs is None or latent_enabled is None:
+        return
+    observed = [row.get("latent_sha256") for row in rows]
+    require(all(type(value) is str and _SHA256.fullmatch(value) is not None for value in observed),
+            "saved projected input digest missing: " + panel)
+    # The producer supplies the same ordered projected vectors to every
+    # hybrid arm, even when the checkpoint disables the latent residual.
+    require(observed == shared_projected_inputs.setdefault(panel, observed),
+            "projected inputs differ across comparison arms: " + panel)
+
+
+def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recorded_metrics, *,
+                          latent_enabled, shared_projected_inputs):
     from scripts.ops.legal_ir.compare_legal_decoder_architectures import score
 
     label = name + "/" + panel
@@ -194,11 +207,12 @@ def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recor
     require(digest(report["metrics"]) == digest(replay), "saved panel measurements differ from replay: " + label)
     metrics = {key: value for key, value in replay.items() if key != "rows"}
     require(digest(recorded_metrics) == digest(metrics), "panel summary differs from replay: " + label)
+    _require_shared_projected_inputs(predictions, shared_projected_inputs, panel, latent_enabled=latent_enabled)
     return metrics
 
 
 def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpoint_sha256, control="normal",
-                       latent_enabled=None, expected_latent_digests=None):
+                       latent_enabled=None, expected_latent_digests=None, shared_projected_inputs=None):
     path = directory / name / filename
     report, artifact = _read_artifact(path)
     predictions = _generation_rows(report, checkpoint_sha256, control, latent_enabled=latent_enabled)
@@ -242,6 +256,7 @@ def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpo
     metrics = summarize_rows(rows)
     require(metrics["exact"] == report["metrics"]["exact"] and metrics["decoded"] == report["metrics"]["decoded"],
             "aggregate metrics differ")
+    _require_shared_projected_inputs(predictions, shared_projected_inputs, "challenge", latent_enabled=latent_enabled)
     groups = {}
     for field in ("family_group", "actor_action_group"):
         grouped = defaultdict(list)
@@ -272,7 +287,8 @@ def paired(left, right):
         "groups": groups, "independent_rows_assumed": False, "significance_test_performed": False}
 
 
-def dataset_transfer(directory, name, sources, *, checkpoint_sha256, latent_enabled=None):
+def dataset_transfer(directory, name, sources, *, checkpoint_sha256, latent_enabled=None,
+                     shared_projected_inputs=None):
     path = directory / name / "dataset-transfer.json"
     report, artifact = _read_artifact(path)
     rows = _generation_rows(report, checkpoint_sha256, "normal", latent_enabled=latent_enabled)
@@ -291,6 +307,7 @@ def dataset_transfer(directory, name, sources, *, checkpoint_sha256, latent_enab
             validate_ir(prediction["canonical_ir"])
     require(statuses["decoded"] == report["metrics"]["decoded"]
             and statuses["abstained"] == report["metrics"]["abstained"], "dataset transfer metrics differ")
+    _require_shared_projected_inputs(rows, shared_projected_inputs, "dataset-transfer", latent_enabled=latent_enabled)
     return {"artifact": artifact, "count": len(rows), "decoded": statuses["decoded"],
             "abstained": statuses["abstained"], "abstention_reasons": dict(reasons),
             "semantic_accuracy": None, "reason": "no independently reviewed statutory references"}
@@ -392,23 +409,26 @@ def summarize(directory, *, corpus_path=None, target_path=None):
         entry["name"]: PRODUCER_ARMS[entry["arm"]][0] if entry["kind"] == "hybrid" else None
         for entry in summary["runs"]
     }
-    models, normal_vectors = {}, {}
+    models, normal_vectors, shared_projected_inputs = {}, {}, {}
     for name in latent_enabled:
         models[name], normal_vectors[name] = _challenge_metrics(
             directory, name, "challenge.json", challenge, targets,
-            checkpoint_sha256=checkpoint_pins[name], latent_enabled=latent_enabled[name])
+            checkpoint_sha256=checkpoint_pins[name], latent_enabled=latent_enabled[name],
+            shared_projected_inputs=shared_projected_inputs)
     other_panels = {}
     for entry in summary["runs"]:
         name = entry["name"]
         other_panels[name] = {
             panel: _replay_visible_panel(directory, name, panel, corpus["splits"][panel],
                                          checkpoint_pins[name], entry["scores"][panel],
-                                         latent_enabled=latent_enabled[name])
+                                         latent_enabled=latent_enabled[name],
+                                         shared_projected_inputs=shared_projected_inputs)
             for panel in ("heldout", "regression", "tuning")
         }
     transfer = {name: dataset_transfer(directory, name, corpus["splits"]["oov"],
                                        checkpoint_sha256=checkpoint_pins[name],
-                                       latent_enabled=latent_enabled[name]) for name in models}
+                                       latent_enabled=latent_enabled[name],
+                                       shared_projected_inputs=shared_projected_inputs) for name in models}
     by_arm, comparisons, sensitivity = {}, {}, {}
     for arm in ARMS:
         records = [{"seed": seed, **{key: value for key, value in models[f"{arm}-{seed}"].items()
@@ -464,7 +484,7 @@ def summarize(directory, *, corpus_path=None, target_path=None):
             "label_scope": "authored synthetic object swaps and qualifier compositions; no independently reviewed statutory labels",
             "data_comparison": "original source vs continued source includes both extra optimizer updates and new development data; neither contribution is isolated",
             "loss_comparison": "facet-balanced vs token CE within the same enabled/disabled latent branch and seed",
-            "architecture_comparison": "enabled vs disabled latent residual within the same loss and seed; verify matched optimizer counts",
+            "architecture_comparison": "enabled vs disabled latent residual within the same loss and seed; verify matched optimizer counts and projected input digests",
             "saved_baseline_comparison": "old source and latent models have different training data, capacity and vocabularies; raw old-model scores do not isolate architecture",
             "inherited_parameters": "entire source decoder plus frozen learned latent residual projection; latent GRU and output head are not fused",
             "latent_input_scope": "published Legal384 learned projection includes source parser features; raw-embedding and unprojected-latent interventions occur at inference only",
