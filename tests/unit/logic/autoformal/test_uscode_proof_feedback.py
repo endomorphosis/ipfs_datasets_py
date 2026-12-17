@@ -314,3 +314,29 @@ def test_numbered_proof_policy_requires_exact_native_readback(tmp_path):
     (tmp_path/"observed.tsv").write_bytes(b"not the expected role\n")
     with pytest.raises(ValueError):
         check()
+
+
+
+def test_operand_counterexample_preserves_genuine_alternatives():
+    def case(i,on,values):
+        return dict(case=i,on=on,values=values,same=False)
+    worlds={"shared":{"observations":[case("inactive",False,[True,True,False,False]),
+                                     case("mixed",True,[False,True,False,False])]},
+            "independent":{"observations":[]}}
+    assert pr._action_witness(worlds,[0,1],[2,3]) is None
+    worlds["independent"]["observations"].append(case("active",True,[True,True,False,False]))
+    proof=pr._action_witness(worlds,[0,1],[2,3])
+    assert proof["case"]=="active" and proof["requested"] and not proof["altered"]
+    assert pr._action_witness(worlds,[0,1],[1,2]) is None
+
+
+def test_action_policy_sample_selects_sources_before_the_model():
+    candidates=[]
+    for i in range(90):
+        candidates.append(dict(id=str(i),source=str(i),split="train",slots=[0,1] if i%2 else [0],
+            warnings=["prefix_applies"] if i%4<2 else [],wording=str(i),sha256=pr.sha(str(i).encode())))
+    sample=pr._action_training_sample(candidates)
+    assert len(sample)==64 and sample==pr._action_training_sample(list(reversed(candidates)))
+    assert sum(len(r["slots"])==2 for r in sample)==32
+    with pytest.raises(ValueError):
+        pr._action_training_sample([dict(candidates[1],split="holdout")])

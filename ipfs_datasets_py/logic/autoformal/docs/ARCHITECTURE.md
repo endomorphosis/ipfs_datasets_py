@@ -2,6 +2,15 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_roundtrip.prepare_action_pairs` and `evaluate_action_models`
+bind the original action slots to an ordered Lean term. The existing
+paired-copy trainer handles three reversible alphabets. The
+[checked updates](TRAINING_HISTORY.md#coordinated-action-decoder)
+in `uscode_proof_feedback` change a cue or connector only when a
+shared active assignment separates every alternative on the two sides.
+The proof strategy learner optimizes proof bodies under an unchanged
+statement and a different objective.
+
 `uscode_uslm.modal_segment` adds explicit source roles for singles,
 qualified clauses and shared-subject coordination. `uscode_definitions`
 keeps the original block dispositions and joins the residual to

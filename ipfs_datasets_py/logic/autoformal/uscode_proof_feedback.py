@@ -1666,9 +1666,10 @@ def prove_list_strategies(directory, *, manifest_sha256, partitions, parent_repo
     return receipt
 
 
-def _checked_numbered_readback(directory, proof, expected, executable):
+def _checked_numbered_readback(directory, proof, expected, executable, *, actions=False):
     """Require exact predictions, roles and argument order from the local native consumer."""
-    script = pairs._list_replay_source()
+    script = pairs._action_replay_source() if actions else pairs._list_replay_source()
+    message = "checked action roles\n" if actions else "checked numbered roles\n"
     result = proof["dispatch"]
     obs = _pinned(directory/"replay.json",result["process_sha256"])
     require(result["passed"] is True and result["match"] is True
@@ -1679,15 +1680,15 @@ def _checked_numbered_readback(directory, proof, expected, executable):
             and obs["pid"] and obs["returncode"]==0 and not obs["stderr"] and not obs["error"]
             and not obs["output_truncated"] and not obs["workspace_limit_exceeded"]
             and obs["workspace_cleaned"] and obs["native_lifecycle"]["cleanup_confirmed"]
-            and obs["stdout"]=="checked numbered roles\n", "different numbered argument replay")
+            and obs["stdout"]==message, "different argument replay")
 
 
-def _cached_list_policy(data, evidence, pin):
+def _cached_list_policy(data, evidence, pin, *, actions=False):
     from . import uscode_definitions as defs
 
     inputs,exe,binaries,forecasts,code,paths,attempts,expected,design = data
     receipt = _pinned(evidence/"receipt.json",pin)
-    require(receipt["module"]=="USCodeNumbered" and receipt["import_passed"] is True
+    require(receipt["module"]==("USCodeActions" if actions else "USCodeNumbered") and receipt["import_passed"] is True
             and receipt["source_sha256"]==sha(code.encode()) and receipt["imported_objects"]==len(inputs)
             and receipt["theorems_sha256"]==sha(wire(paths)) and receipt["design_sha256"]==sha(wire(design))
             and all(receipt[k]==v for k,v in design.items())
@@ -1696,7 +1697,7 @@ def _cached_list_policy(data, evidence, pin):
             and _pinned(evidence/"predictions.json",design["predictions_sha256"])==forecasts,
             "incomplete numbered proof cache")
     defs._checked_module(evidence,receipt,binaries)
-    _checked_numbered_readback(evidence,receipt,expected,exe)
+    _checked_numbered_readback(evidence,receipt,expected,exe,actions=actions)
     result = _strategy_policy(attempts,proof_pin=pin,binary_pin=sha(wire(binaries)),
                               design=design,bodies=pairs._LIST_BODIES)
     result["preferred"] = max(result["after"],key=result["after"].get)
@@ -1708,6 +1709,270 @@ def learn_list_strategies(directory, *, manifest_sha256, partitions, parent_repo
     """Replay the choices and consume cached Lean checks. No weight or source updates."""
     data = _numbered_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
     result = _cached_list_policy(data,evidence,evidence_sha256)
+    out.mkdir(parents=True,exist_ok=False)
+    (out/"policy.json").write_bytes(wire(result))
+    return result
+
+
+_ACTION_MATCHED="legal-uslm-two-action-checked-update/v1"
+
+
+def _action_witness(frames,source,other):
+    """Find a jointly active model separating two entire sets, never rejecting an admitted alternative."""
+    for family in ("shared","independent"):
+        for r in frames[family]["observations"]:
+            if not r["on"]:
+                continue
+            requested={r["values"][i] for i in source}
+            control={r["values"][i] for i in other}
+            if len(requested)==len(control)==1 and requested!=control:
+                return dict(profile=family,case=r["case"],source=source,control=other,
+                            requested=next(iter(requested)),altered=next(iter(control)),same_extension=r["same"])
+    return None
+
+
+def _action_controls(rows,verified,vocab,*,context=False):
+    from collections import Counter
+
+    records,frames,profiles,index=verified
+    table={tuple(x["program"]):x["index"] for x in records}
+    from . import legal_relational_contrast as contrast
+    counts,cache,eligible=Counter(),{},{}
+    for r in rows:
+        key=r["id"]
+        fields=pairs.parse_action_term(r["term"])
+        template="pair/"+fields[6]+"/"+fields[3]+"/"+fields[8]
+        labels=pairs._action_labels(fields)
+        indices=[table[contrast._modal_product(*label)] for label in labels]
+        require(r["split"]=="train" and index[key]==r["link"] and index[key]["template_key"]==template
+                and r["readings"]==labels and pairs._actions_prose(fields)==r["wording"]
+                and r["slots"]==profiles[template]["indices"]==indices,"unobserved action source")
+        eligible[template]=indices
+    choices,certificates=[],{}
+    for r in rows:
+        key=r["id"]
+        counts["screened"]+=1
+        require(key not in certificates,"repeated action reward")
+        entry=certificates[key]={"row_sha256":sha(wire(r)),"comparisons":[]}
+        fields=pairs.parse_action_term(r["term"])
+        samples=[pairs._action_pair(r,k,context=context) for k in ("encode","decode")]
+        maps=[pairs._action_variant(r[v],k,context=context)[1] for v,k in (("wording","encode"),("term","decode"))]
+        candidates=[]
+        for other in pairs._action_changes(fields):
+            changed="pair/"+other[6]+"/"+other[3]+"/"+other[8]
+            target=eligible.get(changed)
+            if not target:
+                continue
+            origin=r["slots"]
+            slot=(tuple(origin),tuple(target))
+            if slot not in cache:
+                cache[slot]=_action_witness(frames,origin,target)
+            w=cache[slot]
+            if not w:
+                continue
+            indices=[i for i,v in enumerate(fields) if v!=other[i]]
+            kind={(6,):"connector",(2,3):"first",(7,8):"second"}[tuple(indices)]
+            words=[pairs._action_candidate(other,sample["direction"],m,context=context)
+                   for m,sample in zip(maps,samples,strict=True)]
+            if any(set(text.split())-vocab for text in words):
+                continue
+            proof=dict(w,kind=kind,indices=indices,term=pairs.action_term(other))
+            candidates.append((proof,words))
+        # Prefer different operations and shared-ideal witnesses. Never rank by the model's errors.
+        picked=[]
+        while candidates and len(picked)<2:
+            chosen=min(candidates,key=lambda v:(v[0]["kind"] in {p["kind"] for p,_ in picked},
+                v[0]["profile"]!="shared",v[0]["kind"]!="connector",sha(wire([key,v[0]["term"]]))))
+            picked.append(chosen)
+            candidates.remove(chosen)
+        if len(picked)<2:
+            counts["insufficient_witnesses"]+=1
+            entry.update(status="insufficient_witnesses",available=len(picked))
+            continue
+        entry.update(status="used",comparisons=[w for w,_ in picked])
+        counts["used"]+=1
+        counts["multi_candidate"]+=int(len(r["slots"])>1)
+        for w,_ in picked:
+            counts[w["kind"]]+=1
+            counts[w["profile"]]+=1
+        for i,sample in enumerate(samples):
+            rejected=[words[i] for _,words in picked]
+            require(len({sample["target"],*rejected})==3,"duplicate two-action spelling")
+            choices.append(dict(id=sample["id"],target=sample["target"],rejected=rejected,reward=1.0))
+    require(choices and counts["used"]*2==len(choices),"no witnessed operator changes")
+    return choices,certificates,counts
+
+
+def _action_alphabet(parent):
+    if parent["schema"]==pairs._ACTION_RUNS:
+        return parent["grouping_policy"]==pairs._action_encoder_pin() and bool(parent["alphabet_check"])
+    return parent["alphabet_check"]==parent["manifest_sha256"]
+
+
+def _action_update_data(train,validation,parent,verified):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+
+    def digest(rows):
+        return feedback.sha(feedback.raw(rows))
+    groups=pairs._definition_batches(train)
+    require(parent["schema"] in pairs._ACTION_CODECS,"unknown two-action codec")
+    context=pairs._ACTION_CODECS[parent["schema"]]
+    stages=[pairs._action_schedule(g,parent["schedule"],context=context) for g in groups]
+    require([digest(s) for s in stages]==parent["inputs"]
+            and digest(pairs._action_examples(validation[:8],context=context))==parent["tune"]
+            and parent["train_readings"]==len(train) and parent["validation_readings"]==len(validation)
+            and _action_alphabet(parent),"changed two-action population")
+    vocab={v for group in stages for item in group for role in ("source","target") for v in item[role].split()}
+    choices,certs,counts=_action_controls(groups[-1],verified,vocab,context=context)
+    return stages[-1],choices,certs,dict(eligible_stage=len(groups)-1,examples_in_stage=len(groups[-1]),
+        contrast_counts=dict(counts),scheduled_pairs=len(stages[-1]),comparisons=2*len(choices),
+        choices_sha256=digest(choices),certificates_sha256=sha(wire(certs)))
+
+
+def train_action_updates(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,
+                         epochs=1,seed=1729,reward_weight=0.1,**local):
+    """Match updates on the same pairs and measure a weight midpoint against the two endpoints."""
+    from . import uscode_definitions as defs
+    import time
+
+    started=time.monotonic()
+    m=_pinned(directory/"manifest.json",manifest_sha256)
+    def read(split):
+        return pairs.read_action_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                        split=split,operation=pairs._OPERATIONS[split])
+    train,valid=read("train"),read("validation")
+    from functools import partial
+    schema=_pinned(parent_report,parent_sha256)["schema"]
+    require(schema in pairs._ACTION_CODECS,"unknown paired source")
+    parent,_=pairs._reopen_copy(parent_report,parent_sha256,manifest_sha256=manifest_sha256,schema=schema)
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+    require(parent["checkpoint"]["schema"]==aligned.SCHEMA,"choose an aligned continuation for action feedback")
+    proof,inputs,_,*verified=defs.local_modal_extensions(**local)
+    del inputs
+    require(local["extensions_sha256"]==m["extensions_sha256"] and all(m[k]==proof[k]
+            for k in ("additional_sha256","bodies_sha256","crosswalk_sha256")),"different two-action parents")
+    examples,choices,certificates,summary=_action_update_data(train,valid,parent,verified)
+    return _train_paired_updates(examples,choices,summary,valid,parent,started=started,library=local["extensions"],
+        evidence_sha256=local["extensions_sha256"],parent_sha256=parent_sha256,manifest_sha256=manifest_sha256,
+        epochs=epochs,seed=seed,reward_weight=reward_weight,schema=_ACTION_MATCHED,
+        evaluate=partial(pairs._action_metrics,context=pairs._ACTION_CODECS[schema]),out=out,certificates=certificates)
+
+
+def reopen_action_updates(path,digest,*,verified,local,manifest_sha256,train,validation,parents):
+    report=_pinned(path,digest)
+    require(report["evidence_sha256"]==local["extensions_sha256"],"two-action cache differs")
+    parent=_check_update_design(path,report,manifest_sha256,local["extensions_sha256"],
+                                validation,parents,_ACTION_MATCHED)
+    inputs,_,certificates,summary=_action_update_data(train,validation,parent,verified)
+    require(_pinned(path.parent/"certificates.json",summary["certificates_sha256"])==certificates,
+            "changed two-action rewards")
+    result=_load_update_models(path,report,summary,parent,inputs)
+    for _,_,model in result:
+        model["schema"]=parent["schema"]
+    return result
+
+
+_ACTION_POLICY="legal-uslm-coordinated-proof-policy/v1"
+
+
+def _action_training_sample(rows):
+    """Fix the sample in ID order before inference, with room for prefix and polarity variation."""
+    from collections import defaultdict
+
+    groups=defaultdict(list)
+    seen=set()
+    for r in sorted(rows,key=lambda x:sha(x["id"].encode())):
+        require(r["split"]=="train" and r["id"]==r["source"],"strategy requires training sources")
+        if r["sha256"] in seen:
+            continue
+        seen.add(r["sha256"])
+        groups[("prefix_applies" in r["warnings"],len(r["slots"])>1)].append(r)
+    selected=[r for i in range(16) for key in sorted(groups) for r in groups[key][i:i+1]]
+    require(0<len(selected)<=64 and len({r["wording"] for r in selected})==len(selected)
+            and len({r["id"] for r in selected})==len(selected),"invalid action sample")
+    return selected
+
+
+def _action_strategy_program(batch,forecasts,verified,*,context=False):
+    require(0<len(batch)<=64 and all(r["split"]=="train" and r["id"]==r["source"] for r in batch)
+            and len({r["wording"] for r in batch})==len(batch)
+            and all((obs[d]["status"]=="generated")==obs[d]["generated"]
+                    for obs in forecasts for d in ("encode","decode")),"free training emissions required")
+    code,paths,raw,expected=pairs._action_module(batch,{"train":forecasts},verified,strategies=True,context=context)
+    attempts=[]
+    for row,obs,result in zip(batch,forecasts,raw,strict=True):
+        arm=result["arms"]["train"]
+        exact=arm["encode_exact"] and arm["decode_exact"]
+        names=arm["expected_proofs"]
+        item={"id":row["id"],"row_sha256":result["row_sha256"],"source":sha(row["wording"].encode()),
+              "observation":sha(wire(obs)),"both_exact":exact,"duplicate":False,"bindings":{}}
+        require(bool(names)==exact and result["id"]==item["id"],"ineligible action proof")
+        attempts.append(item)
+        if not exact:
+            continue
+        program,targets,ns,_=pairs._action_declaration(row,obs["encode"]["value"],verified,strategies=True)
+        require(names==targets and code.count(program)==1,"different proven action")
+        item["comparison"]=sha(wire([item["row_sha256"],ns,pairs._LIST_GOAL,row["link"]]))
+        for key,body in pairs._LIST_BODIES.items():
+            name="USCodeActions."+ns+"."+key
+            statement="theorem "+key+" "+pairs._LIST_GOAL+" :=\n  "+body
+            require(name in names and name in paths and program.count(statement)==1,
+                    "incomplete checked action claim")
+            item["bindings"][key]={"theorem":name,"submitted":sha(wire([name,statement])),
+                                  "proof_utf8_bytes":len(body.encode())}
+    require(sum(t["both_exact"] for t in attempts)==expected.count(b"\n"),"incomplete two-action replay")
+    return code,paths,attempts,expected
+
+
+def _action_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local,*,verified=None):
+    from . import uscode_definitions as defs
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+    import torch
+
+    require(torch.get_num_threads()==1,"deterministic proof sample")
+    m=_pinned(directory/"manifest.json",manifest_sha256)
+    rows=pairs.read_action_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                  split="train",operation=pairs._OPERATIONS["train"])
+    schema=_pinned(parent_report,parent_sha256)["schema"]
+    require(schema in pairs._ACTION_CODECS,"unknown policy source")
+    context=pairs._ACTION_CODECS[schema]
+    parent,loaded=pairs._reopen_copy(parent_report,parent_sha256,manifest_sha256=manifest_sha256,schema=schema)
+    require(_action_alphabet(parent) and parent["validation_used_for_gradients"] is False
+            and parent["train_readings"]==len(rows) and parent["inputs"]==[
+                aligned._sha(aligned._raw(pairs._action_schedule(group,parent["schedule"],context=context)))
+                for group in pairs._definition_batches(rows)],"different coordinated training data")
+    checked,inputs,exe,*catalog=defs.local_modal_extensions(**local) if verified is None else verified
+    require(local["extensions_sha256"]==m["extensions_sha256"] and all(checked[k]==m[k]
+            for k in ("additional_sha256","bodies_sha256","crosswalk_sha256")),"action proof lineage")
+    sample=_action_training_sample(rows)
+    forecasts=pairs._action_metrics(loaded,sample,cycles=False,context=context)["predictions"]
+    code,paths,attempts,expected=_action_strategy_program(sample,forecasts,catalog,context=context)
+    design={"schema":_ACTION_POLICY,"manifest_sha256":manifest_sha256,"parent_sha256":parent_sha256,
+            "weights":parent["weights"],"extensions_sha256":local["extensions_sha256"],
+            "enrolled":len(sample),"eligible":sum(t["both_exact"] for t in attempts),
+            "sample":"up to 16 for each prefix present/absent by multiple alternatives yes/no, ID digest order",
+            "predictions_sha256":sha(wire(forecasts)),"attempts_sha256":sha(wire(attempts)),
+            "readback_sha256":sha(expected),"strategies":list(pairs._LIST_BODIES),"holdout_read":False,
+            "canary_read":False,"meaning_selected":False,"semantic_updates":0,"provider_calls":0,**pairs._LIMITS}
+    return inputs,exe,checked["binaries"],forecasts,code,paths,attempts,expected,design
+
+
+def prove_action_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,**local):
+    data=_action_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
+    inputs,exe,binaries,forecasts,code,paths,attempts,expected,design=data
+    out.mkdir(parents=True,exist_ok=False)
+    for name,record in (("design",design),("predictions",forecasts),("attempts",attempts)):
+        (out/(name+".json")).write_bytes(wire(record))
+    result=pairs._action_check(inputs,exe,binaries,code,paths,expected,out=out)
+    receipt={**design,**result,"design_sha256":sha(wire(design))}
+    (out/"receipt.json").write_bytes(wire(receipt))
+    return receipt
+
+
+def learn_action_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,
+                            evidence,evidence_sha256,**local):
+    data=_action_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
+    result=_cached_list_policy(data,evidence,evidence_sha256,actions=True)
     out.mkdir(parents=True,exist_ok=False)
     (out/"policy.json").write_bytes(wire(result))
     return result

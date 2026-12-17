@@ -6,6 +6,11 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Two-action training](docs/guides/uscode_source_coordinates.md#training-on-coordinated-actions)
+measures both reconstruction directions and checks every retained reading
+with Lean. The model, grammar assistance and deterministic control have
+separate scores.
+
 [Coordinated action checks](docs/guides/uscode_source_coordinates.md#coordinated-actions-and-conflicting-readings)
 compare independent and identical actions under the same facts. They
 keep a witness when two alternatives differ or a connective matters.

@@ -1142,6 +1142,11 @@ def _fit_copy(train, valid, batches, tuning, *, manifest_sha256, out, hidden, ep
                 "meaning_selected": False, "provider_calls": 0, **_LIMITS}
     if alphabet_check is not None:
         settings.update(alphabet_check=alphabet_check, slot_policy="1024 digest handles for non-control runs")
+    if schema in (_ACTION_CONTEXT,_ACTION_RUNS):
+        settings["slot_policy"]+=" plus an initial phrase flag and visible adjacent cue spelling"
+        if schema==_ACTION_RUNS:
+            settings["slot_policy"]+=" grouping language after visible cue words"
+            settings["grouping_policy"]=_action_encoder_pin()
     if schema in _LIST_CODECS:
         settings["slot_policy"] = "1024 source-local handles for runs and ordered item stems"
         if _LIST_CODECS[schema]:
@@ -1967,14 +1972,14 @@ def _clause_generate(loaded, value, direction, *, ablation=None, compact=False):
             stream_for=lambda v,d: _clause_stream(v,d,compact=compact),emit=_clause_output)
 
 
-def _copy_generate(loaded,value,direction,*,ablation,stream_for,emit):
+def _copy_generate(loaded,value,direction,*,ablation,stream_for,emit,maximum=160):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
     try:
         stream, table = stream_for(value,direction)
     except ValueError:
         return {"status": "unsupported_input", "generated": False}
-    output = pointer._generate(loaded["model"], loaded["config"], stream, direction, 160,
+    output = pointer._generate(loaded["model"], loaded["config"], stream, direction, maximum,
                                disable_copy=ablation == "disable_copy")
     require(output["target_access"] is False and output["teacher_forcing"] is False, "teacher assisted")
     result = {"input_sha256": sha(value.encode()), "tokens": output["tokens"], "status": output["status"],
@@ -2191,7 +2196,7 @@ def _constrained_clause(loaded, value, direction, *, compact=False):
                  stream_for=partial(_clause_stream,compact=compact),emit=_clause_output,policy=_CLAUSE_SEARCH)
 
 
-def _constrained_local(loaded,value,direction,*,language,stream_for,emit,policy,observable_only=False):
+def _constrained_local(loaded,value,direction,*,language,stream_for,emit,policy,observable_only=False,maximum=160):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_grammar_search as search
 
     common = {"input_sha256": sha(value.encode()), "target_access": False, "generated": False, "ended": False}
@@ -2217,7 +2222,7 @@ def _constrained_local(loaded,value,direction,*,language,stream_for,emit,policy,
     if len(options)<2 or any(set(option.split())-vocabulary for option in options):
         return {**common, "status": "missing_token"}, control
     rank = search.score_copy_language(loaded, stream, direction, options,
-                    policy_id=policy, policy_sha256=file_sha(Path(__file__)))
+                    policy_id=policy, policy_sha256=file_sha(Path(__file__)),maximum=maximum)
     require(rank["reference_index_access"] is False and rank["eos_included"] is True, "assisted ranking")
     model = {**common, "search": rank, "status": "tied_or_unavailable"}
     if rank["winner"] is not None:
@@ -2693,7 +2698,7 @@ def list_prose(value):
     return _list_words(parse_list_term(value))
 
 
-def _list_lex(text):
+def _list_lex(text, *, pattern=_LIST_WORD, symbols=_LIST_SYMBOL):
     """Cut the lead at visible control words, punctuation and quotes only."""
     result = []
     def group(s):
@@ -2707,9 +2712,9 @@ def _list_lex(text):
             if s.endswith(" "):
                 result.append(("sp",None))
     pos = 0
-    for m in _LIST_WORD.finditer(text):
+    for m in pattern.finditer(text):
         group(text[pos:m.start()])
-        result.append((_LIST_SYMBOL.get(m[0],"lit"+m[0]),None))
+        result.append((symbols.get(m[0],"lit"+m[0]),None))
         pos = m.end()
     group(text[pos:])
     return result
@@ -3560,3 +3565,862 @@ def evaluate_list_models(directory,*,manifest_sha256,partitions,models,out,updat
     return _finish_evaluation(out,lock,checked,results,attempts,started,
         "One closed term per exact source binding. All template choices read back with their lexical arguments."
         " Empirical comparison to a controlled grammar. No scored decision between legal interpretations.")
+
+
+# Two actions with separate operators. The candidate does not choose whether
+# the actions, their assumptions or the associated operator tables coincide.
+_ACTIONS = "legal-uslm-two-action-cohort/v1"
+_ACTION_TRAINER = "legal-uslm-two-action-fit/v1"
+_ACTION_NAMES = ("prefix","bearer","first_cue","first_mode","first_action","punctuation","connector",
+                 "second_cue","second_mode","second_action","ending")
+_ACTION_JOINS = {"and":"conjunction","or":"disjunction","but":"contrast"}
+_ACTION_TAILS = {".":"period",";":"semicolon","; and":"semiAnd","; or":"semiOr",", and":"commaAnd",", or":"commaOr"}
+_ACTION_TERM = re.compile(r"combined "+" ".join(
+    r"\.([A-Za-z]+)" if i in (3,6,8) else "("+_LIST_STR+")" for i in range(11)))
+_ACTION_TAGS = {k:"litVerb"+str(i) for i,k in enumerate(source._MODES)}
+_ACTION_LEXEMES = {**_ACTION_TAGS,**{k:"litJoin"+v for k,v in _ACTION_JOINS.items()},
+                   ",":"commaLead",";":"semiLead"}
+_ACTION_LEX = re.compile(r"[,;]|(?<!\w)(?:"+"|".join(re.escape(s) for s in sorted(
+    [*source._MODES,*_ACTION_JOINS],key=lambda s:(-len(s),s)))+r")(?!\w)")
+_ACTION_MARKERS = ("beginPrefix","beginBearer","beginFirst","beginSecond")
+_ACTION_GLUE = {" ":"plainSep",", ":"commaSep","; ":"semiSep"}
+
+
+def _actions_prose(fields):
+    prefix,subject,left,_,one,glue,word,right,_,two,ending = fields
+    def attach(s):
+        return s if s.startswith(", ") else " "+s
+    return prefix+subject+" "+left+attach(one)+glue+word+" "+right+attach(two)+ending
+
+
+def action_term(fields):
+    """Canonical Lean data expression with two independent modality slots."""
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+
+    require(type(fields) in (tuple,list) and len(fields)==len(_ACTION_NAMES) and
+            all(type(s) is str and len(s)<=16000 and not re.search(r"[\x00-\x1f]",s) for s in fields),
+            "bounded action fields required")
+    prefix,subject,cue,a,one,glue,word,second,b,two,ending = fields
+    require((not prefix or (prefix.endswith(", ") and prefix[:-2].strip())) and
+            all(s.strip() and s==s.strip() for s in (subject,one,two)) and
+            word in _ACTION_JOINS and glue in _ACTION_GLUE and ending in _ACTION_TAILS,
+            "wrong action boundary")
+    require(all(m in ("O","P","ON","PN") and v in source._MODES and source.cue_mode(subject,v)==m
+                for v,m in [(cue,a),(second,b)]), "action cue differs from its polarity")
+    require(len(_actions_prose(fields).encode())<=16384,"long coordinated wording")
+    return " ".join(["combined",string(prefix),string(subject),string(cue),"."+_LEAN_MODES[a],string(one),
+                     string(glue),"."+_ACTION_JOINS[word],string(second),"."+_LEAN_MODES[b],string(two),string(ending)])
+
+
+def _decoded_tags(table):
+    return {v:k for k,v in table.items()}
+
+
+def parse_action_term(value):
+    """Accept one constructor and JSON-escaped strings. Never execute generated text."""
+    require(type(value) is str and len(value.encode())<=65536,"unbounded action term")
+    m = _ACTION_TERM.fullmatch(value)
+    require(m,"malformed action term")
+    tag = _decoded_tags({k:_LEAN_MODES[k] for k in ("O","P","ON","PN")})
+    fields = [tag.get(s) if i in (3,8) else _decoded_tags(_ACTION_JOINS).get(s) if i==6
+              else json.loads(s) for i,s in enumerate(m.groups())]
+    require(action_term(fields)==value,"noncanonical action expression")
+    return fields
+
+
+def action_prose(value):
+    return _actions_prose(parse_action_term(value))
+
+
+def _action_fold(tokens):
+    """A comma followed by a space gets a distinct reversible spelling."""
+    result=[]
+    for t in tokens:
+        if t=="sp" and result and result[-1] in ("commaLead","semiLead"):
+            result[-1]="spaced"+result[-1]
+        else:
+            result.append(t)
+    return result
+
+
+def _action_expand(tokens):
+    return [v for t in tokens for v in
+            ([t[6:],"sp"] if t in ("spacedcommaLead","spacedsemiLead") else [t])]
+
+
+
+_RUN_VERBS=re.compile(r"(?<!\w)(?:"+"|".join(re.escape(v) for v in sorted(
+    source._MODES,key=lambda x:(-len(x),x)))+r")(?!\w)")
+_RUN_JOIN=re.compile(r"([;,]?) (and|but|or) $")
+_RUN_COMMAS=re.compile("[;,]")
+_RUN_NONE=re.compile(r"(?!)")
+
+
+def _action_runs(s,body=False):
+    """Keep runs after a visible verb intact, except for a connector before another verb.
+
+    The prose pass uses no role positions or label. Punctuation before the first cue
+    stays visible so that the model must place the introductory boundary itself.
+    """
+    def chunk(v):
+        return _list_lex(v,pattern=_RUN_NONE if body else _RUN_COMMAS,symbols=_ACTION_LEXEMES)
+    i=0
+    for match in _RUN_VERBS.finditer(s):
+        before=s[i:match.start()]
+        join=_RUN_JOIN.search(before) if body else None
+        if join:
+            yield from chunk(before[:join.start()])
+            yield from _list_lex(join[0],pattern=_ACTION_LEX,symbols=_ACTION_LEXEMES)
+        else:
+            yield from chunk(before)
+        yield _ACTION_TAGS[match[0]],None
+        body=True
+        i=match.end()
+    yield from chunk(s[i:])
+
+
+def _action_stream(value,direction,*,inputs=None,runs=False):
+    """Use only visible words and punctuation in prose. No parse or metadata is consulted."""
+    require(direction in ("encode","decode") and type(value) is str and bool(value),"invalid two-action input")
+    words = []
+    def token(k):
+        words.append((k,None))
+    def literal(s,body=False):
+        if runs:
+            words.extend(_action_runs(s,body=body))
+        else:
+            words.extend(_list_lex(s,pattern=_ACTION_LEX,symbols=_ACTION_LEXEMES))
+    if direction=="encode":
+        tail=source._RESIDUAL_END.search(value)
+        require(tail and tail.start() and tail[0] in _ACTION_TAILS,"invalid two-action ending")
+        literal(value[:tail.start()])
+        end=tail[0]
+    else:
+        prefix,subject,cue,a,one,glue,word,second,b,two,end=parse_action_term(value)
+        token(_ACTION_MARKERS[0])
+        literal(prefix)
+        token(_ACTION_MARKERS[1])
+        literal(subject)
+        token(_ACTION_TAGS[cue])
+        token("op"+a)
+        token(_ACTION_MARKERS[2])
+        literal(one,True)
+        token(_ACTION_GLUE[glue])
+        token(_ACTION_LEXEMES[word])
+        token(_ACTION_TAGS[second])
+        token("op"+b)
+        token(_ACTION_MARKERS[3])
+        literal(two,True)
+    token("end"+_ACTION_TAILS[end])
+    if inputs is None:
+        inputs,reverse=_literal_map([s for k,s in words if k is None],reserved=(),run_handle=True)
+    else:
+        reverse={v:k for k,v in inputs.items()}
+    require(all(k or v in inputs for k,v in words),"unavailable action literal")
+    compact=_action_fold(_pack_list_tokens([k or inputs[v] for k,v in words]))
+    require(0<len(compact)<192,"action token budget")
+    return " ".join(compact),reverse
+
+
+def _action_output(tokens,direction,table,*,runs=False):
+    require(direction in ("encode","decode") and 0<len(tokens)<192,"invalid two-action decode")
+    raw=_unpack_list_tokens(_action_expand(tokens))
+    require(_action_fold(_pack_list_tokens(raw))==list(tokens),"noncanonical action spacing")
+    words={**_decoded_tags(_ACTION_LEXEMES),**table,"sp":" "}
+    tail=raw[-1]
+    end=_decoded_tags(_ACTION_TAILS).get(tail[3:]) if tail.startswith("end") else None
+    require(end,"missing action ending")
+    def phrase(ts):
+        require(all(v in words for v in ts),"unavailable action token")
+        return "".join(words[v] for v in ts)
+    if direction=="decode":
+        value=phrase(raw[:-1])+end
+    else:
+        markers=[(i,v) for i,v in enumerate(raw) if v in _ACTION_MARKERS]
+        require([v for _,v in markers]==list(_ACTION_MARKERS),"lost action field")
+        start,m,n,j=(i for i,_ in markers)
+        require(start==0 and n>=m+4 and j>=n+6 and j+2<len(raw),"empty action field")
+        require(raw[n-2] in words and raw[j-2] in words and raw[j-3] in words and
+                raw[n-1].startswith("op") and raw[j-1].startswith("op"),"missing action operators")
+        value=action_term([phrase(raw[1:m]),phrase(raw[m+1:n-2]),words[raw[n-2]],raw[n-1][2:],
+               phrase(raw[n+1:j-4]),_decoded_tags(_ACTION_GLUE).get(raw[j-4]),words[raw[j-3]],
+               words[raw[j-2]],raw[j-1][2:],phrase(raw[j+1:-1]),end])
+    back,_=_action_stream(value,"decode" if direction=="encode" else "encode",inputs={v:k for k,v in table.items()},runs=runs)
+    require(back.split()==list(tokens),"unfaithful two-action tokens")
+    return value
+
+
+
+
+_ACTION_CONTEXT = "legal-uslm-two-action-initial-word/v1"
+_ACTION_RUNS = "legal-uslm-two-action-runs/v1"
+_ACTION_CODECS = {_ACTION_TRAINER:False,_ACTION_CONTEXT:True,_ACTION_RUNS:"runs"}
+
+
+def _action_local_words(text,words):
+    """Only the first phrase and visible neighbors. No subject or action split."""
+    initial="openingWord" if source._PREFIX_CONDITION.match(text) else "ordinaryWord"
+    result=[initial]
+    for j,token in enumerate(words):
+        if (token.startswith("litJoin") and j+1<len(words) and words[j+1].startswith("litVerb")):
+            token="next"+token
+        result.append(token)
+    return result
+
+
+def _action_basis(words):
+    return [w[4:] if w.startswith("nextlitJoin") else w for w in words[1:]]
+
+
+def _action_variant(value,direction,*,inputs=None,context=False):
+    """Keep the control spelling injective, so matching here implies matching there."""
+    stream,table=_action_stream(value,direction,inputs=inputs,runs=context=="runs")
+    if not context:
+        return stream,table
+    s=value if direction=="encode" else action_prose(value)
+    terms=_action_local_words(s,stream.split())
+    require(len(terms)<192 and _action_basis(terms)==stream.split(),"action token budget")
+    return " ".join(terms),table
+
+
+def _action_render(tokens,direction,table,*,context=False):
+    if not context:
+        return _action_output(tokens,direction,table)
+    require(1<len(tokens)<192,"invalid local stream")
+    plain=_action_basis(tokens)
+    result=_action_output(plain,direction,table,runs=context=="runs")
+    text=result if direction=="decode" else action_prose(result)
+    require(_action_local_words(text,plain)==list(tokens),"inconsistent input features")
+    return result
+
+
+def _action_pair(row,direction,*,context=False):
+    encode=direction=="encode"
+    sequence,reverse=_action_variant(row["wording"] if encode else row["term"],direction,context=context)
+    target=row["term"] if encode else row["wording"]
+    destination,_=_action_variant(target,"decode" if encode else "encode",inputs={v:k for k,v in reverse.items()},
+                                  context=context)
+    require(_action_render(destination.split(),direction,reverse,context=context)==target,"lost two-action wording")
+    return {"id":row["id"]+"/"+direction,"direction":direction,"source":sequence,"target":destination}
+
+
+def _action_slots(r,s):
+    role=r["roles"]
+    def piece(span):
+        return s[slice(*span)]
+    (lo,hi,word),=role["joins"]
+    one,two=role["actions"]
+    a,b=role["modes"]
+    require(s[lo:hi]==word and r["template_key"]=="pair/"+word+"/"+a+"/"+b,"different action key")
+    return [piece(role["prefix"]) if role["prefix"] else "",piece(role["bearer"]),piece(r["cues"][0]),a,
+            piece(one),s[one[1]:lo],word,piece(r["cues"][1]),b,piece(two),piece(role["end"])]
+
+
+def _action_inputs(additional,extensions,bodies,crosswalk,*,additional_sha256,extensions_sha256,
+                   bodies_sha256,crosswalk_sha256,partitions):
+    """Join compiled observations, untouched source parts and exact physical splits."""
+    from . import uscode_definitions as defs
+
+    receipt=defs._pinned_json(extensions/"receipt.json",extensions_sha256)
+    ad=defs._pinned_json(additional/"manifest.json",additional_sha256)
+    books=defs._pinned_json(bodies/"receipt.json",bodies_sha256)
+    parents=source.open_crosswalk(crosswalk,inventory_sha256=ad["inventory_sha256"],
+                                  crosswalk_sha256=crosswalk_sha256)
+    replay=receipt["dispatch"]
+    require(ad["schema"]==defs._MODAL_REMAINDER and receipt["schema"]==defs._COMBINED_MODALS
+            and receipt["module"]=="USCodeConjunctions" and receipt["passed"] and receipt["import_passed"]
+            and replay["passed"] and replay["rows"]==receipt["counts"]["observed_rows"]
+            and replay["observed_sha256"]==replay["expected_sha256"]
+            and receipt["axiom_reports"]==receipt["expected"]>0 and books["passed"]
+            and receipt["additional_sha256"]==additional_sha256
+            and receipt["bodies_sha256"]==ad["bodies_sha256"]==bodies_sha256
+            and receipt["crosswalk_sha256"]==ad["crosswalk_sha256"]==crosswalk_sha256
+            and receipt["inventory_sha256"]==ad["inventory_sha256"]==books["inventory_sha256"]
+            and parents["splits"]==partitions.verification_summary()
+            and all(data[k] is False for k in defs._LIMITS for data in (ad,receipt)),
+            "different action traces")
+    for directory,report in [(extensions,receipt),(additional,ad)]:
+        source._stage_checked_files(directory,report["files"],keep=False)
+    profiles=defs._pinned_json(extensions/"comparisons.json",receipt["files"]["comparisons.json"])
+    selected={}
+    with (additional/"inventory.jsonl").open("rb") as rows, (extensions/"links.jsonl").open("rb") as links:
+        for raw in rows:
+            r=json.loads(raw)
+            if r["status"]!="hypothesis":
+                continue
+            link=json.loads(links.readline())
+            require(link["candidate_sha256"]==sha(raw) and link["source"]==r["id"]
+                    and link["template_key"]==r["template_key"] and link["meaning_selected"] is False,
+                    "different action candidate")
+            if r["profile"]=="coordination":
+                require(r["id"] not in selected,"duplicate action term")
+                selected[r["id"]]=(r,link)
+        require(len(selected)==ad["counts"]["profile:coordination"]>0 and not links.read(1),"lost action links")
+    aligned=source._crosswalk_stream(crosswalk,parents)
+    for (member,block,text,parts),(m,parent) in zip(source.body_blocks(bodies,books),aligned,strict=True):
+        require(m==member and block==parent["block"],"misaligned block")
+        for part in parts:
+            key=f"{m}:{block}:{part[5]}"
+            if key not in selected:
+                continue
+            row,link=selected.pop(key)
+            wording=part[8]
+            require(len(part)==9 and parent["sha256"]==row["block_sha256"]==sha(text.encode())
+                    and row["part_sha256"]==sha(wording.encode()) and row["member"]==member
+                    and row["block"]==block and row["split"]==parent.get("split")
+                    and row["part"]==[part[5],part[5]+len(wording)]
+                    and (row["node"],row["owner"],*row["position"],part[5],row["flags"],row["kind"])==part[1:8]
+                    and (row["split"] is not None)==defs._joint_section([parent]),"unbound action wording")
+            x,y=defs._extended_binding(row,wording,profiles)
+            require(link["scan_sha256"]==sha(x) and link["expected_sha256"]==sha(y),"action replay differs")
+            yield row,wording,parent,link,profiles[row["template_key"]]["indices"]
+    require(not selected,"lost original action")
+
+
+def _action_labels(fields):
+    from . import legal_relational_contrast as contrast
+
+    return [list(p) for p in contrast.modal_options("pair/"+fields[6]+"/"+fields[3]+"/"+fields[8])]
+
+
+def _action_row(r,s,parent,link,indices):
+    fields=_action_slots(r,s)
+    term=action_term(fields)
+    labels=_action_labels(fields)
+    require(parse_action_term(term)==fields and _actions_prose(fields)==s and
+            len(labels)==len(indices)==len(set(indices)),"non-reversible paired roles")
+    return dict(id=r["id"],source=r["id"],member=r["member"],normalized=s,wording=s,term=term,
+                split=r["split"],parents=[parent],link=link,slots=indices,readings=labels,join=fields[6],
+                modes=[fields[3],fields[8]],part=r["part"],sha256=r["part_sha256"],warnings=r["assumptions"])
+
+
+def prepare_action_pairs(additional,extensions,bodies,crosswalk,*,additional_sha256,extensions_sha256,
+                         bodies_sha256,crosswalk_sha256,partitions,out):
+    """Audit the entire frozen cohort before any update or protected split access."""
+    from . import uscode_definitions as defs
+
+    pins=dict(additional_sha256=additional_sha256,extensions_sha256=extensions_sha256,bodies_sha256=bodies_sha256,
+              crosswalk_sha256=crosswalk_sha256)
+    counts,groups,pool=Counter(),defaultdict(list),[]
+    for r,s,parent,link,indices in _action_inputs(additional,extensions,bodies,crosswalk,partitions=partitions,**pins):
+        item=_action_row(r,s,parent,link,indices)
+        counts["original:"+str(item["split"])]+=1
+        try:
+            for direction in ("encode","decode"):
+                record=_action_pair(item,direction)
+                size=len(record["source"].split())
+                counts["max:"+direction]=max(counts["max:"+direction],size)
+        except ValueError as exc:
+            if str(exc) not in ("action token budget","literal dictionary bound","multiple spaces"):
+                raise
+            item["unsupported"]=str(exc)
+        pool.append(item)
+    out.mkdir(parents=True,exist_ok=False)
+    with (out/"decisions.jsonl").open("xb") as f:
+        for row,reason in _definition_roster(pool,pair=_action_pair):
+            counts["screened"]+=1
+            f.write(wire(dict(id=row["id"],split=row["split"],cluster=row["cluster"],decision=reason or "selected")))
+            if reason:
+                counts["excluded:"+reason]+=1
+                continue
+            split=row["split"]
+            require(partitions.binding_for(row["parents"][0]["parent"])["split"]==split,"different split")
+            counts[split]+=1
+            counts[split+":ambiguous"]+=int(len(row["readings"])>1)
+            counts[split+":mixed"]+=int(len(set(row["modes"]))>1)
+            groups[split].append(row)
+    files={}
+    for split,op in _OPERATIONS.items():
+        items=groups[split]
+        require(items and len(items)==len({r["cluster"] for r in items}),"repeated action group")
+        path=out/(split+".jsonl")
+        with path.open("xb") as f:
+            for row in items:
+                f.write(wire(row))
+        files[split]=dict(operation=op,sha256=file_sha(path),rows=len(items))
+    result=dict(schema=_ACTIONS,partitions=partitions.verification_summary(),**pins,counts=counts,files=files,
+        producer=file_sha(Path(__file__)),dependencies={k.__name__:file_sha(Path(k.__file__)) for k in (defs,source)},
+        decisions=file_sha(out/"decisions.jsonl"),exposure_titles=sorted(_EXPOSURE),
+        near_duplicate_threshold=_NEAR,unit="one part with two modal cues and a shared bearer hypothesis",
+        target="ordered actions, separate force and all associated readings",meaning_selected=False,**_LIMITS)
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+def read_action_pairs(directory,*,manifest_sha256,partitions,split,operation):
+    from . import uscode_definitions as defs
+
+    require(split in _OPERATIONS and _OPERATIONS[split]==operation,"protected operation")
+    m=defs._pinned_json(directory/"manifest.json",manifest_sha256)
+    require(m["schema"]==_ACTIONS and m["partitions"]==partitions.verification_summary()
+            and all(m[k] is False for k in _LIMITS) and m["meaning_selected"] is False,"action cohort scope")
+    meta=m["files"][split]
+    raw=(directory/(split+".jsonl")).read_bytes()
+    require(sha(raw)==meta["sha256"] and meta["operation"]==operation,"action partition drift")
+    rows=list(map(json.loads,raw.splitlines()))
+    require(len(rows)==meta["rows"]==len({r["id"] for r in rows})==len({r["cluster"] for r in rows})>0,
+            "empty or duplicate action cohort")
+    partitions.authorize(operation,sorted({v["parent"] for r in rows for v in r["parents"]}))
+    for r in rows:
+        fields=parse_action_term(r["term"])
+        require(len(r["parents"])==1 and defs._joint_section(r["parents"])
+                and r["split"]==r["parents"][0]["split"]==split
+                and r["id"]==r["source"]==r["link"]["source"] and r["link"]["meaning_selected"] is False
+                and r["wording"]==r["normalized"]==_actions_prose(fields)
+                and r["sha256"]==sha(r["wording"].encode()) and r["modes"]==[fields[3],fields[8]]
+                and r["join"]==fields[6] and r["readings"]==_action_labels(fields)
+                and len(r["readings"])==len(r["slots"])==len(set(r["slots"]))
+                and r["link"]["template_key"]=="pair/"+r["join"]+"/"+"/".join(r["modes"]),
+                "different action target")
+    return rows
+
+
+def _action_examples(rows,*,context=False):
+    return [_action_pair(row,d,context=context) for row in rows for d in ("encode","decode")]
+
+
+def _action_schedule(rows,schedule,*,context=False):
+    def examples(items):
+        return _action_examples(items,context=context)
+    if schedule=="prefixes":
+        items=[dict(r,initial=_action_strata(r)[-1]) for r in rows]
+        return _repeated_pairs(items,schedule,examples,"prefixes","initial",("prefixed",))
+    return _repeated_pairs(rows,schedule,examples,"connectors","join",("or","but"),balance_extra=True)
+
+
+def _action_strata(r):
+    return (r["join"],"mixed" if len(set(r["modes"]))>1 else "matching",
+            "several" if len(r["readings"])>1 else "single",
+            "negative" if any(x.endswith("N") for x in r["modes"]) else "positive",
+            "prefixed" if "prefix_applies" in r["warnings"] else "direct")
+
+
+def _action_generate(loaded,value,direction,*,ablation=None,context=False):
+    from functools import partial
+    return _copy_generate(loaded,value,direction,ablation=ablation,
+                          stream_for=partial(_action_variant,context=context),
+                          emit=partial(_action_render,context=context),maximum=192)
+
+
+def _action_metrics(loaded,rows,*,ablation=None,cycles=True,context=False):
+    return _copy_metrics(loaded,rows,ablation=ablation,cycles=cycles,examples=_action_examples(rows,context=context),
+        generate=lambda v,d:_action_generate(loaded,v,d,ablation=ablation,context=context),
+        parse=parse_action_term,prose=action_prose,roles=_ACTION_NAMES,keys=_action_strata)
+
+
+def train_action_model(directory,*,manifest_sha256,partitions,out,hidden=8,epochs=3,seed=1729,
+                       parent_report=None,parent_sha256=None,schedule="once",context=False,
+                       alphabet_check=None,alphabet_sha256=None):
+    """Small local copy model with a separate operator and polarity on each action."""
+    from functools import partial
+    require(type(context) is bool or context=="runs","unknown action coding")
+    if context=="runs":
+        alphabet=_checked_action_alphabet(directory,manifest_sha256,alphabet_check,alphabet_sha256)
+    else:
+        require(alphabet_check is None and alphabet_sha256 is None,"unexpected alphabet")
+        alphabet=manifest_sha256
+    def read(split):
+        return read_action_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                 split=split,operation=_OPERATIONS[split])
+    train,valid=read("train"),read("validation")
+    batches=[_action_schedule(items,schedule,context=context) for items in _definition_batches(train)]
+    return _fit_copy(train,valid,batches,_action_examples(valid,context=context),manifest_sha256=manifest_sha256,out=out,
+        hidden=hidden,epochs=epochs,seed=seed,parent_report=parent_report,parent_sha256=parent_sha256,
+        schedule=schedule,schema=_ACTION_RUNS if context=="runs" else _ACTION_CONTEXT if context else _ACTION_TRAINER,
+        evaluate=partial(_action_metrics,context=context),alphabet_check=alphabet)
+
+
+_ACTION_SEARCH = "paired-action-cue-alternatives/v1"
+
+
+def _action_changes(fields):
+    """One operator or connective edit. No change to the bearer, action strings or scope."""
+    v=list(fields)
+    v[6]="and" if fields[6]=="or" else "or"
+    yield v
+    for pos in (2,7):
+        for cue in ("shall","may","shall not","may not"):
+            mode=source._MODES[cue]
+            if fields[pos+1]!=mode:
+                v=list(fields)
+                v[pos:pos+2]=[cue,mode]
+                yield v
+
+
+def _action_candidate(fields,direction,table,*,context=False):
+    forward=direction=="encode"
+    value=action_term(fields) if forward else _actions_prose(fields)
+    words,_=_action_variant(value,"decode" if forward else "encode",inputs={v:k for k,v in table.items()},context=context)
+    require(_action_render(words.split(),direction,table,context=context)==value,"changed candidate stream")
+    return words
+
+
+def _action_language(value,direction,*,context=False):
+    sequence,table=_action_variant(value,direction,context=context)
+    if direction=="encode":
+        r=source.modal_segment(value,key="source",kind="s",container="p",flags=0)
+        require(r.get("profile")=="coordination","no coordinated parse")
+        r["template_key"]="pair/"+r["roles"]["joins"][0][2]+"/"+"/".join(r["roles"]["modes"])
+        fields=_action_slots(r,value)
+        require(_actions_prose(fields)==value,"unbound coordinated parse")
+        direct=action_term(fields)
+    else:
+        fields=parse_action_term(value)
+        direct=_actions_prose(fields)
+    options={_action_candidate(v,direction,table,context=context) for v in (fields,*_action_changes(fields))}
+    return sequence,table,sorted(options),direct
+
+
+def _compare_actions(loaded,rows,*,context=False):
+    from functools import partial
+    def decode(value,direction):
+        return _constrained_local(loaded,value,direction,language=partial(_action_language,context=context),
+            stream_for=partial(_action_variant,context=context),emit=partial(_action_render,context=context),
+            policy=_ACTION_SEARCH,observable_only=True,maximum=192)
+    return _compare_local(loaded,rows,policy=_ACTION_SEARCH,generate=decode,keys=_action_strata)
+
+
+_ACTION_LEAN=r'''import USCode
+import USCodeConjunctions
+namespace USCodeActions
+open USCodeBody USCodeLists USCodeConjunctions LegalRelationalAstPreservation
+set_option autoImplicit false
+
+inductive Connective where
+  | conjunction | disjunction | contrast
+
+structure Ordered where
+  lead : String
+  subject : String
+  firstCue : String
+  firstMode : Mode
+  firstItem : String
+  glue : String
+  connective : Connective
+  secondCue : String
+  secondMode : Mode
+  secondItem : String
+  ending : String
+
+abbrev combined := Ordered.mk
+
+def word : Connective → String
+  | .conjunction => "and"
+  | .disjunction => "or"
+  | .contrast => "but"
+
+def attachWords (s : String) : String :=
+  if s.startsWith ", " then s else " " ++ s
+
+def Ordered.prose (r : Ordered) : String :=
+  String.join [r.lead,r.subject," ",r.firstCue,attachWords r.firstItem,r.glue,word r.connective,
+               " ",r.secondCue,attachWords r.secondItem,r.ending]
+
+def Ordered.anchors (r : Ordered) (k : String) : List String :=
+  match k with
+  | "CategoryMarker" => [r.subject]
+  | "AppliesMarker" => if r.lead.isEmpty then [] else [r.lead]
+  | "Item0" => [r.firstItem]
+  | "Item1" => [r.secondItem]
+  | _ => []
+
+''' + "variable {E A : Type}\n" + _LIST_LEAN[_LIST_LEAN.index("def Ordered.ground "):
+                                                _LIST_LEAN.index("theorem guardOpen ")] + r'''
+theorem appliesOpen (r : Ordered) (i : Interpretation E A) (a : String → List String → List E → Nat → Prop)
+    (xs : List E) (t : Nat) : (r.ground i a).atom "AppliesMarker" xs t ↔
+    a "AppliesMarker" (if r.lead.isEmpty then [] else [r.lead]) xs t := Iff.rfl
+theorem distinctPositions (r : Ordered) : r.anchors "Item0" = [r.firstItem] ∧
+    r.anchors "Item1" = [r.secondItem] := ⟨rfl,rfl⟩
+#print axioms connects
+#print axioms testable
+#print axioms appliesOpen
+#print axioms distinctPositions
+'''
+
+
+def _action_replay_source():
+    from . import uscode_definitions as defs
+    s=defs._CONJUNCTION_READBACK
+    return ("import USCodeActions\nopen USCodeBody USCodeActions USCodeConjunctions USCodeLists\n"+
+        s[s.index("def readingName"):s.index("open USCodeAlternatives")]+
+        s[s.index("def numberOf"):s.index("def inspectFrame")]+_ACTION_VALIDATION)
+
+
+_ACTION_VALIDATION=r'''
+def verifyAction (r : Ordered) (ps : List Choice) : Option (List String) := do
+  let (m,tag) ← decodeMode r.subject r.firstCue
+  let (n,code) ← decodeMode r.subject r.secondCue
+  guard (m == r.firstMode && n == r.secondMode)
+  let dir := if word r.connective == "or" then "either" else "both"
+  let mut indices := []
+  for a in alternatives m do
+    for b in alternatives n do
+      let k ← numberOf dir (readingName a) (readingName b)
+      indices := k :: indices
+  guard (!indices.isEmpty && ps.map Choice.idx == indices.reverse)
+  let mut entries := []
+  for p in ps do
+    let key ← orderKeys[p.idx]?
+    guard (p.symbols.length==4)
+    let mut slot := []
+    for token in p.symbols do
+      let anchor := r.anchors token
+      guard (!anchor.isEmpty || token=="AppliesMarker")
+      slot := (token :: toString anchor.length :: anchor) :: slot
+    entries := (toString p.idx :: key :: p.key :: slot.reverse.flatten) :: entries
+  return [r.lead,r.subject,r.firstCue,tag,r.firstItem,r.glue,word r.connective,r.secondCue,code,
+          r.secondItem,r.ending,r.prose] ++ entries.reverse.flatten
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for chunk in decoded do
+      for (key,r,ps) in chunk do
+        let some output := verifyAction r ps | throw (IO.userError ("invalid actions " ++ key))
+        h.putStrLn (String.intercalate "\t" (key :: output))
+  IO.println "checked action roles"
+'''
+
+
+def _action_replay(r,obs,*,context=False):
+    require(r["id"]==obs["id"] and obs["row_sha256"]==sha(wire(r)), "different action prediction")
+    good=[]
+    for direction,value,target in (("encode",r["wording"],r["term"]),("decode",r["term"],r["wording"])):
+        attempt=obs[direction]
+        require(attempt["target_access"] is False and attempt["input_sha256"]==sha(value.encode()),
+                "assisted action emission")
+        if attempt["generated"]:
+            _,table=_action_variant(value,direction,context=context)
+            require(attempt["ended"] and _action_render(attempt["tokens"],direction,table,context=context)==attempt["value"],
+                    "changed action tokens")
+        else:
+            require("value" not in attempt,"substituted action output")
+        good.append(attempt.get("value")==target)
+        require(good[-1]==obs[direction+"_exact"],"different action score")
+    require(good[0]==obs["source_bound"],"unbound action program")
+    return tuple(good)
+
+
+def _action_declaration(row,term,verified,*,recipe="reuse",strategies=False):
+    from . import legal_relational_contrast as contrast, corpus_index as index, uscode_definitions as defs
+
+    records,_,profiles,links=verified
+    values=parse_action_term(term)
+    labels=_action_labels(values)
+    key="pair/"+values[6]+"/"+values[3]+"/"+values[8]
+    idx=row["slots"]
+    require(recipe in _LIST_BODIES and row["link"]==links[row["id"]] and row["link"]["template_key"]==key and
+            _actions_prose(values)==row["wording"] and sha(row["wording"].encode())==row["sha256"] and
+            term==row["term"] and labels==row["readings"] and idx==profiles[key]["indices"]
+            and len(labels)==len(set(idx))==len(idx)>0,"unbound coordinated action")
+    extra=[]
+    anchors={"CategoryMarker":[values[1]],"AppliesMarker":[values[0]] if values[0] else [],
+             "Item0":[values[4]],"Item1":[values[9]]}
+    for i,label in zip(idx,labels,strict=True):
+        program=contrast._modal_product(*label)
+        record=records[i]
+        sel=index._formula_selector(program,record)
+        require(sel["index"]==i and set(sel["markers"])==set(anchors) and len(sel["markers"])==4,
+                "wrong action template or signature")
+        direction="either" if label[0]=="or" else "both"
+        extra.extend([i,"/".join([direction,*label[1:]]),":".join(map(str,program))])
+        for marker in sel["markers"]:
+            extra.extend([marker,len(anchors[marker]),*anchors[marker]])
+    expected=defs._tsv(row["id"],*values,row["wording"],*extra)
+    namespace="Pair"+sha(wire([row["id"],term]))
+    expr=re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
+    choices="["+", ".join("choice"+str(i) for i in idx)+"]"
+    code=["namespace "+namespace,"def emitted : Ordered := "+expr,"def options : List Choice := "+choices,
+          "theorem bearer : emitted.subject = "+_list_literal(values[1])+" := rfl",
+          "theorem actions : [emitted.firstItem,emitted.secondItem] = ["+
+                _list_literal(values[4])+","+_list_literal(values[9])+"] := rfl",
+          "theorem available : options ≠ [] := by intro h; cases h"]
+    names=["bearer","actions","available"]
+    for kind,body in _LIST_BODIES.items():
+        if strategies or kind==recipe:
+            names.append(kind if strategies else "semantics")
+            code.append("theorem "+names[-1]+" "+_LIST_GOAL+" :=\n  "+body)
+    code.extend("#print axioms "+k for k in names)
+    code.append("end "+namespace+"\n")
+    return "\n".join(code),["USCodeActions."+namespace+"."+k for k in names],namespace,expected
+
+
+def _action_module(rows,forecasts,verified,*,strategies=False,recipe="reuse",context=False):
+    module="USCodeActions.lean"
+    paths={"USCodeActions."+name:module for name in ("connects","testable","appliesOpen","distinctPositions")}
+    code,statements,definitions,items,attempts=[_ACTION_LEAN],[],{},[],[]
+    expected=bytearray()
+    require(forecasts and rows and all(len(v)==len(rows) for v in forecasts.values())
+            and len({r["id"] for r in rows})==len(rows),"invalid action predictions")
+    for j,row in enumerate(rows):
+        key=row["id"]
+        require(source._clause_key(key),"unexpected action identifier")
+        results={name:_action_replay(row,v[j],context=context) for name,v in forecasts.items()}
+        support=[name for name,v in results.items() if v[0] and (v[1] or not strategies)]
+        targets=[]
+        if support:
+            term=forecasts[support[0]][j]["encode"]["value"]
+            require(all(forecasts[k][j]["encode"]["value"]==term for k in support),"conflicting action predictions")
+            text,targets,ns,observation=_action_declaration(row,term,verified,strategies=strategies,recipe=recipe)
+            for i in row["slots"]:
+                if i not in definitions:
+                    _,definitions[i]=_list_choice(verified[0][i])
+            require(not paths.keys() & set(targets),"duplicate coordinated proof name")
+            paths.update(dict.fromkeys(targets,module))
+            statements.append(text)
+            items.append("("+_list_literal(key)+", "+ns+".emitted, "+ns+".options)")
+            expected.extend(observation)
+        attempts.append({"id":key,"row_sha256":sha(wire(row)),"arms":{name:{
+            "encode_exact":f,"decode_exact":b,"expected_proofs":targets if name in support else []}
+            for name,(f,b) in results.items()}})
+    require(len(paths)==(5 if strategies else 4)*len(items)+4,"lost action theorem")
+    code.extend(definitions[i] for i in sorted(definitions))
+    code.extend(statements)
+    groups=[]
+    for i in range(0,len(items),32):
+        label="block"+str(i)
+        groups.append(label)
+        code.append("def "+label+" : List (String × Ordered × List Choice) := [\n  "+",\n  ".join(items[i:i+32])+"]\n")
+    code.append("def decoded : List (List (String × Ordered × List Choice)) := ["+",".join(groups)+"]\n")
+    code.append("end USCodeActions\n")
+    return "".join(code),paths,attempts,bytes(expected)
+
+
+def _action_check(inputs,exe,binaries,code,paths,expected,*,out):
+    from . import uscode_definitions as defs
+    build=defs._import_local(inputs,code,paths,executable=exe,binaries=binaries,module="USCodeActions",out=out)
+    dispatch=(defs._compiled_replay(inputs,receipt=build,script_source=_action_replay_source(),expected=expected,
+                     out=out,executable=exe,expected_stdout="checked action roles\n")
+               if build["passed"] and expected else {"passed":False})
+    return {**build,"import_passed":build["passed"],"dispatch":dispatch,
+            "passed":bool(build["passed"] and dispatch["passed"] and dispatch["rows"]==expected.count(b"\n"))}
+
+
+def evaluate_action_models(directory,*,manifest_sha256,partitions,models,out,updates=(),proof_policy=None,
+                           alphabet_check=None,alphabet_sha256=None,**local):
+    """Freeze a free model on validation, then report both controls and replay all bound expressions."""
+    import time
+    import torch
+    from . import uscode_proof_feedback as feedback, uscode_definitions as defs
+
+    started=time.monotonic()
+    require(torch.get_num_threads()==1,"CPU evaluation configuration")
+    def read(split):
+        return read_action_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                 split=split,operation=_OPERATIONS[split])
+    train,validation=read("train"),read("validation")
+    manifest=defs._pinned_json(directory/"manifest.json",manifest_sha256)
+    proof,inputs,exe,*verified=defs.local_modal_extensions(**local)
+    require(local["extensions_sha256"]==manifest["extensions_sha256"] and all(proof[k]==manifest[k]
+            for k in ("additional_sha256","bodies_sha256","crosswalk_sha256")),"different pair inventory")
+    parents,replays=_fit_roster(models,manifest_sha256,train,validation,scheme=set(_ACTION_CODECS),
+        stages_for=lambda group,schedule,schema:_action_schedule(group,schedule,context=_ACTION_CODECS[schema]),
+        tune_for=lambda group,schema:_action_examples(group,context=_ACTION_CODECS[schema]))
+    if any(r["schema"]==_ACTION_RUNS for r in parents.values()):
+        _checked_action_alphabet(directory,manifest_sha256,alphabet_check,alphabet_sha256)
+    for model in parents.values():
+        if model["schema"]==_ACTION_RUNS:
+            require(model["alphabet_check"]==alphabet_sha256 and model["grouping_policy"]==_action_encoder_pin(),
+                    "wrong grouped alphabet")
+        else:
+            require(model["alphabet_check"]==manifest_sha256,"different action encoding")
+    require(len({digest for _,digest in updates})==len(updates),"duplicate update")
+    for path,digest in updates:
+        matched=feedback.reopen_action_updates(path,digest,verified=verified,local=local,
+                         manifest_sha256=manifest_sha256,train=train,validation=validation,parents=parents)
+        replays.extend((*entry,digest) for entry in matched)
+    recipe,policy="reuse",None
+    if proof_policy is not None:
+        evidence,cache_pin,document,digest=proof_policy
+        wanted=feedback._pinned(Path(document),digest)
+        target=wanted["parent_sha256"]
+        require(target in parents,"unknown proof training parent")
+        location,=[p for p,v in models if v==target]
+        data=feedback._action_strategy_data(directory,manifest_sha256,partitions,location,target,local,
+                                          verified=(proof,inputs,exe,*verified))
+        policy=feedback._cached_list_policy(data,Path(evidence),cache_pin,actions=True)
+        require(wire(policy)==wire(wanted) and digest==sha(wire(policy)),"changed paired proof policy")
+        recipe=policy["preferred"]
+        policy=dict(cache=cache_pin,policy=digest,parent=target,updates=policy["updates"])
+    selected=_rank_definition_models([r for _,_,r,_ in replays],
+        groups=("and","or","but","prefixed","direct","single","several","mixed","matching","negative","positive"),
+        use_loss=False)
+    context=_ACTION_CODECS[selected["schema"]]
+    lock=_freeze(replays,selected,schema="legal-uslm-two-action-evaluation/v1",search_policy=_ACTION_SEARCH,
+        models=models,updates=updates,manifest_sha256=manifest_sha256,library_sha256=local["extensions_sha256"],
+        policy="validation both, worst group, bound, cycles, smaller model",
+        extra={"context":context,"run_alphabet":alphabet_sha256,"proof_strategy":recipe,"proof_policy":policy,"proof_body_bytes":len(_LIST_BODIES[recipe].encode()),
+               "inputs":"one text part, including original punctuation","source_archive":proof["source_archive"]})
+    rows,forecasts,results=_evaluate_locked(read,validation,replays,selected,out=out,lock=lock,
+            evaluate=lambda loaded,rs,model:_action_metrics(loaded,rs,context=_ACTION_CODECS[model["schema"]]),
+            compare=lambda loaded,rs:_compare_actions(loaded,rs,context=context))
+    code,paths,attempts,expected=_action_module(rows,forecasts,verified,recipe=recipe,context=context)
+    (out/"attempts.json").write_bytes(wire(attempts))
+    require(len(paths)==4*expected.count(b"\n")+4,"wrong number of action expressions")
+    checked=_action_check(inputs,exe,proof["binaries"],code,paths,expected,out=out)
+    return _finish_evaluation(out,lock,checked,results,attempts,started,
+        "Distinct exact expressions once per source, including controls. All admitted readings kept."
+        " Original grammar supplies the targets and is the deterministic control. No legal truth asserted.")
+
+
+def _action_encoder_pin():
+    import inspect
+    return sha(wire([source._PREFIX_CONDITION.pattern,source._PREFIX_CONDITION.flags,
+        source._RESIDUAL_END.pattern,_ACTION_LEX.pattern,_RUN_VERBS.pattern,_RUN_JOIN.pattern,
+        _RUN_COMMAS.pattern,_RUN_NONE.pattern,_ACTION_TAGS,_ACTION_LEXEMES,_ACTION_MARKERS,_ACTION_GLUE,
+        _ACTION_TAILS,_ACTION_JOINS, *[inspect.getsource(fn) for fn in (
+        _list_lex,_literal_map,_action_fold,_action_expand,_pack_list_tokens,_unpack_list_tokens,
+        _adjacent_word,_action_runs,_action_stream,_action_output,_action_local_words,_action_basis,
+        _action_variant,_action_render,_action_pair,_definition_roster)]]))
+
+
+def check_action_runs(directory,*,manifest_sha256,partitions,additional,extensions,bodies,crosswalk):
+    """Audit grouped streams on the original population, including exclusions, before fitting."""
+    from . import uscode_definitions as defs
+
+    m=defs._pinned_json(directory/"manifest.json",manifest_sha256)
+    raw=(directory/"decisions.jsonl").read_bytes()
+    require(m["schema"]==_ACTIONS and sha(raw)==m["decisions"] and m["partitions"]==partitions.verification_summary()
+            and m["meaning_selected"] is False and all(m[k] is False for k in _LIMITS),"wrong action census")
+    decisions=[json.loads(line) for line in raw.splitlines()]
+    counts=Counter()
+    pool=[]
+    for item,old in zip(_action_inputs(additional,extensions,bodies,crosswalk,partitions=partitions,
+                      **{k:m[k] for k in ("additional_sha256","extensions_sha256","bodies_sha256","crosswalk_sha256")}),
+                       decisions,strict=True):
+        r=_action_row(*item)
+        require((r["id"],r["split"])==(old["id"],old["split"]),"action enrollment changed")
+        pool.append(r)
+        for context,prefix in ((False,"original"),(True,"local"),("runs","runs")):
+            for direction in ("encode","decode"):
+                v=_action_pair(r,direction,context=context)
+                n=len(v["source"].split())
+                key=prefix+":"+direction
+                counts[key]+=n
+                counts[key+":max"]=max(counts[key+":max"],n)
+    groups=defaultdict(list)
+    def encode(row,d):
+        return _action_pair(row,d,context="runs")
+    for (r,reason),old in zip(_definition_roster(pool,pair=encode),decisions,strict=True):
+        require(old["cluster"]==r["cluster"] and (reason or "selected")==old["decision"],
+                "grouped actions change a partition decision")
+        if not reason:
+            groups[r["split"]].append(r)
+    require(set(groups)==set(_OPERATIONS) and all(sha(b"".join(map(wire,rows)))==m["files"][k]["sha256"]
+            for k,rows in groups.items()),"different source groups")
+    return dict(schema="legal-uslm-action-run-audit/v1",policy=_action_encoder_pin(),
+                decisions=m["decisions"],manifest_sha256=manifest_sha256,counts=counts,screened=len(decisions),
+                selection_changed=False,cross_split_overlap=False,training=False,evaluation=False,**_LIMITS)
+
+
+def _checked_action_alphabet(directory,manifest_sha256,path,pin):
+    from . import uscode_definitions as defs
+
+    require(path and pin,"grouping requires an alphabet audit")
+    check=defs._pinned_json(path,pin)
+    meta=defs._pinned_json(directory/"manifest.json",manifest_sha256)
+    require(check["schema"]=="legal-uslm-action-run-audit/v1" and check["policy"]==_action_encoder_pin()
+            and check["manifest_sha256"]==manifest_sha256 and check["screened"]==meta["counts"]["screened"]
+            and check["decisions"]==meta["decisions"]==file_sha(directory/"decisions.jsonl")
+            and all(check[k] is False for k in (*_LIMITS,"cross_split_overlap","training","evaluation","selection_changed")),
+            "different action alphabet")
+    return pin

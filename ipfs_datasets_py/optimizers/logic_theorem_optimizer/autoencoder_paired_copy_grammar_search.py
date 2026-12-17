@@ -160,7 +160,8 @@ def infer_paired_copy_grammar_beam(descriptor, source, direction, *, prefix_cons
         "provider_calls": 0, "download_calls": 0, **shared._FALSE}
 
 
-def score_copy_language(loaded, source, direction, alternatives, *, policy_id, policy_sha256):
+def score_copy_language(loaded, source, direction, alternatives, *, policy_id, policy_sha256,
+                        maximum=MAX_NEW_TOKENS):
     """Score a small, enumerated source grammar under an already reopened model.
 
     Computes the same unnormalized sum as the grammar beam, including EOS,
@@ -179,7 +180,8 @@ def score_copy_language(loaded, source, direction, alternatives, *, policy_id, p
             direction in ("encode", "decode"), "bounded finite language required")
     inputs = shared.tokenize(source)
     outputs = [shared.tokenize(item) for item in alternatives]
-    require(len(inputs) < shared.MAX_TOKENS and all(len(ts) < MAX_NEW_TOKENS for ts in outputs)
+    require(type(maximum) is int and 1 <= maximum <= shared.MAX_TOKENS, "bounded language length required")
+    require(len(inputs) < shared.MAX_TOKENS and all(len(ts) < maximum for ts in outputs)
             and len({tuple(ts) for ts in outputs}) == len(outputs), "duplicate or oversized option")
     # The domain supplies no indices, scores, label or desired output. Use
     # the same local copy IDs as greedy inference, including unseen strings.

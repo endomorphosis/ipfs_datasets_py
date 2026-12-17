@@ -5283,3 +5283,36 @@ def build_modal_extensions(*, additional, additional_sha256, routes_sha256, out,
               "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
     (out/"receipt.json").write_bytes(wire(result))
     return result
+
+
+def local_modal_extensions(*,extensions,extensions_sha256,additional,additional_sha256,routes_sha256,**local):
+    """Reopen compiled parent, model comparisons and every coordinated source commitment."""
+    from . import legal_relational_contrast as contrast
+
+    parent,inputs,exe,_=local_term_contexts(**local)
+    receipt=_checked_capture(extensions,extensions_sha256,parent={**_tree_pins(local),
+        "additional_sha256":additional_sha256,"routes_sha256":routes_sha256,"source_archive":parent["source_archive"]},
+        schema=_COMBINED_MODALS,module="USCodeConjunctions",binaries=parent["binaries"],inputs=inputs)
+    data=_pinned_json(additional/"manifest.json",additional_sha256)
+    code,paths,records,_,_=_modal_library(local,data["templates"])
+    require(data["schema"]==_MODAL_REMAINDER and receipt["source_sha256"]==sha(code.encode())
+            and receipt["theorems_sha256"]==sha(wire(paths))
+            and receipt["dispatch"]["source_sha256"]==sha(_CONJUNCTION_READBACK.encode())
+            and receipt["files"]["formulas.json"]==sha(wire(records)), "different coordinated library")
+    groups=contrast.coordination_observations(records)
+    require(sha(wire(groups))==receipt["files"]["frames.json"],"different native model assignments")
+    profiles=_pinned_json(extensions/"comparisons.json",receipt["files"]["comparisons.json"])
+    index={}
+    for key,n in data["templates"].items():
+        if key.startswith("pair/"):
+            actual=contrast._combine_trial(groups,records,contrast.modal_options(key))
+            require(profiles[key]=={"count":n,**actual},"different pair comparisons")
+    with (extensions/"links.jsonl").open("rb") as f:
+        for line in f:
+            item=json.loads(line)
+            if item["template_key"].startswith("pair/"):
+                require(item["source"] not in index and item["meaning_selected"] is False,
+                        "duplicate action observation")
+                index[item["source"]]=item
+    require(len(index)==data["counts"]["profile:coordination"]>0,"lost action observation")
+    return receipt,inputs,exe,records,groups,profiles,index

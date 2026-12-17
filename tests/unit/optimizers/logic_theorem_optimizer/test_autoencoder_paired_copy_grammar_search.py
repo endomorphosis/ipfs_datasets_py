@@ -187,6 +187,14 @@ def test_enumerated_language_preserves_scores_and_rejects_unreachable_strings(ch
         return search.score_copy_language(loaded, source, "encode", options, **POLICY)
     direct = score(choices)
     assert direct["winner"] == 0 and direct["eos_included"] and not direct["reference_index_access"]
+    for bad_length in (False,1,193):
+        with pytest.raises(ValueError):
+            search.score_copy_language(loaded, source, "encode", choices, maximum=bad_length, **POLICY)
+    long = [" ".join([source.split()[0]]*160),choices[0]]
+    with pytest.raises(ValueError):
+        score(long)
+    large = search.score_copy_language(loaded, source, "encode", long, maximum=192, **POLICY)
+    assert large["eos_included"] and len(large["option_sha256"])==2
     flipped = score(choices[::-1])
     assert flipped["winner"] == len(choices)-1
     assert flipped["log_probabilities"][::-1] == pytest.approx(direct["log_probabilities"])

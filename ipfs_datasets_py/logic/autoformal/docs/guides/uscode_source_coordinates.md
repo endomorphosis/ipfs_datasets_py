@@ -1165,6 +1165,116 @@ guards can separate opposite answers. Neither action identity nor an
 applicable frame is assumed as a fact about the statute. No preferred
 interpretation or independent review is needed to replay the tests.
 
+## Training on coordinated actions
+
+Use the release arrays through `more` above in the same shell. Use a
+fresh output directory for each step. The alphabet check runs on the
+whole frozen population before fitting. It checks round trips, sequence
+bounds and the split decisions without scoring any weights. The inputs
+are one normalized text **part** or one complete ordered Lean term.
+The decoder keeps the two modal cues, force, connective and action slots
+distinct even when their visible strings coincide.
+
+```bash
+ext=(--extensions "$OUT/extensions" --extensions-sha256 "$(file_pin "$OUT/extensions/receipt.json")")
+"${usc[@]}" action-pairs "${hf[@]}" "${bodies[@]}" "${ext[@]}" \
+  --crosswalk "$OUT/crosswalk" --crosswalk-sha256 "$(file_pin "$OUT/crosswalk/manifest.json")" \
+  --additional "$OUT/additional" --additional-sha256 "$(file_pin "$OUT/additional/manifest.json")" \
+  --out "$OUT/action-pairs"
+ap=("${hf[@]}" --pairs "$OUT/action-pairs" --pairs-sha256 "$(file_pin "$OUT/action-pairs/manifest.json")")
+"${usc[@]}" action-runs "${ap[@]}" --bodies "$OUT/bodies" --crosswalk "$OUT/crosswalk" \
+  --additional "$OUT/additional" --extensions "$OUT/extensions" --out "$OUT/action-runs"
+alphabet=(--alphabet-check "$OUT/action-runs/report.json" --alphabet-sha256 "$(file_pin "$OUT/action-runs/report.json")")
+models=()
+action_parent() {
+  parent=()
+  if [[ "$1" != - ]]; then
+    local name="$OUT/action-fit-h$1/report.json"
+    parent=(--parent-report "$name" --parent-sha256 "$(file_pin "$name")")
+  fi
+}
+while read -r id epochs language schedule start; do
+  action_parent "$start"
+  flags=()
+  case "$language" in
+    plain) ;;
+    context) flags=(--context) ;;
+    runs) flags=(--runs "${alphabet[@]}") ;;
+    *) exit 1 ;;
+  esac
+  folder="$OUT/action-fit-h$id"
+  "${usc[@]}" fit-actions "${ap[@]}" --epochs "$epochs" --hidden "${id%-*}" \
+    --seed 1729 --schedule "$schedule" "${flags[@]}" "${parent[@]}" --out "$folder" || exit 1
+  models+=(--entry "$folder/report.json" "$(file_pin "$folder/report.json")")
+done <<'ACTION_MODELS'
+8-01 3 plain once -
+8-02 5 plain once 8-01
+32-01 4 plain once -
+32-02 6 plain once 32-01
+64-01 6 plain once -
+64-02 8 plain once 64-01
+128-01 8 plain once -
+128-02 6 plain once 128-01
+64-03 6 context once -
+128-03 8 context once -
+128-04 4 context uniform 128-03
+128-05 4 context prefixes 128-03
+64-04 6 runs once -
+128-06 8 runs once -
+32-03 4 runs once -
+64-05 4 runs prefixes 64-04
+64-06 4 runs uniform 64-04
+ACTION_MODELS
+ax=("${ap[@]}" "${more[@]}" "${ext[@]}")
+action_parent 128-02
+"${usc[@]}" update-actions "${ax[@]}" "${parent[@]}" --epochs 1 --reward-weight 0.1 --out "$OUT/action-update"
+cache="$OUT/action-strategies"
+"${usc[@]}" prove-action-strategies "${ax[@]}" "${parent[@]}" --out "$cache"
+checked="$(file_pin "$cache/receipt.json")"
+"${usc[@]}" learn-action-strategies "${ax[@]}" "${parent[@]}" --evidence "$cache" \
+  --evidence-sha256 "$checked" --out "$OUT/action-policy"
+policy="$OUT/action-policy/policy.json"
+"${usc[@]}" evaluate-actions "${ax[@]}" "${alphabet[@]}" "${models[@]}" \
+  --updates "$OUT/action-update/report.json" "$(file_pin "$OUT/action-update/report.json")" \
+  --proof-policy "$cache" "$checked" "$policy" "$(file_pin "$policy")" --out "$OUT/action-evaluation"
+```
+
+The grouped representation copies spans between visible cues while
+retaining clause-initial punctuation and potential connectors before
+another cue. It uses no role labels on the input. Its maximum source
+lengths in the two directions are 81 and 89 tokens, down from 156 and
+164 in the original alphabet. The expanded string has to match exactly.
+All three alphabets use the same enrollment. Compare losses only within
+one alphabet. The validation ranking uses exact pairs, group performance,
+source binding, cycles and model size. `replayed.json` and `lock.json`
+precede protected scoring. See the [training history](../TRAINING_HISTORY.md#coordinated-action-decoder)
+for all validation arms.
+
+The greedy model predicts both directions. A second arm ranks a finite
+language from visible cues and a deterministic parse. A third uses the
+parse directly. Since this parser supplied the labels, a perfect score
+from it tests reconstruction of those labels. It cannot establish a
+preferred legal reading. Every retained alternative remains available
+to the conditional comparison above. No reviewer evidence is required.
+
+| Split | n | Free forward | Free reverse | Free both | Constrained both | Rule both | Nats/token forward / reverse |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Validation | 317 | 287 | 281 | 275 | 316 | 317 | 0.0653 / 0.1439 |
+| Canary | 169 | 158 | 151 | 147 | 169 | 169 | 0.0295 / 0.0921 |
+| Holdout | 134 | 121 | 119 | 112 | 134 | 134 | 0.0332 / 0.0936 |
+
+The selected 64-unit grouped model succeeded in both directions on
+10/20 prefixed and 102/114 direct holdout parts. Seven free forward
+outputs preserved the text but changed roles. The constrained decoder
+missed one validation reverse case. Lean checked **620** distinct exact
+forward terms across all arms, including rule-only successes. Of those,
+566 were also exact under free generation. Each term has a bearer check,
+an ordered-action check, a nonempty option list and an interpretation
+theorem. All 2,484 axiom reports were empty, including the four shared
+theorems. Re-evaluation recovered 620 source rows, marker slots and
+options. Reconstruction and these conditional proofs add no new
+blocks to the coverage inventory.
+
 ## Training and checking numbered clauses
 
 Start after the scoped comparisons above. The inputs are all the original

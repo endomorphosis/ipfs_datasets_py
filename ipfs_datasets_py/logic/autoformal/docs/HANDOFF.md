@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+The [two-action decoder](TRAINING_HISTORY.md#coordinated-action-decoder)
+selected a 64-unit model across 20 candidates. The free model reconstructed
+112/134 holdout pairs. Constrained and deterministic controls each got
+134. The proof cache chose a 33-byte proof of the same proposition. All
+620 distinct forward terms across splits and controls passed native
+readback. Keep the seven text-preserving role errors on holdout visible.
+
 [Coordinated action checks](guides/uscode_source_coordinates.md#coordinated-actions-and-conflicting-readings)
 bind 78,958 more parts in Lean. Counting each touched block once leaves
 306,357 nonempty blocks without a conditional attachment. Among the

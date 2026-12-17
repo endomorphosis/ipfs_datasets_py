@@ -372,7 +372,8 @@
         "build_term_contexts",
         "prepare_additional_modals",
         "local_term_contexts",
-        "build_modal_extensions"
+        "build_modal_extensions",
+        "local_modal_extensions"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -513,7 +514,15 @@
         "list_prose",
         "read_list_pairs",
         "train_list_model",
-        "evaluate_list_models"
+        "evaluate_list_models",
+        "action_term",
+        "parse_action_term",
+        "action_prose",
+        "prepare_action_pairs",
+        "read_action_pairs",
+        "train_action_model",
+        "evaluate_action_models",
+        "check_action_runs"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"
@@ -554,7 +563,11 @@
         "train_list_updates",
         "reopen_list_updates",
         "prove_list_strategies",
-        "learn_list_strategies"
+        "learn_list_strategies",
+        "train_action_updates",
+        "reopen_action_updates",
+        "prove_action_strategies",
+        "learn_action_strategies"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"

@@ -1,5 +1,70 @@
 # Training and experiment history
 
+## Coordinated action decoder
+
+[Reproduce the enrollment and locked comparison](guides/uscode_source_coordinates.md#training-on-coordinated-actions)
+on 6,891 two-action parts. We trained on 3,496, used 317 for selection
+and reserved 169 canary and 134 holdout examples. We kept 1,775 unbound,
+467 overlapping, 270 redundant and 263 exposed cases out of the fit and
+scores. The assignment is local to this corpus. Broader semantic leakage
+and prior exposure are unknown. Earlier rule scans saw the text.
+
+| Width and run | Alphabet | Schedule | Extra epochs | Parent | Text → Lean | Lean → text | Both | Nats/token forward / reverse |
+|---|---|---|---:|---|---:|---:|---:|---|
+| 8-01 | plain | once | 3 | - | 0 | 0 | 0 | 1.649 / 2.094 |
+| 8-02 | plain | once | 5 | 8-01 | 44 | 0 | 0 | 1.095 / 1.809 |
+| 32-01 | plain | once | 4 | - | 107 | 123 | 92 | 0.461 / 0.761 |
+| 32-02 | plain | once | 6 | 32-01 | 132 | 161 | 117 | 0.382 / 0.621 |
+| 64-01 | plain | once | 6 | - | 146 | 231 | 143 | 0.244 / 0.323 |
+| 64-02 | plain | once | 8 | 64-01 | 140 | 255 | 138 | 0.212 / 0.251 |
+| 128-01 | plain | once | 8 | - | 208 | 268 | 199 | 0.147 / 0.170 |
+| 128-02 | plain | once | 6 | 128-01 | 205 | 282 | 198 | 0.128 / 0.130 |
+| 64-03 | context | once | 6 | - | 229 | 232 | 218 | 0.185 / 0.295 |
+| 128-03 | context | once | 8 | - | 254 | 275 | 246 | 0.113 / 0.142 |
+| 128-04 | context | uniform | 4 | 128-03 | 254 | 287 | 245 | 0.094 / 0.102 |
+| 128-05 | context | prefixes | 4 | 128-03 | 256 | 285 | 246 | 0.098 / 0.114 |
+| 64-04 | runs | once | 6 | - | 287 | 281 | 275 | 0.065 / 0.144 |
+| 128-06 | runs | once | 8 | - | 280 | 287 | 268 | 0.056 / 0.102 |
+| 32-03 | runs | once | 4 | - | 271 | 225 | 222 | 0.137 / 0.333 |
+| 64-05 | runs | prefixes | 4 | 64-04 | 287 | 279 | 273 | 0.060 / 0.124 |
+| 64-06 | runs | uniform | 4 | 64-04 | 280 | 279 | 266 | 0.062 / 0.121 |
+
+Each fraction uses the same 317 validation cases. Loss uses teacher
+forcing. The two one-way exact counts use free generation. Both requires
+the same case to succeed in each direction. The 64-unit grouped model
+has 258,931 parameters. A larger grouped model and both continuations
+reduced one or both losses, yet none improved the exact pair count.
+No-copy and zero-head controls scored zero pairs throughout.
+
+On the earlier 128-02 plain continuation, two counterfactuals for
+each training part gave 13,984 comparisons across both directions.
+For each control a checked active frame made **all** alternatives
+of the input disagree with **all** alternatives of the modified input.
+They change the connective or one modal. No alternative within a source
+receives a negative label. The matched and reward-weighted updates used
+the same schedule for 110 steps. Average training choice reward rose
+from 0.8601 to 0.8607 and 0.8916 respectively. Both scored 198 pairs.
+The halfway interpolation scored 199, tying the earlier 128-01 reference.
+This does not show a gain over the best plain run. An initial update
+attempt used the wrong parent stage and stopped before fitting.
+
+Proof length is a separate decision. Of 64 stratified training examples,
+42 had paired exact outputs under 128-02. Both proof bodies for each
+of the 42 statements checked. The cache replay raised the probability
+of the 33-byte reuse recipe from 0.5 to 0.8007 against the 125-byte
+two-direction recipe. This penalizes extra proof text under the same
+goal. It cannot change the source, shorten a term, drop a reading or
+supply semantic gradients. The native run checked 214 axiom reports
+and 42 readbacks including all alternatives. The other 22 cases
+received no proof reward.
+
+All 20 validation candidates were replayed before selection. On the
+[locked evaluation](guides/uscode_source_coordinates.md#training-on-coordinated-actions)
+the grouped model scored 147/169 canary and 112/134 holdout pairs.
+The constrained and parser arms each got all 303 reserved pairs. They
+use grammar information at inference. Model size alone did not close
+the gap on the free-decoding task.
+
 ## Numbered clause decoder
 
 The [release commands](guides/uscode_source_coordinates.md#training-and-checking-numbered-clauses)

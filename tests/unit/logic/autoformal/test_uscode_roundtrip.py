@@ -516,3 +516,102 @@ def test_numbered_grammar_filters_only_output_symbols_outside_the_input_and_weig
     assert trial["unrepresentable_tokens"]==["opNRequired","opNShall"]
     trial,control = run(set())
     assert not trial["generated"] and trial["status"]=="missing_token" and control["value"]==expected
+
+
+def test_action_constructor_retains_modal_order_without_an_interpretation():
+    fields=["If ripe, ","the clerk","shall","O","mark “fruit”",", ","but","may not","PN",
+            "discard a tomato","."]
+    value=p.action_term(fields)
+    s="If ripe, the clerk shall mark “fruit”, but may not discard a tomato."
+    assert p.parse_action_term(value)==fields and p.action_prose(value)==s
+    assert p._action_labels(fields)==[["but","required",k] for k in
+        ("forbidden","noPermission","allowedOmission")]
+    for k in ("encode","decode"):
+        r={"id":"token","wording":s,"term":value}
+        x=p._action_pair(r,k)
+        text=s if k=="encode" else value
+        stream,table,options,control=p._action_language(text,k)
+        assert x["source"]==stream and x["target"] in options and len(options)==8
+        assert p._action_output(x["target"].split(),k,table)==control
+        assert all(name not in stream for name in ("beginFirst","beginSecond","beginPrefix"))==(k=="encode")
+        with pytest.raises(ValueError):
+            p._action_output(x["target"].split()[:-1],k,table)
+    for bad in (value+" -- extra",value.replace(".obligation",".permission"),
+                value.replace(".contrast",".missing"),value.replace(".negPermissionCue",".permission")):
+        with pytest.raises(ValueError):
+            p.parse_action_term(bad)
+
+
+def test_long_coordinated_text_preserves_exact_roles_and_no_sidechannel():
+    phrase=", ".join(f"category {i}" for i in range(72))
+    fields=["","the officer","shall","O",phrase," ","and","may","P",", on request, leave","; or"]
+    row={"id":"example","term":p.action_term(fields),"wording":p._actions_prose(fields)}
+    a,b=p._action_examples([row])
+    assert 160<=len(a["target"].split())<192
+    assert a["source"]==b["target"] and a["target"]==b["source"]
+    stream,table=p._action_stream(row["wording"],"encode")
+    assert "operator" not in stream and all(k.startswith("w") for k in table)
+    assert list(pointer.tokenize(stream))==stream.split()
+    for text in (row["wording"][:-4],row["wording"].replace("category", "category  ")):
+        with pytest.raises(ValueError):
+            p._action_stream(text,"encode")
+
+
+def test_two_action_shuffles_require_the_original_operator_and_claims():
+    fields=["","The keeper","may","P","serve a tomato","; ","or","shall not","ON","classify it","."]
+    row={"id":"usc01.xml:12:0","term":p.action_term(fields),"wording":p._actions_prose(fields)}
+    obs={"id":row["id"],"row_sha256":p.sha(p.wire(row)),"encode_exact":True,"decode_exact":True,
+         "source_bound":True}
+    for d,x,y in (("encode","wording","term"),("decode","term","wording")):
+        obs[d]=dict(value=row[y],tokens=p._action_pair(row,d)["target"].split(),
+                    input_sha256=p.sha(row[x].encode()),target_access=False,generated=True,ended=True)
+    assert p._action_replay(row,obs)==(True,True)
+    for key,value in (("target_access",True),("tokens",["w32"]),("ended",False),("generated",False)):
+        edited=deepcopy(obs)
+        edited["encode"][key]=value
+        with pytest.raises(ValueError):
+            p._action_replay(row,edited)
+    assert len(list(p._action_changes(fields)))==7
+    for other in p._action_changes(fields):
+        assert all(other[i]==fields[i] for i in (0,1,4,5,9,10))
+        assert p._action_labels(fields)!=p._action_labels(other)
+
+
+@pytest.mark.parametrize("leading",["If ripe, ","For this section, ",""])
+def test_local_cue_spelling_keeps_the_plain_sequence(leading):
+    fields=[leading,"the clerk","shall","O","mark fruit and cheese"," ","but","may not","PN",
+            "discard a tomato","."]
+    row=dict(id="usc01.xml:12:0",term=p.action_term(fields),wording=p._actions_prose(fields))
+    for direction in ("encode","decode"):
+        prior=p._action_pair(row,direction)
+        current=p._action_pair(row,direction,context=True)
+        for k in ("source","target"):
+            assert p._action_basis(current[k].split())==prior[k].split()
+            assert current[k].split()[0]==("openingWord" if leading else "ordinaryWord")
+        source=row["wording" if direction=="encode" else "term"]
+        v,table,options,direct=p._action_language(source,direction,context=True)
+        assert len(options)==8 and current["target"] in options
+        assert p._action_render(current["target"].split(),direction,table,context=True)==direct
+        original=current["target"].split()
+        with pytest.raises(ValueError,match="features"):
+            p._action_render(["wrong",*original[1:]],direction,table,context=True)
+        assert ("nextlitJoincontrast" in v)==(direction=="encode")
+        assert "nextlitJoinconjunction" not in v
+
+
+def test_action_groups_keep_all_words_and_avoid_smuggling_a_boundary():
+    sample=["If ripe, ","the clerk","shall","O","mark red, yellow, and green fruit","; ","but",
+            "may not","PN",", under this section, discard it","."]
+    term=p.action_term(sample)
+    s=p.action_prose(term)
+    row={"id":"usc01.xml:1:0","term":term,"wording":s}
+    for d in ("encode","decode"):
+        ex=p._action_pair(row,d,context="runs")
+        stream,table,ops,direct=p._action_language(s if d=="encode" else term,d,context="runs")
+        assert set(table.values())=={sample[4],sample[9],"the clerk","If ripe"}
+        assert stream==ex["source"] and len(ops)==8 and ex["target"] in ops
+        assert p._action_render(ex["target"].split(),d,table,context="runs")==direct
+        assert p._action_pair(row,d,context=True)["source"]!=stream
+    assert p._action_encoder_pin()==p._action_encoder_pin()
+    with pytest.raises(ValueError,match="alphabet audit"):
+        p._checked_action_alphabet(None,"x",None,None)
