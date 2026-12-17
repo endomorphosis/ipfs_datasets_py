@@ -27,6 +27,9 @@ PROFILE = "canonical-explicit-calendar/v1"
 EFFECTIVE_SCHEMA = "legal-canonical-effective-date/v1"
 EFFECTIVE_INTERPRETATION_SCHEMA = "legal-canonical-effective-date-interpretation/v1"
 EFFECTIVE_PROFILE = "canonical-explicit-effective-date/v1"
+FLAT_ACTION_SCHEMA = "legal-canonical-flat-action-phrase/v1"
+FLAT_ACTION_INTERPRETATION_SCHEMA = "legal-canonical-flat-action-phrase-interpretation/v1"
+FLAT_ACTION_PROFILE = "canonical-explicit-flat-action-phrase/v1"
 DECLARATION_SCOPE = previous.DECLARATION_SCOPE
 _CALENDAR = re.compile(r"before ([0-9]{4}-[0-9]{2}-[0-9]{2})")
 _CALENDAR_CHOICES = {"temporal_kind": "before_calendar_date", "calendar": "proleptic_gregorian",
@@ -338,7 +341,7 @@ def _checked_calendar_candidate(candidate, effective):
     return checked, typed
 
 
-def _candidate(candidate, *, effective=False):
+def _candidate(candidate, *, effective=False, allow_action_phrases=False):
     previous._closed(candidate, {"candidate_id", "source_text", "source_sha256", "canonical_ir"}, "candidate")
     base._text(candidate["candidate_id"], "candidate_id")
     source = candidate["source_text"]
@@ -377,7 +380,8 @@ def _candidate(candidate, *, effective=False):
             elif native.parse_duration_literal(literal, allow_bare_minimum=True) is None:
                 raise ValueError("unsupported temporal atom")
         base._predicate({"name": rule["action"], "arguments": [rule["actor"]] +
-                         ([rule["object"]] if rule["object"] != "" else [])}, allow_action_phrase=effective)
+                         ([rule["object"]] if rule["object"] != "" else [])},
+                        allow_action_phrase=effective or allow_action_phrases)
     if contracts.CanonicalRoundTripIR.from_dict(ir).to_dict() != ir:
         raise ValueError("canonical IR must already be ordered and deduplicated")
     if len(previous._wire(ir)) > previous.MAX_IR_BYTES:
@@ -460,6 +464,54 @@ def interpretation_skeleton(candidate):
         return _interpretation_skeleton(candidate, projection, mapping, typed)
     except (KeyError, IndexError, TypeError, UnicodeError, RecursionError) as error:
         raise ValueError("invalid canonical calendar candidate") from error
+
+
+def _flat_action_inputs(candidate, source_plan, clause_predictions, expected_plan_sha256):
+    # The checked composer imports this bridge for producer pins.
+    from . import legal_checked_flat_composition_v3 as checked
+    from . import legal_rule_list_composition as composition
+
+    if _has_effective_date(candidate) or _has_calendar(candidate):
+        raise ValueError("flat action phrases require instantaneous or explicit day/hour duration rules")
+    candidate = _candidate(candidate, allow_action_phrases=True)
+    source = {key: candidate[key] for key in ("candidate_id", "source_text", "source_sha256")}
+    pins = checked.producer_pins()
+    report = checked.compose_checked_flat(source, source_plan, clause_predictions,
+        expected_plan_sha256=expected_plan_sha256, profile=composition.FLAT_ACTION_PHRASE_PROFILE)
+    value = report["composition"]
+    if value is None:
+        raise ValueError("checked flat action composition deferred: " + report["reason"])
+    if value["canonical_ir"] != candidate["canonical_ir"]:
+        raise ValueError("flat action composition differs from the supplied candidate")
+    projection, mapping, source_ref = previous._mapping(candidate, allow_action_phrases=True)
+    skeleton = _interpretation_skeleton(candidate, projection, mapping, None)
+    skeleton.update(schema=FLAT_ACTION_INTERPRETATION_SCHEMA, checked_flat_source={
+        "source_plan": value["source_plan"], "clause_predictions": value["clause_predictions"],
+        "source_plan_sha256": expected_plan_sha256, "checked_report_sha256": report["report_sha256"]})
+    for declaration, rule, ordinal in zip(skeleton["formulas"], candidate["canonical_ir"]["rules"],
+            value["canonical_to_source_ordinal"], strict=True):
+        if base._is_action_phrase(rule["action"]):
+            action, = value["occurrences"][ordinal]["attachments"]["action"]
+            declaration["action"] = {"source_text": rule["action"],
+                "source_span": {key: action[key] for key in ("char_start", "char_end")}, "semantics": None}
+    if checked.producer_pins() != pins:
+        raise ValueError("flat action source producers changed during replay")
+    return candidate, projection, mapping, source_ref, skeleton, pins
+
+
+def flat_action_interpretation_skeleton(candidate, source_plan, clause_predictions, *, expected_plan_sha256):
+    """Bind exact action spans under the checked flat profile.
+
+    The caller supplies the independently selected plan digest and must still
+    select the opaque action semantics and the condition, waiver and duration
+    interpretation. The source attachment alone carries no review authority.
+    """
+    try:
+        _, _, _, _, skeleton, _ = _flat_action_inputs(
+            candidate, source_plan, clause_predictions, expected_plan_sha256)
+        return skeleton
+    except (KeyError, IndexError, TypeError, UnicodeError, RecursionError) as error:
+        raise ValueError("invalid flat action candidate or source attachment") from error
 
 
 def _calendar_body(formula, declaration, literal_bindings, *, allow_action_phrase=False,
@@ -563,23 +615,36 @@ def _qualifier_lowering_copy(declaration, expected):
 
 
 def prepare_canonical_qualified(candidate, interpretation):
-    """Emit explicit calendar semantics; delegate noncalendar inputs unchanged."""
+    """Emit explicit calendar or source-bound flat action semantics."""
     producer_pins()
-    explicit = type(interpretation) is dict and interpretation.get("schema") == EFFECTIVE_INTERPRETATION_SCHEMA
-    effective = explicit or _has_effective_date(candidate)
-    if not effective and not _has_calendar(candidate):
+    declared_schema = interpretation.get("schema") if type(interpretation) is dict else None
+    flat = declared_schema == FLAT_ACTION_INTERPRETATION_SCHEMA
+    effective = declared_schema == EFFECTIVE_INTERPRETATION_SCHEMA or _has_effective_date(candidate)
+    if not flat and not effective and not _has_calendar(candidate):
         return previous.prepare_canonical_qualified(candidate, interpretation)
     try:
-        pins = _effective_producer_pins() if effective else producer_pins()
-        candidate, typed_source = _checked_calendar_candidate(candidate, effective)
-        projection, mapping, source_ref = previous._mapping(candidate, allow_action_phrases=effective)
-        skeleton = _interpretation_skeleton(candidate, projection, mapping, typed_source)
+        if flat:
+            binding = interpretation["checked_flat_source"]
+            previous._closed(binding, {"source_plan", "clause_predictions", "source_plan_sha256",
+                                       "checked_report_sha256"}, "flat action source binding")
+            candidate, projection, mapping, source_ref, skeleton, pins = _flat_action_inputs(
+                candidate, binding["source_plan"], binding["clause_predictions"], binding["source_plan_sha256"])
+            typed_source = None
+        else:
+            pins = _effective_producer_pins() if effective else producer_pins()
+            candidate, typed_source = _checked_calendar_candidate(candidate, effective)
+            projection, mapping, source_ref = previous._mapping(candidate, allow_action_phrases=effective)
+            skeleton = _interpretation_skeleton(candidate, projection, mapping, typed_source)
         previous._closed(interpretation, set(skeleton), "calendar interpretation")
         if effective:
             source_indices = interpretation["canonical_to_source_statement_index"]
             if type(source_indices) is not list or any(type(index) is not int for index in source_indices):
                 raise ValueError("exact canonical-to-source statement indices required")
-        if any(interpretation[key] != skeleton[key] for key in skeleton if key != "formulas"):
+        expected_binding = {key: value for key, value in skeleton.items() if key != "formulas"}
+        supplied_binding = {key: interpretation[key] for key in expected_binding}
+        # Exact JSON comparison also rejects bool/int aliases within the stored flat plan.
+        if (previous._wire(supplied_binding) != previous._wire(expected_binding) if flat
+                else supplied_binding != expected_binding):
             raise ValueError("calendar interpretation candidate/source/canonical/mapping binding differs")
         if len(previous._wire(interpretation)) > previous.MAX_IR_BYTES:
             raise ValueError("calendar interpretation exceeds byte bound")
@@ -666,7 +731,23 @@ def prepare_canonical_qualified(candidate, interpretation):
                 "Declared qualifier expressions, source semantics, predicate meanings, norm truth and actual compliance are unverified."]}
         schema, profile, profile_path = SCHEMA, PROFILE, "/explicit-calendar/v1"
         evidence = {}
-        if effective:
+        if flat:
+            from . import legal_checked_flat_composition_v3 as checked
+
+            schema, profile, profile_path = FLAT_ACTION_SCHEMA, FLAT_ACTION_PROFILE, "/explicit-flat-action-phrase/v1"
+            evidence = {"checked_flat_source_report_sha256": skeleton["checked_flat_source"]["checked_report_sha256"]}
+            lowered.update(supported_family_profile="deontic/" + profile,
+                           origin_provenance_scope="whole_source_with_checked_action_occurrence",
+                           checked_flat_source_report_sha256=evidence["checked_flat_source_report_sha256"],
+                           action_phrase_source_spans_bound=any("action" in row for row in skeleton["formulas"]),
+                           assumptions=[
+                               "Each declared action phrase is the exact uninterpreted predicate with ordered arguments.",
+                               "The caller supplies all predicate meanings, conditions, waivers and clock semantics.",
+                               "The checked source slots establish textual binding under the declared flat profile."
+                           ])
+            if checked.producer_pins() != pins:
+                raise ValueError("flat action source producers changed before lowering completed")
+        elif effective:
             schema, profile, profile_path = EFFECTIVE_SCHEMA, EFFECTIVE_PROFILE, "/explicit-effective-date/v1"
             evidence = {**typed_source, "typed_source_ir_sha256": skeleton["typed_source_ir_sha256"]}
             lowered.update(supported_family_profile="deontic/" + profile,
@@ -698,7 +779,8 @@ def prepare_canonical_qualified(candidate, interpretation):
             "native_projection": projection, "interpretation": interpretation, "declaration_scope": DECLARATION_SCOPE,
             "qualified_projection": {"projection_id": projection["projection_id"] + profile_path,
                 "logic_family": "deontic", "profile": profile, "payload": payload, "producer_id": __name__},
-            "lean_body": "\n".join(lines), "lowering_details": lowered, "producer_pins": pins if effective else producer_pins(),
+            "lean_body": "\n".join(lines), "lowering_details": lowered,
+            "producer_pins": pins if effective or flat else producer_pins(),
             "source_semantics_verified": False, "source_text_inference_executed": False, "admitted": False}))
     except (KeyError, IndexError, TypeError, UnicodeError, RecursionError) as error:
         raise ValueError("invalid calendar candidate or explicit interpretation") from error

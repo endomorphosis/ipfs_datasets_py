@@ -127,7 +127,8 @@ def prepare_qualified_legal(rows, *, toolchain):
             body = result["lean_body"]
             if _has_refused_generated_source(body):
                 raise ValueError("refused Lean keyword or placeholder in emitted source")
-            if result["lowering_details"]["supported_family_profile"] == "deontic/" + bridge.EFFECTIVE_PROFILE:
+            family_profile = result["lowering_details"]["supported_family_profile"]
+            if family_profile in ("deontic/" + bridge.EFFECTIVE_PROFILE, "deontic/" + bridge.FLAT_ACTION_PROFILE):
                 for path, digest in result["producer_pins"].items():
                     if path in producer_pins and producer_pins[path] != digest:
                         raise ValueError("calendar gate producer pins conflict")
@@ -137,7 +138,7 @@ def prepare_qualified_legal(rows, *, toolchain):
             files[module.replace(".", "/") + ".lean"] = content
             imports.append("import " + module)
             record.update(status="supported", module=module, lean_sha256=_sha(content),
-                          profile=result["lowering_details"]["supported_family_profile"].split("/", 1)[1],
+                          profile=family_profile.split("/", 1)[1],
                           bridge_sha256=_sha(_json(result)), lowering=result["lowering_details"])
         except (ValueError, TypeError, KeyError) as error:
             record["reason"] = str(error)
@@ -150,10 +151,11 @@ def prepare_qualified_legal(rows, *, toolchain):
     raw = _json(inputs)
     files["qualified-inputs.json"] = raw + "\n"
     scope = _SCOPE
-    if any(row["status"] == "supported" and row["profile"] == bridge.EFFECTIVE_PROFILE
-           for row in candidates):
+    extra_profiles = ["deontic/" + profile for profile in (bridge.EFFECTIVE_PROFILE, bridge.FLAT_ACTION_PROFILE)
+                      if any(row["status"] == "supported" and row["profile"] == profile for row in candidates)]
+    if extra_profiles:
         scope = {**_SCOPE, "supported_family_profiles": [
-            *_SCOPE["supported_family_profiles"], "deontic/" + bridge.EFFECTIVE_PROFILE]}
+            *_SCOPE["supported_family_profiles"], *extra_profiles]}
     manifest = {"schema": SCHEMA, "toolchain": toolchain, "target": "legal",
                 "status": "prepared" if supported else "blocked", "backend_executed": False,
                 "all_candidates_supported": supported, "candidates": candidates,

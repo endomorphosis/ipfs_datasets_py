@@ -1,5 +1,32 @@
 # Current handoff
 
+## Preserve source-bound action phrases in flat Lean rules
+
+Select `FLAT_ACTION_PHRASE_PROFILE` when attaching raw span predictions and
+calling `compose_checked_flat`. The action must be a bounded, token-aligned
+phrase in the source immediately after its own modal. The checked composer
+rejects a phrase borrowed from a quote, swapped actor and object positions,
+and sources outside the existing dependency profile.
+
+Pass the resulting candidate, source plan, clause predictions and separately
+selected plan digest to `flat_action_interpretation_skeleton`. Set each
+declared phrase's semantics to `opaque_source_action_predicate` and supply
+the usual explicit condition, waiver and duration interpretation. The
+calendar gate replays the checked composition before Lean can receive the
+phrase as an exact predicate string with its ordered arguments. The
+higher-level calendar composer verifies that the interpretation belongs to
+its own source plan, even when two plans yield identical canonical IR.
+Compiled-only flat readback recovers the same phrase and typed rule.
+
+Retrospective replay covered all six phrase candidates previously refused
+by the old identifier rule. Four compiled and preserved their emitted IR.
+Three matched the independent authored reference. The dependency check
+still deferred the clauses with the unsupported local qualifier. All 317
+selected software and installed-Lean tests passed. The phrase path preserves
+the declared source attachment. Legal meaning and statutory admission
+remain separate.
+[Action-phrase verification and frozen candidate replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/flat-action-phrase-qualification-ShJdBJWk/CLOSED-flat-source-bound-action-phrase-code-and-Lean.json)
+
 ## Preserve candidate alternatives and score source agreement after Lean
 
 `propose_joint_span_candidates` returns a bounded, ranked set of compatible

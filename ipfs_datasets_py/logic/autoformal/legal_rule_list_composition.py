@@ -15,11 +15,13 @@ from pathlib import Path
 import re
 
 from . import legal_canonical_calendar as calendar
+from ..formalization.autoencoder.native_qualified_lean import _is_action_phrase
 from ..legal_ir import canonical_contracts as contracts
 
 SCHEMA = "legal-source-rule-list-composition/v1"
 PLAN_SCHEMA = "legal-flat-clause-source-plan/v1"
 EFFECTIVE_EVENT_PROFILE = "legal-rule-list-typed-effective-event/v1"
+FLAT_ACTION_PHRASE_PROFILE = "legal-rule-list-flat-action-phrase/v1"
 MAX_RULES = 64
 MAX_SOURCE_BYTES = 1_000_000
 MAX_CLAUSE_CHARACTERS = 16_384
@@ -141,7 +143,7 @@ def validate_source_plan(plan, *, expected_plan_sha256):
     return expected
 
 
-def _rule(rule):
+def _rule(rule, *, allow_action_phrase=False):
     _closed(rule, FIELDS, "canonical clause rule")
     for field in FIELDS[:4]:
         _require(type(rule[field]) is str, "exact scalar strings required")
@@ -151,7 +153,9 @@ def _rule(rule):
         "qualifier normalization, duplicate removal or sorting would change rule; supply exact canonical atoms")
     _require(len(rule["temporal"]) <= 1 and len(rule["conditions"]) + len(rule["temporal"]) <= 16
         and len(rule["exceptions"]) <= 8, "native qualifier cardinality exceeded")
-    _require(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", rule["action"]) is not None, "native predicate identifier required; action paraphrase unsupported")
+    _require(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", rule["action"]) is not None
+             or (allow_action_phrase and _is_action_phrase(rule["action"])),
+             "native predicate identifier required; action paraphrase unsupported")
     return json.loads(_wire(rule))
 
 
@@ -190,11 +194,12 @@ def _effective_event_pins(adapter):
 def compose_rule_list(source_plan, clause_predictions, *, expected_plan_sha256, profile=None):
     """Compose one prediction per clause in source order.
 
-    The default accepts caller-attached rules. EFFECTIVE_EVENT_PROFILE accepts
-    the raw single-clause span rows and validates each controlled source
-    clause before pairing it with the full document.
+    The default accepts caller-attached rules. FLAT_ACTION_PHRASE_PROFILE
+    permits the existing bounded action-phrase syntax with exact attachments.
+    EFFECTIVE_EVENT_PROFILE replays raw spans against each controlled clause.
     """
-    _require(profile in (None, EFFECTIVE_EVENT_PROFILE), "unsupported rule-list composition profile")
+    _require(profile in (None, EFFECTIVE_EVENT_PROFILE, FLAT_ACTION_PHRASE_PROFILE),
+             "unsupported rule-list composition profile")
     plan = validate_source_plan(source_plan, expected_plan_sha256=expected_plan_sha256)
     _require(type(clause_predictions) is list and len(clause_predictions) == plan["clause_count"],
         "complete one-prediction-per-clause inventory required; dropping rules is forbidden")
@@ -211,7 +216,7 @@ def compose_rule_list(source_plan, clause_predictions, *, expected_plan_sha256, 
             _require(prediction["clause_id"] == clause["clause_id"] and prediction["clause_source_sha256"] == clause["source_sha256"],
                 "ordered exact clause identity and source hash required")
             _scope(prediction["scope"])
-            rule = _rule(prediction["rule"])
+            rule = _rule(prediction["rule"], allow_action_phrase=profile == FLAT_ACTION_PHRASE_PROFILE)
         else:
             prediction = _attach_prediction(clause, prediction, clause["scope"], adapter=adapter)
             rule = prediction["rule"]
@@ -250,6 +255,8 @@ def compose_rule_list(source_plan, clause_predictions, *, expected_plan_sha256, 
             "typed composition producer changed during replay")
         value.update(profile=profile, producer_pins=value["producer_pins"] | typed_pins,
                      span_validator_implementation=span_pins)
+    elif profile == FLAT_ACTION_PHRASE_PROFILE:
+        value["profile"] = profile
     value["composition_sha256"] = digest(value)
     return json.loads(_wire(value))
 
@@ -279,6 +286,16 @@ def calendar_candidate(composition, *, expected_plan_sha256):
 def prepare_calendar_composition(composition, interpretation, *, expected_plan_sha256):
     """Apply explicitly supplied semantics only after source-occurrence checks."""
     candidate = calendar_candidate(composition, expected_plan_sha256=expected_plan_sha256)
+    flat = composition.get("profile") == FLAT_ACTION_PHRASE_PROFILE
+    flat_interpretation = (type(interpretation) is dict
+                           and interpretation.get("schema") == calendar.FLAT_ACTION_INTERPRETATION_SCHEMA)
+    if flat or flat_interpretation:
+        binding = interpretation.get("checked_flat_source") if flat_interpretation else None
+        _require(flat and type(binding) is dict and
+                 _wire(binding.get("source_plan")) == _wire(composition["source_plan"]) and
+                 _wire(binding.get("clause_predictions")) == _wire(composition["clause_predictions"]) and
+                 binding.get("source_plan_sha256") == expected_plan_sha256,
+                 "flat action interpretation differs from the selected composition")
     lowered = calendar.prepare_canonical_qualified(candidate, interpretation)
     _require(lowered["original_canonical_ir"] == candidate["canonical_ir"], "calendar lowering changed rule inventory")
     _require(calendar.previous.reconstruct_canonical(lowered["native_projection"], lowered["reversible_mapping"]) == candidate["canonical_ir"],
@@ -290,23 +307,24 @@ def prepare_calendar_composition(composition, interpretation, *, expected_plan_s
         "producer_pins": producer_pins(), **FALSE}
 
 
-def attach_span_prediction(source_plan, clause_id, prediction, *, scope, expected_plan_sha256):
+def attach_span_prediction(source_plan, clause_id, prediction, *, scope, expected_plan_sha256, profile=None):
     """Convert an existing single-clause pointer receipt to document coordinates.
 
     The caller still supplies the flat-scope declaration. Decoder provenance and
     numerical authenticity remain the responsibility of its own receipt checker.
     """
+    _require(profile in (None, FLAT_ACTION_PHRASE_PROFILE), "unsupported flat attachment profile")
     plan = validate_source_plan(source_plan, expected_plan_sha256=expected_plan_sha256)
     _scope(scope)
     clauses = [row for row in plan["clauses"] if row["clause_id"] == clause_id]
     _require(len(clauses) == 1, "clause must belong to committed source inventory")
     clause = clauses[0]
-    attached = _attach_prediction(clause, prediction, scope)
+    attached = _attach_prediction(clause, prediction, scope, allow_action_phrase=profile == FLAT_ACTION_PHRASE_PROFILE)
     _attachments(plan["source"], clause, attached["rule"], attached["attachments"])
     return attached
 
 
-def _attach_prediction(clause, prediction, scope, *, adapter=None):
+def _attach_prediction(clause, prediction, scope, *, adapter=None, allow_action_phrase=False):
     _require(type(prediction) is dict and prediction.get("status") == "decoded"
         and prediction.get("source_sha256") == clause["source_sha256"]
         and prediction.get("target_access") is False and prediction.get("teacher_forcing") is False,
@@ -315,7 +333,7 @@ def _attach_prediction(clause, prediction, scope, *, adapter=None):
     _closed(ir, {"rules"}, "single-clause IR")
     _require(type(ir["rules"]) is list and len(ir["rules"]) == 1, "single-clause decoder must supply exactly one rule")
     if adapter is None:
-        rule = _rule(ir["rules"][0])
+        rule = _rule(ir["rules"][0], allow_action_phrase=allow_action_phrase)
     else:
         expanded = adapter.expand_prediction(clause["source_text"], prediction)
         _require(expanded["status"] == "decoded",
@@ -349,4 +367,5 @@ def _attach_prediction(clause, prediction, scope, *, adapter=None):
 
 __all__ = ["prepare_source_plan", "validate_source_plan", "compose_rule_list", "validate_composition",
     "reconstruct_source_rule_list", "calendar_candidate", "prepare_calendar_composition", "attach_span_prediction",
-    "producer_pins", "digest", "text_sha256", "FLAT_SCOPE", "SCHEMA", "PLAN_SCHEMA", "EFFECTIVE_EVENT_PROFILE"]
+    "producer_pins", "digest", "text_sha256", "FLAT_SCOPE", "SCHEMA", "PLAN_SCHEMA", "EFFECTIVE_EVENT_PROFILE",
+    "FLAT_ACTION_PHRASE_PROFILE"]

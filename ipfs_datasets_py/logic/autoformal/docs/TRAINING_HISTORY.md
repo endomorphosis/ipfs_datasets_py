@@ -1,5 +1,21 @@
 # Training and experiment history
 
+## Retrospective action-phrase lowering on the frozen roster
+
+Replayed the six previously refused multiword action choices from the
+same fictional TEST roster. The option preserves the model's original
+literal spans, rank and canonical IR. No model ran during the replay.
+The existing source dependency and qualifier gates still applied.
+
+Four choices compiled and reconstructed exactly what was emitted. Three
+of those matched the authored target. Two earlier exact model outputs
+with an unsupported local qualifier still deferred. The ceiling with
+reference selection rose from 5 to 8 exact compiled documents out of 24,
+and from 0 to 3 matched pairs with both documents exact out of 12. This
+measures the effect of extending compilation on already frozen choices.
+The model's ranking and weights were held fixed.
+[Retained phrase cases and independent scoring](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/flat-action-phrase-qualification-ShJdBJWk/final-retrospective/actual-retained-flat-action-phrase-qualification.json)
+
 ## Source-only alternatives for actor and action span choices
 
 The frozen grounded checkpoint supplied source-only scores for 24 new

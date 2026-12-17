@@ -309,3 +309,225 @@ def test_lexical_permission_cannot_be_emitted_as_an_obligation():
     broken[0]['rule']['modality'] = 'O'
     report = invoke(source, plan, broken)
     _assert_predicted_facet_deferral(report, positive, [{'clause_id': 'one', 'fields': ['modality']}])
+
+
+def _flat_phrase_inputs(rows=None):
+    if rows is None:
+        rows = [
+            ('Zulu Registry may check over the notices unless the permit is active.',
+             {'modality': 'P', 'actor': 'Zulu Registry', 'action': 'check over', 'object': 'the notices',
+              'exceptions': ['the permit is active']}),
+            ('Café Board shall admit a claim if the register is open.',
+             {'modality': 'O', 'actor': 'Café Board', 'action': 'admit a claim',
+              'conditions': ['the register is open']}),
+        ]
+    text = '\n'.join(clause for clause, _ in rows)
+    source = {'candidate_id': 'fixture:flat-action-phrases', 'source_text': text,
+              'source_sha256': composition.text_sha256(text)}
+    declarations, predictions = [], []
+    offset = 0
+    for index, (clause, fields) in enumerate(rows):
+        clause_id = f'clause-{index}'
+        declarations.append({'clause_id': clause_id, 'char_start': offset, 'char_end': offset + len(clause),
+                             'scope': deepcopy(composition.FLAT_SCOPE)})
+        prediction = {'clause_id': clause_id, 'clause_source_sha256': composition.text_sha256(clause),
+                      'scope': deepcopy(composition.FLAT_SCOPE),
+                      'rule': {'modality': fields['modality'], 'actor': '', 'action': '', 'object': '',
+                               'conditions': [], 'exceptions': [], 'temporal': []},
+                      'attachments': {field: [] for field in composition.SPAN_FIELDS}}
+        for field in composition.SPAN_FIELDS:
+            if field in fields:
+                atoms = fields[field] if field in composition.QUALIFIERS else [fields[field]]
+                _copy_facet(prediction, text, field, atoms, start=offset)
+        predictions.append(prediction)
+        offset += len(clause) + 1
+    return source, composition.prepare_source_plan(source, declarations), predictions
+
+
+def _check_flat_phrases(source, plan, predictions):
+    return checked.compose_checked_flat(source, plan, predictions,
+        expected_plan_sha256=plan['plan_sha256'], profile=composition.FLAT_ACTION_PHRASE_PROFILE)
+
+
+def _flat_phrase_entry():
+    from ipfs_datasets_py.logic.autoformal import legal_canonical_calendar as calendar
+
+    source, plan, predictions = _flat_phrase_inputs()
+    report = _check_flat_phrases(source, plan, predictions)
+    assert report['status'] == 'composed', report.get('reason')
+    value = report['composition']
+    assert value['canonical_to_source_ordinal'] == [1, 0]
+    candidate = composition.calendar_candidate(value, expected_plan_sha256=plan['plan_sha256'])
+    interpretation = calendar.flat_action_interpretation_skeleton(
+        candidate, plan, predictions, expected_plan_sha256=plan['plan_sha256'])
+    for formula, index in zip(interpretation['formulas'], (1, 0), strict=True):
+        prediction = predictions[index]
+        span, = prediction['attachments']['action']
+        assert formula['action'] == {'source_text': prediction['rule']['action'],
+                                     'source_span': span, 'semantics': None}
+        formula['action']['semantics'] = 'opaque_source_action_predicate'
+        formula.update(activation_scope='all_conditions_at_evaluation_origin',
+                       exception_scope='activation_time_waiver')
+        for binding in formula['conditions'] + formula['exceptions']:
+            binding['expression'] = {'op': 'atom', 'predicate': {
+                'name': 'declared_qualifier', 'arguments': [binding['source_text']]}}
+    return candidate, interpretation
+
+
+def test_flat_action_phrase_is_opt_in():
+    source, plan, predictions = _flat_phrase_inputs()
+    with pytest.raises(ValueError, match='native predicate identifier'):
+        invoke(source, plan, predictions)
+
+
+def test_flat_action_phrase_decoded_spans_rebase_to_the_second_clause():
+    _, plan, predictions = _flat_phrase_inputs()
+    clause = plan['clauses'][1]
+    expected = predictions[1]
+    assert clause['char_start'] > 0
+    facets = {}
+    for field, pointers in expected['attachments'].items():
+        if pointers:
+            pointer, = pointers
+            start = pointer['char_start'] - clause['char_start']
+            end = pointer['char_end'] - clause['char_start']
+            facets[field] = {'present': True, 'char_start': start, 'char_end': end,
+                             'text': clause['source_text'][start:end]}
+        else:
+            facets[field] = {'present': False, 'char_start': None, 'char_end': None, 'text': None}
+    raw = {'status': 'decoded', 'source_sha256': clause['source_sha256'], 'target_access': False,
+           'teacher_forcing': False, 'canonical_ir': {'rules': [expected['rule']]},
+           'span_diagnostics': {'facets': facets}}
+    kwargs = {'scope': composition.FLAT_SCOPE, 'expected_plan_sha256': plan['plan_sha256']}
+    with pytest.raises(ValueError, match='native predicate identifier'):
+        composition.attach_span_prediction(plan, clause['clause_id'], raw, **kwargs)
+    assert composition.attach_span_prediction(
+        plan, clause['clause_id'], raw, profile=composition.FLAT_ACTION_PHRASE_PROFILE, **kwargs,
+    ) == expected
+
+
+def test_flat_action_phrase_rejects_an_identical_phrase_inside_a_quoted_title():
+    source, plan, predictions = _flat_phrase_inputs([
+        ('Registry shall check over notices titled "check over".',
+         {'modality': 'O', 'actor': 'Registry', 'action': 'check over', 'object': 'notices'}),
+    ])
+    assert _check_flat_phrases(source, plan, predictions)['status'] == 'composed'
+    quote = source['source_text'].index('"')
+    _copy_facet(predictions[0], source['source_text'], 'action', ['check over'], start=quote)
+    report = _check_flat_phrases(source, plan, predictions)
+    assert report['dependency_evidence']['allows_flat_composition'] is True
+    assert report['status'] == 'deferred'
+    assert report['composition'] is report['canonical_ir'] is None
+
+
+def test_flat_action_phrase_rejects_swapped_actor_and_object_around_the_modal():
+    source, plan, predictions = _flat_phrase_inputs([
+        ('Registry shall check over the notices.',
+         {'modality': 'O', 'actor': 'Registry', 'action': 'check over', 'object': 'the notices'}),
+    ])
+    positive = _check_flat_phrases(source, plan, predictions)
+    assert positive['status'] == 'composed'
+    _copy_facet(predictions[0], source['source_text'], 'actor', ['the notices'])
+    _copy_facet(predictions[0], source['source_text'], 'object', ['Registry'])
+    report = _check_flat_phrases(source, plan, predictions)
+    assert report['dependency_evidence'] == positive['dependency_evidence']
+    assert report['status'] == 'deferred'
+    assert report['composition'] is report['canonical_ir'] is None
+
+
+@pytest.mark.parametrize('mutation', ['wrong-ordinal-pointer', 'missing-opaque-semantics'])
+def test_flat_action_phrase_refuses_tampered_interpretation(mutation):
+    from ipfs_datasets_py.logic.autoformal import legal_canonical_calendar as calendar
+
+    candidate, interpretation = _flat_phrase_entry()
+    first, second = interpretation['formulas']
+    if mutation == 'wrong-ordinal-pointer':
+        first['action']['source_span'] = second['action']['source_span']
+    else:
+        first['action']['semantics'] = None
+    with pytest.raises(ValueError):
+        calendar.prepare_canonical_qualified(candidate, interpretation)
+
+
+def test_flat_action_phrase_skeleton_requires_the_selected_plan_commitment():
+    from ipfs_datasets_py.logic.autoformal import legal_canonical_calendar as calendar
+
+    source, plan, predictions = _flat_phrase_inputs()
+    value = _check_flat_phrases(source, plan, predictions)['composition']
+    candidate = composition.calendar_candidate(value, expected_plan_sha256=plan['plan_sha256'])
+    with pytest.raises(ValueError):
+        calendar.flat_action_interpretation_skeleton(
+            candidate, plan, predictions, expected_plan_sha256='0' * 64)
+
+
+def test_flat_action_phrase_calendar_composition_requires_its_own_interpretation():
+    candidate, interpretation = _flat_phrase_entry()
+    binding = interpretation["checked_flat_source"]
+    plan = binding["source_plan"]
+    source = plan["source"]
+    predictions = binding["clause_predictions"]
+    selected = _check_flat_phrases(source, plan, predictions)["composition"]
+    assert composition.prepare_calendar_composition(
+        selected, interpretation, expected_plan_sha256=plan["plan_sha256"])["candidate"] == candidate
+
+    renamed_clauses = [
+        {"clause_id": f"other-{index}", "char_start": row["char_start"], "char_end": row["char_end"],
+         "scope": row["scope"]} for index, row in enumerate(plan["clauses"])
+    ]
+    other_plan = composition.prepare_source_plan(source, renamed_clauses)
+    other_predictions = [{**row, "clause_id": clause["clause_id"]}
+                         for row, clause in zip(predictions, renamed_clauses, strict=True)]
+    other = _check_flat_phrases(source, other_plan, other_predictions)["composition"]
+    assert composition.calendar_candidate(other, expected_plan_sha256=other_plan["plan_sha256"]) == candidate
+    with pytest.raises(ValueError, match="flat action interpretation differs from the selected composition"):
+        composition.prepare_calendar_composition(other, interpretation,
+            expected_plan_sha256=other_plan["plan_sha256"])
+
+
+def test_real_lake_flat_action_phrases_survive_compiled_only_readback(tmp_path):
+    import hashlib
+    import os
+    from shutil import rmtree
+
+    from ipfs_datasets_py.logic.autoformal import legal_calendar_lake as gate
+
+    lake = os.environ.get('IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE')
+    if not lake:
+        pytest.skip('set explicit installed Lake executable')
+    toolchain = 'leanprover/lean4:v4.34.1'
+    candidate, interpretation = _flat_phrase_entry()
+    build = tmp_path / 'build'
+    receipt = gate.build_qualified_legal(
+        [{'candidate': candidate, 'interpretation': interpretation}],
+        toolchain=toolchain, lake_executable=lake, output_directory=build, retain_compiled_modules=True,
+    ).to_dict()
+    assert receipt['build_passed'] and receipt['manifest_coverage_passed'], receipt['candidates']
+    assert receipt['compiled_module_artifacts_retained'] is True
+    emitted = (build / 'LegalCalendar' / 'Candidate0000.lean').read_text(encoding='utf-8')
+    assert 'i.atom "admit a claim" [i.constant "Café Board"]' in emitted
+    assert 'i.atom "check over" [i.constant "Zulu Registry", i.constant "the notices"]' in emitted
+    compiled = build / 'compiled'
+    artifacts = {path.relative_to(compiled).as_posix(): path.read_bytes() for path in compiled.rglob('*.olean')}
+    assert {path: hashlib.sha256(raw).hexdigest() for path, raw in artifacts.items()} == receipt['artifact_sha256']
+    rmtree(build)
+
+    readback = gate.readback_compiled_calendar(
+        artifacts, expected_artifact_sha256=receipt['artifact_sha256'], lake_executable=lake,
+        toolchain=toolchain, profile='compiled-flat-deontic-readback/v1',
+    )
+    assert readback['status'] == 'passed'
+    assert readback['source_text_staged'] is readback['source_semantics_verified'] is False
+    assert readback['proof_authority'] is readback['admitted'] is False
+    recovered, = readback['rows']
+    assert recovered['status'] == 'reconstructed' and recovered['formula_count'] == 2
+    assert recovered['typed_ir'] == candidate['canonical_ir']
+    assert recovered['normalized_prose'] == (
+        'Café Board must admit a claim if the register is open.\n'
+        'Zulu Registry may check over the notices unless the permit is active.'
+    )
+    for operation in readback['execution'].values():
+        assert operation['returncode'] == 0
+        assert operation['lifecycle']['leader_reaped'] and operation['lifecycle']['cleanup_confirmed']
+    assert readback['execution']['equivalence']['axiom_free_theorems'] == [
+        'calendarReadback0000_00', 'calendarReadback0000_01',
+    ]
