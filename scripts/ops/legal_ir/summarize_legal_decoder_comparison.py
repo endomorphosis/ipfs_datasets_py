@@ -89,6 +89,7 @@ def frozen_run(directory):
     require(len(frozen) == len(expected) and {(r["arm"], r["seed"]) for r in frozen} == expected,
             "frozen branch coverage differs")
     by_name = {f"{row['arm']}-{row['seed']}": row for row in frozen}
+    observed_steps = set()
     for name, row in by_name.items():
         checkpoint, _ = _read_artifact(directory / name / "checkpoint.json",
                                        expected_sha256=row["checkpoint"]["sha256"])
@@ -99,12 +100,15 @@ def frozen_run(directory):
         require(type(progress) is dict and type(progress.get("optimizer_steps")) is int
                 and type(steps) is int and 0 <= steps == progress["optimizer_steps"],
                 "frozen checkpoint optimizer steps differ: " + name)
+        require(steps <= requested_steps, "frozen checkpoint exceeds requested optimizer budget: " + name)
+        observed_steps.add(steps)
         config = checkpoint.get("config")
         enabled, loss = PRODUCER_ARMS[row["arm"]]
         require(type(config) is dict and type(config.get("seed")) is int
                 and type(row["seed"]) is int and config["seed"] == row["seed"]
                 and config.get("latent_enabled") is enabled and config.get("loss_mode") == loss,
                 "frozen checkpoint branch configuration differs: " + name)
+    require(len(observed_steps) == 1, "saved decoder comparison requires equal observed optimizer counts")
     expected_kinds = {**dict.fromkeys(by_name, "hybrid"), **{name: kind for name, (kind, _) in BASELINES.items()}}
     require({row["name"]: row["kind"] for row in summary["runs"]} == expected_kinds
             and len(summary["runs"]) == len(expected_kinds),

@@ -26,7 +26,7 @@ def _read(path):
 
 
 @pytest.fixture
-def saved_comparison(tmp_path):
+def saved_comparison(tmp_path, request):
     target = {"rules": [{"modality": "O", "actor": "clerk", "action": "file", "object": "permit",
                         "conditions": [], "exceptions": [], "temporal": []}]}
     text = "The clerk must file the permit."
@@ -75,16 +75,18 @@ def saved_comparison(tmp_path):
         "latent_contract": {"dimension": 384},
     })
     heads, entries = [], []
+    arm_steps = getattr(request, "param", {})
     for arm in comparison.ARMS:
         name = f"{arm}-13"
         enabled, loss = producer.ARMS[arm]
+        steps = arm_steps.get(arm, 4)
         pin = _write(run / name / "checkpoint.json", {
             "schema": legal_hybrid_formula.SCHEMA,
             "config": {"seed": 13, "latent_enabled": enabled, "loss_mode": loss},
-            "progress": {"epochs_completed": 4, "row_cursor": 0, "optimizer_steps": 4},
+            "progress": {"epochs_completed": steps, "row_cursor": 0, "optimizer_steps": steps},
         }, canonical=True)
         model_pins[name] = pin["sha256"]
-        head = {"arm": arm, "seed": 13, "optimizer_steps": 4, "checkpoint": pin}
+        head = {"arm": arm, "seed": 13, "optimizer_steps": steps, "checkpoint": pin}
         heads.append(head)
         entries.append({"name": name, "kind": "hybrid", **head})
     frozen = _write(run / "frozen-heads.json", heads)
@@ -198,6 +200,23 @@ def test_comparison_reports_verified_steps_below_requested_budget(saved_comparis
     assert report["training_steps"] == {f"{arm}-13": 4 for arm in comparison.ARMS}
     assert report["requested_steps_per_branch"] == 5
     assert report["all_branches_completed_equal_requested_steps"] is False
+
+
+@pytest.mark.parametrize(("saved_comparison", "message"), [
+    ({"source_ce": 3}, "equal observed optimizer counts"),
+    (dict.fromkeys(comparison.ARMS, 5), "exceeds requested optimizer budget"),
+], indirect=["saved_comparison"], ids=["one-short-arm", "all-over-budget"])
+def test_comparison_refuses_noncomparable_budgets_before_reading_targets(saved_comparison, monkeypatch, message):
+    saved_read = comparison._read_artifact
+
+    def guard_target_read(path, **kwargs):
+        if path.name == "sealed-evaluation-targets.json":
+            pytest.fail("noncomparable saved runs reached the sealed reference input")
+        return saved_read(path, **kwargs)
+
+    monkeypatch.setattr(comparison, "_read_artifact", guard_target_read)
+    with pytest.raises(ValueError, match=message):
+        comparison.summarize(saved_comparison)
 
 
 @pytest.mark.parametrize(("field", "value"), [("seed", 14), ("latent_enabled", False), ("loss_mode", "facet_balanced")])
