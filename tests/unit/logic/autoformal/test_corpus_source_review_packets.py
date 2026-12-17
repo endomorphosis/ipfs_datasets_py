@@ -1100,6 +1100,29 @@ def test_official_packet_preserves_complete_source_and_blank_guides(owner, offic
     assert validate(owner, bundle, data) == bundle
 
 
+def test_scoped_official_drafts_remain_outside_blank_source_packets(owner):
+    arguments = fixture_helper().official_scoped_occurrence_case()
+    preparation = source_review.prepare_official_source_review_requests_v2(**arguments)
+    data = {"preparation": preparation, "arguments": {
+        **arguments, "expected_preparation_manifest_sha256": ref(preparation["manifest"])["sha256"],
+    }}
+    bundle = build(owner, data)
+    assert validate(owner, bundle, data) == bundle
+    assert bundle["manifest"]["counts"]["recorded_reviews"] == 0
+    assert len(bundle["unit_packets"]) == len(bundle["response_guides"]) == 4
+    for request, packet, guide in zip(preparation["requests"], bundle["unit_packets"],
+                                      bundle["response_guides"], strict=True):
+        assert packet["source_review_request_ref"] == ref(request)
+        assert packet["quoted_source_occurrence"]["source_occurrence_record"] == request["source_occurrence"]
+        assert packet["candidate_interpretations_included"] is False
+        assert guide["status"] == "blank_not_a_review"
+        assert guide["exposure_declaration"]["candidate_interpretations_exposed"] is None
+    wire = canonical_dag_json_bytes(bundle)
+    for alternative in arguments["pending_interpretations"]:
+        assert alternative["alternative_id"].encode() not in wire
+        assert alternative["typed_expression_sha256"].encode() not in wire
+
+
 def test_official_packet_requires_independent_preparation_root_before_guides(
     owner, official_packet_case, monkeypatch
 ):

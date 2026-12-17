@@ -1006,6 +1006,18 @@ def repin_official_inputs(arguments):
         expected_pending_interpretations_sha256=sha(canonical(arguments["pending_interpretations"])))
 
 
+def official_scoped_occurrence_case():
+    arguments = official_occurrence_case()
+    first, second = (item["source_occurrence"]["record_cid"] for item in arguments["occurrence_inputs"][2:])
+    alternatives = arguments["pending_interpretations"]
+    alternatives[0]["source_occurrence_cid"] = first
+    alternatives[1]["source_occurrence_cid"] = second
+    alternatives.append({"alternative_id": "fixture:interpretation:c", "typed_expression_sha256": "c" * 64,
+                         "source_occurrence_cid": first})
+    repin_official_inputs(arguments)
+    return arguments
+
+
 def official_pending_assessment(owner, arguments):
     preparation = owner.prepare_official_source_review_requests_v2(**arguments)
     registry = {"schema": trust_owner.REGISTRY_SCHEMA, "mode": "unavailable", "process_id": "fixture:official-source-review",
@@ -1045,6 +1057,56 @@ def test_official_occurrences_complete_pending_assessment_needs_no_parent_or_nat
     # Caller mutations cannot rewrite already prepared source/context inputs.
     arguments["occurrence_inputs"][0]["context"]["missing_requirements"].clear()
     assert preparation["requests"][0]["context_declaration"]["missing_requirements"]
+
+
+def test_official_pending_drafts_attach_only_to_their_exact_occurrences(owner):
+    arguments = official_scoped_occurrence_case()
+    preparation, registry, policy, groups, kwargs, assessment = official_pending_assessment(owner, arguments)
+    alternatives = arguments["pending_interpretations"]
+    requests = preparation["requests"]
+    assert [row["pending_interpretations"] for row in requests] == [[], [], [alternatives[0], alternatives[2]], [alternatives[1]]]
+    assert [row["source_occurrence"] for row in requests] == [row["source_occurrence"] for row in arguments["occurrence_inputs"]]
+    assert requests[2]["source_occurrence_cid"] != requests[3]["source_occurrence_cid"]
+    assert [row["unanswered_question_ids"] for row in requests] == [row["unanswered_question_ids"]
+                                                                for row in arguments["occurrence_inputs"]]
+    inventory_pin = arguments["expected_pending_interpretations_sha256"]
+    assert preparation["manifest"]["input_bindings"]["pending_interpretations"]["complete"]["raw_sha256"] == inventory_pin
+    assert all(row["governing_edition"] is None and row["applicability"] is None for row in requests)
+    assert all(all(row[key] is False for key in owner.FALSE_FLAGS) for row in requests)
+    assert assessment["manifest"]["counts"]["pending_groups"] == 4
+    assert assessment["manifest"]["counts"]["authenticated_evidence"] == 0
+    assert owner.validate_official_source_review_assessment_v2(assessment, preparation, registry, policy, groups, **kwargs) == assessment
+
+    offered = deepcopy(preparation)
+    offered["requests"][0]["pending_interpretations"] = [deepcopy(alternatives[0])]
+    offered["requests"][0] = reseal(offered["requests"][0])
+    with pytest.raises(contracts.CorpusContractError):
+        owner.validate_official_source_review_requests_v2(offered, **arguments)
+
+
+@pytest.mark.parametrize(("damage", "message"), [
+    ("mixed", "one complete interpretation reference scope"),
+    ("foreign", "unselected interpretation occurrence is absent"),
+    ("moved_under_old_pin", "unselected interpretation inventory differs"),
+    ("duplicate_id", "distinct opaque unselected interpretation references"),
+])
+def test_official_pending_drafts_refuse_invalid_occurrence_bindings(owner, damage, message):
+    arguments = official_scoped_occurrence_case()
+    draft = arguments["pending_interpretations"][0]
+    if damage == "mixed":
+        del draft["source_occurrence_cid"]
+    elif damage == "foreign":
+        foreign = deepcopy(arguments["occurrence_inputs"][3]["source_occurrence"])
+        foreign["start_char"] += 1
+        draft["source_occurrence_cid"] = reseal(foreign)["record_cid"]
+    elif damage == "moved_under_old_pin":
+        draft["source_occurrence_cid"] = arguments["occurrence_inputs"][3]["source_occurrence"]["record_cid"]
+    else:
+        draft["alternative_id"] = arguments["pending_interpretations"][1]["alternative_id"]
+    if damage != "moved_under_old_pin":
+        repin_official_inputs(arguments)
+    with pytest.raises(contracts.CorpusContractError, match=message):
+        owner.prepare_official_source_review_requests_v2(**arguments)
 
 
 @pytest.mark.parametrize("damage", ["raw", "context_target", "shifted_utf8", "omission", "document_order",
