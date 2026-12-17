@@ -5838,10 +5838,22 @@ reports. The raw heartbeat delta covers kernel insertion and lookup.
 The reported interval carries no execution authentication. A qualified
 native executor and independently observed proof evidence remain open.
 
-The managed route has software controls with authored Lake results.
-A genuine augmented Lake capture still requires current operator
-admission. A successful type capture leaves proof, legal and training
-authority unchanged.
+The existing managed capture accepts an optional `kernel_replay` selection
+containing the retained projection, both retained streams, the independent
+kernel request digest and the existing request planner inputs. Its selected
+preparation digest then identifies the augmented project. The live observer
+must match the retained signed component, theorem, original packet and
+compiler pair. The review time may advance, and the selected signed reviews
+must remain the same. A single bounded Lake build uses the tighter source and
+kernel request limits under the caller's existing lease.
+
+The managed replay receipt pins `kernel-replay-observation.json` after the
+fresh streams reproduce the retained type and contain the request-bound
+heartbeat interval. Refused results preserve raw diagnostics and omit the
+type capture and replay observation. The existing type-only packet keeps
+its schema. The managed software cases use an isolated scheduler fixture
+and authored Lake results. A genuine capture requires current operator
+admission. Proof, legal and training authority remain unchanged.
 
 ## Evidence607 — Exact required citation scoring
 
