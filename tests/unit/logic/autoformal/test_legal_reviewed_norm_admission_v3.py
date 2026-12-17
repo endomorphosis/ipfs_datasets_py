@@ -914,6 +914,73 @@ def test_direct_official_signed_meaning_reaches_source_bound_graph_and_preservat
     assert result["training_mask"] == result["evaluation_gold_mask"] == 0
 
 
+@pytest.mark.parametrize("revoke_source_key", [False, True], ids=["current-source", "revoked-source"])
+def test_direct_official_release_rechecks_source_trust_after_meaning_review(
+        sibling, mixed_base, official_bound_mixed_case, revoke_source_key):
+    from datetime import timedelta
+    from inspect import signature
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as reviews
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    inputs = official_bound_mixed_case
+    prepared = bindings.prepare_bound_norm_component_v2(**inputs)
+    handoff = {"report": prepared, "expected_report_sha256": norm.norm_review_sha256(prepared),
+               "preparation_inputs": inputs}
+    args, options = fixture.reviewed_assessment_arguments_v2(sibling, mixed_base)
+    admission = sibling.assess_reviewed_norm_admission_v3(*args, **options)
+    assert admission["fixture_only"] is admission["semantic_use_eligible"] is True
+    original = signature(sibling.assess_reviewed_norm_admission_v3).bind(*args, **options)
+    identity, digest = bindings.validate_bound_norm_component_for_admission_v1(
+        handoff, dict(original.arguments), admission_version="v3")
+
+    replay = inputs["binding_replay_inputs"]
+    registry = deepcopy(replay["binding_registry"])
+    policy = deepcopy(replay["binding_policy"])
+    registry["generation"] += 1
+    later = (reviews._time(options["at_time_utc"]) + timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
+    signer_ids = {claim["key_id"] for group in replay["binding_groups"] for claim in group["reviews"]}
+    assert signer_ids.isdisjoint(claim["key_id"] for claim in args[3])
+    if revoke_source_key:
+        key = next(key for key in registry["keys"] if key["key_id"] in signer_ids)
+        key["revoked_at_utc"] = later
+        registry["revocation_generation"] += 1
+    policy["registry_sha256"] = reviews.digest(registry)
+    source_trust = {
+        "registry": registry, "policy": policy,
+        "expected_registry_sha256": policy["registry_sha256"],
+        "expected_policy_sha256": reviews.digest(policy),
+    }
+    selection = release._physical_v4_current_review_selection({
+        "registry_sha256": options["expected_registry_sha256"],
+        "policy_sha256": options["expected_policy_sha256"],
+        "at_time_utc": later,
+        "observed_artifact_sha256s": options["observed_artifact_sha256s"],
+        "observed_pins": options["observed_pins"],
+        "current_source_binding_trust": source_trust,
+    }, source_bound=True)
+    assert release._assess_release_current_review(args, options, admission, selection)["at_time_utc"] == later
+    custody = dict(bound_component_inputs=handoff, expected_bound_component_inputs_sha256=digest,
+                   expected_bound_component_identity=identity)
+    if revoke_source_key:
+        with pytest.raises(ValueError, match="current source binding trust veto: current_trust_key_revoked"):
+            release._assess_release_source_bound_current_review(args, options, admission, selection, **custody)
+    else:
+        checked = release._assess_release_source_bound_current_review(args, options, admission, selection, **custody)
+        assert checked["at_time_utc"] == later
+        assert checked["registry_sha256"] == options["expected_registry_sha256"]
+        assert checked["current_source_binding_trust"] == {
+            "input_sha256": reviews.digest(source_trust),
+            "registry_sha256": source_trust["expected_registry_sha256"],
+            "policy_sha256": source_trust["expected_policy_sha256"],
+            "evaluation_time_utc": later, "registry_freshness_authenticated": False,
+        }
+        assert checked["evaluation_clock_authenticated"] is checked["registry_freshness_authenticated"] is False
+    assert bindings.bound_norm_component_inputs_sha256(handoff) == digest
+    assert admission["training_mask"] == admission["evaluation_gold_mask"] == 0
+
+
 def _reviewed_two_definition_fixture(case, *, recursive, identity="same"):
     declaration = case["declaration"]
     first, duty, permission = declaration["units"]

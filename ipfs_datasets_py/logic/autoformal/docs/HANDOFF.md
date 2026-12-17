@@ -8144,3 +8144,17 @@ generation and replay tests passed 34 cases and 23 subtests. Seven
 separate saved-retention controls passed. These scripted controls qualify
 the output contract and leave pretrained generation quality unmeasured
 for the current signed context path.
+
+### Replay current source trust for the signed direct-source release
+
+The fictional direct-source fixture now exercises the existing release
+boundary at a later review time. It accepts the same independently
+bound meaning with a healthy successor source registry. Revoking a
+source signer vetoes that handoff even while the separate meaning
+review remains eligible. All six direct-source cases passed.
+
+The separate saved Native audit verified the ten compiled modules and
+thirty empty axiom reports against their build receipt. It rederived
+declared reviewed-graph eligibility and the pending proof dimension.
+The archived report identifies a graph whose original body is outside
+that bundle. The result carries zero training and gold masks.
