@@ -12,6 +12,17 @@ separate stage receipts; the guide itself supplies no execution result. The
 existing lexical bridge's prior 239-case qualification is a dependency and
 receives no additional execution credit.
 
+## Installed source generation
+
+The inventory checks both the
+[worker](legal_compact_content_source_binding_v1.md#installed-producer-checks)
+and the split evaluator. The evaluator SHA256 for this generation is
+`f4229ba2a4dd4c11f3d5cb8922bed2f13d275f79028ad3f1a3ab1be36b9c985a`.
+The cache and crosswalk pin the resulting inventory and intake owners.
+A changed split or worker requires new producer identities even if a
+selected source text stays unchanged. Replay old reports with their
+original dependencies.
+
 ## Public APIs
 
 ```python

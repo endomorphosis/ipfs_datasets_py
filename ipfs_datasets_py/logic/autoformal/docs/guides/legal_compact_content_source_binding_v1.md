@@ -75,6 +75,18 @@ source-artifact contract: given the artifact `{sha256, bytes}`, return the exact
 retained artifact bytes or an existing resolvable artifact path. Source hashes
 identify supplied bytes, not official legal-source authority.
 
+## Installed producer checks
+
+For LIR-02 and LIR-20, run
+`tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py`
+before reusing receipts. This checks the installed worker, the binding
+and both receipt consumers through the catalog. It also checks the
+[source inventory](legal_compact_source_context_inventory_v1.md) and
+its split policy. It performs no model inference. The current worker
+SHA256 is `cef9f9d9010567ca9f48f0940771dab6a960ba6e2751b744cf1c2013c25243eb`.
+A new worker needs a fresh check of its own callers. Keep a historical
+capture with its recorded implementation and preserve its disposition.
+
 ## Receipt and vector reuse
 
 The adapter uses the existing receipt loader, `EmbeddingInput.from_dict`,

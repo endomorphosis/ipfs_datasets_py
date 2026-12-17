@@ -6133,6 +6133,18 @@ The test-only resource control injects an accounting lock refusal after child id
 
 ### Compact producer custody in the contracts lane
 
+LIR-02 and LIR-20. The worker and split evaluator advanced after the
+original checks below. Their current source digests now propagate
+through the inventory, cache, crosswalk and receipt catalog. The
+[installed checks](guides/legal_compact_content_source_binding_v1.md#installed-producer-checks)
+cover ten cases, including refusal of same-length substitutions.
+The existing source-withheld step plus five related test selections
+passed 2,519 cases. The separate context selection passed 178 with two
+optional retained-input tests skipped. Ten cases overlap. No encoder
+ran, and historical receipts and model identities remain unchanged.
+
+### Earlier five-case qualification
+
 The existing source-withheld and canonical regression step now collects the
 five installed compact producer binding checks. Local replay of that step on
 the repaired producer generation passed 341 tests and 26 subtests, including all
