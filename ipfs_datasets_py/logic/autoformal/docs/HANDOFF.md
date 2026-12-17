@@ -9111,6 +9111,29 @@ representation. The 270 passing cases include duplicate and reordered
 qualifier controls. Structural scores and software tests leave
 substantive legal review and production evaluation pending.
 
+### Preserve review prerequisites, replay coverage and held-out sources
+
+Official source adjudication carries forward missing or stale dependency
+observations from the original review. Valid typed signatures and the
+separate adjudication declaration remain available. The owning suite
+passed 214 local cases. One further fictional signed-meaning case passed
+through graph and preservation preparation with a definition and two
+distinct uses. The five real Title 10 requests still await independent
+review.
+
+The feedback loop requires the exact ordered training record roster in
+its compiler replay observations. Omitted, substituted, duplicated and
+misbound rows can no longer suppress a discrepancy. Seven controls
+reproduced false completion. After restoring the pinned supervisor
+dependency, all 98 local cases passed. This was fixture-level
+qualification of receipt handling.
+
+The content and lineage split builders keep complete-document records
+with their explicitly ranged excerpts. The retained-manifest guard also
+detects this overlap across a protected boundary. Four controls
+reproduced the defect, and 415 split, membership and benchmark cases
+passed. This result covers recorded source identities and ranges.
+
 ### Replay controlled absolute deadlines before lowering
 
 The calendar compiler compares the entire canonical candidate against

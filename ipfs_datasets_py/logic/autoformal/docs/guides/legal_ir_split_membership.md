@@ -26,6 +26,12 @@ contain `reason="sample_not_resolved_in_split_manifest"` and the zero-based
 Existing unknown-ID and protected-split diagnostics retain their formats.
 Manifest leakage checks still run before operation-specific authorization.
 
+When a document-level record and an explicitly ranged excerpt carry the same
+source identity, the split builders keep them together. Existing manifest
+validation reports the overlap as a source-span leak if it crosses a
+protected split. The guard can replay this check from recorded document
+and range keys.
+
 The default `items=()` remains manifest-only validation for existing callers.
 A fitting or retrieval wrapper must require its actual consumed population and
 authorize that complete population before producing side effects. Checking a
