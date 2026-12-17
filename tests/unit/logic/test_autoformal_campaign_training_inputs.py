@@ -3378,7 +3378,10 @@ def _mixed_reviewed_readmission_replay(data, case):
     return replay
 
 
-@pytest.mark.parametrize("attempt", ("fresh", "stale-stage", "stale-preparation"))
+@pytest.mark.parametrize("attempt", (
+    "fresh", "stale-stage", "stale-preparation", "stale-later-stage", "stale-later-preparation",
+    "repacked-later-clock",
+))
 def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_preserve_history(
         tmp_path, monkeypatch, attempt):
     from ipfs_datasets_py.logic.autoformal import legal_graph_review as review
@@ -3495,6 +3498,41 @@ def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_p
         context["id"] = row["id"]
     current.kwargs.update(stage_artifact=final_ref, expected_stage_sha256=final_ref["sha256"],
         source_contexts=contexts, expected_source_contexts_sha256=data.fixtures.digest(contexts))
+    if attempt in ("stale-later-stage", "stale-later-preparation", "repacked-later-clock"):
+        later_history = dict(final_history, parent_history_artifact=final["history_artifact"])
+        later_transition = dict(changes, retained=[row["id"] for row in rows], added=[])
+        later_replay = stale if attempt == "stale-later-stage" else replay
+        later = dict(readmit, parent_artifact=final_ref, expected_parent_sha256=final_ref["sha256"],
+            history=later_history, transition=later_transition, admission_inputs={data.key: later_replay},
+            successor_components=data.deepcopy(readmit["successor_components"]),
+            output_directory=tmp_path / "later-successor")
+        descendant = SimpleNamespace(options=later, fixtures=data.fixtures, kwargs=dict(current.kwargs))
+        _reviewed_mixed_cycle_rebind(descendant)
+        if attempt == "stale-later-stage":
+            before_staging = data.registry.stage_calls
+            with pytest.raises(ValueError, match="current admission assessment predates the archived reviewed stage"):
+                inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **later)
+            assert data.registry.stage_calls == before_staging
+            assert not later["output_directory"].exists()
+            return
+        later_ref = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **later)
+        stale_inputs = {data.key: stale}
+        descendant.kwargs.update(stage_artifact=later_ref, expected_stage_sha256=later_ref["sha256"],
+            current_admission_inputs=stale_inputs,
+            expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(stale_inputs),
+            tokenizer=NoRetirementTokenization())
+        expected_error = "current admission assessment predates the archived reviewed stage"
+        if attempt == "repacked-later-clock":
+            later_stage = _reviewed_doc(data.registry, later_ref)
+            saved = _reviewed_doc(data.registry, later_stage["admission_assessment_artifact"])
+            saved[data.key]["review_authority"]["evaluation_time_utc"] = stale["at_time_utc"]
+            later_stage["admission_assessment_artifact"] = _reviewed_decoder_put_json(
+                data.registry, tmp_path / "repacked-assessment.json", saved)
+            _reviewed_decoder_repin_stage(data.registry, tmp_path, descendant.kwargs, later_stage)
+            expected_error = "archived assessment differs from its observed reviewed stage receipt"
+        with pytest.raises(ValueError, match=expected_error):
+            inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **descendant.kwargs)
+        return
     if attempt == "stale-preparation":
         stale_inputs = {data.key: stale}
         current.kwargs.update(current_admission_inputs=stale_inputs,

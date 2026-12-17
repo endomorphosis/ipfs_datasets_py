@@ -547,13 +547,34 @@ def _reviewed_withdrawal_time(stamp):
     return parsed
 
 
-def _reviewed_check_readmission_time(admitted, withdrawn_at, require):
-    if withdrawn_at is not None:
+def _reviewed_check_assessment_time(admitted, lower_bound, require, message):
+    if lower_bound is not None:
         from .legal_graph_review import _time
 
         require(type(admitted) is dict, "complete reviewed admission input mapping required")
-        require(_time(admitted.get("at_time_utc")) >= withdrawn_at,
-                "current admission assessment precedes the declared withdrawal")
+        require(_time(admitted.get("at_time_utc")) >= lower_bound, message)
+
+
+def _reviewed_archived_assessment_times(stage, read_artifact, admission, require):
+    """Authenticate the saved clock against every exact saved consumer receipt."""
+    from .legal_graph_review import _time
+
+    saved = _reviewed_json(read_artifact(stage["admission_assessment_artifact"]))
+    receipt = stage["consumer_receipt"]
+    if "components" in receipt:
+        receipts = {entry["component_id"]: entry["receipt"] for entry in receipt["components"]}
+    else:
+        saved, receipts = {None: saved}, {None: receipt}
+    require(type(saved) is dict and set(saved) == set(receipts) and bool(receipts),
+            "complete archived reviewed assessment population required")
+    clocks = {}
+    for component_id, observed in receipts.items():
+        assessment = saved[component_id]
+        require(type(assessment) is dict and type(assessment.get("review_authority")) is dict
+                and admission.norm_content_adjudication_sha256(assessment) == observed.get("admission_assessment_sha256"),
+                "archived assessment differs from its observed reviewed stage receipt")
+        clocks[component_id] = _time(assessment["review_authority"].get("evaluation_time_utc"))
+    return clocks
 
 
 def _reviewed_withdrawal(value, expected_sha256, parent_ref, transition, history_sha, lineage, *, transition_sha=None, lineage_sha=None):
@@ -941,6 +962,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
     parent_components = None
     parent_is_v3 = False
     withdrawn_at = None
+    parent_assessment_times = {}
     if transition_kind == "bootstrap":
         _reviewed_need(allow_bootstrap and parent_artifact is None and expected_parent_sha256 is None,
                        "explicit bootstrap opt-in, null parent and null parent commitment required")
@@ -1054,6 +1076,9 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                     parent_components = dict.fromkeys((row["id"] for row in parent_rows), prior_identity)
             _reviewed_ref(parent["admission_assessment_artifact"])
             _reviewed_ref(parent["admission_transport_artifact"])
+            if not withdrawal:
+                parent_assessment_times = _reviewed_archived_assessment_times(
+                    parent, read_historical_artifact, admission, _reviewed_need)
         parent_manifest_sha = hashlib.sha256(_reviewed_wire(parent_manifest)).hexdigest()
         _reviewed_need(any(entry.get("sha256") == parent_manifest_sha
                           and entry.get("manifest") == parent_manifest
@@ -1128,8 +1153,13 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
         return {str(Path(module.__file__).resolve()): hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
                 for module in modules}
     producers = implementation()
-    def verify_binding(binding, selected, exposures, admitted, bound=None):
-        _reviewed_check_readmission_time(admitted, withdrawn_at, _reviewed_need)
+    oldest_parent_assessment = min(parent_assessment_times.values(), default=None)
+    def verify_binding(binding, selected, exposures, admitted, bound=None, *, component_id=None):
+        _reviewed_check_assessment_time(admitted, withdrawn_at, _reviewed_need,
+            "current admission assessment precedes the declared withdrawal")
+        _reviewed_check_assessment_time(admitted,
+            parent_assessment_times.get(component_id, oldest_parent_assessment), _reviewed_need,
+            "current admission assessment predates the archived reviewed stage")
         replay = {} if bound is None else {"bound_component_inputs": bound}
         receipt = admission_contract["validate"](binding, selected, split_manifest=split_manifest,
             admission_inputs=admitted, exposure_records=exposures, **replay)
@@ -1164,7 +1194,8 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                 binding, selected, exposures = groups[key]
                 admitted = admission_snapshot[key]
                 bound = bound_snapshot[key] if bound_snapshot is not None else None
-                yield component, admitted, *verify_binding(binding, selected, exposures, admitted, bound)
+                yield component, admitted, *verify_binding(
+                    binding, selected, exposures, admitted, bound, component_id=key)
         return _reviewed_joint_components(observations(), len(rows), records, dependencies, admission_version=_admission_version)
     receipt, assessment = current()
 
@@ -2034,8 +2065,16 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                        and context["source_binding"] == row["canonical_ir"]["source_binding"],
                        "separately pinned source context differs from admitted source facts")
 
-    def bind_training(selected, exposed, admitted, rows_sha, exposed_sha, admitted_sha, bound_kwargs):
-        _reviewed_check_readmission_time(admitted, withdrawn_at, _reviewed_decoder_need)
+    staged_assessment_times = _reviewed_archived_assessment_times(
+        stage, read_current_artifact, admission, _reviewed_decoder_need)
+    oldest_staged_assessment = min(staged_assessment_times.values())
+
+    def bind_training(selected, exposed, admitted, rows_sha, exposed_sha, admitted_sha, bound_kwargs, *, component_id=None):
+        _reviewed_check_assessment_time(admitted, withdrawn_at, _reviewed_decoder_need,
+            "current admission assessment precedes the declared withdrawal")
+        _reviewed_check_assessment_time(admitted,
+            staged_assessment_times.get(component_id, oldest_staged_assessment), _reviewed_decoder_need,
+            "current admission assessment predates the archived reviewed stage")
         binding = admission_contract["prepare"](selected,
             expected_rows_sha256=rows_sha, split_manifest=manifest,
             expected_split_manifest_sha256=stage["split_manifest_artifact"]["sha256"],
@@ -2100,7 +2139,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                 bound_kwargs = {"bound_component_inputs": bound_copy[key]} if _source_bound else {}
                 binding, receipt, assessment = bind_training(selected, exposed, admitted,
                     prior_receipt["input_sha256s"]["rows"], hashlib.sha256(_reviewed_wire(exposed)).hexdigest(),
-                    admitted_sha, bound_kwargs)
+                    admitted_sha, bound_kwargs, component_id=key)
                 _reviewed_decoder_need(receipt["declaration_sha256"] == prior_receipt["declaration_sha256"],
                                "current reviewed declaration differs from staged component")
                 if _source_bound:

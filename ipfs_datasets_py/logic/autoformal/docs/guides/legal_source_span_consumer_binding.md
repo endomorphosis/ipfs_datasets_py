@@ -117,6 +117,13 @@ withdrawal time. Staging checks that time before it writes a successor, and
 decoder preparation repeats the check before consulting the tokenizer. The
 assessment clock and the source binding's legal-as-of date serve separate purposes.
 
+For an active parent, staging uses each component's saved assessment time as
+the lower bound for that component. A new component uses the oldest assessment
+time in the parent. Decoder preparation uses the selected stage's own saved
+assessment times. The saved assessments must match their consumer receipts,
+so a later successor cannot restore eligibility by replaying a review from
+before the parent was assessed.
+
 ## Held-out evaluation with reviewed TRAIN examples
 
 The reviewed retrieval profiles have a separate contract from the

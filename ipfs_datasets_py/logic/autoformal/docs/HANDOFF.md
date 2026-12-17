@@ -5369,6 +5369,8 @@ The existing staging owner repeats its authenticated historical and retirement-r
 
 Reviewed readmission directly after a withdrawal also checks each assessment against the archived withdrawal's declared UTC time. Signed fictional controls cover an earlier assessment that remains historically valid although its reviewer key is revoked at withdrawal. The same source and typed targets with new row IDs are refused before successor staging, and the old assessment is refused before tokenization of a freshly staged successor. [Owning controls](../../../../tests/unit/logic/test_autoformal_campaign_training_inputs.py)
 
+Later positive descendants retain the assessment clock through the archived stage receipts. Staging reads the active parent's assessment, and token preparation reads the selected stage's assessment. The signed fictional controls cover both later rollback paths and a resealed artifact whose clock disagrees with its consumer receipt. [Owning controls](../../../../tests/unit/logic/test_autoformal_campaign_training_inputs.py)
+
 
 ## Evidence620 — Finite evaluation cache duration accounting
 
