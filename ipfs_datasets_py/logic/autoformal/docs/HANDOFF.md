@@ -5327,6 +5327,26 @@ The owning suite passed 240 tests at `0af8ab71`. This measures fixture
 fidelity under the supplied context.
 
 
+## Conditional modal definition expansion
+
+The existing nonphysical source-bound V2 realization path accepts the
+explicit `modal-whole-norm-definition-expansion/v1` selector with
+`reviewed-source-use/v1`. Expansion keeps the original deontic operator,
+selected occurrence paths, binders and ordered roles. An application that
+crosses a modal child carries the independently denoted original source
+definition at every time and pointwise modal congruence as theorem
+parameters. The original profiles still refuse rewriting in an opaque
+modal body.
+
+A signed fictional fixture reproduced the original refusal and yielded
+an authored project of 10 modules and 30 obligations, including four
+definition-application obligations. The Shared and retained-packet checks
+preserved the explicit premises, rejected omitted profile selection, and
+kept the evidence masks at zero. The existing workflow's local
+definition-use contract slice passed 26 cases with the new profile
+selection control. Installed Lean, live release observation and
+independent review of the retained §7214 alternatives remain pending.
+
 ## Evidence607 — Exact required citation scoring
 
 External benchmark citation credit now requires the selected U.S. Code section and full case-sensitive subdivision path. Dotted and plain reporter abbreviations and subdivision spacing are accepted. Citations grouped together for split assignment still earn credit individually. Unparsed text retains its normalization under a separate key, and repeated terminal periods fail structured recognition. The first focused run reproduced ten failures. Three additional cases exposed key collisions and malformed punctuation before the follow-up fix. The final run passed 60 owning and nine downstream gate tests. Packet and split identities remain stable. [Citation scorer fixture evidence](/tmp/P8-external-citation-identity-private-y3MYOQWy/actual-exact-citation-benchmark-qualification.json)

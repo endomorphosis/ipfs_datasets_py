@@ -676,6 +676,7 @@ jobs:
           'tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_reviewed_incremental_nested_correction_invalidates_both_norms' \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_build_v2.py::test_conditional_reports_preserve_bounded_location_and_claim_rejection \
           tests/unit/logic/autoformal/test_legal_corpus_incremental.py::test_incremental_realization_callback_snapshot_covers_report_parser \
+          tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_modal_definition_packets_require_nonphysical_source_bound_source_use \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_bound_norm_archive_witness_matches_both_authenticated_fictional_members \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_bound_norm_archive_witness_refuses_fictional_attacks_before_native_execution \
           tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_bound_norm_archive_digest_refusal_precedes_any_decoder_call \
@@ -705,14 +706,15 @@ jobs:
                 node.tag in {"failure", "error", "skipped"} for node in results.iter()):
             raise SystemExit("expected unique passing preservation and proof-report contracts")
         expected.update({"test_native_report_requires_physical_line": 1,
-                         "test_exact_module_position_prefixed_lean_diagnostics_are_accepted": 1})
+                         "test_exact_module_position_prefixed_lean_diagnostics_are_accepted": 1,
+                         "test_modal_definition_packets_require_nonphysical_source_bound_source_use": 1})
         cases = [case for case in rows if case.get("classname", "").rsplit(".", 1)[-1] == module]
         observed = Counter(case.get("name", "").split("[", 1)[0] for case in cases)
         outcomes = ("failure", "error", "skipped")
-        if (len(cases) != 25 or len({case.get("name") for case in cases}) != 25
+        if (len(cases) != len({case.get("name") for case in cases})
                 or observed != expected
                 or any(child.tag in outcomes for case in cases for child in case)):
-            raise SystemExit("expected 23 archive contracts and both definition-use report controls to pass without skips")
+            raise SystemExit("expected the exact archive, report and modal selection controls to pass without skips")
         NATIVE_ARCHIVE_CONTRACTS_JUNIT
       if: ${{ matrix.group == 'contracts' }}
     - name: Run Hammer and proof-feedback trust boundaries

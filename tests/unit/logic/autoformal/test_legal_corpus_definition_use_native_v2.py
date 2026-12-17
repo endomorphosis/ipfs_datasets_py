@@ -7562,7 +7562,7 @@ def _source_bound_realization_case(directory, *, nested=False):
     return _prepare_source_bound_realization(fixture, nested=nested)
 
 
-def _prepare_source_bound_realization(fixture, *, nested):
+def _prepare_source_bound_realization(fixture, *, nested, definition_application_profile=None):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
@@ -7598,8 +7598,8 @@ def _prepare_source_bound_realization(fixture, *, nested):
         graph, admission, *args, **preservation_options)
     realization_options = {
         "expected_preservation_sha256": shared.reviewed_preservation_corpus_sha256(preservation),
-        "definition_application_profile": ("nested-whole-norm-definition-expansion/v1"
-            if nested else "whole-norm-definition-expansion/v1"),
+        "definition_application_profile": definition_application_profile or (
+            "nested-whole-norm-definition-expansion/v1" if nested else "whole-norm-definition-expansion/v1"),
         **preservation_options,
     }
     realization = shared.prepare_reviewed_source_bound_definition_realization_corpus_v2(
@@ -7774,6 +7774,57 @@ def test_reviewed_source_bound_native_replays_authored_packet_without_live_autho
             changed_packet, **profiles)}
     with pytest.raises(ValueError, match="retained receipt differs from current whole reviewed semantics or producers"):
         native.load_reviewed_source_bound_definition_realization_native_v2(changed_packet, *operands, **altered_pins)
+
+
+def test_modal_source_bound_retained_packet_requires_explicit_profile_and_preserves_premises(
+        tmp_path, synthetic_compiler, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
+    from tests.unit.logic.autoformal.test_legal_corpus_shared_lake import _reviewed_source_bound_modal_case
+
+    modal = "modal-whole-norm-definition-expansion/v1"
+    fixture = _reviewed_source_bound_modal_case(tmp_path, source_owner)
+    operands, options = _prepare_source_bound_realization(
+        fixture, nested=False, definition_application_profile=modal)
+    prepared = operands[0]
+    manifest = prepared.to_dict()
+    profiles = {key: options[key] for key in ("instance_identity_profile", "definition_application_profile")}
+    executable, calls = synthetic_compiler(prepared, stdout=reviewed_native_stdout_v2(prepared))
+    output = tmp_path / "authored-modal-source-bound"
+    receipt = native.build_reviewed_source_bound_definition_realization_native_v2(
+        *operands, **options, lake_executable=str(executable), output_directory=output, timeout_seconds=12)
+    packet = reviewed_live_success_packet_v2(output)
+    raw = dict(packet)["build-receipt.json"]
+    assert len(calls) == 1
+    assert receipt["profile"].endswith("+reviewed-source-use/v1+" + modal)
+    assert native.reviewed_source_bound_definition_realization_receipt_bytes_v2(receipt, **profiles) == raw
+    with pytest.raises(ValueError, match="exact complete realization native receipt"):
+        native.reviewed_source_bound_definition_realization_receipt_bytes_v2(
+            receipt, instance_identity_profile=profiles["instance_identity_profile"])
+
+    pins = {
+        **options,
+        "expected_receipt_sha256": sha(raw),
+        "expected_packet_sha256": native.reviewed_source_bound_definition_realization_packet_sha256_v2(packet, **profiles),
+        "expected_binary_sha256": receipt["binary_sha256"],
+        "observation_profile": native._REVIEWED_REPLAY_FICTIONAL,
+    }
+    reviewed_retained_no_tools_v2(monkeypatch)
+    replay = native.load_reviewed_source_bound_definition_realization_native_v2(packet, *operands, **pins)
+    assert replay["definition_application_profile"] == modal
+    assert replay["current_complete_semantics_replayed"] is True
+    assert replay["bound_component_identity"] == manifest["bound_component_identity"]
+    assert replay["bound_component_inputs_sha256"] == manifest["bound_component_inputs_sha256"]
+    assert replay["obligations"] == manifest["preservation_obligations"]
+    assert replay["definition_application_obligations"] == manifest["definition_application_obligations"]
+    for flag in ("source_definition_premise_all_times", "pointwise_modal_congruence_premise_required"):
+        assert replay["support_profile"][flag] is receipt["support_profile"][flag] is True
+    assert replay["native_execution_authenticated"] is replay["live_native_success_authenticated"] is False
+    assert replay["release_ready"] is replay["Lean_admitted"] is False
+    assert replay["training_mask"] == replay["evaluation_gold_mask"] == 0
+
+    without_selection = {key: value for key, value in pins.items() if key != "definition_application_profile"}
+    with pytest.raises(ValueError, match="exact complete realization native receipt"):
+        native.load_reviewed_source_bound_definition_realization_native_v2(packet, *operands, **without_selection)
 
 
 def test_source_bound_nested_receipt_refuses_resigned_governing_correction(
@@ -8302,3 +8353,22 @@ def test_nested_definition_packets_require_source_bound_domain(hasher):
     assert len(native.reviewed_source_bound_definition_realization_packet_sha256_v2(packet, **profiles)) == 64
     with pytest.raises(ValueError, match="source-bound"):
         getattr(native, hasher)(packet, **profiles)
+
+
+def test_modal_definition_packets_require_nonphysical_source_bound_source_use():
+    packet = (("build-receipt.json", b"{}"),)
+    modal = "modal-whole-norm-definition-expansion/v1"
+    profiles = dict(instance_identity_profile="reviewed-source-use/v1",
+                    definition_application_profile=modal)
+    assert len(native.reviewed_source_bound_definition_realization_packet_sha256_v2(packet, **profiles)) == 64
+    with pytest.raises(ValueError, match="source-bound source-use"):
+        native.reviewed_source_bound_definition_realization_packet_sha256_v2(
+            packet, definition_application_profile=modal)
+    for other in (native.reviewed_definition_realization_packet_sha256_v1,
+                  native.reviewed_physical_definition_realization_packet_sha256_v2):
+        with pytest.raises(ValueError, match="source-bound"):
+            other(packet, **profiles)
+    with pytest.raises(ValueError, match="nonphysical source-bound live handle"):
+        native._live_handle_entry(object(), reviewed_version=4, **profiles)
+    with pytest.raises(ValueError, match="not issued by this process and native thread"):
+        native._live_handle_entry(object(), reviewed_version=6, **profiles)

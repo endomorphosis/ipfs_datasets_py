@@ -626,6 +626,8 @@ def _build_validated_native(preparation, validated, *, replay,
             realization_schemas = ("legal-reviewed-definition-realization-preparation/v1",
                 "legal-reviewed-source-bound-definition-realization-preparation/v2")
             source_bound = manifest.get("schema") == realization_schemas[1]
+            if definition_application_profile == "modal-whole-norm-definition-expansion/v1":
+                _need(source_bound, "modal realization requires the nonphysical source-bound source-use profile")
             if source_bound:
                 _reviewed_source_bound_definition_realization_native_policy(owners[4],
                     **_reviewed_realization_kwargs(instance_identity_profile, definition_application_profile))
@@ -3305,6 +3307,9 @@ def _live_handle_entry(handle, *, reviewed_version=2, instance_identity_profile=
           "explicit closed live handle version required")
     _need(definition_application_profile is None or reviewed_version in (4, 5, 6, 7),
           "whole-norm application requires an explicit realization live handle")
+    if definition_application_profile == "modal-whole-norm-definition-expansion/v1":
+        _need(reviewed_version == 6 and instance_identity_profile == "reviewed-source-use/v1",
+              "modal application requires a nonphysical source-bound live handle with source-use identity")
     if reviewed_version in (5, 7):
         _need(instance_identity_profile == "reviewed-source-use/v1"
               and definition_application_profile == "whole-norm-definition-expansion/v1",
@@ -4571,7 +4576,8 @@ def _reviewed_definition_application_kwargs(definition_application_profile):
         return {}
     _need(type(definition_application_profile) is str
           and definition_application_profile in (
-              "whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1"),
+              "whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1",
+              "modal-whole-norm-definition-expansion/v1"),
           "explicit supported whole-norm definition application profile required")
     return {"definition_application_profile": definition_application_profile}
 
@@ -4609,6 +4615,11 @@ def _reviewed_definition_realization_scope(definition_application_profile):
         return _REVIEWED_DEFINITION_REALIZATION_SCOPE
     if definition_application_profile == "nested-whole-norm-definition-expansion/v1":
         return ("The dependent norm uses both independently denoted original definitions under the same interpretation. The intermediate definition is derived. The direct parent use requires only that original definition. No unconditional equivalence, statutory meaning, model training, proof admission or release follows.")
+    if definition_application_profile == "modal-whole-norm-definition-expansion/v1":
+        return ("Exact original child preservation and constructed-model realization obligations plus whole-norm "
+                "definition expansion under unchanged original interpretations. Where expansion crosses a modal "
+                "body, the independently denoted source definition at all times and pointwise modal congruence "
+                "are explicit hypotheses. Statutory review, proof admission, training and release remain separate.")
     return ("Exact original child preservation and constructed-model realization obligations plus whole-norm "
         "definition expansion conditional on satisfaction of the exact original independently denoted SOURCE "
         "definition under unchanged arbitrary original atom interpretations. Mixed evaluation uses the canonical "
@@ -4622,6 +4633,9 @@ def _reviewed_definition_realization_native_policy(shared=None, *, instance_iden
     if definition_application_profile == "nested-whole-norm-definition-expansion/v1":
         _need(source_bound and instance_identity_profile == "reviewed-source-use/v1",
               "nested realization requires the source-bound source-use profile")
+    if definition_application_profile == "modal-whole-norm-definition-expansion/v1":
+        _need(source_bound and instance_identity_profile == "reviewed-source-use/v1",
+              "modal realization requires the nonphysical source-bound source-use profile")
     _reviewed_mixed_native_policy(shared, **_reviewed_source_use_kwargs(instance_identity_profile))
     _need((REVIEWED_DEFINITION_REALIZATION_BUILD_SCHEMA, REVIEWED_DEFINITION_REALIZATION_NATIVE_PROFILE,
            REVIEWED_DEFINITION_REALIZATION_RECEIPT_REPLAY_SCHEMA, REVIEWED_DEFINITION_REALIZATION_RECEIPT_REPLAY_PROFILE,
@@ -4823,6 +4837,16 @@ def _reviewed_definition_realization_native_manifest(manifest, shared, *, instan
     _need((all(support.get(key) is True for key in application_support) if application
            else not application_support.intersection(support)),
           "exact conditional application support scope required")
+    modal = definition_application_profile == "modal-whole-norm-definition-expansion/v1"
+    modal_premises = {"source_definition_premise_all_times", "pointwise_modal_congruence_premise_required"}
+    if modal:
+        crosses_modal = any("/extension/children/" in path
+                            for row in application["definition_applications"] for path in row["target_typed_paths"])
+        _need(support.get("head_occurrences_under_modalities_supported") is True
+              and all(support.get(key) is crosses_modal for key in modal_premises),
+              "exact modal application premise scope required")
+    else:
+        _need(not modal_premises.intersection(support), "modal premises require explicit modal application")
     _need(support["cross_unit_definition_application_proved"] is False
           and support["implicit_namespace_coercion"] is False and support["opaque_modal_rewrite"] is False
           and support["single_binder_quantifier_nodes_only"] is True
@@ -5128,8 +5152,9 @@ __all__ += [
 
 def reviewed_definition_realization_packet_sha256_v1(packet_files, *, instance_identity_profile=None, definition_application_profile=None):
     _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
-    _need(definition_application_profile != "nested-whole-norm-definition-expansion/v1",
-          "nested packet identity requires the source-bound realization domain")
+    _need(definition_application_profile not in (
+        "nested-whole-norm-definition-expansion/v1", "modal-whole-norm-definition-expansion/v1"),
+          "selected packet identity requires the source-bound realization domain")
     contents, inventory = _reviewed_retained_packet(packet_files)
     return _sha(_wire(inventory, MAX_RECORD_BYTES))
 
@@ -5621,8 +5646,9 @@ def reviewed_physical_definition_realization_receipt_bytes_v2(receipt, *, instan
 
 def reviewed_physical_definition_realization_packet_sha256_v2(packet_files, *, instance_identity_profile="reviewed-source-use/v1", definition_application_profile="whole-norm-definition-expansion/v1"):
     _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
-    _need(definition_application_profile != "nested-whole-norm-definition-expansion/v1",
-          "nested packet identity requires the source-bound realization domain")
+    _need(definition_application_profile not in (
+        "nested-whole-norm-definition-expansion/v1", "modal-whole-norm-definition-expansion/v1"),
+          "selected packet identity requires the nonphysical source-bound realization domain")
     contents, inventory = _reviewed_physical_retained_packet_v2(packet_files)
     return _sha(_wire(inventory, MAX_RECORD_BYTES))
 

@@ -3670,6 +3670,128 @@ def test_reviewed_source_bound_realization_v2_retains_conditional_both_uses(tmp_
             preservation, graph, admission, *args, **realization_options)
 
 
+def _reviewed_source_bound_modal_case(tmp_path, source_owner):
+    """Re-sign a fictional permission containing the selected Object heads."""
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_corpus_incremental as incremental
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments, _lir02_complete_case, _lir02_repin
+
+    seed = _lir02_complete_case(tmp_path, source_owner, mixed=True)
+    case = fixture.cloned(seed["case"])
+    unit = case["declaration"]["units"][2]
+    request = json.loads(case["relational_inputs"][unit["unit_id"]]["request_raw"])
+    parent = request["expression"]["root"]
+    for _ in range(3):
+        parent = parent["arguments"][0]
+    original = deepcopy(parent["arguments"][0])
+    wrapper = deepcopy(original["arguments"][1])
+    wrapper["node_id"] = "fixture:new:whole-norm-modal"
+    wrapper["extension"]["node_id"] = "fixture:new:whole-norm-modal:extension"
+    wrapper["extension"]["children"] = [original]
+    parent["arguments"][0] = wrapper
+    incremental.reviewed_incremental_refresh_request_v3({"mixed_helper": fixture}, case, 2, request)
+    case["preparation"] = fixture.prepare(admission, case)
+    fixture.refresh_signed_reviews(case, admission)
+    fixture.assert_signatures_valid(case)
+    arguments = _lir02_arguments(seed)
+    arguments["norm_preparation_inputs"] = {
+        "declaration": case["declaration"], **fixture.fixture.reviewed_prepare_arguments_v2(case)}
+    return dict(seed, arguments=_lir02_repin(arguments), case=case)
+
+
+def test_reviewed_source_bound_modal_whole_norm_preserves_exact_conditional_scope(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments
+
+    fixture = _reviewed_source_bound_modal_case(tmp_path, source_owner)
+    source_inputs = _lir02_arguments(fixture)
+    source_report = source_owner.prepare_bound_norm_component_v2(**source_inputs)
+    args, replay = fixture["norm_fixture"].reviewed_assessment_arguments_v2(admission_owner, fixture["case"])
+    admission = admission_owner.assess_reviewed_norm_admission_v3(*args, **replay)
+    assert admission["fixture_only"] is admission["semantic_use_eligible"] is True
+    bound_inputs = {
+        "report": source_report,
+        "expected_report_sha256": admission_owner.norm.norm_review_sha256(source_report),
+        "preparation_inputs": source_inputs,
+    }
+    source_options = {
+        "bound_component_inputs": bound_inputs,
+        "expected_bound_component_inputs_sha256": consumer.reviewed_admission_inputs_sha256(bound_inputs),
+    }
+    graph_options = {"expected_admission_sha256": admission_owner.norm_content_adjudication_sha256(admission), **replay}
+    graph = graph_owner.build_reviewed_source_bound_norm_graph_v4(admission, *args, **graph_options, **source_options)
+    options = {"expected_graph_sha256": graph_owner.norm_definition_graph_sha256(graph), "toolchain": TOOLCHAIN,
+               "instance_identity_profile": shared.REVIEWED_SOURCE_USE_IDENTITY_PROFILE,
+               **graph_options, **source_options}
+    preservation = shared.prepare_reviewed_source_bound_norm_preservation_corpus_v4(graph, admission, *args, **options)
+    options.update(expected_preservation_sha256=shared.reviewed_preservation_corpus_sha256(preservation))
+    prepare = shared.prepare_reviewed_source_bound_definition_realization_corpus_v2
+    for profile in (None, "whole-norm-definition-expansion/v1"):
+        with pytest.raises(ValueError, match="outside opaque modalities"):
+            prepare(preservation, graph, admission, *args, definition_application_profile=profile, **options)
+
+    profile = "modal-whole-norm-definition-expansion/v1"
+    options.update(definition_application_profile=profile)
+    offered = prepare(preservation, graph, admission, *args, **options)
+    manifest, files = offered.to_dict(), dict(offered.files)
+    for name, raw in preservation.files:
+        assert files["definition-realization-original-lakefile.txt" if name == "lakefile.toml" else name] == raw
+    first, second = manifest["definition_applications"]
+    assert first["definition_use_record_cid"] != second["definition_use_record_cid"]
+    assert not any("/extension/children/0" in path for path in first["target_typed_paths"])
+    assert all("/extension/children/0" in path for path in second["target_typed_paths"])
+    from tests.unit.logic.autoformal.test_legal_relational_norm_v1 import _mixed_typed_truth
+
+    # A concrete extensional permission can inspect a time at which the
+    # original source definition is false even when true at the theorem time.
+    domains = {"Object": ("officer",), "EventFrame": ("event",), "TimeFrame": ("time",)}
+    definition = json.loads(second["definition_typed_expression"])["root"]
+    original = json.loads(second["original_typed_expression"])["root"]
+    expanded = json.loads(second["expanded_typed_expression"])["root"]
+
+    def permission(operator, body, ambient):
+        assert operator == "P"
+        return body(1)
+
+    def atoms(name, entities, ambient):
+        assert name in {"CoveredOfficer", "AppointedByBoard", "InspectsRegisterAt"}
+        return name == "CoveredOfficer" and ambient == 1
+
+    assert _mixed_typed_truth(definition, domains, atoms, permission, ambient=0) is True
+    assert _mixed_typed_truth(definition, domains, atoms, permission, ambient=1) is False
+    assert _mixed_typed_truth(original, domains, atoms, permission) is False
+    assert _mixed_typed_truth(expanded, domains, atoms, permission) is True
+    for node in (definition, original, expanded):
+        assert _mixed_typed_truth(node, domains, lambda *args: False, permission) is True
+    assert manifest["support_profile"]["head_occurrences_under_modalities_supported"] is True
+    assert manifest["support_profile"]["source_definition_premise_all_times"] is True
+    assert manifest["support_profile"]["pointwise_modal_congruence_premise_required"] is True
+    assert manifest["support_profile"]["opaque_modal_rewrite"] is False
+    assert manifest["proof_status"] == manifest["lean_compilation_status"] == "not_executed"
+    assert not any(manifest["authority"].values())
+    assert len(manifest["preservation_obligations"]) == len(set(manifest["preservation_obligations"])) == 30
+    module = manifest["expected_modules"][-2].replace(".", "/") + ".lean"
+    source = files[module]
+    assert "(hSourceDefinition : ∀ u : Nat," in source
+    assert "(hModalCongruence :" in source and 'hModalCongruence "deontic:P"' in source
+    assert "hSourceDefinition modalTime" in source
+    assert "example : ∀" in source
+    assert "propext" not in source and "funext" not in source
+    validate = shared.validate_reviewed_source_bound_definition_realization_corpus_v2
+    assert validate(offered, preservation, graph, admission, *args, **options,
+        expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(offered)) == offered
+    files[module] = source.replace("hSourceDefinition modalTime", "hSourceDefinition t", 1)
+    assert files[module] != source
+    altered = reviewed_preservation_reseal_fixture_v2(offered, manifest, files)
+    with pytest.raises(ValueError):
+        validate(altered, preservation, graph, admission, *args, **options,
+            expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(altered))
+
+
 def test_mixed_preservation_binds_the_reviewed_nested_definition_choice():
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner

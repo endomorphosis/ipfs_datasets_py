@@ -216,16 +216,27 @@ packet, independent compiler and compiled-module pins, and current review
 inputs. Saved JSON cannot replace a live handle. An observed conditional
 build leaves proof qualification pending.
 
-The current definition-expansion theorem assumes the original source
-definition at the selected time. A head within an opaque modal child
-requires a separate preservation contract. For example, take one object
-and let the head hold only at time one while its proposed replacement is
-always false. They agree at time zero. A permission operator that evaluates
-its body one step later distinguishes them. A future profile would need
-the source definition at the times used by the operator and an explicit
-congruence premise. Both [retained §7214 drafts](../../../../../docs/autoformalization/evidence/legal-ir-title10-7214-pending-compositions-20261024.json)
+The original definition-expansion profile assumes the source definition at
+the selected time. A permission operator that evaluates its body one step
+later can distinguish predicates that agree at that time. Both
+[retained §7214 drafts](../../../../../docs/autoformalization/evidence/legal-ir-title10-7214-pending-compositions-20261024.json)
 place their candidate `Officer` predicate inside permission, with the
 governing-definition choice still unset.
+
+The nonphysical source-bound V2 path accepts explicit
+`definition_application_profile="modal-whole-norm-definition-expansion/v1"`
+with `instance_identity_profile="reviewed-source-use/v1"`. For a selected
+occurrence inside an obligation, permission or prohibition, the generated
+theorem assumes the original source definition at every time. A second
+premise says that the same modal operator preserves equivalence between
+bodies that agree pointwise. Both premises are theorem arguments. The
+generated project preserves the original operator, argument roles, binder
+scope and selected source paths. Pass the same profile selection through
+preparation, build, receipt serialization and packet replay.
+
+Physical release and incremental realization keep their existing profiles.
+Qualification of the new recorded premises through installed Lean remains
+pending.
 
 To evaluate a newer source-binding trust generation, include
 `current_source_binding_trust` in `current_review`. Supply the separate
