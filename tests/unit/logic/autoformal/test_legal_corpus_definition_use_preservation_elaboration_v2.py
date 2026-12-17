@@ -1386,7 +1386,7 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
         pytest.skip("managed physical modal capture requires Linux process observation")
     from tests.unit.logic.autoformal import test_legal_corpus_definition_use_preservation_kernel_claims_v2 as claims
 
-    case, _, _ = claims._modal_projection_input(mixed=True)
+    case, retained_args, retained_options = claims._modal_projection_input(mixed=True)
     binaries = {}
     for filename in ("lake", "lean"):
         path = tmp_path / filename
@@ -1423,6 +1423,56 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
     realization = SimpleNamespace(files=case["files"])
     calls = {"observer": 0, "runner": 0, "damage": None}
     output = tmp_path / "capture"
+    replay = None
+
+    def select_kernel_replay(*, live_change=None):
+        nonlocal replay
+        from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_claims_v2 as projections
+        from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+        from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
+
+        retained_report = canonical(report)
+        retained = dict(retained_options, observer_report_raw=retained_report,
+                        expected_observer_report_sha256=sha(retained_report))
+        projection = projections.prepare_retained_source_bound_modal_kernel_claim_v2(*retained_args, **retained)
+        document = projection.to_dict()
+        bounds = ExecutionBounds(timeout_ms=12_000, max_steps=100, max_memory_bytes=256 * 1024**2)
+        inputs = dict(retained, expected_projection_sha256=projections.projection_sha256(projection),
+                      expected_unit_id=document["norm"]["unit_id"],
+                      expected_definition_unit_id=document["source_definition"]["unit_id"],
+                      bounds=bounds)
+        request = planner.prepare_retained_source_bound_modal_kernel_request_v2(projection, *retained_args, **inputs)
+        preparation = owner.prepare_retained_source_bound_modal_kernel_replay_v2(
+            projection, *retained_args, expected_kernel_request_sha256=request.digest, **inputs)
+        replay = SimpleNamespace(request=request, preparation=preparation, retained_args=(projection, *retained_args),
+                                 selection={"projection": projection, "stdout_raw": retained_args[2],
+                                            "stderr_raw": retained_args[3],
+                                            "expected_kernel_request_sha256": request.digest, "request_inputs": inputs})
+
+        old_review = report["current_review_observation"]
+        old_compiled = report["checked_whole_project_observation"]
+        live_time = "2026-11-25T23:59:59Z" if live_change == "older-review" else "2026-11-26T00:00:01Z"
+        review = dict(old_review, at_time_utc=live_time)
+        if live_change == "different-reviews":
+            review["reviews_sha256"] = sha(b"changed independently reviewed assessment set")
+        review = seal(review)
+        checked = dict(old_compiled, current_review_observation_cid=review["record_cid"])
+        if live_change == "different-compiled":
+            checked["compiled_artifacts"] = deepcopy(checked["compiled_artifacts"])
+            checked["compiled_artifacts"][0]["sha256"] = sha(b"changed selected original artifact")
+        checked = seal(checked)
+        modal = dict(report["modal_whole_norm_request_observation"], checked_whole_project_cid=checked["record_cid"],
+                     current_review_observation_cid=review["record_cid"])
+        rebound = {old_review["record_cid"]: review["record_cid"], old_compiled["record_cid"]: checked["record_cid"]}
+        current = deepcopy(report["declared_qualification"])
+        for entry in current["dimensions"].values():
+            entry["evidence_cids"] = [rebound.get(cid, cid) for cid in entry["evidence_cids"]]
+        current = seal(current)
+        report.update(current_review_observation=review, checked_whole_project_observation=checked,
+                      modal_whole_norm_request_observation=seal(modal), declared_qualification=current,
+                      declared_eligibility=qualification.derive_eligibility(
+                          current, artifact_cid=current["artifact_cid"], profile=current["profile"]))
+        return replay
 
     def observe(selected_handle, selected_packet, selected_realization, *_args, **kwargs):
         assert (selected_handle, selected_packet, selected_realization) == (handle, packet, realization)
@@ -1438,13 +1488,19 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
         assert request.argv == (str(tmp_path / "lake"), "--offline", "--no-cache", "build", "legal")
         assert request.environment == {"ELAN_TOOLCHAIN": "leanprover/lean4:v4.34.1", "LEAN_NUM_THREADS": "1"}
         assert request.owned_process_observation
-        expected_inputs = {name: body.encode() for name, body in case["prepared"].files}
+        preparation = case["prepared"] if replay is None else replay.preparation
+        bounds = case["request"].bounds if replay is None else replay.request.bounds
+        expected_inputs = {name: body.encode() for name, body in preparation.files}
         assert {name: raw if isinstance(raw, bytes) else raw.encode()
                 for name, raw in request.input_files.items()} == expected_inputs
         assert not any(path.endswith(".olean") for path in request.input_files)
-        assert request.limits.resident_memory_bytes == case["request"].bounds.max_memory_bytes
-        assert request.limits.max_output_bytes <= min(case["request"].bounds.max_output_bytes,
-                                                       elaboration_native.MAX_PROJECT_BYTES)
+        assert request.limits.resident_memory_bytes == bounds.max_memory_bytes
+        assert request.limits.max_output_bytes <= min(bounds.max_output_bytes, elaboration_native.MAX_PROJECT_BYTES)
+        if replay is not None:
+            assert request.limits.timeout_seconds <= bounds.timeout_ms / 1000
+            assert set(request.output_paths) == set(expected_inputs) | {
+                ".lake/build/lib/lean/" + module.replace(".", "/") + ".olean"
+                for module in preparation.to_dict()["expected_modules"]}
         children = [row for row in scheduler.active_leases() if row["parent_lease_id"] == parent.lease_id]
         child, = children
         assert child["owner_pid"] == os.getpid() and child["child_process_slots"] == 2
@@ -1464,6 +1520,11 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
             stdin_writer_started=0, stdin_writer_joined=0,
             workspace_device=10, workspace_inode=20, workspace_removed=True)
         stdout = "ℹ [2/2] Built PhysicalWholeNormElaboration (1ms)\n" + case["stdout"].decode()
+        if replay is not None and calls["damage"] != "missing-kernel-marker":
+            line = preparation.to_dict()["replay_report_line"]
+            request_pin = "0" * 64 if calls["damage"] == "foreign-kernel-marker" else replay.request.digest
+            stdout += (f"info: PhysicalWholeNormElaboration.lean:{line}:0: "
+                       f"MODAL_KERNEL_REPLAY:{request_pin}:123:223\n")
         stdout += "Build completed successfully (2 jobs).\n"
         stderr = "info: fixture: no previous manifest, creating one from scratch\n"
         fields = {}
@@ -1480,6 +1541,8 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
                 lifetime = replace(lifetime, readers_joined=1)
             case "nonzero":
                 fields["returncode"] = 1
+            case "boolean-exit":
+                fields["returncode"] = False
             case "truncated":
                 fields["output_truncated"] = True
             case "binary-drift":
@@ -1516,7 +1579,7 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
 
     try:
         yield SimpleNamespace(build=build, case=case, parent=parent, output=output,
-                              calls=calls, scheduler=scheduler)
+                              calls=calls, scheduler=scheduler, select_kernel_replay=select_kernel_replay)
     finally:
         parent.release()
 
@@ -1623,6 +1686,93 @@ def test_managed_physical_modal_capture_refuses_before_dispatch(physical_modal_m
         f.build(**options)
     assert f.calls["runner"] == 0
     assert not f.output.exists()
+
+
+def test_managed_physical_modal_kernel_replay_retains_exact_fresh_observation(physical_modal_managed_fixture):
+    f = physical_modal_managed_fixture
+    replay = f.select_kernel_replay()
+    preparation_pin = owner.preparation_sha256(replay.preparation)
+    receipt = f.build(kernel_replay=replay.selection, expected_preparation_sha256=preparation_pin)
+    assert receipt["schema"] == "legal-corpus-source-bound-physical-modal-native-kernel-replay/v1"
+    assert receipt["capture_passed"] is receipt["kernel_replay_passed"] is True, receipt["refusal"]
+    assert receipt["kernel_request_sha256"] == replay.request.digest
+    assert receipt["probe_preparation_sha256"] == preparation_pin
+    assert f.calls == {"observer": 2, "runner": 1, "damage": None}
+    assert not f.parent.released and len(f.scheduler.active_leases()) == 1
+    assert receipt["native_lifecycle"]["cleanup_confirmed"] is True
+    limits = receipt["resource_observation"]["admission"]["requested_limits"]
+    assert limits["resident_memory_bytes"] == replay.request.bounds.max_memory_bytes
+    assert limits["wall_seconds"] == replay.request.bounds.timeout_ms / 1000
+    assert receipt["proof_receipt_issued"] is False and not any(receipt["authority"].values())
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+
+    stdout, stderr = ((f.output / name).read_bytes() for name in ("stdout.txt", "stderr.txt"))
+    assert not stdout.startswith(replay.selection["stdout_raw"]) and stderr != replay.selection["stderr_raw"]
+    evidence = receipt["evidence_files"]
+    for name, content in (("stdout.txt", stdout), ("stderr.txt", stderr)):
+        assert evidence[name] == {"sha256": sha(content), "bytes": len(content)}
+    observation = elaboration_native.read_retained_source_bound_modal_kernel_replay_v2(
+        *replay.retained_args, stdout, stderr, expected_kernel_request_sha256=replay.request.digest,
+        expected_replay_preparation_sha256=preparation_pin, expected_report_stdout_sha256=sha(stdout),
+        expected_report_stderr_sha256=sha(stderr), **replay.selection["request_inputs"])
+    raw = (f.output / "kernel-replay-observation.json").read_bytes()
+    assert raw == canonical(observation)
+    assert receipt["kernel_replay_observation_sha256"] == sha(raw)
+    assert observation["steps"] == 100 and observation["proof_usable"] is False
+    assert sha((f.output / "type-checks.json").read_bytes()) == observation["type_capture_sha256"]
+    probe = "PhysicalWholeNormElaboration.lean"
+    augmented = dict(replay.preparation.files)[probe].encode()
+    assert augmented.startswith(dict(f.case["prepared"].files)[probe].encode())
+    assert (f.output / "project" / probe).read_bytes() == (f.output / "executed-inputs" / probe).read_bytes() == augmented
+    assert json.loads((f.output / "build-receipt.json").read_bytes()) == receipt
+
+
+@pytest.mark.parametrize("damage", [
+    "kernel-request", "replay-preparation", "incomplete-selection",
+    "older-review", "different-reviews", "different-compiled",
+])
+def test_managed_physical_modal_kernel_replay_refuses_before_dispatch(physical_modal_managed_fixture, damage):
+    f = physical_modal_managed_fixture
+    replay = f.select_kernel_replay(live_change=damage)
+    selected = dict(replay.selection)
+    preparation_pin = owner.preparation_sha256(replay.preparation)
+    if damage == "kernel-request":
+        selected["expected_kernel_request_sha256"] = "0" * 64
+    elif damage == "replay-preparation":
+        preparation_pin = "0" * 64
+    elif damage == "incomplete-selection":
+        del selected["stderr_raw"]
+    with pytest.raises(ValueError):
+        f.build(kernel_replay=selected, expected_preparation_sha256=preparation_pin)
+    assert f.calls["runner"] == 0 and not f.output.exists()
+    assert not f.parent.released and len(f.scheduler.active_leases()) == 1
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("missing-kernel-marker", "replay observation"),
+    ("foreign-kernel-marker", "replay observation"),
+    ("boolean-exit", "successful bounded Lake exit"),
+    ("cleanup", "process custody"),
+])
+def test_managed_physical_modal_kernel_replay_retains_refusal(physical_modal_managed_fixture, damage, reason):
+    f = physical_modal_managed_fixture
+    replay = f.select_kernel_replay()
+    f.calls["damage"] = damage
+    receipt = f.build(kernel_replay=replay.selection,
+                      expected_preparation_sha256=owner.preparation_sha256(replay.preparation))
+    assert receipt["schema"] == "legal-corpus-source-bound-physical-modal-native-kernel-replay/v1"
+    assert receipt["capture_passed"] is receipt["kernel_replay_passed"] is False
+    assert reason in receipt["refusal"]
+    assert receipt["kernel_replay_observation_sha256"] is None
+    assert receipt["proof_receipt_issued"] is False and not any(receipt["authority"].values())
+    assert f.calls["runner"] == 1
+    assert not f.parent.released and len(f.scheduler.active_leases()) == 1
+    assert json.loads((f.output / "build-receipt.json").read_bytes()) == receipt
+    for name in ("stdout.txt", "stderr.txt", "runner-error.txt"):
+        continuation = (f.output / name).read_bytes()
+        assert receipt["evidence_files"][name] == {"sha256": sha(continuation), "bytes": len(continuation)}
+    assert not (f.output / "type-checks.json").exists()
+    assert not (f.output / "kernel-replay-observation.json").exists()
 
 
 def _managed_modal_replay_args(fixture):
