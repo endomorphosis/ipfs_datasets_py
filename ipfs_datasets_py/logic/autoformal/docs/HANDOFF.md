@@ -9264,3 +9264,10 @@ A nonempty Hammer reconstruction receipt ID identifies one canonical
 receipt. Validation accepts exact repeats and refuses differing records
 under the same ID in either order. Proof interchange preserves the
 original evidence alongside the validation error.
+
+### Keep the review subject tied to the pinned graph and context
+
+Graph review subject construction replays detached copies of the exact
+graph and context bytes checked against the caller's independent pins.
+A late caller edit cannot pair a different scope, packet ID, or slot ID
+with those pins. The subject remains a request for review.

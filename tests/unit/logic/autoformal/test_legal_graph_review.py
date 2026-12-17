@@ -421,3 +421,39 @@ def test_review_report_uses_one_snapshot_through_all_signatures(case, monkeypatc
     assert result["trust_mode"] == "synthetic_fixture"
     assert result["review_prerequisites_satisfied_under_selected_trust"] is False
     assert result["accepted_view_eligible"] is False
+
+
+@pytest.mark.parametrize("changed_input", ["none", "scope", "packet_id", "slot_id"])
+def test_review_subject_uses_the_pinned_graph_and_context_through_replay(
+    case, monkeypatch, changed_input
+):
+    graph, packet = case["graph"], case["packet"]
+    builder = case["builder"]
+    pinned_subject = deepcopy(case["subject"])
+    real_validate_context = contexts.validate_context_packet
+    replays = []
+
+    def replay_then_edit_caller(checked_packet, *args, **kwargs):
+        validation = real_validate_context(checked_packet, *args, **kwargs)
+        assert validation["source_geometry_verified"] is True
+        assert validation["packet_id"] == pinned_subject["context_packet_id"]
+        assert review.digest(graph) == builder["expected_graph_sha256"]
+        assert review.digest(checked_packet) == builder["expected_context_sha256"]
+        replays.append(validation["packet_id"])
+        if changed_input == "scope":
+            graph["scope"]["scope_id"] = "fixture:updated-scope"
+        elif changed_input == "packet_id":
+            packet["packet_id"] = "fixture:updated-context-packet"
+        elif changed_input == "slot_id":
+            packet["dependency_slots"][0]["slot_id"] = "fixture:updated-context-slot"
+        return validation
+
+    monkeypatch.setattr(contexts, "validate_context_packet", replay_then_edit_caller)
+    result = review.build_review_subject(graph, packet, case["manifest"], **builder)
+
+    assert replays == [pinned_subject["context_packet_id"]]
+    assert (review.digest(graph) != builder["expected_graph_sha256"]) is (changed_input == "scope")
+    assert (review.digest(packet) != builder["expected_context_sha256"]) is (
+        changed_input in {"packet_id", "slot_id"}
+    )
+    assert result == pinned_subject

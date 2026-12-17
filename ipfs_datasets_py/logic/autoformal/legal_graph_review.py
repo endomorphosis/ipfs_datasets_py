@@ -145,8 +145,11 @@ def build_review_subject(graph, context_packet, dependency_manifest, *, expected
     completeness of the supplied graph, never exhaustive legal dependencies.
     """
     for value in (expected_graph_sha256, expected_context_sha256, expected_manifest_sha256): _sha(value)
-    require(digest(graph) == expected_graph_sha256 and digest(context_packet) == expected_context_sha256,
+    graph_bytes, context_bytes = wire(graph), wire(context_packet)
+    require(hashlib.sha256(graph_bytes).hexdigest() == expected_graph_sha256
+            and hashlib.sha256(context_bytes).hexdigest() == expected_context_sha256,
             "independently pinned graph or context differs")
+    graph, context_packet = json.loads(graph_bytes), json.loads(context_bytes)
     ast = graphs.graph_to_ast(graph)
     require(type(raw_html) is bytes and len(raw_html) <= MAX_BYTES, "bounded exact rawHTML bytes required")
     source = graphs.bind_source_occurrence(document, raw_html, selector=graph["source"]["selector"],
