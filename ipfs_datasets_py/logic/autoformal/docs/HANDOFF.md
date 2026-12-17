@@ -8482,6 +8482,33 @@ The changed execution order and checkpoint epoch limit direct
 performance comparisons. Complete paired generation and physical
 V7/V8 CLI qualification remain open.
 
+### Prepare reviewed TRAIN context directly inside the decoder worker
+
+The worker calls the V4 context preparation routine directly when it needs
+the validated aggregate for its own calculation. The exact commitments and
+pre- and post-callback checks remain at the real policy and producer
+boundaries. Thirteen focused local tests passed. The new regression checked
+the exact context received by the policy and refused mutation before the
+backend ran. A separate one-call calibration returned byte-identical rich
+context in 4.33 seconds through direct preparation and 8.52 seconds through
+the public consumer with a no-op callback.
+
+The matched direct Native runs on `b514fd90` used a fresh zero-step SmolLM
+import that checked all 134,515,008 BF16 parameters against the vendor
+weights. Both used the same three signed fictional targets. Source-only
+finished in 82.82 seconds with 145 forwards, two incomplete outputs, and
+one invalid norm JSON output. Its exact score was zero of three.
+
+The aggregate-rich arm returned from the 4,179- and 4,190-token prefill
+calls after 50.00 and 50.70 seconds in those calls. It entered the
+3,099-token prefill and reached its 180-second deadline before that
+call returned or a generation result was saved. Its sampled resident
+memory peaked at 3,195,518,976 bytes under the same 3 GiB allowance.
+Both Source and Native lifecycles closed. The verified closeout
+SHA-256 is
+`10938a55ea9b35d930912e154f05d21ad60ac36def90c811e33624980c7a7e98`.
+Paired quality measurement and physical V7/V8 CLI execution remain open.
+
 ### Bound Lean executable hashing before compiler admission
 
 The existing kernel hashes exactly the executable size observed at
