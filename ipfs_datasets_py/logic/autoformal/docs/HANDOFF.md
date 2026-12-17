@@ -9283,3 +9283,15 @@ The same entry check selects the regenerated dependency manifest and
 compares the ordered list of required IDs before context replay. Later
 edits cannot substitute a missing dependency or reorder the selected
 list. Coverage remains limited to the declared graph.
+
+### Use one pinned input snapshot for source graph proposals
+
+Source graph proposals verify the complete population of row inputs and
+use the decoded bytes of that snapshot to build review requests, display
+open context obligations and retain the supplied inputs. The dependency
+invalidation assessment uses the manifest digest in the same review
+subject. Later caller edits cannot change the displayed slots or select a
+different dependency generation.
+The selected record order and the per-record inputs are checked before
+replaying the span-to-section bridge. The regenerated bridge must match
+the independently pinned digest and that exact ordered population.
