@@ -5790,6 +5790,21 @@ packet summary is part of the saved record, so a reload needs the same
 managed receipt and files. This is an offline check of retained
 evidence. Fresh capture still needs live operator admission.
 
+For a source-bound release replay, add
+`--retained-type-profile source-bound-physical-modal-v7` to the
+existing physical V4 `validate-closure` command. Supply the saved
+handoff and its SHA256, the original replay inputs and their pins, plus
+the independently selected current review and bound component inputs.
+Use the managed directory and receipt pin for a managed handoff. The
+closure matches the physical request, reviewed graph, admission,
+preservation, signed source binding, and selected norm and governing
+definition before attaching the retained claim to its current review
+observation. Revocation or stale dependencies in the selected current
+review still stop the closure. The caller's selected review time must
+equal or follow the retained observation time. The attached claim
+preserves its historical compilation evidence. The current closure retains its own qualification,
+including pending proof and zero training and evaluation masks.
+
 The managed route has software controls with authored Lake results.
 A genuine augmented Lake capture still requires current operator
 admission. A successful type capture leaves proof, legal and training
