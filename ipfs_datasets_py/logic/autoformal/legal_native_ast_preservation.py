@@ -2024,11 +2024,12 @@ def _mixed_sort(value, *, formula=False):
     return names[value["name"]]
 
 
-def _mixed_source_witness(expression, role_rows):
+def _mixed_source_witness(expression, role_rows, *, allow_unused_declarations=False):
     """Reconstruct every typed field independently of the production lowering.
 
     Identities and digest text remain exact values, not in-kernel hash claims.
     Signature, role and sort arrays retain their actual serialized order.
+    Definition expansion can retain declarations whose uses were eliminated.
     """
     _keys(expression, {"content_digest", "expression_id", "family", "interface", "metadata",
                        "profile", "root", "schema_version", "signature"}, "mixed typed expression")
@@ -2185,7 +2186,8 @@ def _mixed_source_witness(expression, role_rows):
         raise ValueError("unsupported mixed preservation constructor: " + str(kind))
 
     source = formula(expression["root"], {}, 0)
-    _need(used == set(domains) and binder_names, "closed complete mixed predicate population required")
+    _need((allow_unused_declarations or used == set(domains)) and binder_names,
+          "closed complete mixed predicate population required")
     return {"source": source, "count": count, "extension_count": extension_count,
             "sorts": "[" + ", ".join("." + x for x in sort_order) + "]",
             "predicates": "[" + ", ".join(declarations) + "]",

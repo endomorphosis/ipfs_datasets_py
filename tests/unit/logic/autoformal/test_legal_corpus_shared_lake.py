@@ -3831,6 +3831,37 @@ def test_reviewed_source_bound_modal_whole_norm_preserves_exact_conditional_scop
     module = manifest["expected_modules"][-2].replace(".", "/") + ".lean"
     source = files[module]
     assert "(hSourceDefinition : ∀ u : Nat," in source
+
+    # Keep the exact root and ordered roles while changing the sort of the
+    # removed predicate's retained declaration. A full typed expansion kernel
+    # witness must distinguish these two inputs even though neither uses it.
+    from ipfs_datasets_py.logic.autoformal import legal_native_ast_preservation as native_ast
+    from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression
+
+    applications = deepcopy(manifest["definition_applications"])
+    changed = json.loads(applications[1]["expanded_typed_expression"])
+    covered, = (row for row in changed["signature"]["symbols"] if row["name"] == "CoveredOfficer")
+    assert covered["domain"][0]["name"] == "Object"
+    assert all(node.get("symbol") != "CoveredOfficer"
+               for _, node in shared._reviewed_definition_application_nodes(changed["root"])[0])
+    covered["domain"] = [next(sort for sort in changed["signature"]["sorts"] if sort["name"] == "EventFrame")]
+    changed.pop("content_digest")
+    changed = TypedExpression.from_dict(changed).to_dict()
+    assert changed["root"] == expanded
+    changed_raw = canonical_dag_json_bytes(changed)
+    applications[1].update(expanded_typed_expression=changed_raw.decode(),
+                           expanded_typed_expression_sha256=sha(changed_raw))
+    module_name = manifest["expected_modules"][-2]
+    def emit(rows):
+        return shared._reviewed_definition_application_lean(
+            manifest["selection"], manifest["units"], rows, native_ast, module_name,
+            max_bytes=shared.joint_owner.MAX_PROJECT_BYTES, allow_modal=True)
+
+    accepted_source, obligations, _ = emit(manifest["definition_applications"])
+    emitted, changed_obligations, _ = emit(applications)
+    assert source.endswith(accepted_source + "end " + module_name + "\n")
+    assert changed_obligations == obligations == manifest["definition_application_obligations"]
+    assert emitted != accepted_source, "unused typed predicate sort disappeared from the kernel witness"
     assert "(hModalCongruence :" in source and 'hModalCongruence "deontic:P"' in source
     assert "hSourceDefinition modalTime" in source
     assert "example : ∀" in source
