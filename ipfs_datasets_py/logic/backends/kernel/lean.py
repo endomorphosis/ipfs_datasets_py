@@ -121,6 +121,7 @@ _AXIOM_MESSAGE = re.compile(
     r"(?:(?P<empty>does not depend on any axioms)|depends on axioms:\s*\[(?P<deps>[^\[\]]*)\])\Z",
     re.DOTALL,
 )
+_UNUSED_VARIABLE_WARNING = re.compile(r"unused variable `[A-Za-z_][A-Za-z0-9_']*`")
 
 _GENERATED_PROOF = re.compile(
     r"(?ims)^\s*(?:theorem|lemma)\s+[A-Za-z_][A-Za-z0-9_'.]*[^=]*=\s*by\b"
@@ -1229,6 +1230,31 @@ def _load_lean_json_line(raw_line: str) -> Any:
         raise ValueError("excessive compiler JSON nesting") from error
 
 
+def _is_lean_unused_variable_warning(data: object, severity: object) -> bool:
+    """Recognize the ordinary linter message without hiding a report suffix."""
+    return (severity == "warning" and type(data) is str
+            and _UNUSED_VARIABLE_WARNING.fullmatch(data.strip()) is not None)
+
+
+def _stderr_has_lean_axiom_marker(stderr: str) -> bool:
+    """Retain the raw stderr check outside the recognized JSON warning data."""
+    for line in _lean_diagnostic_lines(stderr):
+        if not _AXIOM_MARKER.search(line):
+            continue
+        try:
+            message = _load_lean_json_line(line)
+            if type(message) is not dict or not _is_lean_unused_variable_warning(
+                message.get("data"), message.get("severity")
+            ):
+                return True
+            other_fields = {key: value for key, value in message.items() if key != "data"}
+            if _AXIOM_MARKER.search(json.dumps(other_fields, ensure_ascii=False)):
+                return True
+        except (ValueError, RecursionError):
+            return True
+    return False
+
+
 # A warning mentioning the word "error" is not an error diagnostic. The
 # optional location is Lean's ordinary file:line:column prefix, not arbitrary
 # prose before a later error word. JSON records are classified before this.
@@ -1272,7 +1298,8 @@ def _lean_error_diagnostics(stdout: str, stderr: str) -> tuple[str, ...]:
                     errors.append(diagnostic)
                 elif severity == "error":
                     errors.append(data)
-                elif stream == "stderr" and _AXIOM_MARKER.search(data):
+                elif (stream == "stderr" and _AXIOM_MARKER.search(data)
+                      and not _is_lean_unused_variable_warning(data, severity)):
                     # JSON escapes can hide a second report from the raw
                     # stderr check. Only the one bound stdout report counts.
                     errors.append("stderr cannot establish or replace Lean dependency evidence")
@@ -1329,7 +1356,8 @@ def parse_lean_axiom_report(
         if type(message) is not dict:
             return None
         data = message.get("data", "")
-        if not isinstance(data, str) or not _AXIOM_MARKER.search(data):
+        if (not isinstance(data, str) or not _AXIOM_MARKER.search(data)
+                or _is_lean_unused_variable_warning(data, message.get("severity"))):
             continue
         match = _AXIOM_MESSAGE.fullmatch(data.strip())
         if match is None or match.group("name") != expected or message.get("severity") not in ("info", "information"):
@@ -1431,7 +1459,7 @@ def evaluate_lean_kernel_output(
     if axiom_report is None:
         diagnostics.append("missing, ambiguous or incorrectly bound Lean declaration dependency report")
         return False, None, bound_diagnostics(diagnostics)
-    if _AXIOM_MARKER.search(process.stderr):
+    if _stderr_has_lean_axiom_marker(process.stderr):
         diagnostics.append("stderr cannot establish or replace Lean dependency evidence")
         return False, axiom_report, bound_diagnostics(diagnostics)
 

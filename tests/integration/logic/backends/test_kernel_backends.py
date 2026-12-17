@@ -2746,6 +2746,32 @@ def test_lean_bound_well_shaped_extra_diagnostic_retains_proof_binding(stream, s
 
 
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
+@pytest.mark.parametrize("escaped", [False, True], ids=["literal", "escaped"])
+@pytest.mark.parametrize("kind", ["unused-variable", "extra-report", "malformed-summary"])
+def test_lean_bound_axiom_word_warning_distinguishes_dependency_evidence(stream, escaped, kind):
+    stdout, expected = _bound_clean_lean_dependency_fixture()
+    declaration = expected["declaration"]
+    data = {
+        "unused-variable": "unused variable `axioms`",
+        "extra-report": f"'{declaration}' does not depend on any axioms",
+        "malformed-summary": f"'{declaration}' depends on axioms: Classical.choice",
+    }[kind]
+    warning = _axiom_message(data, severity="warning", fileName="Main.lean", pos={"line": 1, "column": 8})
+    if escaped:
+        escaped_warning = warning.replace("axioms", r"\u0061xioms")
+        assert escaped_warning != warning and json.loads(escaped_warning) == json.loads(warning)
+        warning = escaped_warning
+    process = _lean_output(stdout + (warning if stream == "stdout" else ""),
+                           stderr=warning if stream == "stderr" else "")
+    accepted, report, diagnostics = evaluate_lean_kernel_output(process, **expected)
+    if kind == "unused-variable":
+        assert accepted and report is not None and diagnostics == ()
+        assert report == evaluate_lean_kernel_output(_lean_output(stdout), **expected)[1]
+    else:
+        assert not accepted and report is None and diagnostics
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
 def test_lean_bound_opaque_json_without_diagnostic_keys_retains_proof_binding(stream):
     stdout, expected = _bound_clean_lean_dependency_fixture()
     extra = json.dumps({
