@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 
 import pytest
 
@@ -403,6 +405,36 @@ def test_store_persists_idempotently_and_replays_in_content_order(tmp_path) -> N
     written = write_proof_feedback_jsonl(other_export, [second, first])
     assert written.replay_id == replay.replay_id
     assert load_proof_feedback_jsonl(other_export) == replay.records
+
+
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_store_preserves_record_published_by_another_writer(tmp_path, monkeypatch, duplicate) -> None:
+    record = _trusted_record()
+    store = ProofFeedbackStore(tmp_path)
+    record_path = store.records_path / f"{record.record_id}.json"
+    conflicting_bytes = b"conflicting bytes at the content address\n"
+    winner_bytes = None
+
+    def publish_with_competing_writer(publish):
+        def publish_pending(source, destination):
+            nonlocal winner_bytes
+            assert destination == record_path
+            winner_bytes = Path(source).read_bytes() if duplicate else conflicting_bytes
+            with record_path.open("xb") as winner:
+                winner.write(winner_bytes)
+            return publish(source, destination)
+        return publish_pending
+
+    monkeypatch.setattr(os, "replace", publish_with_competing_writer(os.replace))
+    monkeypatch.setattr(os, "link", publish_with_competing_writer(os.link))
+    if duplicate:
+        assert store.put(record) is False
+        assert store.get(record.record_id) == record
+    else:
+        with pytest.raises(ProofFeedbackIntegrityError, match="content-address collision"):
+            store.put(record)
+    assert winner_bytes is not None and record_path.read_bytes() == winner_bytes
+    assert list(store.records_path.iterdir()) == [record_path]
 
 
 def test_verified_artifact_types_round_trip_without_witness_values() -> None:

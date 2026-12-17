@@ -1605,21 +1605,20 @@ class ProofFeedbackStore:
                 handle.write(encoded)
                 handle.flush()
                 os.fsync(handle.fileno())
-            # Another process may win the same idempotent write.  os.replace is
-            # safe because identical IDs have already been content-validated.
-            if path.exists():
+            # Publish the complete record only if the address is still free.
+            # A competing writer may have installed it after the first check.
+            try:
+                os.link(temporary_name, path)
+            except FileExistsError:
                 if path.read_bytes() != encoded:
                     raise ProofFeedbackIntegrityError(f"content-address collision at {path}")
                 return False
-            os.replace(temporary_name, path)
-            temporary_name = ""
             return True
         finally:
-            if temporary_name:
-                try:
-                    os.unlink(temporary_name)
-                except FileNotFoundError:
-                    pass
+            try:
+                os.unlink(temporary_name)
+            except FileNotFoundError:
+                pass
 
     def put_many(self, records: Iterable[LegalIRProofFeedbackRecord]) -> int:
         return sum(1 for record in records if self.put(record))

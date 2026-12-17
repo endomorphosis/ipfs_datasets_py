@@ -7641,3 +7641,13 @@ now refuses after canonical receipt and packet checks, before semantic
 replay. The four archived-packet controls cover matching history,
 resealed alternate history, a mismatched packet pin, and noncanonical
 receipt bytes.
+
+### Publish proof-feedback records once across concurrent writers
+
+The feedback store publishes each completed record at its content address
+with an atomic same-directory hard link. Concurrent identical writes
+return one insertion and one duplicate. Conflicting bytes at an occupied
+address raise an integrity error and remain available for investigation.
+The two interleavings failed on the prior implementation and passed with
+the change. The full local feedback, training and historical replay suites
+passed 502 cases.
