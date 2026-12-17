@@ -416,7 +416,8 @@ def _compile_reviewed_train_relation_masks(preparation, registry, policy, review
     """
     _reviewed_imported_pins()
     relations._reviewed_imported_pins()
-    import hashlib
+    from ...autoformal import legal_norm_content_adjudication_v1 as process_owner
+
     admission, auth, _, _, lanes = relations._reviewed_owners(_admission_version)
     contract = relations._reviewed_contract(_admission_version)
     endpoint_version = contract["endpoint_version"]
@@ -514,10 +515,16 @@ def _compile_reviewed_train_relation_masks(preparation, registry, policy, review
         endpoint_trust=endpoint_trust, endpoint_reports_before_trust=endpoint_reports_before_trust,
         _admission_version=_admission_version)
 
+    # Authority has already bounded these bodies and hashed their original bytes.
+    # Classify each remaining body once, using canonical JSON only to identify
+    # known review inputs. Signed references still use the original byte hash.
+    evidence_hashes = authority["evidence_artifact_sha256s"]
+    forbidden_ids.update(name for name, digest in evidence_hashes.items() if digest in forbidden_sha)
+    forbidden_ids.update(process_owner._nonprocess_document_ids(evidence, forbidden_ids, forbidden_sha))
+
     def independent(ref):
-        raw = evidence.get(ref["artifact_id"])
-        return (ref["artifact_id"] not in forbidden_ids and ref["sha256"] not in forbidden_sha
-            and type(raw) is bytes and hashlib.sha256(raw).hexdigest() == ref["sha256"])
+        identity = ref["artifact_id"]
+        return identity not in forbidden_ids and evidence_hashes.get(identity) == ref["sha256"]
 
     for claim in copied["reviews"]:
         for obligation in claim["context_closure"]["obligations"]:

@@ -4447,14 +4447,18 @@ def test_reviewed_inference_v12_saved_exact_resume_binds_checkpoint(tmp_path, ch
         })
 
 
-def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins(tmp_path, monkeypatch):
+@pytest.mark.parametrize("current_source_trust", [False, True], ids=["legacy", "current-trust"])
+def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins(
+        tmp_path, monkeypatch, current_source_trust):
     from copy import deepcopy
     from dataclasses import replace
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings, training_cycle_inputs as inputs
     from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
-    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_complete_case
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import (
+        _lir02_complete_case, _lir02_current_source_trust,
+    )
     from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import _CompleteReviewedSGDBackend
     from tests.unit.optimizers.logic_theorem_optimizer.test_legal_span_consumer_binding import (
         reviewed_public_mixed_consumer_case,
@@ -4476,6 +4480,10 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
         "checkpoint_bound_component_inputs": {training_id: {
             "report": {}, "expected_report_sha256": "b" * 64, "preparation_inputs": {"raw": b"aggregate source"}}},
     }
+    if current_source_trust:
+        query_source = live["query_bound_component_inputs"]
+        query_source["current_source_binding_trust"] = _lir02_current_source_trust(
+            query_source, live["query_admission"]["at_time_utc"])
     calls = []
 
     class AnalyticBackend(_CompleteReviewedSGDBackend):
@@ -5283,11 +5291,33 @@ def _v13_signed_train_contexts(tmp_path_factory):
     return evaluator_fixtures.source_bound_v3_heldout_contexts.__wrapped__(tmp_path_factory)
 
 
-def _reviewed_v13_train_replay_packet(tmp_path, contexts, *, tokenizer=None):
+def _reviewed_v13_train_replay_packet(tmp_path, contexts, *, tokenizer=None, current_source_trust=False):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as producer_fixtures
 
     worker, consumer, request, write = _reviewed_source_history_rich_request_data(tmp_path)
+    if current_source_trust:
+        from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+        query, *other = contexts["original"]
+        context = dict(query["reviewed_training_context"])
+        bound = dict(context["bound_component_inputs"])
+        admission = context["admission_inputs"]
+        bound["current_source_binding_trust"] = _lir02_current_source_trust(bound, admission["at_time_utc"])
+        from tests.unit.optimizers.logic_theorem_optimizer.test_legal_ir_evaluation_artifacts import _producer_digest
+
+        digest = _producer_digest
+        context.update(bound_component_inputs=bound,
+                       expected_bound_component_inputs_sha256=consumer.reviewed_admission_inputs_sha256(bound))
+        context["binding"] = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+            context["training_rows"], expected_rows_sha256=digest(context["training_rows"]),
+            split_manifest=context["split_manifest"], expected_split_manifest_sha256=digest(context["split_manifest"]),
+            admission_inputs=admission,
+            expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(admission),
+            exposure_records=context["exposure_records"], expected_exposure_sha256=digest(context["exposure_records"]),
+            operation="training", allow_fictional_fixture=True, bound_component_inputs=bound)
+        assert context["binding"].receipt()["status"] == "ready"
+        contexts = {**contexts, "original": ({**query, "reviewed_training_context": context}, *other)}
     structural = producer_fixtures._source_bound_single_v3_worker(tmp_path, contexts, tokenizer=tokenizer)
     query = structural.query
     selected = query["reviewed_training_context"]
@@ -5603,3 +5633,165 @@ def test_reviewed_inference_v13_original_child_checks_train_source_before_model_
     assert refused.value is denied and captured["asset"] == 1
     assert not model.exists() and not (facts.attempt / "outputs").exists()
     _reviewed_physical_assert_stopped(facts)
+
+
+
+def test_reviewed_inference_v13_parent_checks_selected_train_source_trust_without_dispatch(
+        tmp_path, _v13_signed_train_contexts, monkeypatch):
+    import os
+    import time
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_daemon_resources as resources
+
+    fixture = _reviewed_v13_train_replay_packet(tmp_path, _v13_signed_train_contexts, current_source_trust=True)
+    request = fixture.request
+    acknowledged = []
+    after_preflight = PermissionError("stop at the closing source guard before any child or asset action")
+    source_checks = []
+
+    class UnusedOwner:
+        _entered = True
+        _owner_pid = os.getpid()
+
+        def __getattr__(self, name):
+            pytest.fail("read-only parent preflight reached the resource operation: " + name)
+
+    def source_guard():
+        source_checks.append(True)
+        if len(source_checks) == 2:
+            raise after_preflight
+
+    def provide_training():
+        acknowledged.append(fixture.live_train)
+        return fixture.live_train
+
+    def unexpected_policy(_):
+        pytest.fail("read-only parent preflight reached a decoder policy")
+
+    monkeypatch.setattr(resources, "DaemonResourceReservation", UnusedOwner)
+    config = {"execution_mode": "inference", "state_directory": request["attempt_directory"],
+              "reviewed_evaluation_request": fixture.write()}
+    with pytest.raises(PermissionError) as stopped:
+        inference.run_reviewed_source_inference_cycle(config, SimpleNamespace(_sha=_sha),
+            owner=UnusedOwner(), source_guard=source_guard, asset_policy_guard=unexpected_policy,
+            current_admission_provider=lambda: fixture.query["admission_inputs"],
+            current_training_admission_provider=provide_training, context_policy_guard=unexpected_policy,
+            deadline_monotonic=time.monotonic() + 5)
+    assert stopped.value is after_preflight
+    assert acknowledged == [fixture.live_train] and len(source_checks) == 2
+    assert not Path(request["output_directory"]).exists()
+
+
+
+
+@pytest.fixture(scope="module")
+def _v13_direct_official_train_context():
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluator
+
+    ch, heldout, _, _, _ = evaluator._rich_v3_heldout_case()
+    train_case = mixed.mixed_base.__wrapped__(admission, None)
+    source_inputs = mixed.official_bound_mixed_case.__wrapped__(train_case)
+    report = source.prepare_bound_norm_component_v2(**source_inputs)
+    bound = {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
+             "preparation_inputs": source_inputs}
+    _, _, _, train_rows, train = ch.reviewed_public_mixed_consumer_case(current=train_case)
+    query_rows = [{"id": row["id"], "source_text": row["source_text"]} for row in heldout["rows"]]
+    groups = {"train": train_rows, "holdout": heldout["rows"]}
+    manifest = ch.splits.LegalIRSplitManifest(
+        examples=tuple(ch.splits.LegalIRSplitExample.from_sample({
+            "sample_id": row["id"], "text": row["source_text"], "statute_family": partition,
+            "lineage_group_id": partition,
+        }) for partition, rows in groups.items() for row in rows),
+        assignments={row["id"]: partition for partition, rows in groups.items() for row in rows},
+        config_digest=ch.source_digest("fictional official V13 split"),
+    ).to_dict()
+    manifest_sha = ch.digest(manifest)
+    training_binding = ch.owner.prepare_reviewed_source_span_consumer_binding_v3(
+        train_rows, **{**train, "split_manifest": manifest, "expected_split_manifest_sha256": manifest_sha},
+        bound_component_inputs=bound)
+    assert training_binding.receipt()["status"] == "ready"
+    heldout_binding = ch.owner.prepare_reviewed_source_span_consumer_binding_v3(
+        heldout["rows"], expected_rows_sha256=ch.digest(heldout["rows"]), split_manifest=manifest,
+        expected_split_manifest_sha256=manifest_sha, admission_inputs=heldout["admission_inputs"],
+        expected_admission_inputs_sha256=ch.owner.reviewed_admission_inputs_sha256(heldout["admission_inputs"]),
+        exposure_records=heldout["exposure_records"], expected_exposure_sha256=ch.digest(heldout["exposure_records"]),
+        operation="heldout_evaluation", allow_fictional_fixture=True, allow_heldout_evaluation=True,
+        heldout_evaluation_purpose=heldout["binding"].receipt()["heldout_evaluation"]["purpose"])
+    retrieval_rows = [{"id": row["id"], "source_sha256": ch.source_digest(row["source_text"]),
+        "index_sha256": ch.digest(train_rows), "retrieved_ids": [train_rows[1]["id"]]} for row in query_rows]
+    context = dict(binding=training_binding, training_rows=train_rows, split_manifest=manifest,
+        admission_inputs=train["admission_inputs"], exposure_records=train["exposure_records"], query_rows=query_rows,
+        retrieval_rows=retrieval_rows, bound_component_inputs=bound,
+        expected_bound_component_inputs_sha256=ch.owner.reviewed_admission_inputs_sha256(bound))
+    return {"original": ({**heldout, "binding": heldout_binding, "split_manifest": manifest,
+                          "reviewed_training_context": context}, None, None, None)}
+
+
+@pytest.mark.parametrize("source_route", ["_v13_signed_train_contexts", "_v13_direct_official_train_context"],
+                         ids=["comparison-backed", "direct-official"])
+@pytest.mark.parametrize("damage", [None, "revoked", "other-transport"],
+                         ids=["current-trust", "revoked", "other-transport"])
+def test_reviewed_inference_v13_child_replays_selected_train_source_trust_before_model_loading(
+        tmp_path, request, monkeypatch, damage, source_route):
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+    contexts = request.getfixturevalue(source_route)
+    fixture = _reviewed_v13_train_replay_packet(tmp_path, contexts, current_source_trust=True)
+    train = fixture.request["training_context"]
+    live = fixture.live_train
+    if damage is not None:
+        alternate = dict(live["bound_component_inputs"])
+        alternate["current_source_binding_trust"] = _lir02_current_source_trust(
+            alternate, live["admission_inputs"]["at_time_utc"], revoked=True)
+        train["bound_component_transport_artifact"] = _reviewed_fixture_evaluation_transport(
+            alternate, fixture.put, "revoked-train-source", source=True)
+        if damage == "revoked":
+            live["bound_component_inputs"] = alternate
+            train["bound_component_inputs_sha256"] = fixture.consumer.reviewed_admission_inputs_sha256(alternate)
+
+    before_loading = PermissionError("stop before loading any model assets")
+    load_entries = []
+
+    def stop_at_loader(**kwargs):
+        assert kwargs["expected_admission_inputs_sha256"] == fixture.request["admission_inputs_sha256"]
+        load_entries.append(True)
+        raise before_loading
+
+    class ParentProtocol:
+        def execution_guard(self):
+            pass
+
+        def asset_policy_guard(self, _):
+            pytest.fail("source replay control reached the decoder asset policy")
+
+        def context_policy_guard(self, _):
+            pytest.fail("source replay control reached the decoder context policy")
+
+        def current_admission_digest(self, expected):
+            assert expected == fixture.consumer.reviewed_admission_inputs_sha256(fixture.query["admission_inputs"])
+            return expected
+
+        def current_training_admission_digest(self, expected):
+            selected = {"schema": "reviewed-train-source-evaluation-commitment/v1",
+                        **{role + "_sha256": fixture.consumer.reviewed_admission_inputs_sha256(raw)
+                           for role, raw in live.items()}}
+            actual = fixture.consumer.reviewed_admission_inputs_sha256(selected)
+            assert actual == expected
+            return actual
+
+    monkeypatch.setattr(fixture.worker, "load_local_reviewed_decoder_runtime_v3", stop_at_loader)
+    if damage is None:
+        with pytest.raises(PermissionError) as stopped:
+            inference._execute_reviewed_evaluation_request(fixture.write(), parent_client=ParentProtocol())
+        assert stopped.value is before_loading and load_entries == [True]
+    else:
+        expected = ("current_trust_principal_revoked" if damage == "revoked"
+                    else "current original TRAIN source replay differs: bound_component_inputs")
+        with pytest.raises(ValueError, match=expected):
+            inference._execute_reviewed_evaluation_request(fixture.write(), parent_client=ParentProtocol())
+        assert load_entries == []
+    assert not Path(fixture.request["output_directory"]).exists()

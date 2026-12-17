@@ -812,6 +812,35 @@ def _legacy_implementation_compatible(checkpoint, source_profile):
     return type(source_profile) is dict and _raw(source_profile) == _raw(expected)
 
 
+def _require_disjoint_heldout_near_duplicates(queries, training_rows, metadata):
+    from . import legal_ir_eval_splits as split_owner
+
+    source_rows = [*queries, *training_rows]
+    source_examples = [split_owner.LegalIRSplitExample.from_sample(row) for row in source_rows]
+    fingerprint_views = [source_examples]
+    if "unicode_data_version" in metadata:
+        from dataclasses import replace
+
+        # Recompute the manifest's selected profile from source bytes on both
+        # sides. The frozen near-duplicate labels may omit a cross-split edge.
+        fingerprint_views.append([
+            replace(example, token_fingerprint=split_owner.legal_ir_split_source_fingerprint(
+                row["source_text"], metadata=metadata)[1])
+            for row, example in zip(source_rows, source_examples, strict=True)
+        ])
+    default_threshold = split_owner.LegalIREvalSplitConfig().near_duplicate_jaccard_threshold
+    configured_threshold = metadata.get("near_duplicate_jaccard_threshold", default_threshold)
+    _require(type(configured_threshold) in (int, float) and 0 < configured_threshold <= 1,
+             "near_duplicate_jaccard_threshold must be a finite number in (0, 1]")
+    # The manifest may identify more overlaps while the default keeps its existing protection.
+    threshold = min(default_threshold, configured_threshold)
+    for examples in fingerprint_views:
+        clusters = split_owner._near_duplicate_clusters(examples, threshold)
+        holdout_clusters = {clusters[query["id"]] for query in queries if query["id"] in clusters}
+        _require(not holdout_clusters.intersection(clusters.get(row["id"]) for row in training_rows),
+                 "heldout and TRAIN share a near-duplicate source group")
+
+
 class ReviewedLegalJointRetriever:
     """Untrusted structural ranking over a freshly replayed reviewed TRAIN index.
 
@@ -1017,8 +1046,24 @@ class ReviewedLegalJointRetriever:
                      and all(type(value) is str and _SHA.fullmatch(value) for value in values)
                      and len(values) == len(set(values)),
                      "bounded unique reference artifact digests required")
-        torch, results = self._torch, []
         endpoints = current["formal_endpoints"]
+        # The formal lane can include admitted units absent from the source-vector lane.
+        # Rejoin each active endpoint to the same independently pinned admission and
+        # exact source bytes before using its vector in any ranking.
+        formal_sources = []
+        for index, endpoint in enumerate(endpoints):
+            entry = ranking_inputs["endpoint_admissions"][endpoint["admission_id"]]
+            matches = [unit["source_text"] for unit in entry["report"]["units"]
+                       if unit["unit_id"] == endpoint["unit_id"]]
+            _require(entry["expected_report_sha256"] == endpoint["admission_sha256"]
+                     and len(matches) == 1 and type(matches[0]) is str
+                     and hashlib.sha256(matches[0].encode("utf-8")).hexdigest() == endpoint["source_sha256"],
+                     "current formal endpoint source differs from reviewed admission")
+            formal_sources.append({"id": f"formal:{index}", "source_text": matches[0]})
+        query_sources = [{"id": f"query:{index}", "source_text": query["source_text"]}
+                         for index, (query, _, _) in enumerate(queries)]
+        _require_disjoint_heldout_near_duplicates(query_sources, formal_sources, manifest.metadata)
+        torch, results = self._torch, []
         for query, row, sample in queries:
             raw_source_sha256 = hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest()
             reasons = []

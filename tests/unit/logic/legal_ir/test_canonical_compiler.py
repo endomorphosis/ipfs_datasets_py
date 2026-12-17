@@ -1135,3 +1135,119 @@ def test_projection_preserves_approval_warning_when_scope_is_unavailable() -> No
     })
     with pytest.raises(CanonicalContractError, match="unsupported semantics"):
         project_legal_norms((norm,), _vocabulary())
+
+
+@pytest.mark.parametrize(
+    ("actor", "modal"),
+    [
+        pytest.param("The agency and the contractor", "shall", id="separate-articles"),
+        pytest.param("The agency and contractor", "shall", id="separate-vocabulary-actors"),
+        pytest.param("Both the agency and the contractor", "shall", id="both-actors"),
+        pytest.param("The agency and contractor each", "shall", id="distributive"),
+        pytest.param("The agency or the contractor", "may", id="alternative-permission"),
+        pytest.param("Either the agency or the contractor", "may", id="explicit-alternatives"),
+        pytest.param("Neither the agency nor the contractor", "may", id="negative-alternatives"),
+    ],
+)
+def test_coordinated_actor_cannot_be_projected_to_one_actor_rule(actor, modal):
+    vocabulary = _vocabulary(actors=(
+        "agency", "contractor", "agency_and_contractor", "agency_or_contractor",
+    ))
+    source = f"{actor} {modal} file notice."
+    compiler = TypedDeonticCanonicalCompiler()
+    for allow_partial in (False, True):
+        result = compiler.compile(_request(
+            source, vocabulary=vocabulary, allow_explicit_partial=allow_partial,
+        ))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert not result.source_map
+        assert [issue.code for issue in result.unsupported_semantics] == [
+            "typed_deontic.unrepresented_actor_coordination",
+        ]
+        issue = result.unsupported_semantics[0]
+        assert issue.source_cid == _request(source).source_cid
+        assert source[issue.start:issue.end].rstrip(".") == source.rstrip(".")
+
+
+@pytest.mark.parametrize(
+    ("source", "actors", "expected"),
+    [
+        pytest.param("The agency shall file notice.", ("agency",), "agency", id="single-actor"),
+        pytest.param(
+            "The Department of Parks and Recreation may file notice.",
+            ("department", "department_of_parks_and_recreation"),
+            "department_of_parks_and_recreation", id="exact-institutional-name",
+        ),
+        pytest.param(
+            "The research and development office shall file notice.",
+            ("research_and_development_office", "department"),
+            "research_and_development_office", id="exact-lowercase-institutional-name",
+        ),
+    ],
+)
+def test_actor_coordination_guard_preserves_exact_single_names(source, actors, expected):
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(actors=actors),
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    assert [rule.actor for rule in result.canonical_ir.rules] == [expected]
+    assert not result.unsupported_semantics
+
+
+def test_exact_compound_name_cannot_be_shortened_to_a_different_vocabulary_actor():
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        "The Department of Parks and Recreation shall file notice.",
+        vocabulary=_vocabulary(actors=("department",)),
+    ))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_actor_coordination",
+    ]
+
+
+def test_partial_projection_only_keeps_the_independent_rule_after_actor_refusal():
+    source = (
+        "The agency or the contractor may file notice. "
+        "Company A shall submit backup report."
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(actors=("agency", "contractor", "company_a")),
+        allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    assert [(rule.actor, rule.action) for rule in result.canonical_ir.rules] == [
+        ("company_a", "submit"),
+    ]
+    assert result.source_map
+    assert {entry.field_path.split("/")[2] for entry in result.source_map} == {"0"}
+    assert {
+        source[entry.start:entry.end].rstrip(".") for entry in result.source_map
+    } == {"Company A shall submit backup report"}
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_actor_coordination",
+    ]
+    issue = result.unsupported_semantics[0]
+    assert source[issue.start:issue.end].rstrip(".") == "The agency or the contractor may file notice"
+
+
+@pytest.mark.parametrize(
+    ("actor", "combined"),
+    [
+        ("The agency and contractor", "agency_and_contractor"),
+        ("The owner and operator", "owner_and_operator"),
+    ],
+)
+def test_only_combined_actor_alias_cannot_establish_a_single_institution(actor, combined):
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        f"{actor} shall file notice.",
+        vocabulary=_vocabulary(actors=(combined,)),
+    ))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_actor_coordination",
+    ]
