@@ -4882,12 +4882,27 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
             need(value["schema"] == structured.AGGREGATE_CONTEXT_V4_SCHEMA
                  and type(value["components"]) is list and 1 <= len(value["components"]) <= 32,
                  "explicit complete aggregate TRAIN component contract required")
+            components = []
             for component in value["components"]:
-                need(type(component) is dict and set(component) == {
-                    "admission_id", "binding", "training_rows", "admission_inputs", "exposure_records"}
-                     and type(component["binding"]) is consumer.ReviewedSourceSpanConsumerBinding
+                need(type(component) is dict
+                     and type(component.get("binding")) is consumer.ReviewedSourceSpanConsumerBinding
                      and consumer._reviewed_binding_version(component["binding"]) == "v3",
                      "aggregate context retains existing complete V3 TRAIN bindings")
+                receipt = component["binding"].receipt()
+                committed = receipt.get("bound_component_inputs_sha256")
+                component_fields = {"admission_id", "binding", "training_rows", "admission_inputs", "exposure_records"}
+                if committed is not None:
+                    component_fields |= structured._RICH_SOURCE_REPLAY_FIELDS
+                need(set(component) == component_fields, "exact aggregate TRAIN component source replay required")
+                structured._check_rich_source_replay(consumer, component.get("bound_component_inputs"),
+                    component.get("expected_bound_component_inputs_sha256"), committed)
+                # The canonical binding receipt already commits the complete
+                # source replay. Its evidence stays outside decoder arguments.
+                components.append({"admission_id": component["admission_id"],
+                    "binding_receipt_sha256": _digest(wire(receipt)),
+                    "training_rows_sha256": _digest(wire(component["training_rows"])),
+                    "admission_inputs_sha256": consumer.reviewed_admission_inputs_sha256(component["admission_inputs"]),
+                    "exposure_records_sha256": _digest(wire(component["exposure_records"]))})
         else:
             need(type(value["binding"]) is consumer.ReviewedSourceSpanConsumerBinding,
                  "existing complete TRAIN consumer binding required")
@@ -4897,12 +4912,6 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         need(wire(value["split_manifest"]) == wire(manifest_copy),
              "query and TRAIN context require the same complete split manifest")
         if aggregate_context:
-            components = [{"admission_id": item["admission_id"],
-                "binding_receipt_sha256": _digest(wire(item["binding"].receipt())),
-                "training_rows_sha256": _digest(wire(item["training_rows"])),
-                "admission_inputs_sha256": consumer.reviewed_admission_inputs_sha256(item["admission_inputs"]),
-                "exposure_records_sha256": _digest(wire(item["exposure_records"]))}
-                for item in value["components"]]
             commitment = {"schema": "reviewed-decoder-rich-context-inputs/v4", "profile": context_profile,
                 "components": components,
                 "split_manifest_sha256": _digest(wire(value["split_manifest"])),

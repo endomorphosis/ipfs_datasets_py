@@ -3647,7 +3647,7 @@ def test_reviewed_v4_rich_route_keeps_v3_endpoint_consumer_domain():
     assert callable(structured.consume_reviewed_contexts_v4)
 
 
-def _aggregate_v4_heldout_case(*, split_overlap=None, defer_heldout_check=False):
+def _aggregate_v4_heldout_case(*, split_overlap=None, defer_heldout_check=False, source_bound_training=None):
     """Two independently signed fictional TRAIN components and one heldout."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
     ch, options, populations, replays, _ = _rich_v3_heldout_case(
@@ -3655,6 +3655,13 @@ def _aggregate_v4_heldout_case(*, split_overlap=None, defer_heldout_check=False)
     _, second_options, second_populations, second_replays, _ = _rich_v3_heldout_case(training_prefix="R")
     first = options["reviewed_training_context"]
     second = second_options["reviewed_training_context"]
+    if source_bound_training is not None:
+        current, handoff = source_bound_training
+        _, _, _, train_rows, training = ch.reviewed_public_mixed_consumer_case(current=current)
+        populations["train"] = train_rows
+        first = {**first, "training_rows": train_rows, "admission_inputs": training["admission_inputs"],
+            "exposure_records": training["exposure_records"], "bound_component_inputs": handoff,
+            "expected_bound_component_inputs_sha256": ch.owner.reviewed_admission_inputs_sha256(handoff)}
     train_groups = [first, second]
     all_rows = [*populations["train"], *second_populations["train"], *populations["holdout"]]
     manifest = ch.splits.LegalIRSplitManifest(examples=tuple(ch.splits.LegalIRSplitExample.from_sample(
@@ -3668,15 +3675,19 @@ def _aggregate_v4_heldout_case(*, split_overlap=None, defer_heldout_check=False)
         manifest = _fixture_reprofile_unicode_split(ch.splits, manifest, all_rows)
     components = []
     for identity, inputs in zip(("fixture:train:A", "fixture:train:B"), train_groups):
+        source_fields = {key: inputs[key] for key in
+            ("bound_component_inputs", "expected_bound_component_inputs_sha256") if key in inputs}
         binding = ch.owner.prepare_reviewed_source_span_consumer_binding_v3(inputs["training_rows"],
             expected_rows_sha256=ch.digest(inputs["training_rows"]), split_manifest=manifest,
             expected_split_manifest_sha256=ch.digest(manifest), admission_inputs=inputs["admission_inputs"],
             expected_admission_inputs_sha256=ch.owner.reviewed_admission_inputs_sha256(inputs["admission_inputs"]),
             exposure_records=inputs["exposure_records"], expected_exposure_sha256=ch.digest(inputs["exposure_records"]),
-            operation="training", allow_fictional_fixture=True)
+            operation="training", allow_fictional_fixture=True,
+            bound_component_inputs=source_fields.get("bound_component_inputs"))
         assert binding.receipt()["status"] == "ready"
         components.append(dict(admission_id=identity, binding=binding,
-            **{key:inputs[key] for key in ("training_rows", "admission_inputs", "exposure_records")}))
+            **{key:inputs[key] for key in ("training_rows", "admission_inputs", "exposure_records")},
+            **source_fields))
     query_binding = ch.owner.prepare_reviewed_source_span_consumer_binding_v3(options["rows"],
         expected_rows_sha256=ch.digest(options["rows"]), split_manifest=manifest,
         expected_split_manifest_sha256=ch.digest(manifest), admission_inputs=options["admission_inputs"],

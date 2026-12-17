@@ -8371,13 +8371,14 @@ class _AggregateV4StructuralBackend:
             generated_token_ids=[],generated_text="",reason="fictional non-neural transport abstention") for row in records]
 
 
-def _aggregate_v4_structural_factory_case(tmp_path, *, tokenizer=None, context_transport="shared_json_v2"):
+def _aggregate_v4_structural_factory_case(tmp_path, *, tokenizer=None, context_transport="shared_json_v2",
+        source_bound_training=None):
     from copy import deepcopy
     from types import SimpleNamespace
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
-    ch,options,payload=evaluation._aggregate_v4_heldout_case()
+    ch,options,payload=evaluation._aggregate_v4_heldout_case(source_bound_training=source_bound_training)
     context=options["reviewed_training_context"];state={"policy_revoked":False};policies=[]
     def artifact(name,raw):
         path=tmp_path/name;path.write_bytes(raw)
@@ -8477,6 +8478,69 @@ def _aggregate_v4_existing_public_fast_tokenizer():
     assert {key:pipeline["frontend"][key] for key in frozen["frontend"]}==frozen["frontend"]
     assert pipeline["transport"]==frozen["transport"]
     return tokenizer
+
+
+@pytest.fixture(scope="module")
+def signed_official_aggregate_training():
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+
+    case = mixed.mixed_base.__wrapped__(admission, None)
+    arguments = mixed.official_bound_mixed_case.__wrapped__(case)
+    prepared = sources.prepare_bound_norm_component_v2(**arguments)
+    return case, {"report": prepared, "expected_report_sha256": mixed.norm.norm_review_sha256(prepared),
+                  "preparation_inputs": arguments}
+
+
+def test_aggregate_v4_decoder_replays_signed_train_and_tokenizes_complete_context(tmp_path, signed_official_aggregate_training):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    tokenizer = _aggregate_v4_existing_public_fast_tokenizer()
+    fixture = _aggregate_v4_structural_factory_case(tmp_path, tokenizer=tokenizer, context_transport="shared_json_v3",
+                                                    source_bound_training=signed_official_aggregate_training)
+    producer = worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **fixture.kwargs)
+    declarations = {"encoder": {"id": "fixture:declared-encoder", "sha256": "b" * 64},
+        "decoder": {"id": fixture.backend.identity()["backend_id"], "sha256": fixture.kwargs["model_checkpoint"].sha256}}
+    artifact = producer.evaluate(compiler_commit="fixture:signed-train-context", checkpoint_declarations=declarations)
+    assert fixture.evaluation._producer_payload(artifact)["comparison"]["outcome_counts"]["abstained"] == 3
+    records, = fixture.backend.calls
+    assert len(records) == len(fixture.options["rows"]) == 3
+    for record, reference in zip(records, fixture.options["rows"], strict=True):
+        token_ids = record["source_token_ids"]
+        assert (token_ids[0], token_ids[-1]) == (tokenizer.bos_token_id, tokenizer.eos_token_id)
+        decoded = tokenizer.decode(token_ids[1:-1])
+        assert decoded == record["source_wire"]
+        source = json.loads(decoded)
+        assert source["source_text"] == reference["source_text"]
+        observed = inputs.unpack_reviewed_context_json_v3(source["context"])
+        expected = {"permitted": [], "retrieved": fixture.options["retrieved_examples"][reference["id"]]}
+        assert observed == expected
+        assert "bound_component_inputs" not in decoded
+        assert all(example["id"] != reference["id"] for example in observed["retrieved"])
+    assert producer.observation()["last_call"]["completed"] is True
+    assert producer.observation()["training_or_restore_performed"] is False
+
+
+@pytest.mark.parametrize("damage", ["missing-replay", "stale-replay"])
+def test_aggregate_v4_decoder_refuses_incomplete_or_stale_signed_train_before_backend(
+        tmp_path, signed_official_aggregate_training, damage):
+    from copy import deepcopy
+
+    fixture = _aggregate_v4_structural_factory_case(tmp_path, source_bound_training=signed_official_aggregate_training)
+    component = fixture.context["components"][0]
+    if damage == "missing-replay":
+        del component["bound_component_inputs"]
+        message = "exact aggregate TRAIN component source replay"
+    else:
+        changed = deepcopy(component["bound_component_inputs"])
+        changed["expected_report_sha256"] = "0" * 64
+        component["bound_component_inputs"] = changed
+        message = "current bound component inputs differ from independent commitment"
+    with pytest.raises(ValueError, match=message):
+        worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **fixture.kwargs)
+    assert fixture.backend.calls == []
+    assert fixture.policies == []
 
 
 @pytest.mark.parametrize("context_transport,expected_context_tokens",[

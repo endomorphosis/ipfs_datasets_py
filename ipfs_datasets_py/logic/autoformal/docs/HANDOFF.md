@@ -8096,3 +8096,18 @@ an older bound-source callback fixture that returned two values where
 the consumer now returns three. The corrected fictional fixture retains
 its original revocation and mutation assertions and declares no current
 source-trust authority.
+
+### Carry signed TRAIN replay through the aggregate decoder input
+
+The existing aggregate source-conditioned producer checks complete
+signed source replay against the current TRAIN binding on every input
+read. It retains the existing commitment and passes the sealed replay
+only to the context consumer. Decoder source wires contain the complete
+permitted contexts and source text.
+
+The focused tests passed all three cases, including missing and stale
+replay refusals before the backend. The frozen local tokenizer reproduced
+all three full shared-JSON v3 source and context wires. Seven separate
+capacity and custody controls also passed. The structural backend
+abstained on each query. This measures the context handoff rather than
+pretrained generation or legal quality.
