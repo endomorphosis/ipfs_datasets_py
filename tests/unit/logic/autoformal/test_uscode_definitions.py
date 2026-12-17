@@ -243,6 +243,62 @@ def test_argument_import_proof_checks_and_rejects_changes(tmp_path, monkeypatch)
         checked_controls = d._import_local(inputs, controls, checked, executable=exe, binaries=check["binaries"],
                                     module="USCodeContrasts", out=definition_checks)
         assert checked_controls["passed"] and checked_controls["axiom_reports"] == len(checked)
+        from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as ct
+        template, template_paths, forms = ct._modal_templates(toolchain)
+        template["USCodeBody.lean"] = u._BOOK
+        template["lakefile.toml"] = template["lakefile.toml"].replace(
+            'roots = ["USCodeModal",', 'roots = ["USCodeBody", "USCodeModal",')
+        typed = tmp_path/"typed"
+        typed.mkdir()
+        built = d._build_files(template, template_paths, lake_executable=exe.with_name("lake"),
+                                toolchain=toolchain, out=typed)
+        assert built["passed"]
+        extra = u._stage_checked_files(typed/"compiled", {k.removeprefix(".lake/build/lib/lean/"): v
+                      for k, v in built["objects"].items()})
+        inputs["compiled/USCodeArguments.olean"] = (tmp_path/"USCodeArguments.olean").read_bytes()
+        uses, calls, summary = d._modal_project(None, "a"*64, index, {rec["id"]: set(rec["readings"])},
+                                                details, "USCodeUnified")
+        assert summary["counts"]["positive_supports"] and summary["counts"]["negative_supports"]
+        proofs, witnesses = ct.modal_proof_source(forms, ct.modal_contrasts(), module="USCodeUnified")
+        unified = tmp_path/"corpus"
+        unified.mkdir()
+        combined = d._import_local({**inputs, **extra},
+            "import USCode\nimport USCodeArguments\nimport USCodeBody\nimport USCodeModal\n"+proofs+uses,
+            {**calls, **witnesses}, executable=exe, binaries=check["binaries"], module="USCodeUnified", out=unified)
+        assert combined["passed"] and combined["axiom_reports"] == len(calls)+len(witnesses)
         (library/"compiled/USCode.olean").write_bytes(b"changed")
         with pytest.raises(ValueError, match="changed compiled"):
             d._library_inputs(library, check, check["binaries"])
+
+
+def test_modal_candidates_and_unresolved_subject_counts(tmp_path):
+    phrase = (1, 1, 1, 0, 0, 0, 32, "s", "Any trader ", "may not", " sell.", "PN")
+    source = u.sha(b"Any trader may not sell.")
+    candidate = dict(article="Any", definition="id", frame="frame", readings=["a", "b"])
+    refused = dict(candidate, article="No", definition="refused")
+    other = (2, 2, 2, 25, 25, 0, 0, "s", "No trader ", "shall", " sell.", "O")
+    key = tmp_path/"records"
+    wanted, tally = d._modal_ledger([("usc01.xml", phrase, source, [candidate]),
+                       ("usc01.xml", other, u.sha(b"No trader shall sell."), [refused])], key)
+    assert wanted == {"id": {"a", "b"}}
+    assert tally["cue"] == 2 and tally["alternatives"] == 4 and tally["conditional_mentions"] == 1
+    first, second = map(json.loads, key.read_bytes().splitlines())
+    assert first["ranges"] == [[0, 11], [11, 18], [18, 24]] and not first["meaning_selected"]
+    assert second["nominations"][0]["status"] == "negated_subject_unresolved"
+    line, = list(d._replay_ledger(key, u.file_sha(key)))[:1]
+    assert line == b"usc01.xml:1:0\t1\t1\t0\t0\t32\t11\t18\t24\tforbidden,noPermission,allowedOmission\n"
+    first["ranges"][0][-1] = 7
+    key.write_bytes(u.wire(first))
+    with pytest.raises(ValueError, match="ranges"):
+        list(d._replay_ledger(key, u.file_sha(key)))
+
+
+def test_modal_exclusion_cannot_authorize(tmp_path):
+    ctx, meta, rec = example(tmp_path, "The term “item” does not include a fruit.")
+    p = d._project_one(ctx, meta, rec)["readings"][0]
+    instance = "LegalNativeAstPreservation.Instance"+"1"*64
+    code, names = d._modal_link(instance, "exclusion", p, [])
+    assert names[0].endswith(".excluded") and "¬ c.category" in code
+    assert "applyReading" not in code and "content c" not in code
+    with pytest.raises(ValueError):
+        d._modal_link(instance, "inclusion", p, [])

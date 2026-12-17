@@ -1193,3 +1193,102 @@ def build_bodies(directory, crosswalk, routes, *, inventory_sha256, crosswalk_sh
               "source_semantics_verified": False}
     (out/"receipt.json").write_bytes(wire(result))
     return result
+
+
+def _read_local_bodies(bodies, pin, library):
+    """Bind locally built books to the very same inventory and observed toolchain."""
+    from . import legal_corpus_lake as corpus
+
+    raw = (bodies/"receipt.json").read_bytes()
+    require(sha(raw) == pin, "body receipt pin mismatch")
+    report = json.loads(raw)
+    require(report["schema"] == BODY_SCHEMA and report["passed"] is True and
+            all(report[k] is False for k in _AUTHORITY) and
+            tuple(e["member"] for e in report["members"]) == member_names()
+            and all(report[k] == library[k] for k in ("toolchain", "inventory_sha256",
+                                                       "crosswalk_sha256", "routes_sha256")),
+            "unrelated source corpus")
+    build, check = report["lake"], report["reconstruction"]
+    views = {x["member"]+".view": x["view_sha256"] for x in report["members"]}
+    require(check["views"] == views and check["exact"] == len(views) and check["clean"] and check["passed"]
+            and build["passed"] and build["sources_unchanged"] and build["binaries"] == library["binaries"]
+            and build["binary_match"] and not build["diagnostics"]
+            and file_sha(bodies/"Reconstruct.lean") == check["script_sha256"]
+            and tuple(report["flags"]) == _BODY_FLAGS, "incomplete body evidence")
+    paths = {"USCodeBody."+n: "USCodeBody.lean" for n in _STRUCTURE_CHECKS}
+    require(sha(wire(paths)) == report["theorems_sha256"] == file_sha(bodies/"theorems.json"),
+            "wrong body theorem table")
+    for name, observation in (("process.json", build), ("readback.json", check)):
+        raw = (bodies/name).read_bytes()
+        require(sha(raw) == observation["process_sha256"], "body process changed")
+        result = json.loads(raw)
+        require(result["returncode"] == 0 and not result["output_truncated"]
+                and result["workspace_cleaned"] and result["native_lifecycle"]["cleanup_confirmed"],
+                "incomplete body process")
+        if name == "process.json":
+            deps, _, clean = corpus._empty_axiom_observations(result["stdout"], result["stderr"],
+                                                               list(paths), source_overrides=paths)
+            require(clean and len(deps) == build["expected"] == build["axiom_reports"], "body audit")
+        else:
+            require(not result["stderr"] and result["stdout"] == "".join(n+"\n" for n in member_names()),
+                    "body readback missing members")
+    modules = ["USCodeBody", "USCodeCorpus", "USCodeBooks"]
+    data = {"USCodeBooks/T"+e["member"][3:-4]: e["data_sha256"] for e in report["members"]}
+    modules.extend(data)
+    expected = {m+".lean" for m in modules} | {m+".tsv" for m in data} | {"lakefile.toml", "lean-toolchain"}
+    prefix = ".lake/build/lib/lean/"
+    require(set(build["sources"]) == expected and set(build["objects"]) == {prefix+m+".olean" for m in modules}
+            and len(modules) == build["modules"] and all(build["sources"][m+".tsv"] == v for m, v in data.items()),
+            "unexpected body closure")
+    _stage_checked_files(bodies/"project", build["sources"], keep=False)
+    return report, _stage_checked_files(bodies/"compiled",
+        {k.removeprefix(prefix): v for k, v in build["objects"].items()})
+
+
+def _stage_checked_files(directory, expected, *, keep=True):
+    inputs = {}
+    for k, digest in expected.items():
+        path = directory/k
+        require(path.resolve(strict=True).is_relative_to(directory.resolve(strict=True)), "foreign local file")
+        if keep:
+            raw = path.read_bytes()
+            require(sha(raw) == digest, "local input changed")
+            inputs["compiled/"+k] = raw
+        else:
+            require(file_sha(path) == digest, "source input changed")
+    return inputs
+
+
+def body_blocks(directory, report):
+    """Read the checked interchange by occurrence and verify each title's denormalization."""
+    from itertools import groupby
+
+    require(report["schema"] == BODY_SCHEMA and report["passed"] is True, "verified body export required")
+    for e in report["members"]:
+        name = e["member"]
+        require(name in member_names(), "invalid book name")
+        path = directory/"project"/"USCodeBooks"/("T"+name[3:-4]+".tsv")
+        view, counts = hashlib.sha256(), Counter()
+
+        def decode(line):
+            fields = line.decode().removesuffix("\n").split("\t")
+            require(line.endswith(b"\n") and len(fields) in (9, 12)
+                    and (len(fields) == 9 or (fields[7] == "s" and _MODES[fields[9]] == fields[11])),
+                    "bad interchange record")
+            return tuple(map(int, fields[:7]))+tuple(fields[7:])
+
+        with path.open("rb") as fd:
+            require(hashlib.file_digest(fd, "sha256").hexdigest() == e["data_sha256"], "changed book")
+            fd.seek(0)
+            for number, items in groupby(map(decode, fd), key=lambda p: p[0]):
+                pieces = list(items)
+                counts["blocks"] += 1
+                counts["rows"] += len(pieces)
+                counts["modal"] += sum(len(p) == 12 for p in pieces)
+                require(number == counts["blocks"], "missing body block")
+                text = "".join("".join(piece[8:11]) for piece in pieces)
+                view.update(text.encode()+b"\n")
+                yield name, number, text, pieces
+        require(view.hexdigest() == e["view_sha256"]
+                and all(counts[k] == e["counts"].get(k, 0) for k in ("blocks", "rows", "modal")),
+                "incomplete book")

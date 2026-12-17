@@ -87,6 +87,72 @@ inputs. The hashes verify identity. They do not make arbitrary imports safe.
 The saved [model results](../TRAINING_HISTORY.md#conditional-definition-decoder)
 also report cases where increasing reward reduced exact reconstruction.
 
+## Comparing modal readings in the same context
+
+The release command `modal-corpus` consumes the **local** body library,
+definition library, navigation, graphs and argument proofs. It produces
+`USCodeUnified.olean` with a closure of 210 imported objects. Supply each
+compiled directory as a separate element of `LEAN_PATH`, plus the output
+directories containing `USCodeArguments.olean` and `USCodeUnified.olean`.
+`Replay.lean` is an example consumer. It walks every book to reconstruct
+the source position, role boundaries, flags and **ordered** choice list.
+The replay has to match `readings.jsonl` for all splits. Text resides
+in the original books. Each ledger range is block-local, half-open, in
+Unicode characters. The three spans are left text, cue and right text.
+Preserve references and the original route warnings when using them.
+
+A proposed cue can support several readings. For example, prohibition of
+an action, absence of permission and permission to omit are three possible
+hypotheses for “may not”. The model for each hypothesis consists of an
+unresolved category, a separate applicability guard, the conduct and the
+chosen modal operator. It leaves act internals, modal authority, scope
+selection and exceptions as open questions. The typed relational owner
+produces closed deontic FOL and TDFOL templates. Its formulas retain the
+ordered bearer role. A generic bridge proves each projection under an
+explicit interpretation. `Routed` requires membership among the proposed
+choices, a caller's mapping hypothesis and a rule hypothesis. Applying it
+also requires an instance and applicability. No reviewer token is needed.
+
+Use the following artifacts together.
+
+* `formulas.json` binds six typed templates to native syntax. Lean checked
+  five preservation theorems for each. These are reusable templates.
+* `contrasts.json` records 134 independent-table and 48 shared-outcome
+  cases. Each case has one bearer. The first family varies all O/P/F
+  tables and the act bit at one point under both guards plus six inactive
+  controls. The second varies both guards, two conduct bits and all three
+  nonempty ideal subsets of two points. There O means all ideal points,
+  P some, F none. The counts below describe the enumerations only.
+* `links.json` keeps 5,958 use links for 4,795 exact category mentions.
+  It preserves each alternative frame and head definition separately.
+  The 64 negated subjects with projected candidates are unresolved in
+  this version. A binding hypothesis connects a category in a given
+  interpretation with a scoped symbol at one bearer and time. Exclusion
+  proves nonmembership only. The 348 negative cached supports have the
+  same restriction. For the other 272 cached supports, deriving a norm's
+  content still requires the mapped rule and applicability.
+* `USCodeUnified.lean` checks 182 case conjunctions against the projected
+  formulas, nine general results and 1,558 uses of definition, argument
+  and category rules. All 1,749 had empty axiom reports. Its assumptions
+  do not establish that a proposed category is the right one.
+
+| Compared formulas | Independent tables, different / active | Shared outcomes, different / active |
+| --- | ---: | ---: |
+| F(p) and O(¬p) | 64 / 128 | 0 / 12 |
+| F(p) and ¬P(p) | 64 / 128 | 0 / 12 |
+| F(p) and P(¬p) | 64 / 128 | 2 / 12 |
+| O(p) and F(p) | 64 / 128 | 12 / 12 |
+| P(p) and ¬P(p) | 128 / 128 | 12 / 12 |
+
+Disagreement is the number of jointly active assignments with exactly
+one true reading. It is not a legal contradiction rate. For example, with
+a single permitted action and a permitted omission, permission to omit can
+hold while prohibition fails. Lean's shared-outcome theorems prove that
+prohibition implies permission to omit **when an ideal point exists**.
+Obligation and prohibition conflict on an active bearer under the same
+nonempty ideal set. In the independent setting both hold in 32 active
+cases. All 42 inactive cases are excluded from the table.
+
 ## Importing the normalized bodies into Lean
 
 Run `body-lake` in the release sequence below. This is a **source** library.
@@ -193,6 +259,10 @@ lib=(--library "$OUT/library" --library-sha256 "$(file_pin "$OUT/library/receipt
 "${usc[@]}" definition-index "${inv[@]}" "${defs[@]}" "${graphs[@]}" --out "$OUT/index"
 nav=(--navigation "$OUT/index" --navigation-sha256 "$(file_pin "$OUT/index/manifest.json")")
 "${usc[@]}" definition-arguments "${graphs[@]}" "${lib[@]}" "${nav[@]}" "${native[@]}" --out "$OUT/arguments"
+bodies=(--bodies "$OUT/bodies" --bodies-sha256 "$(file_pin "$OUT/bodies/receipt.json")")
+arguments=(--arguments "$OUT/arguments" --arguments-sha256 "$(file_pin "$OUT/arguments/receipt.json")")
+"${usc[@]}" modal-corpus "${bodies[@]}" "${graphs[@]}" "${lib[@]}" "${nav[@]}" \
+  "${arguments[@]}" "${native[@]}" --out "$OUT/unified"
 "${usc[@]}" definition-pairs "${defs[@]}" "${graphs[@]}" "${lib[@]}" "${hf[@]}" --out "$OUT/dpairs"
 dp=("${hf[@]}" --pairs "$OUT/dpairs" --pairs-sha256 "$(file_pin "$OUT/dpairs/manifest.json")")
 "${usc[@]}" definition-controls "${dp[@]}" "${lib[@]}" "${native[@]}" --out "$OUT/dcontrols"

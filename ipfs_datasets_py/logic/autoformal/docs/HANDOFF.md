@@ -2,6 +2,15 @@
 
 ## USLM 119-102
 
+The [combined library](guides/uscode_source_coordinates.md#comparing-modal-readings-in-the-same-context)
+joins body views, definitions and cached arguments. Lean read back
+all 121,548 cue splits and 139,357 proposed readings in order. Of these
+splits 13,141 have multiple modal options. An exact term match led to
+4,795 conditional definition uses, including 2,573 with explicit flags.
+No automatic scope selection takes place. The two sets of assumptions
+produce different consistency results. Use the denominator of jointly
+active cases within each set.
+
 The [Lean source library](guides/uscode_source_coordinates.md#importing-the-normalized-bodies-into-lean)
 covers the normalized views of all 58 members including an empty appendix.
 Compiled readback matched the 692,662 original body blocks. Of 121,548

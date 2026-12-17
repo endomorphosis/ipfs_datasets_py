@@ -347,7 +347,8 @@
         "compare_readings",
         "project_definitions",
         "build_definitions",
-        "build_arguments"
+        "build_arguments",
+        "build_modal_corpus"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -420,7 +421,8 @@
         "verify_inventory",
         "crosswalk",
         "routed_contexts",
-        "build_bodies"
+        "build_bodies",
+        "body_blocks"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_uslm.py"
@@ -518,7 +520,9 @@
         "build_classification_checks",
         "compare_alternatives",
         "prepare_retained_contrasts",
-        "build_retained_contrasts"
+        "build_retained_contrasts",
+        "modal_contrasts",
+        "modal_proof_source"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

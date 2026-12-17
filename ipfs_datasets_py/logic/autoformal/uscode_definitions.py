@@ -1248,3 +1248,319 @@ def build_arguments(graphs, library, navigation, *, graphs_sha256, library_sha25
               **check, **_LIMITS}
     (out/"receipt.json").write_bytes(wire(result))
     return result
+
+
+def _local_arguments(source, pin, *, library_sha256, navigation_sha256, receipt):
+    from . import legal_corpus_lake as corpus
+
+    raw = (source/"receipt.json").read_bytes()
+    require(sha(raw) == pin, "argument receipt pin")
+    result = json.loads(raw)
+    require(result["schema"] == "legal-uslm-definition-arguments/v1" and result["passed"] is True
+            and all(result[k] is False for k in _LIMITS) and result["library_sha256"] == library_sha256
+            and result["navigation_sha256"] == navigation_sha256 and result["module"] == "USCodeArguments"
+            and result["graphs_sha256"] == receipt["graphs_sha256"] and result["toolchain"] == receipt["toolchain"]
+            and result["binaries"] == receipt["binaries"] and result["source_match"] and result["binary_match"]
+            and not result["diagnostics"] and result["imported_objects"] == receipt["modules"]
+            and set(result["compiled"]) == {"USCodeArguments.olean"}, "argument provenance")
+    claims = {}
+    for name in ("process", "theorems", "arguments"):
+        raw = (source/(name+".json")).read_bytes()
+        require(sha(raw) == result[name+"_sha256"], "changed argument evidence")
+        claims[name] = json.loads(raw)
+    obs = claims["process"]
+    deps, _, clean = corpus._empty_axiom_observations(obs["stdout"], obs["stderr"],
+                  list(claims["theorems"]), source_overrides=claims["theorems"])
+    require(clean and obs["returncode"] == 0 and not obs["output_truncated"] and obs["workspace_cleaned"]
+            and result["expected"] == result["axiom_reports"] == len(deps) > 0
+            and file_sha(source/"USCodeArguments.lean") == result["source_sha256"], "argument replay")
+    return claims["arguments"], u._stage_checked_files(source, result["compiled"])
+
+
+def _modal_ledger(rows, out):
+    from . import legal_relational_contrast as contrast
+    counts, demand = Counter(), defaultdict(set)
+    with out.open("xb") as writer:
+        for member, p, digest, answers in rows:
+            block, node, owner, char, byte, start, flags, _, lead, cue, tail, mode = p
+            choices = contrast._CUE_READINGS[mode]
+            lo = start + len(lead)
+            hi = lo + len(cue)
+            counts.update(("cue", "mode:"+mode, "guarded" if flags else "unflagged"))
+            counts["alternatives"] += len(choices)
+            counts["multiple_readings"] += int(len(choices) > 1)
+            counts["nominated"] += int(bool(answers))
+            counts["multiple_frames"] += int(len({a["frame"] for a in answers}) > 1)
+            usable = [a for a in answers if a["readings"]]
+            counts["projected_mention"] += int(bool(usable))
+            counts["multiple_projected"] += int(len(usable) > 1)
+            for a in answers:
+                counts["article:"+a["article"]] += 1
+                if not a["readings"]:
+                    a["status"] = "definition_unavailable"
+                elif a["article"] == "No":
+                    a["status"] = "negated_subject_unresolved"
+                    counts["negated_left"] += 1
+                else:
+                    a["status"] = "conditional_only"
+                    demand[a["definition"]].update(a["readings"])
+                    counts["definition_reading_links"] += len(a["readings"])
+            if any(a["status"] == "conditional_only" for a in answers):
+                counts["conditional_mentions"] += 1
+                counts["conditional_with_flags"] += int(bool(flags))
+            # No authority or scope link follows from unflagged text.
+            writer.write(wire({"id": f"{member}:{block}:{start}", "node": node, "owner": owner,
+                "source_sha256": digest, "position": [char, byte], "flags": flags, "mode": mode,
+                "ranges": [[start, lo], [lo, hi], [hi, hi+len(tail)]],
+                "readings": choices, "nominations": answers, "meaning_selected": False}))
+    return demand, counts
+
+
+def _modal_instances(graphs, pin, index, demand):
+    bindings = {b["id"]: b for b in index["bindings"]}
+    require(len(bindings) == len(index["bindings"]) and set(demand) <= set(bindings),
+            "missing requested definition in library")
+    remaining = set(demand)
+    for g in projection_rows(graphs, graphs_sha256=pin):
+        identifier = g["id"]
+        if identifier not in demand:
+            continue
+        remaining.remove(identifier)
+        binding = bindings[identifier]
+        good = [p for p in g["readings"] if p["status"] == "candidate"]
+        require(binding["hypothesis_sha256"] == g["hypothesis_sha256"] and
+                demand[identifier] == {p["name"] for p in good}, "missing modal reading")
+        for p, slot in zip(good, binding["readings"], strict=True):
+            instance = slot["instance"]
+            require(slot["name"] == p["name"] and slot["graph_cid"] == p["graph"]["snapshot"]["record_cid"]
+                    and index["instances"][instance]["fol_sha256"] == sha(wire(p["fol"]))
+                    and index["instances"][instance]["operator"] == g["operator"]
+                    and g["operator"] == reconstruct(p)["operator"]
+                    and re.fullmatch(r"LegalNativeAstPreservation\.Instance[a-f0-9]{64}", instance),
+                    "unbound modal definition")
+            yield identifier, g["frame"], instance, g["operator"], p
+    require(not remaining, "incomplete graph traversal")
+
+
+def _modal_link(instance, operator, p, arguments):
+    """Prove uses under hypotheses. An excluded category cannot activate a rule."""
+    head = p["occurrences"][0]["symbol"]
+    require(operator == reconstruct(p)["operator"], "changed direction of definition")
+    require(operator in ("inclusion", "equivalence", "exclusion") and re.fullmatch(r"D[a-f0-9]{64}", head)
+            and re.fullmatch(r"LegalNativeAstPreservation\.Instance[a-f0-9]{64}", instance), "bad modal link")
+    expr = p["fol"]["native_ast"]["formula"]
+    body = _antecedent(expr["right"] if operator == "equivalence" else expr["left"])
+    space = "USCodeModal.Use"+instance.split("Instance")[-1]
+    lines = ["namespace "+space, "open USCodeBody LegalNativeAstPreservation",
+             "variable {E A : Type} (i : Interpretation E A) (t : Nat) (x : E)",
+             "variable (c : Context E)"]
+    names = []
+    conclusion = f'i.atom "{head}" [x] t'
+    prefix = [f"    (rule : {instance}.formula_0 i t)", f"    (bind : c.category x t ↔ {conclusion})"]
+    def emit(label, premise, claim, term):
+        names.append(space+"."+label)
+        lines.extend(["theorem "+label, *prefix, *premise, "    : "+claim+" :=", "  "+term,
+                      "#print axioms "+label])
+
+    support = f"{instance}.apply_body i t rule x h"
+    if operator == "exclusion":
+        emit("excluded", [f"    (h : {body})"], "¬ c.category x t",
+             f"fun yes => {support} (bind.mp yes)")
+    else:
+        emit("activate", [f"    (h : {body})", "    {piece : Part} {r : Reading} {e : E}",
+             "    {meaning : Part → Reading → Context E → Prop}",
+             "    (selected : Routed piece r c e t meaning) (live : c.applies x t)"],
+             "content c x t r", f"applyReading selected x (bind.mpr ({support})) live")
+    for arg in arguments:
+        name = arg["argument"]
+        require(arg["head"] == head and arg["instance"] == instance and
+                re.fullmatch(r"LegalNativeAstPreservation\.Argument[a-f0-9]{64}", name)
+                and all(re.fullmatch(r"D[a-f0-9]{64}", sym) and type(bit) is bool
+                        for sym, bit in arg["premises"]), "wrong cached proof")
+        premises = [f'    (v{n} : {"" if bit else "¬ "}i.atom "{sym}" [x] t)'
+                    for n, (sym, bit) in enumerate(arg["premises"])]
+        using = name+".conclude i t rule x " + " ".join("v"+str(n) for n in range(len(premises)))
+        label = "via"+name.split("Argument")[-1]
+        if arg["positive"]:
+            emit(label, [*premises, "    {piece : Part} {r : Reading} {e : E}",
+                 "    {meaning : Part → Reading → Context E → Prop}",
+                 "    (selected : Routed piece r c e t meaning) (live : c.applies x t)"],
+                 "content c x t r", f"applyReading selected x (bind.mpr ({using})) live")
+        else:
+            emit(label, premises, "¬ c.category x t", f"fun yes => {using} (bind.mp yes)")
+    return "\n".join(lines+["end "+space, ""]), names
+
+
+def _modal_project(graphs, graph_pin, index, demand, arguments, module):
+    by_instance = defaultdict(list)
+    for name, entry in arguments["index"].items():
+        if "argument" in entry:
+            require(name == entry["argument"], "wrong argument key")
+            by_instance[entry["instance"]].append(entry)
+    source, bindings, instances, targets, counts = [], [], {}, {}, Counter()
+    for identity, frame, instance, operator, p in _modal_instances(graphs, graph_pin, index, demand):
+        if instance not in instances:
+            args = by_instance[instance]
+            code, names = _modal_link(instance, operator, p, args)
+            source.append(code)
+            for key in names:
+                require(key not in targets, "duplicate use theorem")
+                targets[key] = module+".lean"
+            instances[instance] = {"operator": operator, "theorems": names,
+                                   "head": p["occurrences"][0]["symbol"]}
+            counts["with_supports"] += int(bool(args))
+            counts["positive_supports"] += sum(a["positive"] for a in args)
+            counts["negative_supports"] += sum(not a["positive"] for a in args)
+            counts[operator] += 1
+        bindings.append({"definition": identity, "frame": frame, "name": p["name"], "instance": instance})
+    counts.update(definitions=len(demand), instances=len(instances), uses=len(targets))
+    require(targets and len(bindings) == sum(map(len, demand.values())), "empty or partial uses")
+    return "".join(source), targets, {"bindings": bindings, "instances": instances, "counts": counts}
+
+
+def build_modal_corpus(bodies, graphs, library, navigation, arguments, *,
+                       bodies_sha256, graphs_sha256, library_sha256, navigation_sha256, arguments_sha256,
+                       lake_executable, toolchain, out):
+    """Join original body positions, definition arguments and conditional role templates."""
+    from . import corpus_index as lookup, legal_relational_contrast as contrast
+
+    receipt, index, inputs, executable = local_library(library, library_sha256,
+            graphs_sha256=graphs_sha256, lake_executable=lake_executable, toolchain=toolchain)
+    pins = dict(library_sha256=library_sha256, navigation_sha256=navigation_sha256)
+    proof_rows, proof_inputs = _local_arguments(arguments, arguments_sha256, receipt=receipt, **pins)
+    raw = (navigation/"manifest.json").read_bytes()
+    require(sha(raw) == navigation_sha256, "changed modal navigation")
+    nav = json.loads(raw)
+    require(all(nav[k] == receipt[k] for k in ("inventory_sha256", "definitions_sha256", "graphs_sha256")),
+            "unrelated index")
+    body, body_inputs = u._read_local_bodies(bodies, bodies_sha256, receipt)
+    out.mkdir(parents=True, exist_ok=False)
+    module = "USCodeUnified"
+    ledger = out/"readings.jsonl"
+    demand, counts = _modal_ledger(lookup._modal_rows(bodies, body, navigation, nav), ledger)
+    require(counts["cue"] == body["counts"]["modal"] and counts["guarded"] == body["counts"]["modal_open"],
+            "missing modal occurrence")
+    uses, links, support = _modal_project(graphs, graphs_sha256, index, demand, proof_rows, module)
+    templates, targets, formulas = contrast._modal_templates(toolchain)
+    cases = contrast.modal_contrasts()
+    role_source, role_paths = contrast.modal_proof_source(formulas, cases, module=module)
+    (out/"links.json").write_bytes(wire(support))
+    (out/"formulas.json").write_bytes(wire(formulas))
+    (out/"contrasts.json").write_bytes(wire(cases))
+    typed = out/"templates"
+    typed.mkdir()
+    (typed/"theorems.json").write_bytes(wire(targets))
+    check = _build_files(templates, targets, lake_executable=lake_executable, toolchain=toolchain, out=typed)
+    (typed/"receipt.json").write_bytes(wire(check))
+    checksums = {name: file_sha(out/name) for name in (
+        "readings.jsonl", "links.json", "formulas.json", "contrasts.json", "templates/receipt.json")}
+    if check["passed"]:
+        require(check["binaries"] == receipt["binaries"] and not set(role_paths).intersection(links),
+                "mismatched template closure")
+        role_inputs = u._stage_checked_files(typed/"compiled",
+            {k.removeprefix(".lake/build/lib/lean/"): v for k, v in check["objects"].items()})
+        for extra in (body_inputs, proof_inputs, role_inputs):
+            require(not set(inputs).intersection(extra), "module alias")
+            inputs.update(extra)
+        source = ("import USCode\nimport USCodeArguments\nimport USCodeCorpus\nimport USCodeModal\n"
+                  + role_source + uses)
+        join = _import_local(inputs, source, {**role_paths, **links}, executable=executable,
+               binaries=receipt["binaries"], module=module, out=out)
+    else:
+        join = {"passed": False, "reason": "template_failure"}
+    dispatch = (_compiled_readings(inputs, receipt=join, expected_digest=checksums["readings.jsonl"],
+                                    out=out, executable=executable) if join["passed"] else {"passed": False})
+    require(all(file_sha(out/k) == v for k, v in checksums.items()), "modal evidence changed")
+    result = {"schema": "legal-uslm-conditional-modal-corpus/v2", **pins, "graphs_sha256": graphs_sha256,
+              "arguments_sha256": arguments_sha256, "bodies_sha256": bodies_sha256, "toolchain": toolchain,
+              "inventory_sha256": receipt["inventory_sha256"], "archive": body["archive_sha256"],
+              "producers": {m.__name__: file_sha(Path(m.__file__)) for m in (u, lookup, contrast)},
+              "producer_sha256": file_sha(Path(__file__)), "files": checksums, "counts": counts,
+              "uses": support["counts"], "templates_passed": check["passed"], "template_checks": len(targets),
+              "meaning": "Conditional guarded schemas under stated mappings. The cue is not an admitted norm."
+                         " No binding, bearer, external applicability, or factual predicate is asserted.",
+              **join, **_LIMITS, "dispatch": dispatch, "import_passed": join["passed"],
+              "passed": join["passed"] and dispatch["passed"] and dispatch["rows"] == counts["cue"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+_MODAL_READBACK = r'''import USCodeUnified
+open USCodeBody
+
+def readingName : Reading → String
+  | .required => "required"
+  | .allowed => "allowed"
+  | .forbidden => "forbidden"
+  | .requiredOmission => "requiredOmission"
+  | .noPermission => "noPermission"
+  | .allowedOmission => "allowedOmission"
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for book in books do
+      book.foldM () fun _ piece _ => do
+        let names := piece.form.choices.map readingName
+        unless names.isEmpty do
+          let .candidate left _ right _ := piece.form | throw (IO.userError "non-cue dispatched")
+          let lo := piece.offset + left.length
+          let endAt := piece.offset + piece.form.source.length
+          let hi := endAt - right.length
+          h.putStrLn (String.intercalate "\t" [
+            s!"{book.member}:{piece.block}:{piece.offset}", toString piece.node, toString piece.owner,
+            toString piece.charPos, toString piece.bytePos, toString piece.flags, toString lo, toString hi,
+            toString endAt, String.intercalate "," names])
+      IO.println book.member
+'''
+
+
+def _replay_ledger(ledger, digest):
+    with ledger.open("rb") as f:
+        require(hashlib.file_digest(f, "sha256").hexdigest() == digest, "changed reading ledger")
+        f.seek(0)
+        for line in f:
+            r = json.loads(line)
+            (offset, low), (first, last), (high, end) = r["ranges"]
+            require(r["id"].endswith(":"+str(offset)) and offset < low == first < last == high < end
+                    and r["meaning_selected"] is False, "invalid reading ranges")
+            yield ("\t".join(map(str, [r["id"], r["node"], r["owner"], *r["position"], r["flags"],
+                    low, high, end, ",".join(r["readings"])]))+"\n").encode()
+
+
+def _compiled_readings(inputs, *, receipt, expected_digest, out, executable):
+    """Exercise the actual joined reader. Cross-check every cue, alternative and position."""
+    from dataclasses import replace
+    from ..backends import process
+
+    require(receipt["passed"] and receipt["module"] == "USCodeUnified"
+            and set(receipt["compiled"]) == {"USCodeUnified.olean"}
+            and len(inputs) == receipt["imported_objects"], "incomplete modal closure")
+    script, table = "Replay.lean", "observed.tsv"
+    (out/script).write_bytes(_MODAL_READBACK.encode())
+    command = (str(executable), "--run", script)
+    staged = u._stage_checked_files(out, receipt["compiled"])
+    expected = b"".join(_replay_ledger(out/"readings.jsonl", expected_digest))
+    limits = process.ToolRunLimits(timeout_seconds=900, cpu_seconds=900, resident_memory_bytes=6 << 30,
+             max_input_bytes=1 << 30, max_workspace_bytes=3 << 30, max_output_bytes=128 << 20)
+    result = process.BoundedToolRunner().run(process.ToolRunRequest(
+        argv=command, input_files={**inputs, **staged, script: _MODAL_READBACK}, output_paths=(script, table),
+        owned_process_observation=True, environment={"LEAN_PATH": "compiled", "LEAN_NUM_THREADS": "1"},
+        limits=limits))
+    observed = replace(result, output_files={}).to_dict()
+    observed.pop("output_files", None)
+    (out/"replay.json").write_bytes(wire(observed))
+    data = result.output_files.get(table, b"")
+    if data:
+        (out/table).write_bytes(data)
+    passed = bool(result.ok and result.pid and result.returncode == 0 and result.workspace_cleaned
+        and result.runtime is process.ToolRuntime.NATIVE and result.native_lifecycle.cleanup_confirmed
+        and tuple(result.command) == command and not result.output_truncated and not result.error
+        and not result.workspace_limit_exceeded and not result.stderr
+        and result.stdout == "".join(n+"\n" for n in u.member_names()) and str(executable) in receipt["binaries"]
+        and all(file_sha(Path(k)) == v for k, v in receipt["binaries"].items())
+        and result.output_files.get(script) == _MODAL_READBACK.encode() == (out/script).read_bytes()
+        and data and data == expected and file_sha(out/table) == sha(data))
+    return {"passed": passed, "rows": data.count(b"\n"), "expected": expected.count(b"\n"),
+            "match": data == expected, "expected_sha256": sha(expected), "observed_sha256": sha(data),
+            "source_sha256": sha(_MODAL_READBACK.encode()), "process_sha256": file_sha(out/"replay.json"),
+            "seconds": observed["elapsed_seconds"]}

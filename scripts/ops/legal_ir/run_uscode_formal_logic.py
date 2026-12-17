@@ -441,6 +441,13 @@ def release_main(argv: list[str]) -> int:
         command.add_argument("--partitions", type=Path, required=True)
         command.add_argument("--partitions-sha256", required=True)
         command.add_argument("--out", type=Path, required=True)
+    modal = commands.add_parser("modal-corpus", help="join local Lean bodies, readings and definition proofs")
+    for field in ("bodies", "graphs", "library", "navigation", "arguments"):
+        modal.add_argument("--"+field, type=Path, required=True)
+        modal.add_argument("--"+field+"-sha256", required=True)
+    modal.add_argument("--lake", type=Path, required=True)
+    modal.add_argument("--toolchain", required=True)
+    modal.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -721,6 +728,19 @@ def release_main(argv: list[str]) -> int:
                     out=args.out)
             print(json.dumps({"sha256": uslm.file_sha(args.out/"receipt.json"), "passed": result["passed"],
                 "counts": result["counts"], "checked": result["reconstruction"]["exact"]}, sort_keys=True))
+            return 0 if result["passed"] else 1
+        if args.command == "modal-corpus":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=3, memory_mb=8400,
+                                        child_process_slots=4, timeout=90):
+                result = uscode_definitions.build_modal_corpus(
+                    args.bodies, args.graphs, args.library, args.navigation, args.arguments,
+                    bodies_sha256=args.bodies_sha256, graphs_sha256=args.graphs_sha256,
+                    library_sha256=args.library_sha256, navigation_sha256=args.navigation_sha256,
+                    arguments_sha256=args.arguments_sha256, lake_executable=args.lake,
+                    toolchain=args.toolchain, out=args.out)
+            print(json.dumps({"passed": result["passed"], "sha256": uslm.file_sha(args.out/"receipt.json"),
+                  "counts": result["counts"], "uses": result["uses"]}, sort_keys=True))
             return 0 if result["passed"] else 1
     raise ValueError("unknown release command")
 

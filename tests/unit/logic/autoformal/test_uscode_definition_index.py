@@ -79,3 +79,22 @@ def test_identical_and_ambiguous_do_not_imply_applicability():
     bad["frame"] = c["frame"]
     with pytest.raises(ValueError):
         list(ci._scope_entries([a, bad]))
+
+
+def test_modal_mention_requires_exact_range_source_case_and_scope():
+    a, b, c = item(11), item(12), item(13, node=3)
+    labels = {v["lookup_id"]: v for v in ci._scope_entries([a, b, c])}
+    heads = {v["id"]: dict(v, scope_status="literal_scope_hypothesis") for v in [a, b, c]}
+    ctx = context("Each fruit may ripen.")
+    block = ci._block_links(ctx, {}, ci._matchers(labels.values()), [], "7"*64)
+    fields = (20, 10, 1, 3, 5, 0, 0, "s", "Each fruit ", "may", " ripen.", "P")
+    hits = ci._modal_candidates(fields, block, heads, labels)
+    assert len(hits) == 3 and len({v["frame"] for v in hits}) == 2
+    assert all(not v["readings"] for v in hits)
+    assert not ci._modal_candidates((*fields[:8], "Each small fruit ", *fields[9:]), block, heads, labels)
+    assert not ci._modal_candidates((*fields[:5], 5, *fields[6:]), block, heads, labels)
+    with pytest.raises(ValueError):
+        ci._modal_candidates((*fields[:8], "Each Fruit ", *fields[9:]), block, heads, labels)
+    heads[c["id"]]["frame"] = a["frame"]
+    with pytest.raises(ValueError):
+        ci._modal_candidates(fields, block, heads, labels)

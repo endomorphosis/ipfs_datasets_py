@@ -436,3 +436,76 @@ def build_uslm_index(inventory, definitions, graphs, *, inventory_sha256, defini
                **_USLM_LIMITS}
     (out/"manifest.json").write_bytes(wire(summary))
     return summary
+
+
+def _modal_candidates(phrase, block, heads, labels):
+    """Keep every same-case, same-range navigation alternative in its own frame."""
+    from .uscode_uslm import require, sha
+
+    if not block:
+        return []
+    offset, surface = phrase[5], phrase[8].rstrip()
+    article, _, literal = surface.partition(" ")
+    if article not in ("Any", "A", "An", "Each", "Every", "No", "The") or not literal:
+        return []
+    part_range = [offset+len(article)+1, offset+len(surface)]
+    answers = []
+    for mention in block["mentions"]:
+        if mention["range"] != part_range:
+            continue
+        require(mention["span_sha256"] == sha(literal.encode()) and not mention["semantic_resolution"]
+                and set(mention["exact_spelling"]) <= set(mention["lookups"]), "unbound modal phrase")
+        for key in mention["exact_spelling"]:
+            label = labels[key]
+            require(label["member"] == block["member"] and literal in label["spellings"]
+                    and not label["semantic_resolution"], "foreign definition lookup")
+            for identity in label["definition_ids"]:
+                h = heads[identity]
+                require(h["frame"] == label["scope"] and h["member"] == block["member"]
+                        and h["scope_status"] == "literal_scope_hypothesis", "changed definition frame")
+                if h["head"]["text"] == literal:
+                    answers.append({"lookup": key, "range": part_range, "definition": identity,
+                                    "frame": h["frame"], "article": article,
+                                    "readings": [r["name"] for r in h["readings"]]})
+    return answers
+
+
+def _modal_rows(bodies, body_report, navigation, nav):
+    """Merge two ordered occurrence streams once. No case-folded or substring actor selection."""
+    import hashlib
+    import json
+    from . import uscode_uslm as u
+
+    def read(name):
+        with (navigation/name).open("rb") as fd:
+            u.require(hashlib.file_digest(fd, "sha256").hexdigest() == nav["files"][name],
+                      "navigation shard changed")
+            fd.seek(0)
+            yield from map(json.loads, fd)
+
+    u.require(nav["schema"] == _USLM_INDEX and all(nav[k] is False for k in _USLM_LIMITS)
+              and nav["archive"] == body_report["archive_sha256"] and
+              nav["inventory_sha256"] == body_report["inventory_sha256"], "incompatible modal navigation")
+    heads = {h["definition_id"]: h for h in read("definitions.jsonl")}
+    labels = {l["lookup_id"]: l for l in read("labels.jsonl")}
+    u.require(len(heads) == nav["counts"]["heads"] and
+              len(labels) == sum(nav["counts"].get("lookup:"+k, 0) for k in ("resolved", "ambiguous")),
+              "navigation population changed")
+    blocks = iter(read("blocks.jsonl"))
+    block = next(blocks, None)
+    hits = 0
+    for member, number, text, pieces in u.body_blocks(bodies, body_report):
+        linked = block and (block["member"], block["block"]) == (member, number)
+        digest = u.sha(text.encode())
+        if linked:
+            u.require(block["archive"] == nav["archive"] and block["source_sha256"] == digest
+                      and block["node"] == pieces[0][1] and (block["owner"] or 0) == pieces[0][2]
+                      and block["region_offsets"] == list(pieces[0][3:5])
+                      and not block["applicability_assessed"], "changed modal source or coordinates")
+        for p in pieces:
+            if len(p) == 12:
+                yield member, p, digest, _modal_candidates(p, block if linked else None, heads, labels)
+        if linked:
+            hits += 1
+            block = next(blocks, None)
+    u.require(block is None and hits == nav["counts"]["linked_blocks"], "missing or out-of-order indexed block")

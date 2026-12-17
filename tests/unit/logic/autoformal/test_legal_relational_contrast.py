@@ -130,3 +130,48 @@ def test_compact_truth_sets_match_brute_force_for_every_three_atom_input():
     for av, bv, cv in product((False, True), repeat=3):
         expected = (not av or bv) == (not (bv or cv))
         assert bool(result & (1 << (av + 2*bv + 4*cv))) == expected
+
+
+def test_modal_readings_preserve_denial_omission_and_nonvacuity():
+    comparison = c.modal_contrasts()
+    assert not comparison["independent_review_required"] and not comparison["meaning_selected"]
+    assert comparison["cue_readings"]["PN"] == ("forbidden", "noPermission", "allowedOmission")
+    def outcomes(label, left, right):
+        ctx = comparison["contexts"][label]
+        assert not ctx["errors"]
+        pair, = [p for p in ctx["comparison"]["pairs"] if p["alternatives"] == [left, right]]
+        assert not pair["all_equivalent_proved"] and not pair["unconditional_contradiction_proved"]
+        return pair
+    assert outcomes("independent", "forbidden", "noPermission")["counts"] == {
+        "both_true": 32, "both_false": 32, "left_only": 32, "right_only": 32, "both_inactive": 6}
+    assert outcomes("shared", "forbidden", "noPermission")["counts"] == {
+        "both_true": 5, "both_false": 7, "both_inactive": 36}
+    assert outcomes("shared", "noPermission", "allowedOmission")["counts"]["right_only"] == 2
+    assert outcomes("shared", "noPermission", "allowedOmission")["jointly_active"] == 12
+    for k in ("independent", "shared"):
+        assert not outcomes(k, "allowed", "noPermission")["coexistence_witnessed"]
+    assert outcomes("independent", "required", "forbidden")["coexistence_witnessed"]
+    assert not outcomes("shared", "required", "forbidden")["coexistence_witnessed"]
+
+
+def test_ground_rules_use_native_relational_owners_and_reject_substitutions():
+    files, targets, formulas = c._modal_templates("leanprover/lean4:v4.34.1")
+    assert len(files) == 11 and len(targets) == 30 and len(formulas) == 6
+    for v in formulas.values():
+        assert v["deontic_fol"]["native_ast"] == v["tdfol"]["native_ast"]
+        assert v["deontic_fol"]["exact_native_ast_roundtrip"]
+        assert "AppliesMarker(x)" in v["tdfol"]["printed"]
+    comparison = c.modal_contrasts()
+    src, paths = c.modal_proof_source(formulas, comparison, module="USCodeUnified")
+    assert len(paths) == 191 and "directConflict" in src and "native_decide" not in src
+    broken = deepcopy(comparison)
+    broken["contexts"]["independent"]["comparison"]["observations"][0]["active"][0] = False
+    with pytest.raises(ValueError, match="discrepancy"):
+        c.modal_proof_source(formulas, broken, module="USCodeUnified")
+    broken = deepcopy(formulas)
+    broken["required"]["instance"] = "x\n#eval something"
+    with pytest.raises(ValueError, match="invalid formula"):
+        c.modal_proof_source(broken, comparison, module="USCodeUnified")
+    formulas["required"] = formulas["allowed"]
+    with pytest.raises(ValueError, match="formula changed"):
+        c.modal_proof_source(formulas, comparison, module="USCodeUnified")

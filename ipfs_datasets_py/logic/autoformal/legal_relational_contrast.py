@@ -878,3 +878,362 @@ def prepare_classification_checks(request):
 def build_classification_checks(request, *, lake_executable, toolchain, out):
     evidence, text = prepare_classification_checks(request)
     return _build_contrast(evidence, text, lake_executable, toolchain, out)
+
+
+# Scores compare interpretations within a context. They are never legal labels.
+_MODAL_FORMS = {
+    "required": ("O", False, False), "allowed": ("P", False, False),
+    "forbidden": ("F", False, False), "requiredOmission": ("O", True, False),
+    "noPermission": ("P", False, True), "allowedOmission": ("P", True, False),
+}
+_CUE_READINGS = {"O": ("required",), "P": ("allowed",),
+                 "ON": ("forbidden", "requiredOmission"),
+                 "PN": ("forbidden", "noPermission", "allowedOmission")}
+
+
+def _modal_request(reading):
+    """One guarded, role-preserving template. No opaque legal sentence enters a predicate."""
+    from ..syntax_core import ast, signatures
+
+    sort = signatures.LogicSort("Object")
+    letter, inner, outer = _MODAL_FORMS[reading]
+    kind = {"O": "obligation", "P": "permission", "F": "forbidden"}[letter]
+
+    def predicate(name):
+        return ast.mk_predicate("decl:"+name, name, [ast.mk_variable("var:"+name, "x", sort)])
+
+    cat, live, target = (predicate(k) for k in ("CategoryMarker", "AppliesMarker", "ConductMarker"))
+    act = ast.mk_not("decl:omission", target) if inner else target
+    modal = ast.mk_extension("decl:modal", family="tdfol", profile="tdfol_default",
+        features=("legacy."+kind, "legacy.classic_letter"), payload_schema="legacy.deontic/v1",
+        payload={"kind": kind, "letter": letter, "resolution": "deontic",
+                 "schema_version": "legacy.deontic/v1"}, children=(act,))
+    claim = ast.mk_not("decl:negation", modal) if outer else modal
+    formula = ast.mk_implies("decl:rule", ast.mk_and("decl:guard", cat, live), claim)
+    root = ast.mk_forall("decl:all", [ast.Binder("x", sort)], formula)
+    names = ("CategoryMarker", "AppliesMarker", "ConductMarker")
+    signature = signatures.LogicSignature("decl:signature", family="tdfol", profile="tdfol_default",
+        sorts=(sort,), symbols=tuple(signatures.declare_predicate(name, (sort,)) for name in names))
+    expression = ast.TypedExpression("decl:expression", root, signature)
+    return wire({"schema": bridge.REQUEST_SCHEMA, "interpretation_status": "authored_unreviewed_declaration",
+            "expression": expression.to_dict(), "source_binding": None,
+            "argument_roles": [{"symbol": name, "roles": ["bearer"]} for name in names]})
+
+
+def _modal_models(shared):
+    from itertools import product
+
+    def model(cat, live, act, tables, n, case):
+        return {"case": case, "domains": {"Object": 1}, "worlds": n, "at": 0,
+                "atoms": {name: [[w, 0] for w in range(n) if mask & (1 << w)]
+                          for name, mask in zip(("CategoryMarker", "AppliesMarker", "ConductMarker"),
+                                                (cat, live, act), strict=True)},
+                "modal": {op: [value]*n for op, value in zip("OPF", tables, strict=True)}}
+
+    if shared:
+        # All nonempty ideal subsets at two points. No unrestricted temporal result follows.
+        for cat, live, act, ideal in product(range(2), range(2), range(4), (1, 2, 3)):
+            tables = [sum(1 << v for v in range(4) if test(v & ideal))
+                      for test in (lambda x: x == ideal, bool, lambda x: x == 0)]
+            yield model(cat, live, act, tables, 2, f"s{cat}{live}{act}{ideal}")
+    else:
+        # Exhaust all tables at the one active tuple, plus six inactive controls.
+        for act, o, p, f in product(range(2), range(4), range(4), range(4)):
+            yield model(1, 1, act, (o, p, f), 1, f"v11{act}{o}{p}{f}")
+        for cat, live, act in product(range(2), repeat=3):
+            if not (cat and live):
+                yield model(cat, live, act, (0, 0, 0), 1, f"v{cat}{live}{act}000")
+
+
+def modal_contrasts():
+    """Compare cue readings and positive controls with explicit activation."""
+    requests = {r: (raw, sha(raw)) for r in _MODAL_FORMS for raw in [_modal_request(r)]}
+    digest = sha(wire({key: h for key, (_, h) in requests.items()}))
+    contexts = {}
+    for shared, label, assumptions in (
+        (False, "independent", "One bearer, one point. O/P/F vary independently over every truth table"
+         " when the bearer and applicability guards hold. Six inactive controls."),
+        (True, "shared", "One bearer, two points. Shared nonempty ideal subset. O all, P some, F none."
+         " Vary membership and applicability at point 0 and the conduct extension at both points.")):
+        record = compare_alternatives(requests, list(_modal_models(shared)), subject_sha256=digest,
+                                      assumptions=assumptions)
+        require(not record["errors"], "incomplete finite probes")
+        for row, m in zip(record["comparison"]["observations"], record["interpretations"], strict=True):
+            a = m["atoms"]
+            live = all([0, 0] in a[k] for k in ("CategoryMarker", "AppliesMarker"))
+            require(row["active"] == [live]*len(requests), "vacuous comparison")
+            if not live:
+                require(all(row["values"]), "inactive rule leaked a conclusion")
+        contexts[label] = record
+    return {"schema": "legal-guarded-modal-contrasts/v1", "cue_readings": _CUE_READINGS,
+            "contexts": contexts, "subject": "guarded template set", "subject_sha256": digest,
+            "scope": "structural models only", "independent_review_required": False,
+            "source_semantics_verified": False, "meaning_selected": False, "formalized": False}
+
+
+def _modal_templates(toolchain):
+    from . import legal_family_routes as routes, legal_native_ast_preservation as owner
+
+    files, paths, mapping, records = {}, {}, {}, {}
+    for reading in _MODAL_FORMS:
+        raw = _modal_request(reading)
+        report = bridge.prepare_relational_norm_v1(raw, expected_request_sha256=sha(raw))
+        fragment = report["native_fragment"]
+        projection = routes.prepare_native_fragment(family="tdfol", formula=fragment["formula"],
+                                                     expected_ast=report["native_ast"])
+        require(projection["lean_body"] == report["lean_body"] == fragment["lean_body"] and
+                projection["native_ast"] == report["native_ast"], "changed TDFOL lowering")
+        prepared = owner.prepare_relational_ast_preservation(report, raw,
+            expected_report_sha256=bridge.relational_norm_report_sha256(report),
+            expected_request_sha256=sha(raw), toolchain=toolchain)
+        manifest = json.loads(prepared.manifest_json)
+        prelude, semantics, instance, root = manifest["expected_modules"]
+        require(root == owner.RELATIONAL_PROJECT_ROOT and instance.startswith(root+".Instance")
+                and len(manifest["theorems"]) == 5, "incompatible relational theorem inventory")
+        sources = dict(prepared.files)
+        for module in (prelude, semantics, instance):
+            path = module.replace(".", "/")+".lean"
+            require(files.setdefault(path, sources[path]) == sources[path], "changed shared declarations")
+        for name in manifest["theorems"]:
+            require(name not in paths, "unexpected template alias")
+            paths[name] = path
+        mapping[reading] = instance
+        records[reading] = {"request": json.loads(raw), "request_sha256": sha(raw),
+                            "report_sha256": bridge.relational_norm_report_sha256(report),
+                            "instance": instance, "deontic_fol": fragment, "tdfol": projection}
+    files["USCodeModal.lean"] = "".join(f"import {value}\n" for value in mapping.values())
+    files["lakefile.toml"] = ('name = "usmodal"\nversion = "0.1.0"\n\n[[lean_lib]]\n'
+        'name = "legal"\nroots = ["USCodeModal", "'+root+'.Prelude", "'+root+'.Semantics", '+
+        ", ".join('"'+k+'"' for k in mapping.values())+"]\n")
+    files["lean-toolchain"] = toolchain+"\n"
+    return files, paths, records
+
+
+def _model_proof(row, model, shared):
+    """Replay one typed comparison row under its actual projected Lean definitions."""
+    table = model["modal"]
+    atoms = model["atoms"]
+    name = model["case"]
+    require(name == row["case"] and model["worlds"] == (2 if shared else 1), "model identity")
+    cat, live = ([0, 0] in atoms[s] for s in ("CategoryMarker", "AppliesMarker"))
+    act = [[w, 0] in atoms["ConductMarker"] for w in range(model["worlds"])]
+    on = cat and live
+    require(row["active"] == [on]*len(_MODAL_FORMS), "applicability discrepancy")
+    prop = lambda b: "True" if b else "False"
+    truth_table = ("False", "¬ q 0", "q 0", "True")
+    ops = ", ".join("(fun q _ => "+truth_table[table[k][0]]+")" if not shared and
+                    table[k][0] in (1, 2) else "(fun _ _ => "+
+                    (truth_table[table[k][0]] if not shared else "False")+")" for k in "OPF")
+    action = ("(fun _ t => if t = 0 then "+prop(act[0])+" else "+prop(act[1])+")"
+              if shared else "(fun _ _ => "+prop(act[0])+")")
+    ctx = f"(⟨fun _ _ => {prop(cat)}, fun _ _ => {prop(live)}, {action}, {ops}⟩ : Context Unit)"
+    if shared:
+        ideal = [n for n in (0, 1) if table["P"][0] & (1 << (1 << n))]
+        require(ideal and all(table[k] == [sum(1 << v for v in range(4)
+                if test([bool(v & (1 << x)) for x in ideal]))]*2 for k, test in
+                zip("OPF", (all, any, lambda xs: not any(xs)), strict=True)), "inconsistent ideal table")
+        relation = " ∨ ".join("t = "+str(w) for w in ideal)
+        ctx = "shared "+ctx+" (fun _ t => "+relation+")"
+
+    def lit(n, negative):
+        ok = act[n] != negative
+        if negative and not ok:
+            return "(fun h => h True.intro)"
+        return "True.intro" if ok and not negative else "(fun h => h)"
+
+    def global_proof(terms):
+        if len(terms) == 1:
+            return "(by\n      intro u hu\n      cases hu\n      exact "+terms[0]+")"
+        return ("(by\n      intro u hu\n      cases hu with\n" +
+                "\n".join(f"      | {k} h => cases h; exact {p}" for k, p in
+                          zip(("inl", "inr"), terms, strict=True)) + ")")
+
+    def premise(n):
+        return "rfl" if len(ideal) == 1 else ("(Or.inl rfl)" if n == 0 else "(Or.inr rfl)")
+
+    def check(letter, negative, ok):
+        if not shared:
+            mask = table[letter][0]
+            if mask in (0, 3):
+                return "True.intro" if ok else "(fun h => h)"
+            if negative and mask == 1:
+                return ("(fun h => h True.intro)" if ok else "(fun h => h (fun f => f))")
+            return lit(0, negative or mask == 1)
+        if letter != "P":
+            inv = negative or letter == "F"
+            if ok:
+                return global_proof([lit(w, inv) for w in ideal])
+            w = next(n for n in ideal if act[n] == inv)
+            return f"(fun h => {lit(w, inv)} (h {w} {premise(w)}))"
+        if ok:
+            w = next(n for n in ideal if act[n] != negative)
+            return f"⟨{w}, {premise(w)}, {lit(w, negative)}⟩"
+        # A negative existential consumes its witness, covering each permitted point.
+        branches = [lit(w, negative) for w in ideal]
+        return ("(by\n      intro hex\n      obtain ⟨u, hu, hq⟩ := hex\n      " +
+                ("cases hu\n      exact "+branches[0]+" hq" if len(ideal) == 1 else
+                 "cases hu with\n      | inl h => cases h; exact "+branches[0]+" hq\n"
+                 "      | inr h => cases h; exact "+branches[1]+" hq")+")")
+
+    statements, proofs = [], []
+    tag = "context"+name
+    active = "(True.intro)" if on else "(fun h => h."+("1" if not cat else "2")+")"
+    statements.append(("" if on else "¬ ") + f"({tag}.category () 0 ∧ {tag}.applies () 0)")
+    proofs.append("⟨True.intro, True.intro⟩" if on else active)
+    for (kind, (op, inner, outer)), ok in zip(_MODAL_FORMS.items(), row["values"], strict=True):
+        statements.append(("" if ok else "¬ ")+f"projected .{kind} {tag} () 0")
+        if not on:
+            require(ok, "expected vacuous rule only")
+            proofs.append("(fun _ h => False.elim (h."+("1" if not cat else "2")+"))")
+            continue
+        term = check(op, inner, ok != outer)
+        if outer and not ok:
+            term = "(fun n => n "+term+")"
+        proofs.append("(fun _ _ => "+term+")" if ok else
+                      f"(fun h => (show ¬ content {tag} () 0 .{kind} from "+term+") (h () ⟨True.intro, True.intro⟩))")
+    return (f"def {tag} : Context Unit := {ctx}\n"
+            f"theorem checked{name} :\n    " + " ∧\n    ".join(statements) +
+            " :=\n  ⟨" + ",\n   ".join(proofs) + "⟩\n")
+
+
+_MODAL_LEAN = r'''namespace USCodeModal
+open USCodeBody LegalRelationalAstPreservation
+set_option autoImplicit false
+
+structure Context (E : Type) where
+  category : E → Nat → Prop
+  applies : E → Nat → Prop
+  conduct : E → Nat → Prop
+  obligation : (Nat → Prop) → Nat → Prop
+  permission : (Nat → Prop) → Nat → Prop
+  prohibition : (Nat → Prop) → Nat → Prop
+
+variable {E : Type}
+
+def interpret (c : Context E) (defaultEntity : E) : Interpretation E Unit where
+  agent := fun _ => ()
+  cognitive := fun _ _ _ _ => False
+  constant := fun _ => defaultEntity
+  function := fun _ _ => defaultEntity
+  atom := fun name xs t =>
+    let x := xs.headD defaultEntity
+    if name = "CategoryMarker" then c.category x t else
+    if name = "AppliesMarker" then c.applies x t else
+    if name = "ConductMarker" then c.conduct x t else False
+  modal := fun name _ _ =>
+    if name = "deontic:O" then c.obligation else
+    if name = "deontic:P" then c.permission else
+    if name = "deontic:F" then c.prohibition else fun _ _ => False
+  frame := fun _ _ _ => False
+  frameScalar := fun _ _ => defaultEntity
+  member := fun _ _ => False
+  subclass := fun _ _ => False
+
+def content (c : Context E) (x : E) (t : Nat) : Reading → Prop
+  | .required => c.obligation (c.conduct x) t
+  | .allowed => c.permission (c.conduct x) t
+  | .forbidden => c.prohibition (c.conduct x) t
+  | .requiredOmission => c.obligation (fun u => ¬ c.conduct x u) t
+  | .noPermission => ¬ c.permission (c.conduct x) t
+  | .allowedOmission => c.permission (fun u => ¬ c.conduct x u) t
+
+def projected (r : Reading) (c : Context E) (e : E) (t : Nat) : Prop :=
+  let i := interpret c e
+  match r with
+@TEMPLATES@
+
+theorem projection (r : Reading) (c : Context E) (e : E) (t : Nat) :
+    projected r c e t ↔ ∀ x, c.category x t ∧ c.applies x t → content c x t r := by
+  cases r <;> exact Iff.rfl
+
+def Routed (p : Part) (r : Reading) (c : Context E) (e : E) (t : Nat)
+    (mapping : Part → Reading → Context E → Prop) : Prop :=
+  r ∈ p.form.choices ∧ mapping p r c ∧ projected r c e t
+
+theorem applyReading {p : Part} {r : Reading} {c : Context E} {e : E} {t : Nat}
+    {mapRule : Part → Reading → Context E → Prop}
+    (h : Routed p r c e t mapRule) (x : E) (cat : c.category x t) (ap : c.applies x t) :
+    content c x t r :=
+  (projection r c e t).mp h.2.2 x ⟨cat, ap⟩
+
+theorem unsupported {p : Part} {r : Reading} {c : Context E} {e : E} {t : Nat}
+    {mapRule : Part → Reading → Context E → Prop} (blocked : p.form.choices = []) :
+    ¬ Routed p r c e t mapRule := by
+  intro h
+  have h' := h.1
+  rw [blocked] at h'
+  cases h'
+
+theorem inactive (c : Context E) (e : E) (t : Nat)
+    (h : ∀ x, ¬ (c.category x t ∧ c.applies x t)) (r : Reading) : projected r c e t :=
+  (projection r c e t).mpr fun x hx => (h x hx).elim
+
+theorem directConflict {c : Context E} {e : E} {t : Nat} (x : E)
+    (cat : c.category x t) (ap : c.applies x t)
+    (yes : projected .allowed c e t) (no : projected .noPermission c e t) : False :=
+  (projection .noPermission c e t).mp no x ⟨cat, ap⟩
+    ((projection .allowed c e t).mp yes x ⟨cat, ap⟩)
+
+def shared (c : Context E) (ideal : Nat → Nat → Prop) : Context E where
+  category := c.category
+  applies := c.applies
+  conduct := c.conduct
+  obligation := fun q t => ∀ u, ideal t u → q u
+  permission := fun q t => ∃ u, ideal t u ∧ q u
+  prohibition := fun q t => ∀ u, ideal t u → ¬ q u
+
+theorem prohibitionAsDuty (c : Context E) (i : Nat → Nat → Prop) (e : E) (t : Nat) :
+    projected .forbidden (shared c i) e t ↔ projected .requiredOmission (shared c i) e t :=
+  Iff.rfl
+
+theorem prohibitionAsDenial (c : Context E) (i : Nat → Nat → Prop) (e : E) (t : Nat) :
+    projected .forbidden (shared c i) e t ↔ projected .noPermission (shared c i) e t := by
+  constructor
+  · intro h x hx hex
+    obtain ⟨u, hu, hq⟩ := hex
+    exact h x hx u hu hq
+  · intro h x hx u hu hq
+    exact h x hx ⟨u, hu, hq⟩
+
+theorem omissionAllowed (c : Context E) (i : Nat → Nat → Prop) (e : E) (t : Nat)
+    (existsPoint : ∃ u, i t u) (h : projected .forbidden (shared c i) e t) :
+    projected .allowedOmission (shared c i) e t := by
+  obtain ⟨u, hu⟩ := existsPoint
+  exact fun x hx => ⟨u, hu, h x hx u hu⟩
+
+theorem obligationNotForbidden {c : Context E} {i : Nat → Nat → Prop} {e : E} {t : Nat}
+    (existsPoint : ∃ u, i t u) (x : E) (cat : c.category x t) (ap : c.applies x t)
+    (yes : projected .required (shared c i) e t)
+    (no : projected .forbidden (shared c i) e t) : False := by
+  obtain ⟨u, hu⟩ := existsPoint
+  exact no x ⟨cat, ap⟩ u hu (yes x ⟨cat, ap⟩ u hu)
+
+end USCodeModal
+'''
+
+def modal_proof_source(records, comparison, *, module):
+    """Generate native Lean consequences and one proposition per finite interpretation."""
+    import re
+    from .uscode_uslm import _MODES
+
+    require(re.fullmatch("USCode[A-Za-z0-9]+", module) and set(records) == set(_MODAL_FORMS),
+            "missing template or unexpected module")
+    require(set(_CUE_READINGS) == set(_MODES.values()) and
+            set(comparison["contexts"]) == {"shared", "independent"}, "modal context mismatch")
+    body = []
+    for key, item in records.items():
+        require(re.fullmatch(r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}", item["instance"]),
+                "invalid formula module")
+        for ctx in comparison["contexts"].values():
+            require(all(ctx["reports"][key][k] == item[k] for k in ("report_sha256", "request_sha256"))
+                    and ctx["comparison"]["alternatives"] == list(_MODAL_FORMS), "formula changed")
+        body.append(f'  | .{key} => {item["instance"]}.formula_0 i t')
+    lines = [_MODAL_LEAN.replace("@TEMPLATES@", "\n".join(body)), "namespace USCodeModal"]
+    for label, ctx in comparison["contexts"].items():
+        for row, m in zip(ctx["comparison"]["observations"], ctx["interpretations"], strict=True):
+            lines.append(_model_proof(row, m, label == "shared"))
+    text = "\n".join(lines+["end USCodeModal", ""])
+    names = re.findall(r"^theorem ([A-Za-z0-9]+) ", text, re.M)
+    require(len(names) == len(set(names)) == 191, "incomplete witness or theorem inventory")
+    targets = {"USCodeModal."+name: module+".lean" for name in names}
+    return text+"".join(f"#print axioms {name}\n" for name in targets), targets
