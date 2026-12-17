@@ -1,0 +1,201 @@
+"""Source-grounded definitions with optional readings and no reviewer gate."""
+from collections import Counter
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from ipfs_datasets_py.logic.autoformal import uscode_definitions as d, uscode_uslm as u
+
+
+def example(tmp_path, clause='The term “item” means a fruit or a vegetable.', *,
+            scope="In this section—", trailing="", member="usc01.xml", unresolved=False):
+    lead = f"<chapeau>{scope}</chapeau>" if scope else ""
+    tail = f"<continuation>{trailing}</continuation>" if trailing else ""
+    raw = f"""<uscDoc xmlns="http://xml.house.gov/schemas/uslm/1.0" identifier="/us/usc/t1">
+    <meta><docNumber>1</docNumber><docPublicationName>Online@119-102</docPublicationName></meta>
+    <main><title><section identifier="/us/usc/t1/s1"><num value="1">§1.</num>
+    {lead}<paragraph><content>{clause}</content></paragraph>{tail}
+    </section></title></main></uscDoc>""".encode()
+    rows = b"".join(u.wire(row) for row in u.parse_member(
+        raw, member=member, release="119-102", inventory=Counter()))
+    (tmp_path/(member+".jsonl")).write_bytes(rows)
+    entry = {"member": member, "rows_sha256": u.sha(rows), "xml_sha256": u.sha(raw)}
+    meta = {"members": [entry], "release": "119-102", "archive_sha256": "4"*64, "normalization": u.SCHEMA}
+    ctx = next(c for c in u.contexts(tmp_path, entry) if c.row["text"] == clause)
+    routing = u._candidates(ctx, meta["archive_sha256"], u._attachments(tmp_path, entry))
+    attached = d._context_inputs(tmp_path, meta, member)
+    link = {"sha256": ctx.row["sha256"], "block": ctx.row["block"]}
+    if unresolved:
+        link["result"] = "repeated_literal"
+    else:
+        link.update(split="train", result="unique_literal")
+    rec, = d.hypotheses(ctx, link, routing, attached, release_sha256=meta["archive_sha256"])
+    return ctx, meta, rec
+
+
+@pytest.mark.parametrize("cue,operator,expected,active,conflict", [
+    ("means", "equivalence", "EquivalentClasses", True, True),
+    ("shall mean", "equivalence", "EquivalentClasses", True, True),
+    ("includes", "inclusion", "SubClassOf", False, False),
+    ("shall include", "inclusion", "SubClassOf", False, False),
+    ("does not include", "exclusion", "DisjointClasses", False, False),
+    ("shall not include", "exclusion", "DisjointClasses", False, False),
+])
+@pytest.mark.parametrize("join", ["or", "and"])
+def test_two_unselected_readings(tmp_path, cue, operator, expected, active, conflict, join):
+    ctx, manifest, rec = example(tmp_path, f'The term “café” {cue} an apple {join} a pear.')
+    assert rec["operator"] == operator and rec["scope"]["status"] == "literal_scope_hypothesis"
+    assert rec["head"]["utf8_end"] > rec["head"]["char_end"]
+    assert not rec["human_review_required"] and not rec["meaning_selected"] and not rec["admitted"]
+    row = d._project_one(ctx, manifest, rec)
+    assert len(row["readings"]) == 2
+    for p in row["readings"]:
+        assert p["description_logic"]["formula"].startswith(expected+"(")
+        assert p["fol"]["native_ast"] == p["tdfol"]["native_ast"]
+        assert p["fol"]["lean_body"] == p["tdfol"]["lean_body"]
+        assert d.reconstruct(p)["body"] == rec["readings"][p["name"]]
+        assert all(e["relation"] != "APPLIES_WITHIN" for e in p["graph"]["snapshot"]["edges"])
+    cmp = row["comparison"]
+    assert cmp["native_dl_checks"] == 32 and cmp["unconditioned"]["joint_models"] > 0
+    pair, = cmp["pairs"]
+    assert pair["coexistence_witnessed"] and pair["both_active_separation_witnessed"] == active
+    assert pair["activation_differs"] != active
+    assert any(x["minimal_conflicts"] for x in cmp["conditional"]) == conflict
+    assert all(x["joint_consequence"] == "inconsistent_premises"
+               for x in cmp["conditional"] if x["minimal_conflicts"])
+
+
+def test_graph_replay_catches_edits_and_missing_split_is_retained(tmp_path):
+    ctx, meta, rec = example(tmp_path, unresolved=True)
+    row = d._project_one(ctx, meta, rec)
+    assert row["split"] is None and row["join_result"] == "repeated_literal"
+    d._projection_replay(ctx, rec, row, manifest=meta)
+    for key in ("graph", "occurrence", "comparison", "id"):
+        changed = deepcopy(row)
+        if key == "graph":
+            changed["readings"][0]["graph"]["records"][-1]["symbol"] = "unrelated"
+        elif key == "occurrence":
+            changed["readings"][1]["occurrences"][1]["span"]["utf8_end"] += 1
+        elif key == "comparison":
+            changed["comparison"]["pairs"][0]["counts"] = {}
+        else:
+            changed["id"] += "0"
+        with pytest.raises(ValueError):
+            d._projection_replay(ctx, rec, changed, manifest=meta)
+
+
+def test_inherited_scope_and_alternative_guards(tmp_path):
+    _, _, rec = example(tmp_path, scope="", clause='For purposes of this section, the term “item” includes a pear.')
+    assert rec["readings"] and rec["scope"]["status"] == "literal_scope_hypothesis"
+    _, _, other = example(tmp_path, scope="")
+    assert other["frame"] != rec["frame"] and other["scope"]["status"] == "undetermined"
+    _, _, tail = example(tmp_path, trailing="except where otherwise specified.")
+    assert "additional_context" in tail["gaps"] and not tail["readings"]
+    _, _, cross = example(tmp_path, 'The term “item” has the meaning given elsewhere.')
+    assert "cross_reference_or_other_cue" in cross["gaps"] and not cross["readings"]
+    ctx, meta, reflexive = example(tmp_path, 'The term “item” means item or product.')
+    row = d._project_one(ctx, meta, reflexive)
+    assert [r["status"] for r in row["readings"]] == ["candidate", "unsupported_reflexive_component"]
+    assert not row["comparison"]["pairs"]
+
+
+def test_fails_on_stale_slot_or_valuation(tmp_path):
+    ctx, _, rec = example(tmp_path)
+    p = d.lower_reading(ctx, rec, "opaque")
+    p["symbols"][p["occurrences"][0]["symbol"]]["source_literal"] += "s"
+    with pytest.raises(ValueError, match="symbol"):
+        d.reconstruct(p)
+    p = d.lower_reading(ctx, rec, "opaque")
+    p["description_logic"]["expression"] = ("not", p["description_logic"]["expression"])
+    with pytest.raises(ValueError, match="discrepancy"):
+        d.compare_readings([p])
+    rec["head"]["utf8_end"] -= 1
+    with pytest.raises(ValueError, match="atom"):
+        d.lower_reading(ctx, rec, "opaque")
+
+
+def test_build_shared_lean_with_real_readings(tmp_path):
+    rows = []
+    for cue in ("means", "includes", "does not include"):
+        ctx, meta, rec = example(tmp_path, f'The term “item” {cue} a fruit or a vegetable.')
+        rows.append(d._project_one(ctx, meta, rec))
+    toolchain = "leanprover/lean4:v4.34.1"
+    files, paths, index = d._prepare_project(rows, toolchain, batch_size=1)
+    assert len(index["instances"]) == 6
+    assert all(len(b["witnesses"]) == 4 for b in index["bindings"])
+    assert len(paths) == 3*6+8+12
+    assert sum(k.endswith(".unfold_head") for k in paths) == 2
+    assert all(v in files for v in paths.values())
+    if "LEGAL_USLM_TEST_LEAN" in os.environ:
+        check = d._build_files(files, paths, lake_executable=Path(os.environ["LEGAL_USLM_TEST_LEAN"]).with_name("lake"),
+                               toolchain=toolchain, out=tmp_path)
+        assert check["passed"] and check["axiom_reports"] == len(paths)
+        assert json.loads((tmp_path/"process.json").read_bytes())["returncode"] == 0
+
+
+@pytest.mark.parametrize("cue,conflicts", [("means", True), ("includes", False), ("does not include", False)])
+@pytest.mark.parametrize("join", ["and", "or"])
+def test_minimal_arguments_prove_consequences_and_models(tmp_path, cue, conflicts, join):
+    ctx, meta, rec = example(tmp_path, f'The term “item” {cue} fruit {join} vegetable.')
+    row = d._project_one(ctx, meta, rec)
+    _, _, idx = d._prepare_project([row], "leanprover/lean4:v4.34.1")
+    alternatives = {p["name"]: (p, slot["instance"]) for p, slot in
+                    zip(row["readings"], idx["bindings"][0]["readings"], strict=True)}
+    observed = {}
+    def emit(key, record, code, labels):
+        assert len(labels) == code.count("#print axioms")
+        if "conclude" in labels:
+            assert "inhabited" in labels
+            assert ("apply_body" if record["positive"] or cue != "means" else "unfold_head") in code
+        observed[key] = code
+    counts = Counter()
+    checks = d._support_checks(row["id"], alternatives, row["comparison"], emit, counts)
+    assert len(checks["rows"]) == 8 and bool(counts["conflict_links"]) is conflicts
+    assert all((item["support"] == "both") == bool(item["conflicts"]) for item in checks["rows"])
+    assert all("sorry" not in source and "admit" not in source for source in observed.values())
+    wrong = deepcopy(row["comparison"])
+    wrong["conditional"].pop()
+    with pytest.raises(ValueError, match="incomplete"):
+        d._support_checks(row["id"], alternatives, wrong, emit, counts)
+    alt, ref = alternatives["opaque"]
+    sym = alt["occurrences"][1]["symbol"]
+    with pytest.raises(ValueError):
+        d._support_theorems(alt, ref, True, [(sym, True), (sym, False)])
+    with pytest.raises(ValueError):
+        d._support_theorems(alt, ref+" --", True, [(sym, True)])
+    with pytest.raises(ValueError):
+        d._support_theorems(alt, ref, False, [(sym, cue != "does not include")])
+
+
+def test_argument_import_proof_checks_and_rejects_changes(tmp_path, monkeypatch):
+    ctx, manifest, rec = example(tmp_path)
+    one = d._project_one(ctx, manifest, rec)
+    toolchain = "leanprover/lean4:v4.34.1"
+    files, paths, index = d._prepare_project([one], toolchain)
+    monkeypatch.setattr(d, "projection_rows", lambda *a, **kw: iter([one]))
+    text, expected, details = d._argument_project(None, "a"*64, index, [])
+    counts = details["counts"]
+    assert counts["unique_incompatible"] and len(expected) == counts["unique_conclude"]*2 + counts["unique_incompatible"]
+    assert len(details["checks"]) == 1 and text.startswith("import USCode\n")
+    corrupt = deepcopy(index)
+    corrupt["bindings"][0]["readings"][0]["graph_cid"] = "other"
+    with pytest.raises(ValueError):
+        d._argument_project(None, "a"*64, corrupt, [])
+    if "LEGAL_USLM_TEST_LEAN" in os.environ:
+        exe = Path(os.environ["LEGAL_USLM_TEST_LEAN"])
+        library = tmp_path/"library"
+        library.mkdir()
+        check = d._build_files(files, paths, lake_executable=exe.with_name("lake"),
+                               toolchain=toolchain, out=library)
+        (library/"theorems.json").write_bytes(u.wire(paths))
+        check.update(theorems_sha256=u.sha(u.wire(paths)))
+        inputs = d._library_inputs(library, check, check["binaries"])
+        observed = d._import_local(inputs, text, expected, executable=exe, binaries=check["binaries"],
+                                   module="USCodeArguments", out=tmp_path)
+        assert observed["passed"] and observed["axiom_reports"] == len(expected)
+        (library/"compiled/USCode.olean").write_bytes(b"changed")
+        with pytest.raises(ValueError, match="changed compiled"):
+            d._library_inputs(library, check, check["binaries"])

@@ -2,6 +2,15 @@
 
 ## USLM 119-102
 
+The [definitions and term index](guides/uscode_source_coordinates.md#scoped-definitions)
+cover 38,183 quoted heads. 8,726 have at least one projected reading.
+The local USCode library passed 52,184 empty-axiom checks on 9,814
+distinct formal instances. Each of the 1,089 two-reading occurrences
+has a model in which the readings coexist. For 951 there are also
+hypothetical membership facts that yield conflicting answers. Keep
+all 29,457 heads outside the supported grammar visible. No independent
+review input, preferred reading or admission is implicit in these counts.
+
 Use the [open-world example](guides/uscode_source_coordinates.md#open-world-classification-checks)
 for conflicting definitions. The standalone classification path needs only
 local hypotheses and Lean. All 84 Boolean checks passed on the seven-case

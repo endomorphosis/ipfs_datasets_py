@@ -2,6 +2,15 @@
 
 ## Alternative readings and proofs without review
 
+The release path in `uscode_definitions` binds the quoted head, cue,
+predicate, frame and section to the USLM body. It calls the ordered
+unary fragment of `legal_source_definition_bridge_v2`, the TDFOL/native
+AST owners, description-logic parser and candidate graph adapter.
+`corpus_index` joins the mention index to these identities. Its sparse
+references and possible cycles are navigation aids. No governing definition
+is inferred. The original source, emitted formula and Lean object identities
+remain separate. See the [release commands](guides/uscode_source_coordinates.md#scoped-definitions).
+
 `uscode_uslm` supplies source occurrences to the existing corpus and split
 contracts. `legal_relational_contrast` compares unreviewed formulas through the
 typed and native or rendered trees, then checks selected witnesses with Lean.

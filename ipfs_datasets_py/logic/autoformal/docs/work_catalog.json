@@ -333,6 +333,82 @@
   "canonical_home": "ipfs_datasets_py/logic/autoformal",
   "components": [
     {
+      "id": "uscode-definition-readings",
+      "path": "ipfs_datasets_py/logic/autoformal/uscode_definitions.py",
+      "owner_module": "ipfs_datasets_py.logic.autoformal.uscode_definitions",
+      "ownership_role": "existing_single_owner",
+      "required": true,
+      "status": "focused_tests_qualified",
+      "apis": [
+        "hypotheses",
+        "candidates",
+        "lower_reading",
+        "reconstruct",
+        "compare_readings",
+        "project_definitions",
+        "build_definitions",
+        "build_arguments"
+      ],
+      "owning_tests": [
+        "tests/unit/logic/autoformal/test_uscode_definitions.py"
+      ],
+      "notes": "Frame-qualified hypotheses, semantic alternatives, native Lean library and nonvacuous supports.",
+      "task_ids": [
+        "LIR-09",
+        "LIR-13",
+        "LIR-14"
+      ],
+      "evidence_ids": [
+        "uslm-119-102-development"
+      ]
+    },
+    {
+      "id": "uscode-lexical-index",
+      "path": "ipfs_datasets_py/logic/autoformal/corpus_index.py",
+      "owner_module": "ipfs_datasets_py.logic.autoformal.corpus_index",
+      "ownership_role": "existing_single_owner",
+      "required": true,
+      "status": "focused_tests_qualified",
+      "apis": [
+        "build_uslm_index"
+      ],
+      "owning_tests": [
+        "tests/unit/logic/autoformal/test_uscode_definition_index.py"
+      ],
+      "notes": "Index addresses, candidate term references and distinct readings without a governing meaning.",
+      "task_ids": [
+        "LIR-09",
+        "LIR-13"
+      ],
+      "evidence_ids": [
+        "uslm-119-102-development"
+      ]
+    },
+    {
+      "id": "paired-copy-finite-feedback",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_paired_copy_feedback.py",
+      "owner_module": "ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_paired_copy_feedback",
+      "ownership_role": "existing_single_owner",
+      "required": true,
+      "status": "focused_tests_qualified",
+      "apis": [
+        "train_updates",
+        "load_update",
+        "matched_blend"
+      ],
+      "owning_tests": [
+        "tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_paired_copy_feedback.py"
+      ],
+      "notes": "Checked finite reward objective on a pinned copy model with a matched control and parameter interpolation.",
+      "task_ids": [
+        "LIR-15",
+        "LIR-22"
+      ],
+      "evidence_ids": [
+        "uslm-119-102-development"
+      ]
+    },
+    {
       "id": "uscode-uslm",
       "path": "ipfs_datasets_py/logic/autoformal/uscode_uslm.py",
       "owner_module": "ipfs_datasets_py.logic.autoformal.uscode_uslm",
@@ -400,6 +476,8 @@
         "reload_reward",
         "replay",
         "learn_policy",
+        "train_matched",
+        "evaluate_frozen",
         "project_predictions"
       ],
       "owning_tests": [

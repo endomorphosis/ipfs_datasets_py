@@ -38,6 +38,37 @@ cold replay of all 76. Its probability on the 33-byte proof rose from 0.5 to
 fixed during this update. These measurements establish conditional transport,
 reconstruction and proof choice only.
 
+### Matched proof feedback and locked evaluation
+
+From the normalized 70,541-parameter checkpoint, replay the 76 training
+examples with 152 checked proofs and 152 checked mismatches. Compare 80
+matched updates with and without a finite expected-reward objective.
+The pairwise score averages log probabilities from the first different
+token through EOS. Compare only a correct fixed reading with a duplicated
+word or wrong modality. Length shaping belongs to proof selection within
+one statement. It cannot select between interpretations.
+
+| Continuation | Train exact / 76 | Validation exact / 8 | Encode NLL | Decode NLL |
+| --- | ---: | ---: | ---: | ---: |
+| Frozen parent | 76 | 7 | 0.05778 | 0.07892 |
+| Matched updates, zero reward weight | 76 | 8 | 0.05041 | 0.07070 |
+| Matched updates, reward weight 0.5 | 75 | 7 | 0.05813 | 0.07149 |
+| Halfway between the two updated weight sets | 76 | 7 | 0.05783 | 0.07075 |
+
+Each exact entry requires both greedy directions. Loss is teacher-forced
+validation nats per token. The reward arm increased its average pairwise
+probability from 0.80943 to 0.90325. It already ranked all 152 controls
+correctly at initialization. This surrogate gain did not improve reconstruction.
+Zero output heads and disabled source copy each scored 0/8 across all arms.
+
+The predeclared rule prioritizes keeping both training directions, then
+validation exactness, binding, cycles and loss. It selected the zero-reward
+continuation. A fresh replay locked that checkpoint before opening either
+reserved split. Both directions and both cycles matched for 2/3 canary and
+3/3 holdout. The canary object error failed both Lean proof bodies. The
+remaining predictions passed both bodies and each applicable ground family
+build. These tiny splits contain no prohibitions. Never tune on these results.
+
 ## Proof length and held-out generation
 
 The 2026-12-16 offline experiment used one fictional obligation with two

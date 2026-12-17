@@ -1,0 +1,1248 @@
+"""Source-scoped U.S. Code definition hypotheses and their alternatives.
+
+These adapters use original USLM contexts, the shared LegalIR symbol table,
+definition ASTs, open-world ontology parser and candidate graph. No review
+evidence is consumed or created. The text of an atomic predicate stays
+opaque. A comparison under a scope hypothesis never establishes applicability.
+"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from itertools import groupby
+import hashlib
+import json
+from pathlib import Path
+import re
+
+from . import uscode_uslm as u
+from .uscode_uslm import require, sha, wire, file_sha
+from . import legal_statutory_context as context
+
+SCHEMA = "legal-uslm-definition-hypotheses/v1"
+_LIMITS = {"human_review_required": False, "governing_scope_selected": False,
+           "source_semantics_verified": False, "applicability_verified": False,
+           "meaning_selected": False, "semantic_gold": False, "training_qualified": False,
+           "formalized": False, "admitted": False}
+# Unlike the HTML paragraph router, USLM supplies explicit structural parents.
+# Quotes must be paired and each cue gets its own coordinates.
+_CUE = re.compile(
+    r'(?:(?<!\w)(?:the )?term )?(?:“(?P<curly>[^“”]{1,180})”|"(?P<straight>[^"]{1,180})")\s+'
+    r"(?P<cue>means|shall mean|includes|shall include|does not include|shall not include|"
+    r"has the meaning|shall have the meaning|refers to|is defined|is deemed to include)\b", re.I)
+_SCOPE = re.compile(
+    r"^(?:in|as used in|when used in|for (?:the )?purposes? of) this "
+    r"(?P<kind>title|subtitle|chapter|subchapter|part|subpart|section|subsection|paragraph|"
+    r"subparagraph|clause|subclause|division|article)\b", re.I)
+_OPERATORS = {"means": "equivalence", "shall mean": "equivalence",
+              "includes": "inclusion", "shall include": "inclusion",
+              "does not include": "exclusion", "shall not include": "exclusion"}
+_JOIN = re.compile(r" (and|or) ")
+_MAX_LITERAL_BYTES = 4096
+
+
+def _span(text, start, end):
+    require(type(start) is int and type(end) is int and 0 <= start < end <= len(text), "invalid definition range")
+    return {"text": text[start:end], "char_start": start, "char_end": end,
+            "utf8_start": len(text[:start].encode()), "utf8_end": len(text[:end].encode())}
+
+
+def _scope(ctx, prefix, attached):
+    """A deictic scope is a candidate only with an actual containing node."""
+    candidates = []
+    for block, row in [(ctx.row["block"], ctx.row), *sorted(attached.items())]:
+        if block != ctx.row["block"] and (
+                block > ctx.row["block"] or "chapeau" not in (row["part"], row["container"])):
+            continue
+        text = prefix if block == ctx.row["block"] else row["text"]
+        cue = _SCOPE.match(text)
+        if cue is None:
+            continue
+        kind = cue["kind"].casefold()
+        enclosing = [item for item in ctx.path if item["type"] == kind]
+        # A reference on a lead-in must bind there, not at a deeper child.
+        ancestors = []
+        for n in ctx.path:
+            ancestors.append(n)
+            if n["node"] == row["node"]:
+                break
+        enclosing = [n for n in enclosing if n in ancestors]
+        clean = (text[cue.end():].strip() in (",", ":", "—", "-", "") and
+                 not row["status_in_path"] and not row["flags"] and not row["links"])
+        candidates.append({"block": block, "block_sha256": row["sha256"], "kind": kind,
+                           "cue": _span(text, *cue.span()), "simple": clean,
+                           "node": enclosing[-1]["node"] if enclosing else None})
+    locations = {c["node"] for c in candidates}
+    node = next(iter(locations)) if len(locations) == 1 else None
+    if node and all(c["simple"] for c in candidates):
+        status = "literal_scope_hypothesis"
+    elif node:
+        status = "qualified_scope"
+    elif len(locations) > 1:
+        status = "multiple_scope_candidates"
+    elif candidates:
+        status = "missing_scope_referent"
+    else:
+        status = "undetermined"
+    return {"status": status, "node": node, "observations": candidates}
+
+
+def _readings(text, start, end):
+    """Keep an opaque phrase and, for simple coordination, the separate parse."""
+    whole = {"op": "atom", "span": _span(text, start, end)}
+    literal = whole["span"]["text"]
+    matches = list(_JOIN.finditer(literal))
+    if (len(matches) != 1 or not re.fullmatch(r"[A-Za-z][A-Za-z -]*[A-Za-z]", literal)
+            or re.search(r"\b(?:neither|either|no|not|without|other than|except|unless)\b", literal, re.I)):
+        return {"opaque": whole}
+    cut, = matches
+    ranges = [(start, start+cut.start()), (start+cut.end(), end)]
+    if not all(0 < b-a and text[a:b] == text[a:b].strip() for a, b in ranges):
+        return {"opaque": whole}
+    return {"opaque": whole, "coordinated": {"op": "all" if cut[1] == "and" else "any",
+        "operands": [{"op": "atom", "span": _span(text, a, b)} for a, b in ranges]}}
+
+
+def _ambiguity(record, ctx):
+    from ..integration.reasoning import legal_ir_ambiguity as amb
+
+    span = amb.LegalIRAmbiguitySourceSpan(
+        span_id=record["id"], source_document_id=ctx.key, source_node_id=str(ctx.row["node"]),
+        start_offset=record["head"]["char_start"], end_offset=record["end"],
+        normalized_text_sha256=sha(ctx.row["text"][record["head"]["char_start"]:record["end"]].encode()))
+    rivals = tuple(amb.LegalIRCompetingParse(parse_id=key, target_view="unary definition hypothesis",
+        span_ids=(record["id"],), typed_payload={"operator": record["operator"], "body": value},
+        support_reason="alternative syntax, no legal selection",
+        metadata={"confidence_measured": False}) for key, value in record["readings"].items())
+    ambiguity = amb.LegalIRAmbiguity(record["id"], amb.LegalIRAmbiguityKind.COMPETING_PARSE,
+        status=amb.LegalIRAmbiguityStatus.COMPETING, source_spans=(span,), competing_parses=rivals,
+        metadata={"confidence_measured": False})
+    require(ambiguity.unresolved and not ambiguity.requires_review and not ambiguity.selected_parse_id,
+            "unexpected ambiguity resolution")
+    return ambiguity.to_dict()
+
+
+def hypotheses(ctx, link, routing, attached, *, release_sha256):
+    """Preserve gaps, alternatives, occurrence boundaries and source joins."""
+    from ..integration.reasoning.legal_ir_symbols import normalize_legal_symbol_name
+
+    row = ctx.row
+    text = row["text"]
+    require(row["sha256"] == sha(text.encode()) == routing["sha256"] == link["sha256"]
+            and row["block"] == routing["block"] == link["block"]
+            and set(attached) == set(routing["related"]), "unbound definition source or surroundings")
+    for n, neighbor in attached.items():
+        require(neighbor["block"] == n and neighbor["node"] in {p["node"] for p in ctx.path}
+                and neighbor["sha256"] == sha(neighbor["text"].encode()), "foreign lead-in or continuation")
+    matches = list(_CUE.finditer(text))
+    for match in matches:
+        lo, hi = match.span("curly" if match["curly"] is not None else "straight")
+        head = _span(text, lo, hi)
+        cue = _span(text, *match.span("cue"))
+        operator = _OPERATORS.get(cue["text"].casefold())
+        part = next((p for p in routing["parts"] if p["range"][0] <= match.start()
+                     and match.end() <= p["range"][1]), None)
+        prefix = text[:match.start()]
+        scope = _scope(ctx, prefix, attached)
+        clean_scopes = {v["block"] for v in scope["observations"] if v["simple"]}
+        gaps = []
+        if operator is None:
+            gaps.append("cross_reference_or_other_cue")
+        if row["status_in_path"] or not row["owner"]:
+            gaps.append("status_or_owner")
+        if len(matches) != 1:
+            gaps.append("multiple_definition_cues")
+        if row["container"] not in ("content", "p") or row["part"] not in ("content", "p"):
+            gaps.append("structural_fragment")
+        if row["links"] or row["flags"]:
+            gaps.append("annotated_body")
+        if any(n not in clean_scopes for n in attached):
+            gaps.append("additional_context")
+        if prefix and row["block"] not in clean_scopes:
+            gaps.append("unmodeled_prefix")
+        if (not part or len(routing["parts"]) != 1 or routing["boundary_errors"]
+                or not part.get("unit") or part["range"] != [0, len(text)]):
+            gaps.append("incomplete_boundary")
+        body_start, end = match.end()+1, len(text)-1
+        body = text[body_start:end]
+        if (text[match.end():body_start] != " " or not text.endswith(".")
+                or not body or body != body.strip() or re.search(r'[“”".;:—]', body)
+                or len(body.encode()) > _MAX_LITERAL_BYTES):
+            gaps.append("open_or_complex_body")
+        if any(c["kind"] != "defined_term" for c in context.source_cues(body)):
+            gaps.append("condition_exception_time_or_reference")
+        if re.search(r"\b(?:includes?|does not include|means|may|shall|must|defined|referred to)\b", body, re.I):
+            gaps.append("inner_operator")
+        if (not head["text"].strip() or head["text"].strip() != head["text"]
+                or head["text"].casefold() == body.casefold()):
+            gaps.append("empty_or_reflexive")
+        reading = {} if gaps else _readings(text, body_start, end)
+        item_id = ctx.key + ":" + str(lo)
+        # Local, qualified or unattached readings can still be tested. Never
+        # identify them across provisions on the basis of matching labels.
+        address = (scope["node"] if scope["status"] == "literal_scope_hypothesis"
+                   else "isolated:" + item_id)
+        frame = sha(wire({"member": ctx.member, "address": address, "archive": release_sha256}))
+        row_record = {"id": item_id, "member": ctx.member, "block": row["block"], "node": row["node"],
+                  "owner": row["owner"], "head": head, "cue": cue, "end": len(text),
+                  "text_sha256": row["sha256"], "region_offsets": [row["char"], row["utf8"]],
+                  "source_unit": part.get("unit") if part else None, "source_join": link,
+                  "normalized_lookup_key": normalize_legal_symbol_name(head["text"]),
+                  "definition_route": bool(part and "definition" in part.get("labels", ())),
+                  "scope": scope, "frame": frame, "operator": operator, "readings": reading, "gaps": gaps,
+                  "surroundings": [[n, attached[n]["sha256"]] for n in sorted(attached)],
+                  "semantics": "candidate_unary_predicates", **_LIMITS}
+        if len(reading) > 1:
+            row_record["ambiguity"] = _ambiguity(row_record, ctx)
+        yield row_record
+
+
+def _context_inputs(directory, manifest, name):
+    entry = next(e for e in manifest["members"] if e["member"] == name)
+    return {row["block"]: row for row in u.rows(directory, entry)
+            if "block" in row and (row["container"] in ("chapeau", "proviso", "continuation")
+                                   or row["part"] in ("chapeau", "proviso", "continuation"))}
+
+
+def candidates(directory, crosswalk, routes, *, inventory_sha256, crosswalk_sha256, routes_sha256, out):
+    """Inventory every detected occurrence. Do not train on diagnostic groups."""
+    from ..integration.reasoning import legal_ir_symbols, legal_ir_ambiguity
+    pins = dict(inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256,
+                routes_sha256=routes_sha256)
+    manifest = u.open_inventory(directory, manifest_sha256=inventory_sha256)
+    out.mkdir(parents=True, exist_ok=False)
+    counts, members = Counter(), []
+    exact, normalized = defaultdict(set), defaultdict(set)
+    stream = u.routed_contexts(directory, crosswalk, routes, **pins)
+    # An appendix can have an outline and no body at this release point.
+    # Emit an explicit zero-row shard and still exhaust the pinned stream.
+    groups = groupby(stream, key=lambda item: item[0].member)
+    for expected in manifest["members"]:
+        name = expected["member"]
+        if expected["counts"].get("blocks", 0):
+            observed, items = next(groups, (None, ()))
+            require(name == observed, "missing or reordered member")
+        else:
+            items = ()
+        leads = _context_inputs(directory, manifest, name)
+        path, local = out/(name+".jsonl"), Counter()
+        with path.open("xb") as output:
+            for ctx, link, record in items:
+                local["blocks"] += 1
+                labeled = {p.get("unit") for p in record["parts"] if "definition" in p.get("labels", ())}
+                local["routed_definition_units"] += len(labeled)
+                hit = set()
+                if '"' in ctx.row["text"] or '“' in ctx.row["text"]:
+                    for candidate in hypotheses(ctx, link, record, {n: leads[n] for n in record["related"]},
+                                                release_sha256=manifest["archive_sha256"]):
+                        hit.add(candidate["source_unit"])
+                        value, key = candidate["head"]["text"], candidate["normalized_lookup_key"]
+                        exact[value].add(candidate["frame"])
+                        normalized[key].add(value)
+                        local["occurrences"] += 1
+                        local["operator:" + str(candidate["operator"])] += 1
+                        local["scope:" + candidate["scope"]["status"]] += 1
+                        local["with_readings"] += int(bool(candidate["readings"]))
+                        local["readings"] += len(candidate["readings"])
+                        local["multiple_readings"] += int(len(candidate["readings"]) > 1)
+                        local.update("gap:" + s for s in candidate["gaps"])
+                        output.write(wire(candidate))
+                local["routed_without_quoted_head"] += len(labeled - hit)
+        require(local["blocks"] == expected["counts"].get("blocks", 0), "missing source block")
+        counts.update(local)
+        members.append({"member": name, "counts": local, "sha256": file_sha(path)})
+    require(next(groups, None) is None and tuple(x["member"] for x in members) == u.member_names(),
+            "member coverage")
+    counts["exact_labels"] = len(exact)
+    counts["repeated_across_frames"] = sum(len(frames) > 1 for frames in exact.values())
+    counts["lookup_keys"] = len(normalized)
+    counts["normalized_key_collisions"] = sum(len(labels) > 1 for labels in normalized.values())
+    result = {"schema": SCHEMA, **pins, "archive": manifest["archive_sha256"], "members": members,
+              "counts": counts, "source_index_sha256": file_sha(Path(__file__)), "dependencies": {
+                  module.__name__: file_sha(Path(module.__file__))
+                  for module in (u, context, legal_ir_symbols, legal_ir_ambiguity)},
+              "coverage": "All source blocks scanned for a bounded quoted head grammar. Other forms remain open.",
+              **_LIMITS}
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+PROJECTION = "legal-uslm-definition-alternatives/v1"
+
+
+def definition_inputs(directory, crosswalk, routes, definitions, *, inventory_sha256, crosswalk_sha256,
+                      routes_sha256, definitions_sha256):
+    """Rebind even abstentions to the ordered, pinned USLM projection and source split."""
+    pins = dict(inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256,
+                routes_sha256=routes_sha256)
+    manifest = u.open_inventory(directory, manifest_sha256=inventory_sha256)
+    raw = (definitions/"manifest.json").read_bytes()
+    require(sha(raw) == definitions_sha256, "definition manifest pin")
+    meta = json.loads(raw)
+    require(raw == wire(meta) and meta["schema"] == SCHEMA and meta["archive"] == manifest["archive_sha256"]
+            and all(meta[k] == v for k, v in pins.items()) and all(meta[k] is False for k in _LIMITS)
+            and tuple(m["member"] for m in meta["members"]) == u.member_names(), "foreign definition manifest")
+    stream = u.routed_contexts(directory, crosswalk, routes, **pins)
+    groups = groupby(stream, key=lambda item: item[0].member)
+    total, requests = 0, 0
+    for entry, expected in zip(meta["members"], manifest["members"], strict=True):
+        name = entry["member"]
+        require(name == expected["member"], "unexpected member")
+        leads = _context_inputs(directory, manifest, name)
+        items = ()
+        if expected["counts"].get("blocks", 0):
+            observed, items = next(groups, (None, ()))
+            require(name == observed, "missing or reordered member")
+        local = Counter()
+        with (definitions/(name+".jsonl")).open("rb") as source:
+            require(hashlib.file_digest(source, "sha256").hexdigest() == entry["sha256"],
+                    "changed definition hypotheses shard")
+            source.seek(0)
+            for ctx, link, record in items:
+                local["blocks"] += 1
+                if '"' not in ctx.row["text"] and "“" not in ctx.row["text"]:
+                    continue
+                for candidate in hypotheses(ctx, link, record, {n: leads[n] for n in record["related"]},
+                                            release_sha256=manifest["archive_sha256"]):
+                    require(source.readline() == wire(candidate), "definition differs on source replay")
+                    local["occurrences"] += 1
+                    local["readings"] += len(candidate["readings"])
+                    yield ctx, candidate
+            require(not source.read(1) and all(entry["counts"].get(k, 0) == local[k] for k in
+                    ("blocks", "occurrences", "readings")), "incomplete definition shard")
+        total += local["occurrences"]
+        requests += local["readings"]
+    require(next(groups, None) is None and total == meta["counts"]["occurrences"]
+            and requests == meta["counts"]["readings"], "definition cohort differs")
+
+
+def _parts(record, name):
+    body = record["readings"][name]
+    return [v["span"] for v in body.get("operands", [body])]
+
+
+def _class_axiom(operator, op, occurrences):
+    from . import legal_relational_contrast as contrast
+
+    head, *atoms = [v["symbol"] for v in occurrences]
+    if op == "atom":
+        body, = atoms
+    else:
+        first, second = atoms
+        body = {"all": "and", "any": "or"}[op] + f"({first}, {second})"
+    axiom = {"equivalence": f"EquivalentClasses({head}, {body})",
+             "inclusion": f"SubClassOf({body}, {head})",
+             "exclusion": f"DisjointClasses({head}, {body})"}[operator]
+    expr, printed = contrast._class_formula(axiom, "entity")
+    require(contrast._atoms(expr) == set([head, *atoms]), "description-logic symbol mismatch")
+    return {"formula": axiom, "printed": printed, "expression": expr}
+
+
+def lower_reading(ctx, record, name):
+    """Project a grounded candidate without converting inclusion into a biconditional."""
+    from . import legal_source_definition_bridge_v2 as bridge, legal_family_routes as routes
+    from ..TDFOL import tdfol_core as t
+    from ..intent_ir.formalize.modal_projections import _ast
+
+    text, head, cue = ctx.row["text"], record["head"], record["cue"]
+    operator, reading = record["operator"], record["readings"][name]
+    require(record["id"] == ctx.key + ":" + str(head["char_start"])
+            and not record["gaps"] and record["end"] == len(text) and text.endswith(".")
+            and sha(text.encode()) == record["text_sha256"] == ctx.row["sha256"]
+            and cue == _span(text, cue["char_start"], cue["char_end"])
+            and _OPERATORS[cue["text"].casefold()] == operator
+            and head["char_end"] < cue["char_start"]
+            and _readings(text, cue["char_end"]+1, len(text)-1)[name] == reading, "unbound definition reading")
+
+    def literal(span, *, head=False):
+        a, b = span["char_start"], span["char_end"]
+        require(span == _span(text, a, b) and (span == record["head"] if head else a > cue["char_end"]),
+                "stale definition atom")
+        return span["text"]
+
+    if any(span["text"] == head["text"] for span in _parts(record, name)):
+        return {"name": name, "status": "unsupported_reflexive_component"}
+    # Reuse v2's checked expression, variable and scoped symbol map. Its IFF is
+    # internal scaffolding only for includes/excludes and never exported there.
+    native, symbols, occurrences, _ = bridge._encode_unary_definition(
+        {"head": head, "body": reading}, scope_key=record["frame"], atom_span=literal,
+        bounds=bridge.DEFAULT_LIMITS, family="fol", routes=routes)
+    if operator != "equivalence":
+        parsed = routes.qualification._strict_tdfol(native["formula"])[0]
+        outcome = parsed.formula.left
+        if operator == "exclusion":
+            outcome = t.UnaryFormula(t.LogicOperator.NOT, outcome)
+        typed = t.QuantifiedFormula(t.Quantifier.FORALL, parsed.variable, t.BinaryFormula(
+            t.LogicOperator.IMPLIES, parsed.formula.right, outcome))
+        native = routes.prepare_native_fragment(family="fol", formula=typed.to_string(), expected_ast=_ast(typed))
+    companion = routes.prepare_native_fragment(family="tdfol", formula=native["formula"],
+                                               expected_ast=native["native_ast"])
+    require(all(v["exact_native_ast_roundtrip"] is True for v in (native, companion))
+            and native["native_ast"] == companion["native_ast"]
+            and native["lean_body"] == companion["lean_body"], "shared fragment bridge discrepancy")
+    projection = {"name": name, "status": "candidate", "symbols": symbols, "occurrences": occurrences,
+                  "fol": native, "tdfol": companion, "description_logic": _class_axiom(
+                      operator, reading["op"], occurrences)}
+    require(reconstruct(projection) == {"operator": operator, "head": head, "body": reading},
+            "source-anchored reconstruction changed")
+    return projection
+
+
+def reconstruct(projection):
+    """Read issued symbols from the AST, join the span table, preserve order and repetitions."""
+    from . import legal_source_definition_bridge_v2 as bridge
+    native = projection["fol"]["native_ast"]
+    require(native == projection["tdfol"]["native_ast"] and native["node_type"] == "QuantifiedFormula"
+            and native["quantifier"]["value"] == "∀", "definition quantification required")
+    expr = native["formula"]
+    require(expr["node_type"] == "BinaryFormula" and expr["operator"]["value"] in ("→", "↔"),
+            "expected guarded or bidirectional definition")
+    if expr["operator"]["value"] == "↔":
+        operator, head, body = "equivalence", expr["left"], expr["right"]
+    else:
+        body, head = expr["left"], expr["right"]
+        if head["node_type"] == "UnaryFormula":
+            require(head["operator"]["value"] == "¬", "expected exclusion")
+            operator, head = "exclusion", head["formula"]
+        else:
+            operator = "inclusion"
+    occurrences = iter(projection["occurrences"])
+    consumed = set()
+
+    def atom(node, role):
+        slot = next(occurrences, None)
+        require(slot and slot["role"] == role and node["node_type"] == "Predicate"
+                and list(node["arguments"]) == [native["variable"]] and slot["symbol"] == node["name"],
+                "unaligned predicate occurrence")
+        info = projection["symbols"][node["name"]]
+        require(info["source_literal"] == slot["span"]["text"] and info["arity"] == 1
+                and node["name"] == info["symbol"] == "D" + bridge.digest(
+                    {"scope": info["scope_key"], "literal": info["source_literal"], "arity": 1}),
+                "changed symbol table")
+        consumed.add(node["name"])
+        return slot["span"]
+
+    result = {"operator": operator, "head": atom(head, "head")}
+    if body["node_type"] == "BinaryFormula":
+        result["body"] = {"op": {"∧": "all", "∨": "any"}[body["operator"]["value"]],
+                          "operands": [{"op": "atom", "span": atom(body[k], "body")} for k in ("left", "right")]}
+    else:
+        result["body"] = {"op": "atom", "span": atom(body, "body")}
+    require(next(occurrences, None) is None and consumed == set(projection["symbols"]), "orphan occurrence")
+    return result
+
+
+def compare_readings(projections):
+    """Cross-check independent DL and native truth tables, including inactive premises.
+
+    One arbitrary witness, one instant, freely interpreted unary predicates.
+    The opaque whole phrase is deliberately independent of its constituents.
+    A distinguishing assignment is a sensitivity probe, not evidence that
+    this is an actual reading, an actual case, or a contradiction in law.
+    """
+    from . import legal_relational_contrast as contrast
+
+    good = [p for p in projections if p["status"] == "candidate"]
+    if not good:
+        return None
+    labels = [p["name"] for p in good]
+    heads = {p["occurrences"][0]["symbol"] for p in good}
+    keys = {s["scope_key"] for p in good for s in p["symbols"].values()}
+    require(len(keys) == 1 and len(heads) == 1 and len(set(labels)) == len(good), "cross-frame comparison")
+    head, = heads
+    names = sorted(set().union(*(p["symbols"] for p in good)))
+    require(len(names) <= 8, "comparison vocabulary bound")
+    truth, universe = contrast._table(names)
+    exprs = {p["name"]: p["description_logic"]["expression"] for p in good}
+    tables = [contrast._evaluate_bits(e, truth, universe) for e in exprs.values()]
+    rows, steps = [], [0]
+    for index in range(1 << len(names)):
+        atoms = {sym: {(0, 0)} if index & (1 << bit) else set() for bit, sym in enumerate(names)}
+        model = contrast._Finite({"Object": 1}, 1, 0, atoms, {})
+        observed, active = [], []
+        for p, bits in zip(good, tables, strict=True):
+            value, triggered, _ = contrast._evaluate(p["fol"]["native_ast"], model, projected=True, steps=steps)
+            require(value is bool((bits >> index) & 1), "DL/native discrepancy")
+            observed.append(value)
+            active.append(triggered)
+        rows.append({"case": str(index), "values": observed, "active": active})
+    assumptions = ("Independent unary memberships for one object at one time. Case number bits give "
+                   "membership in the listed order, least significant first. Unsplit text is opaque.")
+    result = {"assumptions": assumptions, "classes": names, "observations": rows,
+              "alternatives": labels, "native_dl_checks": len(rows)*len(good),
+              "unconditioned": contrast._supports(exprs, ("atom", head)), "pairs": [], "conditional": []}
+    if len(good) > 1:
+        result.update(contrast.compare_truths(rows, assumptions=assumptions, alternatives=labels))
+        # Treat body membership as a hypothetical set of facts. Do not
+        # assume any such facts for the unconditioned or open-world result.
+        bodies = [n for n in names if n != head]
+        require(len(bodies)+len(good) <= 12, "local argument bound")
+        for index in range(1 << len(bodies)):
+            facts = {"fact"+str(j): (("atom", sym) if index & (1 << j) else ("not", ("atom", sym)))
+                     for j, sym in enumerate(bodies)}
+            support = contrast._supports({**exprs, **facts}, ("atom", head))
+            result["conditional"].append({"index": index, "facts": facts, **support})
+    return result
+
+
+def candidate_graph(ctx, manifest, record, projection):
+    """Bind parser choices to auditable occurrences, never infer APPLIES_WITHIN."""
+    from . import corpus_definition_adapter_v2 as adapter, corpus_graph
+
+    require(projection["status"] == "candidate", "no graph for unsupported readings")
+    raw, version, whole = ctx.bind(manifest)
+    require(sha(ctx.row["text"].encode()) == record["text_sha256"] and ctx.member == record["member"]
+            and ctx.row["block"] == record["block"] and reconstruct(projection) == {
+                "operator": record["operator"], "head": record["head"],
+                "body": record["readings"][projection["name"]]}
+            and all(s["scope_key"] == record["frame"] for s in projection["symbols"].values()),
+            "graph source or projection mismatch")
+    occurrences = [whole]
+    for part in [record["cue"], *(v["span"] for v in projection["occurrences"])]:
+        require(part == _span(ctx.row["text"], part["char_start"], part["char_end"]), "graph coordinate drift")
+        occurrences.append(u.corpus_source.build_source_occurrence(
+            version, expected_raw_sha256=sha(raw), extracted_text=ctx.row["text"],
+            expected_extracted_sha256=record["text_sha256"], start_char=part["char_start"],
+            end_char=part["char_end"], start_utf8=part["utf8_start"], end_utf8=part["utf8_end"]))
+    all_ids = [o["record_cid"] for o in occurrences]
+    require(len(all_ids) == len(set(all_ids)), "repeated source occurrence")
+    seal = adapter._seal
+    interpretation = seal("legal-uslm-interpretation/v1", definition_id=record["id"],
+                          candidate=projection["name"], candidate_sha256=sha(wire(record)),
+                          evidence="self_supervised", **_LIMITS)
+    scope = seal("legal-uslm-scope/v1", scope_key=record["frame"], source_occurrence_cids=[all_ids[0]],
+                 observations=record["scope"], **_LIMITS)
+    definition = seal("legal-uslm-definition/v1", source_occurrence_cids=all_ids, operator=record["operator"],
+                      cue_cid=all_ids[1], head_cid=all_ids[2], body_cids=all_ids[3:], **_LIMITS)
+    ast = seal("legal-uslm-expression/v1", native_ast=projection["fol"]["native_ast"],
+               ast_sha256=projection["fol"]["native_ast_sha256"], **_LIMITS)
+    term = seal("legal-uslm-term/v1", symbol=projection["occurrences"][0]["symbol"],
+                source_occurrence_cids=[all_ids[2]], **_LIMITS)
+    graph = adapter._graph(version, occurrences, interpretation, scope, definition, ast, term, [],
+                           declared_scope_only=True)
+    corpus_graph.validate_graph_snapshot(graph)
+    return {"records": [version, *occurrences, interpretation, scope, definition, ast, term],
+            "snapshot": graph}
+
+
+def _project_one(ctx, manifest, record):
+    readings = [lower_reading(ctx, record, name) for name in record["readings"]]
+    comparison = compare_readings(readings)
+    for item in readings:
+        if item["status"] == "candidate":
+            item["graph"] = candidate_graph(ctx, manifest, record, item)
+    return {"id": record["id"], "hypothesis_sha256": sha(wire(record)), "frame": record["frame"],
+            "member": ctx.member, "split": record["source_join"].get("split"),
+            "join_result": record["source_join"]["result"], "operator": record["operator"],
+            "gaps": record["gaps"], "readings": readings, "comparison": comparison, **_LIMITS}
+
+
+def _count(row, counts):
+    counts["occurrences"] += 1
+    counts["requested"] += len(row["readings"])
+    counts["no_reading"] += int(not row["readings"])
+    results = row["comparison"]
+    if results:
+        counts["with_projection"] += 1
+        counts["native_dl_checks"] += results["native_dl_checks"]
+        counts["jointly_satisfiable"] += int(results["unconditioned"]["joint_models"] != 0)
+        for pair in results["pairs"]:
+            counts["pairs"] += 1
+            counts["activation_differs"] += int(pair["activation_differs"])
+            counts["active_separation"] += int(pair["both_active_separation_witnessed"])
+            counts["coexistence"] += int(pair["coexistence_witnessed"])
+        counts.update("conditional:" + p["support"] for p in results["conditional"])
+        counts["pairs_with_conditional_conflict"] += int(any(
+            p["minimal_conflicts"] for p in results["conditional"]))
+    for item in row["readings"]:
+        counts[item["status"]] += 1
+        if item["status"] == "candidate":
+            counts["operator:"+row["operator"]] += 1
+            counts["split:"+str(row["split"])] += 1
+            counts["graphs"] += 1
+            counts["graph_nodes"] += len(item["graph"]["snapshot"]["nodes"])
+            counts["graph_edges"] += len(item["graph"]["snapshot"]["edges"])
+
+
+def project_definitions(directory, crosswalk, routes, definitions, *, inventory_sha256,
+                        crosswalk_sha256, routes_sha256, definitions_sha256, out):
+    """Generate full-release candidate graphs and alternative-specific syntax."""
+    from . import corpus_definition_adapter_v2 as adapter, legal_relational_contrast as contrast
+    from . import legal_source_definition_bridge_v2 as bridge, legal_family_routes as families
+    from ..parsers import description_logic as dl
+
+    pins = dict(inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256,
+                routes_sha256=routes_sha256, definitions_sha256=definitions_sha256)
+    manifest = u.open_inventory(directory, manifest_sha256=inventory_sha256)
+    out.mkdir(parents=True, exist_ok=False)
+    stream = definition_inputs(directory, crosswalk, routes, definitions, **pins)
+    counts, members = Counter(), []
+    groups = groupby(stream, key=lambda pair: pair[0].member)
+    source = json.loads((definitions/"manifest.json").read_bytes())
+    require(sha(wire(source)) == definitions_sha256, "definition manifest mismatch")
+    for m in source["members"]:
+        name = m["member"]
+        rows = ()
+        if m["counts"].get("occurrences", 0):
+            key, rows = next(groups, (None, ()))
+            require(key == name, "missing projection shard")
+        path, local = out/(name+".jsonl"), Counter()
+        with path.open("xb") as output:
+            for ctx, rec in rows:
+                row = _project_one(ctx, manifest, rec)
+                _count(row, local)
+                output.write(wire(row))
+        require(local["occurrences"] == m["counts"].get("occurrences", 0)
+                and local["requested"] == m["counts"].get("readings", 0), "shard projection coverage")
+        counts.update(local)
+        members.append({"member": name, "counts": local, "sha256": file_sha(path)})
+    require(next(groups, None) is None and counts["requested"] == source["counts"]["readings"]
+            and counts["occurrences"] == source["counts"]["occurrences"], "projection coverage")
+    result = {"schema": PROJECTION, **pins, "archive": manifest["archive_sha256"], "members": members,
+              "counts": counts, "producer_sha256": file_sha(Path(__file__)),
+              "dependencies": {module.__name__: file_sha(Path(module.__file__))
+                               for module in (u, context, bridge, contrast, families, dl)},
+              "graph_dependencies": adapter.producer_pins(),
+              "scope": "One arbitrary witness. Opaque and component predicates freely interpreted."
+                       " Signed outcomes on synthetic body assignments are sensitivity checks only.",
+              **_LIMITS}
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+BUILD = "legal-uslm-definition-lake/v1"
+
+
+def projection_rows(graphs, *, graphs_sha256):
+    """Validate ordered shards and one-to-one reading, graph and comparison coverage."""
+    raw = (graphs/"manifest.json").read_bytes()
+    require(sha(raw) == graphs_sha256, "graph manifest pin")
+    meta = json.loads(raw)
+    require(raw == wire(meta) and meta["schema"] == PROJECTION and all(meta[k] is False for k in _LIMITS)
+            and tuple(e["member"] for e in meta["members"]) == u.member_names(), "foreign projection")
+    total = Counter()
+    for item in meta["members"]:
+        local, seen = Counter(), set()
+        with (graphs/(item["member"]+".jsonl")).open("rb") as source:
+            require(hashlib.file_digest(source, "sha256").hexdigest() == item["sha256"], "changed graph shard")
+            source.seek(0)
+            for raw in source:
+                row = json.loads(raw)
+                require(raw == wire(row) and row["member"] == item["member"] and row["id"] not in seen
+                        and all(row[k] is False for k in _LIMITS), "changed graph source")
+                seen.add(row["id"])
+                _count(row, local)
+                yield row
+        require(dict(local) == item["counts"], "incomplete local graph counts")
+        total.update(local)
+    require(dict(total) == meta["counts"], "incomplete graph counts")
+
+
+_WITNESS = """
+namespace LegalNativeAstPreservation
+
+def membership (names : List String) : Interpretation Unit Unit where
+  agent := fun _ => ()
+  cognitive := fun _ _ _ _ => False
+  constant := fun _ => ()
+  function := fun _ _ => ()
+  atom := fun name _ _ => names.contains name = true
+  modal := fun _ _ _ _ _ => False
+  frame := fun _ _ _ => False
+  frameScalar := fun _ _ => ()
+  member := fun _ _ => False
+  subclass := fun _ _ => False
+
+end LegalNativeAstPreservation
+"""
+
+
+def _antecedent(node):
+    """One ordered Boolean expression, using only scoped SHA-based concept IDs."""
+    if node["node_type"] == "Predicate":
+        require(re.fullmatch(r"D[a-f0-9]{64}", node["name"]), "unsafe atom name")
+        return 'i.atom "' + node["name"] + '" [x] t'
+    if node["node_type"] == "UnaryFormula":
+        require(node["operator"]["value"] == "¬", "expected negation")
+        return "¬ (" + _antecedent(node["formula"]) + ")"
+    op = node["operator"]["value"]
+    require(node["node_type"] == "BinaryFormula" and op in ("∧", "∨"), "atom or binary phrase required")
+    return "(" + _antecedent(node["left"]) + " " + op + " " + _antecedent(node["right"]) + ")"
+
+
+def _preservation(projection, toolchain):
+    """Keep the complete existing three-obligation instance, add conditional uses."""
+    from . import legal_native_ast_preservation as owner, legal_family_routes as routes
+
+    fol, tdfol = projection["fol"], projection["tdfol"]
+    recovered = reconstruct(projection)
+    require(wire(routes.prepare_native_fragment(family="tdfol", formula=fol["formula"],
+            expected_ast=fol["native_ast"])) == wire(tdfol) and tdfol["lean_body"] == fol["lean_body"],
+            "stale TDFOL or changed shared body")
+    raw = wire(fol)
+    prepared = owner.prepare_native_ast_preservation(raw, expected_fragment_file_sha256=sha(raw),
+                                                     toolchain=toolchain)
+    manifest, files = json.loads(prepared.manifest_json), dict(prepared.files)
+    prelude, semantics, instance, root = manifest["expected_modules"]
+    require(root == owner.PROJECT_ROOT and instance.startswith(root+".Instance"), "instance namespace")
+    shared = {m.replace(".", "/")+".lean": files[m.replace(".", "/")+".lean"] for m in (prelude, semantics)}
+    body = files[instance.replace(".", "/")+".lean"]
+    require(body.startswith("import "+semantics+"\nnamespace "+instance+"\n"), "unexpected instance imports")
+    source = body.partition("\n")[2]
+    theorem_names = list(manifest["theorems"])
+    expr = fol["native_ast"]["formula"]
+    left, right = _antecedent(expr["left"]), _antecedent(expr["right"])
+    uses = [("apply_body", left, right, "h x hx")]
+    if recovered["operator"] == "equivalence":
+        uses = [("apply_body", right, left, "(h x).mpr hx"),
+                ("unfold_head", left, right, "(h x).mp hx")]
+    source += "\nnamespace " + instance + "\n"
+    for label, premise, consequence, proof in uses:
+        source += (f"theorem {label} {{Entity Agent : Type}} (i : Interpretation Entity Agent) (t : Nat)\n"
+                   f"    (h : formula_0 i t) (x : Entity) (hx : {premise}) : {consequence} :=\n"
+                   f"  {proof}\n#print axioms {label}\n")
+        theorem_names.append(instance + "." + label)
+    source += "end " + instance + "\n"
+    return shared, source, {"instance": instance, "theorems": theorem_names,
+        "preparation_sha256": owner.preparation_sha256(prepared), "fol_sha256": sha(raw),
+        "tdfol_sha256": sha(wire(tdfol)), "operator": recovered["operator"]}
+
+
+def _contrast_proofs(row, instances):
+    """Prove witnesses in the original emitted formulas, with the same interpretation."""
+    comparison = row["comparison"]
+    require(len(instances) == 2 and len(comparison["pairs"]) == 1
+            and len(set(instances)) == 2, "expected two distinct hypotheses")
+    best = {}
+    # Find an active witness whenever possible, retain inactive cases with
+    # explicit status. The Lean theorem certifies values, not activation flags.
+    for obs in comparison["observations"]:
+        outcome = tuple(obs["values"])
+        if outcome not in best or sum(obs["active"]) > sum(best[outcome]["active"]):
+            best[outcome] = obs
+    namespace = "LegalNativeAstPreservation.Compare" + sha(wire([row["id"], *instances]))
+    lines, witnesses = ["namespace " + namespace], []
+    for (a, b), obs in sorted(best.items()):
+        label = "case" + str(int(a)) + str(int(b))
+        names = [n for i, n in enumerate(comparison["classes"]) if int(obs["case"]) & (1 << i)]
+        require(all(re.fullmatch(r"D[a-f0-9]{64}", n) for n in names), "foreign witness symbol")
+        args = "(membership " + json.dumps(names) + ") 0"
+        terms = [("" if flag else "¬ ") + name + ".formula_0 " + args
+                 for name, flag in zip(instances, (a, b), strict=True)]
+        lines.extend([f"theorem {label} : ({terms[0]}) ∧ ({terms[1]}) := by", "  constructor"])
+        for flag in (a, b):
+            if flag:
+                lines.extend(["  · intro x", "    cases x", "    unfold membership", "    decide"])
+            else:
+                lines.extend(["  · intro h", "    have obs := h ()", "    revert obs",
+                              "    unfold membership", "    decide"])
+        lines.append("#print axioms " + label)
+        witnesses.append({"theorem": namespace+"."+label, "positive_memberships": names, **obs})
+    lines.append("end "+namespace)
+    return "\n".join(lines) + "\n", witnesses
+
+
+def _projection_replay(ctx, record, row, *, manifest):
+    """Only source-regenerated syntax may reach the native tool."""
+    require(record["id"] == row["id"] and row["hypothesis_sha256"] == sha(wire(record))
+            and row["frame"] == record["frame"] and row["operator"] == record["operator"]
+            and row["split"] == record["source_join"].get("split") and row["gaps"] == record["gaps"]
+            and list(record["readings"]) == [p["name"] for p in row["readings"]], "projection identity mismatch")
+    for reading in row["readings"]:
+        rebuilt = lower_reading(ctx, record, reading["name"])
+        require(wire(rebuilt) == wire({k: v for k, v in reading.items() if k != "graph"}), "changed reading")
+        if reading["status"] == "candidate":
+            require(wire(reading["graph"]) == wire(candidate_graph(ctx, manifest, record, rebuilt)),
+                    "changed graph content")
+        else:
+            require("graph" not in reading, "unexpected graph on unsupported reading")
+    require(wire(compare_readings(row["readings"])) == wire(row["comparison"]), "changed comparison")
+
+
+def _prepare_project(rows, toolchain, *, batch_size=80):
+    """Pack the preserved instances into two import chains to bound concurrent compilers."""
+    from . import legal_pilot_lake as pilot
+    from . import legal_native_ast_preservation as owner
+
+    require(type(batch_size) is int and 1 <= batch_size <= 100, "invalid module bound")
+    files, instances, paths, shared = {}, {}, {}, {}
+    roots, chunks, index = ["LegalNativeAstPreservation.Semantics"]*2, [], []
+    n, needs = 0, set()
+
+    def finish():
+        nonlocal n
+        module = f"USCode.Definitions{n:04d}"
+        path = module.replace(".", "/") + ".lean"
+        imports = {roots[n % 2]} | needs
+        text = "".join("import " + m + "\n" for m in sorted(imports)) + "\n".join(chunks)
+        needs.clear()
+        require(not pilot._REFUSED.search(text) and len(text.encode()) <= 1 << 20, "unsupported Lean module")
+        files[path] = text
+        chunks.clear()
+        roots[n % 2] = module
+        n += 1
+
+    for row in rows:
+        good = [p for p in row["readings"] if p["status"] == "candidate"]
+        if not good:
+            continue
+        if len(chunks) >= batch_size:
+            finish()
+        path = f"USCode/Definitions{n:04d}.lean"
+        binding = {"id": row["id"], "hypothesis_sha256": row["hypothesis_sha256"],
+                   "readings": [], "witnesses": []}
+        for reading in good:
+            pieces, code, entry = _preservation(reading, toolchain)
+            if not shared:
+                shared = pieces
+            require(shared == pieces, "shared semantics drift")
+            key = entry["instance"]
+            if key not in instances:
+                instances[key] = {**entry, "module_path": path}
+                chunks.append(code)
+                for name in entry["theorems"]:
+                    require(name not in paths, "duplicate theorem")
+                    paths[name] = path
+            else:
+                require(instances[key]["fol_sha256"] == entry["fol_sha256"], "instance collision")
+            binding["readings"].append({"name": reading["name"], "instance": key,
+                                        "graph_cid": reading["graph"]["snapshot"]["record_cid"]})
+        if len(good) == 2:
+            pair = [item["instance"] for item in binding["readings"]]
+            for key in pair:
+                previous = instances[key]["module_path"]
+                if previous != path:
+                    needs.add(previous.removesuffix(".lean").replace("/", "."))
+            code, witnesses = _contrast_proofs(row, pair)
+            chunks.append(code)
+            binding["witnesses"] = witnesses
+            for w in witnesses:
+                require(w["theorem"] not in paths, "duplicate witness")
+                paths[w["theorem"]] = path
+        index.append(binding)
+    require(index and shared, "empty corpus")
+    if chunks:
+        finish()
+    files.update(shared)
+    files["LegalNativeAstPreservation/Semantics.lean"] += _WITNESS
+    files["USCode.lean"] = "".join(f"import {m}\n" for m in dict.fromkeys(roots))
+    files["lakefile.toml"] = ('name = "uscode"\nversion = "0.1.0"\n\n[[lean_lib]]\n'
+                             'name = "legal"\nroots = ["USCode", "' + owner.PROJECT_ROOT + '.Prelude", "'
+                             + owner.PROJECT_ROOT + '.Semantics"]\n')
+    files["lean-toolchain"] = toolchain + "\n"
+    require(len(files) < 360 and sum(len(s.encode()) for s in files.values()) < 64 << 20
+            and all(not pilot._REFUSED.search(v) for k, v in files.items() if k.endswith(".lean")),
+            "definition project bounds")
+    return files, paths, {"bindings": index, "instances": instances}
+
+
+def _build_files(files, paths, *, lake_executable, toolchain, out):
+    from . import legal_pilot_lake as pilot, legal_corpus_lake as corpus
+    from ..backends import process
+
+    executable, binaries, versions = pilot._installed_toolchain(lake_executable, toolchain)
+    command = (str(executable), "build", "legal")
+    project = out / "project"
+    project.mkdir()
+    sources = {}
+    for name, value in files.items():
+        path = project / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(value.encode())
+        sources[name] = sha(value.encode())
+    obj = {".lake/build/lib/lean/"+name[:-5]+".olean": name for name in files if name.endswith(".lean")}
+    result = process.BoundedToolRunner().run(process.ToolRunRequest(
+        argv=command, input_files=files, output_paths=tuple([*files, *obj]),
+        owned_process_observation=True, environment={"ELAN_TOOLCHAIN": toolchain, "LEAN_NUM_THREADS": "1"},
+        limits=process.ToolRunLimits(timeout_seconds=2400, cpu_seconds=2400, resident_memory_bytes=6 << 30,
+               max_output_bytes=24 << 20, max_input_bytes=64 << 20, max_workspace_bytes=3 << 30,
+               max_output_files=740)))
+    observed = result.to_dict()
+    observed.pop("output_files", None)
+    (out/"process.json").write_bytes(wire(observed))
+    dependencies, problems, clean = corpus._empty_axiom_observations(
+        result.stdout, result.stderr, list(paths), source_overrides=paths)
+    unchanged = all(file_sha(Path(k)) == v for k, v in binaries.items())
+    artifacts = {}
+    for name in obj:
+        value = result.output_files.get(name)
+        if value:
+            path = out / "compiled" / name.removeprefix(".lake/build/lib/lean/")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(value)
+            require(file_sha(path) == sha(value), "compiled object readback failed")
+            artifacts[name] = sha(value)
+    match = all(file_sha(project/k) == v and result.output_files.get(k) == files[k].encode()
+                for k, v in sources.items())
+    passed = bool(clean and match and unchanged and result.ok and result.pid
+                  and result.returncode == 0 and result.workspace_cleaned
+                  and result.runtime is process.ToolRuntime.NATIVE and result.native_lifecycle.cleanup_confirmed
+                  and tuple(result.command) == command and not result.output_truncated and not result.error
+                  and not result.workspace_limit_exceeded and set(artifacts) == set(obj))
+    return {"passed": passed, "binaries": binaries, "binary_match": unchanged, "probes": versions,
+            "sources": sources, "sources_unchanged": match, "objects": artifacts, "modules": len(obj),
+            "axiom_reports": len(dependencies), "diagnostics": problems, "expected": len(paths),
+            "process_sha256": file_sha(out/"process.json")}
+
+
+def build_definitions(directory, crosswalk, routes, definitions, graphs, *, inventory_sha256,
+                      crosswalk_sha256, routes_sha256, definitions_sha256, graphs_sha256,
+                      lake_executable, toolchain, out):
+    """Build one importable library. Never accept an unbound or truncated graph set."""
+    pins = dict(inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256,
+                routes_sha256=routes_sha256, definitions_sha256=definitions_sha256)
+    raw = (graphs/"manifest.json").read_bytes()
+    require(sha(raw) == graphs_sha256 and all(json.loads(raw)[k] == v for k, v in pins.items()),
+            "projection input mismatch")
+    out.mkdir(parents=True, exist_ok=False)
+
+    manifest = u.open_inventory(directory, manifest_sha256=inventory_sha256)
+
+    def rows():
+        candidates = definition_inputs(directory, crosswalk, routes, definitions, **pins)
+        for (ctx, record), row in zip(candidates, projection_rows(graphs, graphs_sha256=graphs_sha256), strict=True):
+            _projection_replay(ctx, record, row, manifest=manifest)
+            yield row
+
+    files, paths, index = _prepare_project(rows(), toolchain)
+    counts = json.loads(raw)["counts"]
+    require(len(index["bindings"]) == counts["with_projection"] and
+            sum(len(b["readings"]) for b in index["bindings"]) == counts["candidate"],
+            "incomplete Lean reading population")
+    (out/"index.json").write_bytes(wire(index))
+    (out/"theorems.json").write_bytes(wire(paths))
+    check = _build_files(files, paths, lake_executable=lake_executable, toolchain=toolchain, out=out)
+    summary = {"schema": BUILD, **pins, "graphs_sha256": graphs_sha256, "producer_sha256": file_sha(Path(__file__)),
+               "toolchain": toolchain, "projection_counts": counts, "distinct_instances": len(index["instances"]),
+               "index_sha256": sha(wire(index)), "theorems_sha256": sha(wire(paths)),
+               "preservation_obligations": len(index["instances"])*3,
+               "conditional_uses": sum(len(e["theorems"])-3 for e in index["instances"].values()),
+               "contrast_obligations": sum(len(b["witnesses"]) for b in index["bindings"]),
+               "scope": "Shared syntax, denotation and conditional uses under arbitrary interpretations."
+                        " Concrete one-object comparisons are existential witnesses. No meaning selected.",
+               **check, **_LIMITS}
+    require(file_sha(out/"index.json") == summary["index_sha256"]
+            and file_sha(out/"theorems.json") == summary["theorems_sha256"], "changed theorem bindings")
+    (out/"receipt.json").write_bytes(wire(summary))
+    return summary
+
+
+def _argument_body(node, facts, positive=True):
+    """Construct a proof of a propositional body or its negation from a single support.
+
+    Positive conjunctions and negative disjunctions need both children.
+    An unused child is never added to an explanation.
+    """
+    if node["node_type"] == "Predicate":
+        return facts.get((node["name"], positive))
+    op = node["operator"]["value"]
+    require(op in ("∧", "∨"), "unknown body connective")
+    a, b = (_argument_body(node[slot], facts, positive) for slot in ("left", "right"))
+    if positive and op == "∧":
+        return f"(And.intro {a} {b})" if a and b else None
+    if positive:
+        return f"(Or.inl {a})" if a else f"(Or.inr {b})" if b else None
+    if op == "∨":
+        return f"(fun h => Or.elim h {a} {b})" if a and b else None
+    return f"(fun h => {a} h.1)" if a else f"(fun h => {b} h.2)" if b else None
+
+
+def _support_theorems(projection, instance, positive, atoms):
+    """Prove the consequence generically and witness satisfiability separately."""
+    require(re.fullmatch(r"LegalNativeAstPreservation\.Instance[a-f0-9]{64}", instance), "unbound instance")
+    operator = reconstruct(projection)["operator"]
+    head = projection["occurrences"][0]["symbol"]
+    facts = dict(atoms)
+    require(facts and len(facts) == len(atoms) and head not in facts and
+            all(re.fullmatch(r"D[a-f0-9]{64}", a) and type(b) is bool and a in projection["symbols"]
+                for a, b in atoms), "invalid support set")
+    positive_body = positive if operator == "equivalence" else True
+    require(operator == "equivalence" or positive == (operator == "inclusion"), "invalid implication direction")
+    selectors = {atom: "a"+str(k) for k, atom in enumerate(atoms)}
+    expr = projection["fol"]["native_ast"]["formula"]
+    body = expr["right"] if operator == "equivalence" else expr["left"]
+    proof = _argument_body(body, selectors, positive_body)
+    require(proof and not any(_argument_body(body, {k: v for k, v in selectors.items() if k != skip},
+                positive_body) for skip in selectors), "missing or nonminimal support")
+    def claim(sym, bit, value):
+        return ("" if bit else "¬ ") + f'i.atom "{sym}" [{value}] t'
+    key = sha(wire([instance, positive, atoms]))
+    namespace = "LegalNativeAstPreservation.Argument"+key
+    lines = ["namespace "+namespace,
+             "theorem conclude {E A : Type} (i : Interpretation E A) (t : Nat)",
+             f"    (rule : {instance}.formula_0 i t) (x : E)"]
+    lines.extend(f"    ({var} : {claim(sym, bit, 'x')})" for (sym, bit), var in selectors.items())
+    lines.append("    : "+claim(head, positive, "x")+" :=")
+    if positive_body:
+        lines.append(f"  {instance}.apply_body i t rule x {proof}")
+    else:
+        # Annotate the intermediate body to provide types for negative projections.
+        lines.extend(["  fun yes =>",
+                      f"    have away : ¬ ({_antecedent(body)}) := {proof}",
+                      f"    away ({instance}.unfold_head i t rule x yes)"])
+    lines.append("#print axioms conclude")
+    names = sorted([name for name, value in [*atoms, (head, positive)] if value])
+    # Check the whole rule with a unit-domain interpretation, avoiding an
+    # argument that follows only because the assumptions have no model.
+    terms = [claim(a, b, "()") for a, b in [*atoms, (head, positive)]]
+    lines.extend(["theorem inhabited :",
+                  "    let i := membership "+json.dumps(names),
+                  "    let t := 0",
+                  f"    {instance}.formula_0 i t ∧ (" + ") ∧ (".join(terms)+") := by",
+                  "  dsimp only", "  constructor", "  · intro x", "    cases x",
+                  "    unfold membership", "    decide", "  · unfold membership", "    decide",
+                  "#print axioms inhabited", "end "+namespace])
+    return {"argument": namespace, "instance": instance, "positive": positive, "head": head,
+            "premises": atoms, "witness": names}, "\n".join(lines)+"\n"
+
+
+def _support_checks(identity, alternatives, comparison, emit, counts):
+    """Link subset-minimal arguments to the exact conditional rules in a built library."""
+    require(len(alternatives) == 2 and list(alternatives) == comparison["alternatives"],
+            "pair labels replaced")
+    head, = {p["occurrences"][0]["symbol"] for p, _ in alternatives.values()}
+    require(len({s["scope_key"] for p, _ in alternatives.values() for s in p["symbols"].values()}) == 1,
+            "different scope assumptions")
+    rows = []
+    for n, case in enumerate(comparison["conditional"]):
+        require(n == case["index"], "missing argument case")
+        positive, negative = [], []
+        for sign, side, refs in [(True, "positive_arguments", positive), (False, "negative_arguments", negative)]:
+            for argument in case[side]:
+                label, *assumptions = argument
+                projection, instance = alternatives[label]
+                atoms = []
+                for fact in assumptions:
+                    data = case["facts"][fact]
+                    atoms.append((data[1], True) if data[0] == "atom" else (data[1][1], False))
+                record, code = _support_theorems(projection, instance, sign, sorted(atoms))
+                require(record["head"] == head, "different conclusion")
+                emit(record["argument"], record, code, ("conclude", "inhabited"))
+                refs.append((argument, record))
+                counts["support_links"] += 1
+        conflicts = []
+        for core in case["minimal_conflicts"]:
+            combo = next(((p, q) for a, p in positive for b, q in negative if set(a+b) == set(core)), None)
+            require(combo and case["support"] == "both" and not case["joint_models"],
+                    "conflict without opposing arguments")
+            p, q = combo
+            premises = sorted(set(p["premises"]+q["premises"]))
+            require(len(dict(premises)) == len(premises) and p["instance"] != q["instance"],
+                    "inconsistent facts or repeated statement")
+            # Derive False only inside these two competing hypotheses. No
+            # consequence of this local refutation enters another frame.
+            name = "LegalNativeAstPreservation.Incompatible"+sha(wire([p["argument"], q["argument"]]))
+            facts = {fact: "a"+str(i) for i, fact in enumerate(premises)}
+            lines = ["namespace "+name,
+                     "theorem incompatible {E A : Type} (i : Interpretation E A) (t : Nat)",
+                     f'    (left : {p["instance"]}.formula_0 i t)',
+                     f'    (right : {q["instance"]}.formula_0 i t) (x : E)']
+            for (sym, bit), var in facts.items():
+                expr = ("" if bit else "¬ ")+f'i.atom "{sym}" [x] t'
+                lines.append(f"    ({var} : {expr})")
+            def use(r, which):
+                return f'({r["argument"]}.conclude i t {which} x '+" ".join(facts[a] for a in r["premises"])+")"
+            lines += ["    : False :=", "  "+use(q, "right")+" "+use(p, "left"),
+                      "#print axioms incompatible", "end "+name]
+            emit(name, {"positive": p["argument"], "negative": q["argument"], "premises": premises},
+                 "\n".join(lines)+"\n", ("incompatible",))
+            conflicts.append([core, name])
+            counts["conflict_links"] += 1
+        require(bool(conflicts) == (case["support"] == "both") == (case["joint_models"] == 0) and
+                bool(positive) == (case["support"] in ("both", "positive_only")) and
+                bool(negative) == (case["support"] in ("both", "negative_only")), "changed support status")
+        counts["case:"+case["support"]] += 1
+        rows.append({"case": n, "support": case["support"], "conflicts": conflicts,
+                     "arguments": [[a, r["argument"]] for a, r in positive+negative]})
+    require(len(rows) == 1 << (len(comparison["classes"])-1), "incomplete cases")
+    return {"id": identity, "comparison_sha256": sha(wire(comparison)), "head": head, "rows": rows,
+            "alternatives": {key: instance for key, (_, instance) in alternatives.items()}}
+
+
+def _argument_project(graphs, graphs_sha256, library_index, pairs):
+    from . import legal_pilot_lake as pilot
+
+    counts = Counter()
+    required = {tuple(p[slot]) for p in pairs for slot in ("first", "second")}
+    retained, checks, emitted, chunks, paths = {}, [], {}, [], {}
+    def emit(namespace, record, text, labels):
+        if namespace in emitted:
+            require(emitted[namespace] == record, "argument digest clash")
+            return
+        require(not pilot._REFUSED.search(text), "unsupported Lean argument")
+        chunks.append(text)
+        emitted[namespace] = record
+        counts["unique_"+labels[0]] += 1
+        for label in labels:
+            paths[namespace+"."+label] = "USCodeArguments.lean"
+
+    bindings = iter(library_index["bindings"])
+    for g in projection_rows(graphs, graphs_sha256=graphs_sha256):
+        good = [p for p in g["readings"] if p["status"] == "candidate"]
+        if not good:
+            continue
+        binding = next(bindings, None)
+        require(binding and binding["id"] == g["id"] and binding["hypothesis_sha256"] == g["hypothesis_sha256"],
+                "different library binding")
+        alternatives = {}
+        for p, slot in zip(good, binding["readings"], strict=True):
+            key, name = slot["instance"], p["name"]
+            require(slot["name"] == name and slot["graph_cid"] == p["graph"]["snapshot"]["record_cid"]
+                    and library_index["instances"][key]["fol_sha256"] == sha(wire(p["fol"])),
+                    "changed native instance")
+            alternatives[name] = p, key
+            if (g["id"], name) in required:
+                retained[g["id"], name] = p, key
+        if len(alternatives) == 2:
+            checks.append(_support_checks(g["id"], alternatives, g["comparison"], emit, counts))
+            counts["within_clause"] += 1
+    require(next(bindings, None) is None and set(retained) == required, "incomplete bindings")
+    for pair in pairs:
+        candidates = {}
+        for slot in ("first", "second"):
+            p, instance = retained[tuple(pair[slot])]
+            require(p["graph"]["snapshot"]["record_cid"] == pair[slot+"_cid"] and
+                    {s["scope_key"] for s in p["symbols"].values()} == {pair["frame"]}, "wrong comparison")
+            candidates[slot] = dict(p, name=slot), instance
+        if pair["identical_formulas"]:
+            require(candidates["first"][1] == candidates["second"][1] and pair["comparison"] is None,
+                    "invalid identity")
+            counts["identical_pair"] += 1
+            continue
+        expected = compare_readings([p for p, _ in candidates.values()])
+        require(wire(expected) == wire(pair["comparison"]), "pair comparison differs")
+        checks.append(_support_checks(pair["id"], candidates, expected, emit, counts))
+        counts["between_clauses"] += 1
+    source = "import USCode\n"+"".join(chunks)
+    require(checks and paths and len(source.encode()) < 32 << 20, "empty or oversized argument project")
+    return source, paths, {"checks": checks, "index": emitted, "counts": counts}
+
+
+def _library_inputs(library, receipt, binaries):
+    """Read an explicitly pinned, trusted, locally built Lean library into private staging.
+
+    Lean objects are executable inputs. A digest does not make downloaded
+    objects trustworthy. Use the output of the local definition-lake command.
+    """
+    from . import legal_corpus_lake as corpus
+
+    require(receipt["passed"] is True and receipt["binary_match"] and receipt["sources_unchanged"]
+            and receipt["binaries"] == binaries and receipt["diagnostics"] == []
+            and receipt["expected"] == receipt["axiom_reports"] > 0, "incomplete native receipt")
+    raw = (library/"process.json").read_bytes()
+    require(sha(raw) == receipt["process_sha256"], "changed library process")
+    observed = json.loads(raw)
+    raw = (library/"theorems.json").read_bytes()
+    require(sha(raw) == receipt["theorems_sha256"], "changed library path table")
+    paths = json.loads(raw)
+    reports, _, clean = corpus._empty_axiom_observations(observed["stdout"], observed["stderr"],
+                                                          list(paths), source_overrides=paths)
+    require(clean and len(reports) == receipt["expected"] and observed["returncode"] == 0
+            and not observed["output_truncated"] and observed["workspace_cleaned"], "library reports changed")
+    prefix = ".lake/build/lib/lean/"
+    objects = {prefix+k[:-5]+".olean" for k in receipt["sources"] if k.endswith(".lean")}
+    require(len(objects) == receipt["modules"] and set(receipt["objects"]) == objects
+            and prefix+"USCode.olean" in objects, "missing compiled module")
+    inputs = {}
+    for key, digest in receipt["sources"].items():
+        require(re.fullmatch(r"(?:USCode(?:/Definitions[0-9]{4})?\.lean|"
+                             r"LegalNativeAstPreservation/(?:Semantics|Prelude)\.lean|"
+                             r"lakefile\.toml|lean-toolchain)", key) and
+                file_sha(library/"project"/key) == digest, "changed library source")
+    for obj in sorted(objects):
+        name = obj.removeprefix(prefix)
+        path = library/"compiled"/name
+        require(path.resolve(strict=True).is_relative_to(library.resolve(strict=True)), "foreign object path")
+        value = path.read_bytes()
+        require(sha(value) == receipt["objects"][obj], "changed compiled module")
+        inputs["compiled/"+name] = value
+    return inputs
+
+
+def _import_local(inputs, source, paths, *, executable, binaries, module, out):
+    """Direct native consumer. Verify every declaration and the imported object closure."""
+    from . import legal_pilot_lake as pilot, legal_corpus_lake as corpus
+    from ..backends import process
+
+    require(re.fullmatch(r"USCode[A-Za-z0-9]+", module) and source.startswith("import USCode\n")
+            and not pilot._REFUSED.search(source) and paths, "unsafe import profile")
+    main, obj = module+".lean", module+".olean"
+    (out/main).write_bytes(source.encode())
+    (out/"theorems.json").write_bytes(wire(paths))
+    command = (str(executable), main, "-o", obj)
+    request = process.ToolRunRequest(argv=command, input_files={main: source, **inputs},
+                output_paths=(main, obj), owned_process_observation=True,
+                environment={"LEAN_PATH": "compiled", "LEAN_NUM_THREADS": "1"},
+                limits=process.ToolRunLimits(timeout_seconds=2400, cpu_seconds=2400, resident_memory_bytes=6 << 30,
+                        max_input_bytes=1 << 30, max_workspace_bytes=3 << 30, max_output_bytes=128 << 20))
+    result = process.BoundedToolRunner().run(request)
+    obs = result.to_dict()
+    obs.pop("output_files", None)
+    (out/"process.json").write_bytes(wire(obs))
+    reports, errors, clean = corpus._empty_axiom_observations(result.stdout, result.stderr, list(paths),
+                                                              source_overrides=paths)
+    generated = result.output_files.get(obj)
+    if generated and not result.output_truncated:
+        (out/obj).write_bytes(generated)
+    same = result.output_files.get(main) == source.encode() == (out/main).read_bytes()
+    same_tool = all(file_sha(Path(k)) == v for k, v in binaries.items()) and str(executable) in binaries
+    require(file_sha(out/"theorems.json") == sha(wire(paths)), "changed theorem inventory")
+    passed = bool(clean and same and generated and not result.output_truncated and file_sha(out/obj) == sha(generated)
+                  and same_tool and result.ok and result.pid and result.returncode == 0 and result.workspace_cleaned
+                  and tuple(result.command) == command and not result.output_truncated and not result.error
+                  and not result.workspace_limit_exceeded)
+    return {"passed": passed, "binaries": binaries, "binary_match": same_tool, "source_match": same,
+            "compiled": {obj: sha(generated)} if passed else {}, "module": module,
+            "source_sha256": sha(source.encode()), "theorems_sha256": sha(wire(paths)),
+            "imported_objects": len(inputs), "process_sha256": file_sha(out/"process.json"),
+            "expected": len(paths), "axiom_reports": len(reports), "diagnostics": errors,
+            "native_seconds": obs["elapsed_seconds"]}
+
+
+def local_library(library, library_sha256, *, graphs_sha256, lake_executable, toolchain):
+    from . import legal_pilot_lake as pilot
+
+    require(file_sha(library/"receipt.json") == library_sha256, "expected pinned library")
+    raw = (library/"receipt.json").read_bytes()
+    receipt = json.loads(raw)
+    require(sha(raw) == library_sha256 and receipt["schema"] == BUILD and receipt["toolchain"] == toolchain
+            and receipt["graphs_sha256"] == graphs_sha256 and all(receipt[k] is False for k in _LIMITS),
+            "wrong local library scope")
+    raw = (library/"index.json").read_bytes()
+    require(sha(raw) == receipt["index_sha256"], "changed library index")
+    executable, binaries, _ = pilot._installed_toolchain(lake_executable, toolchain)
+    inputs = _library_inputs(library, receipt, binaries)
+    return receipt, json.loads(raw), inputs, executable.with_name("lean")
+
+
+def build_arguments(graphs, library, navigation, *, graphs_sha256, library_sha256, navigation_sha256,
+                    lake_executable, toolchain, out):
+    """Use only the locally compiled library and source-bound graph comparisons."""
+    from . import corpus_index as lookup
+    receipt, index, inputs, executable = local_library(library, library_sha256,
+            graphs_sha256=graphs_sha256, lake_executable=lake_executable, toolchain=toolchain)
+    raw = (navigation/"manifest.json").read_bytes()
+    require(sha(raw) == navigation_sha256, "changed navigation index")
+    nav = json.loads(raw)
+    require(nav["schema"] == lookup._USLM_INDEX and all(nav[k] is False for k in lookup._USLM_LIMITS)
+            and all(nav[k] == receipt[k] for k in ("inventory_sha256", "definitions_sha256", "graphs_sha256")),
+            "unrelated navigation assumptions")
+    raw = (navigation/"comparisons.jsonl").read_bytes()
+    require(sha(raw) == nav["files"]["comparisons.jsonl"], "changed evidence for coincident clauses")
+    pairs = list(map(json.loads, raw.splitlines()))
+    require(len(pairs) == len({p["id"] for p in pairs}) == nav["counts"].get("clause_pairs", 0)
+            and all(p["joint_applicability_established"] is False for p in pairs), "clause pairs differ")
+    source, paths, records = _argument_project(graphs, graphs_sha256, index, pairs)
+    out.mkdir(parents=True, exist_ok=False)
+    (out/"arguments.json").write_bytes(wire(records))
+    check = _import_local(inputs, source, paths, executable=executable, binaries=receipt["binaries"],
+                           module="USCodeArguments", out=out)
+    require(file_sha(out/"arguments.json") == sha(wire(records)), "argument evidence changed")
+    result = {"schema": "legal-uslm-definition-arguments/v1", "graphs_sha256": graphs_sha256,
+              "library_sha256": library_sha256, "navigation_sha256": navigation_sha256,
+              "arguments_sha256": sha(wire(records)), "toolchain": toolchain,
+              "counts": records["counts"], "producer_sha256": file_sha(Path(__file__)),
+              "scope": "Minimal local supports with separate satisfying examples. Incompatibility is"
+                       " conditional on both readings and stated facts. No facts or applicability asserted.",
+              **check, **_LIMITS}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result

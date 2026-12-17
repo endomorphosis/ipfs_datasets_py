@@ -308,8 +308,12 @@ def release_main(argv: list[str]) -> int:
     audit.add_argument("--sha256", required=True)
     align = commands.add_parser("align", help="match using the existing frozen source census")
     pairs = commands.add_parser("pairs", help="prepare split-isolated self-supervised syntax pairs")
-    pairs.add_argument("--routes", type=Path, required=True)
-    pairs.add_argument("--routes-sha256", required=True)
+    definitions = commands.add_parser("definitions", help="scope the quoted definition candidates")
+    graphs = commands.add_parser("definition-graphs", help="project quoted definitions and compare readings")
+    dlake = commands.add_parser("definition-lake", help="build the shared definition and contrast corpus")
+    for command in (pairs, definitions, graphs, dlake):
+        command.add_argument("--routes", type=Path, required=True)
+        command.add_argument("--routes-sha256", required=True)
     fit = commands.add_parser("fit", help="train the existing small LegalIR bidirectional copy model")
     fit.add_argument("--pairs", type=Path, required=True)
     fit.add_argument("--pairs-sha256", required=True)
@@ -331,13 +335,25 @@ def release_main(argv: list[str]) -> int:
     project.add_argument("--split", choices=("train", "validation"), required=True)
     project.add_argument("--lake", type=Path, required=True)
     project.add_argument("--toolchain", required=True)
-    for command in (feedback, policy, project):
+    checked = commands.add_parser("fit-feedback", help="matched TRAIN-only proof feedback and weight blend")
+    checked.add_argument("--evidence", type=Path, required=True)
+    checked.add_argument("--evidence-sha256", required=True)
+    checked.add_argument("--epochs", type=int, default=20)
+    checked.add_argument("--seed", type=int, default=1729)
+    frozen = commands.add_parser("evaluate-frozen", help="one locked checkpoint across reserved cohorts")
+    frozen.add_argument("--lake", type=Path, required=True)
+    frozen.add_argument("--toolchain", required=True)
+    frozen.add_argument("--evidence", type=Path, required=True)
+    frozen.add_argument("--evidence-sha256", required=True)
+    frozen.add_argument("--fitted", type=Path, required=True)
+    frozen.add_argument("--fitted-sha256", required=True)
+    for command in (feedback, policy, project, checked, frozen):
         command.add_argument("--pairs", type=Path, required=True)
         command.add_argument("--pairs-sha256", required=True)
         command.add_argument("--parent-report", type=Path, required=True)
         command.add_argument("--parent-sha256", required=True)
         command.add_argument("--out", type=Path, required=True)
-    for command in (align, pairs, fit, feedback, policy, project):
+    for command in (align, pairs, fit, feedback, policy, project, checked, frozen):
         command.add_argument("--corpus", type=Path, required=True)
         command.add_argument("--source-census", type=Path, required=True)
         command.add_argument("--source-sha256", required=True)
@@ -347,10 +363,10 @@ def release_main(argv: list[str]) -> int:
     contrast = commands.add_parser("contrast", help="check alternative readings and countermodels")
     contrast.add_argument("--lake", type=Path, required=True)
     contrast.add_argument("--toolchain", required=True)
-    for command in (route, contrast, pairs):
+    for command in (route, contrast, pairs, definitions, graphs, dlake):
         command.add_argument("--crosswalk", type=Path, required=True)
         command.add_argument("--crosswalk-sha256", required=True)
-    for command in (audit, align, route, contrast, pairs):
+    for command in (audit, align, route, contrast, pairs, definitions, graphs, dlake):
         command.add_argument("--inventory", type=Path, required=True)
         command.add_argument("--inventory-sha256", required=True)
         command.add_argument("--out", type=Path, required=True)
@@ -360,6 +376,25 @@ def release_main(argv: list[str]) -> int:
     classify.add_argument("--lake", type=Path, required=True)
     classify.add_argument("--toolchain", required=True)
     classify.add_argument("--out", type=Path, required=True)
+    for command in (graphs, dlake):
+        command.add_argument("--definitions", type=Path, required=True)
+        command.add_argument("--definitions-sha256", required=True)
+    dlake.add_argument("--graphs", type=Path, required=True)
+    dlake.add_argument("--graphs-sha256", required=True)
+    dlake.add_argument("--lake", type=Path, required=True)
+    dlake.add_argument("--toolchain", required=True)
+    navigation = commands.add_parser("definition-index", help="trace terms, addresses and competing frames")
+    for field in ("inventory", "definitions", "graphs"):
+        navigation.add_argument("--"+field, type=Path, required=True)
+        navigation.add_argument("--"+field+"-sha256", required=True)
+    navigation.add_argument("--out", type=Path, required=True)
+    arguments = commands.add_parser("definition-arguments", help="derive supports from local Lean library only")
+    for field in ("graphs", "library", "navigation"):
+        arguments.add_argument("--"+field, type=Path, required=True)
+        arguments.add_argument("--"+field+"-sha256", required=True)
+    arguments.add_argument("--lake", type=Path, required=True)
+    arguments.add_argument("--toolchain", required=True)
+    arguments.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -413,6 +448,16 @@ def release_main(argv: list[str]) -> int:
                                   "theorems": len(result["dependencies"]), "passed": result["passed"],
                                   "errors": result["diagnostics"]}))
                 return 0 if result["passed"] else 1
+        if args.command == "definitions":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=3500,
+                                        child_process_slots=0, timeout=180):
+                result = uscode_definitions.candidates(args.inventory, args.crosswalk, args.routes,
+                    inventory_sha256=args.inventory_sha256, crosswalk_sha256=args.crosswalk_sha256,
+                    routes_sha256=args.routes_sha256, out=args.out)
+                print(json.dumps({"manifest_sha256": uslm.file_sha(args.out/"manifest.json"),
+                                  "counts": result["counts"]}))
+                return 0
         if args.command == "pairs":
             from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
             with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=4096,
@@ -454,9 +499,9 @@ def release_main(argv: list[str]) -> int:
                       "updates": result.get("updates", result.get("steps")), "seconds": result["seconds"],
                       "validation": result["arms"]["validation"]["counts"]}))
                 return 0
-        if args.command in ("feedback", "proof-policy", "project"):
+        if args.command in ("feedback", "proof-policy", "project", "fit-feedback", "evaluate-frozen"):
             from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
-            native = args.command in ("feedback", "project")
+            native = args.command in ("feedback", "project", "evaluate-frozen")
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN if native else ResourceLane.TRAINER,
                     cpu_slots=2 if native else 1, memory_mb=4096, child_process_slots=2 if native else 0,
                     timeout=180) as lease:
@@ -466,6 +511,23 @@ def release_main(argv: list[str]) -> int:
                     inventory_sha256=args.source_sha256, partition_sha256=args.partitions_sha256)
                 options = dict(manifest_sha256=args.pairs_sha256, partitions=partitions,
                     out=args.out, report_path=args.parent_report, report_sha256=args.parent_sha256)
+                if args.command == "evaluate-frozen":
+                    result = feedback.evaluate_frozen(args.pairs, **options, evidence=args.evidence,
+                             evidence_sha256=args.evidence_sha256, fitted=args.fitted,
+                             fitted_sha256=args.fitted_sha256, lake_executable=args.lake,
+                             toolchain=args.toolchain, lease=lease)
+                    print(json.dumps({"sha256": uslm.file_sha(args.out/"report.json"),
+                          "selected": result["selected"], "proofs": {k: v["proofs"]
+                          for k, v in result["results"].items()}}))
+                    return 0 if all(v["compiled"] == v["proofs"].get("exact", 0)
+                                    for v in result["results"].values()) else 1
+                if args.command == "fit-feedback":
+                    result = feedback.train_matched(args.pairs, **options, evidence=args.evidence,
+                             evidence_sha256=args.evidence_sha256, epochs=args.epochs, seed=args.seed)
+                    print(json.dumps({"report_sha256": uslm.file_sha(args.out/"report.json"),
+                         "selected": result["selected"], "both_exact": {name: arm["validation"]["counts"]["both_exact"]
+                         for name, arm in result["arms"].items()}}))
+                    return 0
                 if args.command == "project":
                     result = feedback.development_projections(args.pairs, **options, split=args.split,
                                     lake_executable=args.lake, toolchain=args.toolchain)
@@ -492,6 +554,49 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"receipt_sha256": uslm.file_sha(args.out/"receipt.json"),
                                   "theorems": len(result["dependencies"]), "passed": result["passed"],
                                   "errors": result["diagnostics"][:3]}))
+                return 0 if result["passed"] else 1
+        if args.command == "definition-graphs":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=4096,
+                                        child_process_slots=0, timeout=90):
+                result = uscode_definitions.project_definitions(
+                    args.inventory, args.crosswalk, args.routes, args.definitions,
+                    inventory_sha256=args.inventory_sha256, crosswalk_sha256=args.crosswalk_sha256,
+                    routes_sha256=args.routes_sha256, definitions_sha256=args.definitions_sha256, out=args.out)
+            print(json.dumps(result["counts"], sort_keys=True))
+            return 0
+        if args.command == "definition-lake":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=3, memory_mb=8400,
+                                        child_process_slots=4, timeout=90):
+                result = uscode_definitions.build_definitions(
+                    args.inventory, args.crosswalk, args.routes, args.definitions, args.graphs,
+                    inventory_sha256=args.inventory_sha256, crosswalk_sha256=args.crosswalk_sha256,
+                    routes_sha256=args.routes_sha256, definitions_sha256=args.definitions_sha256,
+                    graphs_sha256=args.graphs_sha256, lake_executable=args.lake, toolchain=args.toolchain,
+                    out=args.out)
+            print(json.dumps({k: result[k] for k in ("passed", "modules", "expected", "axiom_reports",
+                  "distinct_instances", "preservation_obligations", "conditional_uses",
+                  "contrast_obligations")}, sort_keys=True))
+            return 0 if result["passed"] else 1
+        if args.command == "definition-index":
+            from ipfs_datasets_py.logic.autoformal import corpus_index
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=4096,
+                                        child_process_slots=0, timeout=180):
+                result = corpus_index.build_uslm_index(args.inventory, args.definitions, args.graphs,
+                         inventory_sha256=args.inventory_sha256, definitions_sha256=args.definitions_sha256,
+                         graphs_sha256=args.graphs_sha256, out=args.out)
+                print(json.dumps({"sha256": uslm.file_sha(args.out/"manifest.json"), "counts": result["counts"]}))
+                return 0
+        if args.command == "definition-arguments":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=9000,
+                                         child_process_slots=2, timeout=90):
+                result = defs.build_arguments(args.graphs, args.library, args.navigation,
+                     graphs_sha256=args.graphs_sha256, library_sha256=args.library_sha256,
+                     navigation_sha256=args.navigation_sha256, lake_executable=args.lake,
+                     toolchain=args.toolchain, out=args.out)
+                print(json.dumps({k: result[k] for k in ("passed", "expected", "axiom_reports", "counts")}))
                 return 0 if result["passed"] else 1
     raise ValueError("unknown release command")
 

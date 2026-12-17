@@ -1,5 +1,564 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "definitions": {
+    "families": [
+      "UnaryFOL",
+      "TDFOL (shared fragment)",
+      "description logic (finite)",
+      "Lean 4"
+    ],
+    "observations": {
+      "definitions-02": {
+        "blocks": 692662,
+        "exact_labels": 20328,
+        "gap:additional_context": 7914,
+        "gap:annotated_body": 7505,
+        "gap:condition_exception_time_or_reference": 12230,
+        "gap:cross_reference_or_other_cue": 3491,
+        "gap:empty_or_reflexive": 2,
+        "gap:incomplete_boundary": 2258,
+        "gap:inner_operator": 5213,
+        "gap:multiple_definition_cues": 682,
+        "gap:open_or_complex_body": 17970,
+        "gap:structural_fragment": 10190,
+        "gap:unmodeled_prefix": 4501,
+        "lookup_keys": 19886,
+        "multiple_readings": 1092,
+        "normalized_key_collisions": 431,
+        "occurrences": 38183,
+        "operator:None": 3491,
+        "operator:equivalence": 30792,
+        "operator:exclusion": 906,
+        "operator:inclusion": 2994,
+        "readings": 9818,
+        "repeated_across_frames": 4567,
+        "routed_definition_units": 47042,
+        "routed_without_quoted_head": 10562,
+        "scope:literal_scope_hypothesis": 27938,
+        "scope:missing_scope_referent": 95,
+        "scope:multiple_scope_candidates": 400,
+        "scope:qualified_scope": 5466,
+        "scope:undetermined": 4284,
+        "with_readings": 8726
+      },
+      "definition-graphs-02": {
+        "activation_differs": 138,
+        "active_separation": 951,
+        "candidate": 9815,
+        "coexistence": 1089,
+        "conditional:both": 3804,
+        "conditional:negative_only": 2108,
+        "conditional:neither": 240,
+        "conditional:positive_only": 2560,
+        "graph_edges": 149403,
+        "graph_nodes": 99239,
+        "graphs": 9815,
+        "jointly_satisfiable": 8726,
+        "native_dl_checks": 65396,
+        "no_reading": 29457,
+        "occurrences": 38183,
+        "operator:equivalence": 8572,
+        "operator:exclusion": 188,
+        "operator:inclusion": 1055,
+        "pairs": 1089,
+        "pairs_with_conditional_conflict": 951,
+        "requested": 9818,
+        "split:None": 30,
+        "split:canary": 449,
+        "split:holdout": 519,
+        "split:train": 7946,
+        "split:validation": 871,
+        "unsupported_reflexive_component": 3,
+        "with_projection": 8726
+      },
+      "definition-lake-01": {
+        "passed": true,
+        "toolchain": "leanprover/lean4:v4.34.1",
+        "distinct_instances": 9814,
+        "conditional_uses": 18386,
+        "preservation_obligations": 29442,
+        "contrast_obligations": 4356,
+        "expected": 52184,
+        "axiom_reports": 52184,
+        "modules": 139,
+        "sources_unchanged": true,
+        "binary_match": true,
+        "binaries": {
+          "/home/barberb/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake": "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
+          "/home/barberb/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lean": "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085"
+        },
+        "producer_sha256": "60c1ee21f2c8d6b5eb8a5589e264fb316a5d6aed2e483ee73ecc8afdc9d3ebed"
+      }
+    },
+    "pins": {
+      "definitions-02/manifest.json": "af90a4a366227801a197aec5b7211511ade135fa00e93827a6b3f14a05f7c6ad",
+      "definition-graphs-02/manifest.json": "14f934a4fa07c64f0f54686c0960c607ce76d5f921881de5decdac2fa3916242",
+      "definition-lake-01/receipt.json": "7c2839f779f8b8f8c1624b9e86f6253c89aecfefc908cf1c8bd2e6da79282dba",
+      "definition-lake-01/index.json": "b34a0ede4ffe68c27d77c880f5e40bee5631df38dcdfe15970525731763bd419",
+      "definition-lake-01/theorems.json": "f7b922b89434ac6b2d3ce66caeab09af732b995cc81c3e953e8e217ee1528d10",
+      "definition-lake-01/process.json": "945d55a8b45ed542f0774dc7ff6b5815723eadf37d0180fa047c3bb9653da709"
+    },
+    "preserved_attempts": {
+      "definitions-01": "Empty appendix exposed an unhandled absent block count.",
+      "definition-graphs-01": "Unlinked records have no split. No placeholder split was assigned."
+    },
+    "independent_review_required": false,
+    "meaning_selected": false,
+    "applicability_verified": false,
+    "scope": "Quoted definitions and hypothetical memberships. No population estimate of statutory truth or inconsistency.",
+    "navigation": {
+      "directory": "definition-index-01",
+      "pin": "cab125b450d0317bd277c88b0169ec4a1ca49a21054263bb4e47ee399c66d292",
+      "counts": {
+        "blocks": 692662,
+        "clause_active_separation": 42,
+        "clause_conditional_conflict": 42,
+        "clause_identical": 1,
+        "clause_pairs": 46,
+        "clause_unconditional_inconsistency": 0,
+        "cyclic_components": 4626,
+        "cyclic_heads": 4959,
+        "excluded:empty_key": 1,
+        "excluded:scope": 10245,
+        "heads": 38183,
+        "linked_blocks": 263484,
+        "lookup:ambiguous": 573,
+        "lookup:heads": 27937,
+        "lookup:multiple_spellings": 2,
+        "lookup:resolved": 26646,
+        "mention:all_projected": 174133,
+        "mention:ambiguous": 15894,
+        "mention:case_variant_only": 19435,
+        "mention:multiple_frames": 8633,
+        "mention:resolved": 445048,
+        "mention:some_projection": 180296,
+        "mentions": 469575,
+        "possible_dependencies": 22214,
+        "reference:missing_local_target": 1776,
+        "reference:multiple_targets": 42,
+        "reference:outside_usc": 4902,
+        "reference:unique_address": 88714,
+        "reference_blocks": 75340,
+        "references": 95434,
+        "term_blocks": 214592
+      },
+      "files": {
+        "blocks.jsonl": "8dc7d68220fb6700941ba204c0064670781c4e48cd039a0911a1a2bf9bbd6b74",
+        "comparisons.jsonl": "c4858923d0a3a448e71ae8d5b1f5099ce0cd244a838b0fa1378ae171cdaaee59",
+        "definitions.jsonl": "2b63d0d99c32e5ba45eabac358d34938e234e07d6583c8525b44ff11a34c83ad",
+        "dependencies.json": "dffcf5afe4a046f7a9dc07b6480260321a60071837949dc0ebe97dc65a4ef6b8",
+        "labels.jsonl": "78143bb29ffe3ae90a2f820bec564d40f0eb8e7123ba07d245df5d71f8ba46d0"
+      }
+    },
+    "failed_import": {
+      "attempt": "definition-arguments-01",
+      "receipt_sha256": "8d529a422f962230e8c6ff302ba42831189438976c6e90aac2306feb3f19d2f1",
+      "process_sha256": "68b2e65fd79d7b946653273d86a5021cbceeb7eb9f5a984aa6f705bafcf9bdd4",
+      "source_sha256": "53572dd458f4005f622870da6fcecb89877f2231718a4a6fe5677ae35261123a",
+      "theorems_sha256": "b60d5f77447fe19f122917186dd89896c2a1193476928883f64bc10cd5ac78b6",
+      "passed": false,
+      "returncode": 0,
+      "truncated": true,
+      "size": 25165824,
+      "axiom_reports": 13297,
+      "duration": 828.3954265010543
+    }
+  },
+  "matched_update": {
+    "report_sha256": "e69739bc1034636066fbe395e1985ddb8faeabe1f0676448aee1648586d76ab5",
+    "selected": "matched",
+    "arms": {
+      "blend": {
+        "weights_sha256": "bf5e76fd9cfc96ee94fbeae6ea07e2546fca6d80f3d9f9bc7c167f1c60f21d84",
+        "checkpoint_sha256": "a504bf14d7cc608cfd0977c72febddbfa5b79021360e5a249a72c3e9664b90fd",
+        "feedback": {
+          "updates": 0
+        },
+        "validation": {
+          "both_exact": 7,
+          "examples": 8,
+          "encode_exact": 7,
+          "decode_exact": 8,
+          "through_prose_exact": 7,
+          "through_lean_exact": 7,
+          "force_and_full_arguments_bound": 7
+        },
+        "nats_per_token": {
+          "decode": 0.07075460255146027,
+          "encode": 0.05783475935459137
+        },
+        "train": {
+          "both_exact": 76,
+          "examples": 76,
+          "encode_exact": 76,
+          "decode_exact": 76,
+          "through_prose_exact": 76,
+          "through_lean_exact": 76,
+          "force_and_full_arguments_bound": 76
+        },
+        "validation_no_copy": {
+          "both_exact": 0,
+          "examples": 8,
+          "encode_exact": 0,
+          "decode_exact": 0,
+          "through_prose_exact": 0,
+          "through_lean_exact": 0,
+          "force_and_full_arguments_bound": 0
+        },
+        "validation_zero_head": {
+          "both_exact": 0,
+          "examples": 8,
+          "encode_exact": 0,
+          "decode_exact": 0,
+          "through_prose_exact": 0,
+          "through_lean_exact": 0,
+          "force_and_full_arguments_bound": 0
+        }
+      },
+      "checked": {
+        "weights_sha256": "f03859d55de696203646b1fa5109d1e8a48e53ae25c482d9dd69239e38739852",
+        "checkpoint_sha256": "c3f0fd0062244060b019aa7c4dbb494e834dc564dbb1dd508ee1e587ca436691",
+        "feedback": {
+          "final": {
+            "choice_probability_by_control": [
+              0.9925121170909781,
+              0.8139976255203548
+            ],
+            "comparisons": 152,
+            "correctly_ranked": 152,
+            "mean_margin_by_control": [
+              6.059828049258182,
+              1.5426711949862932
+            ],
+            "mean_reward": 0.9032548697371232
+          },
+          "initial": {
+            "choice_probability_by_control": [
+              0.969283692930874,
+              0.6495755746176368
+            ],
+            "comparisons": 152,
+            "correctly_ranked": 152,
+            "mean_margin_by_control": [
+              3.978940891592126,
+              0.6221020660902324
+            ],
+            "mean_reward": 0.8094296361270704
+          },
+          "schedule_sha256": "acc3be8abfad53a500aba75f627d900d6f897a2fe143bb45c717ba094edf764b",
+          "seconds": 2.946685511036776,
+          "updates": 80
+        },
+        "validation": {
+          "both_exact": 7,
+          "examples": 8,
+          "encode_exact": 7,
+          "decode_exact": 8,
+          "through_prose_exact": 7,
+          "through_lean_exact": 7,
+          "force_and_full_arguments_bound": 7
+        },
+        "nats_per_token": {
+          "decode": 0.07149189710617065,
+          "encode": 0.05813116207718849
+        },
+        "train": {
+          "both_exact": 75,
+          "examples": 76,
+          "encode_exact": 75,
+          "decode_exact": 76,
+          "through_prose_exact": 75,
+          "through_lean_exact": 75,
+          "force_and_full_arguments_bound": 75
+        },
+        "validation_no_copy": {
+          "both_exact": 0,
+          "examples": 8,
+          "encode_exact": 0,
+          "decode_exact": 0,
+          "through_prose_exact": 0,
+          "through_lean_exact": 0,
+          "force_and_full_arguments_bound": 0
+        },
+        "validation_zero_head": {
+          "both_exact": 0,
+          "examples": 8,
+          "encode_exact": 0,
+          "decode_exact": 0,
+          "through_prose_exact": 0,
+          "through_lean_exact": 0,
+          "force_and_full_arguments_bound": 0
+        }
+      },
+      "matched": {
+        "weights_sha256": "4627478dbf566ad85e773e5743bf6597ba841203cddcf0cf3a2c6d699cf43c2c",
+        "checkpoint_sha256": "3de1823b043c9e5945797fb134bdf10fdae6a12e475dbeb5010fff360a620549",
+        "feedback": {
+          "final": {
+            "choice_probability_by_control": [
+              0.9727531451927988,
+              0.6525638605418959
+            ],
+            "comparisons": 152,
+            "correctly_ranked": 152,
+            "mean_margin_by_control": [
+              4.144008614515004,
+              0.6356996337049886
+            ],
+            "mean_reward": 0.8126585075729772
+          },
+          "initial": {
+            "choice_probability_by_control": [
+              0.969283692930874,
+              0.6495755746176368
+            ],
+            "comparisons": 152,
+            "correctly_ranked": 152,
+            "mean_margin_by_control": [
+              3.978940891592126,
+              0.6221020660902324
+            ],
+            "mean_reward": 0.8094296361270704
+          },
+          "schedule_sha256": "acc3be8abfad53a500aba75f627d900d6f897a2fe143bb45c717ba094edf764b",
+          "seconds": 3.3499145980458707,
+          "updates": 80
+        },
+        "validation": {
+          "both_exact": 8,
+          "examples": 8,
+          "encode_exact": 8,
+          "decode_exact": 8,
+          "through_prose_exact": 8,
+          "through_lean_exact": 8,
+          "force_and_full_arguments_bound": 8
+        },
+        "nats_per_token": {
+          "decode": 0.07069593667984009,
+          "encode": 0.05041447654366493
+        },
+        "train": {
+          "both_exact": 76,
+          "examples": 76,
+          "encode_exact": 76,
+          "decode_exact": 76,
+          "through_prose_exact": 76,
+          "through_lean_exact": 76,
+          "force_and_full_arguments_bound": 76
+        },
+        "validation_no_copy": {
+          "both_exact": 0,
+          "examples": 8,
+          "encode_exact": 0,
+          "decode_exact": 0,
+          "through_prose_exact": 0,
+          "through_lean_exact": 0,
+          "force_and_full_arguments_bound": 0
+        },
+        "validation_zero_head": {
+          "both_exact": 0,
+          "examples": 8,
+          "encode_exact": 0,
+          "decode_exact": 0,
+          "through_prose_exact": 0,
+          "through_lean_exact": 0,
+          "force_and_full_arguments_bound": 0
+        }
+      },
+      "parent": {
+        "weights_sha256": "27db4be9a8c5afd987d6dd65289b8b000c56931443161b0155c041057eb0b50d",
+        "checkpoint_sha256": "6734d2b840bd65ad0b0d12c4ef452e05f0d726fa0dfefac33f826ac919159957",
+        "feedback": {},
+        "validation": {
+          "both_exact": 7,
+          "examples": 8,
+          "encode_exact": 7,
+          "decode_exact": 8,
+          "through_prose_exact": 7,
+          "through_lean_exact": 7,
+          "force_and_full_arguments_bound": 7
+        },
+        "nats_per_token": {
+          "decode": 0.07891871780157089,
+          "encode": 0.05777847394347191
+        },
+        "train": {
+          "both_exact": 76,
+          "examples": 76,
+          "encode_exact": 76,
+          "decode_exact": 76,
+          "through_prose_exact": 76,
+          "through_lean_exact": 76,
+          "force_and_full_arguments_bound": 76
+        },
+        "validation_no_copy": {
+          "both_exact": 0,
+          "examples": 8,
+          "encode_exact": 0,
+          "decode_exact": 0,
+          "through_prose_exact": 0,
+          "through_lean_exact": 0,
+          "force_and_full_arguments_bound": 0
+        },
+        "validation_zero_head": {
+          "both_exact": 0,
+          "examples": 8,
+          "encode_exact": 0,
+          "decode_exact": 0,
+          "through_prose_exact": 0,
+          "through_lean_exact": 0,
+          "force_and_full_arguments_bound": 0
+        }
+      }
+    },
+    "design_sha256": "56d7416283e7a9753579ecd18f36b15ab34685a193f8902f859515d1ef35fdee",
+    "evidence": "9b5461a914445ee4730d2bfa3e72376ee481bd2f7ec6fca18fb2efd785805475"
+  },
+  "locked_evaluation": {
+    "directory": "evaluate-frozen-01",
+    "sha256": "260f6e367287d59ff4721439b229f9540effb063fd60e2b66aa08b1971769410",
+    "selected": "matched",
+    "lock": "9ac420a61130047a3dfbc2aeee8459cf68e53d58aecd63614261b74958bf4997",
+    "results": {
+      "canary": {
+        "proofs": {
+          "enrolled": 3,
+          "exact": 2,
+          "mismatch": 1,
+          "native:accepted": 4,
+          "native:rejected": 2
+        },
+        "compiled": 2,
+        "families": [
+          "deontic_fol",
+          "tdfol",
+          "dcec"
+        ],
+        "loss": {
+          "decode": {
+            "nats_per_token": 0.45233505964279175,
+            "tokens": 43,
+            "unavailable_target_types_summed_by_example": 0
+          },
+          "encode": {
+            "nats_per_token": 0.3050396740436554,
+            "tokens": 58,
+            "unavailable_target_types_summed_by_example": 0
+          }
+        },
+        "counts": {
+          "action_exact": 3,
+          "actor_exact": 3,
+          "both_exact": 2,
+          "decode_exact": 2,
+          "encode_exact": 2,
+          "modality_exact": 3,
+          "mode:O": 1,
+          "mode:P": 2,
+          "mode_exact:O": 1,
+          "mode_exact:P": 2,
+          "object_exact": 2,
+          "through_lean_exact": 2,
+          "through_prose_exact": 2
+        },
+        "files": {
+          "families/projection.json": "a9c98e759b50fc99a3bdc8658a93bcc77586e4bf7f5067324d07234d02d0c43b",
+          "predictions.json": "68e374ef68cbef24ee4cc47936a4948fbbf058edcb1dfe04d25ab26a5e8d84ed",
+          "proofs.json": "9dbebda94a1e1fab66babcfc758a9c5739cba7bd6770a727aba9f8b00a6b0898"
+        }
+      },
+      "holdout": {
+        "proofs": {
+          "enrolled": 3,
+          "exact": 3,
+          "native:accepted": 6
+        },
+        "compiled": 3,
+        "families": [
+          "deontic_fol",
+          "tdfol",
+          "dcec"
+        ],
+        "loss": {
+          "decode": {
+            "nats_per_token": 0.08299749344587326,
+            "tokens": 38,
+            "unavailable_target_types_summed_by_example": 0
+          },
+          "encode": {
+            "nats_per_token": 0.05585053190588951,
+            "tokens": 53,
+            "unavailable_target_types_summed_by_example": 0
+          }
+        },
+        "counts": {
+          "action_exact": 3,
+          "actor_exact": 3,
+          "both_exact": 3,
+          "decode_exact": 3,
+          "encode_exact": 3,
+          "modality_exact": 3,
+          "mode:O": 2,
+          "mode:P": 1,
+          "mode_exact:O": 2,
+          "mode_exact:P": 1,
+          "object_exact": 3,
+          "through_lean_exact": 3,
+          "through_prose_exact": 3
+        },
+        "files": {
+          "families/projection.json": "d2c0fa1e7a9e0ff69b7867e98d7eb947bf94300a0352fe1edf04a82c0bd47e57",
+          "predictions.json": "b4a698669e97b8ad7077c9d44069346c06f70b2673d3616d123163dfa9e7b649",
+          "proofs.json": "7095ef4ec2e5381550f8c1be5eca105abd65f5c992f6bd9273d2d2c07ac15be1"
+        }
+      },
+      "validation": {
+        "proofs": {
+          "enrolled": 8,
+          "exact": 8,
+          "native:accepted": 16
+        },
+        "compiled": 8,
+        "families": [
+          "deontic_fol",
+          "tdfol",
+          "dcec"
+        ],
+        "loss": {
+          "decode": {
+            "nats_per_token": 0.07069593667984009,
+            "tokens": 92,
+            "unavailable_target_types_summed_by_example": 0
+          },
+          "encode": {
+            "nats_per_token": 0.05041447654366493,
+            "tokens": 132,
+            "unavailable_target_types_summed_by_example": 0
+          }
+        },
+        "counts": {
+          "action_exact": 8,
+          "actor_exact": 8,
+          "both_exact": 8,
+          "decode_exact": 8,
+          "encode_exact": 8,
+          "modality_exact": 8,
+          "mode:O": 5,
+          "mode:P": 3,
+          "mode_exact:O": 5,
+          "mode_exact:P": 3,
+          "object_exact": 8,
+          "through_lean_exact": 8,
+          "through_prose_exact": 8
+        },
+        "files": {
+          "families/projection.json": "8c733d1bb5300a0c1fa9588c2dab63cfe27c466db44d32f7641d4edad787a5ce",
+          "predictions.json": "5ead7e2ad1d1942a40c3032ba2ce8ac17b97252f470b36a4d6a37156d904631b",
+          "proofs.json": "9850a1ab04f6f28f269dd6e7c4bba5e4e93120098c740482e8baee4ee4d6b73b"
+        }
+      }
+    }
+  },
   "classification": {
     "directory": "classification-02",
     "source": "illustrative synthetic assumptions",
@@ -178,7 +737,9 @@
     "meaning_selected": false,
     "semantic_gold": false,
     "provider_calls": 0,
-    "holdout_evaluated": false,
+    "initial_round_trip_holdout_evaluated": false,
+    "holdout_evaluated": true,
+    "holdout_profile": "evaluate-frozen-01 only, after matched update selection",
     "weak_targets": "controlled full-input compiler, one atom per literal role, source-neighbor restrictions",
     "limits": "Symbolic syntax, finite interpretations and conditional transport. No adjudication, authenticity, temporal applicability, closed statute or all-family equivalence."
   },

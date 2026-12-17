@@ -35,6 +35,38 @@ reinstating each removed premise separately. All reported empty axiom
 dependencies. Lean checks the generated Boolean fragment. It does not
 certify the natural-language mapping or completeness of the generator.
 
+## Scoped definitions
+
+Use only a **locally built, trusted** Lean library. Object files are executable
+inputs. The hashes verify identity. They do not make arbitrary imports safe.
+
+1. `definitions` preserves occurrences, excluded heads, literal cues, inherited
+   frames, character and UTF-8 ranges and unsupported structures. Unresolved
+   frames are isolated. A normalized lookup key never merges meanings.
+2. `definition-graphs` replays these bindings. An atomic predicate keeps its
+   full wording. A simple “and” or “or” can introduce a second parse. “Means”
+   proposes equivalence. “Includes” proposes one implication. “Does not include”
+   proposes exclusion. All implications are conditional. Cross-references
+   remain open. Each retained formula round-trips to its source phrases.
+3. `definition-lake` builds an importable `USCode` module. Its index separates
+   repeated occurrences from shared formal instances. Each instance has
+   native value, closure, denotation and application proofs. Equivalences also
+   support unfolding. For pairs, one-object models demonstrate which joint
+   truth values are possible. These small models do not establish applicability.
+4. `definition-index` links USLM references by exact address and whole
+   spellings inside explicit enclosing scope candidates. Ambiguities, spelling
+   variants and multiple enclosing frames are retained. A mention following a
+   single definition cue nominates a possible dependency including self-links.
+   Inspect `labels.jsonl`, `definitions.jsonl`, `blocks.jsonl`, `dependencies.json`
+   and `comparisons.jsonl`. Cycles can come from ordinary word repetitions.
+5. `definition-arguments` imports the original formulas from that same local
+   build and derives each distinct minimal argument plus a concrete model
+   satisfying it. A contradiction proof must refer to both opposing arguments
+   under the same facts. These proofs concern one object at one instant.
+   A claim about real-world membership or governing scope remains open.
+   The index links repeated case occurrences to shared theorems. No global
+   contradiction is inferred and no remedies are applied automatically.
+
 ## Whole U.S. Code release and self-supervised experiments
 
 The command below uses the same repository checkout, source lease, resource
@@ -97,6 +129,15 @@ join=("${inv[@]}" --crosswalk "$OUT/crosswalk" --crosswalk-sha256 "$(file_pin "$
 "${usc[@]}" contrast "${join[@]}" "${native[@]}" --out "$OUT/contrasts"
 "${usc[@]}" route "${join[@]}" --out "$OUT/routes"
 routes=("${join[@]}" --routes "$OUT/routes" --routes-sha256 "$(file_pin "$OUT/routes/manifest.json")")
+"${usc[@]}" definitions "${routes[@]}" --out "$OUT/definitions"
+defs=(--definitions "$OUT/definitions" --definitions-sha256 "$(file_pin "$OUT/definitions/manifest.json")")
+"${usc[@]}" definition-graphs "${routes[@]}" "${defs[@]}" --out "$OUT/graphs"
+graphs=(--graphs "$OUT/graphs" --graphs-sha256 "$(file_pin "$OUT/graphs/manifest.json")")
+"${usc[@]}" definition-lake "${routes[@]}" "${defs[@]}" "${graphs[@]}" "${native[@]}" --out "$OUT/library"
+lib=(--library "$OUT/library" --library-sha256 "$(file_pin "$OUT/library/receipt.json")")
+"${usc[@]}" definition-index "${inv[@]}" "${defs[@]}" "${graphs[@]}" --out "$OUT/index"
+nav=(--navigation "$OUT/index" --navigation-sha256 "$(file_pin "$OUT/index/manifest.json")")
+"${usc[@]}" definition-arguments "${graphs[@]}" "${lib[@]}" "${nav[@]}" "${native[@]}" --out "$OUT/arguments"
 "${usc[@]}" pairs "${routes[@]}" "${hf[@]}" --out "$OUT/pairs"
 pairs=("${hf[@]}" --pairs "$OUT/pairs" --pairs-sha256 "$(file_pin "$OUT/pairs/manifest.json")")
 "${usc[@]}" fit "${pairs[@]}" --hidden 64 --out "$OUT/base"
@@ -112,6 +153,10 @@ for s in train validation; do
 done
 "${usc[@]}" proof-policy "${pairs[@]}" "${parent[@]}" --evidence "$OUT/proofs-train" \
   --evidence-sha256 "$(file_pin "$OUT/proofs-train/evidence.json")" --out "$OUT/policy"
+ev=(--evidence "$OUT/proofs-train" --evidence-sha256 "$(file_pin "$OUT/proofs-train/evidence.json")")
+"${usc[@]}" fit-feedback "${pairs[@]}" "${parent[@]}" "${ev[@]}" --out "$OUT/matched"
+"${usc[@]}" evaluate-frozen "${pairs[@]}" "${parent[@]}" "${ev[@]}" "${native[@]}" \
+  --fitted "$OUT/matched" --fitted-sha256 "$(file_pin "$OUT/matched/report.json")" --out "$OUT/frozen"
 ```
 
 Keep the initial input pins and the resulting run pins outside any files being

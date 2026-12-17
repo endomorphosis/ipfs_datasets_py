@@ -545,3 +545,242 @@ def development_projections(directory, *, report_path, report_sha256, manifest_s
         "split": split, "cohort": manifest_sha256, "projection": file_sha(out/"projection.json"),
         "producer": file_sha(Path(__file__)), "holdout_read": False, **pairs._LIMITS}))
     return summary
+
+
+def _fit_choices(train, observations):
+    """Rerank only two controlled fidelity corruptions under a single fixed reading."""
+    require(len(train) == len(observations) and len(train) > 0, "incomplete comparison population")
+    result = []
+    for r, (row, scores, controls) in zip(train, observations, strict=True):
+        require(row == r and r["split"] == "train" and set(scores) == set(STRATEGIES)
+                and all(0 < scores[k] <= 1 for k in STRATEGIES)
+                and controls == [_flip(row["term"], key) for key in ("duplicate", "modal")],
+                "unbound rejection or incomplete proofs")
+        # Recipe length can only rank two proofs of exactly one proposition.
+        # Translation gets a binary reward for both proofs of the same fixed
+        # reading succeeding, paired with each checked failed control.
+        result.append({"id": row["id"]+"/encode", "target": row["term"],
+                       "rejected": controls, "reward": 1.0})
+    return result
+
+
+def _summary(metrics):
+    return {k: v for k, v in metrics.items() if k != "rows"}
+
+
+def _select(arms):
+    """Development selection before protected evaluation. No recipe or legal preference."""
+    def score(name):
+        arm = arms[name]
+        training = arm["train"]["counts"]
+        valid = arm["validation"]
+        scores = valid["counts"]
+        # Require retained training fidelity. Break ties by raw NLL across
+        # both directions. Earlier arm wins an exact tie, favoring the parent.
+        require(all(side["nats_per_token"] is not None for side in valid["teacher_forced"].values()),
+                "unknown evaluation vocabulary")
+        return (training["both_exact"], scores["both_exact"], scores["force_and_full_arguments_bound"],
+                scores["through_prose_exact"] + scores["through_lean_exact"],
+                -sum(side["nats_per_token"] for side in valid["teacher_forced"].values()))
+    order = ("parent", "matched", "checked", "blend")
+    require(set(arms) == set(order), "missing matched arm")
+    return max(order, key=score)
+
+
+def train_matched(directory, *, out, epochs=20, seed=1729, **options):
+    """Consume a complete, replayed TRAIN roster once. Retain controls and the parent."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+    import torch
+    require(torch.get_num_threads() == 1, "select one CPU thread for the matched run")
+    out.mkdir(parents=True, exist_ok=False)
+    observations, runtime = replay(directory, **options)
+    train = pairs.read_pairs(directory, manifest_sha256=options["manifest_sha256"],
+              partitions=options["partitions"], split="train", operation="training")
+    parent, _ = pairs.reopen_model(options["report_path"], options["report_sha256"],
+                                  cohort_sha256=options["manifest_sha256"], train=train)
+    choices = _fit_choices(train, observations)
+    inputs = pairs.training_pairs(train, variant=parent["variant"])
+    args = dict(parent_descriptor=parent["checkpoint"], evidence_sha256=options["evidence_sha256"])
+    design = {"schema": "legal-uslm-checked-translation-update/v1", "weights": parent["weights"],
+              "parent": options["report_sha256"], "cohort": options["manifest_sha256"],
+              "evidence": options["evidence_sha256"], "runtime": runtime, "train": len(train),
+              "positive_proofs": 2*len(choices), "negative_controls": 2*len(choices),
+              "settings": {"epochs": epochs, "seed": seed, "learning_rate": 0.00075},
+              "participant": file_sha(Path(__file__)), "producer": feedback._producer(),
+              "profiles": ["parent", "matched", "checked", "blend"], "canary_read": False,
+              "holdout_read": False, "from_scratch": False, "control_order": ["duplicate", "modal"],
+              "selection": "max train both, validation both, source binding, cycles, negative sum of NLL",
+              "provider_calls": 0, "translation_reward": "fixed reading binary native support",
+              "weight_interpolation": "halfway between matched and checked, same parent",
+              "scope": "weak syntactic comparison only", **pairs._LIMITS}
+    (out/"design.json").write_bytes(wire(design))
+    checkpoints = {"parent": parent["checkpoint"]}
+    for arm, weight in (("matched", 0.0), ("checked", 0.5)):
+        checkpoints[arm] = feedback.train_updates(inputs, choices, out=out/arm, reward_weight=weight,
+                            **args, **design["settings"])
+    checkpoints["blend"] = feedback.matched_blend(checkpoints["matched"], checkpoints["checked"],
+                                                  **args, out=out/"blend")
+    valid = pairs.read_pairs(directory, manifest_sha256=options["manifest_sha256"],
+                  partitions=options["partitions"], split="validation", operation="hparam_selection")
+    arms = {}
+    for name, descriptor in checkpoints.items():
+        def load():
+            if name == "parent":
+                return feedback.aligned.load_paired_copy_continuation(descriptor)
+            return feedback.load_update(descriptor, **args)
+        state = load()["training"]
+        arm = {"weights": state["final_state_sha256"], "descriptor": descriptor,
+               "feedback": {k: state[k] for k in ("initial", "final", "updates", "seconds", "schedule_sha256")
+                            if k in state}}
+        for label, rows, ablation in (("train", train, None), ("validation", valid, None),
+                      ("validation_no_copy", valid, "disable_copy"), ("validation_zero_head", valid, "zero_output_head")):
+            metrics = pairs._arm_metrics(load(), rows, ablation=ablation)
+            path = out/(name+"-"+label+".json")
+            path.write_bytes(wire(metrics))
+            arm[label] = {**_summary(metrics), "sha256": file_sha(path)}
+        arms[name] = arm
+    report = {**design, "arms": arms, "selected": _select(arms), "design_sha256": file_sha(out/"design.json")}
+    (out/"report.json").write_bytes(wire(report))
+    return report
+
+
+def _select_frozen(directory, *, fitted, fitted_sha256, **options):
+    """Replay selection with TRAIN and validation only, before reading reserved examples."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+
+    report = _pinned(fitted/"report.json", fitted_sha256)
+    design = _pinned(fitted/"design.json", report["design_sha256"])
+    require(report == dict(design, arms=report["arms"], selected=report["selected"],
+                           design_sha256=report["design_sha256"])
+            and report["schema"] == "legal-uslm-checked-translation-update/v1"
+            and report["producer"] == fb._producer() and report["canary_read"] is False
+            and report["holdout_read"] is False and report["cohort"] == options["manifest_sha256"]
+            and report["parent"] == options["report_sha256"] and report["evidence"] == options["evidence_sha256"]
+            and all(report[key] is False for key in pairs._LIMITS), "invalid development design")
+    comparisons, runtime = replay(directory, **options)
+    def read(split):
+        return pairs.read_pairs(directory, manifest_sha256=report["cohort"], partitions=options["partitions"],
+                                split=split, operation=pairs._OPERATIONS[split])
+    train, validation = read("train"), read("validation")
+    parent, _ = pairs.reopen_model(options["report_path"], report["parent"], cohort_sha256=report["cohort"],
+                                   train=train)
+    require(runtime == report["runtime"] and len(comparisons) == len(train) == report["train"] and
+            parent["weights"] == report["weights"] and report["positive_proofs"] == report["negative_controls"]
+            == 2*len(train), "proof roster changed")
+    choice_hash = fb.sha(fb.raw(_fit_choices(train, comparisons)))
+    arms = report["arms"]
+    require(_select(arms) == report["selected"] and arms["parent"]["descriptor"] == parent["checkpoint"],
+            "replaced selection or parent")
+    def loaded(name):
+        desc = arms[name]["descriptor"]
+        if name == "parent":
+            return fb.aligned.load_paired_copy_continuation(desc)
+        return fb.load_update(desc, parent_descriptor=parent["checkpoint"], evidence_sha256=report["evidence"])
+    for name, arm in arms.items():
+        model = loaded(name)
+        state = model["training"]
+        require(state["final_state_sha256"] == arm["weights"], "arm identity changed")
+        if name in ("checked", "matched"):
+            require(state["choices_sha256"] == choice_hash
+                    and all(state[k] == v for k, v in report["settings"].items())
+                    and state["reward_weight"] == (0.5 if name == "checked" else 0.0)
+                    and state["schedule_sha256"] == arms["matched"]["feedback"]["schedule_sha256"]
+                    and state["updates"] == arms["matched"]["feedback"]["updates"],
+                    "different choices, updates or schedule")
+        if name == "blend":
+            require(state["control"] == arms["matched"]["descriptor"]["sha256"]
+                    and state["treatment"] == arms["checked"]["descriptor"]["sha256"]
+                    and state["coefficient"] == 0.5, "different donor")
+        for label, rows in (("train", train), ("validation", validation)):
+            metrics = pairs._arm_metrics(model, rows)
+            stored = _pinned(fitted/(name+"-"+label+".json"), arm[label]["sha256"])
+            require(metrics["rows"] == stored["rows"] and all(metrics[k] == stored[k] == arm[label][k]
+                    for k in ("counts", "teacher_forced", "checkpoint_weights_sha256")),
+                    "selection replay differs")
+    return report, loaded(report["selected"]), train, validation
+
+
+def evaluate_frozen(directory, *, out, fitted, fitted_sha256, lake_executable, toolchain, lease, **options):
+    """One unchanged checkpoint, greedy, no target repairs or post-evaluation learning.
+
+    Check two proof bodies for each parseable term, with no publication in
+    a training cache. Ineligible terms remain in the outcome denominator.
+    """
+    from collections import Counter
+    import torch
+    import time
+
+    require(torch.get_num_threads() == 1, "use a single CPU thread")
+    started = time.monotonic()
+    report, loaded, train, validation = _select_frozen(directory, fitted=fitted, fitted_sha256=fitted_sha256,
+                                                       **options)
+    out.mkdir(parents=True, exist_ok=False)
+    selected = report["selected"]
+    setup = {"schema": "legal-uslm-locked-evaluation/v1", "fitted": fitted_sha256, "selected": selected,
+             "weights": report["arms"][selected]["weights"], "cohort": report["cohort"], "updates": 0,
+             "splits": ["validation", "canary", "holdout"], "recipes": list(STRATEGIES),
+             "decoding": "greedy unchanged, both directions and full cycles, maximum 48",
+             "selection_uses_only": ["train", "validation"], "released_for_training": False,
+             "producer": file_sha(Path(__file__)), "provider_calls": 0, **pairs._LIMITS}
+    (out/"lock.json").write_bytes(wire(setup))
+    exe = Path(lake_executable).with_name("lean")
+    backend = native_backend(exe, lease)
+    origin = problem(train[0], train[0]["term"], cohort_sha256=report["cohort"])
+    bootstrap = check_statement(origin, backend).receipt
+    _checked(bootstrap, submitted=origin.generate(STRATEGIES["product"]), proposition=origin.statement)
+    require(bootstrap.native_identity.executable_sha256 == file_sha(exe), "changed executable")
+    (out/"profile.json").write_bytes(wire(bootstrap.to_dict()))
+    results = {}
+    for split in setup["splits"]:
+        folder = out/split
+        folder.mkdir()
+        rows = validation if split == "validation" else pairs.read_pairs(directory,
+                    manifest_sha256=report["cohort"], partitions=options["partitions"], split=split,
+                    operation=pairs._OPERATIONS[split])
+        forecast = pairs._arm_metrics(loaded, rows)
+        require(forecast["checkpoint_weights_sha256"] == setup["weights"], "changed between splits")
+        (folder/"predictions.json").write_bytes(wire(forecast))
+        counts = Counter()
+        records = []
+        for i, (row, pred) in enumerate(zip(rows, forecast["rows"], strict=True)):
+            item = {"id": row["id"], "row_sha256": sha(wire(row)), "prediction_sha256": sha(wire(pred)),
+                    "eligible": _admissible(row, pred), "receipts": {}}
+            records.append(item)
+            counts["enrolled"] += 1
+            if "term" not in pred:
+                counts["unparseable"] += 1
+                continue
+            prob = problem(row, pred["term"], cohort_sha256=report["cohort"])
+            require(prob.source_agrees == item["eligible"] and
+                    pred["term"] == pairs.lean_term(pairs.term_from_tokens(pred["encode"]["tokens"])),
+                    "unbound forecast in proof")
+            counts["exact" if item["eligible"] else "mismatch"] += 1
+            for name, body in STRATEGIES.items():
+                outcome = check_statement(prob, backend, recipe=name)
+                path = folder/f"{i}-{name}.json"
+                path.write_bytes(wire(outcome.to_dict()))
+                rec = outcome.receipt
+                if item["eligible"]:
+                    _checked(rec, submitted=prob.generate(body), proposition=prob.statement)
+                    require(rec.toolchain.to_dict() == bootstrap.toolchain.to_dict(), "different checker")
+                    status = "accepted"
+                else:
+                    require(not rec.accepted, "unexpected acceptance for unmatched term")
+                    status = "rejected" if _check_negative(prob, rec, name, bootstrap) else "unresolved"
+                item["receipts"][name] = {"status": status, "sha256": file_sha(path)}
+                counts["native:"+status] += 1
+        (folder/"proofs.json").write_bytes(wire(records))
+        built = project_predictions(rows, forecast["rows"], lake_executable=lake_executable,
+                                    toolchain=toolchain, out=folder/"families")
+        require(len(rows) == built["enrolled"] and counts["exact"] == built["eligible"], "lost prediction")
+        results[split] = {"proofs": dict(counts), "metrics": _summary(forecast),
+                          "families": built["families"], "compiled": built["compiled"],
+                          "files": {k: file_sha(folder/k) for k in
+                                    ("predictions.json", "proofs.json", "families/projection.json")}}
+    require(file_sha(exe) == bootstrap.native_identity.executable_sha256
+            and (out/"lock.json").read_bytes() == wire(setup), "run changed during evaluation")
+    result = {**setup, "canary_read": True, "holdout_read": True, "results": results,
+              "seconds": time.monotonic()-started, "profile_sha256": file_sha(out/"profile.json"),
+              "lock_sha256": file_sha(out/"lock.json")}
+    (out/"report.json").write_bytes(wire(result))
+    return result

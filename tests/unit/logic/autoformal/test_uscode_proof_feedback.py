@@ -78,3 +78,35 @@ def test_native_recipe_and_cold_reuse(tmp_path):
     selected["product"]["receipt"] = "sha256:" + "f"*64
     with pytest.raises(ValueError):
         load()
+
+
+def test_checked_translation_choices_bind_two_recipes_and_rejections():
+    r = row()
+    scores = {k: 0.8 for k in pr.STRATEGIES}
+    rejected = [pr._flip(r["term"], k) for k in ("duplicate", "modal")]
+    choices = pr._fit_choices([r], [(r, scores, rejected)])
+    assert choices == [{"id": r["id"]+"/encode", "target": r["term"], "reward": 1.0, "rejected": rejected}]
+    for obs in ([], [(r, {}, rejected)], [(r, scores, rejected[::-1])], [(r, scores, [r["term"], rejected[1]])],
+                [(r, dict(scores, product=0), rejected)], [(dict(r, split="canary"), scores, rejected)]):
+        with pytest.raises(ValueError):
+            pr._fit_choices([r], obs)
+
+
+def test_development_selection_is_stable_and_has_no_test_inputs():
+    def arm(train, validation, loss):
+        return {"train": {"counts": {"both_exact": train}}, "validation": {"counts": {
+                "both_exact": validation, "force_and_full_arguments_bound": validation,
+                "through_prose_exact": validation, "through_lean_exact": validation},
+                "teacher_forced": {k: {"nats_per_token": loss} for k in ("encode", "decode")}}}
+    arms = {k: arm(2, 1, 0.25) for k in ("blend", "checked", "matched", "parent")}
+    assert pr._select(arms) == "parent"
+    arms["matched"] = arm(2, 2, 0.3)
+    arms["checked"] = arm(1, 2, 0.1)
+    assert pr._select(arms) == "matched"
+    arms["blend"] = arm(2, 2, 0.2)
+    assert pr._select(arms) == "blend"
+    with pytest.raises(ValueError):
+        pr._select({**arms, "other": arm(4, 4, 0.01)})
+    arms["parent"] = arm(1, 0, None)
+    with pytest.raises(ValueError):
+        pr._select(arms)
