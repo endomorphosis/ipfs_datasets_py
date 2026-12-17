@@ -295,6 +295,29 @@ Replay admission at callback entry and exit. A rejected result cannot
 undo an external side effect that the callback already performed.
 Keep any update provisional until validation succeeds.
 
+### Replay the signed V4 source binding from the CLI
+
+Supply the replay envelope encoded with the existing parent replay byte
+codec. The file SHA256 authenticates the serialized envelope, including
+its original byte leaves. The separate input commitment binds the
+hydrated source input used by the coordinator. Obtain both from the
+selected source replay rather than substituting one for the other.
+
+```bash
+python -B -m scripts.ops.legal_ir.validate_uscode_corpus_release validate-closure \
+  --profile reviewed-source-use-whole-norm-physical-source-replay/v1 \
+  --request "$REQUEST" --request-sha256 "$REQUEST_SHA256" \
+  --bound-component-inputs "$BOUND_SOURCE_REPLAY" \
+  --bound-component-inputs-sha256 "$BOUND_SOURCE_FILE_SHA256" \
+  --bound-component-inputs-commitment-sha256 "$BOUND_SOURCE_INPUT_SHA256"
+```
+
+To select a current physical review, supply the existing `--current-review`
+and `--current-review-sha256` pair. The coordinator replays the original
+signed binding and verifies the selected current review. Revoked source
+review trust stops source-bound replay. A successful local replay leaves
+model, Native Lean, and corpus admission authority unchanged.
+
 ### Replaying retained V4 inputs
 
 The V4 request binds the original law and entity bytes. Save its original
