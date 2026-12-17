@@ -4073,6 +4073,125 @@ def test_rich_policy_exit_preserves_original_denial_when_its_callback_also_mutat
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize("scenario", ["initial-rollback", "final-rollback", "advance", "final-denial"])
+def test_rich_policy_query_assessments_are_monotonic(rich_policy_exit_case, scenario, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    options = rich_policy_exit_case
+    admission = options["admission_inputs"]
+    prepared = datetime.fromisoformat(admission["at_time_utc"].replace("Z", "+00:00"))
+
+    def instant(seconds):
+        return (prepared + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+    admission["at_time_utc"] = instant(1)
+    before_sha256 = _producer_consumer.reviewed_admission_inputs_sha256(admission)
+    policy_times, producer_times, scored_outcomes = [], [], []
+    original_scorer = legal_ir_semantic_metrics.evaluate_complete_norm_payloads
+    denial = PermissionError("fictional final policy denial during QUERY clock rollback")
+
+    def score(examples):
+        scored_outcomes.append([case["outcome"] for case in examples])
+        return original_scorer(examples)
+
+    def policy(_receipt):
+        policy_times.append(admission["at_time_utc"])
+        if len(policy_times) == 1:
+            admission["at_time_utc"] = instant(0 if scenario == "initial-rollback" else 2)
+        else:
+            # The rollback still passes the preparation-time lower bound, and
+            # is later than the evaluator's first assessment.
+            admission["at_time_utc"] = instant(4 if scenario == "advance" else 2)
+            if scenario == "final-denial":
+                raise denial
+
+    def producer(_arguments):
+        producer_times.append(admission["at_time_utc"])
+        admission["at_time_utc"] = instant(3)
+        return _producer_exact_outputs(options["rows"])
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", score)
+    options["context_policy_guard"] = policy
+    row_count = len(options["rows"])
+
+    if scenario == "advance":
+        payload = _producer_payload(_producer_evaluate(options, producer))
+        assert payload["admission_before"]["admission_inputs_sha256"] == before_sha256
+        assert payload["admission_after"]["admission_inputs_sha256"] == (
+            _producer_consumer.reviewed_admission_inputs_sha256(admission)
+        )
+        assert payload["comparison"]["outcome_counts"]["complete"] == row_count
+        assert scored_outcomes == [["incomplete"] * row_count, ["complete"] * row_count]
+    else:
+        if scenario == "final-denial":
+            with pytest.raises(PermissionError) as caught:
+                _producer_evaluate(options, producer)
+            assert caught.value is denial
+            assert isinstance(caught.value.__cause__, ValueError)
+            assert "review evaluation time rollback" in str(caught.value.__cause__)
+        else:
+            with pytest.raises(ValueError, match="review evaluation time rollback"):
+                _producer_evaluate(options, producer)
+        # Reference validation ran. The producer's results never reached scoring.
+        assert scored_outcomes == [["incomplete"] * row_count]
+
+    if scenario == "initial-rollback":
+        assert policy_times[0] == instant(1)
+        assert producer_times == []
+    else:
+        assert policy_times == [instant(1), instant(3)]
+        assert producer_times == [instant(2)]
+
+
+def test_rich_policy_retains_authenticated_query_exit_after_malformed_dispatch(rich_policy_exit_case, monkeypatch):
+    from datetime import datetime, timedelta
+
+    options = rich_policy_exit_case
+    admission = options["admission_inputs"]
+    prepared = datetime.fromisoformat(admission["at_time_utc"].replace("Z", "+00:00"))
+
+    def instant(seconds):
+        return (prepared + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+    admission["at_time_utc"] = instant(1)
+    canonical_exit = prepared + timedelta(seconds=3)
+    policy_times, producer_times, authenticated_exits = [], [], []
+    real_validate = _producer_consumer._validate_reviewed_source_span_consumer_binding
+
+    def validate(*args, **kwargs):
+        receipt, assessed_at = real_validate(*args, **kwargs)
+        if assessed_at == canonical_exit:
+            assert receipt["status"] == "ready"
+            assert receipt["admission_inputs_sha256"] == _producer_consumer.reviewed_admission_inputs_sha256(admission)
+            authenticated_exits.append(assessed_at)
+            # Simulate the live mapping changing after the canonical owner
+            # has authenticated its exit snapshot and before evaluator closeout.
+            admission["at_time_utc"] = instant(2)
+        return receipt, assessed_at
+
+    def policy(_receipt):
+        policy_times.append(admission["at_time_utc"])
+        admission["at_time_utc"] = instant(2)
+
+    def malformed_producer(_arguments):
+        producer_times.append(admission["at_time_utc"])
+        admission["at_time_utc"] = instant(3)
+        return object()
+
+    monkeypatch.setattr(_producer_consumer, "_validate_reviewed_source_span_consumer_binding", validate)
+    options["context_policy_guard"] = policy
+    with pytest.raises(ValueError, match="review evaluation time rollback") as caught:
+        _producer_evaluate(options, malformed_producer)
+
+    assert isinstance(caught.value.__context__, _producer_owner.InvalidEvaluationArtifactError)
+    assert "ordinary JSON" in str(caught.value.__context__)
+    assert authenticated_exits == [canonical_exit]
+    assert producer_times == [instant(2)]
+    assert policy_times == [instant(1)]
+
+
 def test_rich_policy_exit_freezes_raw_returned_outputs_before_later_policy_mutation(rich_policy_exit_case):
     options = rich_policy_exit_case
     policy_calls, returned = [], []

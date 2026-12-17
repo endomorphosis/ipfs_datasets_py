@@ -843,12 +843,17 @@ def consume_reviewed_source_span_binding_v3(binding, rows, *, split_manifest, ad
 
 
 def _consume_reviewed_source_span_binding(binding, rows, *, _admission_version,
-        split_manifest, admission_inputs, exposure_records, consumer, bound_component_inputs):
+        split_manifest, admission_inputs, exposure_records, consumer, bound_component_inputs,
+        _observe_assessment=None):
     def replay():
         receipt, assessed_at = _validate_reviewed_source_span_consumer_binding(
             binding, rows, _admission_version=_admission_version, split_manifest=split_manifest,
             admission_inputs=admission_inputs, exposure_records=exposure_records,
             bound_component_inputs=bound_component_inputs)
+        if _observe_assessment is not None:
+            # Composed operations retain the authenticated snapshot time even
+            # if dispatch or closeout subsequently raises.
+            _observe_assessment(assessed_at)
         if receipt["status"] != "ready":
             raise SourceSpanConsumerBindingError("reviewed source-span consumer batch is blocked", receipt=receipt)
         return assessed_at

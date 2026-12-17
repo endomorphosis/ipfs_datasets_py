@@ -8544,6 +8544,40 @@ Complete generation, paired quality and physical CLI execution remain
 open. The native comparison SHA-256 is
 `6b0854c90cbc64b57aea8c8c01229012b3db69de822eda5c4d70bc508c9cd02b`.
 
+### Keep QUERY assessment times ordered through producer callbacks
+
+The reviewed evaluator now carries the exact authenticated assessment time
+from its initial replay through canonical consumer entry, consumer exit,
+and the final policy fence. A rollback before dispatch refuses the
+producer call. A later rollback refuses scoring. The canonical consumer
+records its validated exit even when the producer returns malformed
+output. A final policy denial retains its original exception and records a
+failed post-policy fence as the cause. Existing consumer result and
+evaluation receipt schemas still apply.
+
+Signed fictional V2, V3, and V4 controls reproduced nine ordering and
+denial failures before the fix and three malformed-output failures in
+the first correction. The final local run passed 128 distinct policy,
+producer, and consumer tests, including exact bound-source replay and
+forward-time controls.
+
+### Measure exact ChatML prefixes on the fixed fictional cohort
+
+The admitted tokenizer-only replay matched the complete saved input
+receipts of both source-only and aggregate-rich runs. The first rich
+frame also matched the token digest captured at native model entry.
+All frames retained their full input and output-capacity checks.
+
+In the fixed rich row order, the second frame can draw 4,066 prefix
+tokens from the first. The third shares 2,098 prefix tokens with either
+earlier frame. The corresponding source-only maxima are 344 and 346.
+The rich overlaps cover 46.9 percent of the exact causal query-key
+pairs per head under ideal reuse. The observation measured token
+geometry and did not construct a model cache. Native cache state,
+greedy-token parity, and end-to-end latency still require qualification.
+The observation SHA-256 is
+`8a8b2d804ad6193622fc7b907d31842609c847be08a32e9991a21ab94dfe60d6`.
+
 ### Bound Lean executable hashing before compiler admission
 
 The existing kernel hashes exactly the executable size observed at

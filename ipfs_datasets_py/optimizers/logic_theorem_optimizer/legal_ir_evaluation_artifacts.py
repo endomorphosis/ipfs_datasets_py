@@ -1515,7 +1515,8 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_consumer_binding import (
         REVIEWED_HELDOUT_CONTEXT_PURPOSE, REVIEWED_HELDOUT_PURPOSE, REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE,
-        _reviewed_binding_dispatch, _reviewed_binding_version,
+        _consume_reviewed_source_span_binding, _reviewed_binding_version,
+        _validate_reviewed_source_span_consumer_binding,
     )
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
         COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA, evaluate_complete_norm_payloads,
@@ -1603,13 +1604,11 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
                 and re.fullmatch(r"[0-9a-f]{64}", declaration["sha256"]) is not None,
                 "explicit checkpoint identity and SHA256 declaration required")
     require(text(compiler_commit), "explicit compiler identity declaration required")
-    validate_binding, consume_binding = _reviewed_binding_dispatch(binding)
     admission_version = _reviewed_binding_version(binding)
     binding_inputs = dict(split_manifest=split_manifest, admission_inputs=admission_inputs,
-                         exposure_records=exposure_records)
-    if bound_component_inputs is not None:
-        binding_inputs["bound_component_inputs"] = bound_component_inputs
-    before = validate_binding(binding, rows, **binding_inputs)
+                         exposure_records=exposure_records, bound_component_inputs=bound_component_inputs,
+                         _admission_version=admission_version)
+    before, latest_assessed_at = _validate_reviewed_source_span_consumer_binding(binding, rows, **binding_inputs)
     require(before["operation"] == operation and before["status"] == "ready",
             "ready reviewed binding for the explicit operation required; no relabelling")
     heldout = None
@@ -1751,8 +1750,14 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         # exceptions from producer itself become complete error populations.
         output_holder["outputs"] = snapshot(output_holder["outputs"])
 
+    def observe_query_assessment(assessed_at):
+        nonlocal latest_assessed_at
+        require(assessed_at >= latest_assessed_at, "review evaluation time rollback during producer evaluation")
+        latest_assessed_at = assessed_at
+
     def recheck_exit_evidence():
-        after = validate_binding(binding, rows, **binding_inputs)
+        after, assessed_at = _validate_reviewed_source_span_consumer_binding(binding, rows, **binding_inputs)
+        observe_query_assessment(assessed_at)
         if bound_component_inputs is not None:
             require(after["bound_component_inputs_sha256"] == before["bound_component_inputs_sha256"],
                     "bound component replay inputs changed during callback")
@@ -1773,7 +1778,8 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     # independent live context policy on exit as well, including error paths.
     # Its last callback can mutate inputs, so all evidence fences run after it.
     try:
-        consume_binding(binding, rows, consumer=dispatch, **binding_inputs)
+        _consume_reviewed_source_span_binding(binding, rows, consumer=dispatch,
+            _observe_assessment=observe_query_assessment, **binding_inputs)
     finally:
         after = recheck_exit_evidence()
         if rich_heldout:
