@@ -48,6 +48,12 @@ _ADJUDICATION_STATUSES: Final = frozenset(
     {"accepted", "adjudicated", "expert_authored", "reviewed"}
 )
 _TRAINING_BLOCKED_OPERATIONS: Final = frozenset({TRAINING_OPERATION, HPARAM_SELECTION_OPERATION})
+_CITATION_PROVENANCE_FIELDS: Final = {
+    "source_id": ("source_id", "source_document_id"),
+    "jurisdiction": ("jurisdiction",),
+    "url": ("url", "source_url"),
+    "span": ("span", "source_span"),
+}
 
 
 class LegalIRExternalBenchmarkError(ValueError):
@@ -262,6 +268,8 @@ class DecompilerExpectation:
 
     Term rules govern scoring when supplied. Otherwise the output must match
     the complete expected reading after the same case and Unicode normalization.
+    A required round trip needs a reported Boolean success, with agreement
+    between all non-null completion fields.
     """
 
     expected_reading: str = ""
@@ -381,6 +389,8 @@ class ExternalLegalExpertBenchmarkPacket:
             raise LegalIRExternalBenchmarkError("at least one citation is required")
         if not self.proof_obligations:
             raise LegalIRExternalBenchmarkError("at least one proof obligation is required")
+        if len({item.obligation_id for item in self.proof_obligations}) != len(self.proof_obligations):
+            raise LegalIRExternalBenchmarkError("duplicate proof obligation id")
         object.__setattr__(
             self,
             "expected_ir_families",
@@ -785,11 +795,15 @@ def _evaluate_packet(
             "prediction packet digest does not match the selected benchmark packet"
         )
 
+    primary_ir, alternate_ir = prediction.get("candidate_ir"), prediction.get("predicted_ir")
+    if primary_ir and alternate_ir and _stable_digest(primary_ir) != _stable_digest(alternate_ir):
+        raise LegalIRExternalBenchmarkError("conflicting predicted IR aliases")
+    candidate_ir = primary_ir or alternate_ir
     family_score, family_detail, family_blocks = _family_score(packet, prediction)
     citation_score, citation_detail, citation_blocks = _citation_score(packet, prediction)
-    proof_score, proof_detail, proof_blocks = _proof_score(packet, prediction)
+    proof_score, proof_detail, proof_blocks = _proof_score(packet, prediction, candidate_ir)
     decompiler_score, decompiler_detail, decompiler_blocks = _decompiler_score(packet, prediction)
-    semantic_score, semantic_detail, semantic_blocks = _semantic_score(packet, prediction)
+    semantic_score, semantic_detail, semantic_blocks = _semantic_score(packet, candidate_ir)
     scores = {
         "citations": citation_score,
         "decompiler_expectations": decompiler_score,
@@ -887,84 +901,179 @@ def _citation_score(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any],
 ) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
-    predicted = _prediction_citation_identities(prediction)
-    required = tuple(
-        dict.fromkeys(_citation_identity(citation.citation) for citation in packet.citations)
-    )
-    matched = tuple(identity for identity in required if identity in predicted)
-    score = len(matched) / len(required) if required else 1.0
-    missing = tuple(identity for identity in required if identity not in predicted)
-    return (
-        score,
-        {"matched": list(matched), "missing": list(missing), "required": list(required)},
-        ("missing_required_citation",) if missing else (),
-    )
+    required = {}
+    by_label = {}
+    for citation in packet.citations:
+        label = _citation_identity(citation.citation)
+        fields = {
+            name: _citation_value_key(getattr(citation, name))
+            for name in _CITATION_PROVENANCE_FIELDS
+        }
+        key = (label, *fields.values())
+        if key not in required:
+            required[key] = (citation, fields)
+            by_label.setdefault(label, []).append(key)
+
+    matched = set()
+    conflicts = set()
+    for label, claimed_fields, conflicting_labels in _prediction_citation_claims(prediction):
+        anchors = by_label.get(label)
+        if not anchors:
+            continue
+        if conflicting_labels:
+            conflicts.add(label)
+            continue
+        candidates = [
+            key for key in anchors
+            if all(value is not None and value == required[key][1][name]
+                   for name, value in claimed_fields)
+        ]
+        if len(candidates) == 1:
+            matched.add(candidates[0])
+        elif not candidates and claimed_fields:
+            conflicts.add(label)
+
+    missing = [key[0] for key in required if key not in matched]
+    detail = {
+        "matched": [key[0] for key in required if key in matched],
+        "missing": missing,
+        "required": [key[0] for key in required],
+    }
+    if len(by_label) != len(required):
+        detail["repeated_label_anchors"] = [
+            {"citation": citation.citation, "source_id": citation.source_id,
+             "jurisdiction": citation.jurisdiction, "url": citation.url,
+             "span": dict(citation.span), "matched": key in matched}
+            for key, (citation, _) in required.items() if len(by_label[key[0]]) > 1
+        ]
+    blocks = []
+    if missing:
+        blocks.append("missing_required_citation")
+    if conflicts:
+        detail["provenance_mismatches"] = sorted(conflicts)
+        blocks.append("citation_provenance_mismatch")
+    return len(matched) / len(required) if required else 1.0, detail, tuple(blocks)
 
 
-def _prediction_citation_identities(prediction: Mapping[str, Any]) -> set[str]:
-    raw = prediction.get("citations") or prediction.get("citation") or ()
-    values: list[str] = []
-    if isinstance(raw, Mapping):
-        values.extend(_strings(raw.get("citation") or raw.get("text")))
-    elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)):
-        for item in raw:
-            if isinstance(item, Mapping):
-                values.extend(_strings(item.get("citation") or item.get("text")))
-            else:
-                values.extend(_strings(item))
-    else:
-        values.extend(_strings(raw))
-    return {_citation_identity(item) for item in values} - {""}
+def _citation_value_key(value: Any) -> str | None:
+    # JSON comparison preserves offset types such as 0 versus False.
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        return None
+
+
+def _citation_labels(value: Any) -> set[str]:
+    return {_citation_identity(item) for item in _strings(value)} - {""}
+
+
+def _prediction_citation_claims(prediction: Mapping[str, Any]):
+    for raw in (prediction.get("citations"), prediction.get("citation")):
+        rows = raw if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)) else (raw,)
+        for item in rows:
+            fields = _mapping(item)
+            labels = _citation_labels(fields.get("citation") if isinstance(item, Mapping) else item)
+            aliases = _citation_labels(fields.get("text"))
+            conflicting_labels = bool(labels and aliases and labels != aliases)
+            provenance = tuple(
+                (name, _citation_value_key(fields[alias]))
+                for name, aliases in _CITATION_PROVENANCE_FIELDS.items()
+                for alias in aliases if alias in fields
+            )
+            for label in labels | aliases:
+                yield label, provenance, conflicting_labels
 
 
 def _proof_score(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any],
+    candidate_ir: Any,
 ) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
     required = packet.required_proof_obligation_ids
-    predicted = _proof_obligation_ids(prediction)
+    expected = {item.obligation_id: item for item in packet.proof_obligations if item.required}
+    identifiers, declarations = _reported_proof_obligations(prediction, candidate_ir)
+    conflicts: set[str] = set()
+    for row in declarations:
+        ids = {
+            identifier
+            for key in ("obligation_id", "id")
+            if key in row
+            for identifier in (_strings(row[key]) or ("",))
+        }
+        for identifier in ids.intersection(expected):
+            if len(ids) != 1 or _proof_declaration_conflicts(row, expected[identifier]):
+                conflicts.add(identifier)
+    predicted = identifiers - conflicts
     matched = tuple(obligation_id for obligation_id in required if obligation_id in predicted)
     score = len(matched) / len(required) if required else 1.0
     missing = tuple(obligation_id for obligation_id in required if obligation_id not in predicted)
+    blocks = []
+    if missing:
+        blocks.append("missing_required_proof_obligation")
+    if conflicts:
+        blocks.append("conflicting_proof_obligation_declaration")
     return (
         score,
-        {"matched": list(matched), "missing": list(missing), "required": list(required)},
-        ("missing_required_proof_obligation",) if missing else (),
+        {"matched": list(matched), "missing": list(missing), "required": list(required),
+         **({"conflicting": sorted(conflicts)} if conflicts else {})},
+        tuple(blocks),
     )
 
 
-def _proof_obligation_ids(prediction: Mapping[str, Any]) -> tuple[str, ...]:
-    raw = prediction.get("proof_obligations") or prediction.get("proof_obligation_ids") or ()
-    ids: list[str] = []
-    if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)):
-        for item in raw:
+def _proof_declaration_conflicts(
+    declared: Mapping[str, Any], expected: ProofObligationExpectation,
+) -> bool:
+    statement = unicodedata.normalize("NFC", expected.statement.strip())
+    for field in ("statement", "description"):
+        if field in declared:
+            value = declared[field]
+            if type(value) is not str or unicodedata.normalize("NFC", value.strip()) != statement:
+                return True
+    for field in ("family", "ir_family"):
+        if field in declared:
+            value = declared[field]
+            if type(value) is not str:
+                return True
+            try:
+                if _canonical_family(value) != expected.family:
+                    return True
+            except LegalIRExternalBenchmarkError:
+                return True
+    return False
+
+
+def _reported_proof_obligations(
+    prediction: Mapping[str, Any],
+    candidate_ir: Any,
+) -> tuple[set[str], list[Mapping[str, Any]]]:
+    ids: set[str] = set()
+    declarations: list[Mapping[str, Any]] = []
+    proof_fields = ("proof_obligations", "proof_obligation_ids")
+    for field in proof_fields:
+        raw = prediction.get(field)
+        items = raw if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)) else (raw,)
+        for item in items:
             if isinstance(item, Mapping):
-                ids.extend(_strings(item.get("obligation_id") or item.get("id")))
+                declarations.append(item)
+                ids.update(_strings(item.get("obligation_id") or item.get("id")))
             else:
-                ids.extend(_strings(item))
-    else:
-        ids.extend(_strings(raw))
-    candidate_ir = prediction.get("candidate_ir") or prediction.get("predicted_ir")
-    if isinstance(candidate_ir, Mapping):
-        ids.extend(_ids_from_ir(candidate_ir))
-    return tuple(dict.fromkeys(ids))
+                ids.update(_strings(item))
 
-
-def _ids_from_ir(value: Any) -> tuple[str, ...]:
-    ids: list[str] = []
-
-    def visit(item: Any) -> None:
+    def visit(item: Any, *, in_proof_obligations: bool = False) -> None:
         if isinstance(item, Mapping):
+            if in_proof_obligations or "obligation_id" in item:
+                declarations.append(item)
             for key, child in item.items():
                 if str(key) in {"proof_obligation_ids", "proof_obligations", "obligation_id"}:
-                    ids.extend(_strings(child))
-                visit(child)
+                    ids.update(_strings(child))
+                visit(child, in_proof_obligations=key in proof_fields)
         elif isinstance(item, Sequence) and not isinstance(item, (str, bytes, bytearray)):
             for child in item:
-                visit(child)
+                visit(child, in_proof_obligations=in_proof_obligations)
 
-    visit(value)
-    return tuple(_string(item) for item in ids if _string(item))
+    if isinstance(candidate_ir, Mapping):
+        visit(candidate_ir)
+    return ids, declarations
 
 
 def _decompiler_score(
@@ -976,34 +1085,53 @@ def _decompiler_score(
     def term_key(value: str) -> str:
         return unicodedata.normalize("NFC", value).lower()
 
-    output = (prediction.get("decompiled_text") or prediction.get("decompiler_output")
-              or prediction.get("round_trip_text"))
-    text = term_key(output.strip()) if isinstance(output, str) else ""
+    # Compare alternate spellings under the same normalization used to score.
+    outputs = {
+        term_key(output.strip()) if isinstance(output, str) else None
+        for field in ("decompiled_text", "decompiler_output", "round_trip_text")
+        if (output := prediction.get(field))
+    }
+    output_conflict = len(outputs) > 1
+    text = (next(iter(outputs)) or "") if len(outputs) == 1 else ""
     missing_terms = tuple(term for term in expected.required_terms if term_key(term) not in text)
     forbidden_hits = tuple(term for term in expected.forbidden_terms if term_key(term) in text)
     reading_matches = None
     if not expected.required_terms and not expected.forbidden_terms:
         reading_matches = bool(text) and text == term_key(expected.expected_reading.strip())
-    round_trip = prediction.get("round_trip_success")
-    if round_trip is None:
-        round_trip = prediction.get("decompiler_round_trip_preservation")
-    round_trip_ok = (not expected.round_trip_required) or _bool(round_trip, default=False)
+    observations = [
+        value for value in (
+            prediction.get("round_trip_success"),
+            prediction.get("decompiler_round_trip_preservation"),
+        ) if value is not None
+    ]
+    round_trip_conflict = (
+        expected.round_trip_required
+        and any(value is True for value in observations)
+        and any(value is False for value in observations)
+    )
+    round_trip_ok = not expected.round_trip_required or (
+        bool(observations) and all(value is True for value in observations)
+    )
     checks = [
         bool(text) and not missing_terms and reading_matches is not False,
-        not forbidden_hits,
+        not output_conflict and not forbidden_hits,
         round_trip_ok,
     ]
     score = sum(1.0 for item in checks if item) / len(checks)
     blocks: list[str] = []
-    if missing_terms:
+    if output_conflict:
+        blocks.append("conflicting_decompiler_output")
+    elif missing_terms:
         blocks.append("decompiler_missing_required_terms")
     elif not text:
         blocks.append("decompiler_output_missing")
     elif reading_matches is False:
         blocks.append("decompiler_expected_reading_mismatch")
-    if forbidden_hits:
+    if forbidden_hits and not output_conflict:
         blocks.append("decompiler_forbidden_terms_present")
-    if not round_trip_ok:
+    if round_trip_conflict:
+        blocks.append("conflicting_decompiler_round_trip_observation")
+    elif not round_trip_ok:
         blocks.append("decompiler_round_trip_failed")
     return (
         score,
@@ -1019,9 +1147,8 @@ def _decompiler_score(
 
 def _semantic_score(
     packet: ExternalLegalExpertBenchmarkPacket,
-    prediction: Mapping[str, Any],
+    candidate_ir: Any,
 ) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
-    candidate_ir = prediction.get("candidate_ir") or prediction.get("predicted_ir")
     if not packet.reference_ir:
         return 1.0, {"available": False, "reason": "reference_ir_absent"}, ()
     if not isinstance(candidate_ir, Mapping) or not candidate_ir:
