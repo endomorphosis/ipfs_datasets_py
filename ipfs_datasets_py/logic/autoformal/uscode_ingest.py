@@ -286,7 +286,8 @@ def retrieve_uscode_training_ranks(
     """Rank a frozen training population using only the local published index.
 
     A fit subset may narrow the training split to protect internal development
-    and comparison sets. All occurrences of an ambiguous section stay together.
+    and comparison sets. Include every eligible member of a selected source
+    group, even when identical content has multiple legal identifiers.
     Supplying pinned diagnostic receipts adds hybrid search with no model calls.
     The caller owns query provenance, cross-split overlap checks and any later
     text verification. Rankings cannot establish legal meaning or admit labels.
@@ -309,6 +310,12 @@ def retrieve_uscode_training_ranks(
                 or any(type(k) is not str or k not in allowed for k in fit_entry_cids)
                 or len(set(fit_entry_cids)) != len(fit_entry_cids)):
             raise ValueError("fit entries must be a nonempty unique subset of the training partition")
+        # A content group can span distinct legal IDs. The index's separate
+        # same-section check cannot detect a split across those IDs.
+        chosen = set(fit_entry_cids)
+        groups = {train_partitions.binding_for(cid)["group_id"] for cid in chosen}
+        if any(train_partitions.binding_for(cid)["group_id"] in groups for cid in allowed - chosen):
+            raise ValueError("fit entries must not split a frozen source group")
         entries = tuple(fit_entry_cids)
     if (query_receipts is None) != (query_source_resolver is None):
         raise ValueError("provide both the diagnostic query receipts and their source resolver")

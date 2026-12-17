@@ -740,7 +740,14 @@ def test_training_ranks_score_only_selected_entries_without_text_or_model_calls(
     manifest = _published_export(snapshot)
     release_id = f"hf:{REPO_ID}@{PINNED_REVISION}#manifest-sha256:{manifest.sha256}"
     ids = tuple(f"sha256:{i:064x}" for i in (1, 2, 3))
-    token = object()
+    # Keep content groups separate here to exercise the index's independent
+    # legal ID check. The content overlap test uses real partitions below.
+    class DistinctGroups:
+        def binding_for(self, cid):
+            assert cid in ids
+            return {"group_id": cid}
+
+    token = DistinctGroups()
 
     def verified(parts, release):
         assert parts is token and release == release_id
@@ -807,3 +814,42 @@ def test_training_ranks_never_fall_back_to_protected_entries(tmp_path, monkeypat
             ["record"], repo_id=repo, revision=rev, release_root=tmp_path,
             train_partitions=opts["partitions"], fit_entry_cids=[hits[0]["entry_cid"]],
         )
+
+
+@pytest.mark.parametrize("omitted", [0, 2])
+def test_training_ranks_refuse_partial_content_group_before_opening_index(tmp_path, monkeypatch, omitted):
+    """The same words under different identifiers can belong to one frozen group."""
+    from types import SimpleNamespace
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_uscode_inventory import (
+        _build, _release, _row,
+    )
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_source_partitions import (
+        _only_split, _parts,
+    )
+
+    duplicate = "The agency shall retain records."
+    records = [_row(1, text=duplicate), _row(2), _row(3, text=duplicate)]
+    fixture = _release(tmp_path / "index", [records[:2], records[2:]])
+    parts = _parts(_build(fixture), policy=_only_split("train"))
+    ids = [r["entry_cid"] for r in records]
+    group_ids = [parts.binding_for(cid)["group_id"] for cid in ids]
+    assert group_ids[0] == group_ids[2] != group_ids[1]
+    assert len({r["legal_id"] for r in records}) == 3
+    repo, suffix = fixture.release.release_id[3:].split("@")
+    rev, pin = suffix.split("#manifest-sha256:")
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: SimpleNamespace(sha256=pin))
+
+    class ReachedIndex(Exception):
+        pass
+
+    def index_boundary(*args):
+        raise ReachedIndex
+
+    monkeypatch.setattr(ingest, "_uscode_resolver", index_boundary)
+    options = dict(repo_id=repo, revision=rev, release_root=tmp_path, train_partitions=parts)
+    with pytest.raises(ValueError, match="split a frozen source group"):
+        ingest.retrieve_uscode_training_ranks(["record"], fit_entry_cids=[x for x in ids if x != ids[omitted]], **options)
+    for complete in (ids, [ids[1]], [ids[2], ids[0]]):
+        with pytest.raises(ReachedIndex):
+            ingest.retrieve_uscode_training_ranks(["record"], fit_entry_cids=complete, **options)
+    assert tuple(parts.binding_for(cid)["group_id"] for cid in ids) == tuple(group_ids)
