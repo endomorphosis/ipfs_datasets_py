@@ -1,5 +1,14 @@
 # Current handoff
 
+## Compare source positions after retrieval
+
+Use the [section comparison](guides/uscode_source_coordinates.md#locate-the-original-wording-by-section)
+only with an independently supplied section. Evidence
+`ipfs-uscode-section-wording-20261217` resolved 27 of the 31 earlier
+ambiguities. Keep four withheld. A different section can reproduce every
+word at a different position. Score original selectors separately after
+lookup. No new trained examples or legal approvals follow from this check.
+
 ## Preserve numeric units and reference scope
 
 The [literal limit study](guides/uscode_source_coordinates.md#check-a-literal-limit)

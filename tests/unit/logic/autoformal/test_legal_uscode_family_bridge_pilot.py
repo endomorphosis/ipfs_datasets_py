@@ -1798,3 +1798,218 @@ def test_literal_ceiling_receipt_keeps_unsupported_candidates(tmp_path):
     assert group["request_count"] == 3 and report["comparisons"][0]["ceiling"]["status"] == "out_of_profile"
     assert report["comparisons"][0]["ceiling_goal"] is None
     assert pilot.gate.validate_ground_family_comparison(report, requests, toolchain=TOOLCHAIN, include_ceilings=True)
+
+
+def _wording_graph(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from tests.unit.processors.legal_data.test_uscode_query import _published_export, PINNED_REVISION
+
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="section_wording", graph=True)
+    ids = tuple(f"sha256:{x:064x}" for x in (1, 2, 3))
+    parts = SimpleNamespace(sha256="c"*64, inventory=SimpleNamespace(sha256="d"*64),
+                            entry_cids_for=lambda _: ids)
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
+    monkeypatch.setattr(ingest, "_training_population", lambda *_: (ids, dict(
+        split="train", partitions_sha256=parts.sha256, inventory_sha256=parts.inventory.sha256)))
+    return dict(release_root=root, partitions=parts, revision=PINNED_REVISION)
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("kind", ["ground", "pair", "guarded_dcec"])
+def test_section_wording_limits_each_reconstruction_without_rewriting_global_results(
+        tmp_path, monkeypatch, shared, kind):
+    options = _wording_graph(tmp_path, monkeypatch)
+    first, second, missing = [f"sha256:{i:064x}" for i in (4, 5, 77)]
+    scopes = [first, second, missing]
+    if kind == "ground":
+        items = [_ground_terms()] * 3
+        recover = pilot.recover_indexed_wording
+    else:
+        with_dcec = kind == "guarded_dcec"
+        items = [(_guarded_three() if with_dcec else _guard_terms())] * 3
+        recover = pilot.recover_guarded_wording
+        options["include_dcec"] = with_dcec
+    original = recover(items, **options, shared_scan=shared)
+    assert "section_rows" not in original and "section_context" not in original
+    answer = recover(items, **options, section_node_cids=scopes, shared_scan=shared)
+    assert original["rows"] == answer["rows"]
+    assert all(x["status"] == "multiple_alignments" and x["selector"] is x["text"] is None
+               for x in answer["rows"])
+    a, b, c = answer["section_rows"]
+    assert [x["section_node_cid"] for x in answer["section_rows"]] == scopes
+    assert all(x["terms_sha256"] == original["rows"][0]["terms_sha256"] for x in answer["section_rows"])
+    assert a["alignments"] == (2 if kind == "ground" else 1)
+    if kind == "ground":
+        # Two different wordings in two physical entries of a single section.
+        assert a["status"] == "multiple_alignments" and a["text"] is a["selector"] is None
+    else:
+        assert a["status"] == "unique_span" and a["selector"]["entry_cid"] == f"sha256:{1:064x}"
+        assert a["text"] == "The agency shall retain the records if the agency agrees."
+    assert b["status"] == "unique_span" and b["selector"]["entry_cid"] == f"sha256:{3:064x}"
+    assert b["text"] == ("The agency must retain records." if kind == "ground" else
+                         "The agency must retain the records, if the agency agrees.")
+    assert c["status"] == "no_match" and c["selector"] is c["text"] is None
+    assert not answer["section_context"]["original_position_verified"]
+    assert not answer["legal_authority"] and not answer["semantic_acceptance"]
+    assert answer["section_context"]["node_cids_sha256"] == pilot._digest(scopes)
+    assert answer["unique_queries"] == original["unique_queries"] == (2 if kind == "ground" else 4)
+    trace, = answer["traces"]
+    assert trace["graph_scan"] == {"nodes": 3, "edges": 2}
+    assert len(trace["section_locations_sha256"]) == 64
+
+
+def test_section_wording_cannot_select_one_of_two_identical_sentences_or_a_cited_section(tmp_path, monkeypatch):
+    options = _wording_graph(tmp_path, monkeypatch)
+    scope = [f"sha256:{i:064x}" for i in (4, 5, 5, 4)]
+    terms = [_ground_terms("may")] * 2 + [_ground_terms(operation="file")] * 2
+    answer = pilot.recover_indexed_wording(terms, **options, section_node_cids=scope)
+    a, b, c, d = answer["section_rows"]
+    assert a["status"] == "multiple_alignments" and a["alignments"] == 2
+    assert b["status"] == "unique_span" and b["selector"]["entry_cid"] == f"sha256:{3:064x}"
+    assert c["status"] == "no_match"
+    assert answer["rows"][2]["status"] == d["status"] == "unique_span"
+    assert answer["rows"][2]["selector"] == d["selector"]
+    assert a["text"] is a["selector"] is c["text"] is c["selector"] is None
+
+
+@pytest.mark.parametrize("nodes", [1, False, "", "sha256:"+"1"*64, [], [None], [1], ["abc"],
+                                   ["SHA256:"+"1"*64], ["sha256:"+"a"*65], ["sha256:"+"G"*64],
+                                   ["sha256:"+"1"*64]*2])
+def test_section_wording_checks_node_vector_before_lookup(nodes, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **kw: pytest.fail("premature lookup"))
+    with pytest.raises(pilot.Refusal, match="section_node"):
+        pilot.recover_indexed_wording([_ground_terms()], release_root=object(), revision="a"*40,
+                                      partitions=object(), section_node_cids=nodes)
+
+
+@pytest.mark.parametrize("change", ["count", "wrong_section", "wrong_parent", "authority", "scope",
+                                     "moved", "repeated", "missing", "substituted", "position"])
+def test_section_wording_rejects_inconsistent_groups(tmp_path, monkeypatch, change):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    options = _wording_graph(tmp_path, monkeypatch)
+    actual = ingest.retrieve_uscode_quotes
+    def tamper(*args, **kwargs):
+        page = actual(*args, **kwargs)
+        locations = page["section_quote_locations"]
+        first = locations[0]
+        if change == "count":
+            first["alignments"] = True
+        elif change == "wrong_section":
+            first["section_node_cid"] = "sha256:" + "a"*64
+        elif change == "wrong_parent":
+            first["selector"]["entry_cid"] = f"sha256:{3:064x}"
+        elif change == "authority":
+            page["graph"]["legal_authority"] = True
+        elif change == "scope":
+            page["population"]["graph_policy"] = "all"
+        elif change == "moved":
+            first["legal_id"] = "usc:us:5:10005"
+        elif change == "repeated":
+            locations.append(deepcopy(first))
+        elif change == "missing":
+            locations.pop()
+        elif change == "position":
+            first["query_index"] = False
+        else:
+            first["source_span"]["source_text"] = "bad"
+        return page
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", tamper)
+    with pytest.raises(ValueError, match="section|alignment"):
+        pilot.recover_indexed_wording([_ground_terms()], section_node_cids=[f"sha256:{4:064x}"], **options)
+
+
+def test_section_wording_cli_requires_section_and_reverse(tmp_path, monkeypatch, capsys):
+    from scripts.ops.legal_ir import run_uscode_on_sparse_graphrag as cli
+    monkeypatch.setattr(cli, "_load_train_split", lambda *a: object())
+    seen = []
+    monkeypatch.setattr(pilot, "prepare_indexed_section_review", lambda *a, **kw: seen.append(kw) or {})
+    flags = ["--toolchain", TOOLCHAIN, "--output", str(tmp_path / "missing"), "--wording-by-section",
+             "--graphrag-root", str(tmp_path), "--train-split", "i", "a"*64, "s", "b"*64,
+             "--graphrag-revision", "c"*40, "--grounded-checkpoint", "m", "d"*64]
+    for extra in (["--quote", "test", "--recover-wording"], ["--legal-id", "usc:us:5:552"]):
+        with pytest.raises(SystemExit) as exc:
+            pilot.main(flags + extra)
+        assert exc.value.code == 2 and "requires --legal-id and --recover-wording" in capsys.readouterr().err
+    assert not seen
+    assert pilot.main(flags + ["--legal-id", "usc:us:5:552", "--recover-wording"]) == 0
+    assert seen[0]["wording_by_section"] and seen[0]["recover_wording"]
+    assert not (tmp_path / "missing").exists()
+
+
+def _section_origin_example(tmp_path, monkeypatch):
+    options = _wording_graph(tmp_path, monkeypatch)
+    # Find two spellings of the same guarded terms in separate sections.
+    nodes = [f"sha256:{i:064x}" for i in (4, 5, 77)]
+    terms = [_guard_terms()] * 3
+    answer = pilot.recover_guarded_wording(terms, **options, section_node_cids=nodes, shared_scan=True)
+    first, second, missing = answer["section_rows"]
+    assert first["text"] != second["text"] and missing["selector"] is None
+    inputs = dict(terms=terms, original_selectors=[first["selector"]] * 3, release_id=answer["release_id"],
+                  partitions=options["partitions"])
+    return answer, inputs
+
+
+def test_section_wording_compares_position_only_after_lookup(tmp_path, monkeypatch):
+    answer, opts = _section_origin_example(tmp_path, monkeypatch)
+    frozen = deepcopy(answer)
+    result = pilot.compare_section_wording_origins(answer, **opts)
+    assert answer == frozen
+    assert result["counts"] == {"same_occurrence": 1, "different_occurrence": 1, "withheld": 1}
+    assert [r["status"] for r in result["rows"]] == ["same_occurrence", "different_occurrence", "withheld"]
+    assert result["answer_sha256"] == pilot._digest(frozen)
+    assert result["selectors_sha256"] == pilot._digest(opts["original_selectors"])
+    assert not any(result[k] for k in ("proof_authority", "legal_authority", "training_qualified",
+                                       "source_semantics_verified", "admitted", "formalized"))
+
+
+def test_section_wording_rejects_identical_text_in_wrong_physical_record(tmp_path, monkeypatch):
+    options = _wording_graph(tmp_path, monkeypatch)
+    terms = [_ground_terms("may")]
+    answer = pilot.recover_indexed_wording(terms, **options, section_node_cids=[f"sha256:{5:064x}"])
+    physical, = answer["section_rows"]
+    for name in physical["selector"]:
+        original = dict(physical["selector"])
+        original[name] = original[name][:-1] + ("0" if original[name][-1] != "0" else "1")
+        result = pilot.compare_section_wording_origins(answer, terms=terms, original_selectors=[original],
+                                                      release_id=answer["release_id"], partitions=options["partitions"])
+        assert result["counts"] == {"different_occurrence": 1}
+
+
+@pytest.mark.parametrize("change", ["scoped", "global", "terms", "moved", "release", "split", "inventory",
+                                     "empty", "key", "truth", "text", "alias", "hidden", "numeric"])
+def test_section_wording_origin_mismatch_is_never_credit(tmp_path, monkeypatch, change):
+    answer, opts = _section_origin_example(tmp_path, monkeypatch)
+    first = answer["section_rows"][0]
+    if change == "scoped":
+        answer["section_rows"].pop()
+    elif change == "global":
+        answer["rows"].pop()
+    elif change == "terms":
+        opts["terms"] = [_guard_terms("unless")] * 3
+    elif change == "moved":
+        answer["section_rows"].reverse()
+    elif change == "release":
+        opts["release_id"] += "0"
+    elif change == "split":
+        answer["population"]["split"] = "holdout"
+    elif change == "inventory":
+        answer["population"]["inventory_sha256"] = "e"*64
+    elif change == "empty":
+        opts["original_selectors"] = []
+    elif change == "key":
+        opts["original_selectors"] = [{"source_span_id": "x"}] * 3
+    elif change == "truth":
+        answer["legal_authority"] = True
+    elif change == "text":
+        first["text"] = "wrong"
+    elif change == "alias":
+        answer["section_rows"][2]["selector"] = first["selector"]
+    elif change == "hidden":
+        first["selector"] = None
+    elif change == "numeric":
+        first["alignments"] = True
+    with pytest.raises(pilot.Refusal, match="origin"):
+        pilot.compare_section_wording_origins(answer, **opts)

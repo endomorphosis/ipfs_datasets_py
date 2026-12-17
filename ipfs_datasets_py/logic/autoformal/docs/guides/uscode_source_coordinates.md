@@ -84,6 +84,61 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Locate the original wording by section
+
+Use `--wording-by-section` when the source section is known independently
+of the reconstructed text. The comparison retains both the unrestricted
+training-split result and the result for that section node. A section node
+can include several documents. A document may repeat the same sentence.
+
+```bash
+python -B scripts/ops/legal_ir/check_legal_uscode_family_bridge.py \
+  --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --train-split "$INVENTORY" "$INVENTORY_SHA256" "$PARTITIONS" "$PARTITIONS_SHA256" \
+  --grounded-checkpoint "$CHECKPOINT" "$CHECKPOINT_SHA256" \
+  --legal-id usc:us:43:390h-9 --span-offset 2 --span-limit 1 \
+  --compare-ceilings --wording-by-section --recover-wording --shared-wording-scan \
+  --toolchain leanprover/lean4:v4.34.1 --output "$OUT/by-section"
+```
+
+The query above finds three occurrences globally and one with the supplied
+node. To inspect a case that remains ambiguous, use `usc:us:26:6695` with
+`--span-offset 8 --span-limit 3` and a new output directory. The first
+and third passages repeat. Both remain withheld.
+
+Read `indexed_wording` in `summary.json`. The `rows` and `section_rows` in
+the answer use the same terms. The comparison in `wording-origins.json`
+is a separate operation, after the response is fixed. Only
+`same_occurrence` indicates equality of the returned and original
+physical selectors. Preserve `different_occurrence` and `withheld` as
+distinct outcomes. Verify the source bytes independently before using a
+location. A match cannot settle the legal interpretation.
+
+For Python callers, supply one graph node CID per term view to
+`recover_indexed_wording` via `section_node_cids`. Keep selectors out of
+the query. Pass the response, original selectors, terms, release ID and
+partitions to `compare_section_wording_origins`. This assumes trustworthy
+input receipts. The underlying `retrieve_uscode_quotes` can return
+`section_quote_locations` via `with_graph=True`, `locate_spans=True`
+and `locate_by_section=True`. Use `include_cited_documents=False` to
+keep graph edges without reading cited documents into the response.
+Default citation hydration is unchanged.
+
+Evidence `ipfs-uscode-section-wording-20261217` repeats the
+[literal limit](#check-a-literal-limit) lookup with the known section as
+an additional input. One scan shared 375 exact queries across 50,406
+training entries. Of 149 proposals, the original position was recovered
+for 118 globally and 145 with the section. Four passages remained
+ambiguous. A lexical fallback reproduced all four strings, with zero
+additional location credit. Deliberately substituting a different
+section with the same terms produced 27 wrong locations with correct
+text. Those are controls, not additional proposals.
+
+The result covers 145 of 3,003 original search hits. Of those 145, 98
+also lacked a flag in the separate historical reference check. Absence
+of that flag does not verify the edition, exceptions or applicability.
+The prior structural checks and the fixed training split are unchanged.
+
 ## Check a literal limit
 
 Read the **original physical record** from the pinned release. Keep the

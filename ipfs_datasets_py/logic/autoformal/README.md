@@ -6,6 +6,9 @@ Use the [pinned ipfs_uscode release](docs/guides/uscode_source_coordinates.md#qu
 for exact sections, lexical or hybrid ranking and one-hop citation evidence.
 Keep each returned occurrence until its source and scope have been reviewed.
 
+[Locate the original wording by section](docs/guides/uscode_source_coordinates.md#locate-the-original-wording-by-section)
+and distinguish an exact location from a repeated sentence.
+
 [Check a literal limit](docs/guides/uscode_source_coordinates.md#check-a-literal-limit)
 using the published GraphRAG release, three ground norms, two action
 views and an explicit unit. Keep the external measurement assumptions.

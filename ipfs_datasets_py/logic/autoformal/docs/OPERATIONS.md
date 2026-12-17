@@ -10,6 +10,10 @@ and per-job logs in the existing workspace outside the release. Preserve
 every `entry_cid` when a section number resolves to several texts.
 The search result has no review, proof or training authority.
 
+For [wording by section](guides/uscode_source_coordinates.md#locate-the-original-wording-by-section),
+retain both lookup results and the subsequent comparison with the
+original selectors. Do not convert a verbal match into location credit.
+
 Use [the literal limit option](guides/uscode_source_coordinates.md#check-a-literal-limit)
 for supported whole-dollar, count and percentage ceilings. Resolve the
 subject and basis independently. Retain both the ground proof result and

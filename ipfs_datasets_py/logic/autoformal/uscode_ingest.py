@@ -384,6 +384,7 @@ def retrieve_uscode_quotes(
     quotes: Sequence[str], *, repo_id: str, revision: str, release_root: Any | None = None,
     cache_dir: Any | None = None, with_graph: bool = False, train_partitions: Any | None = None,
     insert_phrases: Sequence[str] | None = None, locate_spans: bool = False, shared_scan: bool = False,
+    locate_by_section: bool = False, include_cited_documents: bool = True,
 ) -> dict[str, Any]:
     """Locate unranked literal passages or all single-phrase insertions.
 
@@ -396,7 +397,19 @@ def retrieve_uscode_quotes(
     selector only for a unique, whole source span in the searched population.
     Re-read the physical row with materialize_uscode_train_spans before use
     in a train-split diagnostic. Nothing here validates semantic fidelity.
+
+    With locate_by_section, keep the global results and also locate each
+    literal within every matching section node. All physical records for
+    that section count, including multiple hits inside one record. This
+    mode requires with_graph and locate_spans. It omits zero-hit pairs.
+    Set include_cited_documents=False to keep graph context without
+    retrieving additional text for citation targets.
     """
+    if type(include_cited_documents) is not bool or (not include_cited_documents and with_graph is not True):
+        raise ValueError("include_cited_documents must be boolean and disabling it requires with_graph")
+    if type(locate_by_section) is not bool or (locate_by_section and (
+            with_graph is not True or locate_spans is not True or insert_phrases is not None)):
+        raise ValueError("locate_by_section requires literal quotes, with_graph and locate_spans")
     if type(shared_scan) is not bool or (shared_scan and insert_phrases is not None):
         raise ValueError("shared_scan must be boolean and requires literal quotes")
     if type(locate_spans) is not bool:
@@ -414,15 +427,21 @@ def retrieve_uscode_quotes(
     limits = QueryLimits(max_bytes=256 * 1024**2, max_rows=5000000, max_shards=192,
                          max_nodes=150000, max_edges=225000, max_depth=1, max_time_ms=300000)
     client = UscodeQueryClient(_uscode_resolver(repo_id, revision, release_root, cache_dir), limits=limits)
+    options = {"shared_scan": True} if shared_scan else {}
+    if not include_cited_documents:
+        options["include_cited_documents"] = False
     page = client.published_quotes(
-        quotes, manifest=manifest, with_graph=with_graph, eligible_entry_cids=entries, insert_phrases=insert_phrases,
-        **({"shared_scan": True} if shared_scan else {}))
+        quotes, manifest=manifest, with_graph=with_graph, eligible_entry_cids=entries,
+        insert_phrases=insert_phrases, **options)
     if page["release_id"] != release_id:
         raise ValueError("quote lookup release changed")
     if selection is not None:
         page["population"].update(selection)
     if locate_spans:
-        page["quote_locations"] = _quote_span_locations(page, quotes, insert_phrases)
+        sections = [] if locate_by_section else None
+        page["quote_locations"] = _quote_span_locations(page, quotes, insert_phrases, section_locations=sections)
+        if sections is not None:
+            page["section_quote_locations"] = sections
     return page
 
 
@@ -948,8 +967,41 @@ def uscode_occurrence_span_selectors(hit: dict[str, Any]) -> tuple[dict, list[di
         document, release_id=normalized["release_id"], shard_sha256=normalized["shard_sha256"])
 
 
-def _quote_span_locations(page: dict, quotes: Sequence[str], phrases: Sequence[str] | None) -> list[dict]:
-    """Describe one whole, unambiguous sentence or return a refusal per query."""
+def _quote_section_nodes(page):
+    """Resolve each hit to a unique section node without following citation edges."""
+    graph = page.get("graph")
+    if (type(graph) is not dict or type(graph.get("nodes")) is not dict
+            or type(graph.get("section_nodes")) is not dict
+            or any(graph.get(k) is not False for k in ("source_occurrences_bound", "context_complete",
+                                                       "proof_authority", "legal_authority"))):
+        raise USCodeSourceCoordinatesError("inconsistent section graph scope")
+    by_id = graph["section_nodes"]
+    physical, resolved = set(), {}
+    for hit in page["results"]:
+        legal_id, entry = hit.get("legal_id"), hit.get("entry_cid")
+        if (type(legal_id) is not str or not legal_id or type(entry) is not str
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", entry) or entry in physical):
+            raise USCodeSourceCoordinatesError("inconsistent section occurrence")
+        physical.add(entry)
+        if legal_id in resolved:
+            continue
+        nodes = by_id.get(legal_id)
+        if (type(nodes) is not list or len(nodes) != 1 or type(nodes[0]) is not str
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", nodes[0])):
+            raise USCodeSourceCoordinatesError("expected one published section node per matched legal ID")
+        node = graph["nodes"].get(nodes[0])
+        if (type(node) is not dict or node.get("node_type") != "section"
+                or node.get("legal_id") != legal_id or node.get("entry_cid") != nodes[0]):
+            raise USCodeSourceCoordinatesError("section node identity differs")
+        resolved[legal_id] = nodes[0]
+    if resolved.keys() != by_id.keys() or physical.intersection(resolved.values()):
+        raise USCodeSourceCoordinatesError("section graph and matching rows differ")
+    return resolved
+
+
+def _quote_span_locations(page: dict, quotes: Sequence[str], phrases: Sequence[str] | None, *,
+                          section_locations: list[dict] | None = None) -> list[dict]:
+    """Locate exact spans globally, optionally partitioning the same matches by section."""
     def require(ok):
         if not ok:
             raise USCodeSourceCoordinatesError("inconsistent published quote alignment")
@@ -989,17 +1041,32 @@ def _quote_span_locations(page: dict, quotes: Sequence[str], phrases: Sequence[s
 
     require(sum(map(len, groups)) == page["match_count"])
     result, wanted = [], {}
+    sections = _quote_section_nodes(page) if section_locations is not None else None
+
+    def location(i, matches):
+        status = "no_match" if not matches else "multiple_alignments"
+        answer = dict(query_index=i, alignments=len(matches), status=status, selector=None, source_span=None)
+        if len(matches) == 1:
+            row, item = matches[0]
+            answer["status"] = "not_whole_span"
+            wanted.setdefault(row, []).append((answer, item))
+        return answer
+
     for i, group in enumerate(groups):
         summary = page["queries"][i]
         require(summary["incomplete_text" if inserted else "quote"] == quotes[i]
                 and summary["alignments" if inserted else "occurrences"] == len(group)
                 and summary["documents"] == len({row for row, _ in group}))
-        status = "no_match" if not group else "multiple_alignments"
-        if len(group) == 1:
-            status = "not_whole_span"
-            row, item = group[0]
-            wanted.setdefault(row, []).append((i, item))
-        result.append(dict(query_index=i, alignments=len(group), status=status, selector=None, source_span=None))
+        result.append(location(i, group))
+        if sections is not None:
+            by_section = {}
+            for row, item in group:
+                legal_id = page["results"][row]["legal_id"]
+                by_section.setdefault(legal_id, []).append((row, item))
+            for legal_id, matches in by_section.items():
+                scoped = location(i, matches)
+                scoped.update(legal_id=legal_id, section_node_cid=sections[legal_id])
+                section_locations.append(scoped)
 
     # Generate one coordinate report per selected physical row. Repeated
     # alignments to the same interval are ambiguous even with one parent.
@@ -1008,13 +1075,13 @@ def _quote_span_locations(page: dict, quotes: Sequence[str], phrases: Sequence[s
         intervals = {(s["source_char_start"], s["source_char_end"]): (s, selector)
                      for s, selector in zip(report["spans"], selectors, strict=True)}
         require(len(intervals) == len(selectors))
-        for i, item in requests:
+        for answer, item in requests:
             pair = intervals.get((item["char_start"], item["char_end"]))
             if pair is not None:
                 span, selector = pair
                 require(span["source_utf8_byte_start"] == item["byte_start"]
                         and span["source_utf8_byte_end"] == item["byte_end"])
-                result[i].update(status="unique_span", source_span=span, selector=selector)
+                answer.update(status="unique_span", source_span=span, selector=selector)
     return result
 
 
@@ -1083,6 +1150,18 @@ def _verified_row_span_selectors(row):
         document, release_id=row.release_id, shard_sha256=row.shard.sha256)
 
 
+def validate_uscode_span_selector(selector: dict[str, str]) -> None:
+    """Check the published selector shape. Actual evidence still requires a physical read."""
+    patterns = {
+        "entry_cid": r"sha256:[0-9a-f]{64}", "source_span_id": r"uscode-span-[0-9a-f]{64}",
+        **dict.fromkeys(("shard_sha256", "coordinate_report_sha256", "source_text_sha256"), r"[0-9a-f]{64}"),
+    }
+    if (type(selector) is not dict or len(selector) != len(patterns)
+            or any(type(k) is not str or k not in patterns or type(v) is not str
+                   or not re.fullmatch(patterns[k], v) for k, v in selector.items())):
+        raise USCodeSourceCoordinatesError("invalid or incomplete span selector")
+
+
 def materialize_uscode_train_spans(
     selectors: Sequence[dict[str, str]], *, partitions: Any, release: Any,
     resolver: Callable, output_directory: Any,
@@ -1109,16 +1188,9 @@ def materialize_uscode_train_spans(
 
     if type(selectors) not in (tuple, list) or not 1 <= len(selectors) <= MAX_RECORDS:
         raise USCodeSourceCoordinatesError("bounded nonempty span selection required")
-    patterns = {
-        "entry_cid": r"sha256:[0-9a-f]{64}", "source_span_id": r"uscode-span-[0-9a-f]{64}",
-        **dict.fromkeys(("shard_sha256", "coordinate_report_sha256", "source_text_sha256"), r"[0-9a-f]{64}"),
-    }
     selected = {}
     for selector in selectors:
-        if (type(selector) is not dict or len(selector) != len(patterns)
-                or any(type(k) is not str or k not in patterns or type(v) is not str
-                       or not re.fullmatch(patterns[k], v) for k, v in selector.items())):
-            raise USCodeSourceCoordinatesError("invalid or incomplete span selector")
+        validate_uscode_span_selector(selector)
         key = (selector["entry_cid"], selector["source_span_id"])
         if key in selected:
             raise USCodeSourceCoordinatesError("duplicate published span")

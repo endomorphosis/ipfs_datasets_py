@@ -1175,3 +1175,104 @@ def test_training_shard_fails_closed_on_drift(mixed_training_shard, change):
         name = ""
     with pytest.raises(ValueError):
         ingest.inspect_local_uscode_train_shard(name, **opts)
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_section_wording_preserves_aliases_overlaps_and_unicode(tmp_path, monkeypatch, shared):
+    from tests.unit.processors.legal_data.test_uscode_query import _published_export, REPO_ID, PINNED_REVISION
+
+    snapshot = tmp_path / "release"
+    pin = _published_export(snapshot, defect="section_wording", graph=True)
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pin)
+    opts = dict(repo_id=REPO_ID, revision=PINNED_REVISION, release_root=snapshot, with_graph=True,
+                locate_spans=True, shared_scan=shared)
+    q = ["The agency may retain records.", "The agency must retain records.", "The agency shall retain records.",
+         "retain records.", "nothing.", "Café 𝄞.", "The agency shall file records."]
+    original = ingest.retrieve_uscode_quotes(q, **opts)
+    assert "section_quote_locations" not in original
+    page = ingest.retrieve_uscode_quotes(q, **opts, locate_by_section=True)
+    scoped = page.pop("section_quote_locations")
+    assert all(page[k] == original[k] for k in page if k != "fetch_trace")
+    assert sum(row["alignments"] for row in scoped) == page["match_count"]
+    a, b = (f"sha256:{i:064x}" for i in (4, 5))
+    groups = {(row["query_index"], row["section_node_cid"]): row for row in scoped}
+    assert len(groups) == len(scoped) == 9
+    assert [s["alignments"] for s in page["quote_locations"]] == [3, 2, 1, 6, 0, 1, 1]
+    assert groups[0, a]["status"] == "multiple_alignments" and groups[0, a]["alignments"] == 2
+    assert groups[0, b]["status"] == "unique_span"
+    assert groups[1, a]["selector"]["entry_cid"] == f"sha256:{2:064x}"
+    assert groups[1, b]["selector"]["entry_cid"] == f"sha256:{3:064x}"
+    assert groups[2, a]["selector"] == page["quote_locations"][2]["selector"]
+    assert groups[2, a]["source_span"]["source_utf8_byte_start"] == len("Café 𝄞. ".encode())
+    assert groups[5, a]["source_span"]["source_text"] == q[5]
+    assert groups[6, a]["selector"]["entry_cid"] == f"sha256:{2:064x}"
+    for (i, node), hit in groups.items():
+        assert hit["legal_id"] == page["graph"]["nodes"][node]["legal_id"]
+        if hit["status"] == "unique_span":
+            assert hit["alignments"] == 1 and hit["source_span"]["source_text"] == q[i]
+        else:
+            assert hit["selector"] is hit["source_span"] is None
+
+
+@pytest.mark.parametrize("flag,graph,locate,extra", [
+    (1, True, True, None), (None, True, True, None), ("no", True, True, None),
+    (True, False, True, None), (True, True, False, None), (True, True, True, ["a"]),
+])
+def test_section_wording_requires_graph_and_exact_location_before_io(flag, graph, locate, extra, monkeypatch):
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: pytest.fail("premature manifest lookup"))
+    with pytest.raises(ValueError, match="locate_by_section"):
+        ingest.retrieve_uscode_quotes(["a b"], repo_id="x", revision="x", with_graph=graph,
+                                      locate_spans=locate, locate_by_section=flag, insert_phrases=extra)
+
+
+@pytest.mark.parametrize("field", ["ambiguous", "key", "missing", "type", "id", "alias",
+                                    "duplicated_row", "proof", "source", "unlisted"])
+def test_section_wording_rejects_misplaced_nodes_and_physical_rows(quote_release, monkeypatch, field):
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryClient
+
+    original = UscodeQueryClient.published_quotes
+
+    def changed(self, *a, **kw):
+        page = original(self, *a, **kw)
+        graph = page["graph"]
+        first = page["results"][0]
+        key = first["legal_id"]
+        cid, = graph["section_nodes"][key]
+        node = graph["nodes"][cid]
+        if field == "ambiguous":
+            graph["section_nodes"][key].append(cid)
+        elif field == "key":
+            node["entry_cid"] = "sha256:" + "6"*64
+        elif field == "missing":
+            graph["nodes"].pop(cid)
+        elif field == "type":
+            node["node_type"] = "title"
+        elif field == "id":
+            node["legal_id"] = "usc:us:8:9"
+        elif field == "alias":
+            graph["section_nodes"][key] = []
+        elif field == "duplicated_row":
+            page["results"][1]["entry_cid"] = first["entry_cid"]
+        elif field == "proof":
+            graph["proof_authority"] = True
+        elif field == "source":
+            graph["source_occurrences_bound"] = True
+        else:
+            graph["section_nodes"]["usc:us:1:1"] = [cid]
+        return page
+
+    monkeypatch.setattr(UscodeQueryClient, "published_quotes", changed)
+    with pytest.raises(ingest.USCodeSourceCoordinatesError):
+        ingest.retrieve_uscode_quotes(["A may test."], **quote_release, locate_by_section=True,
+                                      with_graph=True, locate_spans=True)
+
+
+def test_section_wording_partial_matches_never_receive_a_selector(quote_release):
+    page = ingest.retrieve_uscode_quotes(["shall not test.", "absent"], **quote_release, locate_by_section=True,
+                                         with_graph=True, locate_spans=True)
+    item, = page["section_quote_locations"]
+    assert item["status"] == "not_whole_span" and item["query_index"] == 0
+    assert item["selector"] is item["source_span"] is None
+    none = ingest.retrieve_uscode_quotes(["absent"], **quote_release, locate_by_section=True,
+                                         with_graph=True, locate_spans=True)
+    assert none["section_quote_locations"] == []

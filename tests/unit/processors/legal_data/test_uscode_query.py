@@ -1205,6 +1205,13 @@ def _published_export(root, *, defect=None, vectors=False, graph=False, split_ve
         documents.append(dict(entry_cid=cid, legal_id=lid, title="5", section=sec, document_index=i,
                               field_lengths={name: 10 if name == "body" else 0 for name in FIELD_ORDER}))
         postings.append(dict(term="record", entry_cid=cid, tf=i+1))
+    if defect == "section_wording":
+        # The first two records share one public graph node. The third has another.
+        corpus[0]["text"] = ("Café 𝄞. The agency shall retain records. The agency may retain records. "
+                             "The agency may retain records. The agency shall retain the records if the agency agrees.")
+        corpus[1]["text"] = "The agency must retain records. The agency shall file records."
+        corpus[2]["text"] = ("The agency must retain records. The agency may retain records. "
+                             "The agency must retain the records, if the agency agrees.")
     if defect == "insertion_cases":
         corpus[0]["text"] = "é𝄞. A may test. A shall not test. X X X X."
         corpus[1]["text"] = "A may test. ﬁle café résumé. A  may test."
@@ -2681,3 +2688,35 @@ def test_candidate_pool_ingest_and_local_command_agree_with_pinned_source(tmp_pa
     assert "queries" not in result
     for k in ("candidate_pool", "results", "origin", "candidates", "vector_source", "model_space", "bm25_config"):
         assert result[k] == page[k]
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_section_wording_can_read_graph_nodes_without_fetching_cited_documents(tmp_path, shared):
+    root = tmp_path / "release"
+    pin = _published_export(root, defect="section_wording", graph=True)
+    cli = _published_client(root, tmp_path / "baseline")
+    q = ["The agency shall retain records."]
+    page = cli.published_quotes(q, manifest=pin, with_graph=True, shared_scan=shared)
+    assert page["graph"]["cited_legal_ids"] == ["usc:us:5:553"]
+    assert list(page["cited_documents"]) == ["usc:us:5:553"]
+    corpus = [r["route"] for r in page["fetch_trace"]["files"] if r["route"]["family"] == "corpus"]
+    assert {r["reason"] for r in corpus} == {"replay", "hydrate_hit"}
+    assert "cited_documents_omitted" not in page
+    actual = _published_client(root, tmp_path / "nodes").published_quotes(
+        q, manifest=pin, with_graph=True, shared_scan=shared, include_cited_documents=False)
+    assert actual["graph"] == page["graph"]
+    assert actual["results"] == page["results"] and actual["queries"] == page["queries"]
+    assert actual["cited_documents_omitted"] is True and actual["cited_documents"] == {}
+    files = actual["fetch_trace"]["files"]
+    assert [r["route"] for r in files if r["route"]["family"] == "corpus"] == [
+        r for r in corpus if r["reason"] == "replay"]
+
+
+@pytest.mark.parametrize("value,graph", [(0, True), (1, True), (None, True), ("no", True), (False, False)])
+def test_section_wording_no_cited_documents_needs_explicit_boolean_and_graph(tmp_path, value, graph):
+    root = tmp_path / "release"
+    pin = _published_export(root, graph=True)
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+    with pytest.raises(UscodeQueryInputError, match="include_cited_documents"):
+        _published_client(root, tmp_path / "control").published_quotes(
+            ["record"], manifest=pin, with_graph=graph, include_cited_documents=value)

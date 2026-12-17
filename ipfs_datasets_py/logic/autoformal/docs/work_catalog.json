@@ -536,7 +536,8 @@
         "ipfs-uscode-ordered-coverage-20261217",
         "ipfs-uscode-ground-content-20261217",
         "ipfs-uscode-ranked-proof-examples-20261217",
-        "ipfs-uscode-typed-ceilings-20261217"
+        "ipfs-uscode-typed-ceilings-20261217",
+        "ipfs-uscode-section-wording-20261217"
       ],
       "id": "source-coordinates",
       "notes": "Supplied-text coordinate and explicit cache/worker transport owners are implemented; see uscode-source-coordinates for distinct qualification scopes and portable report bytes. Raw physical-row capture/default corpus integration and automatic publication remain open. Newer opt-in raw/paired/context/join transport is separately qualified and committed on431c9c7; see selected_git_delivery. Legacy historical transport flags retain their original observation scope; default adoption/publication and semantic/crosswalk gates remain separate.",
@@ -11242,7 +11243,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-17T18:47:44+00:00",
+  "last_updated_at_utc": "2026-12-17T19:08:59+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41216,6 +41217,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "The 3,003 training passages yielded 149 typed limits and 298 conditional Lean checks. Independent lookup recovered 118 exact locations. Five altered statements still compiled. Regeneration rejected all eleven substitutions. No legal acceptance.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 707,
+      "id": "ipfs-uscode-section-wording-20261217",
+      "observed_bytes": 15700,
+      "observed_sha256": "a38954159173f5999cc259ed3d16f825a59a04e45e30aae97e68ffbc7db70cd6",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/section-wording-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "On the same 149 training projections, 145 locations matched with a section CID and four remained withheld. All 27 same-term section swaps returned identical wording at another position. No new legal or training qualification.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

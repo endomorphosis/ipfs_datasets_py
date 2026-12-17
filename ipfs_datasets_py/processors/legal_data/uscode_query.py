@@ -2025,7 +2025,7 @@ class UscodeQueryClient:
     def published_quotes(
         self, quotes: Sequence[str], *, manifest: ArtifactDescriptor, with_graph: bool = False,
         eligible_entry_cids: Sequence[str] | None = None, insert_phrases: Sequence[str] | None = None,
-        shared_scan: bool = False,
+        shared_scan: bool = False, include_cited_documents: bool = True,
     ) -> dict[str, Any]:
         """Exhaustively locate exact substrings in the eligible decoded text fields.
 
@@ -2047,7 +2047,13 @@ class UscodeQueryClient:
         physical rows remain charged and verified, including hidden rows.
         The usual aggregate hit, retained text and engine limits apply.
         Leave this off for the original 64-query exhaustive search.
+
+        With graph context, set include_cited_documents=False to inspect
+        section nodes and edges without a second read for cited texts.
+        The returned graph still declares every observed citation.
         """
+        if type(include_cited_documents) is not bool or (not include_cited_documents and with_graph is not True):
+            raise UscodeQueryInputError("include_cited_documents must be boolean and disabling it requires with_graph")
         if type(shared_scan) is not bool or (shared_scan and insert_phrases is not None):
             raise UscodeQueryInputError("shared_scan requires a boolean and supports literal quotes only")
         limit, byte_limit = (4096, 2 * 1024**2) if shared_scan else (64, 65536)
@@ -2156,7 +2162,10 @@ class UscodeQueryClient:
         graph, cited = None, {}
         if with_graph:
             graph = wire.reference_context(sorted({r["legal_id"] for r in found}))
-            _, cited = wire.hydrate_with_references(set(), graph)
+            if include_cited_documents:
+                _, cited = wire.hydrate_with_references(set(), graph)
+            else:
+                extra["cited_documents_omitted"] = True
         self.engine.usage.check(self.engine.limits)
         return {
             **extra,

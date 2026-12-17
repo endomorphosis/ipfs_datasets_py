@@ -682,7 +682,54 @@ def _check_wording_page(page, batch, local, partitions):
              "wording_match_count_differs")
 
 
-def recover_indexed_wording(triples, *, release_root, partitions, revision, shared_scan=False):
+def _section_wording_locations(page, batch, spans):
+    """Rebind each scoped answer to the same raw matches. Never filter by physical CID."""
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    _require(page.get("cited_documents_omitted") is True and page.get("cited_documents") == {}
+             and page["population"].get("graph_policy") == "selected_section_endpoints_only"
+             and page["population"].get("semantic_isolation_verified") is False,
+             "wording_section_population_differs")
+    scoped = []
+    # Check both lists from the same in-memory rows, with no second index query.
+    global_rows = ingest._quote_span_locations(page, batch, None, section_locations=scoped)
+    _require(_wire(scoped) == _wire(page.get("section_quote_locations"))
+             and _wire(global_rows) == _wire(page["quote_locations"]), "wording_section_locations_differ")
+    graph = page["graph"]
+    scan = graph.get("scanned")
+    _require(type(scan) is dict and all(type(scan.get(k)) is int and scan[k] >= 0
+                                       for k in ("nodes", "edges")), "wording_section_scan_differs")
+    locations = {}
+    for loc in scoped:
+        q = batch[loc["query_index"]]
+        node = loc["section_node_cid"]
+        if loc["status"] == "unique_span":
+            key = loc["selector"]["source_span_id"]
+            _require(spans.setdefault(key, q) == q, "wording_section_alias_conflict")
+        _require((node, q) not in locations, "duplicate_wording_section")
+        locations[node, q] = loc
+    return locations, {"section_locations_sha256": _digest(scoped), "graph_sha256": _digest(graph),
+                       "graph_scan": scan, "section_nodes": graph["section_nodes"]}
+
+
+def _wording_result(terms, options, locations):
+    counts = [{"quote": q, "alignments": locations[q]["alignments"], "status": locations[q]["status"]}
+              for q in options]
+    total = sum(x["alignments"] for x in counts)
+    status = "multiple_alignments" if total else "no_match"
+    text = selector = None
+    if total == 1:
+        match, = (x for x in counts if x["alignments"])
+        status = match["status"]
+        if status == "unique_span":
+            text = match["quote"]
+            selector = locations[text]["selector"]
+    return {"terms_sha256": _digest(terms), "options": counts, "alignments": total,
+            "status": status, "text": text, "selector": selector}
+
+
+def recover_indexed_wording(triples, *, release_root, partitions, revision, shared_scan=False,
+                            section_node_cids=None):
     """Search *all* spellings and withhold ambiguous, missing or partial hits.
 
     Uniqueness is relative to the pinned training population and this closed
@@ -690,19 +737,26 @@ def recover_indexed_wording(triples, *, release_root, partitions, revision, shar
     It is neither independent generation nor evidence of legal equivalence.
     With shared_scan, recover up to 1,000 term sets in one literal lookup.
     Aggregate query and hit limits still apply. No truncation or retry.
+
+    Optionally supply one published graph section node CID per triple.
+    This returns a second list of answers restricted to those sections.
+    The section key is independent side information. A unique match does
+    not verify that the key was correct. Keep the original selector for
+    a separate check before accepting any reconstructed occurrence.
     """
     return _recover_wording(triples, release_root, partitions, revision, trailing_guard=False,
-                            shared_scan=shared_scan)
+                            shared_scan=shared_scan, section_node_cids=section_node_cids)
 
 
-def recover_guarded_wording(pairs, *, release_root, partitions, revision, include_dcec=False, shared_scan=False):
-    """Recover a unique full span across every guarded wording in this training split."""
-    return _recover_wording(pairs, release_root, partitions, revision, trailing_guard=True,
-                            include_dcec=include_dcec, shared_scan=shared_scan)
+def recover_guarded_wording(pairs, *, release_root, partitions, revision, include_dcec=False, shared_scan=False,
+                            section_node_cids=None):
+    """Search all guarded wordings. Optional section context follows recover_indexed_wording."""
+    return _recover_wording(pairs, release_root, partitions, revision, trailing_guard=True, include_dcec=include_dcec,
+                            shared_scan=shared_scan, section_node_cids=section_node_cids)
 
 
 def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False,
-                     shared_scan=False):
+                     shared_scan=False, section_node_cids=None):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     _require(release_root is not None and partitions is not None, "local_root_and_train_split_required")
@@ -711,6 +765,11 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
     limit = 1000 if shared_scan else 64
     unit = "pairs" if families == GUARD_FAMILIES else "triples"
     _require(type(views) in (tuple, list) and 1 <= len(views) <= limit, f"expected_1_to_{limit}_{unit}")
+    if section_node_cids is not None:
+        _require(type(section_node_cids) in (tuple, list) and len(section_node_cids) == len(views)
+                 and all(type(cid) is str and re.fullmatch(r"sha256:[0-9a-f]{64}", cid)
+                         for cid in section_node_cids), "one_section_node_cid_per_view_required")
+        section_node_cids = tuple(section_node_cids)
     local = dict(repo_id="justicedao/ipfs_uscode", revision=revision, release_root=release_root)
     enumerate_options = guard_wording_options if trailing_guard else ground_wording_options
     options = {"include_dcec": True} if include_dcec else {}
@@ -720,6 +779,9 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
     batches = list(_wording_batches(queries, shared_scan=shared_scan))
     scan = {"shared_scan": True} if shared_scan else {}
     locations, traces, spans = {}, [], {}
+    scoped = {}
+    if section_node_cids is not None:
+        scan.update(with_graph=True, locate_by_section=True, include_cited_documents=False)
     population = None
     for batch in batches:
         page = ingest.retrieve_uscode_quotes(batch, **local, train_partitions=partitions, locate_spans=True, **scan)
@@ -739,21 +801,25 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
         if shared_scan:
             traces[-1]["shared_scan"] = page["shared_scan"]
 
-    rows = []
-    for terms, options in zip(views, choices, strict=True):
-        counts = [{"quote": q, "alignments": locations[q]["alignments"], "status": locations[q]["status"]}
-                  for q in options]
-        total = sum(x["alignments"] for x in counts)
-        status = "multiple_alignments" if total else "no_match"
-        text = selector = None
-        if total == 1:
-            match, = (x for x in counts if x["alignments"])
-            status = match["status"]
-            if status == "unique_span":
-                text = match["quote"]
-                selector = locations[text]["selector"]
-        rows.append({"terms_sha256": _digest(terms), "options": counts, "alignments": total,
-                     "status": status, "text": text, "selector": selector})
+        if section_node_cids is not None:
+            subset, evidence = _section_wording_locations(page, batch, spans)
+            scoped.update(subset)
+            traces[-1].update(evidence)
+
+    rows = [_wording_result(terms, options, locations)
+            for terms, options in zip(views, choices, strict=True)]
+    context = {}
+    if section_node_cids is not None:
+        selected = []
+        missing = {"alignments": 0, "status": "no_match"}
+        for terms, options, node in zip(views, choices, section_node_cids, strict=True):
+            subset = {q: scoped.get((node, q), missing) for q in options}
+            selected.append(dict(_wording_result(terms, options, subset), section_node_cid=node))
+        context = {"section_rows": selected, "section_context": {
+            "schema": "legal-uscode-wording-section-context/v1",
+            "node_cids_sha256": _digest(section_node_cids), "original_position_verified": False,
+            "scope": "External section node per view. All matching physical occurrences count. "
+                     "A missing match does not establish whether the node exists."}}
     if trailing_guard:
         schema = ("legal-uscode-indexed-guard-triple-wording/v1" if include_dcec
                   else "legal-uscode-indexed-guard-wording/v1")
@@ -761,7 +827,7 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
     else:
         schema = "legal-uscode-indexed-ground-wording/v1"
         scope = "One literal alignment across the lower-case cue options in the selected training split."
-    return {"schema": schema, "release_id": page["release_id"],
+    return {"schema": schema, "release_id": page["release_id"], **context,
             "population": population, "traces": traces, "unique_queries": len(queries), "rows": rows,
             "scope": scope,
             "index_accessed": True, "source_withheld": False, "model_executed": False, "lean_checked": False,
@@ -769,8 +835,68 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
             "formalized": False, "semantic_acceptance": False}
 
 
+def compare_section_wording_origins(answer, *, terms, original_selectors, release_id, partitions):
+    """Compare a frozen reverse lookup with caller-held physical source selectors.
+
+    Supply the same ordered terms used in the reverse query. Keep the
+    original selectors out of that query. This comparison assumes trusted
+    input receipts. It checks equality of positions without authenticating
+    a caller, deciding meaning, or granting permission to train.
+    """
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    context = answer.get("section_context") if type(answer) is dict else None
+    _require(type(context) is dict and context.get("schema") == "legal-uscode-wording-section-context/v1"
+             and context.get("original_position_verified") is False and answer.get("release_id") == release_id
+             and type(release_id) is str and release_id.startswith("hf:justicedao/ipfs_uscode@")
+             and all(answer.get(k) is False for k in ("legal_authority", "proof_authority", "formalized",
+                                                       "semantic_acceptance", "training_qualified")),
+             "wording_origin_scope_differs")
+    pop = answer.get("population")
+    _require(type(pop) is dict and pop.get("inventory_sha256") == partitions.inventory.sha256
+             and pop.get("partitions_sha256") == partitions.sha256 and pop.get("split") == "train"
+             and pop.get("graph_policy") == "selected_section_endpoints_only", "wording_origin_population_differs")
+    scoped, global_rows = answer.get("section_rows"), answer.get("rows")
+    _require(type(terms) in (tuple, list) and 1 <= len(terms) <= 1000 and
+             all(type(xs) in (tuple, list) and len(xs) == len(terms)
+                 for xs in (scoped, global_rows, original_selectors)), "wording_origin_length_differs")
+    _require(all(type(r) is dict and type(r.get("section_node_cid")) is str and
+                 re.fullmatch(r"sha256:[0-9a-f]{64}", r["section_node_cid"]) for r in scoped)
+             and context.get("node_cids_sha256") == _digest([r["section_node_cid"] for r in scoped]),
+             "wording_origin_node_order_differs")
+    result = []
+    for view, expected, row, total in zip(terms, original_selectors, scoped, global_rows, strict=True):
+        count, state = row.get("alignments"), row.get("status")
+        _require(type(total) is dict and row.get("terms_sha256") == total.get("terms_sha256") == _digest(view)
+                 and type(count) is int and type(total.get("alignments")) is int and 0 <= count <= total["alignments"]
+                 and "selector" in row and "text" in row, "wording_origin_binding_differs")
+        try:
+            ingest.validate_uscode_span_selector(expected)
+            if state == "unique_span":
+                ingest.validate_uscode_span_selector(row["selector"])
+        except ingest.USCodeSourceCoordinatesError as exc:
+            raise Refusal("wording_origin_selector_invalid") from exc
+        if state == "unique_span":
+            _require(count == 1 and type(row["text"]) is str
+                     and hashlib.sha256(row["text"].encode()).hexdigest() == row["selector"]["source_text_sha256"],
+                     "wording_origin_content_differs")
+            status = "same_occurrence" if row["selector"] == expected else "different_occurrence"
+        else:
+            _require(state == ("no_match" if not count else "not_whole_span" if count == 1 else "multiple_alignments")
+                     and row["selector"] is None and row["text"] is None, "wording_origin_ambiguous_return")
+            status = "withheld"
+        result.append({"status": status, "lookup": state, "terms_sha256": row["terms_sha256"],
+                       "original_selector_sha256": _digest(expected),
+                       "returned_selector_sha256": _digest(row["selector"]) if row["selector"] else None})
+    return {"schema": "legal-uscode-wording-origin-comparison/v1", "release_id": release_id,
+            "answer_sha256": _digest(answer), "selectors_sha256": _digest(original_selectors),
+            "rows": result, "counts": dict(Counter(r["status"] for r in result)),
+            "legal_authority": False, "proof_authority": False, "training_qualified": False,
+            "source_semantics_verified": False, "admitted": False, "formalized": False}
+
+
 def _review_wording(output, requests, groups, local, partitions, *, trailing_guard=False, include_dcec=False,
-                    shared_scan=False):
+                    shared_scan=False, section_node_cid=None):
     """Freeze only term data, check it against the comparison, then perform lookup."""
     views = []
     families = _review_families(trailing_guard, include_dcec)
@@ -798,10 +924,15 @@ def _review_wording(output, requests, groups, local, partitions, *, trailing_gua
     options = {"include_dcec": True} if include_dcec else {}
     if shared_scan:
         options["shared_scan"] = True
+    if section_node_cid is not None:
+        options["section_node_cids"] = [section_node_cid] * len(views)
     answer = recover(evaluation.read(terms_ref), release_root=local["release_root"],
                      partitions=partitions, revision=local["revision"], **options)
-    return {"terms": terms_ref, "answer": evaluation.write(output / "wording.json", answer),
-            "counts": dict(Counter(r["status"] for r in answer["rows"]))}
+    review = {"terms": terms_ref, "answer": evaluation.write(output / "wording.json", answer),
+              "counts": dict(Counter(r["status"] for r in answer["rows"]))}
+    if section_node_cid is not None:
+        review["section_counts"] = dict(Counter(r["status"] for r in answer["section_rows"]))
+    return review
 
 
 def prepare_indexed_review(quotes, output, *, revision, release_root, partitions, checkpoint,
@@ -1008,7 +1139,8 @@ def _withhold_guard_pairs(decisions, requests, positions):
 def prepare_indexed_section_review(legal_id, output, *, revision, release_root, partitions, checkpoint,
                                    checkpoint_sha256, toolchain, entry_cid=None, span_offset=0, span_limit=64,
                                    recover_wording=False, trailing_guard=False, guard_archive=None, include_dcec=False,
-                                   shared_scan=False, include_content=False, include_ceilings=False):
+                                   shared_scan=False, include_content=False, include_ceilings=False,
+                                   wording_by_section=False):
     """Review a bounded page in one train-split section by its published ID.
 
     With a guard archive the separate unfiltered occurrence comparison is
@@ -1027,6 +1159,8 @@ def prepare_indexed_section_review(legal_id, output, *, revision, release_root, 
         size, digest = ingest._HOUSE_COMPARISON_ARCHIVE
         _require(len(guard_archive) == size and hashlib.sha256(guard_archive).hexdigest() == digest,
                  "guard_archive_pin_differs")
+    _require(type(wording_by_section) is bool and (not wording_by_section or recover_wording is True),
+             "wording_by_section_requires_recovery")
     _require(type(span_offset) is int and span_offset >= 0 and type(span_limit) is int
              and 1 <= span_limit <= 64, "section_page_bounds")
     _require(entry_cid is None or type(entry_cid) is str and re.fullmatch("sha256:[0-9a-f]{64}", entry_cid),
@@ -1044,12 +1178,14 @@ def prepare_indexed_section_review(legal_id, output, *, revision, release_root, 
     return _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
                                   checkpoint_sha256, toolchain, section=info, recover_wording=recover_wording,
                                   trailing_guard=trailing_guard, guard_archive=guard_archive, include_dcec=include_dcec,
+                                  wording_by_section=wording_by_section,
                                   shared_scan=shared_scan, include_content=include_content, include_ceilings=include_ceilings)
 
 
 def _finish_indexed_review(output, pins, local, page, locations, partitions, checkpoint,
                            checkpoint_sha256, toolchain, *, section=None, recover_wording=False, trailing_guard=False,
-                           guard_archive=None, include_dcec=False, shared_scan=False, include_content=False, include_ceilings=False):
+                           guard_archive=None, include_dcec=False, shared_scan=False, include_content=False,
+                           include_ceilings=False, wording_by_section=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     families = _review_families(trailing_guard, include_dcec)
@@ -1097,7 +1233,21 @@ def _finish_indexed_review(output, pins, local, page, locations, partitions, che
     wording = None
     if recover_wording and requests:
         wording = _review_wording(output, requests, groups, local, partitions,
-                                  trailing_guard=trailing_guard, include_dcec=include_dcec, shared_scan=shared_scan)
+                                  trailing_guard=trailing_guard, include_dcec=include_dcec, shared_scan=shared_scan,
+                                  section_node_cid=section["section_nodes"][0] if wording_by_section else None)
+        if wording_by_section:
+            # Only open the original positions after the independent lookup is frozen.
+            accepted = [row for row in decisions if row["status"] == "surface_only"]
+            _require(len(requests) == len(families) * len(accepted)
+                     and all(row["candidate_id"] == req["candidate"]["candidate_id"]
+                             for row, req in zip(accepted, requests[::len(families)], strict=True)),
+                     "wording_origin_request_order_differs")
+            comparison = compare_section_wording_origins(
+                evaluation.read(wording["answer"]), terms=evaluation.read(wording["terms"]),
+                original_selectors=[selectors[row["source_id"]] for row in accepted],
+                release_id=page["release_id"], partitions=partitions)
+            wording["origin_comparison"] = evaluation.write(output / "wording-origins.json", comparison)
+            wording["origin_counts"] = comparison["counts"]
     _require((_pins() | _indexed_pins()) == pins, "pilot_or_gate_producer_changed")
     if include_ceilings:
         schema = ("legal-uscode-local-indexed-ceiling-review/v1" if section is None
@@ -1133,6 +1283,7 @@ def _finish_indexed_review(output, pins, local, page, locations, partitions, che
         **({"content_families": ["fol", "temporal_fol"]} if include_content or include_ceilings else {}),
         "lookup": lookup,
         **({"indexed_wording": wording} if recover_wording else {}),
+        **({"wording_by_section": True} if wording_by_section else {}),
         **({"guard_source_review": review_ref} if guard_archive is not None else {}),
         "location_counts": dict(Counter(r["status"] for r in locations)), "unique_spans": len(sources),
         "verified": verified, "sources": frozen, "generation": generation_ref,
@@ -1164,6 +1315,8 @@ def main(argv=None):
     parser.add_argument("--insert-phrase", action="append", help="Search all single insertions before review.")
     parser.add_argument("--recover-wording", action="store_true",
                         help="Search the local train split for one exact wording per comparison.")
+    parser.add_argument("--wording-by-section", action="store_true",
+                        help="Also restrict reverse matches to the chosen section node. Never select by row or offset.")
     parser.add_argument("--shared-wording-scan", action="store_true",
                         help="Check all reverse spellings in a single literal scan with --recover-wording.")
     parser.add_argument("--trailing-guard", action="store_true",
@@ -1177,6 +1330,8 @@ def main(argv=None):
     parser.add_argument("--guard-uslm", type=Path, metavar="HOUSE_ZIP",
                         help="For a guarded section, withhold comparisons with independent source alignment warnings.")
     args = parser.parse_args(argv)
+    if args.wording_by_section and (not args.legal_id or not args.recover_wording):
+        parser.error("--wording-by-section requires --legal-id and --recover-wording")
     if args.shared_wording_scan and not args.recover_wording:
         parser.error("--shared-wording-scan requires --recover-wording")
     if args.compare_ceilings and (args.trailing_guard or args.evaluation_summary is not None):
@@ -1209,6 +1364,8 @@ def main(argv=None):
                        checkpoint_sha256=args.grounded_checkpoint[1], toolchain=args.toolchain,
                        recover_wording=args.recover_wording, trailing_guard=args.trailing_guard,
                        include_dcec=args.guard_dcec)
+        if args.wording_by_section:
+            options["wording_by_section"] = True
         if args.shared_wording_scan:
             options["shared_scan"] = True
         if args.compare_ceilings:
