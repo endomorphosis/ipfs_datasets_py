@@ -13,7 +13,8 @@ import hashlib
 import json
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from typing import Any, Final, Optional
 
 from ...logic.integration.reasoning.legal_ir_learned_guidance import (
@@ -22,8 +23,10 @@ from ...logic.integration.reasoning.legal_ir_learned_guidance import (
 )
 from ...logic.integration.reasoning.legal_ir_proof_feedback import (
     LegalIRProofFeedbackRecord,
+    ProofFeedbackTrainingTarget,
     ProofFeedbackVersions,
     carries_typed_proof_feedback,
+    proof_feedback_content_digest,
 )
 from .legal_ir_eval_splits import (
     HOLDOUT_SPLIT,
@@ -38,21 +41,28 @@ from .modal_autoencoder import (
     AutoencoderEvaluation,
     LEGAL_IR_VIEW_FAMILIES,
     LEGAL_IR_VIEW_FAMILY_METRIC_NAMES,
+    build_trusted_hammer_leanstral_feature_bus,
     legal_ir_view_family_metric_block,
 )
 from .trusted_feedback_trainer import (
     TrustedFeedbackTrainer,
     TrustedFeedbackTrainerConfig,
     _AblationSourceIdentity,
+    _TYPED_FEEDBACK_RESEARCH_ID_PREFIX,
     _ablation_source_identity,
+    _apply_bounded_sample_update,
+    _normalize_feedback,
+    _proof_feedback_learning_payload,
 )
 
 
 PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-proof-feedback-causal-ablation-v1"
+_TYPED_FEEDBACK_RESEARCH_SCHEMA_VERSION: Final = "legal-ir-typed-feedback-research-v1"
 NO_FEEDBACK_ARM: Final = "none"
 HAMMER_ONLY_ARM: Final = "hammer"
 VERIFIED_LEANSTRAL_HAMMER_ARM: Final = "verified_leanstral_hammer"
 SHUFFLED_LABEL_CONTROL_ARM: Final = "shuffled_control"
+VERIFIED_TYPED_FEEDBACK_ARM: Final = "verified_typed"
 PROOF_FEEDBACK_ABLATION_ARMS: Final = (
     NO_FEEDBACK_ARM,
     HAMMER_ONLY_ARM,
@@ -72,6 +82,7 @@ _LOWER_IS_BETTER: Final = frozenset(
         "autoencoder_cross_entropy_loss",
         "compiler_ir_cross_entropy_loss",
         "ir_cross_entropy_loss",
+        "legal_ir_view_cross_entropy_excess_loss",
         "legal_ir_view_cross_entropy_loss",
         "objective_loss",
         "reconstruction_loss",
@@ -205,11 +216,17 @@ class ProofFeedbackAblationReport(_SerializableMapping):
     grouped_split_manifest_digest: str = ""
     grouped_split_violation_kinds: tuple[str, ...] = ()
     training_source_binding_digests: tuple[tuple[str, str], ...] = ()
+    typed_control_donors: tuple[tuple[str, str], ...] = ()
+    typed_evaluation_target_digest: str = ""
+    typed_baseline_state_digest: str = ""
 
     @property
     def heldout_benefit(self) -> bool:
         return (
-            self.heldout_improvement > 0.0 and self.heldout_improvement >= self.minimum_improvement
+            self.heldout_improvement > 0.0
+            and self.heldout_improvement >= self.minimum_improvement
+            and "typed_feedback_updates_not_matched" not in self.block_reasons
+            and "typed_primary_metric_incomplete" not in self.block_reasons
         )
 
     @property
@@ -262,7 +279,7 @@ class ProofFeedbackAblationReport(_SerializableMapping):
         return {
             "ablation_id": self.ablation_id,
             "arm_results": [result.to_dict() for result in self.arm_results],
-            "arms": list(PROOF_FEEDBACK_ABLATION_ARMS),
+            "arms": list(dict.fromkeys(result.arm for result in self.arm_results) or PROOF_FEEDBACK_ABLATION_ARMS),
             "baseline_primary_value": round(self.baseline_primary_value, 12),
             "block_reasons": list(self.block_reasons),
             "candidate_primary_value": round(self.candidate_primary_value, 12),
@@ -292,6 +309,11 @@ class ProofFeedbackAblationReport(_SerializableMapping):
             "symbolic_validity_guard_passed": self.symbolic_validity_guard_passed,
             "training_sample_ids": list(self.training_sample_ids),
             "training_source_binding_digests": dict(self.training_source_binding_digests),
+            **({"typed_control_donors": dict(self.typed_control_donors)} if self.typed_control_donors else {}),
+            **({"typed_evaluation_target_digest": self.typed_evaluation_target_digest}
+               if self.typed_evaluation_target_digest else {}),
+            **({"typed_baseline_state_digest": self.typed_baseline_state_digest}
+               if self.typed_baseline_state_digest else {}),
             "trusted_feedback_ablation_evidence": (
                 self.to_trusted_feedback_ablation_evidence().to_dict()
             ),
@@ -307,6 +329,7 @@ def run_proof_feedback_ablation(
     leanstral_feedback: Any = (),
     proof_feedback: Any = (),
     trusted_feedback: Any = (),
+    current_proof_targets: Mapping[str, ProofFeedbackTrainingTarget] | None = None,
     expected_versions: ProofFeedbackVersions | Mapping[str, Any] | str | None = None,
     config: Optional[ProofFeedbackAblationConfig] = None,
     metric_evaluator: Optional[ProofFeedbackMetricEvaluator] = None,
@@ -319,14 +342,25 @@ def run_proof_feedback_ablation(
     Isolation checks every declared source text field, then validates both
     fixed assignments with the existing grouped split guard. The report
     binds the split inputs across arms and into later training writes.
+    Typed experiments use independently selected targets and swap only
+    primary optimization distributions on cloned state. They report
+    measurements without issuing a production update receipt.
     """
 
-    cohorts = tuple(_feedback_items(value) for value in (
+    cohorts = tuple(tuple(_feedback_items(value)) for value in (
         hammer_feedback, leanstral_feedback, proof_feedback, trusted_feedback,
     ))
-    if any(carries_typed_proof_feedback(item) for cohort in cohorts for item in cohort):
-        raise ValueError("typed proof-feedback ablation requires a matched typed control")
     cfg = config or ProofFeedbackAblationConfig()
+    typed = any(carries_typed_proof_feedback(item) for cohort in cohorts for item in cohort)
+    if typed and (current_proof_targets is None or cohorts[0] or cohorts[1] or cohorts[3]):
+        raise ValueError("typed proof-feedback ablation requires a matched typed control using only proof_feedback")
+    target_digest = ""
+    if typed and cfg.legal_ir_targets is not None:
+        cfg = replace(cfg, legal_ir_targets=deepcopy(cfg.legal_ir_targets))
+        target_digest = proof_feedback_content_digest(cfg.legal_ir_targets)
+    candidate_arm = VERIFIED_TYPED_FEEDBACK_ARM if typed else VERIFIED_LEANSTRAL_HAMMER_ARM
+    arms = (NO_FEEDBACK_ARM, candidate_arm, SHUFFLED_LABEL_CONTROL_ARM) if typed else PROOF_FEEDBACK_ABLATION_ARMS
+    controls = tuple(arm for arm in arms if arm != candidate_arm)
     train = tuple(train_samples)
     holdout = tuple(holdout_samples)
     train_sources = _cohort_source_identity(train)
@@ -369,59 +403,74 @@ def run_proof_feedback_ablation(
         if _cohort_source_identity(train) != train_sources or _cohort_source_identity(holdout) != holdout_sources:
             raise ValueError("ablation source population changed during evaluation")
 
-    expected = expected_versions or _infer_expected_versions(
-        hammer_feedback,
-        leanstral_feedback,
-        proof_feedback,
-        trusted_feedback,
-    )
-
-    hammer_items = tuple(_feedback_items(hammer_feedback)) + tuple(
-        item for item in _feedback_items(proof_feedback) if not _is_leanstral_feedback(item)
-    )
-    leanstral_items = tuple(_feedback_items(leanstral_feedback)) + tuple(
-        item for item in _feedback_items(trusted_feedback) if _is_leanstral_feedback(item)
-    )
-    verified_items = tuple(hammer_items) + tuple(leanstral_items)
-    shuffled_items = tuple(_shuffle_feedback_labels(verified_items, repeat_index=0))
+    proof_targets = dict(current_proof_targets or {})
+    typed_ids: tuple[str, ...] = ()
+    donors: dict[str, str] = {}
+    control_distributions: dict[str, Mapping[str, float]] = {}
+    baseline_model = autoencoder
+    baseline_state_digest = ""
+    if typed:
+        verified_items = deepcopy(cohorts[2])
+        if len(verified_items) > int(cfg.max_updates_per_arm):
+            raise ValueError("typed proof-feedback cohort exceeds the shared arm update limit")
+        records, donors, control_distributions = _typed_view_control(autoencoder, verified_items, proof_targets)
+        typed_ids = tuple(record.record_id for record in records)
+        expected = expected_versions or records[0].version_fingerprint
+        hammer_items = ()
+        live_state = autoencoder.state
+        with live_state._state_transaction_guard:
+            if autoencoder.state is not live_state or live_state._active_state_transaction is not None:
+                raise ValueError("typed ablation requires a stable starting model state")
+            baseline_model = _clone_autoencoder(autoencoder)
+        baseline_state_digest = proof_feedback_content_digest(baseline_model.state.to_dict())
+    else:
+        expected = expected_versions or _infer_expected_versions(cohorts)
+        hammer_items = cohorts[0] + tuple(item for item in cohorts[2] if not _is_leanstral_feedback(item))
+        leanstral_items = cohorts[1] + tuple(item for item in cohorts[3] if _is_leanstral_feedback(item))
+        verified_items = hammer_items + leanstral_items
     samples_by_id = {sample_id: sample for sample in train if (sample_id := _sample_id(sample))}
 
     all_results: list[ProofFeedbackAblationArmResult] = []
+    observed_metrics: list[Mapping[str, float]] = []
     for repeat_index in range(int(cfg.repeat_count)):
+        typed_candidate_complete = False
         arm_feedback = {
             NO_FEEDBACK_ARM: (),
             HAMMER_ONLY_ARM: hammer_items,
-            VERIFIED_LEANSTRAL_HAMMER_ARM: verified_items,
+            candidate_arm: verified_items,
             SHUFFLED_LABEL_CONTROL_ARM: (
-                _shuffle_feedback_labels(verified_items, repeat_index=repeat_index)
-                if repeat_index
-                else shuffled_items
+                verified_items if typed else _shuffle_feedback_labels(verified_items, repeat_index=repeat_index)
             ),
         }
-        for arm in PROOF_FEEDBACK_ABLATION_ARMS:
-            clone = _clone_autoencoder(autoencoder)
+        for arm in arms:
+            clone = _clone_autoencoder(baseline_model)
             training_report: Mapping[str, Any] = {}
             feedback_for_arm = arm_feedback[arm]
-            if feedback_for_arm and holdout_isolated:
-                trainer = TrustedFeedbackTrainer(
-                    clone,
-                    expected_versions=expected,
-                    config=TrustedFeedbackTrainerConfig(
-                        learning_rate=cfg.learning_rate,
-                        max_updates_per_batch=cfg.max_updates_per_arm,
-                        production_weight_writes_enabled=True,
-                        require_ablation=False,
-                        require_explicit_train_partition=(cfg.require_explicit_train_partition),
-                    ),
+            control_can_run = not typed or arm != SHUFFLED_LABEL_CONTROL_ARM or typed_candidate_complete
+            if feedback_for_arm and holdout_isolated and control_can_run:
+                trainer_config = TrustedFeedbackTrainerConfig(
+                    learning_rate=cfg.learning_rate,
+                    max_updates_per_batch=cfg.max_updates_per_arm,
+                    production_weight_writes_enabled=True,
+                    require_ablation=False,
+                    require_explicit_train_partition=typed or cfg.require_explicit_train_partition,
+                )
+                trainer = (
+                    _TypedControlTrainer(clone, expected, trainer_config, control_distributions)
+                    if typed and arm == SHUFFLED_LABEL_CONTROL_ARM
+                    else TrustedFeedbackTrainer(clone, expected_versions=expected, config=trainer_config)
                 )
                 training_report = trainer.train(
                     feedback_for_arm,
                     samples_by_id,
+                    current_proof_targets=proof_targets,
                     production_weight_writes_enabled=True,
                     learning_rate=cfg.learning_rate,
                 ).to_dict()
+                if typed and arm == candidate_arm:
+                    typed_candidate_complete = tuple(training_report["applied_feedback_ids"]) == typed_ids
             require_fixed_sources()
-            metrics, family_metrics = _evaluate_holdout(
+            metrics, family_metrics, measured = _evaluate_holdout(
                 clone,
                 holdout,
                 arm=arm,
@@ -430,6 +479,9 @@ def run_proof_feedback_ablation(
                 evaluator=metric_evaluator,
             )
             require_fixed_sources()
+            if target_digest and proof_feedback_content_digest(cfg.legal_ir_targets) != target_digest:
+                raise ValueError("typed ablation evaluation targets changed during evaluation")
+            observed_metrics.append(measured)
             all_results.append(
                 ProofFeedbackAblationArmResult(
                     arm=arm,
@@ -450,7 +502,7 @@ def run_proof_feedback_ablation(
     by_repeat_arm = {(result.repeat_index, result.arm): result for result in all_results}
     primary_metric = _resolve_primary_metric(
         cfg.primary_metric,
-        (result.holdout_metrics for result in all_results),
+        observed_metrics if typed else (result.holdout_metrics for result in all_results),
     )
     baseline_values = [
         _metric_value(
@@ -461,7 +513,7 @@ def run_proof_feedback_ablation(
     ]
     candidate_values = [
         _metric_value(
-            by_repeat_arm[(repeat, VERIFIED_LEANSTRAL_HAMMER_ARM)].holdout_metrics,
+            by_repeat_arm[(repeat, candidate_arm)].holdout_metrics,
             primary_metric,
         )
         for repeat in range(int(cfg.repeat_count))
@@ -469,15 +521,15 @@ def run_proof_feedback_ablation(
     repeat_margins: list[Mapping[str, float]] = []
     repeat_improvements: list[float] = []
     for repeat in range(int(cfg.repeat_count)):
-        candidate = by_repeat_arm[(repeat, VERIFIED_LEANSTRAL_HAMMER_ARM)]
+        candidate = by_repeat_arm[(repeat, candidate_arm)]
         margins = {}
-        for control_arm in (NO_FEEDBACK_ARM, HAMMER_ONLY_ARM, SHUFFLED_LABEL_CONTROL_ARM):
+        for control_arm in controls:
             margin = _metric_improvement(
                 by_repeat_arm[(repeat, control_arm)].holdout_metrics,
                 candidate.holdout_metrics,
                 primary_metric,
             )
-            margins[f"{VERIFIED_LEANSTRAL_HAMMER_ARM}_vs_{control_arm}"] = round(
+            margins[f"{candidate_arm}_vs_{control_arm}"] = round(
                 margin,
                 12,
             )
@@ -490,7 +542,7 @@ def run_proof_feedback_ablation(
     conservative_improvement = min(repeat_improvements) if repeat_improvements else 0.0
     metric_deltas = _aggregate_metric_deltas(
         [result for result in all_results if result.arm == NO_FEEDBACK_ARM],
-        [result for result in all_results if result.arm == VERIFIED_LEANSTRAL_HAMMER_ARM],
+        [result for result in all_results if result.arm == candidate_arm],
     )
     per_family_deltas = {
         arm: _mean_per_family_deltas(
@@ -502,11 +554,7 @@ def run_proof_feedback_ablation(
                 for repeat in range(int(cfg.repeat_count))
             ]
         )
-        for arm in (
-            HAMMER_ONLY_ARM,
-            VERIFIED_LEANSTRAL_HAMMER_ARM,
-            SHUFFLED_LABEL_CONTROL_ARM,
-        )
+        for arm in arms if arm != NO_FEEDBACK_ARM
     }
 
     reasons = _block_reasons(
@@ -519,9 +567,27 @@ def run_proof_feedback_ablation(
         repeat_margins=repeat_margins,
         results=all_results,
         metric_tolerance=cfg.metric_tolerance,
+        candidate_arm=candidate_arm,
+        controls=controls,
     )
+    if typed:
+        reasons += ("typed_ablation_research_only",)
+        if any(tuple(result.training_report.get("applied_feedback_ids", ())) != typed_ids
+               for result in all_results if result.arm != NO_FEEDBACK_ARM):
+            reasons += ("typed_feedback_updates_not_matched",)
+        primary_complete = all(primary_metric in metrics for metrics in observed_metrics)
+        if metric_evaluator is None and primary_metric.startswith("legal_ir_view_cross_entropy"):
+            references = cfg.legal_ir_targets
+            primary_complete = (
+                primary_complete
+                and isinstance(references, Mapping)
+                and all(_has_observed_view_target(references.get(sample_id)) for sample_id in holdout_ids)
+                and all(metrics.get("legal_ir_target_count") == len(holdout) for metrics in observed_metrics)
+            )
+        if not primary_complete:
+            reasons += ("typed_primary_metric_incomplete",)
     descriptor = {
-        "arms": PROOF_FEEDBACK_ABLATION_ARMS,
+        "arms": arms,
         "holdout_id": holdout_id,
         "minimum_improvement": cfg.minimum_improvement,
         "primary_metric": primary_metric,
@@ -532,6 +598,13 @@ def run_proof_feedback_ablation(
         "training_sources": train_bindings,
         "holdout_sources": holdout_bindings,
     }
+    if typed:
+        descriptor["typed_feedback_ids"] = typed_ids
+        descriptor["typed_control_donors"] = donors
+        descriptor["typed_evaluation_target_digest"] = target_digest
+        descriptor["typed_baseline_state_digest"] = baseline_state_digest
+        descriptor["typed_learning_rate"] = float(cfg.learning_rate)
+        descriptor["typed_max_updates_per_arm"] = int(cfg.max_updates_per_arm)
     lower = primary_metric in _LOWER_IS_BETTER
     evidence_candidate = (
         baseline_mean - conservative_improvement
@@ -540,8 +613,9 @@ def run_proof_feedback_ablation(
     )
     if math.isfinite(candidate_mean):
         evidence_candidate = candidate_mean
+    id_prefix = _TYPED_FEEDBACK_RESEARCH_ID_PREFIX if typed else "lir-proof-feedback-grouped-ablation-"
     return ProofFeedbackAblationReport(
-        ablation_id="lir-proof-feedback-grouped-ablation-" + _stable_hash(descriptor)[:24],
+        ablation_id=id_prefix + _stable_hash(descriptor)[:24],
         holdout_id=holdout_id,
         primary_metric=primary_metric,
         baseline_primary_value=baseline_mean,
@@ -569,6 +643,11 @@ def run_proof_feedback_ablation(
         grouped_split_manifest_digest=manifest_digest,
         grouped_split_violation_kinds=violation_kinds,
         training_source_binding_digests=train_bindings,
+        typed_control_donors=tuple(donors.items()),
+        typed_evaluation_target_digest=target_digest,
+        typed_baseline_state_digest=baseline_state_digest,
+        schema_version=(_TYPED_FEEDBACK_RESEARCH_SCHEMA_VERSION if typed
+                        else GROUPED_TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION),
     )
 
 
@@ -590,6 +669,66 @@ def measure_trusted_feedback_causal_efficacy(
     """Compatibility alias matching the backlog task wording."""
 
     return run_proof_feedback_ablation(*args, **kwargs)
+
+
+def _typed_view_control(
+    autoencoder: AdaptiveModalAutoencoder,
+    feedback: Sequence[Any],
+    targets: Mapping[str, ProofFeedbackTrainingTarget],
+) -> tuple[tuple[LegalIRProofFeedbackRecord, ...], dict[str, str], dict[str, Mapping[str, float]]]:
+    records: list[LegalIRProofFeedbackRecord] = []
+    distributions: dict[str, Mapping[str, float]] = {}
+    for envelope in feedback:
+        _, record, _ = _normalize_feedback(envelope)
+        if record is None or record.record_id in distributions:
+            raise ValueError("typed ablation requires unique typed feedback records")
+        target = targets.get(record.obligation_id)
+        if type(target) is not ProofFeedbackTrainingTarget:
+            raise ValueError("typed ablation requires independently selected current proof targets")
+        feature_bus = build_trusted_hammer_leanstral_feature_bus(
+            _proof_feedback_learning_payload(record), require_trusted=False,
+        )
+        distribution = autoencoder._leanstral_guidance_target_distribution(feature_bus.learning_payload)
+        if not distribution:
+            raise ValueError("typed feedback has no primary optimization target")
+        distributions[record.record_id] = distribution
+        records.append(record)
+
+    for index, left in enumerate(records):
+        for right in records[index + 1:]:
+            if targets[left.obligation_id].sample_id == targets[right.obligation_id].sample_id:
+                continue
+            if distributions[left.record_id] == distributions[right.record_id]:
+                continue
+            # Only observed distributions participate, keeping the histogram fixed.
+            donors = {left.record_id: right.record_id, right.record_id: left.record_id}
+            swapped = {receiver: distributions[donor] for receiver, donor in donors.items()}
+            return tuple(records), donors, swapped
+    raise ValueError("matched typed control requires distinct primary targets on different samples")
+
+
+def _has_observed_view_target(target: Any) -> bool:
+    distribution = getattr(target, "view_distribution", None)
+    return isinstance(distribution, Mapping) and any(
+        type(weight) in (int, float) and math.isfinite(weight) and weight > 0.0
+        for weight in distribution.values()
+    )
+
+
+class _TypedControlTrainer(TrustedFeedbackTrainer):
+    """Change only the primary gradient target on the experimental clone."""
+
+    def __init__(self, autoencoder, expected_versions, config, control_distributions):
+        super().__init__(autoencoder, expected_versions=expected_versions, config=config)
+        self._control_distributions = control_distributions
+
+    def _update_primary(
+        self, item: Mapping[str, Any], sample: Any, *, feedback_id: str, learning_rate: float,
+    ) -> bool:
+        return _apply_bounded_sample_update(
+            self.autoencoder, item, sample, feedback_id=feedback_id, learning_rate=learning_rate,
+            control_distribution=self._control_distributions.get(feedback_id),
+        )
 
 
 def _clone_autoencoder(autoencoder: AdaptiveModalAutoencoder) -> AdaptiveModalAutoencoder:
@@ -616,7 +755,7 @@ def _evaluate_holdout(
     repeat_index: int,
     config: ProofFeedbackAblationConfig,
     evaluator: Optional[ProofFeedbackMetricEvaluator],
-) -> tuple[dict[str, float], dict[str, Mapping[str, Any]]]:
+) -> tuple[dict[str, float], dict[str, Mapping[str, Any]], dict[str, float]]:
     raw = (
         evaluator(autoencoder, holdout, arm, repeat_index)
         if evaluator is not None
@@ -630,6 +769,7 @@ def _evaluate_holdout(
         )
     )
     metrics = _flatten_metrics(raw)
+    measured = metrics.copy()
     family_block = legal_ir_view_family_metric_block(autoencoder_metrics=raw)
     family_metrics = {
         str(family): dict(values)
@@ -678,7 +818,7 @@ def _evaluate_holdout(
             )
         ),
     )
-    return metrics, family_metrics
+    return metrics, family_metrics, measured
 
 
 def _flatten_metrics(value: Mapping[str, Any] | AutoencoderEvaluation) -> dict[str, float]:
@@ -778,13 +918,14 @@ def _repeat_metric_deltas(
     metric: str,
     *,
     lower_is_better: bool,
+    candidate_arm: str,
 ) -> list[float]:
     by_repeat_arm = {(result.repeat_index, result.arm): result for result in results}
     margins: list[float] = []
     repeat_indexes = sorted({result.repeat_index for result in results})
     for repeat in repeat_indexes:
         baseline = by_repeat_arm[(repeat, NO_FEEDBACK_ARM)]
-        candidate = by_repeat_arm[(repeat, VERIFIED_LEANSTRAL_HAMMER_ARM)]
+        candidate = by_repeat_arm[(repeat, candidate_arm)]
         before = _metric_value(baseline.holdout_metrics, metric)
         after = _metric_value(candidate.holdout_metrics, metric)
         margins.append(before - after if lower_is_better else after - before)
@@ -802,6 +943,8 @@ def _block_reasons(
     repeat_margins: Sequence[Mapping[str, float]],
     results: Sequence[ProofFeedbackAblationArmResult],
     metric_tolerance: float,
+    candidate_arm: str,
+    controls: Sequence[str],
 ) -> tuple[str, ...]:
     reasons: list[str] = []
     if not fixed_sample_set:
@@ -824,25 +967,23 @@ def _block_reasons(
         for result in results
     ):
         reasons.append("symbolic_validity_guardrail_evidence_missing")
+    control_labels = {
+        NO_FEEDBACK_ARM: "no_feedback",
+        HAMMER_ONLY_ARM: "hammer_only",
+        SHUFFLED_LABEL_CONTROL_ARM: "shuffled_control",
+    }
     for margins in repeat_margins:
-        if margins.get(f"{VERIFIED_LEANSTRAL_HAMMER_ARM}_vs_{NO_FEEDBACK_ARM}", -math.inf) < float(
-            minimum_improvement
-        ):
-            reasons.append("verified_feedback_not_better_than_no_feedback")
-        if margins.get(f"{VERIFIED_LEANSTRAL_HAMMER_ARM}_vs_{HAMMER_ONLY_ARM}", -math.inf) < float(
-            minimum_improvement
-        ):
-            reasons.append("verified_feedback_not_better_than_hammer_only")
-        if margins.get(
-            f"{VERIFIED_LEANSTRAL_HAMMER_ARM}_vs_{SHUFFLED_LABEL_CONTROL_ARM}", -math.inf
-        ) < float(minimum_improvement):
-            reasons.append("verified_feedback_not_better_than_shuffled_control")
+        for control in controls:
+            margin = margins.get(f"{candidate_arm}_vs_{control}", -math.inf)
+            if margin < float(minimum_improvement):
+                reasons.append(f"verified_feedback_not_better_than_{control_labels[control]}")
     if any(
         margin < -float(metric_tolerance)
         for margin in _repeat_metric_deltas(
             results,
             "source_copy_penalty",
             lower_is_better=True,
+            candidate_arm=candidate_arm,
         )
     ):
         reasons.append("source_copy_guardrail_regression")
@@ -852,6 +993,7 @@ def _block_reasons(
             results,
             "symbolic_validity_success_rate",
             lower_is_better=False,
+            candidate_arm=candidate_arm,
         )
     ):
         reasons.append("symbolic_validity_guardrail_regression")
@@ -859,6 +1001,7 @@ def _block_reasons(
         results,
         "reconstruction_success_rate",
         lower_is_better=False,
+        candidate_arm=candidate_arm,
     ):
         if margin < -float(metric_tolerance):
             reasons.append("heldout_metric_regression")
@@ -1157,6 +1300,7 @@ __all__ = [
     "ProofFeedbackMetricEvaluator",
     "SHUFFLED_LABEL_CONTROL_ARM",
     "VERIFIED_LEANSTRAL_HAMMER_ARM",
+    "VERIFIED_TYPED_FEEDBACK_ARM",
     "evaluate_proof_feedback_ablation",
     "measure_trusted_feedback_causal_efficacy",
     "run_proof_feedback_ablation",

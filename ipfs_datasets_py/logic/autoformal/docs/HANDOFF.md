@@ -1,5 +1,34 @@
 # Current handoff
 
+## Compare typed proof feedback on matched cloned models
+
+Pass canonical `proof_feedback` and independently selected
+`current_proof_targets` to the existing ablation runner. The baseline,
+verified-label arm and shuffled-label control share the grouped split
+and one recorded starting model snapshot. The verified and shuffled arms
+require the same ordered proof records and optimizer steps. The control
+swaps two observed primary target distributions
+across sources while keeping the selected records, sample features and
+auxiliary proof updates intact. The report keeps its research identity
+when serialized, and the production trainer rejects that identity.
+
+The default view-loss measurement requires fixed, complete holdout
+references. The two-source training and two-source holdout experiment
+used fictional verifier evidence and fixed multiview references. View
+cross-entropy was 1.09861 without feedback, 1.10026 with checked fixture
+labels and 1.09753 with shuffled labels. Embedding reconstruction loss
+was 0.42937 across all three arms. The experiment measured neither
+source-withheld legal-text reconstruction nor proof length.
+The full frozen reference documents reproduce the same report offline.
+
+The saved native proof-policy panel has checked recipes for the shared
+`TDFOL.native` strategy view. Its exact records reopen from the cache.
+That view supplies no primary optimizer target in this comparison. A
+native view-learning experiment needs checked inputs in distinct
+supported views and independent holdout references.
+
+[Matched ablation tests, local measurements and saved native replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/matched-typed-proof-feedback-HJA1vidl/CLOSED-matched-typed-proof-feedback.json)
+
 ## Isolate sources in proof-feedback ablation and replay
 
 The causal ablation validates its fixed training and holdout assignments
@@ -30,6 +59,12 @@ delivery keeps five original requests, five blank guides, 45 unanswered
 source-context slots and 35 deferred questions. The saved packet remains a
 documentary review input. Independent review and governing-source adoption
 are pending.
+
+The physical release validator currently accepts identity text and official
+HTML dual views. The pinned USLM pilot needs an XML crosswalk that replays
+archive membership and the original child selector before binding the view
+to a release. Existing signed source and occurrence identities carry
+through that step.
 
 [Source review packet and qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-xml-source-review-packets-BoLE0J09/CLOSED-actual-title10-review-packets.json)
 

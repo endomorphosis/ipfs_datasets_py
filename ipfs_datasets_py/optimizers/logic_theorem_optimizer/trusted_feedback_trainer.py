@@ -56,6 +56,7 @@ from .modal_autoencoder import (
 
 
 TRUSTED_FEEDBACK_TRAINER_SCHEMA_VERSION: Final = "legal-ir-trusted-feedback-weight-updates-v1"
+_TYPED_FEEDBACK_RESEARCH_ID_PREFIX: Final = "lir-proof-feedback-typed-research-"
 DEFAULT_TRUSTED_FEEDBACK_MAX_LEARNING_RATE: Final = 0.10
 DEFAULT_TRUSTED_FEEDBACK_MAX_UPDATES: Final = 64
 
@@ -409,8 +410,7 @@ class TrustedFeedbackTrainer:
                         ):
                             block("guardrail_blocked_count", "proof_feedback_current_target_mismatch")
                             continue
-                    updated = _apply_bounded_sample_update(
-                        self.autoencoder,
+                    updated = self._update_primary(
                         item,
                         sample,
                         feedback_id=feedback_id,
@@ -470,6 +470,13 @@ class TrustedFeedbackTrainer:
             production_weight_writes_enabled=enabled,
             write_to_autoencoder_weights=bool(enabled and applied),
             **counts,
+        )
+
+    def _update_primary(
+        self, item: Mapping[str, Any], sample: Any, *, feedback_id: str, learning_rate: float,
+    ) -> bool:
+        return _apply_bounded_sample_update(
+            self.autoencoder, item, sample, feedback_id=feedback_id, learning_rate=learning_rate,
         )
 
     def apply(self, *args: Any, **kwargs: Any) -> TrustedFeedbackUpdateReport:
@@ -823,6 +830,7 @@ def _apply_bounded_sample_update(
     *,
     feedback_id: str,
     learning_rate: float,
+    control_distribution: Mapping[str, float] | None = None,
 ) -> bool:
     """Update only bounded reusable view heads, never sample memory.
 
@@ -838,7 +846,10 @@ def _apply_bounded_sample_update(
         item,
         require_trusted=False,
     )
-    target = autoencoder._leanstral_guidance_target_distribution(feature_bus.learning_payload)
+    target = (
+        autoencoder._leanstral_guidance_target_distribution(feature_bus.learning_payload)
+        if control_distribution is None else control_distribution
+    )
     if not target:
         return False
     sample_features = autoencoder._legal_ir_view_feature_keys_for(sample)
@@ -1058,6 +1069,8 @@ def _ablation_gate(
         else dict(evidence)
     )
     schema = payload.get("schema_version")
+    if str(payload.get("ablation_id", "")).startswith(_TYPED_FEEDBACK_RESEARCH_ID_PREFIX):
+        return _json_ready(payload), False
     if schema not in (TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION, GROUPED_TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION):
         return _json_ready(payload), False
     try:
