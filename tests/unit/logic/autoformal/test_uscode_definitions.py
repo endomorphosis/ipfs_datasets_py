@@ -11,7 +11,7 @@ from ipfs_datasets_py.logic.autoformal import uscode_definitions as d, uscode_us
 
 
 def example(tmp_path, clause='The term “item” means a fruit or a vegetable.', *,
-            scope="In this section—", trailing="", member="usc01.xml", unresolved=False):
+            scope="In this section—", trailing="", member="usc01.xml", unresolved=False, definition=True):
     lead = f"<chapeau>{scope}</chapeau>" if scope else ""
     tail = f"<continuation>{trailing}</continuation>" if trailing else ""
     raw = f"""<uscDoc xmlns="http://xml.house.gov/schemas/uslm/1.0" identifier="/us/usc/t1">
@@ -32,6 +32,8 @@ def example(tmp_path, clause='The term “item” means a fruit or a vegetable.'
         link["result"] = "repeated_literal"
     else:
         link.update(split="train", result="unique_literal")
+    if not definition:
+        return ctx, meta, None
     rec, = d.hypotheses(ctx, link, routing, attached, release_sha256=meta["archive_sha256"])
     return ctx, meta, rec
 
@@ -1119,3 +1121,43 @@ def test_arithmetic_no_answer_injected_into_controls():
         assert len(req.split(b"\t"))==5 and len(answer.split(b"\t"))==11
         assert req.split(b"\t")[:3]==answer.split(b"\t")[:3]
     assert "guard (0 < y)" in d._quantity_readback()
+
+
+def _sample_power(tmp_path,text):
+    ctx,_,_=example(tmp_path,text,scope="",definition=False)
+    r=ctx.row
+    p=(r["block"],r["node"],r["owner"],r["char"],r["utf8"],0,0,"s",text)
+    link={"block":r["block"],"sha256":r["sha256"],"result":"repeated_literal"}
+    proposed=u.power_segment(text,kind="s",flags=0,container="content")
+    result=d._part_reading(ctx,link,p,"",proposed)
+    result.update(d._power_fields(result,0))
+    return result
+
+
+def test_passive_source_replay_is_blind_to_answers(tmp_path):
+    text="In this section, the café is authorized to issue an order."
+    r=_sample_power(tmp_path,text)
+    assert r["prefix"]=="In this section, " and r["slots"]["subject"]["text"]=="the café"
+    assert r["parent"].get("split") is None
+    assert r["modal_candidates"]==["allowed"] and r["authorization_granted"] is False
+    assert [v["outcome"] for v in r["probes"]]==["unknown","allow","deny","conflict"]
+    line,answer=d._power_line(r)
+    for word in ("authorization","café","allow","subject0","conflict","positive",text):
+        assert word.encode() in answer and word.encode() not in line
+    assert all(token.isdigit() for token in line.strip().split(b"\t")[2:])
+    bad=deepcopy(r)
+    bad["slots"]["subject"]["utf8_end"]-=1
+    with pytest.raises(ValueError,match="shifted"):
+        d._power_line(bad)
+    for key,value in (("modal_candidates",["required"]),("authorization_granted",True),("meaning_selected",True)):
+        with pytest.raises(ValueError,match="shifted"):
+            d._power_line({**r,key:value})
+
+
+def test_appropriation_is_an_unlinked_status_with_no_policy_call(tmp_path):
+    r=_sample_power(tmp_path,"There is authorized to be appropriated a sum.")
+    assert r["relation"]=="appropriationAuthorization"
+    assert r["existential"] and not r["probes"] and r["modal_candidates"]==[]
+    assert "funding_not_observed" in r["assumptions"]
+    assert "unlinked" in r["frame_fact"]
+    assert not r["meaning_selected"] and not r["authority_inferred"] and not r["action_taken"]

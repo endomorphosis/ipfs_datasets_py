@@ -2,6 +2,12 @@
 
 ## USLM 119-102
 
+[Power and permission](guides/uscode_source_coordinates.md#power-permission-and-duty)
+add 4,133 new blocks. The partial union is 467,473, leaving 224,317
+nonempty ones untouched. All 4,411 readbacks matched. Keep the 6,140
+counterfactual policy tests separate from the 126 repeated phrase
+keys. No opposite polarity was found on a repeated key.
+
 [Quantity training](TRAINING_HISTORY.md#quantitative-decoder)
 locked model 11 after replaying 17 candidates. Holdout exact pairs
 were 15/16 free, 15/16 ranked and 16/16 with the rules that supplied the

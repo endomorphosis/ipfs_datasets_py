@@ -898,6 +898,7 @@ def release_main(argv: list[str]) -> int:
     xeval.add_argument("--entry",nargs=2,action="append",required=True,metavar=("REPORT","SHA256"))
     xeval.add_argument("--updates",nargs=2,action="append",default=[],metavar=("REPORT","SHA256"))
     xeval.add_argument("--proof-policy",nargs=4,metavar=("CACHE","CACHE_SHA256","POLICY","POLICY_SHA256"))
+    quantity_inputs(commands.add_parser("powers",help="test passive status, permission and conflict readings"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -1674,6 +1675,14 @@ def release_main(argv: list[str]) -> int:
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
                                         child_process_slots=2,timeout=240):
                 result=defs.build_quantities(**intro_options(),out=args.out)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
+                    "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
+                return int(not result["passed"])
+        if args.command=="powers":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
+                                        child_process_slots=2,timeout=240):
+                result=defs.build_powers(**quantity_options(),out=args.out)
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
                     "counts":result["counts"],"axiom_reports":result["axiom_reports"],"replay":result["dispatch"]}))
                 return int(not result["passed"])

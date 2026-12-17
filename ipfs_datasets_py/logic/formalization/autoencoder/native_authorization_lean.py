@@ -65,6 +65,8 @@ def bodySatisfied (facts : List AuthAtom) (rule : AuthRule) : Bool :=
   rule.negative.all (fun atom => !facts.contains atom) &&
   rule.guards.all AuthGuard.holds
 
+-- Exhaust the tail and nested option cases explicitly. Wildcards with overlapping
+-- list or option patterns add propext through Lean's compiled matcher.
 -- Exactly the ground head alignment used by the reference evaluator.
 def headAligned (query : AuthQuery) (head : AuthAtom) : Bool :=
   match head.arguments with
@@ -73,7 +75,7 @@ def headAligned (query : AuthQuery) (head : AuthAtom) : Bool :=
   | [principal, action] => principal == query.principal && action == query.action
   | [principal, action, resource] =>
       principal == query.principal && action == query.action && resource == query.resource
-  | _ => false
+  | _::_::_::_::_ => false
 
 def evidenceMatches (query : AuthQuery) (atom : AuthAtom) : Bool :=
   match atom.arguments with
@@ -84,7 +86,7 @@ def evidenceMatches (query : AuthQuery) (atom : AuthAtom) : Bool :=
   | [principal, action, resource] =>
       principal == query.principal && action == query.action &&
       (query.resource == "" || [query.resource, "*", ""].contains resource)
-  | _ => false
+  | _::_::_::_::_ => false
 
 def resolveAuthorization (precedence : AuthPrecedence) (allow deny : Bool)
     (first : Option AuthEffect) : AuthOutcome :=
@@ -97,7 +99,8 @@ def resolveAuthorization (precedence : AuthPrecedence) (allow deny : Bool)
       match first with
       | some .allow => .allow
       | some .deny => .deny
-      | _ => .conflict
+      | none => .conflict
+      | some .derive => .conflict
   else if deny then .deny else if allow then .allow else .unknown
 
 def applicableRules (facts : List AuthAtom) (roots : List String)

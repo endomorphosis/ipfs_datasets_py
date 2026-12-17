@@ -2352,3 +2352,129 @@ def reported_scope(text, *, grouped, cues, modes):
         previous=b
     return dict(value,unwrapped=new,scope_gap=("polarity_unresolved" if "open" in new else
                 "polarity_shift" if list(modes)!=new else None),bearer=[first,stop-1])
+
+
+# Matrix heads only. Roles describe a proposed reading, never an identification
+# of a real person, a verified obligation, or a grant of authority to a caller.
+_POWER_PREDICATES = {
+    "authorized to":"authorization", "empowered to":"empowerment",
+    "authorized and empowered to":"empoweredAuthorization",
+    "authorized and directed to":"directedAuthorization",
+    "authorized and required to":"requiredAuthorization",
+    "permitted to":"permission", "allowed to":"permission",
+    "entitled to":"entitlement", "eligible for":"eligibility", "eligible to":"eligibility",
+    "required to":"requirement", "directed to":"direction", "obligated to":"obligation",
+    "prohibited from":"prohibition", "forbidden to":"prohibition", "forbidden from":"prohibition",
+    "liable for":"liability", "liable to":"liability", "responsible for":"responsibility",
+    "subject to":"subjection",
+}
+_POWER_CUE = re.compile(r"\b(?:is|are) (?:hereby )?(?P<negative>not )?(?:expressly )?(?P<verb>"+
+                        "|".join(map(re.escape,_POWER_PREDICATES))+r")\b",re.ASCII|re.I)
+_POWER_CONTEXT = re.compile(
+    r"^(?:whenever|except|subject to|upon|under|notwithstanding|in|after|before|as|for|on|"
+    r"with respect to|to|of|from|effective|at|while|between|if|when|unless|during|where|until)\b",re.I)
+_POWER_EMBED = re.compile(r"\b(?:who|which|whom|whose|that|whether|means|mean|includes|include|"
+                          r"is|are|was|were|if|when|whenever|unless|until|where|and|or|but)\b",re.I)
+_POWER_APPROPRIATION = re.compile(r"^be appropriated\b",re.ASCII|re.I)
+
+
+def power_segment(text, *, kind, flags, container, grouped=False):
+    """Enroll passive power/status cues even when their scope is undecidable here."""
+    from . import legal_flat_scope_dependencies_v3 as flat
+    from ..bridge import multiview
+
+    require(isinstance(text,str) and not re.search(r"[\0\r\n\t]",text)
+            and kind in ("s","f") and type(flags) is int and 0<=flags<1<<len(_BODY_FLAGS)
+            and type(grouped) is bool, "invalid passive source")
+    if not _POWER_CUE.search(text):
+        return None
+    def gap(reason):
+        return {"status":"open","gap":reason}
+
+    if len(text.encode())>flat.MAX_SOURCE_BYTES:
+        return gap("oversize")
+    spans,issues=flat._protect(text)
+    masked=flat._mask(text,spans)
+    matches=list(_POWER_CUE.finditer(masked))
+    if issues or not matches:
+        return gap("literal")
+    if len(matches)!=1:
+        return gap("multiple_heads")
+    if flags & (8|16|128|256):
+        return gap("owner_or_boundary")
+    if grouped or kind!="s" or container!="content":
+        return gap("inherited_or_fragment")
+    hit,=matches
+    b,c=hit.span()
+    ending=_RESIDUAL_END.search(text)
+    if (not b or text[b-1]!=" " or text[c:c+1]!=" " or hit[0]!=text[b:c]
+            or not ending or ending.start()<=c+1):
+        return gap("boundary")
+    e=ending.start()
+    before=masked[:b-1]
+    a=0
+    if _POWER_CONTEXT.search(text[:b-1]):
+        a=before.rfind(", ")+2
+        if a<3 or text[a-2:a]!=", " or a>=b-1:
+            return gap("unclosed_prefix")
+    # A prior operator may scope over the entire proposed predicate.
+    if (flat.MODAL.search(before) or _META_CLAUSE.search(before) or
+            re.search(r"\b(?:means|includes|provides that|finds|declares|purpose|policy)\b",before,re.I)):
+        return gap("outer_operator")
+    head=text[a:b-1]
+    core=masked[a:b-1]
+    if (not re.search(r"[A-Za-z]",core) or not head[0].isalpha() or head.strip()!=head or
+            re.search(r"[,;—:]|\bthere\b(?!$)",core,re.I) or (len(head)>5 and core.lower().endswith(" there")) or
+            _POWER_EMBED.search(core) or core[-1:] in ",;:—-" or
+            core.casefold() in ("it","this","such","any","then","as","only","either","also")):
+        return gap("subject_scope")
+    negative=bool(hit["negative"])
+    if _INNER_NEGATION.search(core):
+        if negative or cue_mode("No "+head[3:] if head.lower().startswith("no ") else head,"may")!="NMay":
+            return gap("polarity_scope")
+        polarity="noSubject"
+    else:
+        polarity="negated" if negative else "positive"
+    verb=hit["verb"].lower()
+    relation=_POWER_PREDICATES[verb]
+    existential=head.lower()=="there"
+    target=text[c+1:e]
+    scope=masked[c+1:e]
+    if not target.strip() or target!=target.strip() or not re.search(r"\w",target):
+        return gap("empty_target")
+    appropriated=bool(_POWER_APPROPRIATION.match(target))
+    if existential and (relation!="authorization" or not appropriated):
+        return gap("existential")
+    if relation=="authorization" and appropriated:
+        relation="appropriationAuthorization"
+    elif relation=="authorization" and re.search(
+            r"\b(?:amounts?|appropriations?|sums?|funds?|mon(?:ey|ies)|dollars?)\b",head,re.I):
+        relation="fundingAuthorization"
+    if polarity!="positive" and relation in ("directedAuthorization","requiredAuthorization",
+                                            "empoweredAuthorization"):
+        return gap("negative_conjunction")
+    if _ONLY_EFFECT.search(scope):
+        return gap("target_polarity")
+    assumptions=["applicability","identities","predicate_attachment","scope_and_time"]
+    if a:
+        assumptions.append("prefix_scope")
+    if relation in ("appropriationAuthorization","fundingAuthorization"):
+        assumptions.extend(("unspecified_actor","amount_and_period","funding_not_observed"))
+    if polarity=="noSubject":
+        assumptions.append("quantifier_domain")
+    if flat.QUALIFIER.search(scope):
+        assumptions.append("target_condition")
+    if _INNER_NEGATION.search(scope):
+        assumptions.append("nested_negation")
+    if flat.MODAL.search(scope):
+        assumptions.append("nested_modal")
+    if re.search(r"\b(?:and|or|but)\b",scope,re.I):
+        assumptions.append("target_coordination")
+    assumptions.extend(v for i,v in enumerate(_BODY_FLAGS) if flags & (1<<i))
+    signals=[label.lower() for label in ("FRAME_AUTHORITY_CUE","PERMISSION_DEONTIC_CUE",
+            "OBLIGATION_DEONTIC_CUE","APPROPRIATION_NORM_CUE","DIRECT_APPROPRIATION_AUTHORIZATION",
+            "STRONG_TEMPORAL_CUE") if getattr(multiview,"_BRIDGE_CONTRACT_"+label+"_RE").search(masked)]
+    return {"status":"hypothesis","relation":relation,"polarity":polarity,"existential":existential,
+            "positions":{"subject":[a,b-1],"cue":[b,c],"payload":[c+1,e],"ending":[e,len(text)]},
+            "assumptions":assumptions,"signals":signals,
+            "protected":[[v["char_start"],v["char_end"],v["kind"]] for v in spans]}

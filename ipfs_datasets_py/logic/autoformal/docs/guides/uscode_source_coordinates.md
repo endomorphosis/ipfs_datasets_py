@@ -1620,6 +1620,70 @@ normalized blocks, leaving 228,450 untouched nonempty and 872 blank.
 For 767 quantitative subexpressions a numeric literal or symbol was
 detected. No numeric literal is accepted as its legal value by this pass.
 
+## Power, permission and duty
+
+```bash
+quantity=(--quantities "$OUT/quantities" --quantities-sha256 "$(file_pin "$OUT/quantities/receipt.json")")
+quantified=("${introduced[@]}" "${quantity[@]}")
+"${usc[@]}" powers "${quantified[@]}" --out "$OUT/powers"
+```
+
+Start with `inventory.jsonl`. This pass asks what an attribution would
+imply if its subject, context and target were correctly identified.
+It attaches no policy to an actual user. A statement of authority
+alone need not impose a duty. A direction combined with authority
+supplies two conditional readings that can apply together. The
+second path from a duty to permission needs an additional premise.
+An ideal instance must exist for the shared-ideals argument.
+
+* `terms.flr` gives one occurrence frame per proposed predicate.
+  Ground symbols refer to slots within this run. The word “there”
+  in a funding clause does not denote a person. There are 1,904
+  appropriation authorizations and 83 other possible funding clauses.
+  No action or payment is inferred. The conservative funding screen
+  can include organizations whose name contains “Fund”.
+* `comparisons.json` tests the same proposed contents with different
+  modal assumptions. Of 12 active shared-ideal frames, five made
+  permission and duty both true, five both false and two permitted an
+  action without requiring it. Of 128 active independent frames, 32
+  realize each combination. These are assignments, not frequencies in
+  statute. Inactive cases stay out of the denominator.
+* `controls.json` stores nine constructed argument contexts. A power
+  premise and its bridge can support permission. A duty and a second
+  bridge can also support it. With an opposing premise and its bridge
+  there are two minimal conflicts and six hypothetical minimal repairs.
+  In a separate scope the opposing premise need not conflict. Absence
+  of a grant by itself leaves the question open. No repair is applied.
+* The same file keeps the ground AuthorizationIR controls. The
+  reference evaluator and Lean use positive rule bodies, a stipulated
+  issuer, exact argument matching and explicit conflict resolution.
+  Vary neither premise, grant only, refusal only and both on 1,535
+  occurrence bindings. These 6,140 evaluations test responses to
+  **supplied** premises. The extra controls change trust or one query
+  argument. No real permission or denial is issued.
+* `repeated.jsonl` groups case-folded subject and payload phrases after
+  separating an initial “no”. There are 423 occurrences across 126
+  repeated keys. None shows a predicate change or opposite polarity.
+  Reference identity, surrounding law, time and actual conflict remain
+  open. Synthetic challenges do not count as conflicts in the corpus.
+
+The run scanned 239,640 parts. Of 10,234 enrolled sites, 4,213
+received hypotheses and 6,021 remained open, including 2,953 inherited
+or fragmentary cases. At 1,655 sites there are 1,763 proposed modal
+links, including 108 conjunctions. Legacy boundary and profile flags
+are preserved. The 926 hypotheses without a split do not enter model
+training. There are 4,133 new blocks and 467,473 partially mapped
+blocks of 692,662, leaving 224,317 nonempty untouched and 872 blank.
+
+In a development check, overlapping wildcard cases in Lean's pattern
+matcher introduced `propext` in 16 checks. Explicit list-tail and
+option cases preserved outcomes and removed that dependency. The first
+full attempt stopped while counting a missing optional split. The
+completed run matched 4,411 readbacks, including 198 controls, and
+printed 106 empty axiom reports. They check conditional statements,
+bounded argument claims and rule responses. They do not validate the
+natural-language correspondence.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

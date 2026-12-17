@@ -205,3 +205,17 @@ def test_empty_policy_does_not_count_generic_interpreter_as_family_coverage():
     document = replace(policy(allow=False, fact=False), queries=(), document_id="")
     with pytest.raises(UnsupportedNativeLean, match="nonempty_authorization"):
         emit.emit_authorization(document.to_dict())
+
+
+def test_policy_kernel_has_no_wildcard_matcher_dependencies():
+    source, _ = case_source(policy(deny=True, precedence="explicit_conflict"), expected="conflict")
+    result = lake(source, r'''
+theorem opposition : authorizationDecision authorizationQuery_0 = .conflict := by decide
+#print axioms opposition
+example : resolveAuthorization .first_applicable true true none = .conflict := rfl
+example : resolveAuthorization .first_applicable true true (some .derive) = .conflict := rfl
+example : headAligned authorizationQuery_0 ⟨"p",["a","b","c","d"]⟩ = false := rfl
+example : evidenceMatches authorizationQuery_0 ⟨"p",["a","b","c","d","e"]⟩ = false := rfl
+''')
+    assert result["status"] == "passed", result
+    assert "'AuthorizationIR.opposition' does not depend on any axioms" in result["stdout"]

@@ -458,3 +458,49 @@ def test_reporting_preserves_second_order_cues_and_link_gaps():
     assert u.reported_scope("The clerk may receive.",grouped=False,cues=[[10,13]],modes=["P"]) is None
     with pytest.raises(ValueError,match="outer modal"):
         u.reported_scope(s,grouped=False,cues=[[a,a+3],[a,a+3]],modes=["P","P"])
+
+
+@pytest.mark.parametrize("text,relation,polarity,subject",[
+    ("The officer is hereby authorized and directed to notify A.","directedAuthorization","positive","The officer"),
+    ("For this year, there are authorized to be appropriated such sums as may be necessary.",
+     "appropriationAuthorization","positive","there"),
+    ("No additional funds are authorized to be appropriated for X.",
+     "appropriationAuthorization","noSubject","No additional funds"),
+    ("Annual appropriations are authorized to carry out X.","fundingAuthorization","positive","Annual appropriations"),
+    ("No person is authorized to sign.","authorization","noSubject","No person"),
+    ("If qualified, an applicant is eligible for a refund.","eligibility","positive","an applicant"),
+    ("An officer is not empowered to sign.","empowerment","negated","An officer"),
+    ("The label is not required to name a fruit.","requirement","negated","The label"),
+    ("The agent is prohibited from sharing the report.","prohibition","positive","The agent"),
+])
+def test_power_polarity_and_no_default_actor(text,relation,polarity,subject):
+    r=u.power_segment(text,kind="s",flags=0,container="content")
+    assert r["status"]=="hypothesis" and r["relation"]==relation and r["polarity"]==polarity
+    assert text[slice(*r["positions"]["subject"])]==subject
+    if subject=="there":
+        assert r["existential"] and "nested_modal" in r["assumptions"]
+        assert "appropriation_norm_cue" in r["signals"]
+
+
+@pytest.mark.parametrize("text",[
+    "The term “A” means an applicant who is eligible for a refund.",
+    "If the officer is authorized to act, file a notice.",
+    "The person who is entitled to use X must pay.",
+    "The report says “The clerk is authorized to sign.”",
+    "No person is not permitted to act.",
+    "The clerk is not authorized and directed to act.",
+    "The clerk is authorized to sign and is required to date the form.",
+    "The clerk is authorized to not sign.",
+    "The clerk is authorized to—",
+    "There is authorized to issue a certificate.",
+    "The recipient shall establish that a child is eligible for service.",
+])
+def test_unresolved_passive_heads_are_never_licensed(text):
+    assert u.power_segment(text,kind="s",flags=0,container="content")["status"]=="open"
+    assert u.power_segment("A must run.",kind="s",flags=0,container="content") is None
+
+
+def test_passive_partial_scope_keeps_prior_fragment_assumptions():
+    text="A member is eligible for a seat."
+    for flags,kind,grouped in ((0,"f",False),(16,"s",False),(128,"s",False),(0,"s",True)):
+        assert u.power_segment(text,kind=kind,flags=flags,container="content",grouped=grouped)["status"]=="open"

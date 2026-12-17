@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Permission and duty](docs/guides/uscode_source_coordinates.md#power-permission-and-duty)
+compare two conditional proofs, opposing premises and open cases.
+The finite policy queries use hypothetical actors and resources.
+
 [Quantitative round trips](docs/guides/uscode_source_coordinates.md#training-on-quantitative-expressions)
 retain every predicted operation and ordered operand. The proof comparison
 does not decide between interpretations.

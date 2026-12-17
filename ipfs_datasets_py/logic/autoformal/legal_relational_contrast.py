@@ -5060,3 +5060,331 @@ theorem bridge{name} (env : String → Rat) (t : Nat) :
     paths={"USCodeQuantity."+n:"USCodeQuantity.lean" for n in re.findall(r"^theorem (\w+)",code,re.M)}
     require(all(s["lean"] in paths for s in selectors.values()),"unbound quantity name")
     return code+"".join("#print axioms "+k+"\n" for k in paths),paths,selectors
+
+
+# Candidate modal bridges for passive predicates. In particular an entitlement,
+# eligibility or appropriation is not a rule about conduct by the named party.
+_POWER_METHODS=("force","origin","payload","polarity","relation","scope","subject")
+_POWER_BRIDGES={
+    "authorization":("allowed",), "empowerment":("allowed",),
+    "empoweredAuthorization":("allowed",), "permission":("allowed",),
+    "directedAuthorization":("allowed","required"), "requiredAuthorization":("allowed","required"),
+    "direction":("required",), "requirement":("required",), "obligation":("required",),
+    "prohibition":("forbidden",),
+}
+_POWER_STATUS_ONLY=frozenset(("appropriationAuthorization","fundingAuthorization","entitlement",
+                             "eligibility","liability","responsibility","subjection"))
+
+
+def power_bridges(relation,polarity):
+    """Preserve direct attributions. Modal views require a separate applicability premise."""
+    require(relation in _POWER_STATUS_ONLY or relation in _POWER_BRIDGES, "unknown power")
+    require(polarity in ("positive","negated","noSubject"), "unknown polarity")
+    modals=_POWER_BRIDGES.get(relation,())
+    if polarity!="positive":
+        require("Authorization" not in relation or relation in _POWER_STATUS_ONLY,
+                "conjunctive denial needs a scope decision")
+        # Absence of a prohibition is not a positive grant.
+        modals={("allowed",):("noPermission",),("required",):("noDuty",)}.get(modals,())
+    return modals
+
+
+def _power_policy(principal,action,resource,*,positive,negative,issuer=True,change=None,source):
+    """Finite test of an explicit correspondence. No negative body atoms or default denial."""
+    from ..ir_core.provenance import SourceRef
+    from ..software_verification import authorization as auth
+
+    require(all(type(b) is bool for b in (positive,negative,issuer)) and
+            change in (None,"principal","action","resource"), "bad authorization probe")
+    root="principal:root"
+    other="principal:counterpart"
+    require(principal not in (root,other) and action!="otherAction" and resource!="resource:other",
+            "colliding probe names")
+    mapped={"source_ref_ids":("source:origin",)}
+    sorts=("principal","action","resource")
+    predicates=[]
+    facts=[]
+    rules=[]
+    def atom(predicate):
+        terms=tuple(auth.AuthorizationTerm.constant(x,k) for x,k in
+                    zip((principal,action,resource),sorts,strict=True))
+        return auth.AuthorizationAtom(predicate,terms)
+    for effect,present in (("allow",positive),("deny",negative)):
+        condition="premise"+effect
+        for key in (condition,effect):
+            predicates.append(auth.PredicateSignature("pred:"+key,key,3,sorts,
+                                                       is_intensional=key==effect,**mapped))
+        body=atom("pred:"+condition)
+        if present:
+            facts.append(auth.AuthorizationFact("fact:"+effect,body,issuer_principal_id=root,**mapped))
+        rules.append(auth.AuthorizationRule("rule:"+effect,atom("pred:"+effect),body=(body,),
+            effect=effect,kind="secpal_says",issuer_principal_id=root if issuer else other,stratum=1,**mapped))
+    query=auth.DecisionQuery("query:probe",other if change=="principal" else principal,
+        "otherAction" if change=="action" else action,"resource:other" if change=="resource" else resource,**mapped)
+    return auth.AuthorizationIR(
+        sources=(SourceRef("source:origin","urn:sha256:"+source,"policy","conditional:v1",content_sha256=source),),
+        principals=tuple(auth.AuthorizationPrincipal(k,k.split(":",1)[1],"user",**mapped)
+                         for k in (root,principal,other)), trust_root_principal_ids=(root,),
+        predicates=tuple(predicates),facts=tuple(facts),rules=tuple(rules),queries=(query,),
+        precedence=auth.PrecedencePolicy("explicit_conflict"))
+
+
+def _power_decision(*args,**kwargs):
+    from ..formalization.autoencoder import native_authorization_lean as emit
+    from ..backends.datalog.adapters import ReferenceAuthorizationEvaluator
+
+    document=_power_policy(*args,**kwargs)
+    decision,_,exhausted=ReferenceAuthorizationEvaluator().evaluate(document)
+    source,meta=emit.emit_authorization(document.to_dict())
+    require(not exhausted and not meta["authorization_granted"] and not meta["admitted"]
+            and meta["query_count"]==1 and source.startswith(emit.PRELUDE), "incomplete ground test")
+    return decision.outcome.value,meta,source.removeprefix(emit.PRELUDE)
+
+
+def _power_parameters():
+    return (("unanswered",False,False,True,None,"unknown"),
+            ("grant",True,False,True,None,"allow"),
+            ("refusal",False,True,True,None,"deny"),
+            ("opposed",True,True,True,None,"conflict"),
+            ("unrooted",True,True,False,None,"unknown"),
+            *((k,True,True,True,k,"unknown") for k in ("principal","action","resource")))
+
+
+def _power_arguments():
+    # Message attributions and their possible bridges to a positive status.
+    # A second proof must supply a genuinely different premise set.
+    def fact(name):
+        return f"ClassAssertion({name}, item)"
+    direct={"power":fact("Power"),"power_bridge":"SubClassOf(Power, Permitted)"}
+    indirect={"duty":fact("Duty"),"serial_bridge":"SubClassOf(Duty, Permitted)"}
+    refusal={"refusal":fact("Refusal"),"refusal_bridge":"DisjointClasses(Refusal, Permitted)"}
+    cases={"no_bridge":{"power":fact("Power")},"one":direct,
+           "two":{**direct,**indirect},"challenge":{**direct,**indirect,**refusal},
+           "other_scope":{**direct,"other":fact("OtherRefusal"),
+                          "other_bridge":"DisjointClasses(OtherRefusal, OtherPermitted)"},
+           "no_grant":{"absence":fact("not(Power)"),"power_bridge":direct["power_bridge"]},
+           "refusal_only":refusal,"eligible":{"eligibility":fact("Eligible")},
+           "budget":{"appropriation":fact("AppropriationAuthorization")}}
+    return {"subject":"item","cases":[{"context":k,"premises":v,"query":fact("Permitted")}
+                                     for k,v in cases.items()]}
+
+
+def _power_comparisons(frames):
+    """Specific attribution can hold without the proposed modal bridge, and conversely."""
+    from itertools import product
+
+    reports={}
+    for key,rows in frames.items():
+        def active(case):
+            return case["category"] and case["live"]
+        modal=list(_MODAL_FORMS)
+        reports[key]=compare_truths(
+            [dict(case=case["case"],active=[active(case)]*len(modal),
+                  values=[case["modals"][k] for k in modal]) for case in rows["cases"]],
+            assumptions="Same actor, payload and active point in the "+key+" context.",alternatives=modal)
+    # Exhaust the independent coordinates, including absence of a funding event.
+    names=["status","permitted","required","performed"]
+    reports["free"]=compare_truths([dict(case="u"+"".join(str(int(v)) for v in bits),
+                  active=[True]*len(names),values=list(bits)) for bits in product((False,True),repeat=len(names))],
+                  assumptions="Independent truth values at one active instance. No bridging laws.",alternatives=names)
+    return reports
+
+
+_POWER_LEAN=r'''
+open USCodeBody USCodeModal USCodeAlternatives USCodeConjunctions USCodeLists
+
+variable {E : Type}
+
+-- Positive, denial and an independently supplied opposing rule remain distinct.
+structure Site where
+  subject : String
+  payload : String
+  scope : String
+  deriving DecidableEq
+
+def designation (c : Context E) (r : Reading) (t : Nat) :=
+  ∀ x, c.category x t ∧ c.applies x t → content c x t r
+
+def together (c : Context E) (rs : List Reading) (t : Nat) :=
+  ∀ r, r ∈ rs → designation c r t
+
+theorem viaProjection (c : Context E) (r : Reading) (t : Nat) (anchor : E) :
+    projected r c anchor t ↔ designation c r t := projection r c anchor t
+
+theorem observed (f : Frame) (r : Reading) :
+    designation f.context r 0 ↔ unqualified f r = true :=
+  (viaProjection f.context r 0 ()).symm.trans (reflectedSingle f r)
+
+theorem conjuncts (c : Context E) (t : Nat) :
+    together c [.allowed,.required] t ↔ designation c .allowed t ∧ designation c .required t := by
+  constructor
+  · intro h
+    exact ⟨h .allowed (.head _),h .required (.tail _ (.head _))⟩
+  · intro h r hr
+    cases hr with
+    | head => exact h.1
+    | tail _ h' =>
+      cases h' with
+      | head => exact h.2
+      | tail _ h'' => cases h''
+
+-- Two paths to the same conclusion only meet with the stated bridge.
+theorem explicitPermission {c : Context E} {x : E} {t : Nat}
+    (active : c.category x t ∧ c.applies x t)
+    (h : designation c .allowed t) : c.permission (c.conduct x) t := h x active
+
+theorem fromDirection {c : Context E} {x : E} {t : Nat}
+    (active : c.category x t ∧ c.applies x t) (h : designation c .required t)
+    (bridge : c.obligation (c.conduct x) t → c.permission (c.conduct x) t) :
+    c.permission (c.conduct x) t := bridge (h x active)
+
+theorem serialBridge {ideal body : Nat → Prop}
+    (inhabited : ∃ j, ideal j) (must : ∀ j, ideal j → body j) :
+    ∃ j, ideal j ∧ body j :=
+  inhabited.elim fun j i => ⟨j,i,must j i⟩
+
+theorem permissionClash {c : Context E} {x : E} {t : Nat}
+    (active : c.category x t ∧ c.applies x t) :
+    ¬ (designation c .allowed t ∧ designation c .noPermission t) :=
+  fun h => h.2 x active (explicitPermission active h.1)
+
+theorem dutyClash {c : Context E} {x : E} {t : Nat}
+    (active : c.category x t ∧ c.applies x t) :
+    ¬ (designation c .required t ∧ designation c .noDuty t) :=
+  fun h => h.2 x active (h.1 x active)
+
+theorem budgetWithoutPayment :
+    ∃ authorized paid : Prop, authorized ∧ ¬ paid :=
+  ⟨True,False,trivial,fun x => x⟩
+
+theorem canWithoutMust :
+    ∃ ideal body : Nat → Prop, (∃ j, ideal j ∧ body j) ∧ ¬ (∀ j, ideal j → body j) :=
+  ⟨fun _ => True,fun j => j = 0,⟨0,trivial,rfl⟩,fun h => Nat.noConfusion (h 1 trivial)⟩
+
+theorem noGrantDifferentFromRefusal :
+    ∃ grant refusal : Prop, ¬ grant ∧ ¬ refusal :=
+  ⟨False,False,fun x => x,fun x => x⟩
+
+def openQuestion (a b c d : Bool) : List Bool := [a,b,c,d]
+
+-- A mention keeps its spelling, its surrounding words, and the domain of a
+-- possible quantifier. Its interpretation is conditional on a supplied world.
+structure Mention where
+  key : String
+  initial : String
+  subject : String
+  cue : String
+  payload : String
+  ending : String
+  relation : String
+  polarity : String
+  candidates : List Reading
+
+def Mention.words (m : Mention) :=
+  m.initial ++ m.subject ++ " " ++ m.cue ++ " " ++ m.payload ++ m.ending
+
+structure InterpretationAt (E : Type) where
+  denotes : Mention → E → Prop
+  status : Mention → E → Prop
+  active : Mention → E → Prop
+  frame : Mention → Context E
+
+def Mention.assertion (m : Mention) (i : InterpretationAt E) :=
+  ∀ x, i.denotes m x ∧ i.active m x →
+    if m.polarity = "positive" then i.status m x else ¬ i.status m x
+
+def Mention.linked (m : Mention) (i : InterpretationAt E) (t : Nat) :=
+  m.assertion i ∧ together (i.frame m) m.candidates t
+
+theorem activePositive {m : Mention} {i : InterpretationAt E} {x : E}
+    (positive : m.polarity = "positive") (h : m.assertion i)
+    (p : i.denotes m x ∧ i.active m x) : i.status m x :=
+  by
+    have statement := h x p
+    rw [if_pos positive] at statement
+    exact statement
+
+theorem activeNegative {m : Mention} {i : InterpretationAt E} {x : E}
+    (negative : m.polarity ≠ "positive") (h : m.assertion i)
+    (p : i.denotes m x ∧ i.active m x) : ¬ i.status m x :=
+  by
+    have statement := h x p
+    rw [if_neg negative] at statement
+    exact statement
+
+theorem opposingAttributions {a b : Mention} {i : InterpretationAt E} {x : E}
+    (yes : a.polarity = "positive") (no : b.polarity ≠ "positive")
+    (liveA : i.denotes a x ∧ i.active a x) (liveB : i.denotes b x ∧ i.active b x)
+    (same : i.status a x → i.status b x) :
+    ¬ (a.assertion i ∧ b.assertion i) :=
+  fun h => activeNegative no h.2 liveB (same (activePositive yes h.1 liveA))
+
+theorem useBridge {m : Mention} {i : InterpretationAt E} {t : Nat} {r : Reading}
+    (h : m.linked i t) (listed : r ∈ m.candidates) :
+    designation (i.frame m) r t := h.2 r listed
+'''
+
+
+def _ground_powers():
+    """Abstract only three fixed literals from the evaluator's own executable lowering."""
+    from ..formalization.autoencoder import native_authorization_lean as emit
+    from ..legal_ir.typed_adapter import resolve_legal_route
+
+    route=resolve_legal_route("authorization")
+    require(route.family_id=="authorization" and route.profile_id=="secpal","unexpected policy route")
+    lines=[emit.PRELUDE]
+    reports={}
+    args=("principal:actor","payload","resource:scope")
+    for name,grant,deny,trusted,change,expected in _power_parameters():
+        opts=dict(positive=grant,negative=deny,issuer=trusted,change=change,source=sha(wire({"case":name})))
+        actual,details,decl=_power_decision(*args,**opts)
+        require(actual==expected and decl.count("def authorizationSignature_0 ")==1,
+                "unmatched probe outcome")
+        reports[name]={"parameters":opts,"sample":args,"metadata":details,"outcome":actual,
+                       "payload":_power_policy(*args,**opts).to_dict()}
+        executable=decl.split("def authorizationSignature_0 ")[0]
+        require(executable.count("\ndef ")==6 and executable.count("def authorizationQuery_")==1,
+                "changed ground policy shape")
+        param=executable
+        for key,val in zip(args,("subject","payload","scope"),strict=True):
+            literal=emit.string(key)
+            require(param.count(literal)==4+int(grant)+int(deny)+int(change!={"subject":"principal",
+                "payload":"action","scope":"resource"}[val]),"changed rule binding")
+            param=param.replace(literal,"site."+val)
+        # The original ground computation and its parameterized version are
+        # definitionally equal at the sample. Test the result independently.
+        local="\n".join("  "+line.replace("def authorization","let authorization",1)
+                        for line in param.splitlines() if line)
+        lines.append("namespace Instance"+name+executable+"end Instance"+name+"\n"+
+            "def probe"+name+" (site : Site) : AuthOutcome :=\n"+local+
+            "\n  authorizationDecision authorizationQuery_0\n"+
+            "theorem native"+name+" : probe"+name+" exampleSite = Instance"+name+
+            ".authorizationDecision Instance"+name+".authorizationQuery_0 := rfl\n"+
+            "theorem result"+name+" : probe"+name+" exampleSite = ."+actual+" := by decide\n")
+    return "\n".join([lines[0],'def exampleSite : Site := ⟨"principal:actor","payload","resource:scope"⟩',
+                      *lines[1:]]),{"probes":reports,"route":route.to_dict()}
+
+
+def power_proofs():
+    """Alternative routes, challenge arguments and typed finite policy probes."""
+    import re
+    controls,probes=_ground_powers()
+    request=_power_arguments()
+    evidence,claims=prepare_classification_checks(request)
+    require(evidence["lean_sha256"]==sha(claims.encode()) and not evidence["independent_review_required"]
+            and not evidence["retractions_applied"], "unbound power challenge")
+    core=('import USCode\nimport USCodeQuantity\nnamespace USCodePowers\n'
+          'open LegalRelationalAstPreservation\nset_option autoImplicit false\n'
+          'def data : String := include_str "powers.tsv"\n'+
+          _frame_correspondence(_POWER_METHODS)+_POWER_LEAN+"\n"+controls+"\nend USCodePowers\n")
+    targets={"USCodePowers."+key:"USCodePowers.lean" for key in re.findall(r"^theorem (\w+)",core,re.M)}
+    code=core+"".join("#print axioms "+key+"\n" for key in targets)
+    code+=claims.replace("namespace Contrast","namespace USCodePowerArguments").replace(
+        "end Contrast","end USCodePowerArguments")
+    for label in evidence["targets"]:
+        key=label.replace("Contrast.","USCodePowerArguments.")
+        require(key not in targets and key!=label,"repeated power proof")
+        targets[key]="USCodePowers.lean"
+    return code,targets,{"authorization":probes,"arguments":{"space":"USCodePowerArguments",
+             "request":request,"contexts":evidence["contexts"],"claims":evidence["claims"],
+             "profile":evidence["profile"],"template_sha256":evidence["lean_sha256"]}}

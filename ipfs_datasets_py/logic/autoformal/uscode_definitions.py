@@ -8423,3 +8423,398 @@ def local_quantities(*,quantities,quantities_sha256,**local):
             and counts["observed_rows"]==record["dispatch"]["rows"]==counts["frames"]+
                 2*counts["hypothesis"]+counts["pieces"],"changed arithmetic inventory")
     return record,objects,exe
+
+
+_POWERS="legal-uslm-powers/v1"
+
+
+def _remaining_parts(local,source,counts,*,after):
+    """Full source join for the unassigned population, preserving the earlier list boundary."""
+    inv=u.open_inventory(local["inventory"],manifest_sha256=local["inventory_sha256"])
+    cross=u.open_crosswalk(local["crosswalk"],inventory_sha256=local["inventory_sha256"],
+                           crosswalk_sha256=local["crosswalk_sha256"])
+    def coverage(key):
+        path=local[key]/"blocks.tsv"
+        target=source.header(key)["files"]["blocks.tsv"]
+        with path.open("rb") as ledger:
+            require(hashlib.file_digest(ledger,"sha256").hexdigest()==target,"changed prior ledger")
+            ledger.seek(0)
+            for raw in ledger:
+                yield raw.decode().removesuffix("\n").split("\t")
+    old=coverage(after)
+    groups=coverage("enumerations")
+    parts=u.body_blocks(local["bodies"],source.header("bodies"))
+    for entry,ce in zip(inv["members"],cross["members"],strict=True):
+        for ctx,link in u.joined_contexts(local["inventory"],entry,local["crosswalk"],ce):
+            m,n,t,items=next(parts)
+            row=ctx.row
+            a=next(old)
+            b=next(groups)
+            require((m,n,t)==(ctx.member,row["block"],row["text"]) and
+                    a[:2]==b[:2]==[m,str(n)] and len(a)==len(b)==6
+                    and (row["node"],row["owner"] or 0,row["char"],row["utf8"])==items[0][1:5]
+                    and a[5]==b[5]==str(int(not t)) and a[4] in ("0","1")
+                    and (a[4]=="1" or b[4]=="0"),"shifted remainder source")
+            if a[4:]!=["0","0"]:
+                continue
+            counts["remaining_blocks"]+=1
+            for p in items:
+                if p[7] in ("s","f"):
+                    counts["remaining_parts"]+=1
+                    yield ctx,link,p,b[3]
+    require(next(old,None) is next(groups,None) is next(parts,None) is None and
+            counts["remaining_blocks"]==source.header(after)["counts"]["untouched_nonempty"],
+            "incomplete remainder")
+
+
+def _part_reading(ctx,link,part,group,analysis):
+    row=ctx.row
+    n,node,owner,x,y,offset,flags,kind=part[:8]
+    s="".join(part[8:11])
+    require((n,node,owner)==(row["block"],row["node"],row["owner"] or 0) and
+            x==row["char"]+offset and y==row["utf8"]+len(row["text"][:offset].encode()) and
+            row["text"][offset:offset+len(s)]==s and row["sha256"]==sha(row["text"].encode())
+            and link["block"]==n and link["sha256"]==row["sha256"],"unanchored source roles")
+    if row["status_in_path"] or not owner:
+        analysis={"status":"open","gap":"inactive_or_unowned"}
+    item=dict(member=ctx.member,block=n,node=node,owner=owner,position=[x,y],offset=offset,kind=kind,
+              id=ctx.key+":"+str(offset),flags=flags,container=row["container"],group=group,parent=link,
+              source_sha256=row["sha256"],excerpt=_span(row["text"],offset,offset+len(s)),
+              path=[v["node"] for v in ctx.path],**analysis,**_LIMITS)
+    if item["status"]=="hypothesis":
+        require(owner in item["path"],"wrong assumption scope")
+        item["slots"]={key:_span(s,*v) for key,v in item["positions"].items()}
+    return item
+
+
+def _power_fields(row,i):
+    from . import legal_relational_contrast as contrast
+    slots=row["slots"]
+    rel,pol=row["relation"],row["polarity"]
+    force=contrast.power_bridges(rel,pol)
+    args={"subject":"subject"+str(i),"payload":"payload"+str(i),"scope":"scope"+str(i),
+          "origin":"origin"+str(i),"polarity":pol,"relation":rel,"force":"".join(force) or "unlinked"}
+    require(set(args)==set(contrast._POWER_METHODS),"incomplete passive frame")
+    fact,_=contrast._slot_frame("site"+str(i),args)
+    interrogate=bool(set(force)&{"allowed","noPermission","forbidden"})
+    assumptions=list(row["assumptions"])
+    if force:
+        assumptions.append("modal_bridge")
+    if interrogate:
+        assumptions.extend(("hypothetical_principal","action_resource_binding","trust_and_rule"))
+    # Never treat unavailability of a grant as grounds for a denial. Every
+    # positive or negative fact here is an externally varied test premise.
+    challenge=[]
+    if interrogate:
+        for label,g,n,trusted,change,verdict in contrast._power_parameters()[:4]:
+            query=("principal:"+args["subject"],args["payload"],"resource:"+args["scope"])
+            actual,meta,decl=contrast._power_decision(*query,positive=g,negative=n,issuer=trusted,
+                change=change,source=sha(row["excerpt"]["text"].encode()))
+            require(actual==verdict and not meta["proof_authority"],"divergent decision")
+            challenge.append({"probe":label,"payload_sha256":meta["payload_sha256"],
+                 "native_sha256":sha(decl.encode()),"outcome":actual})
+    s=row["excerpt"]["text"]
+    start=slots["subject"]["char_start"]
+    head=s[:start]
+    require(head+" ".join(slots[k]["text"] for k in ("subject","cue","payload"))+slots["ending"]["text"]==s,
+            "incorrect passive segment")
+    arguments=["no_bridge","other_scope","no_grant"]
+    if "allowed" in force:
+        arguments+=["one","challenge"]
+        if "required" in force:
+            arguments.append("two")
+    elif rel in ("appropriationAuthorization","fundingAuthorization"):
+        arguments=["budget"]
+    elif rel=="eligibility":
+        arguments=["eligible"]
+    elif "forbidden" in force:
+        arguments.append("refusal_only")
+    else:
+        arguments=[]
+    return dict(sequence=i,prefix=head,symbols=args,frame_fact=fact,modal_candidates=list(force),
+        interpretation="attributed_status",comparison_controls=arguments,assumptions=assumptions,
+        probes=challenge,action_taken=False,authorization_granted=False,authority_inferred=False)
+
+
+def _power_line(r):
+    from . import legal_relational_contrast as contrast
+    s=r["excerpt"]["text"]
+    p=r["positions"]
+    terms=r["slots"]
+    force=contrast.power_bridges(r["relation"],r["polarity"])
+    tests=r["probes"]
+    require(list(force)==r["modal_candidates"] and
+            all(terms[k]==_span(s,*v) for k,v in p.items()) and
+            s==r["prefix"]+" ".join(terms[k]["text"] for k in ("subject","cue","payload"))+terms["ending"]["text"]
+            and not r["authorization_granted"] and not r["meaning_selected"], "shifted power frame")
+    line=_tsv("S",r["id"],r["sequence"],p["subject"][0],*p["cue"],p["payload"][1])
+    roles=[terms[k][v] for k in ("subject","cue","payload") for v in ("utf8_start","utf8_end","text")]
+    result=_tsv("S",r["id"],r["sequence"],r["node"],r["owner"],*r["position"],r["flags"],r["kind"],
+        r["relation"],r["polarity"],",".join(force),r["prefix"],*roles,terms["ending"]["text"],
+        r["frame_fact"],",".join(v["outcome"] for v in tests),s)
+    return line,result
+
+
+def _power_readback():
+    from . import legal_relational_contrast as contrast
+    vocabulary=[]
+    for verb,relation in u._POWER_PREDICATES.items():
+        require(re.fullmatch(r"[a-z ]+",verb) and re.fullmatch(r"[a-zA-Z]+",relation),"bad passive vocabulary")
+        vocabulary.append('  | "'+verb+'" => some "'+relation+'"')
+    branches=[]
+    for relation in sorted(contrast._POWER_BRIDGES):
+        for positive in (True,False):
+            if not positive and relation.endswith("Authorization"):
+                continue
+            cases=contrast.power_bridges(relation,"positive" if positive else "negated")
+            branches.append(f'  | "{relation}", {str(positive).lower()} => ['+",".join("."+k for k in cases)+"]")
+    util=_CONSTRUCTION_READBACK.split("def formulaIds")[0].replace(
+        "import USCodeAttribution","import USCodePowers")
+    util+="def sliceRole"+_CONSTRUCTION_READBACK.split("def sliceRole")[1].split("def connective")[0]
+    util+="open USCodeAttribution USCodeConjunctions USCodeMeanings USCodePowers\n"
+    util+="def inspectStatus"+_CONSTRUCTION_READBACK.split("def inspectStatus")[1].split("def attributed")[0]
+    return util+r'''
+def powerRelation (s : String) : Option String :=
+  match s with
+'''+"\n".join(vocabulary)+r'''
+  | _ => none
+
+def powerCandidates (rel : String) (yes : Bool) : List Reading :=
+  match rel, yes with
+'''+"\n".join(branches)+r'''
+  | _,_ => []
+
+def outcomeName : AuthOutcome → String
+  | .allow => "allow"
+  | .deny => "deny"
+  | .conflict => "conflict"
+  | .unknown => "unknown"
+
+def occurrence (m : Mention) (n : String) : String :=
+  let force := if m.candidates.isEmpty then "unlinked" else String.join (m.candidates.map readingName)
+  "site" ++ n ++ "[force -> " ++ force ++ ", origin -> origin" ++ n ++ ", payload -> payload" ++ n ++
+  ", polarity -> " ++ m.polarity ++ ", relation -> " ++ m.relation ++ ", scope -> scope" ++ n ++
+  ", subject -> subject" ++ n ++ "]."
+
+def inspectPower (key : String) (p : Part) (i : Nat) (fields : List String) : Option String := do
+  let [idx,ps,cs,ce,te] := fields | none
+  let [n,a,b,c,e] ← [idx,ps,cs,ce,te].mapM String.toNat? | none
+  let s := p.form.source
+  match p.form with
+  | .sentence _ | .candidate _ _ _ _ => pure ()
+  | _ => none
+  guard (n == i && a+1 < b && b < c && c+1 < e && e < s.length)
+  guard (sliceRole s (b-1) b == " " && sliceRole s c (c+1) == " ")
+  let initial := sliceRole s 0 a
+  let subject := sliceRole s a (b-1)
+  let cue := sliceRole s b c
+  let payload := sliceRole s (c+1) e
+  let ending := sliceRole s e s.length
+  guard ((initial.isEmpty || initial.endsWith ", ") &&
+         [".",";",", and",", or","; and","; or"].contains ending)
+  let be :: more := cue.toLower.splitOn " " | none
+  guard (["is","are"].contains be)
+  let tail := if more.head? == some "hereby" then more.drop 1 else more
+  let neg := tail.head? == some "not"
+  let verb := if neg then tail.drop 1 else tail
+  let words := if verb.head? == some "expressly" then verb.drop 1 else verb
+  let kind ← powerRelation (String.intercalate " " words)
+  let lower := subject.toLower
+  let starts := lower.startsWith "no "
+  guard (!(starts && neg))
+  let polarity := if starts then "noSubject" else if neg then "negated" else "positive"
+  let amount := ["amount","amounts","appropriation","appropriations","sum","sums","fund","funds",
+                 "money","monies","dollars","dollar"]
+  let financial := ((lower.toList.map (fun ch => if ch.isAlphanum || ch == '_' then ch else ' ')
+                     |> String.ofList).splitOn " ").any amount.contains
+  let after := payload.toLower
+  let budget := after.startsWith "be appropriated" &&
+                !(((after.drop 15).toString.toList.headD ' ').isAlphanum) &&
+                (after.drop 15).toString.toList.head? != some '_'
+  let rel := if kind == "authorization" && budget then "appropriationAuthorization"
+             else if kind == "authorization" && financial then "fundingAuthorization" else kind
+  guard (lower != "there" || rel == "appropriationAuthorization")
+  let rs := powerCandidates rel (polarity == "positive")
+  let m : Mention := ⟨key,initial,subject,cue,payload,ending,rel,polarity,rs⟩
+  guard (m.words == s)
+  let test := (rs.map readingName).any (fun k => ["allowed","noPermission","forbidden"].contains k)
+  let q : Site := ⟨"principal:subject" ++ idx,"payload" ++ idx,"resource:scope" ++ idx⟩
+  let trials := if test then [probeunanswered q,probegrant q,proberefusal q,probeopposed q] else []
+  let pieces := ["S",m.key,idx,toString p.node,toString p.owner,toString p.charPos,toString p.bytePos,
+      toString p.flags,"s",rel,polarity,String.intercalate "," (rs.map readingName),initial] ++
+      role s a (b-1) ++ role s b c ++ role s (c+1) e ++ [ending,occurrence m idx,
+      String.intercalate "," (trials.map outcomeName),m.words]
+  return String.intercalate "\t" pieces
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut targets : Std.HashMap String (List String) := {}
+    for line in USCodePowers.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      match line.toString.splitOn "\t" with
+      | "F" :: fields =>
+        let some r := inspectStatus fields | throw (IO.userError "wrong frame")
+        h.putStrLn r
+      | ["U",key,values] =>
+        let some [a,b,c,d] := values.toList.mapM binary | throw (IO.userError "invalid assignment")
+        h.putStrLn ("U\t" ++ key ++ "\t" ++ String.join ((openQuestion a b c d).map encodeBit))
+      | "S" :: key :: rest =>
+        if targets.contains key then throw (IO.userError "duplicate power")
+        targets := targets.insert key rest
+      | _ => throw (IO.userError "unrecognized power record")
+    let requested := targets
+    let mut found := 0
+    for book in books do
+      found ← book.foldM found fun i p _ => do
+        let key := s!"{book.member}:{p.block}:{p.offset}"
+        let some fields := requested[key]? | return i
+        let some ans := inspectPower key p i fields | throw (IO.userError ("bad power " ++ key))
+        h.putStrLn ans
+        return i+1
+      IO.println book.member
+    unless requested.size == found do throw (IO.userError "missing power")
+'''
+
+
+def _power_sweep(local,out):
+    from . import legal_relational_contrast as contrast
+
+    source=_modal_sources(local)
+    counts=Counter()
+    additions=Counter()
+    comparisons=defaultdict(list)
+    frames=contrast._construction_frames(source.json("unified","contrasts.json"),source.json("meanings","tables.json"))
+    contrasts=contrast._power_comparisons(frames)
+    code,paths,controls=contrast.power_proofs()
+    ledger,expected=bytearray(),bytearray()
+    for line,response in _construction_fields(frames):
+        ledger.extend(line)
+        expected.extend(response)
+        counts["modal_frames"]+=1
+    for case in contrasts["free"]["observations"]:
+        line=_tsv("U",case["case"],"".join(str(int(b)) for b in case["values"]))
+        ledger.extend(line)
+        expected.extend(line)
+        counts["independent_frames"]+=1
+    with (out/"inventory.jsonl").open("xb") as output,(out/"terms.flr").open("xb") as facts:
+        for ctx,link,piece,tag in _remaining_parts(local,source,counts,after="quantities"):
+            selected=u.power_segment("".join(piece[8:11]),kind=piece[7],flags=piece[6],
+                                      container=ctx.row["container"],grouped=bool(tag))
+            if not selected:
+                continue
+            item=_part_reading(ctx,link,piece,tag,selected)
+            counts["enrolled"]+=1
+            if item["status"]=="open":
+                counts["open"]+=1
+                counts["gap:"+item["gap"]]+=1
+            else:
+                item.update(_power_fields(item,counts["hypothesis"]))
+                line,answer=_power_line(item)
+                ledger.extend(line)
+                expected.extend(answer)
+                facts.write((item["frame_fact"]+"\n").encode())
+                counts["hypothesis"]+=1
+                counts["polarity:"+item["polarity"]]+=1
+                counts["relation:"+item["relation"]]+=1
+                counts["hypothetical_decisions"]+=len(item["probes"])
+                counts["existential"]+=item["existential"]
+                counts["modal_sites"]+=bool(item["modal_candidates"])
+                counts["conjoined_sites"]+=len(item["modal_candidates"])==2
+                counts["modal_terms"]+=len(item["modal_candidates"])
+                counts["modal_controls"]+=len(item["comparison_controls"])
+                counts["split:"+str(link.get("split"))]+=1
+                for key in item["signals"]:
+                    counts["signal:"+key]+=1
+                for key in item["assumptions"]:
+                    counts["assumption:"+key]+=1
+                for label in item["comparison_controls"]:
+                    require(label in controls["arguments"]["contexts"],"unbound power control")
+                additions[(ctx.member,item["block"])]+=1
+                subject=item["slots"]["subject"]["text"].casefold()
+                if item["polarity"]=="noSubject":
+                    subject=subject.removeprefix("no ")
+                key=(subject,item["slots"]["payload"]["text"].casefold())
+                comparisons[key].append({k:item[k] for k in ("id","sequence","owner","relation","polarity")})
+            output.write(wire(item))
+    with (out/"repeated.jsonl").open("xb") as f:
+        for phrase,items in sorted(comparisons.items()):
+            if len(items)<2:
+                continue
+            counts["repeated_keys"]+=1
+            counts["repeated_occurrences"]+=len(items)
+            different=len({r["relation"] for r in items})>1
+            opposed=any(len({r["polarity"]=="positive" for r in items if r["relation"]==name})>1
+                        for name in {r["relation"] for r in items})
+            counts["different_predicate"]+=different
+            counts["potential_opposition"]+=opposed
+            f.write(wire({"pair_sha256":sha(wire(phrase)),"mentions":items,
+                "different_relation":different,"opposite_polarity_same_relation":opposed,
+                "same_referents_established":False,"contradiction_proved":False}))
+    prior=source.header("quantities")
+    with (out/"blocks.tsv").open("xb") as f:
+        f.writelines(_construction_blocks(local["quantities"],prior,additions,counts))
+    counts.update(observed_rows=expected.count(b"\n"),argument_claims=len(controls["arguments"]["claims"]),
+                  policy_controls=len(controls["authorization"]["probes"]))
+    require(counts["remaining_blocks"]==prior["counts"]["untouched_nonempty"] and
+            counts["observed_rows"]==ledger.count(b"\n")==counts["hypothesis"]+counts["modal_frames"]+
+            counts["independent_frames"] and counts["enrolled"]==counts["open"]+counts["hypothesis"]
+            and counts["hypothesis"]>0 and not counts["overlap"],"incomplete passive inventory")
+    files={k:file_sha(out/k) for k in ("blocks.tsv","inventory.jsonl","terms.flr","repeated.jsonl")}
+    for name,data in (("powers.tsv",ledger),("frames.json",wire(frames)),("comparisons.json",wire(contrasts)),
+                      ("controls.json",wire(controls))):
+        (out/name).write_bytes(data)
+        files[name]=sha(data)
+    return code,paths,files,bytes(ledger),bytes(expected),counts
+
+
+def build_powers(*,out,**local):
+    """Exercise power hypotheses and finite policy alternatives under explicit assumptions."""
+    from . import legal_relational_contrast as contrast, legal_flat_scope_dependencies_v3
+    from ..bridge import multiview
+    from ..backends.datalog import adapters
+    from ..software_verification import authorization
+    from ..formalization.autoencoder import native_authorization_lean, native_family_lean_emitters
+    from ..parsers import flogic, description_logic
+    from ..legal_ir import typed_adapter
+
+    parent,objects,exe=local_quantities(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    code,paths,files,table,expected,counts=_power_sweep(local,out)
+    imported=_import_local({**objects,"powers.tsv":table},code,paths,executable=exe,
+                           binaries=parent["binaries"],module="USCodePowers",out=out)
+    replay=(_compiled_replay(objects,receipt=imported,script_source=_power_readback(),
+                expected=expected,out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_POWERS,**_tree_pins(local),**_LIMITS,**imported,
+        "counts":counts,"objects":len(objects),"files":files,"imports_include_data":True,
+        "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+        "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast,legal_flat_scope_dependencies_v3,
+               multiview,adapters,authorization,native_authorization_lean,native_family_lean_emitters,
+               flogic,description_logic,typed_adapter)},
+        "scope":"Occurrence frames and conditional modal links. Opposing evidence is varied deliberately. "
+            "Policy outcomes are closed finite probes on local symbols only. No actual principal, funding, "
+            "permission, action, applicability, statutory contradiction or complete interpretation follows.",
+        "independent_review_required":False,"authorization_granted":False,"action_taken":False,
+        "import_passed":imported["passed"],"dispatch":replay,
+        "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_powers(*,powers,powers_sha256,**local):
+    from . import legal_relational_contrast as contrast
+    parent,objects,exe=local_quantities(**local)
+    record=_checked_capture(powers,powers_sha256,
+        parent={**_tree_pins(local),"source_archive":parent["source_archive"]},
+        schema=_POWERS,module="USCodePowers",binaries=parent["binaries"],inputs=objects)
+    counts=record["counts"]
+    code,paths,controls=contrast.power_proofs()
+    require(record["source_sha256"]==sha(code.encode()) and record["theorems_sha256"]==sha(wire(paths))
+            and record["dispatch"]["source_sha256"]==sha(_power_readback().encode())
+            and record["files"]["controls.json"]==sha(wire(controls))
+            and not record["independent_review_required"] and not record["authorization_granted"]
+            and not record["action_taken"] and counts["remaining_blocks"]==parent["counts"]["untouched_nonempty"]
+            and counts["enrolled"]==counts["hypothesis"]+counts["open"] and counts["uses"]==counts["hypothesis"]
+            and counts["observed_rows"]==record["dispatch"]["rows"]==counts["modal_frames"]+
+                counts["independent_frames"]+counts["hypothesis"],"changed power inventory")
+    return record,objects,exe

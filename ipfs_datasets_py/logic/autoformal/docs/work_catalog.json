@@ -388,7 +388,9 @@
         "build_introductions",
         "local_introductions",
         "build_quantities",
-        "local_quantities"
+        "local_quantities",
+        "build_powers",
+        "local_powers"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -481,7 +483,8 @@
         "enumeration_boundaries",
         "construction_segment",
         "statement_segment",
-        "reported_scope"
+        "reported_scope",
+        "power_segment"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_uslm.py"
@@ -677,7 +680,9 @@
         "reported_proofs",
         "introduction_proofs",
         "quantity_options",
-        "quantity_proofs"
+        "quantity_proofs",
+        "power_bridges",
+        "power_proofs"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

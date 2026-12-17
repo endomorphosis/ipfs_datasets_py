@@ -2,6 +2,13 @@
 
 ## Alternative readings and proofs without review
 
+`power_segment` isolates passive attributions. `build_powers` reuses
+the pinned modal models and six-column coverage ledger. `power_proofs`
+uses the typed policy route, AuthorizationIR, its Datalog evaluator and
+native Lean emitter. `power_bridges` defines conditional force. The
+Lean book reader derives the frame independently from selectors. The
+closed policy tests are counterfactual. No real principal is selected.
+
 `uscode_roundtrip.prepare_quantity_pairs` binds each candidate to the
 original readback and source partition, including any continuation.
 The shared paired-copy trainer and `uscode_proof_feedback` consume

@@ -849,3 +849,50 @@ def test_arithmetic_function_survives_strict_fol_and_uses_ordered_slots():
         c.quantity_proofs([False])
     with pytest.raises(ValueError):
         c._quantity_projection("distance",3)
+
+
+def test_two_distinct_permission_arguments_survive_challenge_without_vacuity():
+    req=c._power_arguments()
+    evidence=c.compare_classifications(req)
+    cases=evidence["contexts"]
+    assert cases["no_grant"]["support"]==cases["budget"]["support"]==cases["eligible"]["support"]=="neither"
+    assert cases["other_scope"]["joint_models"] and not cases["other_scope"]["minimal_conflicts"]
+    assert cases["one"]["support"]=="positive_only"
+    assert cases["refusal_only"]["support"]=="negative_only"
+    test=cases["challenge"]
+    assert test["support"]=="both" and test["joint_models"]==0
+    assert sorted(test["positive_arguments"])==[["duty","serial_bridge"],["power","power_bridge"]]
+    assert test["negative_arguments"]==[["refusal","refusal_bridge"]]
+    assert len(test["minimal_conflicts"])==2 and len(test["minimal_retractions"])==6
+    assert not evidence["retractions_applied"] and not evidence["independent_review_required"]
+
+
+def test_deontic_powers_do_not_default_to_obligations():
+    for k in c._POWER_STATUS_ONLY:
+        assert not c.power_bridges(k,"positive") and not c.power_bridges(k,"noSubject")
+    assert c.power_bridges("authorization","positive")==("allowed",)
+    assert c.power_bridges("directedAuthorization","positive")==("allowed","required")
+    assert c.power_bridges("authorization","negated")==("noPermission",)
+    assert c.power_bridges("requirement","noSubject")==("noDuty",)
+    assert not c.power_bridges("prohibition","negated")
+    with pytest.raises(ValueError):
+        c.power_bridges("directedAuthorization","negated")
+    with pytest.raises(ValueError):
+        c.power_bridges("permission","unclear")
+
+
+def test_reference_controls_and_closed_rule_identities():
+    code,paths,report=c.power_proofs()
+    auth=report["authorization"]
+    assert auth["route"]["profile_id"]=="secpal"
+    assert len(paths)==code.count("#print axioms ") and "theorem permissionClash" in code
+    probes=auth["probes"]
+    assert {k:v["outcome"] for k,v in probes.items()}==dict(
+        unanswered="unknown",grant="allow",refusal="deny",opposed="conflict",
+        unrooted="unknown",principal="unknown",action="unknown",resource="unknown")
+    for k,v in probes.items():
+        assert not v["metadata"]["authorization_granted"] and not v["metadata"]["proof_authority"]
+        assert "USCodePowers.result"+k in paths
+        assert all(atom["polarity"]=="positive" for rule in v["payload"]["rules"] for atom in rule["body"])
+    with pytest.raises(ValueError,match="colliding"):
+        c._power_policy("principal:root","payload","resource:scope",positive=True,negative=False,source="a"*64)
