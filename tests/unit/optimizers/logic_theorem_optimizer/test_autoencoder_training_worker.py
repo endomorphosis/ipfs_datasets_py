@@ -6701,6 +6701,34 @@ def test_reviewed_generation_llama_dynamic_cache_matches_nonzero_native_prefix_a
         universal_logit_or_greedy_equivalence_claimed=False, exact_state_restored=True), indent=2)+"\n")
 
 
+def test_reviewed_generation_llama_dynamic_cache_is_released_before_next_row_prefill():
+    import weakref
+
+    backend = _reviewed_chatml_llama_fixture().backend
+    record = _reviewed_local_loader_source_record(backend.tokenizer)
+    records = [
+        dict(record, id=f"fixture:cache-prefill:{index}", unit_id=f"fixture:cache-unit:{index}")
+        for index in range(2)
+    ]
+    cache_refs = []
+
+    def observe_prefill(module, args, kwargs):
+        cache = kwargs["past_key_values"]
+        assert cache.get_seq_length() == 0
+        if cache_refs:
+            assert cache_refs[-1]() is None, "previous row cache is alive at the next row prefill"
+        cache_refs.append(weakref.ref(cache))
+
+    hook = backend.model.register_forward_pre_hook(observe_prefill, with_kwargs=True)
+    try:
+        results = backend.generate_batch(records, max_output_tokens=2, execution_guard=lambda: None,
+            generation_profile="builtin-llama-dynamic-kv/v1")
+    finally:
+        hook.remove()
+    assert [result["id"] for result in results] == [row["id"] for row in records]
+    assert len(cache_refs) == 2 and all(ref() is None for ref in cache_refs)
+
+
 @pytest.mark.parametrize("profile", [None, False, "", "builtin-llama-dynamic-kv/v2"])
 def test_reviewed_generation_llama_dynamic_cache_invalid_profile_is_data_only(monkeypatch, profile):
     import builtins
@@ -6711,6 +6739,9 @@ def test_reviewed_generation_llama_dynamic_cache_invalid_profile_is_data_only(mo
         return original(name,*args,**kwargs)
     monkeypatch.setattr(builtins,"__import__",guarded)
     backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.target_codec = "complete-reviewed-norm-json/v2"
+    backend.training_conditioning_profile = None
+    backend.model_profile = "builtin-llama-bfloat16/v1"
     with pytest.raises(worker.TrainingJobValidationError, match="generation profile"):
         backend.generate_batch([], max_output_tokens=8, execution_guard=lambda: pytest.fail("invalid profile reached guard"),
             generation_profile=profile)
@@ -6972,6 +7003,9 @@ def test_reviewed_generation_chatml_invalid_profile_is_data_only(monkeypatch, pr
         return original(name, *args, **kwargs)
     monkeypatch.setattr(builtins, "__import__", guarded)
     backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.target_codec = "complete-reviewed-norm-json/v2"
+    backend.training_conditioning_profile = None
+    backend.model_profile = "builtin-llama-bfloat16/v1"
     with pytest.raises(worker.TrainingJobValidationError, match="conditioning profile"):
         backend.generate_batch([], max_output_tokens=4, execution_guard=lambda: pytest.fail("guard called"),
             conditioning_profile=profile)

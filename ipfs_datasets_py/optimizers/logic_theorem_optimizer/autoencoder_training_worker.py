@@ -4420,6 +4420,7 @@ class TorchReviewedDecoderBackend:
                                 raise TrainingJobValidationError("native cached Llama producer replaced owned cache")
                             check_cache(cache, len(source) + len(generated) - input_offset)
                         logits = getattr(output, "logits", None)
+                        del output
                         positions = (1 if projected_model else len(generated) if self.architecture == "encoder_decoder"
                                      else len(source) + len(generated))
                         if (not torch.is_tensor(logits) or not torch.is_floating_point(logits)
