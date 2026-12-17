@@ -5819,6 +5819,25 @@ execution and dispatch qualification set to false. A qualified
 executor and independently measured proof evidence remain prerequisites
 for an affirmative result.
 
+`prepare_retained_source_bound_modal_kernel_replay_v2` takes the
+same inputs as the modal request planner and an independent digest of
+the planned kernel request. It regenerates the physical type probe and
+appends one body recheck. The checker compares the imported original
+theorem's serialized type and ordered universe parameters with the
+pinned proposition. It asks Lean's kernel to check the original proof
+value under a fresh name in a private environment, then compares the
+read-back type, value and universe parameters before discarding that
+environment. The original source files and type probe locations stay
+the same.
+
+`read_retained_source_bound_modal_kernel_replay_v2` takes the prepared
+replay digest and both fresh stream digests. The report must contain
+one request-bound heartbeat interval at the generated probe location,
+the exact retained type capture, and the original and alias empty-axiom
+reports. The raw heartbeat delta covers kernel insertion and lookup.
+The reported interval carries no execution authentication. A qualified
+native executor and independently observed proof evidence remain open.
+
 The managed route has software controls with authored Lake results.
 A genuine augmented Lake capture still requires current operator
 admission. A successful type capture leaves proof, legal and training
