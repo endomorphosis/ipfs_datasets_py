@@ -691,3 +691,119 @@ def test_drifted_hit_cannot_select_an_input_from_the_real_partition(tmp_path, ta
 def test_diagnostic_hit_without_physical_metadata_cannot_describe_published_spans():
     with pytest.raises(ingest.USCodeSourceCoordinatesError):
         ingest.uscode_occurrence_span_selectors(document())
+
+
+def test_diagnostic_rank_receipts_are_joined_by_exact_text_and_pins(tmp_path):
+    from dataclasses import replace
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_embedding_production import (
+        declared_native_receipt, fixture_receipt, input_entry, resolver_for,
+    )
+
+    entries = []
+    for i, text in enumerate(("Café", "records", "questions"), 1):
+        item, path = input_entry(tmp_path, index=i, text=text)
+        entries.append((replace(item, source=replace(item.source, source_kind="diagnostic")), path))
+    resolver = resolver_for(entries)
+    refs = []
+    for n, chunk in enumerate((entries[1:], entries[:1])):
+        values = []
+        for item, path in chunk:
+            row = [0.] * 384
+            row[entries.index((item, path))] = 1.
+            values.append(dict(input_id=item.input_id, status="embedded", vector=row, tokens={
+                "input_ids": [101, 102], "attention_mask": [1, 1], "token_type_ids": [0, 0],
+            }))
+        receipt = declared_native_receipt(fixture_receipt(chunk, results=values))
+        refs.append(receipt.save(tmp_path / f"diagnostic-{n}.json", resolver=resolver))
+    bind = ingest._saved_diagnostic_queries
+    queries = ["questions", "Café", "records", "Café"]
+    space, embed, trace = bind(queries, refs, resolver, "test-release")
+    assert [embed(q, space).index(1.0) for q in queries] == [2, 0, 1, 0]
+    assert [x["input_count"] for x in trace] == [2, 1]
+    assert [x["sha256"] for x in trace] == [r["sha256"] for r in refs]
+    for q, profile in (("café", space), ("Café", None)):
+        with pytest.raises(ValueError):
+            embed(q, profile)
+    for rs in (refs[:1], refs * 2, [], [dict(refs[0], sha256="a"*64)], [dict(refs[0], extra=True)]):
+        with pytest.raises(ValueError):
+            bind(queries, rs, resolver, "test-release")
+    with pytest.raises(ValueError):
+        bind(queries, refs, resolver, "other-release")
+    with pytest.raises(ValueError):
+        bind(queries[1:], refs, resolver, "test-release")
+
+
+def test_training_ranks_score_only_selected_entries_without_text_or_model_calls(tmp_path, monkeypatch):
+    from tests.unit.processors.legal_data.test_uscode_query import _published_export, REPO_ID, PINNED_REVISION
+
+    snapshot = tmp_path / "release"
+    manifest = _published_export(snapshot)
+    release_id = f"hf:{REPO_ID}@{PINNED_REVISION}#manifest-sha256:{manifest.sha256}"
+    ids = tuple(f"sha256:{i:064x}" for i in (1, 2, 3))
+    token = object()
+
+    def verified(parts, release):
+        assert parts is token and release == release_id
+        return ids, {"split": "train", "training_qualified": False}
+
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: manifest)
+    monkeypatch.setattr(ingest, "_training_population", verified)
+    options = dict(repo_id=REPO_ID, revision=PINNED_REVISION, train_partitions=token, release_root=snapshot)
+    for subset in (None, ids[:2]):
+        result = ingest.retrieve_uscode_training_ranks(["record", "missing"], fit_entry_cids=subset, **options)
+        assert result["schema"] == "uscode-published-ranks/v1"
+        assert result["population"]["split"] == "train"
+        assert result["population"]["fit_subset_requested"] == (subset is not None)
+        assert result["query_embeddings_computed"] == 0 and not result["query_receipts"]
+        assert not result["query_execution_authenticated"] and not result["text_hydrated"]
+        assert not result["training_qualified"] and not result["queries"][1]["results"]
+        assert {r["entry_cid"] for r in result["queries"][0]["results"]} == set(subset or ids)
+    from ipfs_datasets_py.processors.legal_data.uscode_query import UscodeQueryInputError
+
+    with pytest.raises(UscodeQueryInputError, match="population splits an ambiguous legal ID"):
+        ingest.retrieve_uscode_training_ranks(["record"], fit_entry_cids=ids[:1], **options)
+    for subset in ([ids[2], ids[2]], ["foreign"], [], ids[0]):
+        with pytest.raises(ValueError):
+            ingest.retrieve_uscode_training_ranks(["record"], fit_entry_cids=subset, **options)
+
+
+@pytest.mark.parametrize("bad", ["unknown", "empty", "repeat", "unpaired_receipt", "unpaired_resolver", "too_many"])
+def test_training_ranks_reject_invalid_binding_before_any_search(tmp_path, monkeypatch, bad):
+    hits, opts = _selected_sections(tmp_path)
+    parts = opts["partitions"]
+    entries = [r["entry_cid"] for r in hits]
+    from types import SimpleNamespace
+
+    repo, tail = hits[0]["release_id"][3:].split("@")
+    rev, pin = tail.split("#manifest-sha256:")
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: SimpleNamespace(sha256=pin))
+    monkeypatch.setattr(ingest, "_uscode_resolver", lambda *_: pytest.fail("unexpected index access"))
+    if bad == "unknown":
+        entries[0] = "sha256:" + "f" * 64
+    if bad == "empty":
+        entries = []
+    if bad == "repeat":
+        entries[1] = entries[0]
+    with pytest.raises(ValueError, match="(fit entries|resolver|queries)"):
+        ingest.retrieve_uscode_training_ranks(
+            ["record"] * (1025 if bad == "too_many" else 1), repo_id=repo, revision=rev, release_root=tmp_path,
+            train_partitions=parts, fit_entry_cids=entries, query_receipts=[] if bad == "unpaired_receipt" else None,
+            query_source_resolver=(lambda _: None) if bad == "unpaired_resolver" else None,
+        )
+
+
+@pytest.mark.parametrize("split", ["validation", "canary", "holdout"])
+def test_training_ranks_never_fall_back_to_protected_entries(tmp_path, monkeypatch, split):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_source_partitions import SourcePartitionError
+
+    hits, opts = _selected_sections(tmp_path, split=split)
+    repo, tail = hits[0]["release_id"][3:].split("@")
+    rev, pin = tail.split("#manifest-sha256:")
+    monkeypatch.setattr(ingest, "published_uscode_manifest", lambda *_: SimpleNamespace(sha256=pin))
+    monkeypatch.setattr(ingest, "_uscode_resolver", lambda *_: pytest.fail("unexpected index access"))
+    with pytest.raises(SourcePartitionError, match="empty"):
+        ingest.retrieve_uscode_training_ranks(
+            ["record"], repo_id=repo, revision=rev, release_root=tmp_path,
+            train_partitions=opts["partitions"], fit_entry_cids=[hits[0]["entry_cid"]],
+        )

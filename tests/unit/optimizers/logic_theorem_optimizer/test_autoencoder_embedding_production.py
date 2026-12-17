@@ -381,3 +381,51 @@ def test_diagnostic_query_vector_rejects_unrelated_inputs(tmp_path, defect):
     declared = declared_native_receipt(fixture_receipt(entries, results=results))
     with pytest.raises(codec.EmbeddingProductionError):
         declared.diagnostic_query_vector(item.text, release_id="test-release", resolver=resolver_for(entries))
+
+
+def test_diagnostic_query_vectors_preserve_complete_order_and_recheck_all_bytes(tmp_path):
+    entries = []
+    for n, text in enumerate(("Café  words\n", "more records"), 1):
+        item, path = input_entry(tmp_path, index=n, text=text)
+        entries.append((replace(item, source=replace(item.source, source_kind="diagnostic")), path))
+    raw = fixture_receipt(entries)
+    receipt = declared_native_receipt(raw)
+    queries = [item.text for item, _ in entries]
+    opts = dict(release_id="test-release", resolver=resolver_for(entries))
+    assert receipt.diagnostic_query_vectors(queries, **opts) == ((1.0,) + (0.0,) * 383,) * 2
+    for batch in (queries[::-1], queries[:1], [queries[0].strip(), queries[1]], queries * 2, [], None):
+        with pytest.raises(codec.EmbeddingProductionError):
+            receipt.diagnostic_query_vectors(batch, **opts)
+    with pytest.raises(codec.EmbeddingProductionError):
+        receipt.diagnostic_query_vector(queries[0], **opts)
+    with pytest.raises(codec.EmbeddingProductionError):
+        raw.diagnostic_query_vectors(queries, **opts)
+    with pytest.raises(codec.EmbeddingProductionError):
+        receipt.to_corpus_records(resolver=opts["resolver"])
+    entries[-1][1].write_bytes(b"more Records")
+    with pytest.raises(codec.EmbeddingProductionError):
+        receipt.diagnostic_query_vectors(queries, **opts)
+
+
+@pytest.mark.parametrize("defect", ["excerpt", "statute", "release", "too_long"])
+def test_diagnostic_query_vectors_refuse_one_invalid_member(tmp_path, defect):
+    entries = []
+    for n in (1, 2):
+        item, path = input_entry(tmp_path, index=n, prefix=b"x" if defect == "excerpt" and n == 2 else b"")
+        entries.append((replace(item, source=replace(
+            item.source, source_kind="us_code" if defect == "statute" and n == 2 else "diagnostic",
+            release_id="other" if defect == "release" and n == 2 else "test-release",
+        )), path))
+    results = None
+    if defect == "too_long":
+        results = [
+            dict(input_id=entries[0][0].input_id, status="embedded",
+                 tokens={"input_ids": [101, 102], "attention_mask": [1, 1], "token_type_ids": [0, 0]},
+                 vector=[1.0] + [0.0] * 383),
+            dict(input_id=entries[1][0].input_id, status="token_limit_exceeded",
+                 tokens={"token_count": 513, "sha256": "a"*64}, vector=None),
+        ]
+    receipt = declared_native_receipt(fixture_receipt(entries, results=results))
+    with pytest.raises(codec.EmbeddingProductionError):
+        receipt.diagnostic_query_vectors([x.text for x, _ in entries], release_id="test-release",
+                                          resolver=resolver_for(entries))
