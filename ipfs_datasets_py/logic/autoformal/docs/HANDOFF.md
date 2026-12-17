@@ -8375,8 +8375,36 @@ against the original parent. The worker's ordered per-component
 admission digest remains a separate commitment. The signed two-component
 fixture exercises the existing child and saves all 4, 4, and 2 selected
 examples. The earlier V8 single-component request remains supported.
-A fresh local pretrained comparison still needs a live storage binding
-and a newly prepared 8,192-position checkpoint pair.
+The local Native runner restored a fresh SmolLM2-135M-Instruct pair at
+8,192 positions from the pinned vendor weights. All 134,515,008 BF16
+parameters matched the vendor tensors bit for bit. No optimizer step or
+model forward ran during import. The canonical pair manifest SHA-256 is
+`498cf5bd5a545ec6da56f21e9ed5095c30638ac163bbb6564065a9d57d5f4af5`.
+
+Two separately admitted local arms used the same frozen, signed
+fictional held-out inputs, checkpoint, and generation budget. The
+source-only arm finished 164 forwards across three rows. Two reached
+the per-row time limit, one returned invalid norm JSON, and none
+produced a complete exact payload. The aggregate-rich arm restored the
+checkpoint, then reached its 180-second native deadline before saving
+a generation artifact. Both Source and native lifecycles closed.
+The saved attempt closeout SHA-256 is
+`45b6719f2edd469ce0ba002f69f715e42b77f08c5050661cefc029e11cba1c23`.
+Rich quality and paired cost remain unmeasured. These direct-runner
+observations leave the physical V7/V8 original-parent route and its
+ordinary storage binding unqualified.
+
+The reviewed inference parent now retains a bounded
+`reviewed-failure.json` in the owned attempt after it has reaped the
+child, checked the group and closed the channels. The report binds the
+request, original reservation, child identity and observed exit code.
+It is written exclusively within the original storage allowance. The
+parent still raises the original failure. A resuming agent can use the
+report to distinguish a failed parent from completed child outputs.
+Only `parent-cycle.json` records successful parent validation. An
+attempt with neither valid parent outcome needs reconciliation with the
+original owner. For power-loss recovery, keep the attempt under an
+existing admitted durable storage root.
 
 Historical proof replay checks both receipt IDs against the attached
 verified route. It refuses proof or reconstruction receipts from a

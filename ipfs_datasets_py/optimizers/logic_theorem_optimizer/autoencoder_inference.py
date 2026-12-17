@@ -1644,6 +1644,52 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
     return cycle
 
 
+def _write_reviewed_inference_failure(attempt, owner, receipt, *, deadline_monotonic):
+    """Retain a stopped child observation under the original resource owner."""
+    import os
+    import uuid
+    from .autoencoder_daemon_invocation_contracts import canonical
+    from .resource_scheduler import (
+        _check_resource_operation_deadline, resource_cleanup_deadline, resource_operation_deadline,
+    )
+
+    operation = resource_operation_deadline()
+    cleanup_end = deadline_monotonic if operation is None else operation.native_deadline_monotonic
+    raw = canonical(receipt)
+    with resource_cleanup_deadline(native_deadline_monotonic=cleanup_end):
+        usage = owner.check_usage(attempt_directory=attempt)
+        if owner._child != receipt["original_child_identity"] or usage["group_rss"]["live_processes"]:
+            raise ValueError("reviewed failure observation lacks verified stopped child custody")
+        if (len(raw) > 4096 or usage["total_attempt_charged_bytes"] + len(raw) > usage["attempt_limit_bytes"]
+                or usage["charged_bytes"] + len(raw) > usage["limit_bytes"]
+                or usage["minimum_filesystem_free_bytes"] - len(raw) < usage["outstanding_full_reservations_bytes"]):
+            raise ValueError("reviewed failure observation exceeds existing storage allowance")
+        directory = os.open(attempt, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            stamp = os.fstat(directory)
+            if (stamp.st_dev, stamp.st_ino) != (owner._attempt["device"], owner._attempt["inode"]):
+                raise ValueError("reviewed failure observation attempt identity changed")
+            _check_resource_operation_deadline()
+            temporary = f".reviewed-failure.{uuid.uuid4().hex}.tmp"
+            descriptor = os.open(temporary,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+            try:
+                try:
+                    if os.write(descriptor, raw) != len(raw):
+                        raise OSError("incomplete reviewed failure observation write")
+                    os.fsync(descriptor)
+                finally:
+                    os.close(descriptor)
+                _check_resource_operation_deadline()
+                os.link(temporary, "reviewed-failure.json", src_dir_fd=directory,
+                        dst_dir_fd=directory, follow_symlinks=False)
+            finally:
+                os.unlink(temporary, dir_fd=directory)
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+
 def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, asset_policy_guard,
         current_admission_provider, deadline_monotonic, current_training_admission_provider=None,
         context_policy_guard=None, typed_structure_profile=None, candidate_syntax_profile=None):
@@ -1760,6 +1806,8 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
     process = server = child_identity = None
     callback_fd = None
     released = waited = False
+    primary = None
+    publishing_parent_receipt = False
     started = time.monotonic()
     try:
         with (attempt / "reviewed-worker.log").open("xb") as log:
@@ -1940,6 +1988,7 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
             parent_wire = worker._json_bytes(report)
             if time.monotonic() >= deadline_monotonic:
                 raise TimeoutError("reviewed evaluation exceeded its deadline before publishing the parent receipt")
+            publishing_parent_receipt = True
             worker._write_exclusive(parent_path, parent_wire)
             directory_fd = os.open(parent_path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
@@ -1947,19 +1996,41 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
             finally:
                 os.close(directory_fd)
             return report
+    except BaseException as error:
+        primary = error
+        raise
     finally:
-        if process is not None and (not waited or child_identity is not None and _group_usage(child_identity)["live_processes"]):
-            _terminate(process, child_identity)
-            process.wait()
-        if server is not None:
-            server.close()
-        elif callback_fd is not None:
-            os.close(callback_fd)
-        for descriptor in (ready_read, ready_write, release_read, release_write):
-            if descriptor is not None:
-                os.close(descriptor)
-        guard_parent.close()
-        guard_child.close()
+        try:
+            if process is not None and (not waited or child_identity is not None and _group_usage(child_identity)["live_processes"]):
+                _terminate(process, child_identity)
+                process.wait()
+                waited = True
+            if server is not None:
+                server.close()
+            elif callback_fd is not None:
+                os.close(callback_fd)
+            for descriptor in (ready_read, ready_write, release_read, release_write):
+                if descriptor is not None:
+                    os.close(descriptor)
+            guard_parent.close()
+            guard_child.close()
+        except BaseException:
+            if primary is None:
+                raise
+            BaseException.add_note(primary, "reviewed inference child or channel cleanup also failed")
+        else:
+            # A failure after attempting to publish success needs the original
+            # publication diagnosis. Do not write a conflicting terminal record.
+            if primary is not None and child_identity is not None and waited and not publishing_parent_receipt:
+                failure = dict(schema="reviewed-source-evaluation-failure/v1", request_sha256=reference.sha256,
+                    completed=False, failure_kind="timeout" if isinstance(primary, TimeoutError) else "error",
+                    original_owner_reservation_id=owner.reservation_id, original_child_identity=child_identity,
+                    original_child_run_released=released, original_child_waited=True,
+                    original_child_returncode=process.returncode, resource_release_performed=False)
+                try:
+                    _write_reviewed_inference_failure(attempt, owner, failure, deadline_monotonic=deadline_monotonic)
+                except BaseException:
+                    BaseException.add_note(primary, "reviewed inference failure observation could not be retained")
 
 
 def _check_reviewed_context_transport_policy(context, policy):

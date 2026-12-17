@@ -889,6 +889,7 @@ def test_reviewed_inference_normal_cli_physical_original_owner_reaches_real_held
     assert report["parent_FINISH_acknowledged"] is report["original_child_waited"] is True
     assert report["parent_current_admission_rechecked_after_wait"] is True
     assert report["schema"] == "reviewed-source-evaluation-parent/v1" and report["completed"] is True
+    assert not (facts.attempt / "reviewed-failure.json").exists()
     assert report["original_owner_reservation_id"] == facts.owner.reservation_id
     assert report["resource_release_performed"] is False and facts.owner.to_dict()["status"] == "active"
     assert report["original_child_identity"] == facts.owner._child
@@ -1182,13 +1183,29 @@ def test_reviewed_inference_rechecks_exact_output_bytes_after_final_parent_callb
     assert facts.owner.to_dict()["status"] == "active"
 
 
+@pytest.mark.parametrize("retention", ("normal", "preexisting", "short_write"))
 def test_reviewed_inference_refuses_parent_receipt_when_final_validation_uses_deadline(
-        reviewed_physical_owner, monkeypatch):
+        reviewed_physical_owner, monkeypatch, retention):
+    import os
+    import stat
     import time
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_daemon_invocation_contracts as contracts
 
     facts = reviewed_physical_owner
     cli = _reviewed_physical_cli(monkeypatch)
     packet = _reviewed_physical_packet(facts)
+    failure_path = facts.attempt / "reviewed-failure.json"
+    if retention == "preexisting":
+        failure_path.write_bytes(b"previous immutable failure observation")
+    if retention == "short_write":
+        write = os.write
+
+        def short_failure_write(descriptor, raw):
+            if b"reviewed-source-evaluation-failure/v1" in raw:
+                return write(descriptor, raw[:len(raw) // 2])
+            return write(descriptor, raw)
+
+        monkeypatch.setattr(os, "write", short_failure_write)
     verify_outputs = inference._check_reviewed_evaluation_outputs
     monotonic = time.monotonic
     parent_code = inference.run_reviewed_source_inference_cycle.__code__
@@ -1205,13 +1222,42 @@ def test_reviewed_inference_refuses_parent_receipt_when_final_validation_uses_de
 
     monkeypatch.setattr(inference, "_check_reviewed_evaluation_outputs", check_outputs)
     monkeypatch.setattr(time, "monotonic", clock)
-    with pytest.raises(TimeoutError, match="deadline before publishing the parent receipt"):
+    with pytest.raises(TimeoutError, match="deadline before publishing the parent receipt") as original:
         _reviewed_physical_run(cli, facts, packet)
     assert verified == [True]
     output = facts.attempt / "outputs"
     assert (output / "cycle.json").is_file()
     assert not (output / "parent-cycle.json").exists()
     _reviewed_physical_assert_stopped(facts)
+    assert facts.owner.to_dict()["status"] == "active"
+    note = "reviewed inference failure observation could not be retained"
+    assert not list(facts.attempt.glob(".reviewed-failure.*.tmp"))
+    if retention == "preexisting":
+        assert failure_path.read_bytes() == b"previous immutable failure observation"
+        assert note in original.value.__notes__
+        return
+    if retention == "short_write":
+        assert not failure_path.exists()
+        assert note in original.value.__notes__
+        return
+    assert note not in getattr(original.value, "__notes__", ())
+    assert stat.S_IMODE(failure_path.lstat().st_mode) & 0o077 == 0
+    raw = contracts.verify(contracts.describe(failure_path, 4096), 4096)
+    receipt = contracts.parse_json(raw)
+    assert raw == contracts.canonical(receipt)
+    child_cycle = json.loads((output / "cycle.json").read_bytes())
+    assert receipt == {
+        "schema": "reviewed-source-evaluation-failure/v1",
+        "request_sha256": child_cycle["request_sha256"],
+        "completed": False,
+        "failure_kind": "timeout",
+        "original_owner_reservation_id": facts.owner.reservation_id,
+        "original_child_identity": facts.owner._child,
+        "original_child_run_released": True,
+        "original_child_waited": True,
+        "original_child_returncode": 0,
+        "resource_release_performed": False,
+    }
 
 
 def test_reviewed_inference_original_private_native_cancellation_stops_before_asset_ack(reviewed_physical_owner, monkeypatch):
