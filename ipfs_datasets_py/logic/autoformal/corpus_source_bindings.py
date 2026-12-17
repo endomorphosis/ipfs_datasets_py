@@ -825,32 +825,45 @@ def _validate_bound_norm_component(prepare, report, *args, expected_report_sha25
     return expected
 
 
-def _require_current_binding_reviews(checked, preparation_inputs, at_time_utc):
+def _require_current_binding_reviews(checked, preparation_inputs, at_time_utc, *, current_trust):
     from . import legal_graph_review as auth
 
     replay = preparation_inputs['binding_replay_inputs']
     history_replay = replay['history_replay_inputs']
-    if auth._time(at_time_utc) == auth._time(history_replay['at_time_utc']):
-        return  # The exact historical replay already checked this instant.
+    same_time = auth._time(at_time_utc) == auth._time(history_replay['at_time_utc'])
+    if same_time and current_trust is None:
+        return
 
     # The selected history retains its own time. Reassess only the source
     # binding claims used by this component, under the same pinned trust.
     current = _current_inputs(history_replay)['adjudication_replay_inputs']['preparation']
     ordinals = {row['request_cid']: row['queue_ordinal'] for row in preparation_inputs['binding_report']['records']}
+    claims = []
     for context in checked['context_bindings']:
         ordinal = ordinals[context['request_cid']]
-        assessment = _assess_binding_reviews(current['subjects'][ordinal], current['dependency_manifests'][ordinal],
-            replay['binding_groups'][ordinal], replay['binding_registry'], replay['binding_policy'],
-            expected_registry_sha256=replay['expected_binding_registry_sha256'],
-            expected_policy_sha256=replay['expected_binding_policy_sha256'],
-            expected_reviews_sha256=replay['expected_binding_group_pins'][ordinal]['reviews_sha256'],
-            at_time_utc=at_time_utc)
-        if not assessment['review_prerequisites_satisfied_under_selected_trust']:
-            _fail('source binding reviews are not current at downstream admission time')
+        group = replay['binding_groups'][ordinal]
+        if not same_time:
+            assessment = _assess_binding_reviews(current['subjects'][ordinal], current['dependency_manifests'][ordinal],
+                group, replay['binding_registry'], replay['binding_policy'],
+                expected_registry_sha256=replay['expected_binding_registry_sha256'],
+                expected_policy_sha256=replay['expected_binding_policy_sha256'],
+                expected_reviews_sha256=replay['expected_binding_group_pins'][ordinal]['reviews_sha256'],
+                at_time_utc=at_time_utc)
+            if not assessment['review_prerequisites_satisfied_under_selected_trust']:
+                _fail('source binding reviews are not current at downstream admission time')
+        if current_trust is not None:
+            claims.extend(group['reviews'])
+    if current_trust is not None:
+        observation = auth._current_trust_veto(replay['binding_registry'], replay['binding_policy'],
+            replay['expected_binding_registry_sha256'], claims, current_trust, evaluation_text=at_time_utc,
+            action=ACTION, audience=AUDIENCE, allow_original_registry=False)
+        if observation['blockers']:
+            _fail('current source binding trust veto: ' + ', '.join(observation['blockers']))
 
 
-def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admission_inputs, *, admission_version):
-    """Replay explicit source custody against the exact norm preparation for admission."""
+def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admission_inputs, *,
+        admission_version, current_source_binding_trust=None):
+    """Replay source custody, with an optional separately pinned current trust veto."""
     from . import legal_norm_interpretation_review_v1 as norm
 
     if type(admission_version) is not str or admission_version not in ('v2', 'v3'):
@@ -880,6 +893,7 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
             'expected bound component report SHA256 requires an exact lowercase SHA256') from error
 
     preparation, preparation_commitment = snapshot(preparation_subject())
+    current_trust, trust_commitment = snapshot(current_source_binding_trust)
     if admission_version == 'v2':
         from . import legal_norm_content_adjudication_v1 as admission
         validate = validate_bound_norm_component_v1
@@ -900,12 +914,15 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         _fail('bound component norm preparation commitment differs from admission replay')
     if checked['norm_preparation_inputs_sha256'] != snapshot(preparation['preparation_inputs'])[1]:
         _fail('bound component original norm preparation inputs differ from admission replay')
-    _require_current_binding_reviews(checked, detached['preparation_inputs'], preparation['at_time_utc'])
+    _require_current_binding_reviews(checked, detached['preparation_inputs'], preparation['at_time_utc'],
+        current_trust=current_trust)
     if snapshot(bound_component_inputs)[1] != commitment or snapshot(detached)[1] != commitment:
         _fail('bound component replay inputs changed during validation')
     if (snapshot(preparation_subject())[1] != preparation_commitment
             or snapshot(preparation)[1] != preparation_commitment):
         _fail('admission preparation inputs changed during bound component validation')
+    if snapshot(current_source_binding_trust)[1] != trust_commitment:
+        _fail('current source binding trust changed during validation')
     if checked['producer_pins'] != pins or _pins() != pins:
         _fail('source binding producers changed during bound component validation')
 

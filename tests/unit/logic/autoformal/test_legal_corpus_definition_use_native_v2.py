@@ -7814,15 +7814,15 @@ def _source_bound_release_review_options(options):
     }
 
 
-def test_source_bound_release_review_uses_selected_source_binding_time(tmp_path):
+@pytest.fixture(scope="module")
+def _source_bound_release_review_case(tmp_path_factory):
     import inspect
 
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
-    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as reviews
     from tests.unit.logic.autoformal import test_corpus_source_bindings as fixture
 
-    case = fixture._lir02_complete_case(tmp_path, sources, mixed=True)
+    case = fixture._lir02_complete_case(tmp_path_factory.mktemp("source-bound-review"), sources, mixed=True)
     component = fixture._lir02_arguments(case)
     report = sources.prepare_bound_norm_component_v2(**component)
     inputs = dict(report=report, expected_report_sha256=reviews.norm.norm_review_sha256(report),
@@ -7835,6 +7835,14 @@ def test_source_bound_release_review_uses_selected_source_binding_time(tmp_path)
         inputs, dict(original.arguments), admission_version="v3")
     source_options = dict(bound_component_inputs=inputs, expected_bound_component_inputs_sha256=pin,
                           expected_bound_component_identity=identity)
+    return args, kwargs, admission, source_options
+
+
+def test_source_bound_release_review_uses_selected_source_binding_time(_source_bound_release_review_case):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as fixture
+
+    args, kwargs, admission, source_options = _source_bound_release_review_case
     selection = _source_bound_release_review_options(kwargs)
     selection["at_time_utc"] = "2026-10-15T13:59:59Z"
     assert release._assess_release_source_bound_current_review(
@@ -7847,10 +7855,80 @@ def test_source_bound_release_review_uses_selected_source_binding_time(tmp_path)
         release._assess_release_source_bound_current_review(args, kwargs, admission, selection, **source_options)
 
 
+@pytest.mark.parametrize("successor", ["healthy", "key-revoked", "principal-revoked",
+                                     "wrong-pin", "wrong-domain", "same-generation"])
+def test_source_bound_release_applies_current_source_binding_trust(_source_bound_release_review_case, successor):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as review_owner
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    args, kwargs, admission, source_options = _source_bound_release_review_case
+    component = source_options["bound_component_inputs"]
+    binding_inputs = component["preparation_inputs"]["binding_replay_inputs"]
+    registry = deepcopy(binding_inputs["binding_registry"])
+    policy = deepcopy(binding_inputs["binding_policy"])
+    binding_pin = source_options["expected_bound_component_inputs_sha256"]
+    historical_identity = deepcopy(source_options["expected_bound_component_identity"])
+    selection = _source_bound_release_review_options(kwargs)
+    signers = {claim["key_id"] for group in binding_inputs["binding_groups"] for claim in group["reviews"]}
+    key = next(key for key in registry["keys"] if key["key_id"] in signers)
+    if successor != "same-generation":
+        registry["generation"] += 1
+    if successor == "key-revoked":
+        key["revoked_at_utc"] = selection["at_time_utc"]
+    elif successor == "principal-revoked":
+        registry["revoked_principals"].append(
+            {"principal_id": key["principal_id"], "revoked_at_utc": selection["at_time_utc"]})
+    if successor in {"key-revoked", "principal-revoked"}:
+        registry["revocation_generation"] += 1
+    if successor == "wrong-domain":
+        policy["action"], policy["audience"] = args[2]["action"], args[2]["audience"]
+    registry_pin = review_owner.digest(registry)
+    policy["registry_sha256"] = registry_pin
+    trust = {"registry": registry, "policy": policy,
+             "expected_registry_sha256": (binding_inputs["expected_binding_registry_sha256"]
+                                          if successor == "wrong-pin" else registry_pin),
+             "expected_policy_sha256": review_owner.digest(policy)}
+    selection["current_source_binding_trust"] = trust
+    if successor == "healthy":
+        observation = release._assess_release_source_bound_current_review(
+            args, kwargs, admission, selection, **source_options)
+        assert observation["at_time_utc"] == kwargs["at_time_utc"]
+        assert observation["caller_observation_sha256"] == sha(release._canonical(selection))
+        assert observation["current_source_binding_trust"] == {
+            "input_sha256": review_owner.digest(trust),
+            "registry_sha256": registry_pin,
+            "policy_sha256": trust["expected_policy_sha256"],
+            "evaluation_time_utc": kwargs["at_time_utc"],
+            "registry_freshness_authenticated": False,
+        }
+    else:
+        reason = {
+            "key-revoked": "current_trust_key_revoked",
+            "principal-revoked": "current_trust_principal_revoked",
+            "wrong-pin": "independently pinned trust input differs",
+            "wrong-domain": "review authority scope differs",
+            "same-generation": "current endpoint trust registry is not a comparable generation",
+        }[successor]
+        with pytest.raises(ValueError, match=reason):
+            release._assess_release_source_bound_current_review(
+                args, kwargs, admission, selection, **source_options)
+    assert source_options["expected_bound_component_identity"] == historical_identity
+    assert review_owner.digest(binding_inputs["binding_registry"]) == binding_inputs["expected_binding_registry_sha256"]
+    assert review_owner.digest(binding_inputs["binding_policy"]) == binding_inputs["expected_binding_policy_sha256"]
+    assert fixture_digest_for_source_trust(component) == binding_pin
+
+
+def fixture_digest_for_source_trust(component):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+
+    return norm._snapshot(component)[1]
+
+
 @pytest.mark.parametrize(("refusal", "message"), [
     ("missing-current-review", "current review"),
     ("invalid-artifact-path", "compiled"),
     ("unissued-handle", "live success handle was not issued by this process and native thread"),
+    ("unissued-source-trust-handle", "live success handle was not issued by this process and native thread"),
     ("unissued-physical-handle", "live success handle was not issued by this process and native thread"),
     ("missing-physical-pin", "physical request bytes and independent pin must be paired"),
     ("rebound-current-review", "loaded-owner implementation binding differs"),
@@ -7871,6 +7949,11 @@ def test_source_bound_release_refuses_invalid_selections_before_project_replay(r
         review = None
     elif refusal == "invalid-artifact-path":
         compiled = {"project/Fictional.olean": compiled["compiled/Fictional.olean"]}
+    elif refusal == "unissued-source-trust-handle":
+        review["current_source_binding_trust"] = {
+            "registry": {}, "policy": {}, "expected_registry_sha256": independent_pin,
+            "expected_policy_sha256": independent_pin,
+        }
     elif refusal == "rebound-current-review":
         monkeypatch.setattr(release, "_assess_release_current_review", lambda *args: pytest.fail("replacement review called"))
     physical_options = {}

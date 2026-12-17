@@ -227,6 +227,17 @@ congruence premise. Both [retained §7214 drafts](../../../../../docs/autoformal
 place their candidate `Officer` predicate inside permission, with the
 governing-definition choice still unset.
 
+To evaluate a newer source-binding trust generation, include
+`current_source_binding_trust` in `current_review`. Supply the separate
+source-binding registry and policy, each with an independent SHA-256 pin.
+The coordinator checks the original source-binding reviewers at the
+requested evaluation time, even when it matches the original review time.
+Revocation, withdrawal of a role or scope, and expiry can veto reuse.
+The observation records the caller-supplied trust digests and discloses
+that registry freshness is unauthenticated. The signed component and
+Native packet keep their original commitments. Calls without this
+selection use the original pinned source-binding trust.
+
 When a reviewer changes a governing definition, keep the prior receipt
 with the prior interpretation. Supply the revised signed inputs and
 recompute the graph, preservation and realization pins even if every

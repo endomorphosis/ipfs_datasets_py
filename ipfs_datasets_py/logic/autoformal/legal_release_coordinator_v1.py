@@ -2701,14 +2701,20 @@ def _validate_uscode_release_byte_closure_v4(request_raw, *, expected_request_sh
         _bound_source_options=_bound_source_options)
 
 
-def _physical_v4_current_review_selection(current_review):
+def _physical_v4_current_review_selection(current_review, *, source_bound=False):
     from . import corpus_contracts as contracts, legal_graph_review as review
 
     required = {"registry_sha256", "policy_sha256", "at_time_utc", "observed_artifact_sha256s", "observed_pins"}
-    _need(type(current_review) is dict and set(current_review) - {"current_trust"} == required,
+    optional = {"current_trust"}
+    if source_bound:
+        optional.add("current_source_binding_trust")
+    _need(type(current_review) is dict and set(current_review) - optional == required,
           "closed current review observation required")
     _need("current_trust" not in current_review or type(current_review["current_trust"]) is dict,
           "current endpoint trust must be a mapping")
+    _need("current_source_binding_trust" not in current_review
+          or type(current_review["current_source_binding_trust"]) is dict,
+          "current source binding trust must be a mapping")
     selection = contracts.clone_json(current_review)
     for field in ("registry_sha256", "policy_sha256"):
         contracts.require_sha256(selection[field], "current review " + field)
@@ -3209,19 +3215,30 @@ def _assess_release_source_bound_current_review(args, kwargs, admission, selecti
         bound_component_inputs, expected_bound_component_inputs_sha256, expected_bound_component_identity):
     from inspect import signature
 
-    from . import corpus_source_bindings as sources, legal_reviewed_norm_admission_v3 as admissions
+    from . import corpus_source_bindings as sources
+    from . import legal_graph_review as review, legal_reviewed_norm_admission_v3 as admissions
 
     assessed = _assess_release_current_review(args, kwargs, admission, selection)
     # The original Native replay independently validates the source at the
     # original admission time. A new observation time must also satisfy the
     # separately signed source-binding reviews.
-    if assessed["at_time_utc"] != kwargs["at_time_utc"]:
+    current_source_trust = selection.get("current_source_binding_trust")
+    if assessed["at_time_utc"] != kwargs["at_time_utc"] or current_source_trust is not None:
         current = signature(admissions.assess_reviewed_norm_admission_v3).bind(*args, **kwargs)
         current.arguments["at_time_utc"] = assessed["at_time_utc"]
         identity, digest = sources.validate_bound_norm_component_for_admission_v1(
-            bound_component_inputs, dict(current.arguments), admission_version="v3")
+            bound_component_inputs, dict(current.arguments), admission_version="v3",
+            current_source_binding_trust=current_source_trust)
         _need(digest == expected_bound_component_inputs_sha256 and identity == expected_bound_component_identity,
               "current source binding differs from the independently pinned component")
+        if current_source_trust is not None:
+            assessed["current_source_binding_trust"] = {
+                "input_sha256": review.digest(current_source_trust),
+                "registry_sha256": current_source_trust["expected_registry_sha256"],
+                "policy_sha256": current_source_trust["expected_policy_sha256"],
+                "evaluation_time_utc": assessed["at_time_utc"],
+                "registry_freshness_authenticated": False,
+            }
     return assessed
 
 
@@ -3236,7 +3253,10 @@ def observe_reviewed_source_bound_native_component_v1(
     """Join a complete source-bound component to its original conditional Lean check.
 
     Current review observations, source-history and output pins are supplied
-    independently. The combined physical route also requires the original
+    independently. A current_source_binding_trust selection in current_review
+    may veto the original source-binding reviews under a newer pinned registry
+    and policy. The caller still supplies registry freshness and the clock.
+    The combined physical route also requires the original
     request bytes and their independent pin. The Native owner verifies the issued same-process
     handle and replays the source, review, graph and project. The result reports
     checked conditional declarations and declared views without granting
@@ -3246,7 +3266,7 @@ def observe_reviewed_source_bound_native_component_v1(
     from . import legal_corpus_definition_use_native_v2 as native
 
     _joined_release_guard()
-    selection = _physical_v4_current_review_selection(current_review)
+    selection = _physical_v4_current_review_selection(current_review, source_bound=True)
     _need(type(expected_compiled_artifact_sha256s) is dict
           and 0 < len(expected_compiled_artifact_sha256s) <= native.MAX_REVIEWED_PRESERVATION_MODULES,
           "whole-project requires bounded independent compiled artifact pins")

@@ -5262,6 +5262,16 @@ The existing coordinator joins current review and dependency observations to an 
 The declared reviewed graph can cite the current observation and the release report records passed conditional compilation. The corpus proof requirement remains pending because the original source-definition premise remains explicit. Independent Title 10 review, training and gold admission, checked corpus promotion, and release remain pending. [Source-bound release qualification](/tmp/P2-source-bound-release-owner-n44uvv9h/actual-source-bound-release-coordinator-qualification.json)
 
 
+The source-bound observation can also replay a separately pinned newer
+source-binding registry and policy. This check runs even when the requested
+review time matches the original admission. It uses the source-binding
+review domain and keeps the original component and Native packet
+commitments. Local signed fictional controls accepted a healthy newer
+registry and refused revoked keys or principals, changed pins, a different
+review domain, and an unadvanced registry. All 20 release controls and the
+separate V3 compatibility case passed. Registry and clock freshness remain
+caller-supplied observations.
+
 ## Evidence600 — Tie Lean results to the selected compiler command
 
 The Lean backend compares the returned command with the exact original request before it accepts an axiom report. The report filename comes from the instrumented source in that request. A changed executable, flag, or consistent alternate filename now returns a rejected result. The pre-fix controls reproduced two incorrect acceptances and an exception. The full owning software module passed 427 cases, with four opt-in Native cases skipped in that invocation.
