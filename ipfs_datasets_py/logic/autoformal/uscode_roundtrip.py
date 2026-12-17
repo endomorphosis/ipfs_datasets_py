@@ -959,7 +959,7 @@ def _training_pairs(rows, schedule):
     return _repeated_pairs(rows, schedule, _direction_pairs, "connectives", "mode", ("all", "any"))
 
 
-def _repeated_pairs(rows, schedule, examples, focus, feature, labels):
+def _repeated_pairs(rows, schedule, examples, focus, feature, labels, *, balance_extra=False):
     """Revisit training readings only. Match pair counts with a uniform control."""
     require(schedule in {"once", "uniform", focus}, "unknown training exposure")
     require(0 < len(rows) <= 4096 and all(row["split"] == "train" for row in rows),
@@ -968,7 +968,7 @@ def _repeated_pairs(rows, schedule, examples, focus, feature, labels):
     if schedule == "once":
         return pairs
     order = sorted(range(len(rows)), key=lambda i: sha(rows[i]["id"].encode()))
-    count = Counter(row[feature] for row in rows)
+    count = Counter(dict.fromkeys(labels,0)) if balance_extra else Counter(row[feature] for row in rows)
     groups = {key: [i for i in order if rows[i][feature] == key] for key in labels}
     if schedule == focus:
         require(all(groups.values()), "missing exposure stratum")
@@ -1142,6 +1142,12 @@ def _fit_copy(train, valid, batches, tuning, *, manifest_sha256, out, hidden, ep
                 "meaning_selected": False, "provider_calls": 0, **_LIMITS}
     if alphabet_check is not None:
         settings.update(alphabet_check=alphabet_check, slot_policy="1024 digest handles for non-control runs")
+    if schema in _LIST_CODECS:
+        settings["slot_policy"] = "1024 source-local handles for runs and ordered item stems"
+        if _LIST_CODECS[schema]:
+            settings["slot_policy"] += " with reversible space folding and ordinal field names"
+        if schema==_LIST_CONTEXT:
+            settings["slot_policy"] += " and visible punctuation and final-word context"
     (out/"design.json").write_bytes(wire(settings))
     stages = []
     for i, batch in enumerate(batches):
@@ -1957,10 +1963,15 @@ def read_clause_pairs(directory, *, manifest_sha256, partitions, split, operatio
 
 
 def _clause_generate(loaded, value, direction, *, ablation=None, compact=False):
+    return _copy_generate(loaded,value,direction,ablation=ablation,
+            stream_for=lambda v,d: _clause_stream(v,d,compact=compact),emit=_clause_output)
+
+
+def _copy_generate(loaded,value,direction,*,ablation,stream_for,emit):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
     try:
-        stream, table = _clause_stream(value, direction, compact=compact)
+        stream, table = stream_for(value,direction)
     except ValueError:
         return {"status": "unsupported_input", "generated": False}
     output = pointer._generate(loaded["model"], loaded["config"], stream, direction, 160,
@@ -1970,7 +1981,7 @@ def _clause_generate(loaded, value, direction, *, ablation=None, compact=False):
               "ended": output["ended"], "generated": False, "alias_count": len(table), "target_access": False}
     if output["status"] == "generated":
         try:
-            result["value"] = _clause_output(output["tokens"], direction, table)
+            result["value"] = emit(output["tokens"],direction,table)
             result["generated"] = True
         except ValueError:
             result["status"] = "invalid_prediction"
@@ -1982,24 +1993,32 @@ def _clause_examples(rows, *, compact=False):
 
 
 def _clause_metrics(loaded, rows, *, ablation=None, cycles=True, compact=False):
+    return _copy_metrics(loaded,rows,ablation=ablation,cycles=cycles,examples=_clause_examples(rows,compact=compact),
+            generate=lambda v,d: _clause_generate(loaded,v,d,ablation=ablation,compact=compact),
+            parse=parse_clause_term,prose=clause_prose,
+            roles=("kind","order","cue","atom","subject","modal","conduct","polarity"),
+            keys=lambda r: (r["kind"],r["order"],r["mode"]))
+
+
+def _copy_metrics(loaded,rows,*,ablation,cycles,examples,generate,parse,prose,roles,keys):
     import time
 
     started = time.monotonic()
-    nll = _copy_loss(loaded, _clause_examples(rows, compact=compact), ablation)
+    nll = _copy_loss(loaded,examples,ablation)
     metrics, predictions = Counter(), []
     for row in rows:
-        forward = _clause_generate(loaded, row["wording"], "encode", ablation=ablation, compact=compact)
-        reverse = _clause_generate(loaded, row["term"], "decode", ablation=ablation, compact=compact)
+        forward = generate(row["wording"],"encode")
+        reverse = generate(row["term"],"decode")
         predicted = forward.get("value")
         exact, inverse = predicted == row["term"], reverse.get("value") == row["wording"]
         both = exact and inverse
         obs = {"id": row["id"], "encode": forward, "decode": reverse, "row_sha256": sha(wire(row)),
                "encode_exact": exact, "decode_exact": inverse, "both_exact": both}
-        fields = parse_clause_term(row["term"])
-        hypothesis = parse_clause_term(predicted) if predicted else [None]*8
-        preserved = bool(predicted and clause_prose(predicted) == row["wording"])
+        fields = parse(row["term"])
+        hypothesis = parse(predicted) if predicted else [None]*len(roles)
+        preserved = bool(predicted and prose(predicted) == row["wording"])
         bound = preserved and hypothesis == fields
-        require(bound == exact, "clause roles or inverse differ")
+        require(bound == exact, "copy roles or inverse differ")
         obs["text_preserved"] = preserved
         obs["source_bound"] = bound
         metrics["readings"] += 1
@@ -2011,17 +2030,17 @@ def _clause_metrics(loaded, rows, *, ablation=None, cycles=True, compact=False):
         metrics["encode_exact"] += int(exact)
         metrics["decode_exact"] += int(inverse)
         metrics["both_exact"] += int(both)
-        for i, key in enumerate(("kind", "order", "cue", "atom", "subject", "modal", "conduct", "polarity")):
+        for i, key in enumerate(roles):
             metrics[key+"_exact"] += int(fields[i] == hypothesis[i])
         width = len(row["wording"].split())
-        for k in (row["kind"], row["order"], row["mode"], "01_20" if width <= 20 else "21_40" if width <= 40 else "41+"):
+        for k in (*keys(row), "01_20" if width <= 20 else "21_40" if width <= 40 else "41+"):
             metrics[k+":n"] += 1
             metrics[k+":both"] += int(both)
         if cycles:
             if predicted:
-                obs["through_lean"] = reverse if exact else _clause_generate(loaded, predicted, "decode", compact=compact)
+                obs["through_lean"] = reverse if exact else generate(predicted,"decode")
             if reverse["generated"]:
-                obs["through_prose"] = forward if inverse else _clause_generate(loaded, reverse["value"], "encode", compact=compact)
+                obs["through_prose"] = forward if inverse else generate(reverse["value"],"encode")
             metrics["through_lean_exact"] += int(obs.get("through_lean", {}).get("value") == row["wording"])
             metrics["through_prose_exact"] += int(obs.get("through_prose", {}).get("value") == row["term"])
         predictions.append(obs)
@@ -2167,42 +2186,62 @@ def _clause_language(value, direction, *, compact=False):
 
 
 def _constrained_clause(loaded, value, direction, *, compact=False):
+    from functools import partial
+    return _constrained_local(loaded,value,direction,language=partial(_clause_language,compact=compact),
+                 stream_for=partial(_clause_stream,compact=compact),emit=_clause_output,policy=_CLAUSE_SEARCH)
+
+
+def _constrained_local(loaded,value,direction,*,language,stream_for,emit,policy,observable_only=False):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_grammar_search as search
 
     common = {"input_sha256": sha(value.encode()), "target_access": False, "generated": False, "ended": False}
     try:
-        stream, table, options, direct = _clause_language(value, direction, compact=compact)
+        stream, table, options, direct = language(value,direction)
     except ValueError as exc:
         bad = {**common, "status": "unsupported_input", "reason": str(exc)}
         return bad, dict(bad)
     forward = direction == "encode"
-    encoded, _ = _clause_stream(direct, "decode" if forward else "encode", inputs={v: k for k, v in table.items()},
-                                compact=compact)
+    encoded, _ = stream_for(direct, "decode" if forward else "encode", inputs={v:k for k,v in table.items()})
+    require(encoded in options,"rule candidate absent")
     control = {**common, "status": "rules_only", "value": direct, "tokens": encoded.split(),
                "generated": True, "ended": True}
     vocabulary = set(loaded["config"]["vocabulary"]) | set(stream.split())
-    if any(set(option.split())-vocabulary for option in options):
+    if observable_only:
+        # Score only realizable outputs. Never inspect a reference to filter
+        # candidates or give the grammar control a vote. A singleton abstains.
+        available = [s for s in options if set(s.split())<=vocabulary]
+        missing = [s for s in options if set(s.split())-vocabulary]
+        common.update(proposed=len(options),representable=len(available),excluded_sha256=sha(wire(missing)),
+                      unrepresentable_tokens=sorted({t for s in missing for t in s.split() if t not in vocabulary}))
+        options = available
+    if len(options)<2 or any(set(option.split())-vocabulary for option in options):
         return {**common, "status": "missing_token"}, control
     rank = search.score_copy_language(loaded, stream, direction, options,
-                    policy_id=_CLAUSE_SEARCH, policy_sha256=file_sha(Path(__file__)))
+                    policy_id=policy, policy_sha256=file_sha(Path(__file__)))
     require(rank["reference_index_access"] is False and rank["eos_included"] is True, "assisted ranking")
     model = {**common, "search": rank, "status": "tied_or_unavailable"}
     if rank["winner"] is not None:
         tokens = options[rank["winner"]].split()
         model.update(generated=True, ended=True, tokens=tokens, status="constrained",
-                     value=_clause_output(tokens, direction, table))
+                     value=emit(tokens,direction,table))
     return model, control
 
 
 def _compare_clause_languages(loaded, rows, *, compact=False):
+    return _compare_local(loaded,rows,policy=_CLAUSE_SEARCH,
+             generate=lambda v,d:_constrained_clause(loaded,v,d,compact=compact),
+             keys=lambda r:(r["mode"],r["order"],r["kind"]))
+
+
+def _compare_local(loaded,rows,*,policy,generate,keys):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_grammar_search as search
     import time
 
     started = time.monotonic()
     results = {name: {"counts": Counter(), "predictions": []} for name in ("constrained", "rules_only")}
     for row in rows:
-        outputs = _constrained_clause(loaded, row["wording"], "encode", compact=compact)
-        inputs = _constrained_clause(loaded, row["term"], "decode", compact=compact)
+        outputs = generate(row["wording"],"encode")
+        inputs = generate(row["term"],"decode")
         for result, enc, dec in zip(results.values(), outputs, inputs, strict=True):
             metrics = result["counts"]
             enc_ok, dec_ok = enc.get("value") == row["term"], dec.get("value") == row["wording"]
@@ -2211,13 +2250,13 @@ def _compare_clause_languages(loaded, rows, *, compact=False):
             metrics["decode_exact"] += int(dec_ok)
             metrics["bound"] += int(enc_ok)
             metrics["both_exact"] += int(enc_ok and dec_ok)
-            for key in (row["mode"], row["order"], row["kind"]):
+            for key in keys(row):
                 metrics[key+":n"] += 1
                 metrics[key+":both"] += int(enc_ok and dec_ok)
             result["predictions"].append({"id": row["id"], "encode": enc,
                 "decode": dec, "row_sha256": sha(wire(row)), "encode_exact": enc_ok,
                 "decode_exact": dec_ok, "source_bound": enc_ok})
-    return {"policy": _CLAUSE_SEARCH, "search_pins": search.implementation_pins(),
+    return {"policy": policy, "search_pins": search.implementation_pins(),
             "scope": "Source grammar supplies lexical role boundaries and punctuation."
                      " Model ranks complete modal and connective options. No free generation.",
             "seconds": time.monotonic()-started, "arms": results}
@@ -2526,3 +2565,998 @@ def evaluate_clause_models(directory, *, manifest_sha256, partitions, models, ou
     return _finish_evaluation(out, lock, check, results, attempts, started,
              "Source-bound role and alternative preservation, lexical reconstruction and conditional denotation."
              " Mapping the opaque terms to facts remains hypothetical.")
+
+
+# Lists have a single target containing *all* the alternative force and
+# distribution readings. Source line breaks are USLM block boundaries.
+_LIST_PAIRS = "legal-uslm-ordered-list-pairs/v1"
+_LIST_TRAINER = "legal-uslm-ordered-list-trainer/v1"
+_LIST_JOIN = {"and":"conjunction", "or":"disjunction"}
+_LIST_END = {"—":"dash", " —":"spaceDash", ":":"colon", "-":"hyphen", ".":"stop",
+             ";":"semi", ",":"comma", " ;":"spaceSemi", " ,":"spaceComma"}
+for _punct, _tag in [("","bare"), (";","semi"), (",","comma"), (" ;","spaceSemi"), (" ,","spaceComma")]:
+    for _word in ("and","or"):
+        _LIST_END[_punct+" "+_word] = _tag+_word.title()
+_LIST_TAGS = {v:k for k,v in _LIST_END.items()}
+_LIST_TAIL = re.compile("(?:"+"|".join(re.escape(k) for k in sorted(_LIST_END,key=lambda v:-len(v)))+")\\Z")
+_LIST_STR = r'"(?:[^"\\\x00-\x1f]|\\["\\])*"'
+_LIST_HEADER = re.compile(r"numbered \.([a-zA-Z]+) "+r" ".join(["("+_LIST_STR+")"]*3)+
+                          r" \.([a-zA-Z]+) ("+_LIST_STR+r") ("+_LIST_STR+r") ("+_LIST_STR+r") \[")
+_LIST_ITEM = re.compile(r"\(("+_LIST_STR+r"), ("+_LIST_STR+r")\)")
+_LIST_STOP = re.compile(r"\] \.(conjunction|disjunction)\Z")
+_LIST_WORD = re.compile(r'["“”,]|(?<!\w)(?:No|means|shall|mean|includes|does|not|include|must|may|is|'
+                        r'required|permitted|allowed|to|unless|except|provided|when|where|that|if)(?!\w)')
+_LIST_SYMBOL = {'"':"quote", "“":"curlyL", "”":"curlyR", ",":"commaLead", " ":"sp"}
+
+
+def _list_fields(wording, *, expected=None):
+    """Rule control. No ID or lookup when called from source alone."""
+    from . import uscode_definitions as defs
+    join, parts = source.list_boundaries(wording.split("\n"))
+    require(parts is not None, "unrecognized list layout")
+    lead,tail = parts[0]
+    p = defs.list_lead(lead)
+    require("gap" not in p, "unrecognized list lead")
+    if expected is not None:
+        require(expected["connective"]==join and all(expected["program"][k]==v for k,v in p.items())
+                and len(expected["pieces"])==len(parts)
+                and all(piece["stop"]==[len(s),len(s.encode())] and piece["suffix"]==t
+                        and piece["sha256"]==sha((s+t).encode())
+                        for piece,(s,t) in zip(expected["pieces"],parts,strict=True)), "list source roles changed")
+    head = p.get("head",p.get("subject"))
+    before = lead[:head["char_start"]-1] if p["family"]=="definition" else ""
+    return [p.get("qualifier",p["family"]),before,head["text"],p["cue"]["text"],p["mode"],
+            p["prefix"],p.get("marker",{}).get("text",""),tail,[list(v) for v in parts[1:]],join]
+
+
+def _list_words(fields):
+    kind,intro,label,cue,mode,stem,marker,ending,items,join = fields
+    head = intro+"“"+label+"”" if kind=="definition" else label
+    lead = head+" "+cue+stem+(" "+marker if marker else "")+ending
+    return "\n".join([lead,*(s+t for s,t in items)])
+
+
+def _list_labels(fields):
+    """Pass typed force to the existing template family without selecting a reading."""
+    from . import legal_relational_contrast as contrast
+    kind,_,_,_,mode,_,_,_,items,join = fields
+    if kind=="definition":
+        p = dict(family=kind,mode=mode,readings=[mode],variants=["collective","union","intersection"])
+    else:
+        p = dict(family="modal" if kind=="modal" else "qualified",mode=mode,
+                 readings=contrast._CUE_READINGS[mode],qualifier=kind,
+                 variants=["whole","each","some"] if kind=="modal" else contrast._SCOPE_VARIANTS)
+    require(p["readings"], "no supported reading")
+    return [list(pr) for pr in contrast.list_programs(dict(status="hypothesis",program=p,
+                    pieces=[None,*items],connective=join))]
+
+
+def list_term(fields):
+    """Closed Lean expression with ordered, separate operand and punctuation fields."""
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+    from . import uscode_definitions as defs
+
+    kind,intro,label,cue,mode,stem,marker,ending,items,join = fields
+    require(kind in ("definition","modal","condition","exception") and join in _LIST_JOIN
+            and ending in ("—"," —",":","-") and 2<=len(items)<=64 and label.strip()==label and label,
+            "unknown list constructor")
+    require(all(type(s) is str and not re.search(r"[\x00-\x1f]",s)
+                for s in [intro,label,cue,stem,marker,ending,*(x for pair in items for x in pair)]),
+            "unsafe list field")
+    if kind=="definition":
+        require(cue in defs._OPERATORS and mode==defs._OPERATORS[cue] and not marker, "wrong definition operator")
+    else:
+        require(not intro and cue in source._MODES and source.cue_mode(label,cue)==mode and mode in _LEAN_MODES,
+                "invalid modal polarity")
+        if kind=="modal":
+            require(not marker, "modal marker present")
+        else:
+            require(marker in _QUALIFIER_CUES and stem.strip(" ,") and
+                    kind==("exception" if marker.startswith(("unless","except")) else "condition"),
+                    "wrong qualifier")
+    require(stem=="" or stem.startswith((" ",", ")), "invalid intervening language")
+    wording = _list_words(fields)
+    require(len(wording.encode())<=65536, "long numbered surface")
+    op,parsed = source.list_boundaries(wording.split("\n"))
+    require(parsed and op==join and parsed[0][1]==ending and [list(v) for v in parsed[1:]]==items,
+            "lost coordination or item boundary")
+    values = ", ".join("("+string(s)+", "+string(t)+")" for s,t in items)
+    return " ".join(["numbered","."+kind,string(intro),string(label),string(cue),"."+mode,
+                     string(stem),string(marker),string(ending),"["+values+"]","."+_LIST_JOIN[join]])
+
+
+def parse_list_term(value):
+    """Parse a canonical constructor. Never evaluate model output as code."""
+    require(type(value) is str and 0<len(value.encode())<=131072, "bounded list term required")
+    m = _LIST_HEADER.match(value)
+    require(m, "malformed numbered lead")
+    k,a,b,c,mode,d,e,f = m.groups()
+    pos = m.end()
+    items = []
+    while True:
+        item = _LIST_ITEM.match(value,pos)
+        require(item and len(items)<64, "malformed numbered item")
+        items.append(list(map(json.loads,item.groups())))
+        pos = item.end()
+        if not value.startswith(", ",pos):
+            break
+        pos += 2
+    tail = _LIST_STOP.match(value,pos)
+    require(tail, "malformed numbered conclusion")
+    fields = [k,json.loads(a),json.loads(b),json.loads(c),mode,json.loads(d),json.loads(e),
+              json.loads(f),items,"and" if tail[1]=="conjunction" else "or"]
+    require(list_term(fields)==value, "different list spelling")
+    return fields
+
+
+def list_prose(value):
+    return _list_words(parse_list_term(value))
+
+
+def _list_lex(text):
+    """Cut the lead at visible control words, punctuation and quotes only."""
+    result = []
+    def group(s):
+        if not s:
+            return
+        require("  " not in s, "multiple spaces")
+        if s.startswith(" "):
+            result.append(("sp",None))
+        if s.strip(" "):
+            result.append((None,s.strip(" ")))
+            if s.endswith(" "):
+                result.append(("sp",None))
+    pos = 0
+    for m in _LIST_WORD.finditer(text):
+        group(text[pos:m.start()])
+        result.append((_LIST_SYMBOL.get(m[0],"lit"+m[0]),None))
+        pos = m.end()
+    group(text[pos:])
+    return result
+
+
+def _list_stream(value,direction,*,inputs=None):
+    """Reversible tokens. Each opaque item uses a local handle, never a target lookup."""
+    require(direction in ("encode","decode"), "unknown list direction")
+    bits = []
+    def token(t):
+        bits.append((t,None))
+    def field(s):
+        token("field")
+        bits.extend(_list_lex(s))
+    if direction=="encode":
+        lines = value.split("\n")
+        require(3<=len(lines)<=65 and all(lines) and len(value.encode())<=65536, "missing list blocks")
+        parts = []
+        for s in lines:
+            m = _LIST_TAIL.search(s)
+            require(m and m.start(), "unsupported list ending")
+            parts.append((s[:m.start()],m[0]))
+        bits.extend(_list_lex(parts[0][0]))
+        ending,items = parts[0][1],parts[1:]
+    else:
+        kind,intro,label,cue,mode,stem,marker,ending,items,join = parse_list_term(value)
+        token(kind)
+        for s in (intro,label,cue):
+            field(s)
+        token("op"+mode)
+        field(stem)
+        field(marker)
+    token("end"+_LIST_END[ending])
+    for s,t in items:
+        bits.append((None,s))
+        token("end"+_LIST_END[t])
+    if direction=="decode":
+        token(_LIST_JOIN[join])
+    if inputs is None:
+        inputs,table = _literal_map([s for k,s in bits if k is None],reserved=(),run_handle=True)
+    else:
+        table = {v:k for k,v in inputs.items()}
+    require(0<len(bits)<160 and all(k is not None or s in inputs for k,s in bits), "list token budget or literal")
+    return " ".join(k if k is not None else inputs[s] for k,s in bits),table
+
+
+def _list_output(ts,direction,table):
+    require(direction in ("encode","decode") and 0<len(ts)<160, "invalid list decode")
+    specials = {v:k for k,v in _LIST_SYMBOL.items()}
+    def word(t):
+        if t in specials:
+            return specials[t]
+        if t.startswith("lit") and t[3:].isalpha() and len(t)<=16:
+            return t[3:]
+        require(t in table, "unknown lead handle")
+        return table[t]
+    def suffix(t):
+        require(t.startswith("end") and t[3:] in _LIST_TAGS, "unknown ending")
+        return _LIST_TAGS[t[3:]]
+    positions = [i for i,t in enumerate(ts) if t.startswith("end")]
+    require(3<=len(positions)<=65, "missing item")
+    start = positions[0]
+    back = direction=="decode"
+    require(positions==list(range(start,len(ts)-(0 if back else 1),2))
+            and positions[-1]==len(ts)-(1 if back else 2), "wrong item order")
+    tail = suffix(ts[start])
+    items = []
+    for pos in positions[1:]:
+        require(ts[pos-1] in table, "unknown item handle")
+        items.append([table[ts[pos-1]],suffix(ts[pos])])
+    if back:
+        result = "\n".join(["".join(map(word,ts[:start]))+tail,*(s+t for s,t in items)])
+    else:
+        delimiters = [i for i in range(start) if ts[i]=="field"]
+        operations = [i for i in range(start) if ts[i].startswith("op")]
+        require(len(delimiters)==5 and delimiters[0]==1 and len(operations)==1
+                and delimiters[2]<operations[0]==delimiters[3]-1
+                and ts[-1] in _LIST_JOIN.values(),"unknown list roles")
+        a,b,c,d,e = delimiters
+        def span(lo,hi):
+            return "".join(map(word,ts[lo+1:hi]))
+        result = list_term([ts[0],span(a,b),span(b,c),span(c,d-1),ts[d-1][2:],span(d,e),
+                            span(e,start),tail,items,"and" if ts[-1]=="conjunction" else "or"])
+    # Refuse alternate encodings, including manufactured control tokens.
+    check,_ = _list_stream(result,"encode" if back else "decode",inputs={s:h for h,s in table.items()})
+    require(check.split()==list(ts), "noncanonical list emission")
+    return result
+
+
+
+
+_LIST_PACKED = "legal-uslm-ordered-list-gap-codec/v1"
+_LIST_GAPS = ("beginIntro","beginLabel","beginCue","beginStem","beginTest")
+
+
+def _adjacent_word(token):
+    return token.startswith("lit") or (token.startswith("w") and token[1:].isdigit())
+
+
+def _pack_list_tokens(tokens):
+    """Fold exactly one space between words. Give repeated field delimiters ordinal spellings."""
+    result = []
+    slot = 0
+    for i,t in enumerate(tokens):
+        if t=="sp" and i and i+1<len(tokens) and _adjacent_word(tokens[i-1]) and _adjacent_word(tokens[i+1]):
+            continue
+        if i and _adjacent_word(tokens[i-1]) and _adjacent_word(t):
+            result.append("attached")
+        if t=="field":
+            require(slot<len(_LIST_GAPS), "too many list fields")
+            t = _LIST_GAPS[slot]
+            slot += 1
+        result.append(t)
+    require(_unpack_list_tokens(result)==list(tokens), "ambiguous space folding")
+    return result
+
+
+def _unpack_list_tokens(tokens):
+    result = []
+    for t in tokens:
+        if result and result[-1]=="attached":
+            result.pop()
+        elif result and _adjacent_word(t) and _adjacent_word(result[-1]):
+            result.append("sp")
+        result.append("field" if t in _LIST_GAPS else t)
+    return result
+
+
+_LIST_CONTEXT = "legal-uslm-ordered-list-neighbor-codec/v1"
+_LIST_CODECS = {_LIST_TRAINER:False,_LIST_PACKED:True,_LIST_CONTEXT:"context"}
+_LIST_TERMINAL = {"litif":"lastIf","litunless":"lastUnless","litwhen":"lastWhen",
+                  "litwhere":"lastWhere","litthat":"lastThat"}
+
+
+def _list_context(tokens):
+    """Reversible local spellings. No parse, source ID, or partner sequence."""
+    result = []
+    for j,t in enumerate(tokens):
+        if (t=="commaLead" and j+2<len(tokens) and tokens[j+1] in ("sp","beginCue")
+                and tokens[j+2] in ("litshall","litmay","litmust")):
+            t = "commaVerb"
+        elif t in _LIST_TERMINAL and j+1<len(tokens) and tokens[j+1].startswith("end"):
+            t = _LIST_TERMINAL[t]
+        result.append(t)
+    return result
+
+
+def _list_uncontext(tokens):
+    table = {v:k for k,v in _LIST_TERMINAL.items()}
+    table["commaVerb"] = "commaLead"
+    result = [table.get(t,t) for t in tokens]
+    require(_list_context(result)==list(tokens),"incorrect surface context")
+    return result
+
+
+def _numbered_stream(value,direction,*,inputs=None,packed=False):
+    s,table = _list_stream(value,direction,inputs=inputs)
+    if packed:
+        tokens = _pack_list_tokens(s.split())
+        if packed=="context":
+            tokens = _list_context(tokens)
+        s = " ".join(tokens)
+    return s,table
+
+
+def _numbered_output(tokens,direction,table,*,packed=False):
+    if packed:
+        if packed=="context":
+            tokens = _list_uncontext(tokens)
+        items = _unpack_list_tokens(tokens)
+        require(_pack_list_tokens(items)==list(tokens), "noncanonical list fields")
+    else:
+        items = tokens
+    return _list_output(items,direction,table)
+
+
+def _list_pair(row,direction,*,packed=False):
+    forward = direction=="encode"
+    stream,table = _numbered_stream(row["wording"] if forward else row["term"],direction,packed=packed)
+    destination = row["term"] if forward else row["wording"]
+    target,_ = _numbered_stream(destination,"decode" if forward else "encode",packed=packed,inputs={s:h for h,s in table.items()})
+    return dict(id=row["id"]+"/"+direction,direction=direction,source=stream,target=target)
+
+
+def _list_inputs(lists,coordinated,*,lists_sha256,coordinated_sha256):
+    """Replay the exact verified dispatch. Check both occurrence and template identity."""
+    from . import uscode_definitions as defs
+    from types import SimpleNamespace
+    report = defs._pinned_json(coordinated/"receipt.json",coordinated_sha256)
+    manifest,rows = defs._list_records(lists,lists_sha256)
+    require(report["schema"]==defs._LIST_CORPUS and report["module"]=="USCodeCoordination"
+            and report["lists_sha256"]==lists_sha256 and report["passed"] is True
+            and not report["diagnostics"] and all(report[k] is False for k in defs._LIMITS)
+            and report["axiom_reports"]==report["expected"]>0 and all(report[k]==manifest[k] for k in
+                ("inventory_sha256","crosswalk_sha256","navigation_sha256","bodies_sha256")),
+            "failed or foreign list module")
+    checked = report["dispatch"]
+    observed = coordinated/"observed.tsv"
+    require(checked["match"] and checked["passed"] and
+            file_sha(observed)==checked["observed_sha256"]==checked["expected_sha256"]
+            and checked["rows"]==sum(report["counts"][k] for k in ("bindings","frames","blocks")),
+            "unverified list readback")
+    links = defs._pinned_json(coordinated/"links.json",report["files"]["links.json"])
+    count = 0
+    with observed.open("rb") as stream:
+        for _ in range(report["counts"]["frames"]):
+            require(stream.readline().startswith(b"C\t"), "missing frame")
+        for row in rows:
+            if row["status"]!="hypothesis":
+                continue
+            link = links.pop(row["id"])
+            header = stream.readline()
+            material,texts = {},[]
+            lines = [header]
+            for piece in row["pieces"]:
+                raw = stream.readline()
+                lines.append(raw)
+                cols = raw.decode().removesuffix("\n").split("\t")
+                require(len(cols)==10 and cols[0]=="B" and cols[1]==row["member"]+":"+str(piece["block"])
+                        and [int(v) for v in cols[2:8]]==[piece["node"],row["owner"],*piece["begin"],*piece["stop"]],
+                        "wrong numbered block")
+                text = cols[8]+cols[9]
+                texts.append(text)
+                material[piece["block"]] = (SimpleNamespace(row=dict(text=text,owner=row["owner"])),)
+            line,readback = defs._binding_rows(row,material,link["group"],link["indices"])
+            require(link==dict(group=link["group"],indices=link["indices"],readback_sha256=sha(readback),
+                    line_sha256=sha(line),record_sha256=sha(wire(row))) and readback==b"".join(lines),
+                    "retained formula, roles or literal changed")
+            count += 1
+            yield row,link,"\n".join(texts)
+        require(not stream.read(1) and not links and count==report["counts"]["bindings"],
+                "incomplete numbered cohort")
+
+
+def _list_row(row,link,wording):
+    from . import legal_relational_contrast as contrast,uscode_definitions as defs
+
+    fields = _list_fields(wording,expected=row)
+    term = list_term(fields)
+    labels = _list_labels(fields)
+    require(parse_list_term(term)==fields and _list_words(fields)==wording
+            and labels==[list(p) for p in contrast.list_programs(row)] and len(labels)==len(link["indices"]),
+            "lost alternative or changed list wording")
+    links = [item["source_join"] for item in row["pieces"]]
+    same = defs._joint_section(links)
+    require((row["split"] is not None)==same and
+            (not same or (row["split"],row["literal_parent"])==(links[0]["split"],links[0]["parent"])),
+            "partition or parent drift")
+    example = dict(id=row["id"],source=row["id"],member=row["member"],normalized=wording,wording=wording,
+                   term=term,kind=fields[0],mode=fields[4],join=fields[-1],arity=len(fields[-2]),
+                   readings=labels,slots=link,split=row["split"],parents=links,
+                   warnings=row["warnings"],sha256=[item["sha256"] for item in row["pieces"]])
+    for direction in ("encode","decode"):
+        value = wording if direction=="encode" else term
+        target = term if direction=="encode" else wording
+        ex = _list_pair(example,direction)
+        _,table = _list_stream(value,direction)
+        require(_list_output(ex["target"].split(),direction,table)==target, "irreversible list example")
+    return example
+
+
+def prepare_list_pairs(lists,coordinated,*,lists_sha256,coordinated_sha256,partitions,crosswalk,
+                       crosswalk_sha256,out):
+    """No decision is made about which of the admissible readings applies."""
+    from . import uscode_definitions as defs
+    receipt = defs._pinned_json(coordinated/"receipt.json",coordinated_sha256)
+    links = source.open_crosswalk(crosswalk,inventory_sha256=receipt["inventory_sha256"],
+                                  crosswalk_sha256=crosswalk_sha256)
+    require(links["splits"]==partitions.verification_summary() and receipt["crosswalk_sha256"]==crosswalk_sha256,
+            "different numbered parent cohort")
+    counts,groups,pool = Counter(),defaultdict(list),[]
+    for row,record,wording in _list_inputs(lists,coordinated,lists_sha256=lists_sha256,coordinated_sha256=coordinated_sha256):
+        counts["original:"+str(row["split"])] += 1
+        try:
+            item = _list_row(row,record,wording)
+        except ValueError as e:
+            require(str(e) in ("list token budget or literal","literal dictionary bound","long numbered surface",
+                              "unsupported list ending","multiple spaces"), "numbered pair inconsistency: "+str(e))
+            item = dict(id=row["id"],source=row["id"],member=row["member"],split=row["split"],
+                        normalized=wording,unsupported=str(e))
+        pool.append(item)
+    out.mkdir(parents=True,exist_ok=False)
+    with (out/"decisions.jsonl").open("xb") as f:
+        for row,reason in _definition_roster(pool,pair=_list_pair):
+            counts["screened"] += 1
+            f.write(wire(dict(id=row["id"],split=row["split"],cluster=row["cluster"],decision=reason or "selected")))
+            if reason:
+                counts["excluded:"+reason] += 1
+                continue
+            split = row["split"]
+            require(partitions.binding_for(row["parents"][0]["parent"])["split"]==split, "list partition changed")
+            counts[split]+=1
+            counts[split+":readings"]+=len(row["readings"])
+            counts[split+":blocks"]+=row["arity"]+1
+            counts[split+":warnings"]+=bool(row["warnings"])
+            for label in ("kind","mode","join"):
+                counts[split+":"+row[label]]+=1
+            groups[split].append(row)
+    files = {}
+    for split,op in _OPERATIONS.items():
+        items = groups[split]
+        require(items and len(items)==len({r["cluster"] for r in items}), "repeated list group")
+        path = out/(split+".jsonl")
+        with path.open("xb") as f:
+            for row in items:
+                f.write(wire(row))
+        files[split] = dict(operation=op,sha256=file_sha(path),rows=len(items))
+    result = dict(schema=_LIST_PAIRS,partitions=partitions.verification_summary(),lists_sha256=lists_sha256,
+        coordinated_sha256=coordinated_sha256,crosswalk_sha256=crosswalk_sha256,counts=counts,files=files,
+        producer=file_sha(Path(__file__)),dependencies={k.__name__:file_sha(Path(k.__file__)) for k in (defs,source)},
+        decisions=file_sha(out/"decisions.jsonl"),exposure_titles=sorted(_EXPOSURE),
+        near_duplicate_threshold=_NEAR,unit="one numbered introduction and all source-ordered operands",
+        target="surface roles with every template alternative",meaning_selected=False,**_LIMITS)
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+def read_list_pairs(directory,*,manifest_sha256,partitions,split,operation):
+    from . import uscode_definitions as defs
+    require(split in _OPERATIONS and _OPERATIONS[split]==operation, "protected operation")
+    m = defs._pinned_json(directory/"manifest.json",manifest_sha256)
+    require(m["schema"]==_LIST_PAIRS and m["partitions"]==partitions.verification_summary()
+            and all(m[k] is False for k in _LIMITS) and m["meaning_selected"] is False,"numbered cohort scope")
+    meta = m["files"][split]
+    raw = (directory/(split+".jsonl")).read_bytes()
+    require(sha(raw)==meta["sha256"] and meta["operation"]==operation, "numbered partition drift")
+    rows = list(map(json.loads,raw.splitlines()))
+    require(len(rows)==meta["rows"]==len({r["id"] for r in rows})==len({r["cluster"] for r in rows})>0,
+            "empty or duplicate numbered cohort")
+    partitions.authorize(operation,sorted({v["parent"] for r in rows for v in r["parents"]}))
+    for row in rows:
+        values = parse_list_term(row["term"])
+        require(defs._joint_section(row["parents"]) and row["split"]==row["parents"][0]["split"]==split
+                and row["id"]==row["source"] and row["wording"]==row["normalized"]==_list_words(values)
+                and row["sha256"]==[sha(x.encode()) for x in row["wording"].split("\n")]
+                and [values[0],values[4],values[-1],len(values[-2])]==[row[k] for k in ("kind","mode","join","arity")]
+                and len(row["parents"])==row["arity"]+1 and _list_labels(values)==row["readings"]
+                and len(row["readings"])==len(row["slots"]["indices"]), "different numbered target")
+    return rows
+
+
+def _list_examples(rows,*,packed=False):
+    return [_list_pair(r,d,packed=packed) for r in rows for d in ("encode","decode")]
+
+
+def _list_schedule(rows,schedule,*,packed=False):
+    def examples(part):
+        return _list_examples(part,packed=packed)
+    if schedule=="boundaries":
+        # Syntax strata only. No identifier, prediction or loss from a reserved
+        # split is used to choose a training example. Keep all initial pairs.
+        require(rows and all(r["split"]=="train" for r in rows), "training boundaries only")
+        def shape(r):
+            kind,_,label,_,_,stem,*_ = parse_list_term(r["term"])
+            if kind in ("condition","exception"):
+                return kind
+            if label.endswith(","):
+                return "comma"
+            if re.search(r"\b(?:if|unless|when|where|except|provided)\b",stem):
+                return "interior"
+            return "ordinary"
+        marked = [dict(r,shape=shape(r)) for r in rows]
+        return _repeated_pairs(marked,schedule,examples,"boundaries","shape",
+                               ("condition","exception","comma","interior"),balance_extra=True)
+    return _repeated_pairs(rows,schedule,examples,"qualifiers","kind",("condition","exception"))
+
+
+def _list_generate(loaded,value,direction,*,ablation=None,packed=False):
+    return _copy_generate(loaded,value,direction,ablation=ablation,
+            stream_for=lambda v,d:_numbered_stream(v,d,packed=packed),
+            emit=lambda t,d,l:_numbered_output(t,d,l,packed=packed))
+
+
+def _list_strata(r):
+    return (r["kind"],r["mode"],r["join"],"two" if r["arity"]==2 else "three_four" if r["arity"]<=4 else "five_plus")
+
+
+def _list_metrics(loaded,rows,*,ablation=None,cycles=True,packed=False):
+    return _copy_metrics(loaded,rows,ablation=ablation,cycles=cycles,examples=_list_examples(rows,packed=packed),
+            generate=lambda v,d: _list_generate(loaded,v,d,ablation=ablation,packed=packed),parse=parse_list_term,prose=list_prose,
+            roles=("kind","intro","subject","cue","polarity","prefix","marker","ending","items","join"),
+            keys=_list_strata)
+
+
+def train_list_model(directory,*,manifest_sha256,partitions,out,hidden=8,epochs=3,seed=1729,
+                     parent_report=None,parent_sha256=None,schedule="once",packed=False):
+    """Continue the shared paired-copy trainer on complete multi-block inputs."""
+    require(type(packed) is bool or packed=="context","unknown ordered codec")
+    schema, = [key for key,value in _LIST_CODECS.items() if packed==value]
+    def read(split):
+        return read_list_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                               split=split,operation=_OPERATIONS[split])
+    train,valid = read("train"),read("validation")
+    from functools import partial
+    batches = [_list_schedule(stage,schedule,packed=packed) for stage in _definition_batches(train)]
+    return _fit_copy(train,valid,batches,_list_examples(valid,packed=packed),manifest_sha256=manifest_sha256,
+            out=out,hidden=hidden,epochs=epochs,seed=seed,parent_report=parent_report,parent_sha256=parent_sha256,
+            schedule=schedule,schema=schema,
+            evaluate=partial(_list_metrics,packed=packed),alphabet_check=manifest_sha256)
+
+
+_LIST_SEARCH = "ordered-list-representable-choices/v2"
+
+
+def _list_changes(fields):
+    """Offer one surface edit at a time. Retain all readings of each new form."""
+    from . import uscode_definitions as defs
+    kind,_,label,original,mode,stem,marker,_,items,join = fields
+    lexicon = defs._OPERATORS if kind=="definition" else source._MODES
+    for cue in lexicon:
+        if original==cue:
+            continue
+        tag = lexicon[cue] if kind=="definition" else source.cue_mode(label,cue)
+        if tag!="open":
+            yield [*fields[:3],cue,tag,*fields[5:]]
+    if kind not in ("definition","modal"):
+        name,word = ("condition","if") if kind=="exception" else ("exception","unless")
+        yield [name,*fields[1:6],word,*fields[7:]]
+    other = "or" if join=="and" else "and"
+    tail = items[-2][1].removesuffix(join)+other
+    yield [*fields[:8],[*items[:-2],[items[-2][0],tail],items[-1]],other]
+
+
+def _list_alternative(fields,table,direction,*,packed=False):
+    forward = direction=="encode"
+    term = list_term(fields)
+    value = term if forward else _list_words(fields)
+    tokens,_ = _numbered_stream(value,"decode" if forward else "encode",packed=packed,inputs={v:k for k,v in table.items()})
+    require(_numbered_output(tokens.split(),direction,table,packed=packed)==value, "inexact list alternative")
+    return tokens
+
+
+def _list_language(value,direction,*,packed=False):
+    stream,table = _numbered_stream(value,direction,packed=packed)
+    forward = direction=="encode"
+    fields = _list_fields(value) if forward else parse_list_term(value)
+    direct = list_term(fields) if forward else _list_words(fields)
+    options = {_list_alternative(fields,table,direction,packed=packed)}
+    for variant in _list_changes(fields):
+        try:
+            options.add(_list_alternative(variant,table,direction,packed=packed))
+        except ValueError as exc:
+            require(str(exc)=="list token budget or literal", "unexpected list spelling error")
+    require(2<=len(options)<=16, "bad list choices")
+    return stream,table,sorted(options),direct
+
+
+def _compare_numbered(loaded,rows,*,packed=False):
+    from functools import partial
+    decode = partial(_constrained_local,loaded,language=partial(_list_language,packed=packed),
+            stream_for=partial(_numbered_stream,packed=packed),emit=partial(_numbered_output,packed=packed),
+            policy=_LIST_SEARCH,observable_only=True)
+    return _compare_local(loaded,rows,policy=_LIST_SEARCH,generate=decode,keys=_list_strata)
+
+
+def _replay_numbered(row,obs,*,packed=False):
+    require(row["id"]==obs["id"] and obs["row_sha256"]==sha(wire(row)), "foreign numbered emission")
+    good = []
+    for direction in ("encode","decode"):
+        attempt = obs[direction]
+        forward = direction=="encode"
+        item = row["wording" if forward else "term"]
+        require(attempt["input_sha256"]==sha(item.encode()) and attempt["target_access"] is False,
+                "assisted prediction")
+        if attempt["generated"]:
+            _,table = _numbered_stream(item,direction,packed=packed)
+            require(attempt["ended"] and _numbered_output(attempt["tokens"],direction,table,packed=packed)
+                    ==attempt["value"],"inexact prediction replay")
+        else:
+            require("value" not in attempt, "substituted numbered hypothesis")
+        exact = attempt.get("value")==row["term" if forward else "wording"]
+        require(exact==obs[direction+"_exact"],"inconsistent list outcome")
+        good.append(exact)
+    require(good[0]==obs["source_bound"],"unsupported numbered binding")
+    return tuple(good)
+
+
+_LIST_LEAN = r'''import USCode
+import USCodeScoped
+
+namespace USCodeNumbered
+open USCodeBody USCodeLists USCodeCoordination LegalRelationalAstPreservation
+set_option autoImplicit false
+
+inductive Kind where
+  | definition | modal | condition | exception
+inductive Force where
+  | equivalence | inclusion | exclusion | O | P | ON | PN
+  | NShall | NMay | NMust | NRequired | NPermitted | NAllowed
+inductive Join where
+  | conjunction | disjunction
+
+structure Ordered where
+  kind : Kind
+  intro : String
+  label : String
+  cue : String
+  force : Force
+  stem : String
+  marker : String
+  ending : String
+  items : List (String × String)
+  join : Join
+
+def numbered := Ordered.mk
+
+def Ordered.headPieces (r : Ordered) : List String :=
+  let left := match r.kind with
+    | .definition => [r.intro,"“",r.label,"”"]
+    | _ => [r.label]
+  let qual := match r.kind with
+    | .condition | .exception => [" ",r.marker]
+    | _ => []
+  left ++ [" ",r.cue,r.stem] ++ qual ++ [r.ending]
+
+def Ordered.fragments (r : Ordered) : List (List String) :=
+  r.headPieces :: r.items.map (fun v => [v.1,v.2])
+
+def Ordered.payload (r : Ordered) : List String := r.items.map Prod.fst
+
+def operandNames : List String := ["Item0", "Item1", "Item2", "Item3", "Item4", "Item5", "Item6", "Item7", "Item8", "Item9", "Item10", "Item11", "Item12", "Item13", "Item14", "Item15", "Item16", "Item17", "Item18", "Item19", "Item20", "Item21", "Item22", "Item23", "Item24", "Item25", "Item26", "Item27", "Item28", "Item29", "Item30", "Item31", "Item32", "Item33", "Item34", "Item35", "Item36", "Item37", "Item38", "Item39", "Item40", "Item41", "Item42", "Item43", "Item44", "Item45", "Item46", "Item47", "Item48", "Item49", "Item50", "Item51", "Item52", "Item53", "Item54", "Item55", "Item56", "Item57", "Item58", "Item59", "Item60", "Item61", "Item62", "Item63"]
+
+def findOperand (name : String) : List String → List String → List String
+  | [], _ => []
+  | _ :: _, [] => []
+  | k :: ks, s :: ss => if k == name then [s] else findOperand name ks ss
+
+def Ordered.anchors (r : Ordered) (symbol : String) : List String :=
+  let stem := if r.stem == "" then [] else [r.stem]
+  if symbol == "AppliesMarker" then []
+  else if symbol == "HeadMarker" then [r.label]
+  else if symbol == "CategoryMarker" then [r.label]
+  else if symbol == "ConductMarker" then stem
+  else if symbol == "GroupMarker" then stem ++ r.payload
+  else
+    let pre := match r.kind with
+      | .condition | .exception => []
+      | .definition | .modal => stem
+    match findOperand symbol operandNames r.payload with
+    | [] => []
+    | x :: xs => pre ++ (x :: xs)
+
+variable {E A : Type}
+def Ordered.ground (r : Ordered) (i : Interpretation E A)
+    (a : String → List String → List E → Nat → Prop) : Interpretation E A :=
+  { i with atom := fun key => a key (r.anchors key) }
+
+structure Choice where
+  key : String
+  idx : Nat
+  symbols : List String
+  ast : RelationalFOL
+  interpret : {E A : Type} → Interpretation E A → Nat → Prop
+  supportedAst : supported ast
+  agrees : ∀ {E A : Type} (i : Interpretation E A) (t : Nat),
+    relDenote i ast emptyEnvironment t ↔ interpret i t
+
+theorem connects (r : Ordered) (p : Choice) (i : Interpretation E A)
+    (a : String → List String → List E → Nat → Prop) (t : Nat) :
+    relDenote (r.ground i a) p.ast emptyEnvironment t ↔ p.interpret (r.ground i a) t :=
+  p.agrees _ _
+
+theorem testable (p : Choice) (f : Facts) (t : Nat) :
+    p.interpret f.interpretation t ↔ evaluate f p.ast t = true :=
+  (p.agrees _ _).symm.trans (USCodeLists.sound _ _ p.supportedAst _)
+
+theorem guardOpen (r : Ordered) (i : Interpretation E A) (a : String → List String → List E → Nat → Prop)
+    (xs : List E) (t : Nat) : (r.ground i a).atom "AppliesMarker" xs t ↔ a "AppliesMarker" [] xs t := Iff.rfl
+#print axioms connects
+#print axioms testable
+#print axioms guardOpen
+'''
+
+
+def _list_replay_source():
+    """Use the same Lean decoding of roles and program tags as the USLM reader."""
+    from . import uscode_definitions as defs
+    s = defs._LIST_READBACK
+    return ("import USCodeNumbered\nopen USCodeBody USCodeNumbered USCodeCoordination USCodeLists\n"+
+        s[s.index("def readingName"):s.index("open USCodeAlternatives")]+
+        s[s.index("def sliceRole"):s.index("def recoverRow")]+_LIST_VALIDATION)
+
+
+_LIST_VALIDATION = r'''
+def Ordered.modeName (r : Ordered) : String :=
+  match r.force with
+  | .equivalence => "equivalence"
+  | .inclusion => "inclusion"
+  | .exclusion => "exclusion"
+  | .O => "O"
+  | .P => "P"
+  | .ON => "ON"
+  | .PN => "PN"
+  | .NShall => "NShall"
+  | .NMay => "NMay"
+  | .NMust => "NMust"
+  | .NRequired => "NRequired"
+  | .NPermitted => "NPermitted"
+  | .NAllowed => "NAllowed"
+
+def verify (r : Ordered) (ps : List Choice) : Option (List String) := do
+  let n := r.items.length
+  guard (2 ≤ n && n ≤ 64)
+  let s := (String.join r.headPieces).dropEnd r.ending.length
+  let (a,k,q) := match r.kind with
+    | .definition => (r.intro.length+1,"definition","")
+    | .modal => (0,"modal","")
+    | .condition => (0,"qualified","condition")
+    | .exception => (0,"qualified","exception")
+  let b := a+r.label.length
+  let c := if k == "definition" then b+2 else b+1
+  let d := c+r.cue.length
+  let e := if q.isEmpty then 0 else d+r.stem.length+1
+  let f := e+r.marker.length
+  let recovered ← recoverLead s.toString a b c d e f
+  guard (k == recovered.family && recovered.mode == Ordered.modeName r &&
+    q == recovered.qual && r.stem == recovered.wording)
+  let (_,ending) ← r.items[n-2]?
+  let (join,_) ← connective ending n
+  guard (join == (match r.join with | .conjunction => "and" | .disjunction => "or"))
+  guard (ps.map Choice.key == recovered.labels n join)
+  let mut slots := []
+  for p in ps do
+    guard ((← identifiers[p.idx]?) == p.key)
+    for name in p.symbols do
+      let values := r.anchors name
+      guard ((name == "AppliesMarker") == values.isEmpty)
+      slots := (name :: toString values.length :: values) :: slots
+  return (r.fragments.map String.join) ++ (ps.map Choice.key) ++ slots.reverse.flatten
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for chunk in decoded do
+      for (key,r,ps) in chunk do
+        let some output := verify r ps | throw (IO.userError ("invalid list " ++ key))
+        h.putStrLn (String.intercalate "\t" (key :: output))
+  IO.println "checked numbered roles"
+'''
+
+
+def _list_literal(value):
+    """Escape reserved words only inside source literals."""
+    from . import legal_pilot_lake as pilot
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+    require(not re.search(r"[\x00-\x1f]",value), "unsafe list literal")
+    return pilot._REFUSED.sub(lambda m: "\\x"+format(ord(m[0][0]),"02x")+m[0][1:],string(value))
+
+
+def _list_choice(record):
+    from . import corpus_index as index
+    p = tuple(record["program"])
+    selector = index._formula_selector(p,record)
+    instance = record["instance"]
+    require(re.fullmatch(r"LegalRelationalAstPreservation\.Instance[a-f0-9]{64}",instance)
+            and type(record["index"]) is int and 0<=record["index"]<4096, "unbound numbered template")
+    label = ":".join(map(str,p))
+    symbols = "["+",".join(map(_list_literal,selector["markers"]))+"]"
+    name = "choice"+str(record["index"])
+    code = (f"def {name} : Choice :=\n"
+       f"  ⟨{_list_literal(label)},{record['index']},{symbols},{instance}.typedNativeAst,\n"
+       f"    @{instance}.formula_0, {instance}.supportedBody, @{instance}.denotation_matches_native⟩\n")
+    return name,code
+
+
+def _numbered_expected(row,records):
+    from . import corpus_index as index, uscode_definitions as defs
+    fields = parse_list_term(row["term"])
+    k,_,label,_,_,stem,marker,_,items,join = fields
+    anchors = {"head" if k=="definition" else "subject":label}
+    if stem:
+        anchors["prefix"] = stem
+    if marker:
+        anchors["marker"] = marker
+    keys,slots = [],[]
+    for reading in row["readings"]:
+        p = tuple(reading)
+        keys.append(":".join(map(str,p)))
+        mapping = index._list_slots(p,anchors,[a for a,b in items])
+        symbols = [a["symbol"] for a in records[p]["request"]["argument_roles"]]
+        require(set(mapping)==set(symbols), "different numbered interface")
+        for name in symbols:
+            slots.extend([name,len(mapping[name]),*mapping[name]])
+    return defs._tsv(row["id"],*row["wording"].split("\n"),*keys,*slots)
+
+
+_LIST_BODIES = {
+  "reuse": "fun _ => connects emitted p i a t",
+  "directions": ("fun _ => ⟨fun h => (p.agrees (emitted.ground i a) t).mp h,\n"
+                 "             fun h => (p.agrees (emitted.ground i a) t).mpr h⟩"),
+}
+_LIST_GOAL = """{E A : Type} (i : Interpretation E A)
+    (a : String → List String → List E → Nat → Prop) (p : Choice) (t : Nat) :
+    p ∈ options → (relDenote (emitted.ground i a) p.ast emptyEnvironment t ↔
+      p.interpret (emitted.ground i a) t)"""
+
+
+def _numbered_declaration(row,term,records,links,*,strategies=False,recipe="reuse"):
+    require(recipe in _LIST_BODIES, "unknown numbered proof recipe")
+    values = parse_list_term(term)
+    labels = _list_labels(values)
+    keys = [tuple(p) for p in labels]
+    require(row["id"] in links and links[row["id"]]==row["slots"] and term==row["term"]
+            and row["wording"]==_list_words(values) and row["readings"]==labels
+            and [records[p]["index"] for p in keys]==row["slots"]["indices"]
+            and row["sha256"]==[sha(x.encode()) for x in row["wording"].split("\n")],
+            "different emitted list or source")
+    namespace = "Item"+sha(wire([row["id"],term]))
+    options = "["+", ".join("choice"+str(records[p]["index"]) for p in keys)+"]"
+    # Only the re-parsed canonical constructor may be used. Escape reserved words
+    # in its strings so the proof scanner never has to ignore an actual tactic.
+    expr = re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
+    fields = [*values[1:4],*values[5:8]]
+    expected = "["+",".join(map(_list_literal,fields))+"]"
+    items = "["+",".join(_list_literal(s) for s,t in values[8])+"]"
+    code = ["namespace "+namespace,"def emitted : Ordered := "+expr,"def options : List Choice := "+options,
+            "theorem roles : [emitted.intro,emitted.label,emitted.cue,emitted.stem,emitted.marker,emitted.ending] = "
+            +expected+" := rfl","theorem items : emitted.payload = "+items+" := rfl",
+            "theorem available : options ≠ [] := by intro h; cases h"]
+    names = ["roles","items","available"]
+    for strategy,body in _LIST_BODIES.items():
+        if strategies or strategy==recipe:
+            names.append(strategy if strategies else "semantics")
+            code.append("theorem "+names[-1]+" "+_LIST_GOAL+" :=\n  "+body)
+    code.extend("#print axioms "+k for k in names)
+    code.append("end "+namespace+"\n")
+    targets = ["USCodeNumbered."+namespace+"."+name for name in names]
+    return "\n".join(code),targets,namespace
+
+
+def _numbered_module(rows,forecasts,links,records,*,packed=False,strategies=False,recipe="reuse"):
+    module = "USCodeNumbered.lean"
+    paths = {"USCodeNumbered."+k:module for k in ("connects","testable","guardOpen")}
+    code,statements,definitions,items,attempts = [_LIST_LEAN],[],{},[],[]
+    expected = bytearray()
+    require(forecasts and rows and all(len(v)==len(rows) for v in forecasts.values())
+            and len(set(r["id"] for r in rows))==len(rows),"invalid numbered predictions")
+    for j,row in enumerate(rows):
+        key = row["id"]
+        require(source._clause_key(key+":0"),"unexpected list identifier")
+        results = {name:_replay_numbered(row,v[j],packed=packed) for name,v in forecasts.items()}
+        support = [name for name,v in results.items() if v[0] and (v[1] or not strategies)]
+        targets = []
+        if support:
+            term = forecasts[support[0]][j]["encode"]["value"]
+            require(all(forecasts[k][j]["encode"]["value"]==term for k in support), "conflicting numbered forecasts")
+            text,targets,ns = _numbered_declaration(row,term,records,links,strategies=strategies,recipe=recipe)
+            for reading in row["readings"]:
+                rec = records[tuple(reading)]
+                if rec["index"] not in definitions:
+                    name,declaration = _list_choice(rec)
+                    definitions[rec["index"]] = declaration
+            require(not paths.keys() & set(targets),"duplicate numbered proof name")
+            paths.update(dict.fromkeys(targets,module))
+            statements.append(text)
+            items.append("("+_list_literal(key)+", "+ns+".emitted, "+ns+".options)")
+            expected.extend(_numbered_expected(row,records))
+        attempts.append({"id":key,"row_sha256":sha(wire(row)),"arms":{name:{
+            "encode_exact":f,"decode_exact":b,"expected_proofs":targets if name in support else []}
+            for name,(f,b) in results.items()}})
+    require(len(paths)==(5 if strategies else 4)*len(items)+3, "lost numbered theorem")
+    code.extend(definitions[i] for i in sorted(definitions))
+    code.extend(statements)
+    groups = []
+    for i in range(0,len(items),32):
+        label = "block"+str(i)
+        groups.append(label)
+        code.append("def "+label+" : List (String × Ordered × List Choice) := [\n  "+",\n  ".join(items[i:i+32])+"]\n")
+    code.append("def decoded : List (List (String × Ordered × List Choice)) := ["+",".join(groups)+"]\n")
+    code.append("end USCodeNumbered\n")
+    return "".join(code),paths,attempts,bytes(expected)
+
+
+def _numbered_check(inputs,exe,binaries,code,paths,expected,*,out):
+    from . import uscode_definitions as defs
+    build = defs._import_local(inputs,code,paths,executable=exe,binaries=binaries,
+                              module="USCodeNumbered",out=out)
+    dispatch = (defs._compiled_replay(inputs,receipt=build,script_source=_list_replay_source(),expected=expected,
+                     out=out,executable=exe,expected_stdout="checked numbered roles\n")
+                 if build["passed"] and expected else {"passed":False})
+    return {**build,"import_passed":build["passed"],"dispatch":dispatch,
+            "passed":bool(build["passed"] and dispatch["passed"] and dispatch["rows"]==expected.count(b"\n"))}
+
+
+def _numbered_rank(population):
+    from . import legal_relational_contrast as contrast
+    # Same normalized source, two tokenizations. Only compare rates, never the raw token losses.
+    return _rank_definition_models(population,groups=("definition","modal","condition","exception","two",
+              "three_four","five_plus","and","or","inclusion","exclusion","equivalence",*contrast._CUE_READINGS),
+              use_loss=False)
+
+
+def evaluate_list_models(directory,*,manifest_sha256,partitions,models,out,updates=(),proof_policy=None,**local):
+    """Validate all models before opening reserved examples. Use local typed formulas and their exact slots."""
+    import time
+    import torch
+    from . import uscode_definitions as defs,uscode_proof_feedback as feedback
+    require(torch.get_num_threads()==1 and 0<len(models) and len(models)+3*len(updates)<=24, "list roster")
+    started = time.monotonic()
+    def read(split):
+        return read_list_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                               split=split,operation=_OPERATIONS[split])
+    train,validation = read("train"),read("validation")
+    m = defs._pinned_json(directory/"manifest.json",manifest_sha256)
+    proof,inputs,exe,*verified = defs.local_scoped_uses(**local)
+    require(all(proof[k]==m[k] for k in ("coordinated_sha256","lists_sha256","crosswalk_sha256")),
+            "different list target")
+    parents,replays = _fit_roster(models,manifest_sha256,train,validation,scheme=set(_LIST_CODECS),
+        stages_for=lambda group,schedule,schema:_list_schedule(group,schedule,packed=_LIST_CODECS[schema]),
+        tune_for=lambda group,schema:_list_examples(group,packed=_LIST_CODECS[schema]))
+    for parent in parents.values():
+        require(parent["alphabet_check"]==manifest_sha256, "different numbered alphabet")
+    for path,digest in updates:
+        matched = feedback.reopen_list_updates(path,digest,verified=verified,local=local,
+                       manifest_sha256=manifest_sha256,train=train,validation=validation,parents=parents)
+        replays.extend((*entry,digest) for entry in matched)
+    # The recipe can order proofs only. It receives no validation scores,
+    # cannot change terms or hypotheses and has no effect on decoder rank.
+    recipe,policy = "reuse",None
+    if proof_policy is not None:
+        evidence,cache_pin,document,digest = proof_policy
+        wanted = feedback._pinned(Path(document),digest)
+        target = wanted["parent_sha256"]
+        require(target in parents,"unknown proof training parent")
+        location, = [p for p,v in models if v==target]
+        data = feedback._numbered_strategy_data(directory,manifest_sha256,partitions,location,target,local,
+                                               verified=(proof,inputs,exe,*verified))
+        policy = feedback._cached_list_policy(data,Path(evidence),cache_pin)
+        require(wire(policy)==wire(wanted) and digest==sha(wire(policy)),"changed proof policy")
+        recipe = policy["preferred"]
+        policy = dict(cache=cache_pin,policy=digest,parent=target,updates=policy["updates"])
+    selected = _numbered_rank([report for _,_,report,_ in replays])
+    packed = _LIST_CODECS[selected["schema"]]
+    lock = _freeze(replays,selected,schema="legal-uslm-numbered-evaluation/v1",search_policy=_LIST_SEARCH,
+           models=models,updates=updates,manifest_sha256=manifest_sha256,library_sha256=local["scoped_sha256"],
+           policy="validation both, worst group, bound, cycles, then fewer parameters",
+           extra={"packed":packed,"proof_strategy":recipe,"proof_policy":policy,
+                  "proof_body_bytes":len(_LIST_BODIES[recipe].encode()),
+                  "inputs":"all ordered source blocks without USLM numbering",
+                  "coordinated_sha256":local["coordinated_sha256"],"list_graphs_sha256":local["list_graphs_sha256"],
+                  "source_archive":proof["source_archive"]})
+    rows,forecasts,results = _evaluate_locked(read,validation,replays,selected,out=out,lock=lock,
+            evaluate=lambda loaded,rs,model:_list_metrics(loaded,rs,packed=_LIST_CODECS[model["schema"]]),
+            compare=lambda loaded,rs:_compare_numbered(loaded,rs,packed=packed))
+    code,paths,attempts,expected = _numbered_module(rows,forecasts,verified[2],verified[0],packed=packed,recipe=recipe)
+    (out/"attempts.json").write_bytes(wire(attempts))
+    require(len(paths)==4*expected.count(b"\n")+3,"wrong number of emitted lists")
+    checked = _numbered_check(inputs,exe,proof["binaries"],code,paths,expected,out=out)
+    return _finish_evaluation(out,lock,checked,results,attempts,started,
+        "One closed term per exact source binding. All template choices read back with their lexical arguments."
+        " Empirical comparison to a controlled grammar. No scored decision between legal interpretations.")

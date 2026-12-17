@@ -198,3 +198,119 @@ def test_only_the_same_checked_training_statement_can_receive_proof_length_feedb
     del bad[0]["bindings"]["directions"]
     with pytest.raises(ValueError, match="incomplete proof"):
         pr._strategy_policy(bad, **kwargs)
+
+
+def test_numbered_rewards_require_shared_active_and_unanimous_witnesses():
+    from copy import deepcopy
+
+    def group(values,active=(True,True)):
+        entry = dict(models="same",hypotheses=["a/gate","b/gate"],indices=[12,13],
+                     observations=[dict(case="open",active=list(active),values=values)])
+        return dict(family="qualified",arity=2,profiles={"shared":entry})
+    left = group([True,True])
+    right = group([False,False])
+    frames = {k+"/shared/open":["a"*64,"b"*64] for k in ("x","y")}
+    def witness(a=left,b=right):
+        return pr._list_witness({"groups":{"x":a,"y":b}},frames,"x","y")
+    result = witness()
+    assert result["kind"]=="active_separation" and result["variant"]=="gate"
+    assert result["original"]["truth"] and not result["rival"]["truth"]
+    assert witness(group([True,False])) is None
+    assert witness(b=left) is None
+    assert witness(b=group([False,False],(True,False))) is None
+    wrong = deepcopy(right)
+    wrong["profiles"]["shared"]["models"]="different"
+    with pytest.raises(ValueError,match="foreign list frame"):
+        witness(b=wrong)
+    wrong = deepcopy(right)
+    wrong["profiles"]["shared"]["observations"][0]["case"]="other"
+    with pytest.raises(ValueError,match="changed assumption"):
+        witness(b=wrong)
+
+
+def test_numbered_training_uses_identical_goals_and_exact_forecasts_only():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    from copy import deepcopy
+
+    p = pr.pairs
+    text = "The term “item” means—\nfruit; or\na vegetable."
+    fields = p._list_fields(text)
+    term,readings = p.list_term(fields),p._list_labels(fields)
+    toolchain = "leanprover/lean4:v4.34.1"
+    files,*_ = c._modal_templates(toolchain,requests={"allowed":c._modal_request("allowed")})
+    programs = list(map(tuple,readings))
+    _,_,records = c.list_proof_source(set(programs), toolchain=toolchain,
+                            template_sources={k:c.sha(v.encode()) for k,v in files.items()})
+    slots = {"indices":[records[k]["index"] for k in programs]}
+    name = "usc03.xml:1"
+    row = dict(id=name,source=name,term=term,kind="definition",wording=text,arity=2,readings=readings,
+               slots=slots,sha256=[pr.sha(x.encode()) for x in text.splitlines()],split="train")
+    assert len(pr._numbered_training_sample([row,dict(row,id="usc04.xml:2",source="usc04.xml:2")]))==1
+    def forecast(d,source,target):
+        t = p._list_pair(row,d,packed=True)["target"]
+        return dict(status="generated",generated=True,tokens=t.split(),input_sha256=pr.sha(source.encode()),
+                    value=target,ended=True,target_access=False)
+    obs = dict(id=name,source_bound=True,row_sha256=pr.sha(pr.wire(row)),encode_exact=True,decode_exact=True,
+               encode=forecast("encode",text,term),decode=forecast("decode",term,text))
+    def program(r=row,item=obs):
+        return pr._numbered_strategy_program([r],[item],{name:slots},records,packed=True)
+    code,paths,attempts,out = program()
+    assert code.count(p._LIST_GOAL)==2 and len(paths)==8 and code.count("#print axioms ")==8
+    assert len(out.splitlines())==1 and out.startswith(name.encode()+b"\t")
+    assert b"fruit" in out and b"vegetable" in out and b"HeadMarker" in out
+    kwargs = dict(proof_pin="a"*64,binary_pin="b"*64,design=dict(eligible=1),bodies=p._LIST_BODIES)
+    result = pr._strategy_policy(attempts,**kwargs)
+    assert result["after"]["reuse"]>result["before"]["reuse"]
+    rewards = result["events"][0]["rewards"]
+    assert rewards["reuse"]["comparison_sha256"]==rewards["directions"]["comparison_sha256"]
+    assert rewards["reuse"]["proof_utf8_bytes"]<rewards["directions"]["proof_utf8_bytes"]
+    broken = deepcopy(attempts)
+    broken[0]["bindings"]["directions"]["proof_utf8_bytes"] = 1
+    with pytest.raises(ValueError,match="proof bytes"):
+        pr._strategy_policy(broken,**kwargs)
+    bad = deepcopy(obs)
+    bad["decode"].update(generated=False,status="invalid_prediction")
+    del bad["decode"]["value"]
+    bad["decode_exact"]=False
+    assert not program(item=bad)[2][0]["bindings"]
+    for split in ("canary","validation","holdout"):
+        with pytest.raises(ValueError):
+            program(r=dict(row,split=split))
+        with pytest.raises(ValueError):
+            pr._numbered_training_sample([dict(row,split=split)])
+    with pytest.raises(ValueError):
+        program(item=dict(obs,encode=dict(obs["encode"],status="rules_only")))
+    with pytest.raises(ValueError):
+        program(item=dict(obs,decode=dict(obs["decode"],target_access=True)))
+    with pytest.raises(ValueError):
+        program(item=dict(obs,source_bound=False))
+    with pytest.raises(ValueError):
+        p._numbered_declaration(dict(row,readings=readings[:-1]),term,records,{name:slots})
+    for label in p._LIST_BODIES:
+        single = p._numbered_module([row],{"trial":[obs]},{name:slots},records,packed=True,recipe=label)
+        assert len(single[1])==7 and single[3]==out and p._LIST_BODIES[label] in single[0]
+    with pytest.raises(ValueError):
+        p._numbered_declaration(row,term,records,{name:slots},recipe="sorry")
+
+
+def test_numbered_proof_policy_requires_exact_native_readback(tmp_path):
+    expected = b"usc03.xml:1\tmarker\n"
+    script = pr.pairs._list_replay_source().encode()
+    (tmp_path/"Replay.lean").write_bytes(script)
+    (tmp_path/"observed.tsv").write_bytes(expected)
+    obs = dict(runtime="native",pid=7,command=["lean","--run","Replay.lean"],returncode=0,stderr="",error="",
+               stdout="checked numbered roles\n",workspace_cleaned=True,output_truncated=False,
+               workspace_limit_exceeded=False,native_lifecycle={"cleanup_confirmed":True})
+    (tmp_path/"replay.json").write_bytes(pr.wire(obs))
+    h = pr.sha(expected)
+    dispatch = dict(process_sha256=pr.sha(pr.wire(obs)),rows=1,expected=1,passed=True,match=True,
+                    observed_sha256=h,expected_sha256=h,source_sha256=pr.sha(script))
+    def check(d=dispatch):
+        pr._checked_numbered_readback(tmp_path,dict(dispatch=d),expected,"lean")
+    check()
+    for altered in (dict(match=False),dict(expected=2),dict(rows=0),dict(passed=False)):
+        with pytest.raises(ValueError):
+            check(dict(dispatch,**altered))
+    (tmp_path/"observed.tsv").write_bytes(b"not the expected role\n")
+    with pytest.raises(ValueError):
+        check()

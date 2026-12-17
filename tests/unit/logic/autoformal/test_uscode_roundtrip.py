@@ -399,3 +399,120 @@ def test_repetition_never_adds_unseen_examples_or_uses_protected_examples():
             assert all(r["id"].endswith(":1:0/"+r["direction"]) for r in more[len(once):])
     with pytest.raises(ValueError):
         p._clause_schedule([dict(rows[-1], split="validation")], "punctuation")
+
+
+@pytest.mark.parametrize("lead,kind,mode,n",[
+    ("The term “item” means—","definition","equivalence",3),
+    ("A buyer may not sell unless—","exception","PN",9),
+    ("No buyer shall—","modal","NShall",9),
+    ("Each office, after approval, shall—","modal","O",3),
+    ("The office shall notify if—","condition","O",3),
+    ("A buyer may act if continuing—","modal","P",3),
+])
+def test_numbered_decoder_preserves_all_readings_and_order(lead,kind,mode,n):
+    text = lead+'\nfruït; or\na "vegetable" with \\ and unsafe.'
+    fields = p._list_fields(text)
+    assert fields[0]==kind and fields[4]==mode and fields[-1]=="or"
+    assert len(p._list_labels(fields))==n and len(fields[-2])==2
+    term = p.list_term(fields)
+    assert p.parse_list_term(term)==fields and p.list_prose(term)==text
+    assert "unsafe" not in p._list_literal("unsafe")
+    sample = dict(meaning="never supplied",wording=text,term=term,id="usc02.xml:11")
+    for packed in (False,True,"context"):
+        for d,a,b in [("encode",text,term),("decode",term,text)]:
+            source,tab,options,direct = p._list_language(a,d,packed=packed)
+            pair = p._list_pair(sample,d,packed=packed)
+            assert direct==b and pair["source"]==source and pair["target"] in options
+            assert all("fruït" not in s and "vegetable" not in s for s in (*options,source))
+            assert 2<=len(options)<=16 and len(set(options))==len(options)
+            ts = pair["target"].split()
+            assert p._numbered_output(ts,d,tab,packed=packed)==b
+            with pytest.raises(ValueError):
+                p._numbered_output(ts[:-1],d,tab,packed=packed)
+            with pytest.raises(ValueError):
+                p._numbered_output(ts,d,{},packed=packed)
+            if packed and d=="encode":
+                ts[1] = "beginCue"
+                with pytest.raises(ValueError,match="noncanonical"):
+                    p._numbered_output(ts,d,tab,packed=True)
+    for bad in (term+" by sorry",term.replace("disjunction","conjunction"),
+                term.replace("fruït","fruït\\n"),term.replace("."+mode+" ",".invalid ")):
+        with pytest.raises(ValueError):
+            p.parse_list_term(bad)
+
+
+def test_reversible_nongrammatical_word_packing_and_distinct_repeated_items():
+    words = ["w23","sp","litto","w4","commaLead","sp","w2","field","w2","field"]
+    encoded = p._pack_list_tokens(words)
+    assert encoded==["w23","litto","attached","w4","commaLead","sp","w2","beginIntro","w2","beginLabel"]
+    assert p._unpack_list_tokens(encoded)==words
+    text = "The term “class” means—\nfruit;\nfruit; and\nvegetable."
+    term = p.list_term(p._list_fields(text))
+    assert p.list_prose(term)==text and len(p.parse_list_term(term)[-2])==3
+    for altered in (text.replace("fruit; and","fruit"),text.replace("means—","means"),
+                    text.replace("fruit;\n","fruit,\n"),text.rstrip("."),text.replace("fruit;",";")):
+        with pytest.raises(ValueError):
+            p._list_fields(altered)
+
+
+def test_numbered_boundary_repetitions_are_balanced_training_only():
+    rows = []
+    for i,lead in enumerate(("Each office, after approval, shall—","A buyer may act if continuing—",
+                             "A buyer shall act unless—","No office shall file if—","An office shall—")):
+        text = lead+"\nfruït; or\na vegetable."
+        fields = p._list_fields(text)
+        rows.append(dict(id="usc03.xml:"+str(i+1),term=p.list_term(fields),wording=text,kind=fields[0],
+                         split="train"))
+    once = p._list_schedule(rows,"once",packed=True)
+    focused = p._list_schedule(rows,"boundaries",packed=True)
+    uniform = p._list_schedule(rows,"uniform",packed=True)
+    assert once==focused[:10]==uniform[:10] and len(focused)==len(uniform)==20
+    assert len({i["id"] for i in focused})==20
+    assert Counter(a["id"].split("/")[2] for a in focused[10:])=={
+        "usc03.xml:1":2,"usc03.xml:2":2,"usc03.xml:3":2,"usc03.xml:4":4}
+    with pytest.raises(ValueError,match="missing exposure"):
+        p._list_schedule(rows[1:],"boundaries")
+    rows[0]["split"]="holdout"
+    for s in ("once","uniform","boundaries","qualifiers"):
+        with pytest.raises(ValueError):
+            p._list_schedule(rows,s)
+
+
+def test_visible_context_is_checked_in_both_directions():
+    s = "The office, after notice, shall file if—\npossible; or\nrequired."
+    t = p.list_term(p._list_fields(s))
+    for d,x in (("encode",s),("decode",t)):
+        raw,m = p._numbered_stream(x,d,packed=True)
+        code,n = p._numbered_stream(x,d,packed="context")
+        assert m==n and p._list_uncontext(code.split())==raw.split()
+        assert "commaVerb" in code and "lastIf" in code
+        assert "commaLead" in code
+        with pytest.raises(ValueError):
+            p._list_uncontext(code.replace("lastIf","litif").split())
+        with pytest.raises(ValueError):
+            p._list_uncontext(code.replace("commaLead","commaVerb").split())
+    text = s.replace(" if—"," if applicable—")
+    assert "lastIf" not in p._numbered_stream(text,"encode",packed="context")[0]
+
+
+def test_numbered_grammar_filters_only_output_symbols_outside_the_input_and_weights(monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_grammar_search as search
+
+    text = "No buyer shall—\nact; or\nwait."
+    stream,table,options,expected = p._list_language(text,"encode",packed=True)
+    def run(vocab):
+        model = {"config":{"vocabulary":list(vocab)}}
+        return p._constrained_local(model,text,"encode",
+            language=lambda v,d:p._list_language(v,d,packed=True),stream_for=lambda *a,**kw:p._numbered_stream(*a,**kw,packed=True),
+            emit=lambda *a:p._numbered_output(*a,packed=True),policy=p._LIST_SEARCH,observable_only=True)
+    vocab = {t for s in options for t in s.split()}-set(stream.split())-{"opNRequired","opNShall"}
+    def rank(model,s,d,available,**kwargs):
+        assert kwargs["policy_id"]==p._LIST_SEARCH and d=="encode" and s==stream
+        assert 2<=len(available)<len(options) and all("opNShall" not in v and "opNRequired" not in v for v in available)
+        return dict(reference_index_access=False,eos_included=True,winner=0)
+    monkeypatch.setattr(search,"score_copy_language",rank)
+    trial,control = run(vocab)
+    assert trial["status"]=="constrained" and trial["value"]!=expected and control["value"]==expected
+    assert trial["unrepresentable_tokens"]==["opNRequired","opNShall"]
+    trial,control = run(set())
+    assert not trial["generated"] and trial["status"]=="missing_token" and control["value"]==expected

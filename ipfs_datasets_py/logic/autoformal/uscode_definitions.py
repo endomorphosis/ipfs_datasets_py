@@ -2167,12 +2167,10 @@ _LEAD_TRIGGER = re.compile(r" (except when|except where|provided that|unless|if|
 _LEAD_TAIL = re.compile(r"\b(?:until|except|before|after|provided|whenever|where|if|when|unless|or|and|than)$", re.I)
 
 
-def _list_sense(item, material, heads, at):
-    """Derive ordered, alternative roles. A shared prefix is an explicit mapping obligation."""
+def list_lead(text):
+    """Derive one lexical plan without consulting a target, graph or source coordinate."""
     from . import legal_flat_scope_dependencies_v3 as flat, legal_relational_contrast as contrast
 
-    row = material[item["block"]][0].row
-    text = row["text"][:item["pieces"][0]["stop"][0]]
     quoted = list(_CUE.finditer(text))
     if len(quoted) > 1:
         return {"gap": "multiple_heads"}
@@ -2189,15 +2187,9 @@ def _list_sense(item, material, heads, at):
         head = _span(text, *q.span("curly" if q["curly"] is not None else "straight"))
         if not head["text"].strip() or head["text"].strip() != head["text"]:
             return {"gap": "empty_or_padded_term"}
-        key = item["id"]+":"+str(head["char_start"])
-        prior = heads[key]
-        require(prior["member"] == item["member"] and prior["block"] == item["block"]
-                and prior["head"] == head and not prior["readings"] and "structural_fragment" in prior["gaps"],
-                "definition not linked to original residual")
         cue = _span(text, *q.span("cue"))
-        return {"family": "definition", "head": head, "definition": key, "cue": cue, "mode": operator,
-                "frame": prior["frame"], "scope_status": prior["scope_status"],
-                "head_sha256": prior["hypothesis_sha256"], "prefix": text[q.end():],
+        return {"family": "definition", "head": head, "cue": cue, "mode": operator,
+                "prefix": text[q.end():],
                 "readings": [operator], "variants": ["collective", "union", "intersection"]}
     if len(matches) != 1:
         return {"gap": "missing_modal" if not matches else "several_modals"}
@@ -2228,6 +2220,26 @@ def _list_sense(item, material, heads, at):
         return {"gap": "open_attachment"}
     elif re.search(r"\b(?:mean|include|have the meaning) of$|\b(?:mean|have the meaning)$", tail, re.I):
         return {"gap": "possible_definition"}
+    return candidate
+
+
+def _list_sense(item, material, heads, at):
+    """Bind the lexical plan to source. Shared language remains a mapping obligation."""
+    row = material[item["block"]][0].row
+    candidate = list_lead(row["text"][:item["pieces"][0]["stop"][0]])
+    if "gap" in candidate:
+        return candidate
+    if candidate["family"]=="definition":
+        head = candidate["head"]
+        key = item["id"]+":"+str(head["char_start"])
+        prior = heads[key]
+        require(prior["member"] == item["member"] and prior["block"] == item["block"]
+                and prior["head"] == head and not prior["readings"] and "structural_fragment" in prior["gaps"],
+                "definition not linked to original residual")
+        candidate.update(definition=key,frame=prior["frame"],scope_status=prior["scope_status"],
+                         head_sha256=prior["hypothesis_sha256"])
+        return candidate
+    left = candidate["subject"]["text"]+" "
     # Restrict to exact source ranges. A phrase can nominate several scoped definitions.
     from . import corpus_index as index
     block = material[item["block"]][3]
@@ -3374,3 +3386,29 @@ def prove_scoped_uses(*, inventory, crosswalk, graphs, graphs_sha256, list_graph
                **result, **_LIMITS}
     (out/"receipt.json").write_bytes(wire(receipt))
     return receipt
+
+
+def local_scoped_uses(*,scoped,scoped_sha256,graphs,graphs_sha256,list_graphs,list_graphs_sha256,
+                      inventory,crosswalk,navigation,**compiled):
+    """Reconstitute conditional graph bindings and the exact compiled local dependency set."""
+    proof = _pinned_json(scoped/"receipt.json",scoped_sha256)
+    base,inputs,exe,templates,comparisons,links = local_list_corpus(**compiled)
+    require(proof["schema"]==_USLM_SCOPED and proof["module"]=="USCodeScoped"
+            and proof["imported_objects"]==len(inputs) and proof["graphs_sha256"]==graphs_sha256
+            and proof["list_graphs_sha256"]==list_graphs_sha256 and all(proof[k] is False for k in _LIMITS)
+            and proof["source_archive"]==base["source_archive"]
+            and all(proof[k]==v for k,v in compiled.items() if k.endswith("_sha256") or k=="toolchain"),
+            "different scope library")
+    iv = u.open_inventory(inventory,manifest_sha256=compiled["inventory_sha256"])
+    u.open_crosswalk(crosswalk,inventory_sha256=compiled["inventory_sha256"],crosswalk_sha256=compiled["crosswalk_sha256"])
+    require(iv["archive_sha256"]==proof["source_archive"], "wrong scoped source")
+    objects = _checked_module(scoped,proof,base["binaries"])
+    material = _scoped_material(graphs,list_graphs,navigation,graphs_sha256=graphs_sha256,
+            list_graphs_sha256=list_graphs_sha256,compiled=compiled,templates=templates,links=links,out=scoped)
+    code,paths,files,counts = _scoped_proofs(material,templates)
+    require(sha(code.encode())==proof["source_sha256"] and sha(wire(paths))==proof["theorems_sha256"]
+            and proof["files"]=={k:sha(v) for k,v in files.items()} and counts==proof["counts"]
+            and not (objects.keys() & inputs.keys()), "changed scoped derivation")
+    u._stage_checked_files(scoped,proof["files"],keep=False)
+    inputs.update(objects)
+    return proof,inputs,exe,templates,comparisons,links

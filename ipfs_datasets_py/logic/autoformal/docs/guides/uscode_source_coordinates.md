@@ -868,6 +868,102 @@ the original guarded formula directly fixed that issue. The final probes
 checked 133 and 32 declarations. The build does not establish that these
 hypotheses actually govern the same case. No repair is applied to source.
 
+## Training and checking numbered clauses
+
+Start after the scoped comparisons above. The inputs are all the original
+numbered blocks in order, with normalized text and a newline between
+blocks. XML numbering is a source coordinate. It is outside the text
+reconstruction metric. Use a fresh output root for every reproduction.
+
+```bash
+"${usc[@]}" list-pairs "${lists[@]}" "${hf[@]}" \
+  --coordinated "$OUT/list-corpus" --coordinated-sha256 "$(file_pin "$OUT/list-corpus/receipt.json")" \
+  --crosswalk "$OUT/crosswalk" --crosswalk-sha256 "$(file_pin "$OUT/crosswalk/manifest.json")" \
+  --out "$OUT/list-pairs"
+lp=("${hf[@]}" --pairs "$OUT/list-pairs" --pairs-sha256 "$(file_pin "$OUT/list-pairs/manifest.json")")
+scoped=("${coord[@]}" "${graphs[@]}" "${listgraphs[@]}"
+        --scoped "$OUT/list-uses" --scoped-sha256 "$(file_pin "$OUT/list-uses/receipt.json")")
+entry=()
+upd=()
+numbered_parent() {
+  np=(--parent-report "$OUT/$1/report.json" --parent-sha256 "$(file_pin "$OUT/$1/report.json")")
+}
+fit_numbered() {
+  local width=$1 name=$2 steps=$3 seed=$4
+  shift 4
+  "${usc[@]}" fit-lists "${lp[@]}" --hidden "$width" --epochs "$steps" --seed "$seed" \
+    --out "$OUT/$name" "$@"
+  entry+=(--entry "$OUT/$name/report.json" "$(file_pin "$OUT/$name/report.json")")
+}
+fit_numbered 8 plain8 2 1729
+fit_numbered 32 plain32 2 1729
+fit_numbered 32 pack32 2 1729 --packed
+numbered_parent pack32
+fit_numbered 32 pack32b 2 1730 --packed "${np[@]}"
+for width in 64 128; do
+  fit_numbered "$width" "pack$width" 2 1729 --packed
+  numbered_parent "pack$width"
+  for style in uniform qualifiers; do
+    fit_numbered "$width" "pack$width-$style" 2 1730 --packed "${np[@]}" --schedule "$style"
+  done
+done
+numbered_parent pack128
+fit_numbered 128 pack128-boundaries 2 1730 --packed "${np[@]}" --schedule boundaries
+fit_numbered 32 local32 2 1729 --context
+fit_numbered 128 local128 2 1729 --context
+numbered_parent local128
+for style in uniform qualifiers; do
+  fit_numbered 128 "local128-$style" 2 1730 --context "${np[@]}" --schedule "$style"
+done
+numbered_parent local128-qualifiers
+for style in uniform qualifiers; do
+  fit_numbered 128 "local128b-$style" 3 1731 --context "${np[@]}" --schedule "$style"
+done
+for name in pack128 local128; do
+  numbered_parent "$name"
+  "${usc[@]}" update-lists "${coord[@]}" "${lp[@]}" "${np[@]}" \
+    --epochs 2 --seed 1729 --reward-weight 0.1 --out "$OUT/$name-update"
+  upd+=(--updates "$OUT/$name-update/report.json" "$(file_pin "$OUT/$name-update/report.json")")
+done
+numbered_parent pack128-qualifiers
+"${usc[@]}" prove-list-strategies "${scoped[@]}" "${lp[@]}" "${np[@]}" --out "$OUT/list-proofs"
+proofs=("$OUT/list-proofs" "$(file_pin "$OUT/list-proofs/receipt.json")")
+"${usc[@]}" learn-list-strategies "${scoped[@]}" "${lp[@]}" "${np[@]}" \
+  --evidence "${proofs[0]}" --evidence-sha256 "${proofs[1]}" --out "$OUT/list-policy"
+"${usc[@]}" evaluate-lists "${scoped[@]}" "${lp[@]}" "${entry[@]}" "${upd[@]}" \
+  --proof-policy "${proofs[@]}" "$OUT/list-policy/policy.json" "$(file_pin "$OUT/list-policy/policy.json")" \
+  --out "$OUT/list-eval"
+```
+
+Each eligible example must have every block linked to one section, with
+ordered, nonoverlapping character and byte ranges. The terms retain the
+prefix, cue, polarity, condition or exception marker, ordered operands,
+punctuation and every candidate template. Word runs and item bodies are
+copied using the current input alone. `--packed` makes the space rule
+reversible and gives the field separators ordinal names. `--context` also
+distinguishes a comma before a modal verb and certain final words of a
+lead. These transformations have an exact inverse. Neither needs the
+expected answer. The rule control and the grammar search do get a
+deterministic parse. They measure a different capability.
+
+The model ranking uses both directions on validation first. Resolve ties
+with the least accurate stratum, source binding, cycle counts, then fewer
+parameters. Raw per-token losses depend on the alphabet. Reopen every
+checkpoint and replay all validation predictions before writing
+`lock.json`. Only then measure the canary and holdout. The grammar search
+scores representable alternatives including the stop token and records
+every exclusion. A singleton, a tie or an unsupported input abstains.
+A rule control can share a successful proof only with an identical
+source-bound term. Failed guesses never acquire the control's score.
+
+Consume only locally generated caches. The proof policy learns on a
+training-only sample with two proofs of the same theorem per exact
+two-way emission. `learn-list-strategies` rechecks the imported library,
+model, submitted source, predictions, exact proof bytes and the ordered
+role readback. The evaluator reproduces the policy and uses its preferred
+proof. The policy never changes which clauses are accepted. See
+[measured results](../TRAINING_HISTORY.md#numbered-clause-decoder).
+
 ## Explicit cache transport profile
 
 The explicit cache transport profile is installed with the same source bytes tested in immutable private candidate copies. The [candidate qualification](../../../../../workspace/test-logs/federal-corpus-audits/coordinate-cache-20261020-01/candidate-validation-retry/qualification.json) records **36 passed cases / 108 passed phases** and 75 hash-checked sealed files, with original source/native/storage release. Its receipt remains explicitly candidate-only: installation binds those tested byte identities, without claiming a separate runtime test of the installed checkout. The earlier 31-case qualification below covers the supplied-text inventory and replay API.

@@ -6,6 +6,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Numbered clause training](docs/TRAINING_HISTORY.md#numbered-clause-decoder)
+compares a small local decoder with constrained and rule controls.
+See the separate proof policy and exception results before using the scores.
+
 [Numbered clause graphs](docs/guides/uscode_source_coordinates.md#source-graphs-for-numbered-clauses)
 join scoped term readings, source selectors and checked Lean templates.
 Alternate punctuation is a separate archive query.

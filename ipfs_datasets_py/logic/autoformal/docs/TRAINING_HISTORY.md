@@ -1,5 +1,87 @@
 # Training and experiment history
 
+## Numbered clause decoder
+
+The [release commands](guides/uscode_source_coordinates.md#training-and-checking-numbered-clauses)
+use the 35,347 flat lists with alternatives. One example contains the full
+ordered text of a list and one typed Lean term with all of its alternatives.
+There were 17,916 training, 1,346 validation, 780 canary and 702 holdout
+examples. We kept 11,043 unbound, 1,512 overlapping, 737 redundant and
+1,311 exposed cases outside those folds. An example counts once even if
+several alternatives or proofs apply.
+
+| Local decoder | Exact in both directions on validation | Conditions of 42 | Exceptions of 5 |
+| --- | ---: | ---: | ---: |
+| Width 8 | 0 | 0 | 0 |
+| Width 32 | 474 | 0 | 0 |
+| Width 32 with reversible packing | 680 | 0 | 0 |
+| Continued with the same spelling | 781 | 0 | 0 |
+| Width 64 with packing | 1,022 | 0 | 0 |
+| Continued, uniform | 1,066 | 0 | 0 |
+| Continued, more qualifiers | 1,049 | 14 | 3 |
+| Width 128 with packing | 1,136 | 12 | 0 |
+| Continued, uniform | 1,163 | 14 | 0 |
+| Continued, more qualifiers | 1,156 | 24 | 3 |
+| Continued, more boundary cases | 1,151 | 11 | 3 |
+| Width 32 with local context | 646 | 0 | 0 |
+| Width 128 with local context | 1,185 | 23 | 0 |
+| Continued, uniform | 1,223 | 31 | 0 |
+| Continued, more qualifiers | 1,211 | 31 | 3 |
+| From the qualifier continuation, uniform | **1,269** | 32 | 2 |
+| From the qualifier continuation, more qualifiers | 1,252 | 30 | 3 |
+
+These are hidden widths of the local paired copy model, separate from
+the historical latent profiles. An early packing trial failed on an
+attached field. The alphabet now represents that boundary explicitly.
+Local punctuation and word context helped at width 128 and hurt at 32.
+All 17 no-copy and zero-head controls had zero exact pairs. The selected
+627,026 parameter checkpoint combined a qualifier-heavy pass with three
+uniform continuation epochs per stage.
+
+The contrast experiment kept 2,950 of 3,583 training examples with two
+separating witnesses for the chosen syntax. The other 633 still contributed
+to reconstruction. In each arm the parent already ranked all 11,800
+directional comparisons correctly. Adding expected reward raised the
+mean training preference from 0.9486 to 0.9782 with packing and 0.9473
+to 0.9760 with local context. The matched, reward and equal weight
+midpoint models got 1,138 / 1,137 / 1,136 and 1,194 / 1,196 / 1,192
+exact validation pairs respectively. This did not establish a consistent
+reconstruction benefit. The selected model used no preference update.
+
+We sampled 16 training lists per family from the packed qualifier model
+before observing predictions. Exactly 34 of 64 passed both directions
+and the independent argument readback. The proof length policy made 34
+updates after 173 empty axiom reports. It increased the probability of
+a 33-byte reuse proof from 0.5 to 0.7647 over a 125-byte proof by
+directions for the same statement. The other 30 received no proof reward.
+Each of the first two probes failed the axiom policy on 26 of 63
+reports. After explicit operand selection, the corrected probe checked
+all 63 declarations with empty dependencies. The cache replays that
+corrected form and keeps the original training attempts.
+
+All 23 validation results replayed before locking the winner. The scores
+below are exact pairs with the two free direction scores given separately.
+The constrained arm ranks source grammar alternatives. Its vocabulary
+excluded some choices for 11 validation, five canary and eight holdout
+inputs. These inputs stayed in the denominators.
+
+| Split | Free to Lean | Free to text | Free both | Constrained both | Rule both |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Validation, 1,346 | 1,298 | 1,289 | 1,269 | 1,345 | 1,346 |
+| Canary, 780 | 747 | 748 | 731 | 780 | 780 |
+| Holdout, 702 | 666 | 673 | 653 | 700 | 702 |
+
+Holdout teacher-forced losses were 0.02104 and 0.03028 nats per token
+respectively. The two free round trips beginning from text and from
+Lean recovered 654 and 653 originals. Free generation recovered both
+directions for 20 of 26 conditions and 2 of 10 exceptions. The constrained
+arm recovered 26 and 9. All 2,828 distinct terms across the three arms and
+splits had matching argument readbacks. Lean produced 11,315 empty axiom
+reports. A free prediction can only share a proof if it matches the term
+and its source. The rule arm reconstructs its own grammar. Opaque words,
+identity of predicates and legal scope still require assumptions.
+Keep the opened holdout for reporting only.
+
 ## Conditional clause decoder
 
 The [release CLI](guides/uscode_source_coordinates.md#joint-scope-and-modality)

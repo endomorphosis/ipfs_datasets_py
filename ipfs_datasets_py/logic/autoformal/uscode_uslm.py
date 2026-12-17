@@ -1786,25 +1786,37 @@ def list_structure(ctx, outline, material):
         return gap("mixed_child_levels")
     if len(kids) > 64:
         return gap("arity_bound")
-    marker = re.search(r"([;,]?) (and|or)$", all_rows[-2]["text"])
+    join, parsed = list_boundaries([r["text"] for r in all_rows])
+    if parsed is None:
+        return gap(join)
+    parts = [{"block": r["block"], "node": r["node"], "sha256": r["sha256"],
+              "begin": [r["char"],r["utf8"]], "stop": [len(stem),len(stem.encode())], "suffix":suffix}
+             for r,(stem,suffix) in zip(all_rows,parsed,strict=True)]
+    return {**item, "status": "coordinated", "connective": join, "pieces": parts}
+
+
+def list_boundaries(texts):
+    """Shared surface boundaries for the USLM scan and the independent rule baseline."""
+    require(3 <= len(texts) <= 65 and all(type(t) is str and t for t in texts), "invalid list surface")
+    def gap(reason):
+        return reason, None
+    n = len(texts)-1
+    marker = re.search(r"([;,]?) (and|or)$", texts[-2])
     if not marker:
         return gap("no_final_connective")
-    if row["text"][-1] not in "—:-" or not all_rows[-1]["text"].endswith("."):
+    if texts[0][-1] not in "—:-" or not texts[-1].endswith("."):
         return gap("open_list")
     delimiter, join = marker.groups()
-    if len(kids) > 2 and not delimiter:
+    if n > 2 and not delimiter:
         return gap("missing_separator")
     parts = []
-    for j, r in enumerate(all_rows):
-        s = r["text"]
-        ending = (s[-1] if j == 0 else "." if j == len(kids)
-                  else marker[0] if j == len(kids)-1 else delimiter)
+    for j, s in enumerate(texts):
+        ending = (s[-1] if j == 0 else "." if j == n
+                  else marker[0] if j == n-1 else delimiter)
         if not s.endswith(ending):
             return gap("inconsistent_separator")
         stem = s[:-len(ending)].rstrip()
         if not stem or stem.endswith((";", ",", "—")):
             return gap("open_component")
-        parts.append({"block": r["block"], "node": r["node"], "sha256": r["sha256"],
-                      "begin": [r["char"], r["utf8"]], "stop": [len(stem), len(stem.encode())],
-                      "suffix": s[len(stem):]})
-    return {**item, "status": "coordinated", "connective": join, "pieces": parts}
+        parts.append((stem,s[len(stem):]))
+    return join, parts

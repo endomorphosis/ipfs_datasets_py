@@ -453,7 +453,24 @@ def release_main(argv: list[str]) -> int:
         qaudit.add_argument("--"+name, type=Path, required=True)
     qaudit.add_argument("--pairs-sha256", required=True)
     qfit.add_argument("--schedule", choices=("once", "uniform", "punctuation"), default="once")
-    for command in (dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit):
+    lpairs = commands.add_parser("list-pairs",help="prepare source-isolated targets from Lean numbered readback")
+    for name in ("lists","coordinated","crosswalk"):
+        lpairs.add_argument("--"+name,type=Path,required=True)
+        lpairs.add_argument("--"+name+"-sha256",required=True)
+    lfit = commands.add_parser("fit-lists",help="train a local bidirectional numbered clause decoder")
+    lfit.add_argument("--pairs",type=Path,required=True)
+    lfit.add_argument("--pairs-sha256",required=True)
+    lfit.add_argument("--parent-report",type=Path)
+    lfit.add_argument("--parent-sha256")
+    lcode = lfit.add_mutually_exclusive_group()
+    lcode.add_argument("--packed",action="store_true",default=False)
+    lcode.add_argument("--context",dest="packed",action="store_const",const="context",
+                       help="reversible local spelling of commas and introduction-final words")
+    lfit.add_argument("--hidden",type=int,default=8)
+    lfit.add_argument("--epochs",type=int,default=3)
+    lfit.add_argument("--seed",type=int,default=1729)
+    lfit.add_argument("--schedule",choices=("once","uniform","qualifiers","boundaries"),default="once")
+    for command in (dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit):
         command.add_argument("--corpus", type=Path, required=True)
         command.add_argument("--source-census", type=Path, required=True)
         command.add_argument("--source-sha256", required=True)
@@ -591,6 +608,45 @@ def release_main(argv: list[str]) -> int:
     for name in ("graphs", "list-graphs"):
         uses.add_argument("--"+name,type=Path,required=True)
         uses.add_argument("--"+name+"-sha256",required=True)
+    def list_model_options(cmd):
+        coordinated_inputs(cmd,compiled=True)
+        for name in ("pairs","corpus","source-census","partitions"):
+            cmd.add_argument("--"+name,type=Path,required=True)
+        for name in ("pairs","source","partitions"):
+            cmd.add_argument("--"+name+"-sha256",required=True)
+    def numbered_options():
+        data = coordinated_options()
+        for name in ("inventory","crosswalk","navigation"):
+            data.pop(name)
+        return dict(**data,coordinated=args.coordinated,coordinated_sha256=args.coordinated_sha256)
+    lst_update = commands.add_parser("update-lists",help="apply matched checked list contrast rewards")
+    list_model_options(lst_update)
+    lst_update.add_argument("--parent-report",type=Path,required=True)
+    lst_update.add_argument("--parent-sha256",required=True)
+    lst_update.add_argument("--epochs",type=int,default=2)
+    lst_update.add_argument("--seed",type=int,default=1729)
+    lst_update.add_argument("--reward-weight",type=float,default=0.1)
+    def scoped_inputs(cmd):
+        list_model_options(cmd)
+        for field in ("graphs","list-graphs","scoped"):
+            cmd.add_argument("--"+field,type=Path,required=True)
+            cmd.add_argument("--"+field+"-sha256",required=True)
+    def scoped_options():
+        return {**coordinated_options(),**{key:getattr(args,key) for name in
+              ("coordinated","scoped","graphs","list_graphs") for key in (name,name+"_sha256")}}
+    leval = commands.add_parser("evaluate-lists",help="check frozen ordered terms, roles and alternatives")
+    scoped_inputs(leval)
+    leval.add_argument("--entry",nargs=2,action="append",required=True,metavar=("REPORT","SHA256"))
+    leval.add_argument("--updates",nargs=2,action="append",default=[],metavar=("REPORT","SHA256"))
+    for name in ("prove-list-strategies","learn-list-strategies"):
+        cmd = commands.add_parser(name,help="check or reuse ordered proof bodies on training examples")
+        scoped_inputs(cmd)
+        cmd.add_argument("--parent-report",type=Path,required=True)
+        cmd.add_argument("--parent-sha256",required=True)
+        if name=="learn-list-strategies":
+            cmd.add_argument("--evidence",type=Path,required=True)
+            cmd.add_argument("--evidence-sha256",required=True)
+    leval.add_argument("--proof-policy",nargs=4,metavar=("CACHE","CACHE_SHA256","POLICY","POLICY_SHA256"))
     args = parser.parse_args(argv)
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
@@ -841,9 +897,10 @@ def release_main(argv: list[str]) -> int:
                      "selected": result["selected"], "axioms": result["axiom_reports"],
                      "compiled": {k: r["compiled"] for k, r in result["results"].items()}}))
                 return 0 if result["passed"] else 1
-        if args.command in ("definition-pairs", "fit-definitions", "clause-pairs", "fit-clauses", "clause-runs"):
+        if args.command in ("definition-pairs", "fit-definitions", "clause-pairs", "fit-clauses", "clause-runs",
+                            "list-pairs", "fit-lists"):
             from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
-            prepare = args.command in ("definition-pairs", "clause-pairs", "clause-runs")
+            prepare = args.command in ("definition-pairs", "clause-pairs", "clause-runs", "list-pairs")
             with acquire_resource_lease(ResourceLane.VALIDATION if prepare else ResourceLane.TRAINER,
                     cpu_slots=1, memory_mb=4800, child_process_slots=0, timeout=180):
                 _, partitions = uslm.reopen_partitions(args.corpus, args.source_census, args.partitions,
@@ -854,6 +911,11 @@ def release_main(argv: list[str]) -> int:
                     args.out.mkdir(parents=True, exist_ok=False)
                     (args.out/"report.json").write_bytes(uslm.wire(check))
                     print(json.dumps({"sha256": uslm.file_sha(args.out/"report.json"), "screened": check["screened"]}))
+                elif args.command == "list-pairs":
+                    result = pairs.prepare_list_pairs(args.lists,args.coordinated,partitions=partitions,
+                         lists_sha256=args.lists_sha256,coordinated_sha256=args.coordinated_sha256,
+                         crosswalk=args.crosswalk,crosswalk_sha256=args.crosswalk_sha256,out=args.out)
+                    print(json.dumps({"sha256": uslm.file_sha(args.out/"manifest.json"),"counts":result["counts"]}))
                 elif args.command == "clause-pairs":
                     result = pairs.prepare_clause_pairs(args.qualifiers, args.qualified, partitions=partitions,
                           qualifiers_sha256=args.qualifiers_sha256, qualified_sha256=args.qualified_sha256, out=args.out)
@@ -866,12 +928,14 @@ def release_main(argv: list[str]) -> int:
                 else:
                     import torch
                     torch.set_num_threads(1)
-                    fit = pairs.train_clause_model if args.command == "fit-clauses" else pairs.train_definition_model
+                    fit = {"fit-clauses":pairs.train_clause_model, "fit-definitions":pairs.train_definition_model,
+                           "fit-lists":pairs.train_list_model}[args.command]
                     result = fit(args.pairs, manifest_sha256=args.pairs_sha256,
                          partitions=partitions, out=args.out, hidden=args.hidden, epochs=args.epochs, seed=args.seed,
                          parent_report=args.parent_report, parent_sha256=args.parent_sha256,
                          schedule=args.schedule, **({"alphabet_check": args.alphabet_check,
-                         "alphabet_sha256": args.alphabet_sha256} if args.command == "fit-clauses" else {}))
+                         "alphabet_sha256": args.alphabet_sha256} if args.command == "fit-clauses" else
+                         {"packed":args.packed} if args.command=="fit-lists" else {}))
                     print(json.dumps({"sha256": uslm.file_sha(args.out/"report.json"),
                           "validation": result["arms"]["validation"]["counts"], "seconds": result["total_seconds"]}))
                 return 0
@@ -1081,6 +1145,60 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"counts":result["counts"],
                         "passed":result["passed"],"axiom_reports":result["axiom_reports"]}))
                 return int(not result["passed"])
+        if args.command=="update-lists":
+            from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+            with acquire_resource_lease(ResourceLane.TRAINER,cpu_slots=1,memory_mb=8300,
+                                        child_process_slots=1,timeout=180):
+                import torch
+                torch.set_num_threads(1)
+                _,partitions = uslm.reopen_partitions(args.corpus,args.source_census,args.partitions,
+                        inventory_sha256=args.source_sha256,partition_sha256=args.partitions_sha256)
+                result = feedback.train_list_updates(args.pairs,manifest_sha256=args.pairs_sha256,
+                    partitions=partitions,parent_report=args.parent_report,parent_sha256=args.parent_sha256,
+                    epochs=args.epochs,seed=args.seed,reward_weight=args.reward_weight,out=args.out,**numbered_options())
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"report.json"),"seconds":result["seconds"],
+                       "comparisons":result["comparisons"],"both_exact":{k:v["validation"]["counts"]["both_exact"]
+                       for k,v in result["arms"].items()}}))
+            return 0
+        if args.command=="evaluate-lists":
+            from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=13800,
+                                        child_process_slots=2,timeout=180):
+                import torch
+                torch.set_num_threads(1)
+                _,partitions = uslm.reopen_partitions(args.corpus,args.source_census,args.partitions,
+                        inventory_sha256=args.source_sha256,partition_sha256=args.partitions_sha256)
+                result = pairs.evaluate_list_models(args.pairs,manifest_sha256=args.pairs_sha256,
+                        partitions=partitions,models=[(Path(p),pin) for p,pin in args.entry],
+                        updates=[(Path(p),pin) for p,pin in args.updates],proof_policy=args.proof_policy,
+                        out=args.out,**scoped_options())
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"report.json"),"passed":result["passed"],
+                       "selected":result["selected"],"axiom_reports":result["axiom_reports"],
+                       "both":{n:r["counts"]["both_exact"] for n,r in result["results"].items()}}))
+                return int(not result["passed"])
+        if args.command in ("prove-list-strategies","learn-list-strategies"):
+            from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+            prove = args.command=="prove-list-strategies"
+            lane = ResourceLane.HAMMER_LEAN if prove else ResourceLane.TRAINER
+            with acquire_resource_lease(lane,cpu_slots=2 if prove else 1,memory_mb=12800,
+                                        child_process_slots=2 if prove else 0,timeout=240):
+                import torch
+                torch.set_num_threads(1)
+                _,partitions = uslm.reopen_partitions(args.corpus,args.source_census,args.partitions,
+                        inventory_sha256=args.source_sha256,partition_sha256=args.partitions_sha256)
+                inputs = dict(manifest_sha256=args.pairs_sha256,partitions=partitions,
+                              parent_report=args.parent_report,parent_sha256=args.parent_sha256,out=args.out,
+                              **scoped_options())
+                if prove:
+                    result = feedback.prove_list_strategies(args.pairs,**inputs)
+                    print(json.dumps({"sha256":uslm.file_sha(args.out/"receipt.json"),"passed":result["passed"],
+                          "eligible":result["eligible"],"axiom_reports":result["axiom_reports"]}))
+                    return int(not result["passed"])
+                result = feedback.learn_list_strategies(args.pairs,evidence=args.evidence,
+                                evidence_sha256=args.evidence_sha256,**inputs)
+                print(json.dumps({"sha256":uslm.file_sha(args.out/"policy.json"),"updates":result["updates"],
+                                  "preferred":result["preferred"],"after":result["after"]}))
+                return 0
     raise ValueError("unknown release command")
 
 

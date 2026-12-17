@@ -2,6 +2,13 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_roundtrip.evaluate_list_models` reopens the local scoped proofs
+and binds [ordered terms](guides/uscode_source_coordinates.md#training-and-checking-numbered-clauses)
+to the original choices and argument slots. The shared paired decoder
+learns two directions. `uscode_proof_feedback` keeps contrasts between
+syntactic choices separate from policy updates on proof length. Only
+two checked proofs of the same statement can share a length comparison.
+
 `uscode_definitions.prove_scoped_uses` reconnects single and numbered
 definitions to their original templates. The [two comparisons](guides/uscode_source_coordinates.md#scoped-comparisons-and-rule-applications)
 in `legal_relational_contrast.definition_responses` vary only the identity

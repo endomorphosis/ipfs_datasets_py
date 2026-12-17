@@ -2,6 +2,14 @@
 
 ## USLM 119-102
 
+The [numbered decoder](TRAINING_HISTORY.md#numbered-clause-decoder)
+replayed 23 validation candidates and froze a local width-128 model.
+Exact holdout pairs were 653/702 free, 700 constrained and 702 using the
+rule control. Only 2 of 10 exceptions survived both free directions.
+The 2,828 distinct checked terms include successful controls. Every
+one of the 11,315 axiom reports was empty. The preferred proof reuses
+the same checked result and never selects an interpretation.
+
 [Scoped comparisons](guides/uscode_source_coordinates.md#scoped-comparisons-and-rule-applications)
 retain 669 reading pairs in two predicate mappings. All have a compatible
 case and 654 have a conditional conflict. The 1,936 additional term

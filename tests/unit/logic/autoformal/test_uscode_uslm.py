@@ -252,3 +252,14 @@ def test_list_nodes_order_and_punctuation(tmp_path):
     ]:
         bad = _outline(tmp_path, doc(change))
         assert bad["status"] == "open" and not bad["pieces"] and bad["gap"] == gap
+
+
+def test_surface_coordination_keeps_every_byte_or_abstains():
+    lead = "A buyer may act —"
+    assert u.list_boundaries([lead,"fruït or","vegetable."])==(
+            "or",[("A buyer may act"," —"),("fruït"," or"),("vegetable",".")])
+    assert u.list_boundaries([lead,"one;","two or","three."])==("missing_separator",None)
+    assert u.list_boundaries([lead,"one;","two, and","three."])==("inconsistent_separator",None)
+    for seq in ([lead,"last."],[lead,"","last."],[lead]+["one;"]*64+["last."]):
+        with pytest.raises(ValueError):
+            u.list_boundaries(seq)
