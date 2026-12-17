@@ -206,10 +206,25 @@ def publish_referenced_artifact(
     *parents, name = _artifact_parts(relative_path)
     _need(name != RECEIPT_NAME, "coordinator receipt cannot be published as a referenced artifact")
     with _publication_root(directory, sealing=False) as root_fd:
+        root_identity = os.fstat(root_fd)
         _need(not _entry_exists(root_fd, RECEIPT_NAME), "artifact published after the coordinator receipt")
         with _artifact_directory(root_fd, parents, create=True) as parent_fd:
+            parent_identity = os.fstat(parent_fd)
             _need(not _entry_exists(parent_fd, name), "referenced artifact path already exists")
-            _publish_immutable_bytes(parent_fd, name, payload, exists_message="referenced artifact path already exists")
+
+            def check_location():
+                message = "release directory changed before artifact published"
+                try:
+                    with _artifact_directory(root_fd, parents) as current_fd:
+                        current_parent = os.fstat(current_fd)
+                    root_matches = _entry_matches(None, directory, root_identity)
+                except (OSError, ReleaseCoordinatorError) as error:
+                    raise ReleaseCoordinatorError(message) from error
+                _need(root_matches and os.path.samestat(current_parent, parent_identity), message)
+
+            _publish_immutable_bytes(parent_fd, name, payload,
+                                     exists_message="referenced artifact path already exists",
+                                     check_references=check_location)
     return {
         "relative_path": relative_path,
         "sha256": hashlib.sha256(payload).hexdigest(),

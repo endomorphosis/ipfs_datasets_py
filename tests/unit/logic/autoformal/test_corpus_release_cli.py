@@ -1716,6 +1716,57 @@ def test_local_coordinator_does_not_confirm_a_replaced_publication(tmp_path, mon
     assert not list(path.parent.glob(".release-*"))
 
 
+@pytest.mark.parametrize("change", ("root", "ancestor"))
+@pytest.mark.parametrize("boundary", ("stage-sync", "published-sync"))
+def test_local_coordinator_refuses_publication_in_a_displaced_directory(
+        tmp_path, monkeypatch, change, boundary):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    root = tmp_path / "release"
+    root.mkdir()
+    relative = "packet/spans/payload"
+    path = root / relative
+    moving = root if change == "root" else root / "packet"
+    displaced = tmp_path / "displaced"
+    displaced_artifact = displaced / path.relative_to(moving)
+    keep = path.with_name("retained-by-successor")
+    original_fsync = os.fsync
+    moved = False
+
+    def replace_directory_after_sync(descriptor):
+        nonlocal moved
+        original_fsync(descriptor)
+        identity = os.fstat(descriptor)
+        if moved:
+            return
+        if boundary == "stage-sync":
+            selected = stat.S_ISREG(identity.st_mode)
+        else:
+            selected = path.is_file() and os.path.samestat(identity, path.parent.stat())
+        if selected:
+            moving.rename(displaced)
+            path.parent.mkdir(parents=True)
+            keep.write_bytes(b"successor data")
+            moved = True
+
+    publish = partial(release.publish_referenced_artifact, root, relative, b"payload", "candidate")
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", replace_directory_after_sync)
+        with pytest.raises(release.ReleaseCoordinatorError, match="directory changed before artifact published"):
+            publish()
+    assert moved
+    assert not path.exists()
+    assert not displaced_artifact.exists()
+    assert keep.read_bytes() == b"successor data"
+    assert not list(tmp_path.rglob(".release-*"))
+
+    reference = publish()
+    assert reference["published"] is True
+    assert path.read_bytes() == b"payload"
+    receipt = release.seal_coordinator_receipt(root, [reference])
+    assert receipt["artifacts"][0]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def test_local_coordinator_rejects_oversized_replacement_without_unbounded_read(tmp_path, monkeypatch):
     release, path, publish = _local_coordinator_publication(tmp_path, "receipt")
     artifact = tmp_path / "payload"

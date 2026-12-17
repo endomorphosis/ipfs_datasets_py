@@ -5140,6 +5140,12 @@ a list entry cannot change the sealed population. If an ownership
 check fails during rollback, the original failure stays visible and
 the cleanup error is recorded alongside it.
 
+The artifact writer checks that the named release root and resolved
+artifact directory still match the held directories before linking and
+after directory sync. A directory move refuses publication and rolls
+back the writer's own entries. The replacement directory is preserved,
+and a later retry can publish at the intended path.
+
 The staging writer checks protected legacy files before writing candidate artifacts. The local coordinator verifies staged bytes and publishes each artifact and receipt atomically without replacement. The explicit viewer canary checks five pinned metadata files and every declared default Parquet member at the selected immutable revision. Datasets commit `be6cab89068d12ae80c744fb42dbe4d69d79a7ba` passed 269 offline software cases and was published through normal fast-forwards with its parent pins. [Qualification](/tmp/LIR21-Guide587-code-only-parent-pins/actual-current-exact-candidate-269-offline-tests.json) · [Code publication](/tmp/LIR21-Guide587-code-only-parent-pins/actual-LIR21-code-only-normal-FF-publication.json)
 
 The opt-in V4 coordinator check binds the independently verified original-owner receipt to the exact reproduced law package and selected revision. A separate suite on Datasets commit `f345754ddc0927cfb07306c744099a74de73deaa` passed 26 offline cases using a modeled readback verifier. This change was also published through normal fast-forwards with its parent pins. [Qualification](/tmp/LIR21-law-viewer-join-code-only-parent-pins/actual-current-exact-law-viewer-join-26-offline-tests.json) · [Code publication](/tmp/LIR21-law-viewer-join-code-only-parent-pins/actual-LIR21-law-viewer-join-code-only-normal-FF-publication.json)
