@@ -3497,6 +3497,45 @@ def _poisoning_defense_failures(
     )
 
 
+def _external_benchmark_accepted_evidence_is_complete(row: Mapping[str, Any]) -> bool:
+    """Check that a produced acceptance agrees with its proof and semantic evidence."""
+
+    detail, scores = row.get("detail"), row.get("scores")
+    if not isinstance(detail, Mapping) or not isinstance(scores, Mapping):
+        return False
+    for name in ("proof_obligations", "semantic_equivalence"):
+        score = scores.get(name)
+        if type(score) not in (int, float) or score != 1.0:
+            return False
+
+    proof, semantic = detail.get("proof_obligations"), detail.get("semantic_equivalence")
+    if not isinstance(proof, Mapping) or not isinstance(semantic, Mapping):
+        return False
+    required = proof.get("required")
+    if (
+        not isinstance(required, list)
+        or any(type(identifier) is not str or not identifier.strip() for identifier in required)
+        or len(set(required)) != len(required)
+        or proof.get("matched") != required
+        or proof.get("missing") != []
+        or proof.get("conflicting", []) != []
+    ):
+        return False
+
+    if semantic.get("available") is False:
+        return semantic == {"available": False, "reason": "reference_ir_absent"}
+    measured = semantic.get("scores")
+    return (
+        semantic.get("complete") is True
+        and semantic.get("missing_metrics") == []
+        and isinstance(measured, Mapping)
+        and all(
+            type(score) in (int, float) and score == 1.0
+            for score in map(measured.get, SEMANTIC_EQUIVALENCE_REQUIRED_METRICS)
+        )
+    )
+
+
 def _external_benchmark_packet_totals(value: Any) -> tuple[int, int, list[str]] | None:
     """Count only distinct packet results with coherent producer dispositions."""
 
@@ -3519,11 +3558,7 @@ def _external_benchmark_packet_totals(value: Any) -> tuple[int, int, list[str]] 
             or accepted == bool(reasons)
         ):
             return None
-        detail = row.get("detail")
-        semantic = detail.get("semantic_equivalence") if isinstance(detail, Mapping) else None
-        if accepted and isinstance(semantic, Mapping) and (
-            semantic.get("complete") is False or semantic.get("missing_metrics")
-        ):
+        if accepted and not _external_benchmark_accepted_evidence_is_complete(row):
             return None
         packet_ids.add(packet_id)
         if not accepted:

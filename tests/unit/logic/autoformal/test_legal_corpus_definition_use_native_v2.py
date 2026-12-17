@@ -6177,6 +6177,89 @@ def test_source_bound_physical_modal_replays_authored_packet_without_authority(
         source_bound_physical_modal_native_case, synthetic_compiler, monkeypatch, tmp_path)
 
 
+def _selected_modal_request(operands, options):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_preservation_kernel_requests_v2 as planner,
+    )
+    from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
+
+    entry, = [row for row in operands[0].to_dict()["theorem_bindings"]
+              if row["binding"].get("pointwise_modal_congruence_premise_required") is True]
+    _, request = planner.prepare_reviewed_physical_whole_norm_kernel_request_v2(
+        *operands, expected_theorem=entry["theorem"], expected_unit_id=entry["binding"]["unit_id"],
+        bounds=ExecutionBounds(), **options)
+    return request
+
+
+def _check_authored_modal_request_correlation(operands, options, receipt, opened, packet):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.logic.ir_core.protocols import BackendRequest
+
+    # Reuse the real signed planner and the original synthetic build receipt.
+    # Exercise exact correlation separately from live issuance and sealing.
+    request = _selected_modal_request(operands, options)
+    wire = native._physical_whole_norm_request_wire(request, request.digest)
+    planned, _ = release._replay_source_bound_modal_request(wire, *operands, **options)
+    assert planned == request.to_dict()
+    changed = request.to_dict()
+    payload = changed["payload"]
+    payload["proposition_source"] = "True"
+    payload["context"]["proposition_utf8_sha256"] = sha(b"True")
+    payload["context_sha256"] = sha(canonical(payload["context"]))
+    invented = BackendRequest.from_dict(changed)
+    other_wire = native._physical_whole_norm_request_wire(invented, invented.digest)
+    with pytest.raises(ValueError, match="differs from current signed physical replay"):
+        release._replay_source_bound_modal_request(other_wire, *operands, **options)
+    with pytest.raises(ValueError, match="differs from its independent digest"):
+        release._replay_source_bound_modal_request((request.digest, other_wire[1]), *operands, **options)
+
+    manifest = operands[0].to_dict()
+    artifact_pins = {name: sha(raw) for name, raw in packet if name.startswith("compiled/")}
+    coverage = release._reviewed_native_whole_project_coverage(
+        planned["payload"]["project"], opened, receipt, artifact_pins, receipt["formal_assumptions"])
+    compiled = {**coverage, **{
+        key: options[f"expected_{key}"] for key in (
+            "physical_request_sha256", "realization_sha256", "preservation_sha256",
+            "graph_sha256", "admission_sha256")
+    }, "physical_context_sha256": manifest["physical_context_sha256"],
+        "definition_application_obligations": opened["definition_application_obligations"],
+        "source_definition_premise_all_times": True,
+        "pointwise_modal_congruence_premise_required": True}
+    fields = release._source_bound_modal_request_fields(planned, compiled, opened)
+    assert fields["declaration"] == request.declaration_id
+    assert fields["proposition_utf8_sha256"] == sha(planned["payload"]["proposition_source"].encode())
+    assert fields["compiled_declaration_artifact"]["sha256"] == artifact_pins[
+        fields["compiled_declaration_artifact"]["path"]]
+    assert "native_execution_authenticated" not in fields
+    assert opened["native_execution_authenticated"] is False
+
+    theorem = request.declaration_id
+    source_path = planned["payload"]["context"]["source_path"]
+    foreign_units = deepcopy(opened["units"])
+    unit_id = fields["unit"]["unit_id"]
+    next(row for row in foreign_units if row["unit_id"] == unit_id)["complete_ir_sha256"] = "0" * 64
+    bad_coverage = (
+        ({"physical_context_sha256": "0" * 64}, "checked source component"),
+        ({"pointwise_modal_congruence_premise_required": False}, "premise profile"),
+        ({"executed_source_sha256": {**coverage["executed_source_sha256"], source_path: "0" * 64}},
+         "executed source closure"),
+        ({"obligations": [{"declaration": theorem, "axiom_dependencies": ["unapproved"]}]},
+         "one exact checked modal declaration"),
+        ({"obligations": coverage["obligations"] + [{"declaration": theorem, "axiom_dependencies": []}]},
+         "one exact checked modal declaration"),
+        ({"compiled_artifacts": [row for row in coverage["compiled_artifacts"]
+                                 if row != fields["compiled_declaration_artifact"]]},
+         "requires its exact compiled artifact"),
+    )
+    for changes, reason in bad_coverage:
+        with pytest.raises(ValueError, match=reason):
+            release._source_bound_modal_request_fields(planned, {**compiled, **changes}, opened)
+    with pytest.raises(ValueError, match="exact checked unit"):
+        release._source_bound_modal_request_fields(planned, compiled, {**opened, "units": foreign_units})
+    with pytest.raises(ValueError, match="executed source closure"):
+        release._source_bound_modal_request_fields(planned, compiled, {**opened, "module_imports": {}})
+
+
 def _check_source_bound_physical_authored_packet(case, synthetic_compiler, monkeypatch, tmp_path):
     operands, options = case
     preparation = operands[0]
@@ -6235,6 +6318,8 @@ def _check_source_bound_physical_authored_packet(case, synthetic_compiler, monke
                  "original_admitted_parent_custody_authenticated", "release_ready", "Lean_admitted"):
         assert result[flag] is False
     assert all(value is False for value in result["authority"].values())
+    if modal:
+        _check_authored_modal_request_correlation(operands, options, receipt, result, packet)
 
     altered_fields = {key: value for key, value in receipt.items() if key not in {"record_cid", "cid_scope"}}
     alternate_history = sha(b"another source history")
@@ -6445,6 +6530,9 @@ def _check_reviewed_source_bound_physical_installed_lean_binds_original_packet(
     with pytest.raises(ValueError, match="live success handle was not issued by this process and native thread"):
         release.observe_reviewed_source_bound_native_component_v1(handle, packet, *operands,
             **receipt_options, **source_only)
+    if modal:
+        planned = _selected_modal_request(operands, options)
+        receipt_options.update(modal_planned_request=planned, expected_modal_request_sha256=planned.digest)
     result = release.observe_reviewed_source_bound_native_component_v1(
         handle, packet, *operands, **receipt_options, **options)
 
@@ -6461,6 +6549,16 @@ def _check_reviewed_source_bound_physical_installed_lean_binds_original_packet(
         assert checked["definition_application_profile"] == options["definition_application_profile"]
         assert checked["source_definition_premise_all_times"] is True
         assert checked["pointwise_modal_congruence_premise_required"] is True
+        bound = result["modal_whole_norm_request_observation"]
+        assert bound["checked_whole_project_cid"] == checked["record_cid"]
+        assert bound["current_review_observation_cid"] == result["current_review_observation"]["record_cid"]
+        assert bound["planned_request_sha256"] == planned.digest
+        assert bound["declaration"] == planned.declaration_id
+        assert bound["source_definition_premise_all_times"] is True
+        assert bound["pointwise_modal_congruence_premise_required"] is True
+        assert bound["elaborated_type_verified"] is bound["request_dispatched"] is False
+        assert bound["proof_receipt_issued"] is bound["proof_authority"] is False
+        assert bound["training_mask"] == bound["evaluation_gold_mask"] == 0
     assert checked["physical_request_sha256"] == options["expected_physical_request_sha256"]
     assert checked["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
     assert checked["physical_context_sha256"] == manifest["physical_context_sha256"]
@@ -9142,3 +9240,30 @@ def test_source_bound_physical_modal_plans_quantified_request_without_native_dis
             object(), (), *operands, expected_receipt_sha256="0" * 64, expected_packet_sha256="0" * 64,
             expected_binary_sha256={}, **options, **planned)
     assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("option", "reason"),
+    [
+        ({"modal_planned_request": object()}, "modal request and independent digest required together"),
+        ({"expected_modal_request_sha256": "0" * 64}, "modal request and independent digest required together"),
+        ({"modal_planned_request": object(), "expected_modal_request_sha256": "0" * 64},
+         "modal request requires the physical source-bound modal profile"),
+    ],
+)
+def test_source_bound_modal_observer_checks_the_selected_request_domain(option, reason):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    # A bad optional selection must be refused before this unissued handle
+    # or any unrelated source and review elements can participate.
+    options = dict(
+        current_review=None, expected_compiled_artifact_sha256s={},
+        expected_receipt_sha256="0" * 64, expected_packet_sha256="0" * 64,
+        expected_binary_sha256={}, expected_realization_sha256="0" * 64,
+        expected_preservation_sha256="0" * 64, expected_graph_sha256="0" * 64,
+        expected_admission_sha256="0" * 64, toolchain=TOOLCHAIN,
+        bound_component_inputs={}, expected_bound_component_inputs_sha256="0" * 64,
+    )
+    with pytest.raises(ValueError, match=reason):
+        release.observe_reviewed_source_bound_native_component_v1(
+            object(), (), None, None, None, None, **options, **option)

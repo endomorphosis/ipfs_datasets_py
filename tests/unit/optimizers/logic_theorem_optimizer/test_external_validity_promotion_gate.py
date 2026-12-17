@@ -302,7 +302,9 @@ def test_external_validity_cli_writes_decision_and_report(tmp_path: Path) -> Non
     assert "Decision: `accepted`" in report_path.read_text(encoding="utf-8")
 
 
-def _actual_external_benchmark_report(selection="complete"):
+def _actual_external_benchmark_report(selection="complete", *, with_reference=True):
+    from dataclasses import replace
+
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
         evaluate_external_legal_expert_benchmark,
         load_external_expert_benchmark_packets,
@@ -317,6 +319,8 @@ def _actual_external_benchmark_report(selection="complete"):
         packets = list(reversed(packets))
     elif selection != "complete":
         raise ValueError(selection)
+    if not with_reference:
+        packets = tuple(replace(packet, reference_ir={}) for packet in packets)
     predictions = [
         {
             "packet_id": packet.packet_id,
@@ -333,10 +337,16 @@ def _actual_external_benchmark_report(selection="complete"):
     return evaluate_external_legal_expert_benchmark(packets, predictions).to_dict()
 
 
-def test_external_validity_gate_accepts_consistent_produced_packet_rows() -> None:
+@pytest.mark.parametrize("with_reference", [True, False])
+def test_external_validity_gate_accepts_consistent_produced_packet_rows(with_reference) -> None:
     evidence = _complete_evidence()
-    report = _actual_external_benchmark_report()
+    report = _actual_external_benchmark_report(with_reference=with_reference)
     assert report["accepted"] and len(report["external_validity"]["packet_results"]) == 2
+    if not with_reference:
+        for row in report["external_validity"]["packet_results"]:
+            assert row["detail"]["semantic_equivalence"] == {
+                "available": False, "reason": "reference_ir_absent",
+            }
     evidence["evidence"]["external_benchmark_scores"] = _bind(report)
     result = external_validity_promotion_gate(evidence)
 
@@ -385,6 +395,49 @@ def test_external_validity_gate_refuses_inconsistent_produced_packet_rows(mutati
         failure.startswith("external_benchmark_scores:packet_")
         for failure in result.failures
     )
+
+
+@pytest.mark.parametrize("contradiction", [
+    "missing-obligation", "different-obligation", "duplicate-obligation",
+    "conflicting-declaration", "proof-score", "semantic-score",
+    "semantic-metric", "absent-semantic-detail",
+])
+def test_selected_benchmark_rejects_accepted_rows_with_contradictory_evidence(contradiction):
+    evidence = _compiler_population_packet()
+    evidence["expected_external_benchmark"] = _compiler_population_expected()
+    assert external_validity_promotion_gate(evidence).accepted
+    benchmark = evidence["evidence"]["external_benchmark_scores"]
+    row = benchmark["external_validity"]["packet_results"][0]
+    proof = row["detail"]["proof_obligations"]
+    required = proof["required"][0]
+
+    if contradiction == "missing-obligation":
+        proof["matched"].remove(required)
+        proof["missing"].append(required)
+        row["scores"]["proof_obligations"] = 0.0
+    elif contradiction == "different-obligation":
+        proof["matched"][0] = "fictional-obligation-from-another-packet"
+    elif contradiction == "duplicate-obligation":
+        proof["required"].append(required)
+        proof["matched"].append(required)
+    elif contradiction == "conflicting-declaration":
+        proof["conflicting"] = [required]
+    elif contradiction == "proof-score":
+        row["scores"]["proof_obligations"] = 0.5
+    elif contradiction == "semantic-score":
+        row["scores"]["semantic_equivalence"] = 0.5
+    elif contradiction == "semantic-metric":
+        row["detail"]["semantic_equivalence"]["scores"]["obligation_equivalence"] = 0.5
+    else:
+        del row["detail"]["semantic_equivalence"]
+
+    row["minimum_score"] = min(row["scores"].values())
+    result = external_validity_promotion_gate(evidence)
+    assert result.accepted is False
+    assert "external_benchmark_scores:packet_results_missing_or_invalid" in result.failures
+    assert result.metrics["evidence_domains"]["external_benchmark_scores"][
+        "selected_population_reconciled"
+    ] is False
 
 
 @pytest.mark.parametrize("hidden_failure", (False, True))
