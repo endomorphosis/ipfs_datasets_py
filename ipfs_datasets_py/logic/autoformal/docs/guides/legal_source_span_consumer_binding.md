@@ -116,6 +116,22 @@ under the pinned source registry and policy at the downstream review time.
 Replaying the historical source snapshot keeps its original evaluation time
 and the binding's separate civil legal-as-of date.
 
+The bound-source replay envelope can carry an independently selected
+`current_source_binding_trust` object with `registry`, `policy`,
+`expected_registry_sha256` and `expected_policy_sha256`. The source owner
+checks that selection against the original source-binding claims at the
+downstream assessment time. The selection is part of the bound input
+commitment. A consumer prepared with it requires the same committed input
+before dispatch and on exit. Supply a fresh preparation to change the
+selection.
+
+The V5 source-bound stage and decoder preserve the selected trust package
+through transport. A continuing component or a linked replacement must
+carry a comparable source registry from the preceding positive stage.
+Withdrawal retains the source trust floor for readmission of that
+component. The caller supplies the registry, its pin and the assessment
+time. The historical signed source records keep their original identities.
+
 When a reviewed training cycle's direct parent is an explicit withdrawal, each
 successor assessment must be at or after the parent record's declared UTC
 withdrawal time. Staging checks that time before it writes a successor, and

@@ -1810,6 +1810,89 @@ def test_bound_norm_component_refuses_at_its_signed_review_expiry(
     assert _lir02_prepare(owner, arguments) == report
 
 
+def _lir02_current_source_trust(bound_inputs, at_time_utc, *, revoked=False):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review
+
+    replay = bound_inputs["preparation_inputs"]["binding_replay_inputs"]
+    registry = deepcopy(replay["binding_registry"])
+    policy = deepcopy(replay["binding_policy"])
+    registry["generation"] += 1
+    if revoked:
+        principal = replay["binding_groups"][0]["reviews"][0]["principal_id"]
+        registry["revocation_generation"] += 1
+        registry["revoked_principals"].append(
+            {"principal_id": principal, "revoked_at_utc": at_time_utc})
+    registry_pin = legal_graph_review.digest(registry)
+    policy["registry_sha256"] = registry_pin
+    return {"registry": registry, "policy": policy,
+            "expected_registry_sha256": registry_pin,
+            "expected_policy_sha256": legal_graph_review.digest(policy)}
+
+
+@pytest.mark.parametrize("decision", ["current", "revoked", "wrong_pin"])
+def test_bound_norm_consumer_accepts_only_current_selected_source_trust(
+        owner, lir02_complete_handoff_case, decision):
+    case = lir02_complete_handoff_case
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare(owner, arguments)
+    consumer, rows, manifest, replay, exposure, options, bound_inputs = _lir02_consumer_inputs(
+        case, arguments, report)
+    trust = _lir02_current_source_trust(bound_inputs, replay["at_time_utc"], revoked=decision == "revoked")
+    if decision == "wrong_pin":
+        trust["expected_policy_sha256"] = "a" * 64
+    bound_inputs["current_source_binding_trust"] = trust
+
+    if decision != "current":
+        message = {"revoked": "current_trust_principal_revoked",
+                   "wrong_pin": "independently pinned trust input differs"}[decision]
+        with pytest.raises(consumer.SourceSpanConsumerBindingError, match=message):
+            consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+        return
+
+    binding = consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+    receipt = binding.receipt()
+    assert receipt["status"] == "ready"
+    assert receipt["bound_component_inputs_sha256"] == owner.bound_norm_component_inputs_sha256(bound_inputs)
+    assert receipt["bound_component_identity"]["bound_component_report_sha256"] == (
+        bound_inputs["expected_report_sha256"])
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+    calls = []
+    consumer.consume_reviewed_source_span_binding_v2(
+        binding, rows, split_manifest=manifest, admission_inputs=replay,
+        exposure_records=exposure, bound_component_inputs=bound_inputs, consumer=calls.append)
+    assert calls == [rows]
+
+
+@pytest.mark.parametrize("change", ["drop_before_dispatch", "revoked_during_dispatch"])
+def test_bound_norm_consumer_retains_selected_source_trust_through_dispatch(
+        owner, lir02_complete_handoff_case, change):
+    case = lir02_complete_handoff_case
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare(owner, arguments)
+    consumer, rows, manifest, replay, exposure, options, bound_inputs = _lir02_consumer_inputs(
+        case, arguments, report)
+    at_time = replay["at_time_utc"]
+    bound_inputs["current_source_binding_trust"] = _lir02_current_source_trust(bound_inputs, at_time)
+    binding = consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+    calls = []
+
+    def callback(batch):
+        calls.append(batch)
+        bound_inputs["current_source_binding_trust"] = _lir02_current_source_trust(
+            bound_inputs, at_time, revoked=True)
+        return "source review revoked during consumer callback"
+
+    if change == "drop_before_dispatch":
+        del bound_inputs["current_source_binding_trust"]
+    message = ("reviewed source/target/declaration/preparation/producer/trust identity changed"
+               if change == "drop_before_dispatch" else "current_trust_principal_revoked")
+    with pytest.raises(consumer.SourceSpanConsumerBindingError, match=message):
+        consumer.consume_reviewed_source_span_binding_v2(
+            binding, rows, split_manifest=manifest, admission_inputs=replay,
+            exposure_records=exposure, bound_component_inputs=bound_inputs, consumer=callback)
+    assert calls == ([] if change == "drop_before_dispatch" else [rows])
+
+
 @pytest.mark.parametrize("damage", [
     "missing_context", "missing_context_source", "stale_history", "changed_occurrence",
     "changed_view", "duplicate_use", "unknown_applicability", "wrong_edition",

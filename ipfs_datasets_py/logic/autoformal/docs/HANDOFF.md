@@ -7849,3 +7849,25 @@ null model BOS defaults and accepted a fabricated BOS when it matched
 the model configuration. All 80 selected local V11 and V12 tests passed
 after the correction. The whole-path fixture uses an offline tokenizer
 and an authored model stub.
+
+### Carry renewed source review trust into consumer and decoder replay
+
+A bound-source handoff now carries an optionally selected current
+source-review registry and policy. The existing source owner verifies
+the independent pins and checks the original signed binding claims
+against that selection on each use. The reviewed consumer binds the
+selected envelope across preparation, dispatch and callback exit.
+
+The V5 stage restores this trust from the checked historical bound
+input. Continuing components and linked corrections retain that
+selection as a lower bound. Readmission of a withdrawn component
+uses the preceding positive stage. Decoder preparation independently
+rejects an archived successor that rolls its source trust back.
+
+Eleven source-consumer cases and four cycle cases passed locally.
+Five controls had previously failed because the consumer rejected the
+current source-trust field before it could check the selection.
+The signed fictional cases exercise source review revocation,
+omission, rollback and the passing decoder path. They carry zero
+production training and gold masks. Registry freshness and the
+assessment clock remain independently supplied inputs.

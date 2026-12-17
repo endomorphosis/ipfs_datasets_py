@@ -771,6 +771,7 @@ def _reviewed_component_parent_memberships(receipts, rows, consumer, *, admissio
 
 def _reviewed_staged_bound_components(stage, read_artifact, consumer, *, require=_reviewed_need):
     """Check historical bound bytes and commitments without replaying old policy."""
+    from . import corpus_source_bindings as sources, legal_graph_review as auth
     from . import legal_norm_interpretation_review_v1 as norm
 
     remaining_bytes = MAX_REVIEWED_STAGE_BYTES
@@ -790,12 +791,17 @@ def _reviewed_staged_bound_components(stage, read_artifact, consumer, *, require
     identity_fields = {"schema", "profile", "binding_manifest_sha256", "source_history_manifest_ref",
                        "current_epoch_id", "unit_bindings_sha256", "norm_preparation_inputs_sha256",
                        "norm_preparation_sha256", "producer_pins"}
-    observations = {}
+    observations, source_trust = {}, {}
     for component in components:
         key = component["component_id"]
         envelope = inputs[key]
-        _reviewed_closed(envelope, {"report", "expected_report_sha256", "preparation_inputs"},
-                         "staged bound component envelope")
+        selection = sources._bound_component_trust_selection(envelope)
+        if selection is not None:
+            _reviewed_closed(selection, {"registry", "policy", "expected_registry_sha256",
+                "expected_policy_sha256"}, "staged current source binding trust")
+            auth._trust(selection["registry"], selection["policy"], selection["expected_registry_sha256"],
+                        selection["expected_policy_sha256"], action=sources.ACTION, audience=sources.AUDIENCE)
+            source_trust[key] = selection
         report = envelope["report"]
         require(type(report) is dict and identity_fields <= set(report)
                                and report["schema"] == "legal-bound-norm-component-preparation/v2"
@@ -810,7 +816,7 @@ def _reviewed_staged_bound_components(stage, read_artifact, consumer, *, require
                                and receipt.get("bound_component_inputs_sha256") == commitment,
                                "staged bound component receipt differs from its transport")
         observations[key] = (identity, commitment)
-    return consumer.reviewed_admission_inputs_sha256(inputs), observations
+    return consumer.reviewed_admission_inputs_sha256(inputs), observations, source_trust
 
 
 def _reviewed_joint_components(observations, row_count, records, dependencies, *, require=_reviewed_need, admission_version="v2"):
@@ -1023,7 +1029,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
     parent_is_v3 = False
     withdrawn_at = None
     parent_assessment_times = {}
-    parent_trust = {}
+    parent_trust, parent_source_trust = {}, {}
     if transition_kind == "bootstrap":
         _reviewed_need(allow_bootstrap and parent_artifact is None and expected_parent_sha256 is None,
                        "explicit bootstrap opt-in, null parent and null parent commitment required")
@@ -1103,7 +1109,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
             if prior_bound:
                 _reviewed_component_parent_memberships(prior["consumer_receipt"], prior_rows, consumer,
                                                        admission_version=_admission_version)
-                _reviewed_staged_bound_components(
+                _, _, parent_source_trust = _reviewed_staged_bound_components(
                     prior, read_historical_artifact, consumer)
             _reviewed_need(not any(parent["transition"][key] for key in ("retained", "added", "corrected")),
                            "historical withdrawal cannot contain positive transitions")
@@ -1125,7 +1131,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                 parent_components = _reviewed_component_parent_memberships(
                     prior_receipt, parent_rows, consumer, admission_version=_admission_version)
                 if parent_bound:
-                    _reviewed_staged_bound_components(
+                    _, _, parent_source_trust = _reviewed_staged_bound_components(
                         parent, read_historical_artifact, consumer)
             else:
                 _reviewed_need(prior_receipt.get("schema") == consumer.REVIEWED_SCHEMA
@@ -1169,7 +1175,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
     replacement_predecessors = (
         _reviewed_replacement_trust_predecessors(
             _reviewed_replacement_pairs(changes), parent_components, memberships)
-        if parent_trust and parent_components is not None else {})
+        if parent_components is not None else {})
     if parent_components is not None and changes["retained"]:
         _reviewed_need(all(parent_components[key] == memberships[key] for key in changes["retained"]),
                        "retained rows must keep their independently reviewed component identity")
@@ -1243,6 +1249,8 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                        "fresh complete current reviewed admission required")
         for predecessor in (component_id, *sorted(replacement_predecessors.get(component_id, ()))):
             _reviewed_check_trust_successor(parent_trust.get(predecessor), admitted.get("current_trust"), _reviewed_need)
+            _reviewed_check_trust_successor(parent_source_trust.get(predecessor),
+                bound.get("current_source_binding_trust") if bound is not None else None, _reviewed_need)
         return receipt, assessment
 
     def check_current_inputs():
@@ -1985,12 +1993,13 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
     admission_copy, admission_sha = consumer._reviewed_snapshot(current_admission_inputs)
     _reviewed_decoder_need(admission_sha == expected_admission_inputs_sha256,
                    "current complete admission input commitment differs")
+    staged_source_trust = {}
     if _source_bound:
         bound_copy, bound_sha = consumer._reviewed_snapshot(current_bound_component_inputs)
         _reviewed_decoder_need(type(bound_copy) is dict and set(bound_copy) == set(memberships.values())
                                and bound_sha == expected_bound_component_inputs_sha256,
                                "independently pinned current bound inputs must cover the exact staged components")
-        staged_bound_sha, staged_bound_components = _reviewed_staged_bound_components(
+        staged_bound_sha, staged_bound_components, staged_source_trust = _reviewed_staged_bound_components(
             stage, read_current_artifact, consumer, require=_reviewed_decoder_need)
         _reviewed_decoder_need(bound_sha == staged_bound_sha,
                                "current bound component inputs differ from the staged source snapshot")
@@ -2023,6 +2032,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
     parent_rows, parent_records, previous_history = [], {}, None
     withdrawn_at = None
     trust_predecessor = None
+    previous_source_trust = {}
     replay_history = history
     if stage["transition_kind"] == "bootstrap":
         _reviewed_decoder_need(stage["parent_artifact"] is None and history.get("parent_history_artifact") is None,
@@ -2069,7 +2079,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
             if prior_source_bound:
                 _reviewed_component_parent_memberships(prior["consumer_receipt"], prior_rows, consumer,
                                                        admission_version=_admission_version)
-                _reviewed_staged_bound_components(
+                _, _, previous_source_trust = _reviewed_staged_bound_components(
                     prior, read_current_artifact, consumer, require=_reviewed_decoder_need)
             _reviewed_decoder_need(not any(parent["transition"][key] for key in ("retained", "added", "corrected")),
                                    "historical withdrawal must contain retirement-only transitions")
@@ -2087,8 +2097,8 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
         if parent_source_bound and parent_rows:
             parent_bound_memberships = _reviewed_component_parent_memberships(
                 parent["consumer_receipt"], parent_rows, consumer, admission_version=_admission_version)
-            _reviewed_staged_bound_components(
-                    parent, read_current_artifact, consumer, require=_reviewed_decoder_need)
+            _, _, previous_source_trust = _reviewed_staged_bound_components(
+                parent, read_current_artifact, consumer, require=_reviewed_decoder_need)
     guarded_history, records, guard = _reviewed_history(
         replay_history, manifest, rows, config, previous_history, splits)
     _reviewed_decoder_need(guarded_history == history and guard == stage["history_guard"],
@@ -2152,7 +2162,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
             trust_predecessor, read_current_artifact, admission, _reviewed_decoder_need)
         previous_trust = _reviewed_archived_current_trust(
             trust_predecessor, previous_trust_pins, read_current_artifact, admission, _reviewed_decoder_need)
-        if previous_trust:
+        if previous_trust or previous_source_trust:
             selected_trust = _reviewed_archived_current_trust(
                 stage, staged_trust_pins, read_current_artifact, admission, _reviewed_decoder_need)
             replacement_predecessors = _reviewed_replacement_trust_predecessors(
@@ -2161,6 +2171,8 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                 for predecessor in (component_id, *sorted(replacement_predecessors.get(component_id, ()))):
                     _reviewed_check_trust_successor(previous_trust.get(predecessor),
                                                     selected_trust.get(component_id), _reviewed_decoder_need)
+                    _reviewed_check_trust_successor(previous_source_trust.get(predecessor),
+                                                    staged_source_trust.get(component_id), _reviewed_decoder_need)
     oldest_staged_assessment = min(staged_assessment_times.values())
 
     def bind_training(selected, exposed, admitted, rows_sha, exposed_sha, admitted_sha, bound_kwargs, *, component_id=None):
@@ -2976,7 +2988,7 @@ def _reviewed_source_bound_ancestry_transport(stage, rows, read_artifact, consum
         need(indices == sorted(indices) and component["receipt"]["input_sha256s"].get("split_manifest")
              == stage["split_manifest_artifact"]["sha256"],
              "source-bound continuation staged component row order or split commitment differs")
-    bound_sha, components = _reviewed_staged_bound_components(stage, read_artifact, consumer, require=need)
+    bound_sha, components, _ = _reviewed_staged_bound_components(stage, read_artifact, consumer, require=need)
     need(all(identity["producer_pins"] == bound_implementation for identity, _ in components.values()),
          "source-bound continuation archived bound producer Source differs")
     return bound_sha, components

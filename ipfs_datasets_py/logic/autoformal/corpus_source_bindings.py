@@ -825,13 +825,13 @@ def _validate_bound_norm_component(prepare, report, *args, expected_report_sha25
     return expected
 
 
-def _require_current_binding_reviews(checked, preparation_inputs, at_time_utc, *, current_trust):
+def _require_current_binding_reviews(checked, preparation_inputs, at_time_utc, *, trust_observations):
     from . import legal_graph_review as auth
 
     replay = preparation_inputs['binding_replay_inputs']
     history_replay = replay['history_replay_inputs']
     same_time = auth._time(at_time_utc) == auth._time(history_replay['at_time_utc'])
-    if same_time and current_trust is None:
+    if same_time and not trust_observations:
         return
 
     # The selected history retains its own time. Reassess only the source
@@ -851,9 +851,9 @@ def _require_current_binding_reviews(checked, preparation_inputs, at_time_utc, *
                 at_time_utc=at_time_utc)
             if not assessment['review_prerequisites_satisfied_under_selected_trust']:
                 _fail('source binding reviews are not current at downstream admission time')
-        if current_trust is not None:
+        if trust_observations:
             claims.extend(group['reviews'])
-    if current_trust is not None:
+    for current_trust in trust_observations:
         observation = auth._current_trust_veto(replay['binding_registry'], replay['binding_policy'],
             replay['expected_binding_registry_sha256'], claims, current_trust, evaluation_text=at_time_utc,
             action=ACTION, audience=AUDIENCE, allow_original_registry=False)
@@ -861,18 +861,31 @@ def _require_current_binding_reviews(checked, preparation_inputs, at_time_utc, *
             _fail('current source binding trust veto: ' + ', '.join(observation['blockers']))
 
 
+def _bound_component_trust_selection(value):
+    fields = {'report', 'expected_report_sha256', 'preparation_inputs'}
+    selection = 'current_source_binding_trust'
+    if (type(value) is not dict or not fields <= set(value)
+            or set(value) - fields - {selection}):
+        _fail('complete bound component replay requires exact closed fields')
+    if selection in value and type(value[selection]) is not dict:
+        _fail('explicit current source binding trust mapping required')
+    return value.get(selection)
+
+
 def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admission_inputs, *,
         admission_version, current_source_binding_trust=None):
-    """Replay source custody, with an optional separately pinned current trust veto."""
+    """Replay source custody and any pinned current trust supplied for this use.
+
+    A trust selection carried by the replay inputs is part of their commitment.
+    A separate current release observation can impose an additional veto.
+    """
     from . import legal_norm_interpretation_review_v1 as norm
 
     if type(admission_version) is not str or admission_version not in ('v2', 'v3'):
         _fail('closed reviewed admission contract required')
     if type(admission_inputs) is not dict:
         _fail('complete admission replay mapping required')
-    if (type(bound_component_inputs) is not dict
-            or set(bound_component_inputs) != {'report', 'expected_report_sha256', 'preparation_inputs'}):
-        _fail('complete bound component replay requires exact closed fields')
+    _bound_component_trust_selection(bound_component_inputs)
 
     def snapshot(value):
         try:
@@ -894,6 +907,8 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
 
     preparation, preparation_commitment = snapshot(preparation_subject())
     current_trust, trust_commitment = snapshot(current_source_binding_trust)
+    trust_observations = tuple(trust for trust in
+        (_bound_component_trust_selection(detached), current_trust) if trust is not None)
     if admission_version == 'v2':
         from . import legal_norm_content_adjudication_v1 as admission
         validate = validate_bound_norm_component_v1
@@ -915,7 +930,7 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     if checked['norm_preparation_inputs_sha256'] != snapshot(preparation['preparation_inputs'])[1]:
         _fail('bound component original norm preparation inputs differ from admission replay')
     _require_current_binding_reviews(checked, detached['preparation_inputs'], preparation['at_time_utc'],
-        current_trust=current_trust)
+        trust_observations=trust_observations)
     if snapshot(bound_component_inputs)[1] != commitment or snapshot(detached)[1] != commitment:
         _fail('bound component replay inputs changed during validation')
     if (snapshot(preparation_subject())[1] != preparation_commitment

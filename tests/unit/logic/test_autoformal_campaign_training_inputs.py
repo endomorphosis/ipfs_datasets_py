@@ -3365,6 +3365,68 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
             assert tokenizer.decode(tokens[1:-1]) == wire
 
 
+def test_source_bound_v5_successor_keeps_source_trust_through_staging_and_decoder(tmp_path, monkeypatch):
+    data = _reviewed_mixed_source_bound_cycle_fixture(tmp_path, stage=False)
+    consumer = data.fixtures.owner
+    original = data.bound_component_inputs[data.key]
+    replay = original["preparation_inputs"]["binding_replay_inputs"]
+
+    def selected_source(advance):
+        registry = data.deepcopy(replay["binding_registry"])
+        policy = data.deepcopy(replay["binding_policy"])
+        registry["generation"] += advance
+        return dict(original, current_source_binding_trust=_mixed_cycle_trust_pins(registry, policy))
+
+    def cycle_inputs(handoff, options):
+        binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+            data.rows, **data.consumer_options, bound_component_inputs=handoff)
+        assert binding.receipt()["status"] == "ready"
+        bound = {data.key: handoff}
+        return dict(options, successor_binding={data.key: binding}, bound_component_inputs=bound,
+                    expected_bound_component_inputs_sha256=consumer.reviewed_admission_inputs_sha256(bound))
+
+    current = cycle_inputs(selected_source(2), data.options)
+    parent = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **current)
+    parent_decoder = inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+        data.registry,
+        **dict(data.kwargs, stage_artifact=parent, expected_stage_sha256=parent["sha256"],
+               current_bound_component_inputs=current["bound_component_inputs"],
+               expected_bound_component_inputs_sha256=current["expected_bound_component_inputs_sha256"]))
+    assert parent_decoder["receipt"]["training_mask"] == 0
+    assert parent_decoder["receipt"]["staged_bound_component_inputs_sha256"] == (
+        current["expected_bound_component_inputs_sha256"])
+
+    successor_options = _reviewed_successor_options(
+        data, dict(data.options, transition=data.deepcopy(data.options["transition"])),
+        data.registry, parent, tmp_path / "successor")
+    omitted = cycle_inputs(original, successor_options)
+    older = cycle_inputs(selected_source(1), successor_options)
+    for successor, message in ((omitted, "current trust is required"),
+                               (older, "not a comparable generation")):
+        before = data.registry.stage_calls
+        with pytest.raises(ValueError, match=message):
+            inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **successor)
+        assert data.registry.stage_calls == before
+        assert not successor["output_directory"].exists()
+
+    # Save the older selection with a stage that checks replay but omits the
+    # ancestry comparison so the decoder's independent check is exercised.
+    with monkeypatch.context() as historical:
+        historical.setattr(inputs, "_reviewed_check_trust_successor", lambda *args: None)
+        archived = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **older)
+
+    class NoTokenizer:
+        def __getattribute__(self, name):
+            pytest.fail("older source authority reached decoder tokenization: " + name)
+
+    with pytest.raises(ValueError, match="not a comparable generation"):
+        inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+            data.registry,
+            **dict(data.kwargs, stage_artifact=archived, expected_stage_sha256=archived["sha256"],
+                   tokenizer=NoTokenizer(), current_bound_component_inputs=older["bound_component_inputs"],
+                   expected_bound_component_inputs_sha256=older["expected_bound_component_inputs_sha256"]))
+
+
 @pytest.mark.parametrize("profile", [None, "complete-reviewed-norm-admission/v2", "v3", True])
 def test_reviewed_mixed_cycle_v4_requires_exact_explicit_admission_profile_before_callbacks(profile):
     for function in (inputs.stage_reviewed_mixed_cycle_inputs_v4,
