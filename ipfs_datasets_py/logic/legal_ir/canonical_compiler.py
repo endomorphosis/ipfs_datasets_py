@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-window-complete-calendar-boundaries/v7"
-"""Version source-window, inclusive and complete named-date, and Unicode identity matching."""
+ATOM_PROJECTION_REVISION: Final = "ascii-token-jaccard-unicode-exact-typed-calendar-boundaries/v11"
+"""Version typed action bounds and abstention on unresolved approval scope."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -444,7 +444,7 @@ def _named_calendar_atom_key(atom: str) -> str:
 
 
 def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
-    """Bind source windows and structured named dates to the complete phrase."""
+    """Bind typed temporal qualifiers to the complete observed phrase."""
     pieces = _flatten_strings(item)
     if not pieces:
         return ""
@@ -453,7 +453,7 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
         (piece for piece in pieces if piece.strip()), ""
     )
     kind = item.get("temporal_kind") if isinstance(item, Mapping) else None
-    if kind == "unsupported_named_date":
+    if kind in ("unsupported_named_date", "unsupported_numeric_date"):
         return ""
     named_date = kind in (
         "before_date", "after_date", "by_date", "on_date", "on_or_before_date", "on_or_after_date",
@@ -464,8 +464,14 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
         required_prefix = kind.removesuffix("_date").replace("_", " ") + " "
     elif kind == "within_duration" or key.startswith("within "):
         required_prefix = "within "
-    else:
+    elif kind is None:
         return _best_atom(item, candidates)
+    else:
+        # The normalized value can omit a comparator or an event prefix.
+        # Only the complete parser-observed text may match a typed qualifier.
+        if not isinstance(raw, str) or not raw.strip():
+            return ""
+        required_prefix = ""
     if not key.startswith(required_prefix):
         return ""
     if not surface.isascii():
@@ -521,6 +527,14 @@ def _project_legal_norms(
     norms: Sequence[object],
     vocabulary: CanonicalAtomVocabulary,
 ) -> tuple[tuple[_ProjectedRule, ...], tuple[_UnsupportedProjection, ...]]:
+    from ipfs_datasets_py.logic.deontic.ir import (
+        ACTION_UPPER_BOUND_UNREPRESENTED,
+        APPROVAL_NECESSITY_UNRESOLVED,
+        action_upper_bound_is_unrepresented,
+        approval_requirement_span,
+        temporal_boundary_splits_action,
+    )
+
     if not isinstance(vocabulary, CanonicalAtomVocabulary):
         raise CanonicalContractError("vocabulary must be CanonicalAtomVocabulary")
     if not isinstance(norms, Sequence) or isinstance(norms, (str, bytes, bytearray)):
@@ -530,6 +544,35 @@ def _project_legal_norms(
     unsupported: list[_UnsupportedProjection] = []
     for norm_index, norm in enumerate(norms):
         data = _norm_data(norm)
+        norm_type = _clean_text(data.get("norm_type")).lower()
+        quality = data.get("quality")
+        warnings = quality.get("parser_warnings") if isinstance(quality, Mapping) else None
+        if norm_type in _SUPPORTED_NORM_TYPES:
+            source_text, field_spans = data.get("source_text"), data.get("field_spans")
+            previous_issue_count = len(unsupported)
+            retained = warnings if isinstance(warnings, (list, tuple)) else ()
+            if ACTION_UPPER_BOUND_UNREPRESENTED in retained or action_upper_bound_is_unrepresented(
+                source_text, field_spans, data.get("temporal_constraints"), data.get("action"),
+            ):
+                unsupported.append(_UnsupportedProjection(
+                    code="typed_deontic.unrepresented_action_upper_bound",
+                    message="The action ends before an upper bound that lacks a represented time qualifier.",
+                    norm=norm,
+                    norm_index=norm_index,
+                ))
+            if (
+                APPROVAL_NECESSITY_UNRESOLVED in retained
+                or approval_requirement_span(source_text, field_spans, data.get("action")) is not None
+            ):
+                unsupported.append(_UnsupportedProjection(
+                    code=f"typed_deontic.{APPROVAL_NECESSITY_UNRESOLVED}",
+                    message="The flat profile cannot determine the scope of this approval requirement.",
+                    norm=norm,
+                    norm_index=norm_index,
+                ))
+            if len(unsupported) != previous_issue_count:
+                continue
+
         for field_name in _UNREPRESENTED_SEMANTIC_FIELDS:
             if not _has_semantic_value(data.get(field_name)):
                 continue
@@ -548,7 +591,6 @@ def _project_legal_norms(
                 )
             )
 
-        norm_type = _clean_text(data.get("norm_type")).lower()
         if norm_type not in _SUPPORTED_NORM_TYPES:
             unsupported.append(
                 _UnsupportedProjection(
@@ -637,8 +679,11 @@ def _project_legal_norms(
                 )
             )
 
+        # A medial calendar or hearing phrase leaves unresolved words in
+        # the action. A close lexical object match cannot discard them.
         temporal_atoms = [
-            _temporal_atom(item, vocabulary.qualifiers)
+            "" if temporal_boundary_splits_action(data.get("field_spans"), item)
+            else _temporal_atom(item, vocabulary.qualifiers)
             for item in temporal
             if _clean_text(" ".join(_flatten_strings(item)))
         ]
