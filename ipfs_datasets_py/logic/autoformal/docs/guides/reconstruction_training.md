@@ -116,6 +116,11 @@ historical JSON checkpoint cost occurs at explicit saves, not each proposal.
 Use one private model per writer; this local controller does not replace the
 existing distributed weight coordinator.
 
+The feature exchange publisher checks the sparse checkpoint manifest, worker
+receipt and completion evidence against their declared hashes. It validates
+the same captured bytes it sends to the Hub, so moving a staged control
+file after capture cannot change the evidence used for that publication.
+
 ## 384D: explicit, source-compatible reconstruction profiles
 
 [formula_training_profiles.py](../../../../optimizers/logic_theorem_optimizer/formula_training_profiles.py)

@@ -82,22 +82,10 @@ def validate_feature_reference(reference, expected_artifact=None, *, _depth=0, _
     return validate_feature_reference(reference["anchor_reference"], _depth=_depth + 1, _seen=(*_seen, ref["sha256"]))
 
 
-class _EvidenceFiles:
-    def __init__(self, paths):
-        self.paths = paths
-
-    def artifact_path(self, reference):
-        return self.paths[_ref(reference)["sha256"]]
-
-    def verify_artifact(self, reference):
-        transport._read(self.artifact_path(reference), MAX_CONTROL_BYTES, reference)
-        return _ref(reference)
-
-
 class _InlineWorker:
-    """Read-only receipt adapter; canonical bytes must match the owner CAS hash."""
+    """Read-only receipt adapter over the bytes checked against the owner CAS hash."""
     def __init__(self, worker):
-        self.raw = _json(worker)
+        self.raw = worker if type(worker) is bytes else _json(worker)
 
     def verify_artifact(self, reference):
         _require(_ref(reference) == transport._ref(self.raw), "inline worker differs from its owner receipt hash")
@@ -111,14 +99,15 @@ class _InlineWorker:
         return self.raw
 
 
-def _check_evidence(worker, envelope, paths):
+def _check_evidence(worker_snapshot, envelope):
+    worker = transport._object(worker_snapshot.raw)
     _require(worker.get("execution_mode") == "native_training" and worker.get("execution_gate_applied") is True
              and worker.get("source_manifest_verified") is True, "native source-verified feature worker evidence required")
     spec = TrainingJobSpec.from_dict(worker["job_spec"])
-    actual = feature._feature_evidence(_EvidenceFiles(paths), spec, envelope["completion"])
+    actual = feature._feature_evidence(worker_snapshot, spec, envelope["completion"])
     _require(_json(actual) == _json(envelope["feature_evidence"]), "feature evidence differs from bound worker completion")
     _false(actual)
-    return spec, actual
+    return worker, spec, actual
 
 
 def stage_feature_update(registry, version_id, evidence, destination, *, parent_reference):
@@ -137,12 +126,13 @@ def stage_feature_update(registry, version_id, evidence, destination, *, parent_
     _require(run["status"] == "completed" and evidence["candidate_version_id"] == version_id,
              "feature exchange requires the exact completed owner candidate")
     completion = {**evidence, "result": run["result"]}
-    actual = feature._feature_evidence(registry, spec, completion)
+    worker_snapshot = _InlineWorker(worker_raw)
+    actual = feature._feature_evidence(worker_snapshot, spec, completion)
     _require(actual["optimizer_accepted_epochs"] > 0, "feature update requires an accepted optimizer epoch; publish a no-update report otherwise")
     # Caller evidence may have its own CAS reference appended by the runner.
     _require(all(evidence.get(key) == value for key, value in actual.items()), "supplied feature evidence differs from owner replay")
     envelope = {"completion": completion, "feature_evidence": actual}
-    _check_evidence(worker, envelope, {worker_ref["sha256"]: Path(registry.artifact_path(worker_ref))})
+    _check_evidence(worker_snapshot, envelope)
     resolver = registry.artifact_path
     parent = sparse.resolve_checkpoint(spec.base_checkpoint, resolver=resolver)
     validate_feature_reference(parent_reference, expected_artifact=parent.materialized_checkpoint)
@@ -216,20 +206,24 @@ def load_feature_update(manifest_path):
     raw = transport._read(path, MAX_CONTROL_BYTES)
     value = transport._object(raw); roles = _manifest(value)
     _require(raw == _json(value), "feature manifest is not canonical")
-    snapshots, local = {}, {}
+    weight_limits = {"patch": MAX_BYTES, "checkpoint": sparse.ResolutionLimits().max_manifest_bytes}
+    snapshots, local, controls = {}, {}, {}
     for item in value["files"]:
-        bound = MAX_BYTES if item["kind"] == "patch" else MAX_CONTROL_BYTES
-        content = transport._read(path.parent / item["filename"], bound, item)
+        kind = item["kind"]
+        local_path = path.parent / item["filename"]
+        content = transport._read(local_path, weight_limits.get(kind, MAX_CONTROL_BYTES), item)
         snapshots[item["path_in_repo"]] = content
-        local[item["sha256"]] = path.parent / item["filename"]
-    checkpoint = sparse.decode_manifest(transport._read(local[roles["checkpoint"][0]["sha256"]], 1024 * 1024))
+        local[item["sha256"]] = local_path
+        if kind != "patch":
+            controls[kind] = content
+    # Decode the immutable bytes that will be published, without reopening a file.
+    checkpoint = sparse.decode_manifest(controls["checkpoint"])
     _require(checkpoint["parent"] == value["parent_checkpoint"] and checkpoint["base_version_id"] == value["base_version_id"]
         and checkpoint["materialized_checkpoint"] == value["materialized_checkpoint"] and checkpoint["state_identity"] == value["state_identity"]
         and sorted(checkpoint["patches"], key=lambda ref: ref["sha256"]) == sorted(roles.get("patch", []), key=lambda ref: ref["sha256"]),
         "feature sparse parent, result or patch closure differs")
-    worker = transport._object(transport._read(local[roles["worker"][0]["sha256"]], MAX_CONTROL_BYTES))
-    envelope = transport._object(transport._read(local[roles["evidence"][0]["sha256"]], MAX_CONTROL_BYTES))
-    spec, evidence = _check_evidence(worker, envelope, local)
+    envelope = transport._object(controls["evidence"])
+    worker, spec, evidence = _check_evidence(_InlineWorker(controls["worker"]), envelope)
     _require(spec.base_version_id == value["base_version_id"] and evidence["candidate_version_id"] == value["candidate_version_id"]
         and worker["base_materialized_checkpoint"] == value["parent_checkpoint"]
         and worker["candidate_materialized_checkpoint"] == value["materialized_checkpoint"]

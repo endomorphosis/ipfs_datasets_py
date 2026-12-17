@@ -235,3 +235,28 @@ def test_reply_lost_after_commit_is_idempotently_resumed(package):
     count = len(package.hub.commits)
     result = exchange.publish_feature_update(package.staged["manifest_path"], upload=True, api=package.hub)
     assert result["remote_already_present"] and len(package.hub.commits) == count
+
+
+@pytest.mark.parametrize("kind", ("checkpoint", "worker", "evidence"))
+def test_feature_exchange_validates_the_control_snapshot_it_offers_for_upload(package, monkeypatch, kind):
+    manifest_path = Path(package.staged["manifest_path"])
+    manifest = json.loads(manifest_path.read_bytes())
+    descriptor = next(file for file in manifest["files"] if file["kind"] == kind)
+    control = manifest_path.parent / descriptor["filename"]
+    retained = control.with_suffix(".captured")
+    verified = control.read_bytes()
+    original = exchange.transport._read
+
+    def read_once(path, maximum, expected=None):
+        body = original(path, maximum, expected)
+        if Path(path) == control and expected == descriptor:
+            control.rename(retained)
+        return body
+
+    monkeypatch.setattr(exchange.transport, "_read", read_once)
+    commit_count = len(package.hub.commits)
+    result = exchange.publish_feature_update(manifest_path, upload=True, api=package.hub)
+    assert result["uploaded"] is True
+    assert package.hub.files[descriptor["path_in_repo"]] == retained.read_bytes() == verified
+    assert len(package.hub.commits) == commit_count + 1
+    assert not control.exists()
