@@ -484,6 +484,127 @@ def test_flat_action_phrase_calendar_composition_requires_its_own_interpretation
             expected_plan_sha256=other_plan["plan_sha256"])
 
 
+def _conditioned_scores(plan, *, object_present=False, time_present=False):
+    from ipfs_datasets_py.logic.legal_ir import joint_span_selection as selector
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_formula import tokenize_source
+
+    rows = []
+    for clause in plan['clauses']:
+        tokens = [{key: token[key] for key in ('text', 'start', 'end')}
+                  for token in tokenize_source(clause['source_text'])]
+        logits = {field: [-20.0] * len(tokens) for field in selector.FIELDS}
+        choices = {'actor': 'Registry', 'action': 'file', 'object': 'notice',
+                   'conditions': 'file', 'exceptions': 'file', 'temporal': 'file'}
+        for field, word in choices.items():
+            index = next((index for index, token in enumerate(tokens) if token['text'] == word), 0)
+            logits[field][index] = 30.0
+        rows.append({'clause_id': clause['clause_id'], 'clause_source_sha256': clause['source_sha256'],
+                     'scores': {'schema': 'joint-source-span-scores/v1', 'tokens': tokens,
+                                'modality_logits': [50.0, 2.0, 0.0],
+                                'presence_logits': {'object': [0.0, 2.0] if object_present else [2.0, 0.0],
+                                    'conditions': [2.0, 0.0], 'exceptions': [0.0, 2.0],
+                                    'temporal': [0.0, 2.0] if time_present else [2.0, 0.0]},
+                                'start_logits': logits, 'end_logits': deepcopy(logits)}})
+    return rows
+
+
+def test_source_conditioning_recovers_modal_and_local_atom_without_changing_object_head():
+    source, plan, _ = example('Registry may file notice if the permit is active.')
+    rows = _conditioned_scores(plan, object_present=True)
+    before = deepcopy(rows)
+    report = checked.propose_source_conditioned_flat_candidates(
+        source, plan, rows, expected_plan_sha256=plan['plan_sha256'], top_k=1, candidate_limit=1)
+    assert rows == before and report['status'] == 'proposed'
+    assert report['admitted'] is report['proof_authority'] is report['model_inference_executed'] is False
+    clause, = report['clauses']
+    assert clause['conditioning']['qualifier_spans']['temporal'] is None
+    proposal, = clause['proposals']
+    prediction = proposal['clause_prediction']
+    assert prediction['rule'] == {'actor': 'Registry', 'action': 'file', 'object': 'notice',
+                                  'modality': 'P', 'temporal': [], 'exceptions': [],
+                                  'conditions': ['the permit is active']}
+    assert _check_flat_phrases(source, plan, [prediction])['status'] == 'composed'
+
+
+def test_source_conditioning_rebases_attached_qualifier_to_second_occurrence():
+    source, plan, _ = _flat_phrase_inputs([
+        ('Registry shall file notice.', {'modality': 'O'}),
+        ('Registry may file notice unless the permit is active.', {'modality': 'P'}),
+    ])
+    report = checked.propose_source_conditioned_flat_candidates(
+        source, plan, _conditioned_scores(plan, object_present=True), expected_plan_sha256=plan['plan_sha256'],
+        top_k=1, candidate_limit=1)
+    assert report['status'] == 'proposed'
+    predictions = [row['proposals'][0]['clause_prediction'] for row in report['clauses']]
+    span, = predictions[1]['attachments']['exceptions']
+    assert span['char_start'] == source['source_text'].index('the permit is active')
+    assert span['char_start'] > plan['clauses'][1]['char_start']
+    assert _check_flat_phrases(source, plan, predictions)['status'] == 'composed'
+
+
+@pytest.mark.parametrize('text,reason', [
+    ('Registry shall file unless Board may archive.', 'source_dependency_outside_declared_flat_profile'),
+    ('Registry shall file within 3 days of receipt.', 'source_time_outside_candidate_profile'),
+    ('Registry shall file during regular business hours.', 'unclassified_source_time_marker'),
+    ('Registry may file notice only as permitted under Rule Birch.',
+     'unclassified_source_scope_marker'),
+    ('Registry shall file if the permit is active when the notice arrives.',
+     'multiple_source_qualifiers_outside_candidate_profile'),
+])
+def test_source_conditioning_defers_unsupported_source_before_search(text, reason, monkeypatch):
+    from ipfs_datasets_py.logic.legal_ir import joint_span_selection as selector
+
+    source, plan, _ = example(text)
+    monkeypatch.setattr(selector, 'propose_conditioned_joint_span_candidates',
+                        lambda *args, **kwargs: pytest.fail('deferred source reached search'))
+    report = checked.propose_source_conditioned_flat_candidates(
+        source, plan, _conditioned_scores(plan), expected_plan_sha256=plan['plan_sha256'])
+    assert report['status'] == 'deferred'
+    assert reason == (report['clauses'][0]['reason'] if report['clauses'] else report['reason'])
+
+
+def test_source_conditioning_copies_the_whole_supported_duration():
+    source, plan, _ = example('Registry may file within 3 days.')
+    report = checked.propose_source_conditioned_flat_candidates(
+        source, plan, _conditioned_scores(plan), expected_plan_sha256=plan['plan_sha256'],
+        top_k=1, candidate_limit=1)
+    assert report['status'] == 'proposed'
+    result, = report['clauses']
+    option, = result['proposals']
+    assert option['clause_prediction']['rule']['temporal'] == ['within 3 days']
+    assert _check_flat_phrases(source, plan, [option['clause_prediction']])['status'] == 'composed'
+
+
+def test_source_conditioning_keeps_unobserved_timing_unknown_and_rejects_unbound_time():
+    source, plan, _ = example('Registry may file notice.')
+    rows = _conditioned_scores(plan, time_present=True)
+    scores = rows[0]['scores']
+    for key in ('start_logits', 'end_logits'):
+        scores[key]['temporal'] = [30.0 if token['text'] == 'notice' else -20.0 for token in scores['tokens']]
+    report = checked.propose_source_conditioned_flat_candidates(
+        source, plan, rows, expected_plan_sha256=plan['plan_sha256'], top_k=1, candidate_limit=1)
+    clause, = report['clauses']
+    assert clause['conditioning']['qualifier_spans']['temporal'] is None
+    assert clause['search_report']['candidates'][0]['canonical_ir']['rules'][0]['temporal'] == ['notice']
+    assert clause['proposals'] == []
+    assert clause['rejected_candidates'] == [{'rank': 1, 'reason': 'learned_time_without_local_source_binding'}]
+    assert report['status'] == 'deferred'
+
+
+def test_source_conditioning_refuses_reference_field_or_different_occurrence():
+    source, plan, _ = example()
+    rows = _conditioned_scores(plan)
+    rows[0]['reference_ir'] = {}
+    with pytest.raises(ValueError, match='clause score envelope'):
+        checked.propose_source_conditioned_flat_candidates(
+            source, plan, rows, expected_plan_sha256=plan['plan_sha256'])
+    del rows[0]['reference_ir']
+    rows[0]['clause_source_sha256'] = 'f' * 64
+    with pytest.raises(ValueError, match='differs from committed clause'):
+        checked.propose_source_conditioned_flat_candidates(
+            source, plan, rows, expected_plan_sha256=plan['plan_sha256'])
+
+
 def test_real_lake_flat_action_phrases_survive_compiled_only_readback(tmp_path):
     import hashlib
     import os

@@ -20,6 +20,8 @@ SCHEMA = "joint-copied-span-selection/v1"
 ORIGIN = "bounded_joint_source_span_selector"
 ROSTER_SCHEMA = "joint-copied-span-candidates/v1"
 ROSTER_ORIGIN = "bounded_joint_source_span_candidate_roster"
+CONDITIONED_ROSTER_SCHEMA = "joint-copied-span-conditioned-candidates/v1"
+CONDITIONED_ROSTER_ORIGIN = "bounded_source_conditioned_joint_span_candidate_roster"
 FIELDS = ("actor", "action", "object", "conditions", "exceptions", "temporal")
 OPTIONAL_FIELDS = FIELDS[2:]
 QUALIFIERS = FIELDS[3:]
@@ -225,18 +227,69 @@ def propose_joint_span_candidates(source_text, scores, *, top_k=8, max_search_no
     return _select(source_text, scores, top_k, max_search_nodes, candidate_limit)
 
 
+def propose_conditioned_joint_span_candidates(
+    source_text, scores, *, modality, qualifier_spans, top_k=8, max_search_nodes=50000, candidate_limit=4
+):
+    """Propose a roster with exact caller-supplied modality and qualifier cues.
+
+    Each qualifier takes None to keep its learned decision, an empty list to
+    fix absence, or a list containing one exact token-aligned half-open
+    character interval. That interval is scored from the saved heads and
+    searched as a singleton, even when outside the learned top-k.
+    Actor, action and object keep their learned domains and scoring. The
+    caller must establish the provenance and meaning of the supplied cues.
+    """
+    _require(type(candidate_limit) is int and 1 <= candidate_limit <= MAX_CANDIDATE_LIMIT,
+             "candidate_limit must be between 1 and 16")
+    return _select(source_text, scores, top_k, max_search_nodes, candidate_limit,
+                   conditioning=(modality, qualifier_spans))
+
+
+def _bind_conditioning(scores, modality, qualifier_spans):
+    _require(type(modality) is str and modality in MODALITIES, "conditioned modality must be O, P or F")
+    _keys(qualifier_spans, QUALIFIERS, "conditioned qualifier spans")
+    tokens = scores["tokens"]
+    starts = {token["start"]: index for index, token in enumerate(tokens)}
+    ends = {token["end"]: index for index, token in enumerate(tokens)}
+    pinned = {}
+    normalized = {}
+    for field in QUALIFIERS:
+        intervals = qualifier_spans[field]
+        if intervals is None:
+            normalized[field] = None
+            continue
+        name = "conditioned qualifier " + field
+        _require(type(intervals) is list and len(intervals) <= 1, name + " must have zero or one interval")
+        normalized[field] = []
+        if intervals:
+            interval = intervals[0]
+            _keys(interval, ("char_start", "char_end"), name)
+            begin, end = interval["char_start"], interval["char_end"]
+            _require(type(begin) is int and type(end) is int and begin < end,
+                     name + " must be a nonempty half-open integer interval")
+            _require(begin in starts and end in ends and starts[begin] <= ends[end],
+                     name + " must align with exact source token boundaries")
+            left, right = starts[begin], ends[end]
+            score = _f32(scores["start_logits"][field][left] + scores["end_logits"][field][right], "span score")
+            pinned[field] = (score, left, right)
+            normalized[field] = [{"char_start": begin, "char_end": end}]
+    return {"modality": modality, "qualifier_spans": normalized}, pinned
+
+
 def _span_diagnostics(source, tokens, present, selection):
     return {field: {"present": present[field],
                     "span": _span(source, tokens, selection[field]) if present[field] else None}
             for field in FIELDS}
 
 
-def _select(source_text, scores, top_k, max_search_nodes, candidate_limit):
+def _select(source_text, scores, top_k, max_search_nodes, candidate_limit, *, conditioning=None):
     _require(type(top_k) is int and 1 <= top_k <= MAX_TOP_K, "top_k must be between 1 and 16")
     _require(type(max_search_nodes) is int and 1 <= max_search_nodes <= MAX_SEARCH_NODES,
              "max_search_nodes must be between 1 and 50000")
     clean = _validated(source_text, scores)
     tokens = clean["tokens"]
+    if conditioning is not None:
+        bound_conditioning, pinned = _bind_conditioning(clean, *conditioning)
     modality_index, modality_margin = _choice(clean["modality_logits"])
     decisions = {"modality": MODALITIES[modality_index], "modality_logit_margin": modality_margin,
                  "facets": {}}
@@ -256,6 +309,19 @@ def _select(source_text, scores, top_k, max_search_nodes, candidate_limit):
         if enabled:
             rankings[field] = _rank_spans(clean, field)
     greedy = _greedy(source_text, clean, rankings)
+    if conditioning is not None:
+        decisions.update(learned_modality=decisions["modality"], modality=bound_conditioning["modality"],
+                         modality_origin="exact_caller_source_cue")
+        ambiguous = decisions["facets"]["object"]["presence_logit_margin"] <= AMBIGUITY_GUARD
+        for field in QUALIFIERS:
+            decision = decisions["facets"][field]
+            if bound_conditioning["qualifier_spans"][field] is None:
+                ambiguous |= decision["presence_logit_margin"] <= AMBIGUITY_GUARD
+                continue
+            decision.update(learned_present=present[field], present=field in pinned, origin="exact_caller_source_cue")
+            present[field] = field in pinned
+            if present[field]:
+                rankings[field] = ([pinned[field]], None)
     domains = {field: rankings[field][0][:top_k] for field in FIELDS if present[field]}
     candidate_summary = {}
     for field, candidates in domains.items():
@@ -291,6 +357,10 @@ def _select(source_text, scores, top_k, max_search_nodes, candidate_limit):
         result.update(canonical_ir=None, span_diagnostics=None, formal_outputs=[],
                       canonical_rule_valid=False, family_syntax_checked=False)
     result.update(readout_policy_changed=True, raw_output_repaired=False, **FALSE)
+    if conditioning is not None:
+        result.update(schema=CONDITIONED_ROSTER_SCHEMA, origin=CONDITIONED_ROSTER_ORIGIN,
+                      conditioning=bound_conditioning, conditioning_sha256=hashlib.sha256(_raw(bound_conditioning)).hexdigest(),
+                      search_domain_scope="exact_conditioning")
     if ambiguous:
         result["reason"] = "ambiguous_fixed_head_decision"
         return result

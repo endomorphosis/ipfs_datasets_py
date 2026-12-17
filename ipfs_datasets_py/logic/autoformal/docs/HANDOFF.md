@@ -1,5 +1,34 @@
 # Current handoff
 
+## Propose flat rosters conditioned on source cues
+
+Call `propose_source_conditioned_flat_candidates` in the existing checked
+flat composer with an independently selected source-plan digest and an
+ordered score envelope for each clause. Each envelope binds the clause ID,
+source digest, and copied-span head scores. The source dependency check runs
+before search. It supplies the modal value and exact local condition and
+waiver intervals within its declared grammar. The selector keeps learned
+actor, action, and object alternatives.
+
+The profile can copy one exact local duration supported by the existing
+duration parser. Unrecognized time stays unbound, and a learned time span
+without a matching source cue cannot enter a proposal. Nested dependencies,
+excess local atoms, and unresolved temporal or authority markers defer.
+Select one attached proposal per clause to replay through
+`compose_checked_flat` with the returned composition profile and the
+original plan digest. The roster contains no proof or legal admission.
+
+With weights and search limits fixed, the corrected route gave 16 of 24
+supported fictional clauses a checked candidate, versus 9 for the ordinary
+roster. Its first checked candidate matched 3 of 24 exact references,
+versus 1 for the ordinary roster. After a cue fix prompted by the initial
+run, the new route deferred all 12 unsupported clauses on the same panel.
+The checked roster contained exact alternatives for both members of two of
+three actor/object reversal pairs. No first-choice method recovered both
+members of any such pair.
+
+[Comparison, fixture regression, and retained evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/source-conditioned-compiled-comparison-wbxth6zq/CLOSED-source-conditioned-flat-roster.json)
+
 ## Learn a small ranker from checked fictional candidates
 
 The local experiment fits a 13-weight residual over the frozen copied-span

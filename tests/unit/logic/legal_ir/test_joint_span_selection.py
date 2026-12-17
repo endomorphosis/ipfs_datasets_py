@@ -3,6 +3,7 @@ import builtins
 import copy
 import hashlib
 import itertools
+import json
 from pathlib import Path
 import struct
 import subprocess
@@ -350,6 +351,127 @@ def test_joint_roster_requires_bounded_limit_and_validates_the_entire_emission(m
     result = subject.propose_joint_span_candidates(source, scores, candidate_limit=2)
     assert result["status"] == "abstained" and result["reason"] == "generated_ir_rejected"
     assert result["candidates"] == []
+
+
+def test_conditioned_roster_pins_exact_spans_outside_learned_top_k():
+    source = "État archive dossier si \t approuvé sauf demain"
+    scores = packet(source, present=("object", "exceptions", "temporal"))
+    scores["modality_logits"] = [4.0, 4.0, -4.0]
+    scores["presence_logits"]["conditions"] = [0.0, 0.0]
+    point(scores, "conditions", 5, 25.0)
+    intervals = {
+        "temporal": [{"char_start": source.index("demain"), "char_end": len(source)}],
+        "conditions": [{"char_start": source.index(" si ") + 1, "char_end": source.index(" sauf")}],
+        "exceptions": [],
+    }
+    before = copy.deepcopy(scores)
+    ordinary = subject.propose_joint_span_candidates(source, scores, top_k=1)
+    result = subject.propose_conditioned_joint_span_candidates(
+        source, scores, modality="F", qualifier_spans=intervals, top_k=1)
+    assert scores == before
+    assert subject.propose_joint_span_candidates(source, scores, top_k=1) == ordinary
+    assert result["status"] == "proposed"
+    assert result["schema"] == "joint-copied-span-conditioned-candidates/v1"
+    assert result["origin"] == "bounded_source_conditioned_joint_span_candidate_roster"
+    assert result["search_domain_scope"] == "exact_conditioning"
+    assert result["conditioning"] == {"modality": "F", "qualifier_spans": intervals}
+    assert result["conditioning_sha256"] == hashlib.sha256(json.dumps(
+        result["conditioning"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    assert result["conditioning"]["qualifier_spans"] is not intervals
+    for key in ("source_sha256", "scores_sha256", "independent_greedy"):
+        assert result[key] == ordinary[key]
+    assert result["fixed_decisions"]["learned_modality"] == "O"
+    assert result["fixed_decisions"]["facets"]["exceptions"]["learned_present"] is True
+    assert result["fixed_decisions"]["facets"]["exceptions"]["present"] is False
+    assert result["candidate_summary"]["conditions"]["valid_span_count"] == 1
+    assert result["candidate_summary"]["conditions"]["truncated"] is False
+    assert result["search"]["full_domain_optimality_established"] is False
+    candidate, = result["candidates"]
+    rule, = candidate["canonical_ir"]["rules"]
+    assert rule == {"modality": "F", "actor": "État", "action": "archive", "object": "dossier",
+                    "conditions": ["si \t approuvé"], "exceptions": [], "temporal": ["demain"]}
+    assert candidate["objective_score"] == 90.0
+    span = candidate["span_diagnostics"]["conditions"]["span"]
+    assert span["span_score_float32"] == -40.0
+    assert source.encode()[span["utf8_byte_start"]:span["utf8_byte_end"]].decode() == rule["conditions"][0]
+    assert all(result[field] is False and candidate[field] is False for field in subject.FALSE)
+
+
+def test_conditioned_roster_can_retain_learned_temporal_decisions():
+    source = "alpha beta gamma"
+    scores = packet(source, present=("temporal",))
+    spans = {"conditions": [], "exceptions": [], "temporal": None}
+    learned = subject.propose_conditioned_joint_span_candidates(
+        source, scores, modality="P", qualifier_spans=spans, top_k=1)
+    ordinary = subject.propose_joint_span_candidates(source, scores, top_k=1)
+    assert learned["conditioning"]["qualifier_spans"]["temporal"] is None
+    assert learned["fixed_decisions"]["facets"]["temporal"] == ordinary["fixed_decisions"]["facets"]["temporal"]
+    assert learned["candidates"][0]["canonical_ir"]["rules"][0]["temporal"] == ["gamma"]
+    scores["presence_logits"]["temporal"] = [0.0, 0.0]
+    tied = subject.propose_conditioned_joint_span_candidates(source, scores, modality="P", qualifier_spans=spans)
+    omitted = subject.propose_conditioned_joint_span_candidates(
+        source, scores, modality="P", qualifier_spans={**spans, "temporal": []}, top_k=1)
+    assert tied["reason"] == "ambiguous_fixed_head_decision" and tied["candidates"] == []
+    assert omitted["candidates"][0]["canonical_ir"]["rules"][0]["temporal"] == []
+    assert omitted["conditioning_sha256"] != tied["conditioning_sha256"] == learned["conditioning_sha256"]
+
+
+@pytest.mark.parametrize("qualifier_spans", [
+    {"conditions": [], "exceptions": []},
+    {"conditions": [], "exceptions": [], "temporal": [], "actor": []},
+    {"conditions": (), "exceptions": [], "temporal": []},
+    {"conditions": [{"char_start": 0, "char_end": 1}] * 2, "exceptions": [], "temporal": []},
+    {"conditions": [{"char_start": True, "char_end": 5}], "exceptions": [], "temporal": []},
+    {"conditions": [{"char_start": 0, "char_end": 4}], "exceptions": [], "temporal": []},
+    {"conditions": [{"char_start": 0, "char_end": 99}], "exceptions": [], "temporal": []},
+    {"conditions": [{"char_start": 0, "char_end": 5, "text": "alpha"}], "exceptions": [], "temporal": []},
+])
+def test_conditioned_roster_rejects_inexact_qualifier_intervals(qualifier_spans):
+    source = "alpha beta gamma"
+    with pytest.raises(subject.JointSelectionError, match="conditioned qualifier"):
+        subject.propose_conditioned_joint_span_candidates(
+            source, packet(source), modality="F", qualifier_spans=qualifier_spans)
+
+
+def test_conditioned_roster_refuses_fixed_head_ambiguity_or_search_cutoff():
+    source = "alpha beta gamma"
+    scores = packet(source)
+    spans = {"conditions": [{"char_start": 11, "char_end": 16}], "exceptions": [], "temporal": []}
+    with pytest.raises(subject.JointSelectionError, match="conditioned modality"):
+        subject.propose_conditioned_joint_span_candidates(source, scores, modality="f", qualifier_spans=spans)
+    incomplete = subject.propose_conditioned_joint_span_candidates(
+        source, scores, modality="F", qualifier_spans=spans, max_search_nodes=3)
+    assert incomplete["search"]["best_observed_spans"] is not None
+    assert incomplete["status"] == "abstained" and incomplete["candidates"] == []
+    assert incomplete["reason"] == "search_budget_exhausted"
+    assert incomplete["search"]["full_domain_optimality_established"] is False
+    scores["presence_logits"]["object"] = [0.0, 0.0]
+    ambiguous = subject.propose_conditioned_joint_span_candidates(
+        source, scores, modality="F", qualifier_spans=spans)
+    assert ambiguous["status"] == "abstained" and ambiguous["candidates"] == []
+    assert ambiguous["reason"] == "ambiguous_fixed_head_decision"
+    assert ambiguous["search"]["visited_nodes"] == 0
+
+
+def test_conditioned_roster_keeps_nonoverlap_and_discloses_tied_winners():
+    source = "alpha beta gamma"
+    scores = packet(source)
+    for field in ("actor", "action"):
+        scores["start_logits"][field] = scores["end_logits"][field] = [0.0, 0.0, 0.0]
+    interval = {"char_start": 11, "char_end": 16}
+    spans = {"conditions": [interval], "exceptions": [interval], "temporal": []}
+    incompatible = subject.propose_conditioned_joint_span_candidates(
+        source, scores, modality="P", qualifier_spans=spans, top_k=16)
+    assert incompatible["status"] == "abstained" and incompatible["candidates"] == []
+    assert incompatible["reason"] == "no_compatible_assignment_in_retained_domain"
+    spans["exceptions"] = []
+    compatible = subject.propose_conditioned_joint_span_candidates(
+        source, scores, modality="P", qualifier_spans=spans, top_k=16, candidate_limit=1)
+    assert compatible["status"] == "proposed" and len(compatible["candidates"]) == 1
+    assert compatible["search"]["full_domain_optimality_established"] is True
+    assert compatible["search"]["unique_within_guard"] is False
+    assert compatible["cutoff_tied_within_guard"] is True
+    assert compatible["conditioning_sha256"] != incompatible["conditioning_sha256"]
 
 
 @pytest.mark.parametrize("value", [True, False, float("nan"), float("inf"), -float("inf"),

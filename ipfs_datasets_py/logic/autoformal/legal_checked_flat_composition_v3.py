@@ -10,6 +10,7 @@ source meaning. Existing decoders and their historical evaluations are unchanged
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 
 from . import legal_flat_scope_dependencies_v3 as dependencies
@@ -25,6 +26,15 @@ _MODALITIES = {
     'must not': 'F', 'shall not': 'F', 'may not': 'F',
 }
 _QUALIFIER_FIELDS = {'condition': 'conditions', 'exception': 'exceptions'}
+_CANDIDATE_SCHEMA = 'legal-source-conditioned-flat-candidates/v1'
+# Unclassified timing markers defer in this deliberately narrow surface profile.
+_TIME_MARKER = re.compile(
+    r'\b(?:within|before|after|by|on|until|during|since|upon|between|'
+    r'following|starting|ending|from|through|effective|immediately|promptly|'
+    r'annually|daily|weekly|monthly|hourly|overnight|thereafter|no\s+later)\b', re.I)
+_UNBOUND_SCOPE_MARKER = re.compile(
+    r'\b(?:notwithstanding|other\s+than|in\s+the\s+event|'
+    r'as\s+(?:authorized|permitted|required|prescribed)\s+(?:under|by|in))\b', re.I)
 
 
 def producer_pins():
@@ -137,4 +147,142 @@ def validate_checked_flat(report, source, source_plan, clause_predictions, *, ex
     return True
 
 
-__all__ = ['compose_checked_flat', 'validate_checked_flat', 'producer_pins', 'SCHEMA']
+def _source_conditioning(text, clause, evidence, norm):
+    from ..formalization.autoencoder.native_legal_qualified_lean import parse_duration_literal
+
+    offset, end = clause['char_start'], clause['char_end']
+    spans = {'conditions': [], 'exceptions': [], 'temporal': None}
+    atoms = [item for item in evidence['local_atom_checks'] if item['owner_norm_id'] == norm['node_id']]
+    qualifiers = [item for item in evidence['qualifier_nodes'] if item['owner_norm_id'] == norm['node_id']]
+    for atom in atoms:
+        spans[_QUALIFIER_FIELDS[atom['kind']]].append(
+            {'char_start': atom['char_start'] - offset, 'char_end': atom['char_end'] - offset})
+    times = [item for item in qualifiers
+             if item['kind'] == 'temporal_lexeme' and item['attachment_status'] == 'local_declared_time']
+    if any(len(spans[field]) > 1 for field in _QUALIFIER_FIELDS.values()) or len(times) > 1:
+        return None, 'multiple_source_qualifiers_outside_candidate_profile'
+    if times:
+        time, = times
+        suffix = text[time['char_end']:end].lstrip()
+        following = next((item for item in qualifiers if item['char_start'] >= time['char_end']), None)
+        suffix_is_local = not suffix.strip('.;!?') or (
+            following is not None and not text[time['char_end']:following['char_start']].strip(' ,\t\r\n'))
+        if (not time['source_text'].lower().startswith('within ')
+                or parse_duration_literal(time['source_text']) is None
+                or time['char_start'] < norm['char_end'] or not suffix_is_local):
+            return None, 'source_time_outside_candidate_profile'
+        spans['temporal'] = [{'char_start': time['char_start'] - offset, 'char_end': time['char_end'] - offset}]
+
+    scoped = atoms + times + evidence['protected_spans']
+    if any(not any(item['char_start'] <= marker.start() and marker.end() <= item['char_end']
+                   for item in evidence['protected_spans'])
+           for marker in _UNBOUND_SCOPE_MARKER.finditer(text, offset, end)):
+        return None, 'unclassified_source_scope_marker'
+    for marker in _TIME_MARKER.finditer(text, offset, end):
+        if not any(item['char_start'] <= marker.start() and marker.end() <= item['char_end'] for item in scoped):
+            return None, 'unclassified_source_time_marker'
+    cue = ' '.join(norm['source_text'].lower().split())
+    return {'modality': _MODALITIES[cue], 'qualifier_spans': spans}, None
+
+
+def _attach_conditioned_option(option, roster, source, plan, clause, norm, evidence):
+    facets = {}
+    for field, item in option['span_diagnostics'].items():
+        span = item['span'] if item['present'] else {}
+        facets[field] = {'present': item['present'], **{key: span.get(key) for key in
+                         ('char_start', 'char_end', 'text')}}
+    prediction = composition.attach_span_prediction(
+        plan, clause['clause_id'],
+        {'status': 'decoded', 'source_sha256': roster['source_sha256'], 'target_access': False,
+         'teacher_forcing': False, 'canonical_ir': option['canonical_ir'], 'span_diagnostics': {'facets': facets}},
+        scope=clause['scope'], expected_plan_sha256=plan['plan_sha256'],
+        profile=composition.FLAT_ACTION_PHRASE_PROFILE)
+    attachments = prediction['attachments']
+    composition._require(_action_in_modal_slot(source, evidence, norm, attachments),
+                         'proposal_roles_outside_local_modal_slot')
+    cue_spans = [item for item in evidence['qualifier_nodes'] if item['owner_norm_id'] == norm['node_id']]
+    role_spans = [pointer for field in ('actor', 'action', 'object') for pointer in attachments[field]]
+    composition._require(not any(
+        cue['char_start'] < pointer['char_end'] and pointer['char_start'] < cue['char_end']
+        for pointer in role_spans for cue in cue_spans), 'proposal_roles_overlap_source_qualifier_cue')
+    suffix_start = min((cue['char_start'] for cue in cue_spans if cue['char_start'] >= norm['char_end']),
+                       default=clause['char_end'])
+    composition._require(all(pointer['char_end'] <= suffix_start for pointer in attachments['object']),
+                         'proposal_object_outside_local_predicate_segment')
+    composition._require(not any(
+        protected['char_start'] < actor['char_end'] and actor['char_start'] < protected['char_end']
+        for actor in attachments['actor'] for protected in evidence['protected_spans']),
+        'proposal_actor_overlaps_protected_source')
+    # The detector cannot certify absence. A learned time span needs a recognized
+    # local literal before a proposal can carry it into the flat composer.
+    fixed_time = roster['conditioning']['qualifier_spans']['temporal']
+    composition._require(fixed_time is not None or not attachments['temporal'],
+                         'learned_time_without_local_source_binding')
+    return prediction
+
+
+def propose_source_conditioned_flat_candidates(source, source_plan, clause_scores, *, expected_plan_sha256,
+                                               top_k=8, max_search_nodes=50000, candidate_limit=4):
+    """Search a bounded roster conditioned on source cues in the existing flat profile.
+
+    Each score envelope must match the plan's ordered clause occurrence. The
+    caller is responsible for the provenance of the model scores. Candidates
+    still need checked composition and proof-assistant evaluation.
+    """
+    from ..legal_ir import joint_span_selection as selector
+
+    composition._require(producer_pins() == _PINS, 'checked composition producer drift')
+    composition._require(type(clause_scores) is list and len(clause_scores) <= 8,
+                         'bounded ordered list of clause scores required')
+    evidence = dependencies.prepare_flat_scope_dependencies(
+        source, source_plan, expected_plan_sha256=expected_plan_sha256)
+    dependencies.validate_flat_scope_dependencies(
+        source, source_plan, evidence, expected_plan_sha256=expected_plan_sha256)
+    clauses = source_plan['clauses']
+    composition._require(len(clause_scores) == len(clauses), 'one score envelope per committed clause required')
+    for clause, row in zip(clauses, clause_scores, strict=True):
+        composition._closed(row, {'clause_id', 'clause_source_sha256', 'scores'}, 'clause score envelope')
+        composition._require(row['clause_id'] == clause['clause_id']
+            and row['clause_source_sha256'] == clause['source_sha256'], 'score envelope differs from committed clause')
+
+    results = []
+    reason = 'source_dependency_outside_declared_flat_profile'
+    selector_path = Path(selector.__file__).resolve()
+    if evidence['allows_flat_composition']:
+        norms = {tuple(norm['segment_span']): norm for norm in evidence['modal_nodes']}
+        for clause, row in zip(clauses, clause_scores, strict=True):
+            norm = norms[(clause['char_start'], clause['char_end'])]
+            conditioning, refusal = _source_conditioning(source['source_text'], clause, evidence, norm)
+            roster, proposals, rejected = None, [], []
+            if conditioning is not None:
+                roster = selector.propose_conditioned_joint_span_candidates(
+                    clause['source_text'], row['scores'], **conditioning, top_k=top_k,
+                    max_search_nodes=max_search_nodes, candidate_limit=candidate_limit)
+                for option in roster['candidates']:
+                    try:
+                        prediction = _attach_conditioned_option(option, roster, source, source_plan,
+                                                                clause, norm, evidence)
+                    except ValueError as error:
+                        rejected.append({'rank': option['rank'], 'reason': str(error)})
+                    else:
+                        proposals.append({'rank': option['rank'], 'clause_prediction': prediction})
+                if not proposals:
+                    refusal = roster['reason'] or 'no_candidate_passed_source_attachment_checks'
+            results.append({'clause_id': clause['clause_id'], 'clause_source_sha256': clause['source_sha256'],
+                            'conditioning': conditioning, 'search_report': roster,
+                            'proposals': proposals, 'rejected_candidates': rejected, 'reason': refusal})
+        reason = None if all(row['proposals'] for row in results) else 'incomplete_conditioned_clause_roster'
+
+    report = {'schema': _CANDIDATE_SCHEMA, 'source_sha256': source['source_sha256'],
+        'source_plan_sha256': expected_plan_sha256, 'dependency_evidence': evidence,
+        'status': 'proposed' if reason is None else 'deferred', 'reason': reason, 'clauses': results,
+        'limits': {'top_k': top_k, 'max_search_nodes': max_search_nodes, 'candidate_limit': candidate_limit},
+        'subsequent_composition_profile': composition.FLAT_ACTION_PHRASE_PROFILE,
+        'producer_pins': dict(_PINS) | {str(selector_path): hashlib.sha256(selector_path.read_bytes()).hexdigest()},
+        **FALSE}
+    report['report_sha256'] = composition.digest(report)
+    return report
+
+
+__all__ = ['compose_checked_flat', 'validate_checked_flat', 'propose_source_conditioned_flat_candidates',
+           'producer_pins', 'SCHEMA']

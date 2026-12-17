@@ -1,5 +1,36 @@
 # Training and experiment history
 
+## Frozen-model experiment with source-conditioned rosters
+
+The existing local checkpoint ran 72 source-only forwards on 36 newly
+authored fictional clauses. Both routes used the same scores, top-16 span
+limit, 50,000-node search ceiling, and four-candidate roster. Decisions and
+actual Lean build and compiled-only readback artifacts were saved before
+opening the separately authored references. This experiment made no weight
+updates. The earlier 24-clause panel was replayed from retained scores.
+
+| Fictional panel | Ordinary checked coverage | Conditioned checked coverage | Ordinary first exact | Conditioned first exact | Exact candidate anywhere, ordinary → conditioned |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| New supported clauses | 9 / 24 | 16 / 24 | 1 / 24 | 3 / 24 | 5 / 24 → 10 / 24 |
+| Earlier retention clauses | 8 / 24 | 13 / 24 | 4 / 24 | 10 / 24 | 8 / 24 → 12 / 24 |
+
+In the initial new-panel run, each route sent one unsupported source to
+the compiler. They were different sources. The ordinary roster dropped
+an event anchor. The conditioned roster dropped a governing authorization
+reference. A separate regression reproduced the latter failure before a
+narrow cue veto was added. The corrected conditioned route deferred all
+12 unsupported sources on the same panel without changing the supported
+results. This is a retest on that panel. The earlier reports are retained.
+
+In the corrected comparison 58 of 59 distinct compiled entries reconstructed
+with the exact emitted typed IR. One entry's qualifier had a structural
+delimiter that the readback rejected. Exact authored-reference matching
+also requires the recovered IR to match the independent target. These are
+fictional software results. Whole-corpus legal fidelity, reconstruction
+loss, and a learned proof-length reward were outside this comparison.
+
+[Frozen rosters, reference comparisons, and test receipt](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/source-conditioned-compiled-comparison-wbxth6zq/CLOSED-source-conditioned-flat-roster.json)
+
 ## Offline ranking with native readback and independent TRAIN targets
 
 The frozen span decoder supplied up to four compatible copied-span
