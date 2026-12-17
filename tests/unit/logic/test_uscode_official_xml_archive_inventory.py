@@ -582,3 +582,136 @@ def test_review_materializer_requires_unique_direct_uslm_child(tmp_path, childre
 
     with pytest.raises(UscodeReleaseCatalogError):
         _materialize_review(inputs, [selector])
+
+
+@pytest.mark.parametrize("status,children,selected", [
+    ("", "<heading>History</heading>", "heading"),
+    ("", "<num>1</num>", "num"),
+    ("", "<sourceCredit>Historical attribution.</sourceCredit>", "sourceCredit"),
+    (' status="repealed"', "<content>Former text.</content>", "content"),
+    (' status=""', "<content>Unknown status.</content>", "content"),
+    ("", '<content><paragraph status="transferred">Former text.</paragraph></content>', "content"),
+    ("", "<content><section>Separate provision.</section></content>", "content"),
+])
+def test_operative_materializer_refuses_documentary_labels_and_status(tmp_path, status, children, selected):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    source = f'<section identifier="{SECTION_ID}"{status}>{children}</section>'
+    inputs = _write_inputs(tmp_path, [("usc01.xml", _document(source))])
+    member, = inventory_official_xml_archive(**inputs)["member_inventory"]
+    selectors = [_review_selector(member, member["sections"][0], (selected, None))]
+    archive_keys = ("release_point", "xml_archive", "expected_archive_sha256")
+    inputs = {key: inputs[key] for key in archive_keys}
+    assert _materialize_review(inputs, selectors)["selections"]
+    with pytest.raises(UscodeReleaseCatalogError, match="operative"):
+        materialize_official_xml_review_sources(**inputs, selectors=selectors, require_operative=True)
+
+
+def test_operative_selector_can_bind_repeated_anonymous_children_to_exact_xml_bytes(tmp_path):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    body = '<u:content>naïve &amp; rôle.</u:content>'
+    source = (f'<u:section xmlns:u="http://xml.house.gov/schemas/uslm/1.0" identifier="{SECTION_ID}">'
+              f'<u:heading>Editorial</u:heading>{body}{body}</u:section>')
+    title, inputs, member, provision = _review_fixture(tmp_path, source)
+    raw = body.encode("utf-8")
+    offsets = [title.index(raw), title.rindex(raw)]
+    selectors = [{"member": member["member"], "occurrence_id": provision["occurrence_id"],
+                  "child_path": [{"element": "content", "identifier": None, "xml_start_byte": start}]}
+                 for start in offsets]
+    replay = materialize_official_xml_review_sources(**inputs, selectors=selectors, require_operative=True)
+    document, = replay["documents"]
+    assert document["raw_bytes"] == source.encode()
+    first, second = replay["selections"]
+    assert [row["child_path"] for row in (first, second)] == [row["child_path"] for row in selectors]
+    assert [row["xml_start_byte"] for row in (first, second)] == offsets
+    assert first["xml_end_byte"] == second["xml_start_byte"]
+    assert first["end_char"] == second["start_char"]
+    assert first["end_utf8"] == second["start_utf8"]
+    assert all(document["text"][row["start_char"]:row["end_char"]] == "naïve & rôle."
+               for row in (first, second))
+    wrong_position = {**selectors[0], "child_path": [
+        {**selectors[0]["child_path"][0], "xml_start_byte": offsets[0] + 1}]}
+    with pytest.raises(UscodeReleaseCatalogError, match="absent"):
+        materialize_official_xml_review_sources(**inputs, selectors=[wrong_position], require_operative=True)
+
+
+def test_official_roster_counts_original_occurrences_and_replays_body_geometry(tmp_path):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    source = (
+        '<section identifier="/us/usc/t1/s1"><num>§ 1.</num><heading>Heading</heading>'
+        '<content>Régler &amp; vérifier.</content><content>Régler &amp; vérifier.</content>'
+        '<sourceCredit>Citation</sourceCredit><notes><note>Annotation</note></notes></section>'
+        '<section identifier="/us/usc/t1/s2" status="repealed"><heading>Former section</heading></section>'
+        '<section identifier="/us/usc/t1/s3"><level>Unmapped structure</level>'
+        '<content><note>Embedded citation</note>Mixed region.</content>'
+        '<paragraph status="transferred">Former paragraph</paragraph>'
+        '<proviso/><section identifier="/us/usc/t1/s3"><content>Inner</content></section></section>'
+        '<chapter status="unknown"><section identifier="/us/usc/t1/s4"><content>Marked scope</content>'
+        '</section></chapter>'
+        '<section identifier="/us/usc/t1/s5">Unassigned<content>Text</content></section>'
+    )
+    title = _document(source)
+    inputs = _write_inputs(tmp_path, [("usc01.xml", title)])
+    legacy = inventory_official_xml_archive(**inputs)
+    cli = Path(__file__).resolve().parents[3] / "scripts/ops/legal_ir/census_uscode_sources.py"
+    output = tmp_path / "roster"
+    runpy.run_path(str(cli))["main"]([
+        "official-xml", "--include-operative-roster", "--output-directory", str(output),
+        *(argument for key, value in inputs.items()
+          for argument in ("--" + key.replace("_", "-"), str(value))),
+    ])
+    saved = json.loads((output / "inventory.json").read_bytes())
+    summary = saved.pop("operative_roster")
+    member, = saved["member_inventory"]
+    rows = member.pop("operative_sections")
+    assert saved == legacy
+    assert summary == {
+        "schema": "uscode-official-xml-operative-roster/v1",
+        "main_sections": 6, "complete_body_selections": 1, "sections_requiring_scope_resolution": 5,
+        "body_regions": 8, "sections_without_status_attribute": 5, "section_statuses": {"repealed": 1},
+        "section_blockers": {
+            "status_marked_section": 1, "no_body_regions": 1, "unclassified_section_child": 1,
+            "nested_main_section": 1, "repeated_section_identifier": 2, "status_marked_ancestry": 1,
+            "unassigned_section_character_data": 1,
+        },
+        "region_blockers": {
+            "documentary_descendant": 1, "status_marked_body_region": 1, "empty_body_region": 1,
+        },
+        "legal_admission": False,
+    }
+    for row, original in zip(rows, member["sections"], strict=True):
+        assert row["occurrence_id"] == original["occurrence_id"]
+        assert row["xml_start_byte"] == original["section_start_byte"]
+    first, marked, outer, nested, inherited, unassigned = rows
+    assert first["complete_body_selection"] is True
+    assert all(not row["complete_body_selection"] for row in rows[1:])
+    assert marked["regions"] == []
+    assert [part["blockers"] for part in outer["regions"]] == [
+        ["documentary_descendant"], ["status_marked_body_region"], ["empty_body_region"],
+    ]
+    assert outer["xml_start_byte"] < nested["xml_start_byte"] < nested["xml_end_byte"] < outer["xml_end_byte"]
+    assert inherited["blockers"] == ["status_marked_ancestry"]
+    assert unassigned["blockers"] == ["unassigned_section_character_data"]
+
+    selectors = [{"member": member["member"], "occurrence_id": first["occurrence_id"],
+                  "child_path": part["child_path"]} for part in first["regions"]]
+    replay = materialize_official_xml_review_sources(
+        **{key: inputs[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")},
+        selectors=selectors, require_operative=True,
+    )
+    doc, = replay["documents"]
+    assert title[first["xml_start_byte"]:first["xml_end_byte"]] == doc["raw_bytes"]
+    assert sha256(doc["text"].encode()).hexdigest() == first["view_sha256"]
+    assert (first["view_characters"], first["view_utf8_bytes"]) == (len(doc["text"]), len(doc["text"].encode()))
+    for part, region in zip(first["regions"], replay["selections"], strict=True):
+        assert part == {key: value for key, value in region.items() if key != "document_index"} | {
+            "blockers": [], "text_sha256": sha256("Régler & vérifier.".encode()).hexdigest(),
+        }

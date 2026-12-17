@@ -1991,6 +1991,7 @@ _MAX_INDEX_BYTES = 2 * 1024**2
 _MAX_ARCHIVE_BYTES = 512 * 1024**2
 _MAX_XML_BYTES = 1024**3
 _MAX_PROVISIONS = 250_000
+_MAX_OPERATIVE_BODY_REGIONS = 500_000
 _MAX_XML_DEPTH = 192
 _MAX_REVIEW_SELECTORS = 128
 _MAX_REVIEW_DOCUMENTS = 10
@@ -2062,7 +2063,7 @@ class _ReleaseIndexLinks(HTMLParser):
 
 
 def _xml_provisions(stream, info, *, archive_sha256, title_code, version, remaining_provisions,
-                    selection=None):
+                    selection=None, operative_roster=None):
     parser = expat.ParserCreate(namespace_separator=" ")
     stack, sections, court_rules, publication = [], [], [], []
     document_identifier = None
@@ -2110,7 +2111,9 @@ def _xml_provisions(stream, info, *, archive_sha256, title_code, version, remain
                          "ancestors": [node.removeprefix(_USLM) for node in stack]}
             rows.append(provision)
         if selection is not None:
-            selection.start(parser, name, attributes.get("identifier"), provision)
+            selection.start(parser, name, attributes.get("identifier"), attributes.get("status"), provision)
+        if operative_roster is not None:
+            operative_roster.start(parser, stack, name, attributes, provision)
         stack.append(name)
         if stack == meta_publication:
             publication_count += 1
@@ -2118,6 +2121,8 @@ def _xml_provisions(stream, info, *, archive_sha256, title_code, version, remain
     def data(text):
         if selection is not None:
             selection.data(text)
+        if operative_roster is not None:
+            operative_roster.data(text, len(stack))
         if stack == meta_publication:
             publication.append(text)
             if sum(map(len, publication)) > 256:
@@ -2126,6 +2131,8 @@ def _xml_provisions(stream, info, *, archive_sha256, title_code, version, remain
     def end(_name):
         if selection is not None:
             selection.end(parser)
+        if operative_roster is not None:
+            operative_roster.end(parser, len(stack) - 1)
         stack.pop()
 
     parser.StartElementHandler = start
@@ -2133,7 +2140,7 @@ def _xml_provisions(stream, info, *, archive_sha256, title_code, version, remain
     parser.CharacterDataHandler = data
     parser.StartDoctypeDeclHandler = refuse_document_type
     parser.ExternalEntityRefHandler = refuse_document_type
-    if selection is not None:
+    if selection is not None or operative_roster is not None:
         def encoding_check(_version, encoding, _standalone):
             if encoding and encoding.lower() not in {"utf-8", "us-ascii", "ascii"}:
                 raise UscodeReleaseCatalogError("selected USLM member must have UTF-8-compatible encoding")
@@ -2191,15 +2198,22 @@ def _xml_review_selectors(selectors):
                 or type(path) is not list or len(path) >= _MAX_XML_DEPTH):
             raise UscodeReleaseCatalogError("exact XML member, occurrence ID and bounded child path required")
         steps = []
+        fields = {"element", "identifier"}
         for step in path:
-            if type(step) is not dict or set(step) != {"element", "identifier"}:
+            if type(step) is not dict or step.keys() not in (fields, fields | {"xml_start_byte"}):
                 raise UscodeReleaseCatalogError("closed USLM child step required")
             name, identifier = step["element"], step["identifier"]
             if (type(name) is not str or re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", name) is None
                     or (identifier is not None and (
                         type(identifier) is not str or not 0 < len(identifier) <= 1024 or "\0" in identifier))):
                 raise UscodeReleaseCatalogError("exact USLM local name and literal or absent identifier required")
-            steps.append((_USLM + name, identifier))
+            if "xml_start_byte" in step:
+                start = step["xml_start_byte"]
+                if type(start) is not int or not 0 < start < _MAX_XML_BYTES:
+                    raise UscodeReleaseCatalogError("exact bounded XML child byte anchor required")
+                steps.append((_USLM + name, identifier, start))
+            else:
+                steps.append((_USLM + name, identifier))
         key = member, occurrence, tuple(steps)
         if key in seen:
             raise UscodeReleaseCatalogError("duplicate XML review selector")
@@ -2255,12 +2269,157 @@ class _XmlReviewDocument:
     span: _XmlReviewRange
     paths: set
     parts: dict = field(default_factory=dict)
+    open_parts: dict = field(default_factory=dict)
     text: list[str] = field(default_factory=list)
     chars: int = 0
     utf8_bytes: int = 0
 
 
 _USLM_NONOPERATIVE = frozenset(_USLM + tag for tag in ("notes", "note", "quotedContent"))
+_USLM_SECTION_METADATA = frozenset(_USLM + tag for tag in ("num", "heading", "sourceCredit"))
+_USLM_DOCUMENTARY_CHILDREN = _USLM_NONOPERATIVE | _USLM_SECTION_METADATA
+_USLM_SECTION_BODY = frozenset(_USLM + tag for tag in (
+    "chapeau", "content", "subsection", "paragraph", "subparagraph", "clause", "subclause",
+    "continuation", "proviso",
+))
+
+
+def _xml_review_child_step(step):
+    name, identifier, *anchor = step
+    result = {"element": name.removeprefix(_USLM), "identifier": identifier}
+    if anchor:
+        result["xml_start_byte"] = anchor[0]
+    return result
+
+
+@dataclass
+class _XmlBodyRegion:
+    step: tuple
+    span: _XmlReviewRange
+    blockers: set = field(default_factory=set)
+    digest: Any = field(default_factory=hashlib.sha256)
+    substantive: bool = False
+
+    def row(self):
+        if not self.substantive:
+            self.blockers.add("empty_body_region")
+        return {"child_path": [_xml_review_child_step(self.step)], **self.span.coordinates(),
+                "text_sha256": self.digest.hexdigest(), "blockers": sorted(self.blockers)}
+
+
+@dataclass
+class _XmlSectionRosterEntry:
+    provision: dict
+    status: str | None
+    span: _XmlReviewRange
+    blockers: set = field(default_factory=set)
+    regions: list = field(default_factory=list)
+    active_region: _XmlBodyRegion | None = None
+    chars: int = 0
+    utf8_bytes: int = 0
+    digest: Any = field(default_factory=hashlib.sha256)
+
+
+class _XmlOperativeRoster:
+    """Collect source-addressable section body regions during the inventory pass."""
+
+    def __init__(self, remaining_regions):
+        self.active = {}
+        self.rows = []
+        self.statuses = []
+        self.remaining_regions = remaining_regions
+
+    def start(self, parser, stack, name, attributes, provision):
+        depth = len(stack)
+        status = attributes.get("status")
+        self.statuses.append(status)
+        for base, doc in self.active.items():
+            part = doc.active_region
+            if part is not None:
+                if status is not None:
+                    part.blockers.add("status_marked_descendant")
+                if name in _USLM_NONOPERATIVE:
+                    part.blockers.add("documentary_descendant")
+                if name == _USLM + "section":
+                    part.blockers.add("nested_section_in_body_region")
+            if depth != base + 1:
+                continue
+            if name in _USLM_SECTION_BODY:
+                if self.remaining_regions < 1:
+                    raise UscodeReleaseCatalogError("USLM body region population exceeds the inventory bound")
+                self.remaining_regions -= 1
+                span = _XmlReviewRange.start(parser, doc.chars, doc.utf8_bytes)
+                step = (name, attributes.get("identifier"), span.xml_start_byte)
+                part = _XmlBodyRegion(step, span)
+                if status is not None:
+                    part.blockers.add("status_marked_body_region")
+                doc.active_region = part
+            elif name not in _USLM_DOCUMENTARY_CHILDREN:
+                doc.blockers.add("unclassified_section_child")
+        if name == _USLM + "section" and provision["context"] == "main":
+            doc = _XmlSectionRosterEntry(provision, status, _XmlReviewRange.start(parser, 0, 0))
+            if status is not None:
+                doc.blockers.add("status_marked_section")
+            if any(status is not None for status in self.statuses[:-1]):
+                doc.blockers.add("status_marked_ancestry")
+            if _USLM + "section" in stack:
+                doc.blockers.add("nested_main_section")
+            self.active[depth] = doc
+
+    def data(self, text, depth):
+        if not self.active:
+            return
+        raw = text.encode("utf-8")
+        substantive = bool(text.strip())
+        for base, doc in self.active.items():
+            doc.chars += len(text)
+            doc.utf8_bytes += len(raw)
+            doc.digest.update(raw)
+            if depth == base + 1 and substantive:
+                doc.blockers.add("unassigned_section_character_data")
+            if doc.active_region is not None:
+                doc.active_region.digest.update(raw)
+                doc.active_region.substantive |= substantive
+
+    def end(self, parser, depth):
+        doc = self.active.pop(depth, None)
+        if doc is not None:
+            doc.span.finish(parser, doc.chars, doc.utf8_bytes)
+            if not doc.regions:
+                doc.blockers.add("no_body_regions")
+            self.rows.append({
+                "occurrence_id": doc.provision["occurrence_id"],
+                "identifier": doc.provision["identifier"],
+                "status": doc.status,
+                "xml_start_byte": doc.span.xml_start_byte,
+                "xml_end_byte": doc.span.xml_end_byte,
+                "view_characters": doc.chars,
+                "view_utf8_bytes": doc.utf8_bytes,
+                "view_sha256": doc.digest.hexdigest(),
+                "blockers": sorted(doc.blockers),
+                "regions": doc.regions,
+            })
+        parent = self.active.get(depth - 1)
+        if parent is not None and parent.active_region is not None:
+            part = parent.active_region
+            part.span.finish(parser, parent.chars, parent.utf8_bytes)
+            parent.regions.append(part.row())
+            parent.active_region = None
+        self.statuses.pop()
+
+    def finish(self):
+        """Leave literal aliases and unsupported regions visible in source order."""
+        identifiers = Counter(row["identifier"] for row in self.rows)
+        for row in self.rows:
+            if not row["identifier"]:
+                row["blockers"].append("missing_section_identifier")
+            elif identifiers[row["identifier"]] > 1:
+                row["blockers"].append("repeated_section_identifier")
+            row["blockers"].sort()
+            row["complete_body_selection"] = (
+                not row["blockers"] and all(not part["blockers"] for part in row["regions"])
+            )
+        return sorted(self.rows, key=lambda row: row["xml_start_byte"])
 
 
 class _XmlReviewSelection:
@@ -2272,23 +2431,35 @@ class _XmlReviewSelection:
         self.active = {}
         self.documents = {}
 
-    def start(self, parser, name, identifier, provision):
+    def start(self, parser, name, identifier, status, provision):
         depth = len(self.nodes)
-        self.nodes.append((name, identifier))
+        self.nodes.append((name, identifier, parser.CurrentByteIndex, status))
         for base, doc in self.active.items():
-            path = tuple(self.nodes[base + 1:])
-            if self.require_operative and name in _USLM_NONOPERATIVE:
-                if any(path[:len(selected)] == selected for selected in doc.paths):
+            nodes = self.nodes[base + 1:]
+            paths = [path for path in doc.paths if len(path) == len(nodes)
+                     and all(step == node[:len(step)] for step, node in zip(path, nodes, strict=True))]
+            if self.require_operative and (doc.open_parts or paths):
+                if name in _USLM_NONOPERATIVE:
                     raise UscodeReleaseCatalogError("operative USLM selection contains notes or quotation")
-            if path in doc.paths:
+                if name == _USLM + "section" or (paths and any(node[0] == _USLM + "section" for node in nodes)):
+                    raise UscodeReleaseCatalogError("operative USLM selection contains a nested provision")
+                if status is not None or (paths and any(node[3] is not None for node in nodes)):
+                    raise UscodeReleaseCatalogError("operative USLM selection contains a status-marked element")
+            if len(paths) > 1:
+                raise UscodeReleaseCatalogError("XML review selectors address the same physical child")
+            if paths:
+                path, = paths
                 if path in doc.parts:
                     raise UscodeReleaseCatalogError("ambiguous USLM child path within selected provision")
                 selected = _XmlReviewRange.start(parser, doc.chars, doc.utf8_bytes)
                 doc.parts[path] = selected
+                doc.open_parts[depth] = selected
         if provision is not None and provision["occurrence_id"] in self.selectors:
             occurrence = provision["occurrence_id"]
             if self.require_operative and provision["context"] in ("notes", "quoted"):
                 raise UscodeReleaseCatalogError("operative USLM provision is inside notes or quotation")
+            if self.require_operative and any(node[3] is not None for node in self.nodes):
+                raise UscodeReleaseCatalogError("operative USLM provision is status-marked")
             if occurrence in self.documents:
                 raise UscodeReleaseCatalogError("ambiguous physical XML provision")
             span = _XmlReviewRange.start(parser, 0, 0)
@@ -2314,8 +2485,8 @@ class _XmlReviewSelection:
         doc = self.active.pop(depth, None)
         if doc is not None:
             doc.span.finish(parser, doc.chars, doc.utf8_bytes)
-        for base, parent in self.active.items():
-            part = parent.parts.get(tuple(self.nodes[base + 1:]))
+        for parent in self.active.values():
+            part = parent.open_parts.pop(depth, None)
             if part is not None:
                 part.finish(parser, parent.chars, parent.utf8_bytes)
         self.nodes.pop()
@@ -2361,11 +2532,12 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
 
     A selector addresses a physical inventory occurrence and walks direct USLM
     children by exact name and identifier (None means the attribute is absent).
+    A step can also bind the child's original opening byte to distinguish siblings.
     Raw offsets address the decompressed member. Text offsets address the
     concatenation of XML character data for that provision, including whitespace
     and any notes. Select a specific child to isolate a smaller text region.
-    Operative selection excludes note and quotation ancestry at the provision
-    and any such elements in the selected child tree.
+    Operative selection requires a section body child, with documentary and
+    status-marked scopes excluded.
     """
     canonical, congress, release = parse_release_point_id(release_point)
     if release_point != canonical:
@@ -2374,9 +2546,11 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
     if type(require_operative) is not bool:
         raise UscodeReleaseCatalogError("explicit XML operative selector flag required")
     if require_operative and any(
-        not path or any(name in _USLM_NONOPERATIVE for name, _ in path) for _, _, path in order
+        not path or path[0][0] not in _USLM_SECTION_BODY
+        or any(step[0] in _USLM_DOCUMENTARY_CHILDREN for step in path)
+        for _, _, path in order
     ):
-        raise UscodeReleaseCatalogError("operative USLM selection requires a child outside notes or quotation")
+        raise UscodeReleaseCatalogError("operative USLM selection requires a body child outside documentary elements")
     documents, coordinates = {}, {}
     raw_bound, text_bound = _MAX_REVIEW_RAW_BYTES, _MAX_REVIEW_TEXT_BYTES
     try:
@@ -2405,7 +2579,7 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
     index = {key: i for i, key in enumerate(document_order)}
     selected = [{
         "document_index": index[member, occurrence],
-        "child_path": [{"element": name.removeprefix(_USLM), "identifier": ident} for name, ident in path],
+        "child_path": [_xml_review_child_step(step) for step in path],
         **coordinates[member, occurrence, path],
     } for member, occurrence, path in order]
     return {"release_point": canonical, "archive": archive_ref,
@@ -2413,14 +2587,17 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
 
 
 def inventory_official_xml_archive(*, release_point, release_index, expected_index_sha256,
-                                   xml_archive, expected_archive_sha256):
+                                   xml_archive, expected_archive_sha256, include_operative_roster=False):
     """Inventory a pinned OLRC bulk XML ZIP and compare physical and listed membership.
 
     Locations are byte starts in the original decompressed XML member. Context
     records XML ancestry, and repeated identifiers keep separate physical
     occurrences. Section and court-rule elements have separate populations.
+    The optional roster adds exact main-section body selectors and scope blockers.
     The output conveys documentary coverage only.
     """
+    if type(include_operative_roster) is not bool:
+        raise UscodeReleaseCatalogError("explicit USLM operative roster flag required")
     canonical, congress, release = parse_release_point_id(release_point)
     if release_point != canonical:
         raise UscodeReleaseCatalogError("exact canonical release point required")
@@ -2433,22 +2610,41 @@ def inventory_official_xml_archive(*, release_point, release_index, expected_ind
         raise UscodeReleaseCatalogError("release index lacks selected official XML archive links")
 
     members, codes, section_counts, rule_counts = [], set(), Counter(), Counter()
+    section_blockers, region_blockers, section_statuses = Counter(), Counter(), Counter()
+    remaining_regions, complete_selections = _MAX_OPERATIVE_BODY_REGIONS, 0
     try:
         with _pinned_catalog_input(xml_archive, expected_archive_sha256, _MAX_ARCHIVE_BYTES) as (stream, archive_ref):
             with ZipFile(stream) as archive:
                 for entry, title_code in _official_xml_entries(archive):
                     codes.add(title_code)
+                    roster = _XmlOperativeRoster(remaining_regions) if include_operative_roster else None
                     with archive.open(entry) as xml:
                         report = _xml_provisions(xml, entry, archive_sha256=expected_archive_sha256,
                             title_code=title_code, version=version, remaining_provisions=(
-                                _MAX_PROVISIONS - sum(section_counts.values()) - sum(rule_counts.values())))
+                                _MAX_PROVISIONS - sum(section_counts.values()) - sum(rule_counts.values())),
+                            operative_roster=roster)
+                    if roster is not None:
+                        rows = roster.finish()
+                        if [row["occurrence_id"] for row in rows] != [
+                            row["occurrence_id"] for row in report["sections"] if row["context"] == "main"
+                        ]:
+                            raise UscodeReleaseCatalogError("operative roster differs from the main section inventory")
+                        report["operative_sections"] = rows
+                        remaining_regions = roster.remaining_regions
+                        for row in rows:
+                            complete_selections += row["complete_body_selection"]
+                            if row["status"] is not None:
+                                section_statuses[row["status"]] += 1
+                            section_blockers.update(row["blockers"])
+                            for region in row["regions"]:
+                                region_blockers.update(region["blockers"])
                     section_counts.update(row["context"] for row in report["sections"])
                     rule_counts.update(row["context"] for row in report["court_rules"])
                     members.append(report)
     except (BadZipFile, expat.ExpatError) as error:
         raise UscodeReleaseCatalogError("invalid USLM archive or XML member") from error
 
-    return {"schema": "uscode-official-xml-archive-inventory/v1", "release_point": canonical,
+    result = {"schema": "uscode-official-xml-archive-inventory/v1", "release_point": canonical,
             "release_index": index_ref, "archive": archive_ref,
             "archive_population_enumerated": True, "archive_matches_index": codes == links.titles,
             "landing_title_codes": sorted(links.titles), "archive_title_codes": sorted(codes),
@@ -2461,6 +2657,21 @@ def inventory_official_xml_archive(*, release_point, release_index, expected_ind
             "court_rule_elements": sum(rule_counts.values()), "court_rule_elements_by_context": dict(rule_counts),
             "legal_admission": False,
             "governing_edition_selected_for_a_provision": False}
+    if include_operative_roster:
+        main_count = section_counts["main"]
+        result["operative_roster"] = {
+            "schema": "uscode-official-xml-operative-roster/v1",
+            "main_sections": main_count,
+            "complete_body_selections": complete_selections,
+            "sections_requiring_scope_resolution": main_count - complete_selections,
+            "body_regions": _MAX_OPERATIVE_BODY_REGIONS - remaining_regions,
+            "sections_without_status_attribute": main_count - sum(section_statuses.values()),
+            "section_statuses": dict(section_statuses),
+            "section_blockers": dict(section_blockers),
+            "region_blockers": dict(region_blockers),
+            "legal_admission": False,
+        }
+    return result
 
 
 __all__ = [

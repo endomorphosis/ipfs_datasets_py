@@ -34,6 +34,27 @@ review and formalization coverage require separate records.
 [OLRC release point 119-102](https://uscode.house.gov/download/releasepoints/us/pl/119/102/usc-rp%40119-102.htm)
 [Acquisition, source inventory, and qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-uscode-119-102-source-gHvTIM4g/CLOSED-official-xml-inventory-and-legacy-census-controls.json)
 
+### Enumerate body regions for review
+
+Add `--include-operative-roster` to the inventory command. Each member
+then has an `operative_sections` list in physical source order. Its rows
+join to the existing main-section occurrence IDs. Each candidate body
+region carries a replayable child path, its original XML byte interval,
+character and UTF-8 intervals in the full provision view, and a text
+digest. Literal section identifiers survive, including duplicates and
+citation ranges. Summaries and row-level blockers record status markers,
+embedded notes and quotations, and structures the selector cannot cover.
+
+For release 119-102 the roster contains 60,444 main-section occurrences
+and 181,301 candidate body regions. The current structural rules give
+43,956 complete body selections and flag 16,488 sections for scope
+resolution. A section with no status attribute still requires a governing
+edition and an applicability decision. A complete selection measures
+extraction geometry. Reviewed legal meaning and Lean coverage each
+require their own evidence.
+
+[Roster, replay, and qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-section-review-roster-5JQOf5AT/CLOSED-official-operative-roster-and-replay.json)
+
 ## Prepare source reviews from selected XML occurrences
 
 Use `census_uscode_sources.py official-xml-review` with the release point,
@@ -44,6 +65,8 @@ Each JSON row contains the exact `member` and `occurrence_id` from the
 inventory and a `child_path`. A path walks direct USLM children by
 `element` and `identifier`. Use a JSON null identifier for a child whose
 identifier is absent. An empty path selects the entire physical provision.
+For repeated siblings, add the exact opening `xml_start_byte` from the
+roster to the corresponding path step.
 The existing `corpus_source_review.olrc_xml_selection_sha256` computes the
 ordered selection digest. Missing and ambiguous paths are refused.
 
@@ -67,7 +90,8 @@ Add `--prepare-physical-source` to prepare an unsigned V4 law projection
 and a source-only paired bundle. Select exact operative children of main
 sections and pin that selection separately. The command keeps each
 complete source document but clips cache spans to the selected character
-ranges. It refuses selections in notes or quotations. The separate
+ranges. The strict selector refuses documentary labels, selected text in
+notes or quotations, and status-marked operative scopes. The separate
 `physical-source-inputs.json` records the archive, the Parquet and paired
 file pins, and the original source occurrence bindings. The paired bundle
 contains zero producer observations and zero queued work.

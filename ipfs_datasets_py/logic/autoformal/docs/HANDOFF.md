@@ -1,5 +1,27 @@
 # Current handoff
 
+## Enumerate operative source candidates across the pinned release
+
+The OLRC inventory command's optional `--include-operative-roster`
+records main-section body selectors with exact XML, character and UTF-8
+coordinates. A selector can bind a repeated sibling to its original
+opening byte. Strict physical preparation refuses documentary labels,
+notes, quotations and status-marked scopes. The inventory keeps every
+original literal occurrence, including repeated IDs and citation ranges.
+
+Release 119-102 has 60,444 main-section occurrences and 181,301
+candidate body regions. The current rules give 43,956 complete body
+selections and leave 16,488 with recorded scope blockers. Appendices,
+court rules, legal interpretation and Lean verification have separate
+coverage records.
+
+The eight-title replay checked the original XML and the selected text
+against the roster. The existing preparation and packet commands saved
+eight source-only cache spans and eight blank review guides. There were
+zero completed reviews and zero queued goals.
+
+[Archive roster and source-only replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-section-review-roster-5JQOf5AT/CLOSED-official-operative-roster-and-replay.json)
+
 ## Keep proof updates and held-out scoring under the same split
 
 The Leanstral proof-policy update requires a selected TRAIN partition

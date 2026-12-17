@@ -24,17 +24,22 @@ def _official_xml(argv):
                  "xml-archive", "expected-archive-sha256"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--output-directory", type=Path, required=True)
+    parser.add_argument("--include-operative-roster", action="store_true",
+                        help="Record exact main-section body selectors and scope blockers")
     args = vars(parser.parse_args(argv))
     output = args.pop("output_directory")
     report = inventory_official_xml_archive(**args)
     output.mkdir(exist_ok=False)
     _durable_json(output / "inventory.json", report)
-    print(json.dumps({key: report[key] for key in (
+    summary = {key: report[key] for key in (
         "schema", "release_point", "archive_matches_index", "section_elements",
         "section_elements_by_context", "court_rule_elements", "court_rule_elements_by_context",
         "listed_without_archive_member",
         "archive_members_without_individual_link", "legal_admission",
-    )}, sort_keys=True))
+    )}
+    if "operative_roster" in report:
+        summary["operative_roster"] = report["operative_roster"]
+    print(json.dumps(summary, sort_keys=True))
 
 
 def _official_xml_review(argv):
