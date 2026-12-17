@@ -236,12 +236,21 @@ def _content(identity, expected_raw_sha256, expected_canonical_sha256, evidence,
               "signed declaration choices, order, unresolved population or complete body reference differs")
         forbidden_ids = set(response_body_ids) | {identity}
         forbidden_sha256s = set(response_body_sha256s) | {expected_raw_sha256}
+        input_sha256s = forbidden_sha256s | {expected_canonical_sha256} | {
+            record[field] for field in (
+                "subject_sha256", "typed_assessment_sha256", "preparation_sha256",
+                "dependency_manifest_sha256", "original_obligations_sha256",
+                "pending_questions_sha256", "considered_answer_variants_sha256",
+                "considered_candidate_proposals_sha256", "source_review_population_sha256")
+        }
         for choice in record["decisions"]:
             for ref in choice["evidence_refs"]:
                 raw = evidence.get(ref["artifact_id"])
                 _need(ref["artifact_id"] not in forbidden_ids and ref["sha256"] not in forbidden_sha256s
                       and type(raw) is bytes and hashlib.sha256(raw).hexdigest() == ref["sha256"],
                       "independent choice evidence missing, changed or aliases a supplied response/common body")
+                _need(not _is_review_input(raw, input_sha256s),
+                      "a review input cannot supply independent choice evidence")
         return record, []
     except (ValueError, TypeError, KeyError, IndexError, RecursionError) as error:
         return None, [str(error) or "invalid common norm adjudication content"]
@@ -510,6 +519,11 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
     norm.MIXED_PARENT_CANDIDATE_SUBJECT_SCHEMA,
     norm.MIXED_PARENT_CANDIDATE_SCHEMA,
     content.TEMPLATE_SCHEMA,
+    content.RESPONSE_SCHEMA,
+    content.ASSESSMENT_SCHEMA,
+    content.RESULT_SCHEMA,
+    content.VARIANT_SCHEMA,
+    content.PENDING_SCHEMA,
     content.PARENT_TEMPLATE_SCHEMA,
     content.MIXED_PARENT_TEMPLATE_SCHEMA,
     content.SIGNED_PARENT_RESPONSE_SCHEMA,
@@ -531,6 +545,9 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
     "legal-mixed-parent-norm-response-evidence/v1",
     "legal-mixed-parent-norm-response-population/v1",
     TEMPLATE_SCHEMA,
+    DECLARATION_SCHEMA,
+    AUTHORITY_SCHEMA,
+    ASSESSMENT_SCHEMA,
     "legal-norm-definition-applicability-template/v1",
     REVIEWED_DECLARATION_SCHEMA,
     "legal-reviewed-mixed-sort-norm-declaration/v3",

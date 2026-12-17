@@ -1889,3 +1889,51 @@ def test_signed_parent_content_schema_cannot_supply_independent_process_evidence
         "whole_body_and_independent_process_evidence_required_for_each_review_obligation"
     ]
     assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
+
+
+@pytest.fixture(scope="module")
+def legacy_typed_custody_documents():
+    from tests.unit.logic.autoformal import test_legal_norm_content_responses_v1 as response_fixture
+
+    authored = {"norm": candidate_fixture, "content": response_fixture}
+    materialized = fixture.materialized.__wrapped__(authored)
+    source = fixture.source_base.__wrapped__(authored, materialized)
+    declaration = fixture.declared_base.__wrapped__(legacy, source)
+
+    typed = source["typed_assessment"]
+    assert typed["schema"] == fixture.content.ASSESSMENT_SCHEMA
+    assert typed["counts"]["authenticated_typed_responses"] == 2
+    assert typed["counts"]["applied_meaning_decisions"] == 0
+    assert declaration["schema"] == legacy.DECLARATION_SCHEMA
+    assert any(choice["decision"] == "select_existing_variant" for choice in declaration["decisions"])
+    assert declaration["selected_interpretation"] is declaration["accepted_interpretation"] is None
+    return {"typed-assessment": norm._wire(typed), "common-declaration": norm._wire(declaration)}
+
+
+@pytest.mark.parametrize("domain", ["v2", "v3"])
+@pytest.mark.parametrize("document", ["typed-assessment", "common-declaration"])
+@pytest.mark.parametrize("placement", ["sole-review-attachment", "supplemental"])
+def test_legacy_typed_custody_is_not_independent_norm_process_evidence(
+    sibling, v2_saved, mixed_case, legacy_typed_custody_documents, domain, document, placement,
+):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    raw = legacy_typed_custody_documents[document]
+    alias = "fixture:legacy-typed-custody:" + document
+    case["evidence"][alias] = raw
+    reference = {"artifact_id": alias, "sha256": fixture.sha(raw)}
+    for claim in case["reviews"]:
+        for obligation in claim["context_closure"]["obligations"]:
+            refs = obligation["evidence_refs"]
+            if placement == "sole-review-attachment":
+                refs[1:] = [deepcopy(reference)]
+            else:
+                refs.append(deepcopy(reference))
+    fixture.reviewed_resign_v2(case)
+    assert_signatures_valid(case)
+
+    report = fixture.assess_reviewed_fixture_v2(legacy, case) if domain == "v2" else assess(sibling, case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"]
+    assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
+    assert report["semantic_use_eligible"] is (placement == "supplemental"), report["blockers"]
+    assert report["blockers"] == ([] if placement == "supplemental" else
+        ["whole_body_and_independent_process_evidence_required_for_each_review_obligation"])

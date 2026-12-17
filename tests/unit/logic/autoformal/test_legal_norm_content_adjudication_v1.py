@@ -2303,3 +2303,28 @@ def test_reviewed_v2_aliased_extracted_view_cannot_create_second_use(owner, revi
         owner.prepare_reviewed_norm_admission_v2(case["declaration"], **reviewed_prepare_arguments_v2(case))
     with pytest.raises(ValueError, match="unsupported source-view alignment"):
         assess_reviewed_fixture_v2(owner, case)
+
+
+@pytest.mark.parametrize("source", ["response", "assessment", "variants"])
+def test_current_choice_cannot_count_reencoded_source_intake_as_independent_evidence(owner, case, source):
+    if source == "response":
+        body_id = case["response_bindings"][0]["artifact_id"]
+        value = json.loads(case["evidence_artifacts"][body_id])
+    elif source == "assessment":
+        value = case["typed_assessment"]
+    else:
+        value = case["typed_assessment"]["answer_variants"]
+    raw = json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8")
+    alias = "fixture:reencoded-source-intake-alias"
+    case["adjudication"]["evidence_artifacts"][alias] = raw
+    decisions = deepcopy(case["adjudication"]["declaration"]["decisions"])
+    next(row for row in decisions if row["decision"] == "select_existing_variant")["evidence_refs"] = [
+        {"artifact_id": alias, "sha256": sha(raw)}]
+    record = owner.build_norm_content_adjudication_declaration_v1(
+        *source_arguments(case), decisions, declared_at_utc=DECLARED, **declaration_arguments(case))
+    install_declaration(case, record)
+    report = assess(owner, case)
+    assert report["raw_adjudication_authority_assessment"]["authenticated_evidence_count"] == 2
+    assert report["adjudication_prerequisites_satisfied_under_selected_trust"] is False
+    assert report["common_body_content_status"] == "rejected"
+    assert_unapplied(report)
