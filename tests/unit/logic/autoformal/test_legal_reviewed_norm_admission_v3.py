@@ -1583,6 +1583,32 @@ mixed_retained_reports = relational_fixture.mixed_retained_reports
 
 
 @pytest.fixture(scope="module")
+def ordinary_review_documents():
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as responses
+    from tests.unit.logic.autoformal import test_legal_norm_interpretation_review_v1 as review
+    from tests.unit.logic.autoformal import test_legal_norm_content_responses_v1 as ordinary
+
+    ordinary_base = review.materialize(norm, with_context=True)
+    ordinary_data = ordinary.signed_content(responses, review, ordinary_base)
+    response_assessment = ordinary.assess(responses, review, ordinary_data)
+    response_result = response_assessment["response_results"][0]
+    assert response_result["authenticated_typed_content"] is True
+    assert response_result["response_record"] == ordinary.current_record(ordinary_data)
+    ordinary_documents = {
+        "ordinary-response": response_result["response_record"],
+        "ordinary-assessment": response_assessment,
+        "ordinary-result": response_result,
+        "ordinary-variant": response_assessment["answer_variants"][0],
+        "ordinary-pending": response_assessment["pending_questions"][0],
+    }
+    assert all(document["process_declarations_verified"] is False
+               and document["adjudication_accepted"] is False
+               for document in ordinary_documents.values())
+
+    return {name: norm._wire(document) for name, document in ordinary_documents.items()}
+
+
+@pytest.fixture(scope="module")
 def unsigned_review_documents(tmp_path_factory, source_base, prepared, mixed_retained_reports):
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as responses
     from ipfs_datasets_py.logic.autoformal import legal_norm_definition_applicability_v1 as applicability
@@ -1658,7 +1684,10 @@ def unsigned_review_documents(tmp_path_factory, source_base, prepared, mixed_ret
         *(pytest.param(name, "sole-review-attachment",
             "whole_body_and_independent_process_evidence_required_for_each_review_obligation", id=name)
           for name in ("mixed-preparation", "mixed-worksheet", "adjudication", "applicability",
-                       "utf16", "utf32be", "duplicate-schema")),
+                       "utf16", "utf32be", "duplicate-schema", "ordinary-response",
+                       "ordinary-assessment", "ordinary-result", "ordinary-variant", "ordinary-pending")),
+        pytest.param("ordinary-response", "supplemental", None, id="ordinary-response-with-process-evidence"),
+        pytest.param("ordinary-result", "supplemental", None, id="ordinary-result-with-process-evidence"),
         pytest.param("mixed-worksheet", "supplemental", None, id="mixed-worksheet-with-process-evidence"),
         pytest.param("applicability", "definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed",
                      id="blank-applicability-as-definition-use"),
@@ -1672,10 +1701,12 @@ def unsigned_review_documents(tmp_path_factory, source_base, prepared, mixed_ret
 )
 @pytest.mark.parametrize("domain", ("v2", "v3"))
 def test_review_preparation_does_not_substitute_for_independent_process_evidence(
-        sibling, v2_saved, mixed_case, unsigned_review_documents, body, placement, blocker, domain):
+        request, sibling, v2_saved, mixed_case, body, placement, blocker, domain):
     case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
     alias = "fixture:review-attachment:" + body
-    raw = unsigned_review_documents[body]
+    documents = request.getfixturevalue("ordinary_review_documents" if body.startswith("ordinary-")
+                                        else "unsigned_review_documents")
+    raw = documents[body]
     case["evidence"][alias] = raw
     reference = {"artifact_id": alias, "sha256": fixture.sha(raw)}
     if placement == "definition-use":
