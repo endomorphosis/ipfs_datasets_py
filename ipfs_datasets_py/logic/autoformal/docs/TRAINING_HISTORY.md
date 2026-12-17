@@ -1,5 +1,40 @@
 # Training and experiment history
 
+## Natural-prose span continuation and compatible readout
+
+Continued the same 31,559-parameter width-48 checkpoint on CPU for
+384 updates in each arm. Calendar replay used 264 retained calendar
+clauses. Mixed replay used 132 calendar and 132 natural-prose training
+clauses. Both arms used the same optimizer settings, modality balance,
+and 24 calendar tuning examples. Tuning loss was reported without
+checkpoint selection. The training audit recorded 102 existing
+coordinate-labelled examples whose actor was ambiguous for the current
+single-span input contract.
+
+| Measurement | Frozen | Calendar replay | Mixed replay |
+| --- | ---: | ---: | ---: |
+| Earlier natural panel, exact greedy rules | 0 / 192 | 0 / 192 | 4 / 192 |
+| Earlier natural panel, exact rules with a compatible readout on overlap | 0 / 192 | 0 / 192 | 6 / 192 |
+| Independent natural panel, exact rules across all source occurrences | 0 / 40 | 0 / 40 | 0 / 40 |
+| Retained controlled calendar panel, exact rules | 6 / 48 | 6 / 48 | 5 / 48 |
+
+On the earlier panel the mixed arm produced 175 greedy proposals.
+Compatible selection proposed the other 17 rules and recovered two
+additional exact results. On the independent panel, the boundary model
+provided 26 exact clause spans. The mixed arm put all correct present
+spans in the top 16 for seven clauses. Only one of those also had the
+correct modality and field-presence decisions. The checked composition
+and Lean selection admitted zero generated documents. Separately, all
+24 authored reference documents and their 40 typed rules passed Lean
+4.34.1 under the explicit synthetic interpretation. The fixed
+three-byte proof failed when a waiver was omitted. The reference build
+measures representability and preserves the model result of zero.
+
+The same-forward capture and joint-readout tests passed 189 cases.
+The source-withheld workflow step passed 2,528 cases locally with
+one skip. The local fits and experimental weights remain unpromoted.
+[Checkpoints, frozen scores, retained-panel metrics, and Lean controls](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/natural-span-overlap-audit-RO3Vjcmj/HANDOFF-natural-span-overlap-evaluation.json)
+
 ## Refit the existing clause-boundary decoder
 
 The original local protocol used 192 training and 48 tuning documents.

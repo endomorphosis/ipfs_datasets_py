@@ -296,3 +296,121 @@ def test_one_use_extra_callbacks_and_existing_hooks_refused():
 def test_closed_source_only_constructor(sources, positions):
     with pytest.raises(ValueError):
         capture.RetainedSpanScoreCapture(sources, submitted_positions=positions)
+
+
+def dimensional_fixture(*, overlap=False):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_dimensions as span
+
+    sources, inputs, output, original = fixture(overlap=overlap)
+    inputs = (*inputs[:3], TensorDouble([[]], (1, 0)))
+    raw = deepcopy(original["rows"][0]["decoder_row"])
+    raw.update(latent_sha256=hashlib.sha256(wire([])).hexdigest(), latent_input_enabled=False,
+        target_access=False, teacher_forcing=False, training_executed=False,
+        source_input_conditioned=True, learned_formula_generation=True, sample_memory_used=False,
+        family_syntax_checked=not overlap, formula_text=None, formal_outputs=[], **span.FALSE)
+    if not overlap:
+        raw["syntax_scope"] = "single_canonical_deontic_rule_with_one_copied_span_per_facet"
+        raw["formula_text"] = wire(raw["canonical_ir"]).decode()
+        raw["formal_outputs"] = [{
+            "family": "deontic", "format": "typed-deontic-rule/v1",
+            "payload": raw["canonical_ir"]["rules"][0], "formula_text": raw["formula_text"],
+            "formula_text_role": "display_only_full_ast_is_authoritative",
+            "origin": "learned_source_span_formula_decoder", **span.FALSE,
+        }]
+    report = {
+        "schema": "native-dimensional-source-span-inference/v1",
+        "lineage_id": span.LINEAGE_ID,
+        "checkpoint_sha256": "c" * 64,
+        "source_parent_checkpoint_sha256": "d" * 64,
+        "context_contract_sha256": hashlib.sha256(wire(None)).hexdigest(),
+        "input_dimension": 0,
+        "rows": [raw],
+        "decoded_count": 0 if overlap else 1,
+        "status": raw["status"],
+        "latent_ablation": "none",
+        "target_access": False,
+        "teacher_forcing": False,
+        "training_executed": False,
+        "model_state_unchanged": True,
+        **span.FALSE,
+    }
+    return sources, inputs, output, report
+
+
+def capture_dimensional_fixture(sources, inputs, output):
+    model = ModelDouble()
+    owner = capture.RetainedSpanScoreCapture(sources, submitted_positions=[0])
+    with owner.attach(model):
+        assert model.deliver_diagnostic_output(inputs, output) is output
+    return owner, model
+
+
+@pytest.mark.parametrize("overlap", [False, True])
+def test_dimensional_finalization_binds_full_heads_to_unchanged_source_only_report(overlap):
+    sources, inputs, output, report = dimensional_fixture(overlap=overlap)
+    owner, model = capture_dimensional_fixture(sources, inputs, output)
+    before = wire(report)
+    sidecar = owner.finalize_dimensional(report, expected_checkpoint_sha256="c" * 64)
+
+    assert wire(report) == before
+    assert sidecar["schema"] == "retained-dimensional-span-score-capture/v1"
+    assert sidecar["raw_report_sha256"] == hashlib.sha256(before).hexdigest()
+    assert sidecar["checkpoint_sha256"] == report["checkpoint_sha256"]
+    assert sidecar["captured_forward_count"] == 1
+    assert sidecar["additional_model_forwards"] == 0
+    assert sidecar["weights_unchanged"] is True
+    assert sidecar["authority"] and all(value is False for value in sidecar["authority"].values())
+    row, = sidecar["rows"]
+    raw, = report["rows"]
+    assert row["id"] == sources[0]["id"] and row["position"] == 0
+    assert row["source_sha256"] == hashlib.sha256(sources[0]["source_text"].encode()).hexdigest()
+    assert row["raw_row_sha256"] == hashlib.sha256(wire(raw)).hexdigest()
+    assert row["raw_status"] == raw["status"] and row["raw_reason"] == raw["reason"]
+    assert row["scores"]["tokens"] == raw["span_diagnostics"]["tokens"]
+    assert row["scores"]["modality_logits"] == raw["span_diagnostics"]["modality_logits"]
+    assert set(row["scores"]["presence_logits"]) == set(capture.OPTIONAL_FIELDS)
+    assert set(row["scores"]["start_logits"]) == set(row["scores"]["end_logits"]) == set(capture.SPAN_FIELDS)
+    if overlap:
+        assert row["raw_reason"] == "copied_spans_overlap"
+        assert set(raw["span_diagnostics"]["facets"]) == {"actor", "action"}
+        assert "temporal" in row["scores"]["start_logits"]
+    assert model.register_calls == model.remove_calls == 1 and not model._forward_hooks
+    for value in output.values():
+        assert value.copy_calls == ["detach", "cpu", "tolist"]
+    with pytest.raises(ValueError):
+        owner.finalize_dimensional(report, expected_checkpoint_sha256="c" * 64)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("model_state_unchanged", False),
+    ("checkpoint_sha256", "e" * 64),
+    ("decoded_count", True),
+    ("input_dimension", 384),
+    ("latent_ablation", "disabled"),
+    ("context_contract_sha256", "e" * 64),
+    ("proof_authority", True),
+    ("target_access", True),
+    ("rows", []),
+])
+def test_dimensional_finalization_refuses_changed_report_or_scope(field, value):
+    sources, inputs, output, report = dimensional_fixture(overlap=True)
+    owner, _ = capture_dimensional_fixture(sources, inputs, output)
+    report[field] = value
+    with pytest.raises(ValueError):
+        owner.finalize_dimensional(report, expected_checkpoint_sha256="c" * 64)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("source_sha256", "e" * 64),
+    ("latent_sha256", "e" * 64),
+    ("latent_input_enabled", True),
+    ("admitted", True),
+    ("target_access", True),
+    ("reason", "generated_ir_rejected"),
+])
+def test_dimensional_finalization_refuses_changed_raw_binding_or_observation(field, value):
+    sources, inputs, output, report = dimensional_fixture(overlap=True)
+    owner, _ = capture_dimensional_fixture(sources, inputs, output)
+    report["rows"][0][field] = value
+    with pytest.raises(ValueError):
+        owner.finalize_dimensional(report, expected_checkpoint_sha256="c" * 64)

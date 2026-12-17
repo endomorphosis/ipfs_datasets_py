@@ -14,6 +14,7 @@ import math
 import struct
 
 SCHEMA = "retained-span-score-capture/v1"
+DIMENSIONAL_SCHEMA = "retained-dimensional-span-score-capture/v1"
 SCORE_SCHEMA = "joint-source-span-scores/v1"
 SPAN_FIELDS = ("actor", "action", "object", "conditions", "exceptions", "temporal")
 OPTIONAL_FIELDS = ("object", "conditions", "exceptions", "temporal")
@@ -332,5 +333,57 @@ class RetainedSpanScoreCapture:
         self._state = "finalized"
         return result
 
+    def finalize_dimensional(self, report, *, expected_checkpoint_sha256):
+        """Bind a completed source-only dimensional report to its same-forward scores."""
+        from ....optimizers.logic_theorem_optimizer import legal_span_dimensions as dimensions
 
-__all__ = ["SCHEMA", "SCORE_SCHEMA", "RetainedSpanScoreCapture"]
+        keys = {"schema", "lineage_id", "checkpoint_sha256", "source_parent_checkpoint_sha256",
+                "context_contract_sha256", "input_dimension", "rows", "decoded_count", "status",
+                "latent_ablation", "target_access", "teacher_forcing", "training_executed",
+                "model_state_unchanged", *dimensions.FALSE}
+        _require(self._state == "closed" and not self._failed, "closed successful capture required")
+        _require(type(expected_checkpoint_sha256) is str and dimensions.span._SHA.fullmatch(expected_checkpoint_sha256),
+            "external checkpoint SHA-256 required")
+        _require(type(report) is dict and set(report) == keys
+            and report["schema"] == "native-dimensional-source-span-inference/v1"
+            and report["lineage_id"] == dimensions.LINEAGE_ID
+            and report["checkpoint_sha256"] == expected_checkpoint_sha256
+            and type(report["source_parent_checkpoint_sha256"]) is str
+            and dimensions.span._SHA.fullmatch(report["source_parent_checkpoint_sha256"])
+            and report["context_contract_sha256"] == _digest(None)
+            and type(report["input_dimension"]) is int and report["input_dimension"] == 0
+            and report["latent_ablation"] == "none", "exact source-only dimensional checkpoint/report required")
+        _require(report["model_state_unchanged"] is True and
+            all(report[field] is False for field in (*dimensions.FALSE, "target_access", "teacher_forcing", "training_executed")),
+            "unchanged-model report without authority or target access required")
+        raw_rows = report["rows"]
+        _require(self._positions == list(range(len(self._sources))) and type(raw_rows) is list
+            and len(raw_rows) == len(self._captured) == len(self._sources), "complete dimensional report/capture counts differ")
+        zero_latent = _digest([])
+        rows = []
+        for position, (source, raw, scores) in enumerate(zip(self._sources, raw_rows, self._captured, strict=True)):
+            sha = hashlib.sha256(source["source_text"].encode("utf-8")).hexdigest()
+            _require(type(raw) is dict and raw.get("source_sha256") == sha
+                and raw.get("latent_sha256") == zero_latent and raw.get("latent_input_enabled") is False
+                and all(raw.get(field) is False for field in ("target_access", "teacher_forcing", "training_executed"))
+                and all(raw.get(field, False) is False for field in dimensions.FALSE),
+                "captured source/zero-latent/raw dimensional join differs")
+            _verify_greedy(source["source_text"], scores, raw)
+            rows.append(dict(id=source["id"], position=position, source_sha256=sha,
+                raw_status=raw["status"], raw_reason=raw.get("reason"), raw_row_sha256=_digest(raw),
+                scores=deepcopy(scores)))
+        decoded = sum(row["raw_status"] == "decoded" for row in rows)
+        status = "decoded" if decoded == len(rows) else "partial" if decoded else "abstained"
+        _require(type(report["decoded_count"]) is int and report["decoded_count"] == decoded
+            and report["status"] == status, "dimensional outcome totals differ")
+        self._state = "finalized"
+        return dict(schema=DIMENSIONAL_SCHEMA, score_schema=SCORE_SCHEMA,
+            origin="same_dimensional_source_only_forward_hook", raw_report_sha256=_digest(report),
+            checkpoint_sha256=expected_checkpoint_sha256, rows=rows, input_count=len(rows),
+            captured_forward_count=len(rows), raw_greedy_verification_count=len(rows),
+            additional_model_forwards=0, original_outputs_modified=False, weights_unchanged=True,
+            custody_scope="dimensional runtime model-state check and hook/raw-greedy consistency",
+            authority=dict(_FALSE))
+
+
+__all__ = ["SCHEMA", "DIMENSIONAL_SCHEMA", "SCORE_SCHEMA", "RetainedSpanScoreCapture"]

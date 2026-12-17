@@ -1,5 +1,28 @@
 # Current handoff
 
+## Capture source-only span scores before testing a joint readout
+
+Use [the retained score capture](../../formalization/autoencoder/retained_span_score_capture.py)
+around the existing source-only dimensional decoder call, then call
+`finalize_dimensional` with the original report and selected checkpoint
+digest. The sidecar keeps the complete float32 head scores for each
+source occurrence, including cases where greedy decoding stops after
+an overlap. It checks the original greedy decisions, empty latent,
+source order, and unchanged-model report. The hook uses the existing
+forward and leaves the original inference result intact.
+
+The [joint selector](../../legal_ir/joint_span_selection.py) can test
+nonoverlapping assignments from those scores. It keeps the modality
+and optional-field decisions fixed. On the independent natural-prose
+panel, the mixed continuation put the complete correct rule inside
+the joint search domain for just one of 26 correctly segmented clauses.
+The model produced zero exact rules there. Separately authored controls
+showed that all 40 reference rules fit the checked compiler and ran
+under Lean 4.34.1. Joint search is a diagnostic for this checkpoint.
+The measured work remaining is source-grounded field presence and
+span ranking on new prose, alongside retention.
+[Matched continuation and Lean control evidence](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/natural-span-overlap-audit-RO3Vjcmj/HANDOFF-natural-span-overlap-evaluation.json)
+
 ## Check qualifiers before flat-rule compilation
 
 The [checked-flat composer](../legal_checked_flat_composition_v3.py)
