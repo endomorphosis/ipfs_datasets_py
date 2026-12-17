@@ -6,6 +6,10 @@ Use the [pinned ipfs_uscode release](docs/guides/uscode_source_coordinates.md#qu
 for exact sections, lexical or hybrid ranking and one-hop citation evidence.
 Keep each returned occurrence until its source and scope have been reviewed.
 
+[Locate a passage or recover a missing phrase](docs/guides/uscode_source_coordinates.md#recover-a-phrase-from-the-index).
+Use the original occurrence and byte coordinates when passing indexed text
+to a decoder. Searching or restoring the words leaves interpretation open.
+
 ## Current Lean verifier profile
 
 New proof receipts and cache reuse require `lean-kernel-verification/v7`.

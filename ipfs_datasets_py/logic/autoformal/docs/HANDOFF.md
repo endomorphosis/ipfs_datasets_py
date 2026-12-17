@@ -13,6 +13,15 @@ of the Parquet rows and XML children confirmed 625 links to 430 distinct
 text intervals. Preserve all unresolved links. Never infer statutory scope
 or optimization eligibility from these mechanical matches.
 
+## Restore a missing source phrase
+
+Use the [source lookup guide](guides/uscode_source_coordinates.md#recover-a-phrase-from-the-index)
+to distinguish literal recovery from looser ranked retrieval. Evidence
+`ipfs-uscode-context-20261217` rechecks 256 physical source matches,
+the complete ordering of the scored query and document pairs, and a
+separate 512-sentence comparison of reversible model edits. Keep each
+population distinct. The stored failures remain part of the record.
+
 ## Reuse search during decoder development
 
 [Replay a training-only batch](guides/uscode_source_coordinates.md#replay-a-frozen-search-for-decoder-development)

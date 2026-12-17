@@ -21,6 +21,11 @@ separately. The comparison leaves published edges untouched. A train
 source can point to holdout text, so leave this evidence outside the
 training data path.
 
+For a missing phrase, [check the original source](guides/uscode_source_coordinates.md#recover-a-phrase-from-the-index)
+with `--quote` and the supplied `--insert-phrase` alternatives. Keep multiple
+alignments unresolved. `--locate-windows` supplies approximate lexical
+context and can cross a sentence boundary.
+
 Use [training rank batches](guides/uscode_source_coordinates.md#replay-a-frozen-search-for-decoder-development)
 to share the published keyword and vector shards across local queries.
 Use the frozen training groups for candidate selection and keep the query

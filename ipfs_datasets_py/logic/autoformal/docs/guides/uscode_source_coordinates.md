@@ -84,6 +84,85 @@ TDFOL and qualifier-free DCEC. The dictionary supplies names. The term
 supplies roles and modality. Reconstructing that IR cannot validate the
 source interpretation or recover every word of the original statute.
 
+## Recover a phrase from the index
+
+If you have a verbatim quotation with one omission, pass the alternatives
+you want to check to `retrieve_uscode_quotes(insert_phrases=...)` or the
+existing CLI. For a full, unaltered quotation omit the insertion options.
+
+```bash
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --quote "The judge review all facts on the record of the agency." \
+  --insert-phrase shall --insert-phrase may --insert-phrase "shall not" \
+  --insert-phrase "may not" --insert-phrase "must not" --insert-phrase must \
+  --with-graph --retrieve-only "$OUT/insertion.json"
+```
+
+The input deliberately omits a word. In this snapshot one physical
+occurrence matched the six alternatives, in `usc:us:46:70105`. Preserve
+every matching entry and alignment, including ties. Only a unique match
+to a complete source span can identify that particular training example.
+Even then the supplied alternatives and source coverage limit what can be
+inferred. A miss may reflect an incomplete index or damaged source text.
+
+Insertion checks keep the rest of the query byte-exact. The gap may be
+any single ASCII space between non-whitespace characters. The service
+anchors each part of the prompt on its opposite, unchanged half before
+checking complete matches. Per batch it accepts up to 32 prompts of at
+most 512 characters, one to eight distinct printable phrases of at most
+96 UTF-8 bytes each, and up to 8,192 insertion choices. Results include
+zero-based, end-exclusive character and UTF-8 ranges in the original text
+both for the whole match and for the phrase. `--train-split` limits search
+to the supplied frozen training partition. Recheck every physical selector
+with `materialize_uscode_train_spans` before downstream use.
+
+## Locate a search window
+
+For looser wording, inspect the best lexical window within each of the
+already ranked documents. This does not assume exact quotation.
+
+```bash
+python -B "$CLI" --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --query 'judge review facts record agency' --top-k 8 --locate-windows \
+  --with-graph --retrieve-only "$OUT/windows.json"
+```
+
+`locate_uscode_window` reconstructs the complete normalized index text
+from raw spans and gaps before returning a containing sentence. Offsets
+in a normalized window cannot be used as literal source coordinates.
+A window crossing multiple spans has no single-span selector. Inspect
+`window_passages` separately from the original order in `results`.
+
+For frozen `--rank-batch` comparisons add `--rank-windows` or use
+`retrieve_uscode_training_ranks(rerank_windows=True)`. This preserves the
+original ranks and returns a second ordering for each method. More
+distinct matched terms take priority, then shorter normalized windows,
+with stable ties. No result outside the selected top K can move in.
+A fit subset must include every eligible member of each source group,
+including identical documents recorded under different legal IDs.
+
+`training_rank_limits()` allows 24 million charged row visits by default.
+A caller can set `--rank-max-rows` between one and 48 million. Each
+search reads local index shards and charges visits for the candidates.
+The retained 256-query comparison required 29,167,936 charged rows.
+A missing or exceeded budget is a failed run. Do not infer a miss from it.
+
+### Evidence and limits
+
+Evidence `ipfs-uscode-context-20261217` checks all 53,223 candidate pairs
+across two search populations. On 128 training sentences with a phrase
+removed, first-place rank fusion matches went from 31 to 100, with 70
+gains and one loss. On the corresponding keyword queries they went from
+14 to 48. The top-20 candidate pool stayed fixed for each comparison.
+
+In a separate set, search windows plus agreement on the surrounding
+words recovered 100 of 128 exact source spans. Searching all eligible
+sources with literal insertion recovered those 100 and the 28 misses.
+It also recovered 128 of 128 in a further group. These deliberately
+simple training examples retain an exact source in the search bank.
+The result tests lookup and coordinates. It gives no decoder accuracy,
+semantic approval, held-out estimate or Lean proof.
+
 ## Replay a frozen search for decoder development
 
 Use `retrieve_uscode_training_ranks` when the decoder needs candidate IDs
