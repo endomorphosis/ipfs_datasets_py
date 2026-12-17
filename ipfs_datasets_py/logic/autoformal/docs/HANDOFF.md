@@ -1,5 +1,41 @@
 # Current handoff
 
+## Qualify a rule with an event-triggered deadline
+
+The existing [qualified decoder checker](../../../../scripts/ops/legal_ir/check_legal_qualified_decoder_outputs.py)
+accepts the explicit policy
+`synthetic-activation-waiver-matched-event-deadline/v1`. Give it frozen
+source-only predictions with one complete deontic rule per event-deadline
+candidate. It binds the predicted `within N days/hours after EVENT` and
+its trigger to one exact eligible source occurrence. It excludes quoted,
+incomplete, missing, and ambiguous occurrences. The condition and waiver
+apply at the evaluation origin. Each matching trigger at or after that
+origin gets a closed response window, and the modality is evaluated at
+the trigger. A response can witness every window that contains it.
+
+The existing duration policy still handles explicit `within` intervals
+and both `at least N days/hours` and `for at least N days/hours`
+minimum-duration spellings. It continues to exclude event deadlines.
+The [posthoc verifier](../../../../scripts/ops/legal_ir/summarize_legal_qualified_decoder_outputs.py)
+reconstructs the selected convention from the frozen source and prediction,
+including the event and trigger spans. It checks selection and compiled
+coverage before opening authored references.
+
+On the latest isolated integration, 197 owning tests passed, including
+installed Lean checks. The actual checker excluded six fictional frozen
+predictions under the duration policy and built all six under the event
+policy. Independent replay verified the six persisted selections and
+their build receipt. A separate installed Lean audit checked six
+equivalences to authored fixture formulas, all with empty axiom
+dependencies. The initial selector and verifier tests reproduced the
+missing policy separately. This per-build result leaves the complete
+15-arm benchmark and statutory source review pending.
+
+The trigger predicate in this policy is an authored assumption. Multiple
+rules sharing one source occurrence, mixed calendar and event clocks, and
+the truth or legal applicability of any event remain outside this
+qualification.
+
 ## Checked nested definitions on a fictional source component
 
 LIR-09, LIR-14 and LIR-21. The existing source-bound V2 realization

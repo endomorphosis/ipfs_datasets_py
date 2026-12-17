@@ -23,6 +23,39 @@ EVIDENCE_SCHEMA = "legal-qualifier-interpretation/v1"
 PAYLOAD_SCHEMA = "legal-qualified-interpretation/v1"
 _SOURCE_SHA = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 require, string, digest = old.require, old.string, base.digest
+_DURATION = re.compile(r"(within|for at least|at least) ([1-9][0-9]{0,6}) (day|hour)(s?)")
+_EVENT_DEADLINE = re.compile(
+    r"(?P<duration>within\s+[1-9][0-9]{0,2}\s+(?:days?|hours?))"
+    r"\s+after\s+(?P<trigger>\S(?:.*\S)?)", re.IGNORECASE | re.DOTALL
+)
+EVENT_DEADLINE_KIND = "within_after_event"
+_EVENT_FIELDS = {"source_span", "trigger", "trigger_scope", "modal_scope", "response_reuse"}
+
+
+def parse_duration_literal(literal, *, allow_bare_minimum=False):
+    """Check an exact duration spelling without assigning a clock or a source role."""
+    match = _DURATION.fullmatch(literal) if type(literal) is str else None
+    if match is None:
+        return None
+    prefix, digits, unit, plural = match.groups()
+    quantity = int(digits)
+    if (quantity > 1000000 or plural != ("s" if quantity != 1 else "")
+            or (prefix == "at least" and allow_bare_minimum is not True)):
+        return None
+    kind = "within_duration" if prefix == "within" else "minimum_duration"
+    return kind, quantity, unit
+
+
+def parse_event_deadline_literal(literal):
+    """Read the exact clock phrase and trigger suffix without assigning meaning."""
+    match = _EVENT_DEADLINE.fullmatch(literal) if type(literal) is str else None
+    if match is None:
+        return None
+    clock = parse_duration_literal(" ".join(match["duration"].lower().split()))
+    if clock is None:
+        return None
+    _, quantity, unit = clock
+    return quantity, unit, match["trigger"], match.start("trigger")
 
 
 def _guard():
@@ -109,6 +142,47 @@ def _bindings(native, bindings, *, label, indices, literal_bindings):
     return expressions
 
 
+def _char_span(value, label):
+    base._closed(value, {"char_start", "char_end"}, label)
+    start, end = value["char_start"], value["char_end"]
+    require(type(start) is int and type(end) is int and 0 <= start < end,
+            "exact_nonnegative_" + label + "_required")
+    return start, end
+
+
+def _event_trigger(row, temporal, conditions, exceptions, literal_bindings):
+    literal = temporal["source_text"]
+    parsed = parse_event_deadline_literal(literal)
+    require(parsed is not None, "exact_within_after_deadline_literal_required")
+    quantity, unit, trigger_text, trigger_offset = parsed
+    require((quantity, unit) == (temporal["quantity"], temporal["unit"]),
+            "event_deadline_literal_quantity_unit_differs")
+    require(temporal["trigger_scope"] == "each_trigger_at_or_after_evaluation_origin" and
+            temporal["modal_scope"] == "modal_at_trigger_with_fixed_window" and
+            temporal["response_reuse"] == "allowed_within_each_trigger_window",
+            "explicit_event_trigger_modal_and_response_scopes_required")
+
+    start, end = _char_span(temporal["source_span"], "event_deadline_span")
+    provenance = row["provenance"]
+    require(type(provenance["start_char"]) is int and type(provenance["end_char"]) is int
+            and provenance["start_char"] <= start and end <= provenance["end_char"]
+            and end - start == len(literal), "event_deadline_span_outside_formula_or_length_differs")
+    trigger = temporal["trigger"]
+    base._closed(trigger, {"source_text", "source_span", "expression"}, "event_trigger")
+    require(trigger["source_text"] == trigger_text and
+            _char_span(trigger["source_span"], "trigger_span") == (start + trigger_offset, end),
+            "event_trigger_differs_from_exact_deadline_suffix")
+
+    others = [value for index, value in enumerate(conditions) if index != temporal["source_index"]] + exceptions
+    require(literal not in others, "event_deadline_cannot_also_be_a_guard_or_exemption")
+    expression = trigger["expression"]
+    code = _expression(expression, "triggerTick")
+    require(trigger_text not in literal_bindings or literal_bindings[trigger_text] == expression,
+            "same_qualifier_literal_has_conflicting_interpretations")
+    literal_bindings[trigger_text] = expression
+    return code
+
+
 def _formula(row, declaration, family, literal_bindings):
     base._closed(row, {"conditions", "exceptions", "formula_id", "metadata", "operator", "predicate", "provenance"}, "ModalIR_formula")
     base._text(row["formula_id"], "formula_id")
@@ -135,22 +209,36 @@ def _formula(row, declaration, family, literal_bindings):
     for literal in conditions + exceptions:
         base._text(literal, "qualifier_literal")
     temporal, quantity, unit, kind, temporal_index = declaration["temporal"], None, None, None, None
+    trigger = None
     if temporal is not None:
-        base._closed(temporal, {"source_index", "source_text", "temporal_kind", "quantity", "unit", "time_domain",
-            "origin", "lower_inclusive", "upper_inclusive"}, "temporal_interpretation")
-        require(temporal["time_domain"] == "discrete_nat" and temporal["origin"] == "caller_supplied_evaluation_time"
+        require(type(temporal) is dict, "temporal_interpretation_required")
+        event = temporal.get("temporal_kind") == EVENT_DEADLINE_KIND
+        temporal_fields = {"source_index", "source_text", "temporal_kind", "quantity", "unit", "time_domain",
+                           "origin", "lower_inclusive", "upper_inclusive"}
+        base._closed(temporal, temporal_fields | _EVENT_FIELDS if event else temporal_fields,
+                     "temporal_interpretation")
+        expected_origin = "matched_trigger_tick" if event else "caller_supplied_evaluation_time"
+        require(temporal["time_domain"] == "discrete_nat" and temporal["origin"] == expected_origin
                 and temporal["lower_inclusive"] is True and temporal["upper_inclusive"] is True,
                 "explicit_discrete_closed_interval_required")
         quantity, unit, kind = temporal["quantity"], temporal["unit"], temporal["temporal_kind"]
         require(type(quantity) is int and 1 <= quantity <= 1000000, "positive_bounded_temporal_quantity_required")
-        require(unit in {"day", "hour"} and kind in {"within_duration", "minimum_duration"},
+        require(unit in {"day", "hour"} and kind in {"within_duration", "minimum_duration", EVENT_DEADLINE_KIND},
                 "supported_explicit_kind_and_unit_required")
         temporal_index = temporal["source_index"]
         require(type(temporal_index) is int and 0 <= temporal_index < len(conditions), "exact_temporal_source_index_required")
-        duration = str(quantity) + " " + unit + ("s" if quantity != 1 else "")
-        literal = ("within " if kind == "within_duration" else "for at least ") + duration
-        require(temporal["source_text"] == literal and conditions[temporal_index] == literal,
-                "temporal_literal_kind_quantity_unit_differs")
+        literal = conditions[temporal_index]
+        require(temporal["source_text"] == literal, "temporal_literal_kind_quantity_unit_differs")
+        if event:
+            require(family == "deontic", "event_deadline_requires_deontic_rule")
+            trigger = _event_trigger(row, temporal, conditions, exceptions, literal_bindings)
+        else:
+            require(parse_duration_literal(literal, allow_bare_minimum=family == "deontic") == (kind, quantity, unit),
+                    "temporal_literal_kind_quantity_unit_differs")
+        if literal.startswith("at least "):
+            spellings = {literal, "for " + literal}
+            other_literals = conditions[:temporal_index] + conditions[temporal_index + 1:] + exceptions
+            require(spellings.isdisjoint(other_literals), "duration_literal_cannot_also_be_a_guard_or_exemption")
         require(family != "temporal" or op["symbol"] == ("F" if kind == "within_duration" else "G"),
                 "temporal_operator_disagrees_with_explicit_qualification")
     require(family != "temporal" or temporal is not None, "temporal_family_requires_explicit_interval")
@@ -169,7 +257,10 @@ def _formula(row, declaration, family, literal_bindings):
     tick = atom + " u"
     if scope == "per_tick_exemption":
         tick = "(¬ " + exceptions_at("u") + " → " + tick + ")"
-    if kind == "within_duration":
+    if trigger is not None:
+        body = (f"(fun _ => ∃ responseTick, triggerTick ≤ responseTick ∧ "
+                f"responseTick ≤ triggerTick + {quantity} ∧ {atom} responseTick)")
+    elif kind == "within_duration":
         body = "(fun origin => ∃ u, origin ≤ u ∧ u ≤ origin + " + str(quantity) + " ∧ " + tick + ")"
     elif kind == "minimum_duration":
         body = "(fun origin => ∀ u, origin ≤ u → u ≤ origin + " + str(quantity) + " → " + tick + ")"
@@ -178,12 +269,18 @@ def _formula(row, declaration, family, literal_bindings):
     if family == "deontic":
         annotation = "explicit-clock:" + (unit or "instantaneous")
         body = "(i.modal " + string("deontic:" + op["symbol"]) + " [] (some " + string(annotation) + ") " + body + ")"
+    if trigger is not None:
+        body = f"(fun t => ∀ triggerTick, t ≤ triggerTick → {trigger} → {body} triggerTick)"
     guards = [_expression(e, "t") for e in activation]
     if scope == "activation_time_waiver" and exemptions:
         guards.append("(¬ " + exceptions_at("t") + ")")
     if guards:
         body = "(fun t => (" + " ∧ ".join(guards) + ") → " + body + " t)"
-    return body, ["activation_all", scope, kind or "instantaneous", "unit:" + (unit or "none"), op["symbol"]]
+    operators = ["activation_all", scope, kind or "instantaneous", "unit:" + (unit or "none"), op["symbol"]]
+    if trigger is not None:
+        operators.extend(("all_triggers_after_or_at_origin", "trigger_anchored_modal",
+                          "response_reuse_within_each_window"))
+    return body, operators
 
 
 def _render(original, evidence):
@@ -263,4 +360,5 @@ def emit_projection(row, *, report=None):
         "missing_capabilities": ["independent_source_fidelity", "all_named_logic_family_floor_evidence"]}
 
 
-__all__ = ["LegalQualifierInterpretation", "prepare_qualified_payload", "emit_projection", "digest"]
+__all__ = ["LegalQualifierInterpretation", "prepare_qualified_payload", "emit_projection",
+           "parse_duration_literal", "parse_event_deadline_literal", "EVENT_DEADLINE_KIND", "digest"]

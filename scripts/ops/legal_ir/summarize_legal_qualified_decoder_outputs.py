@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 FACETS = ("modality", "actor", "action", "object", "conditions", "exceptions", "temporal")
 QUALIFIERS = ("conditions", "exceptions", "temporal")
 POLICY = "synthetic-activation-waiver-closed-duration/v1"
+EVENT_POLICY = "synthetic-activation-waiver-matched-event-deadline/v1"
 SCHEMA = "legal-qualified-decoder-posthoc-reference-comparison/v1"
 MAX_BYTES = 64 * 1024 * 1024
 
@@ -57,9 +58,44 @@ def read_ref(reference):
     return read(reference["path"])
 
 
-def expected_interpretation(candidate):
+def _expected_event_clock(source_text, literal, source_index, parsed):
+    """Replay the exact surface join independently of the selection script."""
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4 as proposer
+
+    quantity, unit, trigger_text, trigger_offset = parsed
+    occurrences = []
+    for proposal in proposer.propose(source_text)["proposals"]:
+        if proposal["family"] != "within_event" or proposal["status"] != "surface_candidate":
+            continue
+        span = proposal["query"]["proposed_time_span"]
+        trigger_span = proposal["event_span"]
+        start, end = span["char_start"], span["char_end"]
+        if (source_text[start:end] == literal
+                and trigger_span == {"char_start": start + trigger_offset, "char_end": end}
+                and source_text[start + trigger_offset:end] == trigger_text):
+            occurrences.append((span, trigger_span))
+    require(len(occurrences) == 1, "one exact eligible within-after occurrence required")
+    span, trigger_span = occurrences[0]
+    return {
+        "source_index": source_index, "source_text": literal,
+        "temporal_kind": "within_after_event", "quantity": quantity, "unit": unit,
+        "time_domain": "discrete_nat", "origin": "matched_trigger_tick",
+        "lower_inclusive": True, "upper_inclusive": True, "source_span": span,
+        "trigger": {"source_text": trigger_text, "source_span": trigger_span,
+                    "expression": {"op": "atom", "predicate": {
+                        "name": "declared_event", "arguments": [trigger_text]}}},
+        "trigger_scope": "each_trigger_at_or_after_evaluation_origin",
+        "modal_scope": "modal_at_trigger_with_fixed_window",
+        "response_reuse": "allowed_within_each_trigger_window",
+    }
+
+
+def expected_interpretation(candidate, *, policy=POLICY):
     """Independently restate the experiment's declared, nonlegal convention."""
     from ipfs_datasets_py.logic.autoformal import legal_canonical_qualified as bridge
+    from ipfs_datasets_py.logic.formalization.autoencoder.native_legal_qualified_lean import parse_event_deadline_literal
+
+    require(policy in (POLICY, EVENT_POLICY), "unsupported experimental policy")
     result = bridge.interpretation_skeleton(candidate)
     for rule, declaration in zip(candidate["canonical_ir"]["rules"], result["formulas"]):
         declaration["activation_scope"] = "all_conditions_at_evaluation_origin"
@@ -71,24 +107,29 @@ def expected_interpretation(candidate):
         if rule["temporal"]:
             require(len(rule["temporal"]) == 1, "multiple temporal qualifiers unsupported")
             literal = rule["temporal"][0]
-            match = re.fullmatch(r"(within|for at least) ([1-9][0-9]*) (day|hour)(s?)", literal)
+            index = len(rule["conditions"])
+            event = parse_event_deadline_literal(literal) if policy == EVENT_POLICY else None
+            if event is not None:
+                declaration["temporal"] = _expected_event_clock(candidate["source_text"], literal, index, event)
+                continue
+            match = re.fullmatch(r"(within|for at least|at least) ([1-9][0-9]*) (day|hour)(s?)", literal)
             require(match is not None, "calendar or unsupported temporal literal")
             amount = int(match[2])
             require(match[4] == ("s" if amount != 1 else ""), "duration plural differs")
             declaration["temporal"] = {
-                "source_index": len(rule["conditions"]), "source_text": literal,
+                "source_index": index, "source_text": literal,
                 "temporal_kind": "within_duration" if match[1] == "within" else "minimum_duration",
                 "quantity": amount, "unit": match[3], "time_domain": "discrete_nat",
                 "origin": "caller_supplied_evaluation_time", "lower_inclusive": True, "upper_inclusive": True}
     return result
 
 
-def verify_selected_entry(source, prediction, entry):
+def verify_selected_entry(source, prediction, entry, *, policy=POLICY):
     """Detect changed or omitted fields before consulting any reference IR."""
     candidate = {"candidate_id": source["id"], "source_text": source["source_text"],
                  "source_sha256": source["source_sha256"], "canonical_ir": prediction["canonical_ir"]}
     require(entry.get("candidate") == candidate, "selected candidate differs from exact frozen generation")
-    require(entry.get("interpretation") == expected_interpretation(candidate),
+    require(entry.get("interpretation") == expected_interpretation(candidate, policy=policy),
             "explicit interpretation changed or omitted a predicted qualifier")
     return candidate
 
@@ -185,7 +226,11 @@ def summarize(run_directory, build_directory, old_build_directory, output):
     for path, wanted in completed["input_sha256"].items():
         require(sha(path) == wanted, "completed build input pin changed")
     policy = read_ref(completed["interpretation_policy"])
-    require(policy["id"] == POLICY and policy["source_semantics_verified"] is False, "unsupported experimental policy")
+    policy_id = policy["id"]
+    require(policy_id in (POLICY, EVENT_POLICY) and policy["source_semantics_verified"] is False,
+            "unsupported experimental policy")
+    if policy_id == EVENT_POLICY:
+        require(policy.get("independently_reviewed") is False, "event policy does not establish independent review")
     selections = read_ref(completed["frozen_selections"])
     original, prepared, plan = read(directory / "summary.json"), read(directory / "prepared-inputs.json"), read(directory / "plan.json")
     require(sha(directory / "plan.json") == original["plan_sha256"], "original plan hash differs")
@@ -240,13 +285,13 @@ def summarize(run_directory, build_directory, old_build_directory, output):
             if old_prepared["all_candidates_supported"]:
                 old_expected.append(candidate)
             try:
-                expected_entry = {"candidate": candidate, "interpretation": expected_interpretation(candidate)}
+                expected_entry = {"candidate": candidate, "interpretation": expected_interpretation(candidate, policy=policy_id)}
                 supported = gate.prepare_qualified_legal([expected_entry], toolchain=completed["toolchain"]).to_dict()["all_candidates_supported"]
             except (ValueError, KeyError, TypeError):
                 supported = False
             require((source["id"] in rows_by_id) is supported, "new profile selection differs from independent eligibility replay")
             if supported:
-                verify_selected_entry(source, prediction, rows_by_id[source["id"]])
+                verify_selected_entry(source, prediction, rows_by_id[source["id"]], policy=policy_id)
             else:
                 require(excluded[source["id"]]["reason"] == "explicit_interpretation_unsupported", "unsupported exclusion differs")
         for identity, exclusion in excluded.items():

@@ -291,3 +291,22 @@ def test_real_lake_rejects_false_activation_compliance_claim(tmp_path):
     result=run_lake(tmp_path,source)
     assert result.returncode!=0
     assert "error:" in result.stdout+result.stderr
+
+
+
+@pytest.mark.parametrize(("family", "accepted"), [("deontic", True), ("temporal", False)])
+def test_short_minimum_direct_native_route_is_deontic_only(family, accepted):
+    case = legal_case(family=family, kind="minimum_duration")
+    long_form, _ = q.emit_projection(prepare(case))
+    temporal = case[1]["formulas"][0]["temporal"]
+    temporal["source_text"] = "at least 20 days"
+    case[0]["payload"]["formulas"][0]["conditions"][temporal["source_index"]] = temporal["source_text"]
+    rehash(case)
+    if not accepted:
+        with pytest.raises(ValueError, match="temporal_literal_kind_quantity_unit_differs"):
+            prepare(case)
+        return
+    result = prepare(case)
+    short_form, _ = q.emit_projection(result)
+    assert short_form == long_form
+    assert result["payload"]["original"]["payload"] == case[0]["payload"]
