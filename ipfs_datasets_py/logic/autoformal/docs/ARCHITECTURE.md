@@ -45,6 +45,22 @@ fields even if the outer checksum is valid. A corrupt disk
 entry counts as a miss and can be recomputed. Older artifacts without
 a graph retain their existing format.
 
+## Check saved dispositions before scoring
+
+The held-out comparison uses the same terminal check for ordinary
+decoding and both Llama cache modes. It checks the token range and the
+beginning and end markers under the recorded tokenizer contract.
+An empty end marker means abstention. A timeout or token limit requires
+an incomplete trace. The scorer checks the actual disposition before
+using any candidate. This is a structural check. Verifying decoded text
+from token IDs still depends on the separately pinned tokenizer.
+
+The release coordinator validates the selected corpus rows against
+`CorpusRecord` and the parsed legal ID. Empty or generated review
+material cannot serve as the only independent process evidence. The
+kernel receipt also checks that acceptance and authority agree before
+the proof cache can reuse a result.
+
 ## Compare methods on the same evidence
 
 In `evaluate_complete_norm_retrieval_rankings`, source identity must agree

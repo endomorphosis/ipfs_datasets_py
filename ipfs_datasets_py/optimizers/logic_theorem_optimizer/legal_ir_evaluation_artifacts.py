@@ -2676,23 +2676,6 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                             and {key: item[key] for key in ("id", "outcome", "candidate")} == output
                             for item, row, output in zip(raw, payload["reference_population"], outputs, strict=True)),
                     "normal retention outputs differ from observed generation")
-            if terminal_generation:
-                receipt = call.get("input_receipt")
-                tokenizer = receipt.get("tokenizer_contract") if type(receipt) is dict else None
-                require(type(tokenizer) is dict and tokenizer.get("schema") == "reviewed-decoder-tokenizer-contract/v2",
-                        "normal retention terminal generation requires an observed tokenizer contract")
-                vocab, bos, eos = (tokenizer.get(key) for key in ("vocab_size", "bos_token_id", "eos_token_id"))
-                limit = profile["max_output_tokens"]
-                require(type(vocab) is int and 3 <= vocab <= 2**31
-                        and type(bos) is int and type(eos) is int and 0 <= bos < vocab and 0 <= eos < vocab
-                        and bos != eos and 2 <= limit <= 65536,
-                        "normal retention terminal vocabulary, BOS/EOS or token budget differs")
-                for item in raw:
-                    try:
-                        _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
-                            max_output_tokens=limit, scope="normal retention terminal", time_limit_supported=True)
-                    except ValueError as error:
-                        raise InvalidEvaluationArtifactError(str(error)) from error
             for item in raw:
                 tokens = item["generated_token_ids"]
                 require(type(tokens) is list and 1 <= len(tokens) <= profile["max_output_tokens"]
@@ -2788,6 +2771,25 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     raise InvalidEvaluationArtifactError("normal retention rich source wire could not be replayed") from error
         else:
             require(call.get("completed") is False, "normal retention completed generation requires its input receipt")
+        if call["completed"]:
+            contract = receipt["tokenizer_contract"]
+            vocab, bos, eos = (contract.get(key) for key in ("vocab_size", "bos_token_id", "eos_token_id"))
+            scope = "Llama cache comparison" if llama_cache_profiles else "normal retention"
+            require(contract.get("schema") == "reviewed-decoder-tokenizer-contract/v2"
+                    and type(vocab) is int and 3 <= vocab <= 2**31
+                    and type(bos) is int and type(eos) is int
+                    and 0 <= bos < vocab and 0 <= eos < vocab and bos != eos
+                    and 2 <= profile["max_output_tokens"] <= 65536,
+                    scope + " requires the saved tokenizer contract")
+            for item in raw:
+                try:
+                    _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
+                        max_output_tokens=profile["max_output_tokens"], scope=scope,
+                        time_limit_supported=profiled_generation)
+                except ValueError as error:
+                    raise InvalidEvaluationArtifactError(str(error)) from error
+                require(item["outcome"] == "complete" or item["candidate"] is None,
+                        scope + " requires null non-complete candidates")
         normalized = {key: value for key, value in commitment.items()
                       if key not in pair and key not in checkpoint_sources and key != "assets"}
         normalized["assets"] = normalized_assets
@@ -2923,7 +2925,6 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             prior_payload["reference_population"],
             previous["metadata"]["source_generation_observation"]["last_call"],
             current["metadata"]["source_generation_observation"]["last_call"],
-            max_output_tokens=prior_config["input_profile"]["max_output_tokens"],
         )
         return {
             "schema": "reviewed-llama-cache-profile-token-comparison/v1",
@@ -3010,28 +3011,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     return result
 
 
-def _compare_reviewed_llama_token_traces(references, baseline, shared_prefix, *, max_output_tokens):
-
+def _compare_reviewed_llama_token_traces(references, baseline, shared_prefix):
     def traces(call):
         raw = call["raw_generation_outputs"]
-        if raw is None:
-            return [None] * len(references)
-        contract = call["input_receipt"]["tokenizer_contract"]
-        vocab, bos, eos = (contract.get(name) for name in ("vocab_size", "bos_token_id", "eos_token_id"))
-        if (contract.get("schema") != "reviewed-decoder-tokenizer-contract/v2"
-                or type(vocab) is not int or type(bos) is not int or type(eos) is not int
-                or not 0 <= bos < vocab or not 0 <= eos < vocab or bos == eos):
-            raise InvalidEvaluationArtifactError("Llama cache comparison requires the saved tokenizer contract")
-        for item in raw:
-            try:
-                _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
-                    max_output_tokens=max_output_tokens, scope="Llama cache comparison",
-                    time_limit_supported=True)
-            except ValueError as error:
-                raise InvalidEvaluationArtifactError(str(error)) from error
-            if item["outcome"] != "complete" and item["candidate"] is not None:
-                raise InvalidEvaluationArtifactError("Llama cache comparison requires null incomplete candidates")
-        return raw
+        return [None] * len(references) if raw is None else raw
 
     def disposition(item, call):
         if item is None:

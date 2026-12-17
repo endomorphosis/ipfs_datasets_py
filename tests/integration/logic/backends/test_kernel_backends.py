@@ -3713,6 +3713,26 @@ def test_lean_accepted_receipt_cannot_retain_failure_diagnostics():
         replace(outcome.receipt, diagnostics=("lean reported error diagnostics: fictional type mismatch",))
 
 
+@pytest.mark.parametrize("boundary", ["constructor", "wire-replay"])
+def test_lean_accepted_receipt_cannot_retain_downgraded_authority(boundary):
+    from dataclasses import replace
+
+    outcome, _, _ = _bound_lean_outcome()
+    receipt = outcome.receipt
+    assert receipt.accepted and receipt.authority_disposition is LeanAuthorityDisposition.REJECT
+    assert LeanKernelReceipt.from_dict(receipt.to_dict()) == receipt
+    if boundary == "constructor":
+        with pytest.raises(LeanKernelError, match="disposition"):
+            replace(receipt, authority_disposition=LeanAuthorityDisposition.DOWNGRADE)
+    else:
+        wire = receipt.to_dict()
+        del wire["receipt_id"]
+        wire["authority_disposition"] = LeanAuthorityDisposition.DOWNGRADE.value
+        wire["receipt_id"] = f"lean-kernel-receipt:{stable_digest(wire)}"
+        with pytest.raises(LeanKernelError, match="disposition"):
+            LeanKernelReceipt.from_dict(wire)
+
+
 @pytest.mark.parametrize("change", ["expected_proposition_digest", "axiom_policy_digest", "approved_imports"])
 def test_lean_wire_identity_cannot_be_repaired_by_constructor_defaults(change):
     outcome, _, _ = _bound_lean_outcome()

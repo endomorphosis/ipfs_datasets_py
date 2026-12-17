@@ -1702,6 +1702,49 @@ def test_review_preparation_does_not_substitute_for_independent_process_evidence
     _assess_review_attachment(sibling, case, domain, body, unsigned_review_documents[body], placement, blocker)
 
 
+@pytest.fixture(scope="module")
+def ordinary_review_documents():
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as responses
+    from tests.unit.logic.autoformal import test_legal_norm_interpretation_review_v1 as review
+    from tests.unit.logic.autoformal import test_legal_norm_content_responses_v1 as ordinary
+
+    ordinary_base = review.materialize(norm, with_context=True)
+    ordinary_data = ordinary.signed_content(responses, review, ordinary_base)
+    response_assessment = ordinary.assess(responses, review, ordinary_data)
+    response_result = response_assessment["response_results"][0]
+    assert response_result["authenticated_typed_content"] is True
+    assert response_result["response_record"] == ordinary.current_record(ordinary_data)
+    ordinary_documents = {
+        "ordinary-response": response_result["response_record"],
+        "ordinary-assessment": response_assessment,
+        "ordinary-result": response_result,
+        "ordinary-variant": response_assessment["answer_variants"][0],
+        "ordinary-pending": response_assessment["pending_questions"][0],
+    }
+    assert all(document["process_declarations_verified"] is False
+               and document["adjudication_accepted"] is False
+               for document in ordinary_documents.values())
+
+    return {name: norm._wire(document) for name, document in ordinary_documents.items()}
+
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize(("body", "placement"), [
+    *((name, "sole-review-attachment") for name in (
+        "ordinary-response", "ordinary-assessment", "ordinary-result", "ordinary-variant", "ordinary-pending",
+    )),
+    ("ordinary-response", "supplemental"),
+    ("ordinary-result", "supplemental"),
+])
+def test_generated_ordinary_response_requires_separate_review_evidence(
+        sibling, v2_saved, mixed_case, ordinary_review_documents, domain, body, placement):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    blocker = ("whole_body_and_independent_process_evidence_required_for_each_review_obligation"
+               if placement == "sole-review-attachment" else None)
+    _assess_review_attachment(sibling, case, domain, body, ordinary_review_documents[body], placement, blocker)
+
+
 def _assess_review_attachment(sibling, case, domain, body, raw, placement, blocker):
     alias = "fixture:review-attachment:" + body
     case["evidence"][alias] = raw

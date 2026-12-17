@@ -451,6 +451,8 @@ class LeanKernelReceipt:
                                 else (LEAN_KERNEL_VERIFICATION_PROFILE,))
             if type(profile) is not str or profile not in allowed_profiles:
                 raise LeanKernelError("accepted receipts require the current explicit verification profile")
+            if not _archived_profile and self.authority_disposition is LeanAuthorityDisposition.DOWNGRADE:
+                raise LeanKernelError("accepted receipts cannot carry a downgrade disposition")
             if self.diagnostics and not _archived_profile:
                 raise LeanKernelError("accepted receipts cannot carry failure diagnostics")
         if submitted:

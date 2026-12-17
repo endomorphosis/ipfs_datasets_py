@@ -141,6 +141,24 @@ Next, replay a retained V3 rich context with fresh governing evidence.
 Check that the consumer rejects the stale binding before invocation,
 then inspect which definition the replacement context exposes.
 
+## Check the evidence behind review, proof and generation
+
+LIR-06, LIR-14, LIR-21 and LIR-23. A generated norm response, its
+assessment, result, alternatives and pending questions can accompany
+independent review evidence. None alone establishes an independent
+review. The shared V2 and V3 checks use signed fictional examples.
+
+For the physical V4 viewer, selected statutory rows and rows declaring
+the published schema must pass the existing corpus record checks.
+Their title, section and supplied qualifiers must agree with the
+canonical U.S. Code identifier. A minimal fictional row retains its
+original profile.
+
+Lean receipt construction and replay reject a downgrade on an accepted
+proof. A saved generation marked complete requires a generated body
+followed by the recorded end token. These [evidence checks](ARCHITECTURE.md#check-saved-dispositions-before-scoring)
+do not authorize a legal interpretation or establish model quality.
+
 ## Keep signed source evidence with the selected rows
 
 LIR-02, LIR-20 and LIR-21. The [admission and evaluation checks](ARCHITECTURE.md#check-the-source-used-by-admission-and-evaluation)

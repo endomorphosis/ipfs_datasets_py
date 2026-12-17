@@ -1180,7 +1180,28 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         source_cid=unit["source_version"]["raw_artifact"]["cid"],
         release_point=hf.DEFAULT_APPROVED_RELEASE_POINT)
         for law, document, unit in zip(material["laws"], material["capture"]["documents"], material["units"])]
-    if packaged_corpus_variant == "wrong-text":
+    if packaged_corpus_variant is not None and packaged_corpus_variant.startswith("published-schema-"):
+        from ipfs_datasets_py.processors.legal_data.uscode_release_schema import SCHEMA_VERSION
+
+        assert material["official_dual_view"]
+        for row, law, unit in zip(corpus_rows, material["laws"], material["units"], strict=True):
+            row.update(title=law["title"], section=law["section"], schema_version=SCHEMA_VERSION,
+                admission_status="admitted", admission_reason="signed fictional viewer fixture",
+                source_checksum=unit["source_version"]["raw_artifact"]["sha256"],
+                verification_result="verified", acquisition_time="2024-01-01T00:00:00Z")
+        if packaged_corpus_variant == "published-schema-foreign":
+            corpus_rows[0]["schema_version"] = "foreign-corpus-wire/v1"
+        elif packaged_corpus_variant == "published-schema-missing-admission":
+            del corpus_rows[0]["admission_status"]
+        elif packaged_corpus_variant == "published-schema-missing-provenance":
+            del corpus_rows[0]["source_checksum"]
+        elif packaged_corpus_variant == "published-schema-wrong-title":
+            corpus_rows[0]["title"] = "998"
+        elif packaged_corpus_variant == "published-schema-wrong-qualifier":
+            corpus_rows[0]["edition"] = "different-edition"
+        else:
+            assert packaged_corpus_variant == "published-schema-complete"
+    elif packaged_corpus_variant == "wrong-text":
         corpus_rows[0]["text"] += "\nA different fictional viewer text."
     elif packaged_corpus_variant == "wrong-source":
         corpus_rows[0]["source_cid"] = cid("unrelated-fictional-viewer-source")
@@ -4990,6 +5011,30 @@ def test_physical_v4_requires_selected_viewer_release_point(physical_closure_mat
     raw, pin = request["physical_request_raw"], request["physical_request_sha256"]
     if variant is not None:
         with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ.*release point"):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+        return
+    report = release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+    assert report["local_replay_complete"] is True
+    assert report["release_ready"] is report["admitted"] is False
+
+
+@pytest.mark.parametrize("variant", [
+    "published-schema-complete",
+    "published-schema-foreign",
+    "published-schema-missing-admission",
+    "published-schema-missing-provenance",
+    "published-schema-wrong-title",
+    "published-schema-wrong-qualifier",
+])
+def test_physical_v4_checks_the_declared_selected_viewer_schema(tmp_path, variant):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material = _mixed_physical_material(tmp_path / "material", official_dual_view=True)
+    request = reviewed_physical_whole_norm_control_v2(
+        material, packaged_corpus_variant=variant, derive_realization=False)
+    raw, pin = request["physical_request_raw"], request["physical_request_sha256"]
+    if variant != "published-schema-complete":
+        with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ.*published row"):
             release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
         return
     report = release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)

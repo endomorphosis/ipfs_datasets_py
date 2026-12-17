@@ -2180,7 +2180,9 @@ def test_reviewed_retention_accepts_real_source_producer_checkpoint_change(revie
         assert left["input_receipt"] is None
 
 
-@pytest.mark.parametrize("raw_text", ("exact", "different-candidate", "missing", "noncanonical"))
+@pytest.mark.parametrize("raw_text", (
+    "exact", "different-candidate", "missing", "noncanonical", "missing-eos", "eos-without-body",
+))
 def test_reviewed_normal_retention_requires_complete_candidate_to_match_generated_text(
         reviewed_normal_retention_artifacts, raw_text, monkeypatch):
     from copy import deepcopy
@@ -2204,8 +2206,11 @@ def test_reviewed_normal_retention_requires_complete_candidate_to_match_generate
         text = None
     elif raw_text == "noncanonical":
         text = json.dumps(candidate, sort_keys=True)
+    tokenizer = call["input_receipt"]["tokenizer_contract"]
+    bos, eos = tokenizer["bos_token_id"], tokenizer["eos_token_id"]
+    invalid_traces = {"missing-eos": [bos, 0, 0], "eos-without-body": [bos, eos]}
     call["raw_generation_outputs"][0].update(output, generated_text=text,
-        generated_token_ids=[257, 0, 258], reason=None)
+        generated_token_ids=invalid_traces.get(raw_text, [bos, 0, eos]), reason=None)
 
     evaluate = legal_ir_semantic_metrics.evaluate_complete_norm_payloads
     scores = evaluate([dict(case_id=row["id"], reference=row["canonical_ir"],
@@ -2225,7 +2230,9 @@ def test_reviewed_normal_retention_requires_complete_candidate_to_match_generate
         return evaluate(*args, **kwargs)
 
     monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", record_score)
-    with pytest.raises(ValueError, match="normal retention complete candidate differs from canonical generated text"):
+    expected = ("complete output requires observed EOS after a generated body" if raw_text in invalid_traces
+                else "normal retention complete candidate differs from canonical generated text")
+    with pytest.raises(ValueError, match=expected):
         _compare_reviewed_retention(before, changed)
     assert score_calls == []
 
@@ -3184,7 +3191,9 @@ def test_reviewed_retention_rejects_json_type_aliases_in_frozen_tokenized_receip
     changed = type(after).from_dict(offered)
     monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
         lambda *_: pytest.fail("typed frozen input mismatch reached retention scoring"))
-    with pytest.raises(ValueError, match="normal retention observations differ in frozen producer inputs or tokenized source"):
+    expected = ("normal retention requires the saved tokenizer contract" if damage == "eos_token_id"
+                else "normal retention observations differ in frozen producer inputs or tokenized source")
+    with pytest.raises(ValueError, match=expected):
         _compare_reviewed_retention(before, changed)
 
 
@@ -4759,6 +4768,16 @@ def _controlled_digest_omitted_retention_outputs(artifact, *, outcome="complete"
     observation = offered["metadata"]["source_generation_observation"]
     call = observation["last_call"]
     raw, outputs, derivations = [], [], []
+    tokenizer = call["input_receipt"]["tokenizer_contract"]
+    bos, eos = tokenizer["bos_token_id"], tokenizer["eos_token_id"]
+    body_token = next(token for token in range(tokenizer["vocab_size"]) if token not in (bos, eos))
+    observed_outcomes = {
+        "complete": ([bos, body_token, eos], None),
+        "incomplete": ([bos, body_token], "generation_time_limit_without_eos"),
+        "abstained": ([bos, eos], "empty_output"),
+        "invalid": ([bos, body_token, eos], "invalid_complete_norm_json"),
+    }
+    tokens, reason = observed_outcomes[outcome]
     for reference in payload["reference_population"]:
         candidate = deepcopy(reference["canonical_ir"]) if outcome == "complete" else None
         if unicode_value and candidate is not None:
@@ -4767,8 +4786,8 @@ def _controlled_digest_omitted_retention_outputs(artifact, *, outcome="complete"
             target_codec="complete-reviewed-norm-digest-omitted-json/v1") if candidate is not None
             else "not-json" if outcome == "invalid" else None)
         raw.append({"id": reference["id"], "unit_id": reference["unit_id"], "outcome": outcome,
-            "candidate": candidate, "generated_token_ids": [0, 2], "generated_text": text,
-            "reason": None if outcome == "complete" else "controlled_saved_" + outcome})
+            "candidate": candidate, "generated_token_ids": list(tokens), "generated_text": text,
+            "reason": reason})
         outputs.append({"id": reference["id"], "outcome": outcome, "candidate": candidate})
         derivations.append({"id": reference["id"], "outcome": outcome,
             "raw_model_text_sha256": None if text is None else sha256(text.encode("utf-8")).hexdigest(),
@@ -5638,7 +5657,10 @@ def observed_shared_rich_retention_pair(tmp_path_factory):
     def generate(records, **options):
         outputs = original_generate(records, **options)
         for output in outputs:
-            output["generated_token_ids"] = [backend.tokenizer.bos_token_id, backend.tokenizer.eos_token_id]
+            # The structural stub abstains. Supply the corresponding saved EOS observation.
+            assert output["outcome"] == "abstained" and output["candidate"] is None
+            output.update(generated_token_ids=[backend.tokenizer.bos_token_id, backend.tokenizer.eos_token_id],
+                          generated_text=None, reason="empty_output")
         return outputs
 
     backend.generate_batch = generate
