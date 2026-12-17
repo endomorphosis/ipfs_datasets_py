@@ -5779,6 +5779,17 @@ fit the request budget and the existing 8 MiB elaboration storage
 limit. Oversized groups in a refusal retain their file digests and
 lengths alongside the logs.
 
+For managed replay, supply `--managed-capture DIRECTORY` and
+`--managed-receipt-sha256 SHA256` together with the existing V7 replay
+inputs. The independently selected receipt binds the regenerated
+project, executed sources, compiled artifacts, observer and probe
+inputs, streams, and exact type sidecar. Replay checks the saved
+process cleanup and resource limits for consistency with that packet.
+Save the claim handoff outside the capture directory. Its managed
+packet summary is part of the saved record, so a reload needs the same
+managed receipt and files. This is an offline check of retained
+evidence. Fresh capture still needs live operator admission.
+
 The managed route has software controls with authored Lake results.
 A genuine augmented Lake capture still requires current operator
 admission. A successful type capture leaves proof, legal and training
