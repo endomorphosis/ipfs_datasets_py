@@ -1469,6 +1469,44 @@ def test_effective_date_roundtrip_keeps_typed_deadline_and_norm_binding():
     assert not report["measurements"]["start_conditions_exact_as_of"]
 
 
+@pytest.mark.parametrize(("mutation", "same_attachment"), [
+    ("exact", True),
+    ("different-norm-at-same-position", False),
+    ("different-modality", False),
+    ("undated-norm-change", True),
+])
+def test_effective_date_roundtrip_compares_the_norm_carrying_the_date(mutation, same_attachment):
+    from datetime import date
+
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    first = _EFFECTIVE_NORM_TEXT
+    second = 'Norm: "clerk" may "inspect" "record".'
+    start = " Temporal: effective from 2030-02-01."
+    reference_text = first + start + "\n" + second
+    reference = compile_extended(reference_text, profile=EFFECTIVE_DATE_PROSE_PROFILE)
+    assert reference is not None
+    if mutation == "different-norm-at-same-position":
+        candidate = second + start + "\n" + first
+    elif mutation == "different-modality":
+        candidate = first.replace(" must ", " may ") + start + "\n" + second
+    elif mutation == "undated-norm-change":
+        candidate = first + start + "\n" + second.replace('"clerk"', '"registrar"')
+    else:
+        candidate = reference_text
+
+    report = scorer.score_effective_date_legal_text_roundtrip(
+        reference, candidate, as_of_date=date(2030, 2, 1))
+    assert report["status"] == "complete_candidate_scored"
+    assert report["reference_effective_dates"] == report["candidate_effective_dates"] == [
+        {"statement_index": 0, "effective_from": "2030-02-01", "started_on_as_of": True}]
+    measurements = report["measurements"]
+    assert measurements["complete_typed_structure_exact"] is (mutation == "exact")
+    assert (measurements["effective_dates_exact"], measurements["start_conditions_exact_as_of"]) == (
+        same_attachment, same_attachment)
+
+
 @pytest.mark.parametrize("text", [
     pytest.param(_effective_norm_text("2030-02-30"), id="impossible"),
     pytest.param(_effective_norm_text("20300201"), id="noncanonical"),

@@ -1007,6 +1007,7 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
     explicit inclusive start condition. That result is specific to the
     supplied date and the statement carrying the condition.
     """
+    from dataclasses import replace
     from datetime import date
 
     from ipfs_datasets_py.logic.legal_ir.extended_contracts import (
@@ -1023,20 +1024,25 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
         reference_ir, candidate_text, profile=profile, original_text=original_text)
 
     def dated_statements(ir):
-        return [
-            {"statement_index": index, "effective_from": condition.effective_from,
-             "started_on_as_of": condition.has_started_on(as_of_date)}
-            for index, statement in enumerate(ir.statements)
-            if type(statement) is NormV2
-            for condition in statement.temporal
-            if type(condition) is EffectiveFrom
-        ]
+        observations, attachments = [], []
+        for index, statement in enumerate(ir.statements):
+            if type(statement) is not NormV2:
+                continue
+            start = next((item for item in statement.temporal if type(item) is EffectiveFrom), None)
+            if start is None:
+                continue
+            observations.append({"statement_index": index, "effective_from": start.effective_from,
+                                 "started_on_as_of": start.has_started_on(as_of_date)})
+            remaining = tuple(item for item in statement.temporal if type(item) is not EffectiveFrom)
+            attachments.append((index, replace(statement, temporal=remaining)))
+        return observations, attachments
 
-    reference_dates = dated_statements(reference)
-    candidate_dates = None if candidate is None else dated_statements(candidate)
+    reference_dates, reference_attachments = dated_statements(reference)
+    candidate_dates, candidate_attachments = (None, None) if candidate is None else dated_statements(candidate)
+    attachments_exact = candidate_attachments == reference_attachments
 
     def projection(rows, field):
-        return [(row["statement_index"], row[field]) for row in rows]
+        return [row[field] for row in rows]
 
     return {
         "schema": "legal-effective-date-text-roundtrip-score/v1",
@@ -1052,9 +1058,11 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
         "measurements": {
             **measurements,
             "effective_dates_exact": None if candidate_dates is None else
-                projection(candidate_dates, "effective_from") == projection(reference_dates, "effective_from"),
+                attachments_exact and projection(candidate_dates, "effective_from") ==
+                projection(reference_dates, "effective_from"),
             "start_conditions_exact_as_of": None if candidate_dates is None else
-                projection(candidate_dates, "started_on_as_of") == projection(reference_dates, "started_on_as_of"),
+                attachments_exact and projection(candidate_dates, "started_on_as_of") ==
+                projection(reference_dates, "started_on_as_of"),
             "semantic_equivalence_verified": False,
             "source_correspondence_verified": False,
             "proof_validity_verified": False,
