@@ -8773,6 +8773,14 @@ registry case passed separately on the corrected code and remains
 separate from the six-case managed qualification. The failed runs
 and their per-command resource observations remain in local evidence.
 
+### Match source, evaluation and Lean evidence at handoff
+
+Physical V4 release replay now requires each reviewed source row to have a nonempty entry CID that appears exactly once across the default-viewer corpus shards. The corpus inventory already excludes duplicate advertised identities. A signed fictional package with a second row advertising the reviewed identity previously passed closure even though the corpus reader discards the identity. That package now refuses. A distinct unreviewed row still leaves the selected source available. Twenty-five physical release cases and ten inventory cases passed locally.
+
+The existing single-component V3 held-out evaluator now accepts source-bound TRAIN context produced by the reviewed retriever. When the binding receipt commits to source custody, evaluation requires the full replay input and its independent digest. The existing consumer replays them at the current admission gates, outside the producer callback. Ten local cases passed, including the complete signed fictional path, missing and changed custody, retained V2 and V4 paths and producer mutation controls.
+
+Reconstructed Lean outcomes now require a capability record for the same Lean kernel as the receipt. Accepted results also require native availability. Independent executable and version evidence remains authoritative for the proof. Three contradictory reconstructions previously passed and now refuse. The focused 39 outcome cases and 326 proof-cache cases passed offline. Two installed Lean 4.34.1 cases passed on fictional inputs, checking exact declaration binding and disk-cache reuse. The cache case records three native commands and zero commands during reuse or mismatch checks. The post-test collector encountered two path aliases for one saved report after the lease closed. The original collector failure, passing JUnit and independently reconciled native observations remain in the qualification record.
+
 ### Require an explicit successful round trip in the external benchmark
 
 The existing expert benchmark gives required round-trip credit only
