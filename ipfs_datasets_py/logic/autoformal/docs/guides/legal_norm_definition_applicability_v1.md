@@ -77,11 +77,17 @@ common body. The signed order, unresolved inventory and status must agree
 exactly. This declaration does not answer the original normative questions.
 The shared unresolved limit remains 32, and populations exceeding it are refused
 without dropping slots. Supporting evidence cannot use the common body itself,
-including a different artifact ID with the same raw bytes. Known canonical
-assessment, claim and contextual-response encodings are also excluded as support;
-genuine original source/context bytes remain usable. Original structured raw
-transports are not separately supplied, so this inventory does not identify every
-alternative serialization of those older records.
+including a different artifact ID with the same raw bytes. The assessor also
+rejects whole bounded UTF-8 JSON objects whose canonical values match the companion,
+contextual responses, definition review claims, or original or replayed
+definition assessments. Reordering keys or changing the whitespace of these
+objects does not make them independent evidence. The raw SHA256 still has to
+identify the exact submitted bytes. Genuine source and context attachments
+remain usable. Comparison covers the complete top-level object.
+
+Applicability and downstream binding records remain tied to their recorded
+producer digests. Replay saved records with their archived producer, or
+regenerate them from the retained inputs for current validation.
 
 ## Recheck definition endpoints at the supplied time
 
