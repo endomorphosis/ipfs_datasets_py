@@ -3710,6 +3710,48 @@ def _reviewed_v11_request_data(tmp_path):
     return worker, consumer, value, write
 
 
+@pytest.mark.parametrize("profile", ["source", "rich", "bound"])
+def test_reviewed_generation_lifecycle_pins_shared_terminal_checker(profile):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_evaluation_artifacts as evaluation
+
+    pins = inference._reviewed_evaluation_lifecycle_source_sha256(
+        rich_context=profile == "rich", source_bound=profile == "bound")
+    path = str(Path(evaluation.__file__).resolve())
+    assert pins.get(path) == _sha(path)
+    request = {"schema": (inference.REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA if profile == "bound"
+                         else "reviewed-source-evaluation-request/v10" if profile == "rich"
+                         else inference.REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA),
+               "lifecycle_source_sha256": pins}
+    if profile == "rich":
+        request["training_context"] = {}
+    inference._check_reviewed_evaluation_lifecycle(request)
+    pins[path] = "f" * 64
+    with pytest.raises(ValueError, match="lifecycle source changed"):
+        inference._check_reviewed_evaluation_lifecycle(request)
+
+
+def _reviewed_v11_terminal_policy(worker, generation):
+    return dict(generation, schema=worker.REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA,
+                terminal_profile=worker.REVIEWED_DECODER_CANONICAL_TERMINAL_PROFILE)
+
+
+@pytest.mark.parametrize("damage", [None, "missing_profile", "older_request"])
+def test_reviewed_inference_v11_terminal_request_is_explicit(tmp_path, damage):
+    worker, _, request, write = _reviewed_v11_request_data(tmp_path)
+    request["generation_policy"] = _reviewed_v11_terminal_policy(worker, request["generation_policy"])
+    if damage == "missing_profile":
+        request["generation_policy"].pop("terminal_profile")
+    elif damage == "older_request":
+        request["schema"] = "reviewed-source-evaluation-request/v9"
+    if damage is None:
+        assert inference._read_reviewed_evaluation_request(write())[2] == request
+    else:
+        with pytest.raises((ValueError, worker.TrainingJobValidationError)):
+            inference._read_reviewed_evaluation_request(write())
+    assert not Path(request["output_directory"]).exists()
+    assert not Path(request["assets"]["model_checkpoint"]["path"]).exists()
+
+
 @pytest.mark.parametrize("damage", [None, "old_request", "old_policy", "old_prompt", "old_codec", "old_pair",
     "old_backend", "implementation", "runtime", "rich_context", "target", "extra", "source_cap", "output_cap"])
 def test_reviewed_inference_v11_request_tuple_is_explicit_before_assets(tmp_path, monkeypatch, damage):
@@ -3778,6 +3820,25 @@ def _reviewed_v11_parent_policy_data(tmp_path, kind):
                 "target_codec": worker.REVIEWED_DIGEST_OMITTED_TARGET_CODEC,
                 "only_computed_field": "typed_expression.content_digest", "other_default_filling": False})
     return worker, request, policy
+
+
+@pytest.mark.parametrize("case", ["load", "producer", "legacy_downgrade", "hidden_target"])
+def test_reviewed_inference_v11_terminal_parent_callback_matches_selected_policy(tmp_path, case):
+    kind = "load" if case == "load" else "producer"
+    worker, request, policy = _reviewed_v11_parent_policy_data(tmp_path, kind)
+    generation = _reviewed_v11_terminal_policy(worker, request["generation_policy"])
+    request["generation_policy"] = generation
+    if kind == "producer":
+        policy["generation_policy"] = dict(generation)
+        if case != "legacy_downgrade":
+            policy["schema"] = "reviewed-decoder-digest-omitted-terminal-source-producer-policy/v1"
+        if case == "hidden_target":
+            policy["hidden_target"] = {}
+    if case in {"load", "producer"}:
+        inference._check_reviewed_generation_policy(request, policy)
+    else:
+        with pytest.raises(ValueError):
+            inference._check_reviewed_generation_policy(request, policy)
 
 
 @pytest.mark.parametrize("kind", ["load", "producer"])
@@ -3855,7 +3916,9 @@ def _reviewed_v11_bind_saved_source_control(worker, inputs, request, generation,
     request["source_contexts_artifact"] = {"path": str(path), "bytes": len(contexts_raw), "sha256": contexts_sha}
     commitment = generation["input_commitment"]
     commitment["source_contexts_sha256"] = contexts_sha
-    generation["input_profile_id"] = "reviewed-decoder-digest-omitted-producer/v1:" + worker._digest(inputs._reviewed_wire(commitment))
+    generation["calls"] = 1
+    generation["input_commitment_sha256"] = worker._digest(inputs._reviewed_wire(commitment))
+    generation["input_profile_id"] = "reviewed-decoder-digest-omitted-producer/v1:" + generation["input_commitment_sha256"]
     call["source_arguments_sha256"] = worker._digest(inputs._reviewed_wire(arguments))
     call["source_records_sha256"] = worker._digest(inputs._reviewed_wire(records))
     receipt.update(schema="reviewed-decoder-generation-input-receipt/v1",
@@ -3987,8 +4050,31 @@ def _reviewed_v11_saved_control(tmp_path, disposition, *, model_vocab_padding=0,
         for name, value in (("evaluation", evaluation), ("loader", loader), ("generation", generation)):
             path = output / (name + ".json"); path.write_bytes(worker._json_bytes(value))
             paths[name] = str(path); descriptors[name] = {"path": str(path), "bytes": path.stat().st_size, "sha256": _sha(path)}
-        return {"output_artifacts": descriptors, "inference": {"profile": request["schema"], **paths}}
+        return {"output_artifacts": descriptors, "inference": {"profile": request["schema"], **paths},
+                "input_count": len(evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]["reference_population"])}
     return worker, inputs, request, generation, loader, write
+
+
+@pytest.mark.parametrize("case", ["complete", "incomplete", "legacy_prefix", "wrong_terminal"])
+def test_reviewed_inference_v11_terminal_saved_result_keeps_its_distinct_scope(tmp_path, case):
+    disposition = "incomplete" if case == "incomplete" else "complete"
+    worker, inputs, request, generation, _, write = _reviewed_v11_saved_control(tmp_path, disposition)
+    selected = _reviewed_v11_terminal_policy(worker, request["generation_policy"])
+    request["generation_policy"] = selected
+    commitment = generation["input_commitment"]
+    commitment.update(schema="reviewed-decoder-digest-omitted-terminal-source-producer-policy/v1",
+                      generation_policy=dict(selected))
+    if case == "wrong_terminal":
+        commitment["generation_policy"]["terminal_profile"] = "invented-terminal-profile/v1"
+    prefix = ("reviewed-decoder-digest-omitted-producer/v1:" if case == "legacy_prefix"
+              else "reviewed-decoder-digest-omitted-terminal-producer/v1:")
+    generation["input_commitment_sha256"] = worker._digest(inputs._reviewed_wire(commitment))
+    generation["input_profile_id"] = prefix + generation["input_commitment_sha256"]
+    if case in {"complete", "incomplete"}:
+        inference._check_reviewed_evaluation_outputs(write(), request)
+    else:
+        with pytest.raises(ValueError):
+            inference._check_reviewed_evaluation_outputs(write(), request)
 
 
 @pytest.mark.parametrize("disposition", ["abstained", "incomplete", "invalid_no_text", "invalid_text", "complete"])
@@ -4300,6 +4386,29 @@ def test_reviewed_inference_child_environment_preserves_only_existing_original_u
         assert environment["HF_HUB_OFFLINE"] == environment["TRANSFORMERS_OFFLINE"] == "1"
         assert not Path(private_home).exists() and not Path(original_userbase).exists()
     assert dict(os.environ) == before
+
+
+@pytest.mark.parametrize("damage", ["wrong_digest", "missing_digest", "extra_call", "boolean_calls",
+                                      "extra_input", "boolean_count"])
+def test_reviewed_inference_v11_rejects_resealed_observation_drift(tmp_path, damage):
+    _, _, request, generation, _, write = _reviewed_v11_saved_control(tmp_path, "abstained")
+    if damage == "wrong_digest":
+        generation["input_commitment_sha256"] = "e" * 64
+    elif damage == "missing_digest":
+        del generation["input_commitment_sha256"]
+    elif damage == "extra_call":
+        generation["calls"] = 2
+    elif damage == "boolean_calls":
+        generation["calls"] = True
+    # The observed generation, evaluation metadata and their byte descriptors
+    # agree with each other, even when the observation contradicts the request.
+    cycle = write()
+    if damage == "extra_input":
+        cycle["input_count"] = 2
+    elif damage == "boolean_count":
+        cycle["input_count"] = True
+    with pytest.raises(ValueError, match="v11 evaluation"):
+        inference._check_reviewed_evaluation_outputs(cycle, request)
 
 
 @pytest.mark.parametrize("damage", [None, "empty", "checkpoint", "references", "context", "output",

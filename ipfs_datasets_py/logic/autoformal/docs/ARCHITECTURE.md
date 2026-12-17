@@ -670,6 +670,26 @@ The closed actual-tokenizer capacity operation covers 18 complete rows: six sour
 
 
 
+## Explicit V11 termination and retention
+
+The V11 source-only parent accepts the existing greedy generation policy
+and the worker's opt-in `reviewed-decoder-digest-omitted-terminal-generation-policy/v1`.
+The latter requires `terminal_profile` set to
+`digest-omitted-canonical-body-eos/v1`. After a full canonical body, the
+worker constrains the next step to EOS if the execution budget permits
+another forward pass. This changes token selection. A timeout or token
+limit remains observable, and the parent never completes a partial row.
+
+The parent matches the request, producer callback and saved profile,
+including the commitment digest, one observed call and the exact input
+count. The source list includes the shared token checker in
+`legal_ir_evaluation_artifacts.py`. Capture fresh lifecycle hashes when
+preparing a new request. Keep archived evidence with its original owners.
+Retention compares only identical generation policies. It checks the
+saved boundaries for the new profile from metadata alone. The original
+parent separately verifies the tokenizer and assembled body. Neither
+check demonstrates that generated text matches the law.
+
 ## Explicit matching Qwen2 training conditioning — 2026-11-14
 
 The existing Torch backend now accepts training_conditioning_profile only for the two closed Qwen2 causal ChatML profiles. Its selected training path shares the exact fixed public prompt builder with inference: complete source/context enters system/user/assistant framing, logical target BOS is omitted from physical input, every prompt label is masked, and the complete answer body plus EOS is supervised under the native causal shift. Every row must fit the full framed prompt plus full target before model mode, gradients or optimizer state can change. Nothing is truncated, repaired or projected. Marker injection and late malformed targets refuse the complete batch. Profile mutation during training refuses further progress. Default None retains the existing raw source-plus-target path and old recipe/configuration shapes.

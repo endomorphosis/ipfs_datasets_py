@@ -406,6 +406,25 @@ recompile to the original fields. Eight baseline controls changed the
 condition on round trip. All 484 selected local reconstruction and
 compiler cases passed with the three tracked benchmark fixtures present.
 
+## Compare V11 outputs within one termination policy
+
+LIR-19 and LIR-20 now carry the worker's explicit canonical-body EOS
+policy through V11 request validation, load and producer callbacks, saved
+outputs and retention. Greedy decoding keeps its original identifiers.
+The parent rejects a missing or inconsistent generation commitment,
+multiple reported calls, and a cycle count that differs from its rows.
+Both counts require exact integers. Older incomplete observations cannot
+supply these facts by inference.
+
+Local software checks passed 271 inference and 60 retention cases.
+The latter consumed saved fictional observations. Six also passed with
+controlled policy substitutions. Two earlier three-row runs had only
+abstentions. Their ten retained files passed a separate check of profile,
+count, token boundaries and score joins. The original request bytes were
+unavailable. This work ran no model, optimizer or native verifier. An
+independent comparison still needs matched reviewed data, context and
+budgets, with incomplete and abstained outputs in the denominator.
+
 ## Bind saved structured generation to its checkpoint context
 
 The existing structured comparison verifies the context contract

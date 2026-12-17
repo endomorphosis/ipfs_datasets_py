@@ -4235,6 +4235,86 @@ def _controlled_digest_omitted_retention_outputs(artifact, *, outcome="complete"
     return _recommit_digest_omitted_retention(artifact, offered)
 
 
+@pytest.fixture(scope="module")
+def reviewed_terminal_retention_artifacts(reviewed_digest_omitted_retention_artifacts):
+    """Controlled saved metadata only. Keep original checkpoints and raw rows."""
+    def terminal(artifact):
+        offered = artifact.to_dict()
+        commitment = offered["metadata"]["source_generation_observation"]["input_commitment"]
+        commitment["schema"] = "reviewed-decoder-digest-omitted-terminal-source-producer-policy/v1"
+        commitment["generation_policy"].update(
+            schema="reviewed-decoder-digest-omitted-terminal-generation-policy/v1",
+            terminal_profile="digest-omitted-canonical-body-eos/v1")
+        return _recommit_profiled_retention(artifact, offered,
+            prefix="reviewed-decoder-digest-omitted-terminal-producer/v1:")
+
+    original = reviewed_digest_omitted_retention_artifacts
+    return {"normal": tuple(map(terminal, original["normal"])),
+            "errors": tuple(map(terminal, original["errors"])),
+            "legacy_control": original["normal"][0]}
+
+
+@pytest.mark.parametrize("case", ["normal", "errors"])
+def test_reviewed_terminal_retention_keeps_the_original_policy_and_observations(
+        reviewed_terminal_retention_artifacts, case, monkeypatch):
+    import builtins
+
+    compare = reviewed_terminal_retention_artifacts[case]
+    original = builtins.__import__
+
+    def metadata_only(name, *args, **kwargs):
+        if name.split(".", 1)[0] in {"torch", "transformers", "tokenizers"} or name.endswith("autoencoder_training_worker"):
+            pytest.fail("saved terminal comparison imported a numerical runtime")
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", metadata_only)
+    report = _compare_reviewed_retention(*compare)
+    assert report["denominator"] == 3
+    outcome = "abstained" if case == "normal" else "error"
+    assert report["before_outcome_counts"][outcome] == report["after_outcome_counts"][outcome] == 3
+    left, right = report["before_source_generation"], report["after_source_generation"]
+    fixed = left["fixed_commitment"]
+    assert fixed == right["fixed_commitment"]
+    assert fixed["generation_policy"]["terminal_profile"] == "digest-omitted-canonical-body-eos/v1"
+    assert left["checkpoint_pair"]["model_checkpoint"]["sha256"] != right["checkpoint_pair"]["model_checkpoint"]["sha256"]
+    assert all(report[key] is False for key in (
+        "current_admission_replayed", "loaded_checkpoint_identity_verified", "proof_authority"))
+
+
+def test_reviewed_terminal_retention_refuses_to_compare_greedy_and_constrained_runs(
+        reviewed_terminal_retention_artifacts):
+    legacy = reviewed_terminal_retention_artifacts["legacy_control"]
+    _, terminal = reviewed_terminal_retention_artifacts["normal"]
+    with pytest.raises(ValueError, match="frozen producer inputs"):
+        _compare_reviewed_retention(legacy, terminal)
+
+
+@pytest.mark.parametrize(("damage", "message"), [
+    ("wrong_policy", "profiled generation policy"),
+    ("legacy_prefix", "derived profile"),
+    ("false_abstention", "abstention requires empty EOS output"),
+])
+def test_reviewed_terminal_retention_refuses_resealed_policy_or_token_drift(
+        reviewed_terminal_retention_artifacts, damage, message):
+    before, after = reviewed_terminal_retention_artifacts["normal"]
+    offered = after.to_dict()
+    observed = offered["metadata"]["source_generation_observation"]
+    prefix = "reviewed-decoder-digest-omitted-terminal-producer/v1:"
+    if damage == "wrong_policy":
+        observed["input_commitment"]["generation_policy"]["terminal_profile"] = "invented-terminal-profile/v1"
+    elif damage == "legacy_prefix":
+        prefix = "reviewed-decoder-digest-omitted-producer/v1:"
+    else:
+        call = observed["last_call"]
+        tokenizer = call["input_receipt"]["tokenizer_contract"]
+        tokens = call["raw_generation_outputs"][0]["generated_token_ids"]
+        tokens.insert(1, next(token for token in range(tokenizer["vocab_size"])
+                              if token not in {tokenizer["bos_token_id"], tokenizer["eos_token_id"]}))
+    changed = _recommit_profiled_retention(after, offered, prefix=prefix)
+    with pytest.raises(ValueError, match=message):
+        _compare_reviewed_retention(before, changed)
+
+
 @pytest.mark.parametrize("case", ("normal", "errors"))
 def test_reviewed_digest_omitted_retention_accepts_public_factory_checkpoint_pair(
         reviewed_digest_omitted_retention_artifacts, case):

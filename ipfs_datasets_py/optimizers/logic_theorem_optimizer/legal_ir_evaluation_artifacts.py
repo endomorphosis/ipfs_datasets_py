@@ -1952,6 +1952,44 @@ def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows,
             raise InvalidEvaluationArtifactError("normal retention rich source wire or context row differs")
 
 
+def _check_reviewed_generation_terminal(item, *, vocab, bos, eos, max_output_tokens,
+                                        scope, time_limit_supported):
+    """Check the recorded token boundary without decoding or changing the tokens."""
+    def need(ok, message):
+        if not ok:
+            raise ValueError(f"{scope} {message}")
+
+    tokens, text = item["generated_token_ids"], item["generated_text"]
+    need(type(tokens) is list and 1 <= len(tokens) <= max_output_tokens
+         and all(type(token) is int and 0 <= token < vocab for token in tokens)
+         and tokens[0] == bos and all(token not in (bos, eos) for token in tokens[1:-1])
+         and (text is None or type(text) is str),
+         "raw generation tokens or text differ from the saved tokenizer contract")
+    terminal = tokens[-1] if len(tokens) > 1 else None
+    outcome, reason = item["outcome"], item["reason"]
+    need(outcome in ("complete", "abstained", "incomplete", "invalid"),
+         "saved generation disposition differs")
+    if outcome == "complete":
+        need(terminal == eos and len(tokens) >= 3 and type(text) is str and reason is None,
+             "complete output requires observed EOS after a generated body")
+    elif outcome == "abstained":
+        need(terminal == eos and len(tokens) == 2 and text is None and reason == "empty_output",
+             "abstention requires empty EOS output")
+    elif outcome == "incomplete":
+        at_limit = len(tokens) == max_output_tokens
+        expected_reason = "output_limit_without_eos" if at_limit else "generation_time_limit_without_eos"
+        need((at_limit or time_limit_supported) and terminal not in (bos, eos)
+             and text is None and reason == expected_reason,
+             "incomplete output contradicts the token limit or terminal evidence")
+    elif reason == "unexpected_bos_in_output":
+        need(terminal == bos and text is None, "unexpected BOS must terminate the output")
+    else:
+        need(terminal == eos and len(tokens) >= 3
+             and (reason == "invalid_output_transport" and text is None
+                  or reason == "invalid_complete_norm_json" and type(text) is str),
+             "invalid output contradicts its terminal or transport evidence")
+
+
 def compare_reviewed_source_span_retention(before, after, *, expected_before_sha256, expected_after_sha256, cache_source_epoch_profile=None):
     """Compare two pinned heldout observations with one frozen inference context.
 
@@ -2245,6 +2283,10 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                 "reviewed-decoder-digest-omitted-source-producer-observation/v1",
                 "reviewed-decoder-digest-omitted-source-producer-policy/v1",
                 REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE, "complete-reviewed-mixed-sort-norm-admission/v3"),
+            "reviewed-decoder-digest-omitted-terminal-producer/v1:": (
+                "reviewed-decoder-digest-omitted-source-producer-observation/v1",
+                "reviewed-decoder-digest-omitted-terminal-source-producer-policy/v1",
+                REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE, "complete-reviewed-mixed-sort-norm-admission/v3"),
         }
         rich = "rich_training_context" in config
         if rich:
@@ -2275,7 +2317,8 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
             "supplied_context_supported"}
         if admission_profile is not None:
             fields.add("admission_profile")
-        digest_omitted_generation = prefix == "reviewed-decoder-digest-omitted-producer/v1:"
+        terminal_generation = prefix == "reviewed-decoder-digest-omitted-terminal-producer/v1:"
+        digest_omitted_generation = terminal_generation or prefix == "reviewed-decoder-digest-omitted-producer/v1:"
         qwen2_generation = digest_omitted_generation or prefix == "reviewed-decoder-qwen2-profiled-producer/v1:"
         profiled_generation = qwen2_generation or prefix == "reviewed-decoder-profiled-producer/v1:"
         if profiled_generation:
@@ -2337,6 +2380,8 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
             generation_fields = {"schema", "generation_profile", "conditioning_profile", "max_generation_seconds"}
             if qwen2_generation:
                 generation_fields.add("context_budget_profile")
+            if terminal_generation:
+                generation_fields.add("terminal_profile")
             if digest_omitted_generation:
                 generation_fields.add("target_codec")
                 conditioning_profiles = {"qwen2-chatml-digest-omitted-legal-ir/v1"}
@@ -2346,11 +2391,15 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                     conditioning_profiles.add("qwen2-chatml-field-layouts/v1")
             else:
                 conditioning_profiles = {"chatml-complete-legal-ir/v1"}
+            generation_schema = (
+                "reviewed-decoder-digest-omitted-terminal-generation-policy/v1" if terminal_generation
+                else "reviewed-decoder-digest-omitted-generation-policy/v1" if digest_omitted_generation
+                else "reviewed-decoder-generation-policy/v2" if qwen2_generation
+                else "reviewed-decoder-generation-policy/v1"
+            )
             require(type(generation) is dict and set(generation) == generation_fields
-                    and type(generation["schema"]) is str
-                    and generation["schema"] == ("reviewed-decoder-digest-omitted-generation-policy/v1" if digest_omitted_generation
-                                                else "reviewed-decoder-generation-policy/v2" if qwen2_generation
-                                                else "reviewed-decoder-generation-policy/v1")
+                    and type(generation["schema"]) is str and generation["schema"] == generation_schema
+                    and (not terminal_generation or generation["terminal_profile"] == "digest-omitted-canonical-body-eos/v1")
                     and type(generation["generation_profile"]) is str
                     and generation["generation_profile"] == ("builtin-qwen2-dynamic-kv/v1" if qwen2_generation
                                                             else "builtin-llama-dynamic-kv/v1")
@@ -2362,7 +2411,7 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                          and commitment["runtime_profile"] == "builtin-qwen2-bfloat16/v1"
                          and type(generation["context_budget_profile"]) is str
                          and generation["context_budget_profile"] in (
-                             ("qwen2-full-context-8192/v1", "qwen2-full-context-16384/v1") if rich
+                             ("qwen2-full-context-8192/v1", "qwen2-full-context-16384/v1") if rich or terminal_generation
                              else ("qwen2-full-context-8192/v1",))),
                     "normal retention profiled generation policy differs")
             seconds = generation["max_generation_seconds"]
@@ -2512,6 +2561,23 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
                             and {key: item[key] for key in ("id", "outcome", "candidate")} == output
                             for item, row, output in zip(raw, payload["reference_population"], outputs, strict=True)),
                     "normal retention outputs differ from observed generation")
+            if terminal_generation:
+                receipt = call.get("input_receipt")
+                tokenizer = receipt.get("tokenizer_contract") if type(receipt) is dict else None
+                require(type(tokenizer) is dict and tokenizer.get("schema") == "reviewed-decoder-tokenizer-contract/v2",
+                        "normal retention terminal generation requires an observed tokenizer contract")
+                vocab, bos, eos = (tokenizer.get(key) for key in ("vocab_size", "bos_token_id", "eos_token_id"))
+                limit = profile["max_output_tokens"]
+                require(type(vocab) is int and 3 <= vocab <= 2**31
+                        and type(bos) is int and type(eos) is int and 0 <= bos < vocab and 0 <= eos < vocab
+                        and bos != eos and 2 <= limit <= 65536,
+                        "normal retention terminal vocabulary, BOS/EOS or token budget differs")
+                for item in raw:
+                    try:
+                        _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
+                            max_output_tokens=limit, scope="normal retention terminal", time_limit_supported=True)
+                    except ValueError as error:
+                        raise InvalidEvaluationArtifactError(str(error)) from error
             for item in raw:
                 tokens = item["generated_token_ids"]
                 require(type(tokens) is list and 1 <= len(tokens) <= profile["max_output_tokens"]
