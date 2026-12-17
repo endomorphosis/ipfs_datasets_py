@@ -5936,6 +5936,7 @@ def test_reviewed_source_only_retention_keeps_returned_all_error_outputs():
 @pytest.mark.parametrize("encoding", [
     "typed-expression", "full-canonical-ir", "nested-expression", "annotated-expression",
     "digest-omitted-expression", "unrelated-digest-omitted-expression", "unrelated-json",
+    "annotated-envelope", "annotated-root", "unrelated-annotated-envelope",
 ])
 def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, encoding):
     import json
@@ -5956,6 +5957,14 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
         del expression["content_digest"]
         assert mixed.ast.TypedExpression.from_dict(expression).to_dict() == complete
         payload = expression
+    elif encoding in ("annotated-envelope", "annotated-root", "unrelated-annotated-envelope"):
+        complete = (populations["train"][2]["canonical_ir"]["typed_expression"]
+                    if encoding == "unrelated-annotated-envelope" else reference["typed_expression"])
+        payload = deepcopy(complete)
+        annotation = payload["root"] if encoding == "annotated-root" else payload
+        annotation["reviewer_note"] = "Example from the local archive."
+        assert payload != complete
+        assert mixed.ast.TypedExpression.from_dict(payload).to_dict() == complete
     else:
         payload = reference["typed_expression"]
     text = json.dumps(payload, ensure_ascii=False,
@@ -5982,7 +5991,7 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
                        for entry in row["context"]["retrieved"]) for row in arguments)
         return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
 
-    if encoding in ("unrelated-json", "unrelated-digest-omitted-expression"):
+    if encoding in ("unrelated-json", "unrelated-digest-omitted-expression", "unrelated-annotated-envelope"):
         _, options, _, _, _ = _rich_v3_heldout_case()
         result = _producer_evaluate(options, producer)
         assert len(calls) == 1
