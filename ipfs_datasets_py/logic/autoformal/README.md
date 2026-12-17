@@ -10,6 +10,11 @@ Keep each returned occurrence until its source and scope have been reviewed.
 Use the original occurrence and byte coordinates when passing indexed text
 to a decoder. Searching or restoring the words leaves interpretation open.
 
+[Prepare a Lean comparison from an indexed quotation](docs/guides/uscode_source_coordinates.md#review-an-indexed-passage-in-lean).
+Keep the original text, predicted fields and review decision together.
+The comparison checks a ground representation. Legal interpretation
+requires separate evidence.
+
 ## Current Lean verifier profile
 
 New proof receipts and cache reuse require `lean-kernel-verification/v7`.

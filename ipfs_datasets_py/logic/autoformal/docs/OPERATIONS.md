@@ -26,6 +26,12 @@ with `--quote` and the supplied `--insert-phrase` alternatives. Keep multiple
 alignments unresolved. `--locate-windows` supplies approximate lexical
 context and can cross a sentence boundary.
 
+For the [local quotation review](guides/uscode_source_coordinates.md#review-an-indexed-passage-in-lean),
+keep ambiguous and partial results in the response. Verify unique selectors
+against the frozen training population. The indexed decoder command emits
+Lean files for review. Its summary is separate from a native check and
+from any legal approval.
+
 Use [training rank batches](guides/uscode_source_coordinates.md#replay-a-frozen-search-for-decoder-development)
 to share the published keyword and vector shards across local queries.
 Use the frozen training groups for candidate selection and keep the query

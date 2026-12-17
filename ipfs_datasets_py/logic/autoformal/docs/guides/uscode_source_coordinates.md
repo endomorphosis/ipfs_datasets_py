@@ -116,6 +116,96 @@ both for the whole match and for the phrase. `--train-split` limits search
 to the supplied frozen training partition. Recheck every physical selector
 with `materialize_uscode_train_spans` before downstream use.
 
+## Review an indexed passage in Lean
+
+To inspect a quotation before running a model, add `--locate-quote-spans`
+to a local `--quote` and `--retrieve-only` search. The Python equivalent is
+`retrieve_uscode_quotes(..., locate_spans=True)`. The `quote_locations`
+list follows the query order. Each item has one of four outcomes.
+
+| Outcome | Interpretation |
+| --- | --- |
+| `no_match` | No candidate in the searched population satisfied the literal query. |
+| `multiple_alignments` | More than one insertion or interval matched. Even one document can have several alignments to the same bytes. |
+| `not_whole_span` | One alignment matched, but its interval differs from a complete indexed span. |
+| `unique_span` | One alignment covers a whole source span. The selector still needs a physical re-read. |
+
+Pass the intact selector to `materialize_local_uscode_train_spans` with
+the same `release_root`, `repo_id`, `revision`, frozen `partitions` and a
+fresh `output_directory`. This uses the existing partition materializer to
+verify the pinned manifest, read the corpus shard and regenerate both
+code point and UTF-8 byte intervals. The train split applies to source
+groups. The same sentence may still occur in another group.
+
+For an end-to-end diagnostic, use the existing
+`scripts/ops/legal_ir/check_legal_uscode_family_bridge.py` in its separate
+local index mode. Inside the existing resource owner, supply the paths
+and SHA-256 values for a frozen inventory, its partitions and a compatible
+source-grounded CPU checkpoint. Use the pinned release above. Keep the
+existing evaluation mode with `--evaluation-summary` and `--lake-executable`
+separate. The indexed mode does no fitting, compiler dispatch, publication
+or inference about the meaning of an exception.
+
+```bash
+python -B scripts/ops/legal_ir/check_legal_uscode_family_bridge.py \
+  --graphrag-root "$USCODE_ROOT" --graphrag-revision "$REV" \
+  --train-split "$INVENTORY" "$INVENTORY_SHA256" "$PARTITIONS" "$PARTITIONS_SHA256" \
+  --grounded-checkpoint "$CHECKPOINT" "$CHECKPOINT_SHA256" \
+  --quote 'The judge review all facts on the record of the agency.' \
+  --insert-phrase shall --insert-phrase may --insert-phrase must \
+  --insert-phrase 'shall not' --insert-phrase 'may not' --insert-phrase 'must not' \
+  --toolchain leanprover/lean4:v4.34.1 --output "$OUT/judge-review"
+```
+
+The example deliberately leaves out one word. The recovered text is
+“The judge shall review all facts on the record of the agency.” at
+`usc:us:46:70105` in this release. The model receives only the verified
+span, including its original punctuation. Queries that select the same
+physical occurrence share a prediction. Keep its `query_indices`.
+
+Read `summary.json` first. A partial directory without it is incomplete.
+`lookup.json` preserves all the search outcomes. When sources match,
+`spans.json`, `sources.json` and `generation.json` record the re-read,
+inference inputs and raw predictions. `decisions.json` includes every
+refusal. `requests.json` contains only complete triples. An empty search
+or an entirely refused batch gives no Lean comparison. No word is inserted
+by the model to make a check pass.
+
+The restricted profile requires a single unchanged rule whose actor,
+modal cue, single action and remaining object cover the sentence, including
+spaces and final period. It rejects inconsistent learned cue pointers.
+The object is opaque. It can contain other duties, exceptions, references
+and timing constraints. Read the full parent document before interpreting
+a passage.
+
+### What a comparison checks
+
+`legal_source_family_lake.prepare_ground_family_comparison` and
+`validate_ground_family_comparison` use the existing bridge and ordered
+triples of deontic FOL, ground TDFOL and DCEC requests. Each source,
+interpretation and binding must agree across a triple. The emitted terms
+must reconstruct the same rule using their symbol tables. For each
+actor and object the conversion maps the corresponding nullary function
+to its constant. Other applications retain their interpretation.
+
+The exported `comparison-*.lean` files include the three definitions,
+an equality under that explicit conversion, and named `#print axioms`
+commands. The export itself always leaves `lean_checked` false. Keep
+independent native observations tied to the exact Lean bytes, named
+dependency reports and toolchain. A ground comparison does not prove
+the truth of a statute or cover temporal, cognitive and event operators.
+These diagnostics do not qualify for automatic admission to a proof cache.
+
+Evidence `ipfs-uscode-lean-review-20261217` retains 260 queries over
+50,406 training parents. Of these, 258 located a unique whole span, one
+matched part of a sentence and one missed. Two distinct prompts reached
+the same span, leaving 257 distinct inputs. Four predictions were refused.
+Lean 4.34.1 checked 253 ground comparisons in 17 files. All 253 named
+dependency reports were empty. The original 256 examples were selected
+for simple wording. Their predictions and 756 family requests replayed
+exactly. None satisfied the earlier narrower short-fragment filter.
+This is a local replay result. No held-out semantic accuracy follows.
+
 ## Locate a search window
 
 For looser wording, inspect the best lexical window within each of the

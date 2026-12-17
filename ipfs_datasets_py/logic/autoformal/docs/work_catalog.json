@@ -498,6 +498,7 @@
     },
     {
       "apis": [
+        "materialize_local_uscode_train_spans",
         "locate_uscode_window",
         "training_rank_limits",
         "retrieve_uscode_training_ranks",
@@ -526,7 +527,8 @@
         "ipfs-uscode-stored-20261217",
         "ipfs-uscode-passages-20261217",
         "ipfs-uscode-ranks-20261217",
-        "ipfs-uscode-context-20261217"
+        "ipfs-uscode-context-20261217",
+        "ipfs-uscode-lean-review-20261217"
       ],
       "id": "source-coordinates",
       "notes": "Supplied-text coordinate and explicit cache/worker transport owners are implemented; see uscode-source-coordinates for distinct qualification scopes and portable report bytes. Raw physical-row capture/default corpus integration and automatic publication remain open. Newer opt-in raw/paired/context/join transport is separately qualified and committed on431c9c7; see selected_git_delivery. Legacy historical transport flags retain their original observation scope; default adoption/publication and semantic/crosswalk gates remain separate.",
@@ -11232,7 +11234,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-17T07:36:58+00:00",
+  "last_updated_at_utc": "2026-12-17T08:26:45+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41107,6 +41109,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Rechecked search order for 53,223 query and document pairs, restored 256 exact training spans and compared 512 model outputs. Lookup and surface tests only. Interpretation and legal approval pending.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 698,
+      "id": "ipfs-uscode-lean-review-20261217",
+      "observed_bytes": 567630,
+      "observed_sha256": "0d854070420237340155063298ba9a8665ce56ccac0cad6aa511f39dcdfbe547",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/lean-verified.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "260 local queries found 257 distinct training spans. Lean checked 253 ground comparisons under explicit conversion. Four refusals retained. No source meaning, admission or legal authority established.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

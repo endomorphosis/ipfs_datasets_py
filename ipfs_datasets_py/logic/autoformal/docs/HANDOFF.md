@@ -1,5 +1,16 @@
 # Current handoff
 
+## Inspect local decoder output against the index
+
+The [indexed review procedure](guides/uscode_source_coordinates.md#review-an-indexed-passage-in-lean)
+keeps all query positions, physically verifies every selected training
+span and binds generated comparisons to unchanged decoder fields.
+`ipfs-uscode-lean-review-20261217` contains 257 distinct passages,
+four refusals and 253 checked ground comparisons. The earlier 252
+occurrences are included in that count. Keep the 12 fictional controls
+separate. Verify the original text and scope before proposing legal
+meaning or optimization credit.
+
 ## Follow literal locators separately from retrieval predictions
 
 Use [one-hop review](guides/uscode_source_coordinates.md#locate-one-cited-section-or-passage-for-review)
