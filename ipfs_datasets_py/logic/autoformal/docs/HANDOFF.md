@@ -395,6 +395,23 @@ All four passed with seven existing trust-lineage and source-bound
 successor cases. The result preserves the effect of an existing review
 decision. It supplies no new statutory review.
 
+## Keep conditions, exceptions and operative roles intact
+
+LIR-07 and LIR-23 now preserve word order and require complete
+condition and exception surfaces. A fictional rule with two conditions
+and two exceptions previously produced a condition of “legal hold”.
+The source-withheld cycle now reproduces all four atoms. A conflicting
+typed clause blocks reinterpretation. The renderer also refuses prose
+that turns permission into prohibition or adds a second operative clause.
+
+All 710 local compiler, renderer, scope and bridge checks passed,
+including the five frozen pilot cases. The bridge inventory test now
+includes the previously registered UIR-070 adapter. Two missing historical
+snapshots were restored by Git identity for a separate five-case pilot
+replay. Compact producer validation separately found a worker digest
+mismatch already present on the published base. These checks cover
+software behavior. They supply no legal decision or new native evidence.
+
 ## Keep subject-to conditions explicit in reconstruction
 
 Controlled reconstruction checks the complete rendered sentence for

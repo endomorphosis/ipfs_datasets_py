@@ -64,6 +64,30 @@ toolchain identity. Weights order future attempts. Every future proof
 still requires verification. A policy update supplies no statutory
 interpretation, generator training permission or corpus admission.
 
+## Preserve role order and clause boundaries
+
+For LIR-07 and LIR-23 the [typed compiler](../../legal_ir/canonical_compiler.py)
+uses projection revision v17. Ordered words distinguish an actor or
+object from a permutation with the same vocabulary. The flat profile
+declines coordinated participants and detected multiple predicates
+under one modal when it cannot preserve their roles. It can retain an
+exact institutional name or quoted document title. Approximate lexical
+matching elsewhere remains a heuristic.
+
+A condition or exception must match a complete surface. Keep raw
+clause text when supplied. To split overlapping or compound clauses,
+the controlled grammar must match the complete rule, and fresh clause
+extraction must reproduce the original records. This matters when an
+exception is also inside the parser span of a condition. If a unique
+reading cannot be recovered, strict compilation abstains. Explicit
+partial output must disclose the unsupported meaning.
+
+The [source-withheld renderer](../../legal_ir/canonical_decompiler.py)
+checks generated prose for hidden clauses, negated actors, reassigned
+modal heads and additional operative statements. Both rendering profiles
+keep their prior syntax. Reconstructing the same IR does not establish
+agreement with the original legal source.
+
 ## Temporal qualifiers and proof readiness
 
 For LIR-07 and LIR-23, the [deontic parser](../../deontic/utils/deontic_parser.py)
