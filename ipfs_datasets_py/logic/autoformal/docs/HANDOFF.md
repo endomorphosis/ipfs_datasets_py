@@ -5329,6 +5329,11 @@ Held-out near-duplicate checks validate the declared finite cutoff and use the s
 
 ## Evidence615 — V12 saved terminal token and producer evidence
 
+The saved V12 exact-resume reader now compares reported optimizer steps
+with the request-pinned parent checkpoint. If that parent carries a
+training binding, its digest must also match the saved loader
+observation. The pristine path requires explicit zero progress.
+
 V12 saved result replay checks token bounds and terminal markers, ordered unit identities and the producer output using the request-pinned contract. The original signed fictional saved report still replays. [Exact qualification evidence](/tmp/Guide612-current-verified-continuation-jzQ7hESc/actual-composed-qualification-Evidence615.json)
 
 

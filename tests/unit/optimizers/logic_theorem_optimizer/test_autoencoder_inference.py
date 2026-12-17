@@ -4034,7 +4034,11 @@ def _source_bound_v12_request_data(tmp_path, live=None, *, backend=None):
     stage_document = {"schema": inputs.REVIEWED_SOURCE_BOUND_MIXED_CYCLE_SCHEMA, "transition_kind": "bootstrap",
                       "split_manifest_artifact": stage_manifest, "history_artifact": history, "rows_artifact": stage_child}
     stage = put("stage.json", inputs._reviewed_wire(stage_document))
-    parent = put("checkpoint-lineage.json", b"{}")
+    parent = put("checkpoint-lineage.json", worker._json_bytes({
+        "schema": worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA,
+        "training_binding": None,
+        "progress": {"epochs_completed": 0, "row_cursor": 0, "optimizer_steps": 0},
+    }))
     exposure = put("checkpoint-exposure.json", b"[]")
     contexts = put("checkpoint-context.json", b"{}")
     role_digests = {role: consumer.reviewed_admission_inputs_sha256(value) for role, value in live.items()}
@@ -4264,6 +4268,55 @@ def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path,
             inference._check_source_bound_generation_rows({"last_call": call}, request, [row], scope)
 
 
+@pytest.mark.parametrize(("checkpoint_steps", "receipt_change"), [
+    pytest.param(0, {}, id="pristine"),
+    pytest.param(1, {}, id="resumed"),
+    pytest.param(0, {"optimizer_steps": 1}, id="pristine-other-count"),
+    pytest.param(0, {"optimizer_steps": False}, id="pristine-boolean"),
+    pytest.param(1, {"optimizer_steps": 0}, id="resumed-other-count"),
+    pytest.param(1, {"training_input_receipt_sha256": "0" * 64}, id="resumed-other-training-receipt"),
+])
+def test_reviewed_inference_v12_saved_exact_resume_binds_checkpoint(tmp_path, checkpoint_steps, receipt_change):
+    from dataclasses import replace
+
+    fixture = _source_bound_v12_request_data(tmp_path)
+    request, worker = fixture.request, fixture.worker
+    binding = {"stage_artifact_sha256": fixture.spec.stage_artifact.sha256} if checkpoint_steps else None
+    parent = fixture.put("exact-resume-parent.json", worker._json_bytes({
+        "schema": worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA,
+        "training_binding": binding,
+        "progress": {"epochs_completed": checkpoint_steps, "row_cursor": 0, "optimizer_steps": checkpoint_steps},
+    }))
+    spec = replace(fixture.spec, parent_checkpoint_artifact=worker.CheckpointArtifact.from_dict(parent))
+    request["source_bound_replay"]["checkpoint_job_artifact"] = fixture.put(
+        "exact-resume-job.json", worker._json_bytes(spec.to_dict()))
+    request["exposure_artifact"] = fixture.put("query-exposure.json", b"[]")
+    expected = inference._source_bound_evaluation_commitment(request)
+    cycle = {"source_bound_evaluation_inputs": expected, "current_admission_sha256": expected["query_admission"]}
+    references = [request["assets"][role] for role in ("recipe_artifact", "model_config_artifact",
+        "tokenizer_artifact", "license_artifact", "model_checkpoint", "optimizer_checkpoint")]
+    loader = dict(schema="reviewed-local-source-bound-decoder-runtime-load/v1", artifacts=references,
+        assets=references, producer_pins=request["source_sha256"], expected_backend_identity=request["backend_identity"],
+        loaded_backend_identity=request["backend_identity"], job_spec_sha256=spec.canonical_sha256,
+        stage_artifact_sha256=spec.stage_artifact.sha256, parent_checkpoint_sha256=spec.parent_checkpoint_artifact.sha256,
+        staged_bound_component_inputs_sha256=spec.expected_bound_component_inputs_sha256,
+        current_bound_component_inputs_sha256=spec.expected_bound_component_inputs_sha256,
+        training_input_receipt_sha256=worker._digest(worker._json_bytes(binding)) if binding else "c" * 64,
+        checkpoint_restored=True, matched_pair=True, optimizer_steps=checkpoint_steps)
+    loader.update(dict.fromkeys(("training_performed", "downloads_performed", "resource_granted",
+        "license_bytes_are_permission", "pretrained_quality_verified", "legal_meaning_verified", "proof_authority",
+        "convergence_proved", "corpus_admitted"), False))
+    loader.update(receipt_change)
+
+    # Matching checkpoint metadata reaches the separate generation check.
+    message = ("saved V5 exact-resume checkpoint progress or binding differs" if receipt_change
+               else "saved generation differs from independent source-bound replay roles")
+    with pytest.raises(ValueError, match=message):
+        inference._check_source_bound_evaluation_outputs(cycle, request, {
+            "loader": loader, "generation": {}, "evaluation": {},
+        })
+
+
 def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins(tmp_path, monkeypatch):
     from copy import deepcopy
     from dataclasses import replace
@@ -4387,7 +4440,8 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
             parent_checkpoint_sha256=spec.parent_checkpoint_artifact.sha256,
             staged_bound_component_inputs_sha256=spec.expected_bound_component_inputs_sha256,
             current_bound_component_inputs_sha256=spec.expected_bound_component_inputs_sha256,
-            training_input_receipt_sha256="c" * 64, checkpoint_restored=True, matched_pair=True)
+            training_input_receipt_sha256="c" * 64, optimizer_steps=backend.steps,
+            checkpoint_restored=True, matched_pair=True)
         receipt.update(dict.fromkeys(("training_performed", "downloads_performed", "resource_granted",
             "license_bytes_are_permission", "pretrained_quality_verified", "legal_meaning_verified",
             "proof_authority", "convergence_proved", "corpus_admitted"), False))

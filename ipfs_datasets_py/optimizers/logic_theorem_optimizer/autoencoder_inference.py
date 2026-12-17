@@ -733,13 +733,25 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs):
                 "resource_granted", "license_bytes_are_permission", "pretrained_quality_verified",
                 "legal_meaning_verified", "proof_authority", "convergence_proved", "corpus_admitted"))):
         raise ValueError("saved V5 loader output differs from the exact stage and checkpoint lineage")
-    if spec.continuation_profile is not None:
-        parent_raw = worker._reviewed_decoder_artifact(spec.parent_checkpoint_artifact,
-            limit=inputs.MAX_REVIEWED_STAGE_BYTES)
-        parent = worker._parse_json(parent_raw)
-        binding = parent.get("training_binding") if type(parent) is dict else None
-        progress = parent.get("progress") if type(parent) is dict else None
-        schema = parent.get("schema") if type(parent) is dict else None
+    parent_limit = (worker.MAX_REVIEWED_DECODER_STATE_BYTES if spec.continuation_profile is None
+                    else inputs.MAX_REVIEWED_STAGE_BYTES)
+    parent = worker._parse_json(worker._reviewed_decoder_artifact(spec.parent_checkpoint_artifact, limit=parent_limit))
+    binding = parent.get("training_binding") if type(parent) is dict else None
+    progress = parent.get("progress") if type(parent) is dict else None
+    schema = parent.get("schema") if type(parent) is dict else None
+    if spec.continuation_profile is None:
+        if (schema != worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA
+                or "training_binding" not in parent
+                or type(progress) is not dict or type(progress.get("optimizer_steps")) is not int
+                or type(loader.get("optimizer_steps")) is not int
+                or progress["optimizer_steps"] < 0 or loader["optimizer_steps"] != progress["optimizer_steps"]
+                or (binding is None and worker._json_bytes(progress) != worker._json_bytes(
+                    {"epochs_completed": 0, "row_cursor": 0, "optimizer_steps": 0}))
+                or (binding is not None and (type(binding) is not dict
+                    or binding.get("stage_artifact_sha256") != spec.stage_artifact.sha256
+                    or loader["training_input_receipt_sha256"] != worker._digest(worker._json_bytes(binding))))):
+            raise ValueError("saved V5 exact-resume checkpoint progress or binding differs")
+    else:
         offset = None
         if schema == worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA:
             offset = 0
