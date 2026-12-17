@@ -9216,3 +9216,13 @@ Lean cases. The new fictional theorem checks the strict March 1
 deadline and its origin condition and waiver for arbitrary interpretations.
 Lean reported no axioms for that theorem. The result establishes fidelity
 to the authored controlled fixture within the declared interpretation.
+
+### Preserve the carried policy in proof interchange
+
+Proof interchange now evaluates a typed proof-carrying artifact under its
+carried verification policy. The exported validation and diagnostics agree
+with that policy, including when trusted backend evidence and untrusted
+native evidence arrive in separate receipts. Failed artifacts can still be
+serialized for inspection. Existing untyped proof interchange carries its
+supplied data, and independent receipt authentication remains a separate
+step.
