@@ -1778,7 +1778,19 @@ parent_candidate_review_evidence = candidate_fixture.parent_candidate_review_evi
 
 @pytest.fixture(scope="module")
 def unsigned_parent_candidate_review_documents(owner, parent_candidate_review_evidence):
-    documents = {}
+    legacy_candidate = candidate_fixture.materialize(owner)
+    legacy_subject = legacy_candidate["subject"]
+    legacy_assessment = candidate_fixture.assess(owner, candidate_fixture.pending(owner, legacy_candidate))
+    assert legacy_subject["schema"] == owner.SUBJECT_SCHEMA
+    assert "signature" not in legacy_subject
+    assert legacy_assessment["schema"] == owner.SCHEMA
+    assert legacy_assessment["subject_sha256"] == owner.norm_review_sha256(legacy_subject)
+    assert legacy_assessment["evidence_assessment_status"] == "pending"
+    assert legacy_assessment["review_count"] == legacy_assessment["authenticated_evidence_count"] == 0
+    assert legacy_assessment["trust_mode"] == "unavailable"
+    assert legacy_assessment["accepted_view_eligible"] is legacy_assessment["norm_interpretation_ready"] is False
+    documents = {"legacy-subject": norm._wire(legacy_subject),
+                 "legacy-pending-assessment": norm._wire(legacy_assessment)}
     for profile in ("parent", "mixed_parent"):
         original = parent_candidate_review_evidence[profile]
         candidate = candidate_fixture._parent_candidate_claim_data(owner, original, profile)
@@ -1804,6 +1816,7 @@ def unsigned_parent_candidate_review_documents(owner, parent_candidate_review_ev
 @pytest.mark.parametrize("document", [
     "parent-subject", "parent-pending-assessment",
     "mixed_parent-subject", "mixed_parent-pending-assessment",
+    "legacy-subject", "legacy-pending-assessment",
 ])
 @pytest.mark.parametrize("placement", ["sole-review-attachment", "definition-use", "supplemental"])
 def test_parent_candidate_review_document_is_not_independent_process_evidence(

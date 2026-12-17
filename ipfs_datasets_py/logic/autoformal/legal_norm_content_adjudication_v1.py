@@ -500,6 +500,8 @@ def _definition_use_relation(use, label, *, allow_directional=False):
 # Empty and unsigned material cannot be the independent account of a review.
 _REVIEW_DRAFT_SCHEMAS = frozenset({
     norm.PREPARATION_SCHEMA,
+    norm.SUBJECT_SCHEMA,
+    norm.SCHEMA,
     norm.COUNTED_PREPARATION_SCHEMA,
     norm.PARENT_PREPARATION_SCHEMA,
     norm.MIXED_PARENT_PREPARATION_SCHEMA,
