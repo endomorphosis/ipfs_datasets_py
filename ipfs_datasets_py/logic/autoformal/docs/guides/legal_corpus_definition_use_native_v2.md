@@ -36,6 +36,24 @@ The local fixture uses synthetic process output and genuine signed
 fictional source inputs. It establishes no installed Lean result,
 legal interpretation, admission or training label.
 
+## Compare retained modal type logs with the issued observation
+
+Use `read_retained_source_bound_modal_type_capture_v2` with the original
+request and source files. Pin each input independently. The observer report,
+request, build receipt and packet inventory identify one project. The probe
+preparation and both output streams identify the separate type observation.
+
+The reader checks the original execution context, the selected norm and
+its governing definition against the recorded project. It requires matching
+source lengths and hashes, nonempty compiled artifacts and the exact ordered
+declarations with empty axiom dependency lists. The review and build records
+must support the original seven qualification statuses. Proof stays pending.
+
+An exact match lets a caller inspect the selected declaration and its two
+premises. It confers no live process identity, fresh execution, proof receipt,
+legal approval or training eligibility. Preserve the log origins separately.
+An ordinary whole-project build alone cannot supply the type probe output.
+
 ## CLI4 physical-R controls preserve native and corpus gates — 2026-11-15
 
 The explicit CLI4 profile uses exactly 15 physical-R bodies, one real backends namespace metadata record, original Source42 mapping and the unchanged source-exact importer. Guarded real-parent imports, memory-only pregrant evidence, strict actual child frames and request/plan/profile/guard/PID-birth health joins retain legacy refusals and resource authority.

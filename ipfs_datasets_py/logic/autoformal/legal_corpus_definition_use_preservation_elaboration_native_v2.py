@@ -966,3 +966,211 @@ def read_checked_release_physical_whole_norm_type_capture_v2(
 
 
 __all__ += ["read_checked_release_physical_whole_norm_type_capture_v2"]
+
+
+def read_retained_source_bound_modal_type_capture_v2(
+        planned_request, original_files, stdout_raw, stderr_raw, *,
+        observer_report_raw, expected_observer_report_sha256, expected_request_sha256,
+        expected_retained_receipt_sha256, expected_retained_packet_sha256,
+        expected_preparation_sha256, expected_stdout_sha256, expected_stderr_sha256):
+    """Bind pinned, retained type logs to a V7 modal release observation.
+
+    The report pin selects the original observer output. The request, original
+    packet and probe have separate pins. Reading these records neither opens
+    a live handle nor authenticates execution of the type probe.
+    """
+    from . import corpus_contracts as contracts, corpus_qualification as qualification
+    from . import legal_corpus_definition_use_native_v2 as native
+    from . import legal_corpus_definition_use_preservation_elaboration_v2 as preparer
+    from . import legal_release_coordinator_v1 as release
+    from ..ir_core.protocols import BackendRequest
+
+    report = contracts.load_record_bytes(observer_report_raw, expected_sha256=expected_observer_report_sha256)
+    records = {
+        "modal_whole_norm_request_observation": "legal-corpus-source-bound-physical-modal-request-observation/v1",
+        "current_review_observation": "legal-corpus-source-bound-physical-current-review-observation/v1",
+        "checked_whole_project_observation": "legal-corpus-source-bound-physical-checked-whole-project-observation/v1",
+        "native_opening": "legal-reviewed-source-bound-physical-definition-realization-live-success/v3",
+    }
+    masks = ("training_mask", "evaluation_gold_mask")
+    flags = ("release_ready", "admitted", "Lean_admitted")
+    contracts.require_keys(report, {*records, "declared_qualification", "declared_eligibility",
+                                    "fixture_only", *flags, *masks}, "retained physical modal observation")
+    _need(type(report["fixture_only"]) is bool and all(report[k] is False for k in flags)
+          and all(type(report[k]) is int and report[k] == 0 for k in masks),
+          "retained modal report cannot widen authority or masks")
+
+    def checked_record(key):
+        value = report[key]
+        _need(type(value) is dict, "sealed retained modal observation required")
+        return contracts.validate_record(value, schema=records[key],
+            fields=set(value) - {"schema", "record_cid", "cid_scope"})
+
+    modal, review, compiled, opened = (checked_record(key) for key in records)
+    provenance_kind = opened.get("provenance_kind")
+    _need(provenance_kind in ("fictional_fixture", "statutory")
+          and report["fixture_only"] is (provenance_kind == "fictional_fixture"),
+          "retained modal fixture label differs from original provenance")
+    _pin(expected_request_sha256, "selected modal request")
+    _pin(expected_retained_receipt_sha256, "original retained receipt")
+    _pin(expected_retained_packet_sha256, "original retained packet inventory")
+    _need(modal.get("planned_request_sha256") == expected_request_sha256
+          and modal.get("checked_whole_project_cid") == compiled["record_cid"]
+          and modal.get("current_review_observation_cid") == compiled.get("current_review_observation_cid") == review["record_cid"]
+          and compiled.get("live_result_cid") == opened["record_cid"]
+          and compiled.get("retained_receipt_sha256") == opened.get("retained_receipt_sha256") == expected_retained_receipt_sha256
+          and compiled.get("retained_packet_sha256") == opened.get("retained_packet_sha256") == expected_retained_packet_sha256,
+          "modal request, review or packet differs from the selected retained observation")
+    _need(all(opened.get(key) is True for key in ("native_execution_authenticated",
+              "live_native_success_authenticated", "retained_observations_consistent", "current_complete_semantics_replayed"))
+          and compiled.get("native_execution_authenticated") is True
+          and compiled.get("checked_under_explicit_hypotheses") is True
+          and compiled.get("source_definition_premise_required") is True
+          and compiled.get("original_admitted_parent_custody_authenticated") is False
+          and all(compiled.get(key) is False for key in ("proof_receipt_issued", "proof_authority"))
+          and all(review.get(key) is False for key in ("evaluation_clock_authenticated", "registry_freshness_authenticated"))
+          and all(opened.get(key) is False for key in (
+              "release_ready", "Lean_admitted", "original_success_authenticated",
+              "original_admitted_parent_custody_authenticated", "native_execution_performed",
+              "olean_kernel_rechecked"))
+          and type(opened.get("authority")) is dict and set(opened["authority"]) == set(AUTHORITY)
+          and all(value is False for value in opened["authority"].values())
+          and all(type(opened.get(key)) is int and opened[key] == 0 for key in masks)
+          and compiled.get("definition_application_profile") == opened.get("definition_application_profile")
+              == "modal-whole-norm-definition-expansion/v1",
+          "retained modal opening must preserve conditional compilation and zero authority")
+
+    plan = native._physical_whole_norm_request_wire(planned_request, expected_request_sha256)
+    _need(_sha(plan[1]) == expected_request_sha256, "exact detached modal request required")
+    request = native._parse(plan[1], native.MAX_RECORD_BYTES)
+    joins = {
+        "realization_sha256": "preparation_sha256", "preservation_sha256": "reviewed_preservation_sha256",
+        "graph_sha256": "graph_sha256", "admission_sha256": "admission_sha256",
+        "physical_context_sha256": "physical_context_sha256",
+        "bound_component_inputs_sha256": "bound_component_inputs_sha256",
+    }
+    for compiled_key, opening_key in joins.items():
+        _need(compiled.get(compiled_key) == review.get(compiled_key) == opened.get(opening_key),
+              "retained modal context differs across original observations")
+        _pin(compiled.get(compiled_key), compiled_key)
+    physical = opened.get("physical_context")
+    _need(type(physical) is dict
+          and _sha(native._wire(physical, native.MAX_RECORD_BYTES)) == compiled["physical_context_sha256"]
+          and compiled.get("physical_request_sha256") == review.get("physical_request_sha256") == physical.get("physical_request_sha256")
+          and physical.get("bound_component_inputs_sha256") == compiled["bound_component_inputs_sha256"]
+          and type(compiled.get("bound_component_identity")) is dict
+          and compiled["bound_component_identity"] == review.get("bound_component_identity")
+              == opened.get("bound_component_identity") == physical.get("bound_component_identity"),
+          "retained modal observation differs from the original source binding")
+    premises = ("source_definition_premise_all_times", "pointwise_modal_congruence_premise_required")
+    inventory = opened.get("packet_inventory")
+    _need(type(inventory) is list and inventory
+          and _sha(native._wire(inventory, native.MAX_RECORD_BYTES)) == expected_retained_packet_sha256,
+          "retained modal packet inventory differs from the independent digest")
+    by_path = {}
+    for row in inventory:
+        contracts.require_keys(row, {"path", "bytes", "sha256"}, "retained packet member")
+        path = contracts.require_text(row["path"], "retained packet path")
+        _pin(row["sha256"], "retained packet member")
+        contracts.require_int(row["bytes"], "retained packet bytes", minimum=0)
+        _need(path not in by_path, "retained modal packet has duplicate paths")
+        by_path[path] = row
+    _need(by_path.get("build-receipt.json", {}).get("sha256") == expected_retained_receipt_sha256,
+          "retained modal packet does not contain the independently pinned receipt")
+    try:
+        obligations = opened.get("preservation_obligations")
+        _need(type(obligations) is list and all(type(name) is str and name for name in obligations)
+              and len(set(obligations)) == len(obligations) and opened.get("obligations") == obligations
+              and compiled.get("obligations") == [
+                  {"declaration": name, "axiom_dependencies": []} for name in obligations
+              ], "exact ordered modal obligations with empty axiom reports required")
+        _need(all(opened["support_profile"].get(key) is True
+                  for key in (*premises, "source_definition_premise_required"))
+              and compiled["executed_source_sha256"] == opened["file_sha256"]
+              and compiled["ordered_unit_ids"] == [row["unit_id"] for row in opened["units"]]
+              and compiled["definition_application_obligations"] == opened["definition_application_obligations"]
+              and compiled["formal_assumptions"] == opened["formal_assumptions"],
+              "retained modal coverage differs from the original opening")
+        fields = release._source_bound_modal_request_fields(request, compiled, opened)
+        artifact_pins = {path: row for path, row in by_path.items() if path.startswith("compiled/")}
+        executed_rows = {path.removeprefix("executed-inputs/"): row for path, row in by_path.items()
+                         if path.startswith("executed-inputs/")}
+        source_names = compiled["executed_source_sha256"]
+        _need(len(artifact_pins) == len(compiled["compiled_artifacts"]) == len(compiled["compiled_modules"])
+              and set(artifact_pins) == {
+                  "compiled/" + name.replace(".", "/") + ".olean" for name in compiled["compiled_modules"]}
+              and all(row["bytes"] > 0 for row in artifact_pins.values())
+              and _wire(artifact_pins) == _wire({row["path"]: row for row in compiled["compiled_artifacts"]})
+              and {name: row["sha256"] for name, row in executed_rows.items()} == source_names,
+              "retained modal coverage differs from the exact packet artifacts or executed source")
+        required = {"build-receipt.json", "stdout.txt", "stderr.txt", "runner-error.txt",
+                    "project/corpus-manifest.json", *artifact_pins,
+                    *("project/" + name for name in source_names),
+                    *("executed-inputs/" + name for name in source_names)}
+        _need(set(by_path) == required and list(by_path) == sorted(by_path),
+              "exact retained modal packet population required")
+        _need(all(
+            (by_path["project/" + name]["sha256"], by_path["project/" + name]["bytes"])
+            == (row["sha256"], row["bytes"]) for name, row in executed_rows.items()
+        ), "retained original project differs from the executed input")
+        _need(all(type(row["bytes"]) is int and executed_rows[row["path"]]["bytes"] == row["bytes"]
+                  for row in request["payload"]["project"]["files"]),
+              "retained executed source lengths differ from the original request")
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError("invalid retained modal projection") from error
+    expected_modal = {
+        **fields, **dict.fromkeys(premises, True), "planned_request_sha256": expected_request_sha256,
+        "checked_whole_project_cid": compiled["record_cid"], "current_review_observation_cid": review["record_cid"],
+        "fixture_only": report["fixture_only"], "checked_under_explicit_hypotheses": True,
+        "elaborated_type_verified": False, "request_dispatched": False, "proof_receipt_issued": False,
+        "proof_authority": False, "training_mask": 0, "evaluation_gold_mask": 0,
+    }
+    _need(_wire({key: value for key, value in modal.items() if key not in ("schema", "record_cid", "cid_scope")})
+          == _wire(expected_modal), "selected modal request projection differs from the checked declaration")
+
+    declared = report["declared_qualification"]
+    _need(type(declared) is dict, "modal declared qualification required")
+    scope = {"artifact_cid": declared.get("artifact_cid"),
+             "profile": "reviewed-source-bound-physical-conditional-component/v1"}
+    declared = qualification.validate_qualification(declared, **scope)
+    eligibility = qualification.validate_eligibility(report["declared_eligibility"], declared, **scope)
+    # Match the declaration issued by the physical release observer, including
+    # statuses. Reusing its evidence CIDs cannot justify a different outcome.
+    expected = qualification.prepare_qualification(
+        **scope, theorem_requested=True, dimensions={
+            key: {"status": status, "evidence_cids": [record["record_cid"]]}
+            for key, status, record in (
+                ("processing", "complete", review), ("source_integrity", "verified", review),
+                ("interpretation", "reviewed", review), ("dependency", "resolved", review),
+                ("representation", "supported_complete", compiled),
+                ("native_translation", "passed", compiled), ("lean_compilation", "passed", compiled),
+            )
+        })
+    _need(_wire(declared) == _wire(expected)
+          and eligibility["views"]["checked_lean"]["declared_eligible"] is False,
+          "modal declared qualification must retain the exact evidence and pending proof")
+
+    prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
+        BackendRequest.from_dict(request), original_files, expected_request_sha256=expected_request_sha256)
+    capture = read_planned_physical_whole_norm_type_capture_v2(prepared, stdout_raw, stderr_raw,
+        expected_preparation_sha256=expected_preparation_sha256,
+        expected_stdout_sha256=expected_stdout_sha256, expected_stderr_sha256=expected_stderr_sha256)
+    return {"type_capture": capture, "provenance": contracts.seal_record({
+        "schema": "legal-corpus-source-bound-physical-modal-type-capture-provenance/v1",
+        "observer_report_sha256": expected_observer_report_sha256,
+        "modal_request_observation_cid": modal["record_cid"],
+        "checked_whole_project_cid": compiled["record_cid"], "current_review_observation_cid": review["record_cid"],
+        "retained_live_result_cid": opened["record_cid"],
+        "retained_receipt_sha256": expected_retained_receipt_sha256,
+        "retained_packet_sha256": expected_retained_packet_sha256,
+        "planned_request_sha256": expected_request_sha256,
+        "declared_qualification_cid": declared["record_cid"], "declared_eligibility_cid": eligibility["record_cid"],
+        **fields, **dict.fromkeys(premises, True), "fixture_only": report["fixture_only"],
+        "probe_preparation_sha256": expected_preparation_sha256, "probe_stdout_sha256": expected_stdout_sha256,
+        "probe_stderr_sha256": expected_stderr_sha256, "type_capture_sha256": _sha(capture),
+        "fresh_native_execution_performed": False, "proof_receipt_issued": False, "authority": dict(AUTHORITY),
+        "training_mask": 0, "evaluation_gold_mask": 0,
+    })}
+
+
+__all__ += ["read_retained_source_bound_modal_type_capture_v2"]

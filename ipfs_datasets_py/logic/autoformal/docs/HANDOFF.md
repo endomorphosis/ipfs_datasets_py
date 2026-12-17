@@ -159,6 +159,17 @@ recovered the original component in a fresh process after fixture cleanup.
 The 20 obligations in that retained packet remain uncompiled. The fixture
 has no authority for training, corpus admission or publication.
 
+### Read the selected declaration from retained modal evidence
+
+LIR-14 and LIR-21. The [retained type reader](guides/legal_corpus_definition_use_native_v2.md#compare-retained-modal-type-logs-with-the-issued-observation)
+compares the independently selected request with the observation, packet
+and probe logs. The first reader accepted eight inconsistent reports,
+including changed context, incomplete companion coverage and a failed
+source-integrity status that reused the original evidence identifiers.
+All eight now fail closed. The full local elaboration suite passed 140
+cases using authored records. The reader does not authenticate a fresh
+probe, issue a proof or change either use mask.
+
 ### Match the selected modal request to an observed project
 
 For LIR-14 and LIR-21, the [physical component observer](guides/legal_corpus_graph_exchange.md#compare-a-planned-modal-request-with-an-observed-physical-project)
