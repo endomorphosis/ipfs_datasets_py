@@ -601,10 +601,11 @@ def test_mutated_executor_authority_is_rechecked_before_cache_or_feedback(tmp_pa
                                             "strict-proof-boolean-authority-v3",
                                             "strict-proof-boolean-authority-v4",
                                             "strict-proof-boolean-authority-v5",
-                                            "strict-proof-boolean-authority-v6"],
+                                            "strict-proof-boolean-authority-v6",
+                                            "strict-proof-boolean-authority-v7"],
                          ids=["pre-strict", "v2-flattened-aliases", "v3-unbound-route",
                               "v4-unchecked-wrapper", "v5-wrapper-receipt-aliases",
-                              "v6-route-before-wrapper-validation"])
+                              "v6-route-before-wrapper-validation", "v7-unbound-premises"])
 def test_legacy_cache_cannot_supply_current_training_feedback(tmp_path, legacy_profile):
     # The historical positive envelope cannot recover omitted authority evidence.
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_proof_feedback_replay as owner
@@ -1259,3 +1260,102 @@ def test_current_replay_executor_checks_the_document_at_dispatch(tmp_path, direc
             assert report.outcomes[0].failure_class is ReplayFailureClass.RECEIPT_MISMATCH
             assert not list(coordinator.cache.entries.glob("*.json"))
     assert calls == ([1] if change in {"stable", "route-edit", "route-edit-repoint"} else [])
+
+
+@pytest.mark.parametrize("change", ["statement", "order", "metadata", "weight"])
+def test_current_replay_cache_binds_the_ordered_premises(tmp_path, change):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerPremise
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        CurrentLegalIRHammerExecutor,
+    )
+
+    cycles, inventory = _inventory(tmp_path)
+    [candidate] = inventory.obligations
+    premises = [
+        HammerPremise("recognize_filing", "valid_filing(a)", metadata={"smt_lib": "(valid_filing a)"}),
+        HammerPremise("recognize_applicant", "eligible(a)"),
+    ]
+    observed = []
+    provider_calls = []
+
+    def premise_identity(items):
+        return tuple((item.name, item.statement, item.metadata.get("smt_lib"), item.weight)
+                     for item in items)
+
+    accepted = premise_identity(premises)
+
+    def choose_premises(item):
+        provider_calls.append(item.content_address)
+        return premises
+
+    def route(obligation, goal, submitted, *, sample_or_document):
+        observed.append(premise_identity(submitted))
+        result = _fixture_verified_route(candidate)
+        if observed[-1] == accepted:
+            return result
+        return replace(result, status=ProofRouteStatus.THEOREM_FAILED, trust_level=ProofTrustLevel.NONE)
+
+    executor = CurrentLegalIRHammerExecutor(
+        SimpleNamespace(route=route),
+        premises=choose_premises,
+        trust_root_id="production-root-v3",
+    )
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    first = replay.run([cycles]).outcomes[0]
+    cache_path = replay.cache.path_for(first.execution_key)
+    saved = cache_path.read_bytes()
+    unchanged = replay.run([cycles]).outcomes[0]
+    assert first.trusted_feedback_emitted and unchanged.trusted_feedback_emitted
+    assert unchanged.cache_hit and unchanged.execution_key == first.execution_key
+    assert observed == [accepted]
+
+    if change == "statement":
+        premises[0].statement = "invalid_filing(a)"
+    elif change == "order":
+        premises.reverse()
+    elif change == "metadata":
+        premises[0].metadata["smt_lib"] = "(invalid_filing a)"
+    else:
+        premises[0].weight = 2.0
+
+    changed = replay.run([cycles]).outcomes[0]
+    repeated = replay.run([cycles]).outcomes[0]
+    assert changed.failure_class is ReplayFailureClass.PROOF_NOT_PROVED
+    assert not changed.cache_hit and repeated.cache_hit
+    assert not repeated.trusted_feedback_emitted
+    assert changed.execution_key == repeated.execution_key != first.execution_key
+    assert observed == [accepted, premise_identity(premises)]
+    assert provider_calls == [candidate.content_address] * 4
+    assert cache_path.read_bytes() == saved
+
+
+def test_current_replay_discards_a_route_that_changes_its_premise_snapshot(tmp_path):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerPremise
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        CurrentLegalIRHammerExecutor,
+    )
+
+    cycles, inventory = _inventory(tmp_path)
+    [candidate] = inventory.obligations
+    premise = HammerPremise("filing", "valid_filing(a)", metadata={"scope": {"document": "original"}})
+
+    def route(obligation, goal, submitted, *, sample_or_document):
+        assert submitted[0].metadata["scope"]["document"] == "original"
+        submitted[0].metadata["scope"]["document"] = "different"
+        return _fixture_verified_route(candidate)
+
+    executor = CurrentLegalIRHammerExecutor(
+        SimpleNamespace(route=route), premises=[premise], trust_root_id="production-root-v3",
+    )
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+
+    outcome = replay.run([cycles]).outcomes[0]
+
+    assert outcome.failure_class is ReplayFailureClass.RECEIPT_MISMATCH
+    assert not outcome.trusted_feedback_emitted
+    assert premise.metadata["scope"]["document"] == "original"
+    assert not replay.cache.path_for(outcome.execution_key).exists()

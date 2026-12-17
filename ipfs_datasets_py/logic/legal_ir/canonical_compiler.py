@@ -77,8 +77,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-ascii-atom-projection-unicode-exact/v15"
-"""Version the flat projection's refusal of unrepresented actor and action coordination."""
+ATOM_PROJECTION_REVISION: Final = "complete-condition-and-exception-surface/v16"
+"""Bind condition and exception atoms to complete parser surfaces."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -278,17 +278,6 @@ def _best_atom(
     return candidate if not reordered and -negative_similarity >= threshold else ""
 
 
-def _map_many(value: object, candidates: Sequence[str]) -> tuple[str, ...]:
-    values: list[object]
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        values = list(value)
-    elif value is None or value == "" or value == []:
-        values = []
-    else:
-        values = [value]
-    return tuple(sorted({atom for item in values if (atom := _best_atom(item, candidates))}))
-
-
 def _many_values(value: object) -> list[object]:
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return list(value)
@@ -375,15 +364,83 @@ def _facet_already_in_projected_surface(data: Mapping[str, object], field_name: 
     return True
 
 
-def _unmapped_qualifier_count(
+def _project_qualifiers(
     value: object,
     candidates: Sequence[str],
-) -> int:
-    return sum(
-        1
-        for item in _many_values(value)
-        if _clean_text(" ".join(_flatten_strings(item))) and not _best_atom(item, candidates)
+) -> tuple[tuple[str, ...], int]:
+    """Project complete condition and exception text without lexical substitution."""
+
+    def key(text: str) -> str:
+        return _readable_atom_key(text) if text.isascii() else _clean_text(text)
+
+    by_surface: dict[str, list[str]] = {}
+    for candidate in candidates:
+        by_surface.setdefault(key(candidate), []).append(candidate)
+
+    atoms: set[str] = set()
+    unmapped = 0
+    for item in _many_values(value):
+        if isinstance(item, Mapping):
+            # Normalization must not authorize losing words present in the
+            # parser's exact source span. Older records may only have value.
+            fields = ("raw_text", "value", "normalized_text", "text")
+            surfaces = (_clean_text(item[field]) for field in fields if isinstance(item.get(field), str))
+            text = next(filter(None, surfaces), "")
+            if not text:
+                unmapped += bool(item)
+                continue
+        else:
+            text = _clean_text(item)
+        if not text:
+            continue
+        matches = by_surface.get(key(text))
+        if (
+            not matches
+            and isinstance(item, Mapping)
+            and item.get("type") == "exception"
+            and item.get("clause_type") == "except"
+            and text[:5].lower() == "when "
+        ):
+            # The parser uses "except" as the clause marker and places
+            # "when" at the start of its body for this compound connector.
+            text = text[5:]
+            matches = by_surface.get(key(text))
+        if matches:
+            atoms.add(min(matches, key=lambda atom: (atom != text, atom)))
+        else:
+            unmapped += 1
+    return tuple(sorted(atoms)), unmapped
+
+
+def _check_explicit_qualifier_boundaries(
+    source: object,
+    vocabulary: CanonicalAtomVocabulary,
+    projected: CanonicalRule,
+) -> CanonicalRule | None:
+    """Verify clause boundaries against the existing complete controlled grammar."""
+
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import (
+        _MODALS,
+        _ParseError,
+        _parse,
     )
+
+    if not isinstance(source, str):
+        return None
+    try:
+        parsed = _parse(source, vocabulary, _MODALS)
+    except _ParseError:
+        return None
+    if any(
+        getattr(parsed, field) != getattr(projected, field)
+        for field in ("modality", "actor", "action", "object", "temporal")
+    ):
+        return None
+    if not set(projected.conditions).issubset(parsed.conditions):
+        return None
+    if not set(projected.exceptions).issubset(parsed.exceptions):
+        return None
+    return parsed
 
 
 def _modality_from_text(value: object) -> str:
@@ -776,19 +833,43 @@ def _project_legal_norms(
             for item in temporal
             if _clean_text(" ".join(_flatten_strings(item)))
         ]
-        qualifier_inputs = {
-            "condition": data.get("conditions") or (),
-            "exception": data.get("exceptions") or (),
-            "temporal": temporal,
-        }
-        for facet, values in qualifier_inputs.items():
-            unmapped_count = (
-                temporal_atoms.count("")
-                if facet == "temporal"
-                else _unmapped_qualifier_count(values, vocabulary.qualifiers)
+        conditions, unmapped_conditions = _project_qualifiers(
+            data.get("conditions"), vocabulary.qualifiers,
+        )
+        exceptions, unmapped_exceptions = _project_qualifiers(
+            data.get("exceptions"), vocabulary.qualifiers,
+        )
+        unmapped_temporal = temporal_atoms.count("")
+        if not minimum_atom:
+            unmapped_temporal += len(minimum_durations)
+        rule = CanonicalRule(
+            modality=_modality_from_text([data.get("modality"), data.get("norm_type")]),
+            actor=actor,
+            action=action,
+            object=object_atom,
+            conditions=conditions,
+            exceptions=exceptions,
+            temporal=tuple(sorted(
+                {atom for atom in temporal_atoms if atom}
+                | ({minimum_atom} if minimum_atom else set())
+            )),
+        )
+        if (unmapped_conditions or unmapped_exceptions) and not unmapped_temporal:
+            explicit = _check_explicit_qualifier_boundaries(
+                data.get("source_text"), vocabulary, rule,
             )
-            if facet == "temporal" and not minimum_atom:
-                unmapped_count += len(minimum_durations)
+            if (
+                explicit is not None
+                and (not unmapped_conditions or explicit.conditions)
+                and (not unmapped_exceptions or explicit.exceptions)
+            ):
+                rule = explicit
+                unmapped_conditions = unmapped_exceptions = 0
+        for facet, unmapped_count in (
+            ("condition", unmapped_conditions),
+            ("exception", unmapped_exceptions),
+            ("temporal", unmapped_temporal),
+        ):
             if not unmapped_count:
                 continue
             unsupported.append(
@@ -806,24 +887,7 @@ def _project_legal_norms(
 
         projected.append(
             _ProjectedRule(
-                rule=CanonicalRule(
-                    modality=_modality_from_text([data.get("modality"), data.get("norm_type")]),
-                    actor=actor,
-                    action=action,
-                    object=object_atom,
-                    conditions=_map_many(
-                        data.get("conditions") or (),
-                        vocabulary.qualifiers,
-                    ),
-                    exceptions=_map_many(
-                        data.get("exceptions") or (),
-                        vocabulary.qualifiers,
-                    ),
-                    temporal=tuple(sorted(
-                        {atom for atom in temporal_atoms if atom}
-                        | ({minimum_atom} if minimum_atom else set())
-                    )),
-                ),
+                rule=rule,
                 norm=norm,
                 norm_index=norm_index,
             )

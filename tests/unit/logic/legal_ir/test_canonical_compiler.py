@@ -1417,3 +1417,68 @@ def test_compiler_does_not_use_reordered_token_bag_as_an_exact_match(
     assert result.status is OperationStatus.ABSTAINED
     assert result.canonical_ir is None
     assert [issue.code for issue in result.unsupported_semantics] == [issue_code]
+
+
+@pytest.mark.parametrize(
+    ("marker", "field"),
+    [("if", "condition"), ("unless", "exception")],
+)
+@pytest.mark.parametrize(
+    ("qualifier", "substitute"),
+    [
+        ("the trustee does not approve the lender", "the trustee approves the lender"),
+        ("the trustee approves the lender", "the trustee does not approve the lender"),
+        ("the trustee approves only one lender", "the trustee approves two lenders"),
+        ("the trustee approves the lender and notice is filed", "the trustee approves the lender"),
+        ("notice is filed", "notice is filed and counsel concurs"),
+        ("the threshold is 2.5 percent", "the threshold is 25 percent"),
+    ],
+    ids=("lost-negation", "added-negation", "changed-count",
+         "lost-conjunct", "added-conjunct", "changed-decimal"),
+)
+def test_compiler_preserves_the_complete_condition_or_exception_surface(
+    marker: str, field: str, qualifier: str, substitute: str,
+) -> None:
+    compiler = TypedDeonticCanonicalCompiler()
+    source = f"The agency shall submit backup report {marker} {qualifier}."
+    exact_atom = qualifier.replace(" ", "_")
+
+    accepted = compiler.compile(
+        _request(source, vocabulary=_vocabulary(qualifiers=(exact_atom,)))
+    )
+    assert accepted.status is OperationStatus.SUCCESS
+    assert accepted.canonical_ir is not None
+    [rule] = accepted.canonical_ir.rules
+    facet = "conditions" if field == "condition" else "exceptions"
+    assert getattr(rule, facet) == (exact_atom,)
+
+    changed = compiler.compile(
+        _request(source, vocabulary=_vocabulary(qualifiers=(substitute,)))
+    )
+    assert changed.status is OperationStatus.ABSTAINED
+    assert changed.canonical_ir is None
+    assert [issue.code for issue in changed.unsupported_semantics] == [
+        f"typed_deontic.unmapped_{field}",
+    ]
+
+
+def test_projection_cannot_replace_a_raw_condition_with_its_lossy_normalization() -> None:
+    norm = _Norm(
+        {
+            "norm_type": "obligation",
+            "actor": "the agency",
+            "action": "submit backup report",
+            "action_verb": "submit",
+            "action_object": "backup report",
+            "conditions": [{
+                "raw_text": "the trustee does not approve the lender",
+                "normalized_text": "the trustee approves the lender",
+                "value": "the trustee approves the lender",
+            }],
+        }
+    )
+
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms(
+            [norm], _vocabulary(qualifiers=("the trustee approves the lender",))
+        )
