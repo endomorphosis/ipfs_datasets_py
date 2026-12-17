@@ -296,7 +296,7 @@ independent review requirements are unchanged.
 ## One Lean version observation per proof
 
 LIR-14 and LIR-15 use `lean-kernel-verification/v8` for new proofs and
-`bound-v2-coherent-coverage/v6` for current whole-artifact proof coverage.
+`bound-v2-coherent-coverage/v7` for current whole-artifact proof coverage.
 The generic adapter requires one complete version banner before dispatch
 and checks the same observation when replaying an accepted receipt.
 Four software controls previously let conflicting or split observations
@@ -8997,6 +8997,40 @@ and Native checking through the existing consumer. Real §101, §7213 and
 §7214 decisions still require authenticated substantive review of the
 selected edition, applicability and meaning. This work adds no reviews
 or corpus eligibility.
+
+### Check exact proof configuration, expanded signatures and retained context
+
+New proof bindings require the result authority's configuration digest to
+match the selected legal proof context. Historical records remain readable
+by their exact CID. Current reuse, SQL coverage and migration derive their
+status from the checked configuration. The coverage projection uses
+`bound-v2-coherent-coverage/v7`. Six regressions reproduced false reuse,
+binding or coverage with absent or different configuration digests.
+The proof-cache and SQL suites passed 435 local checks. The installed
+Lean cache check passed with three native commands and zero commands
+during reuse and mismatch checks. Earlier trials exposed a process
+address-space limit in the SQL harness and a shared scheduler configuration
+mismatch. The successful runs retained the database's memory limit and
+used an independently owned state file for the native fixture.
+
+Whole-norm expansion now checks the complete emitted typed expression in
+Lean, including ordered predicate declarations preserved after their
+occurrences are removed. The check retains the same theorem and role
+table equality. Changing an unused declaration's carrier left the
+emitted Lean unchanged on the baseline. Ten local software cases passed.
+The installed Lean build checked ten modules and thirty obligations
+with empty axiom reports. Separate role and declaration-sort mutations
+failed specifically at the expansion equality.
+
+Reviewed held-out evaluation checks the existing typed reader's identity
+for annotation-bearing expressions. Two signed fictional TRAIN-context
+cases could previously provide the complete held-out reference through
+extra envelope or root notes. The forty-case local suite refuses these
+references before dispatch and still permits unrelated annotated context.
+
+The 487 passing cases include two installed Lean tests and use fictional
+inputs. Title 10 review, actual learned evaluation and statutory corpus
+admission remain pending.
 
 ### Replay controlled absolute deadlines before lowering
 
