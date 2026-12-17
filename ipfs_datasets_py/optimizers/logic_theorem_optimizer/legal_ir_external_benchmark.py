@@ -1083,34 +1083,48 @@ def _decompiler_score(
     def term_key(value: str) -> str:
         return unicodedata.normalize("NFC", value).lower()
 
-    output = (prediction.get("decompiled_text") or prediction.get("decompiler_output")
-              or prediction.get("round_trip_text"))
-    text = term_key(output.strip()) if isinstance(output, str) else ""
+    # Compare alternate spellings under the same normalization used to score.
+    outputs = {
+        term_key(output.strip()) if isinstance(output, str) else None
+        for field in ("decompiled_text", "decompiler_output", "round_trip_text")
+        if (output := prediction.get(field))
+    }
+    output_conflict = len(outputs) > 1
+    text = (next(iter(outputs)) or "") if len(outputs) == 1 else ""
     missing_terms = tuple(term for term in expected.required_terms if term_key(term) not in text)
     forbidden_hits = tuple(term for term in expected.forbidden_terms if term_key(term) in text)
     reading_matches = None
     if not expected.required_terms and not expected.forbidden_terms:
         reading_matches = bool(text) and text == term_key(expected.expected_reading.strip())
-    round_trip = prediction.get("round_trip_success")
-    if round_trip is None:
-        round_trip = prediction.get("decompiler_round_trip_preservation")
-    round_trip_ok = (not expected.round_trip_required) or _bool(round_trip, default=False)
+    round_trip_observations = set()
+    if expected.round_trip_required:
+        round_trip_observations = {
+            _bool(observation)
+            for field in ("round_trip_success", "decompiler_round_trip_preservation")
+            if (observation := prediction.get(field)) is not None
+        }
+    round_trip_conflict = len(round_trip_observations) > 1
+    round_trip_ok = not expected.round_trip_required or round_trip_observations == {True}
     checks = [
         bool(text) and not missing_terms and reading_matches is not False,
-        not forbidden_hits,
+        not output_conflict and not forbidden_hits,
         round_trip_ok,
     ]
     score = sum(1.0 for item in checks if item) / len(checks)
     blocks: list[str] = []
-    if missing_terms:
+    if output_conflict:
+        blocks.append("conflicting_decompiler_output")
+    elif missing_terms:
         blocks.append("decompiler_missing_required_terms")
     elif not text:
         blocks.append("decompiler_output_missing")
     elif reading_matches is False:
         blocks.append("decompiler_expected_reading_mismatch")
-    if forbidden_hits:
+    if forbidden_hits and not output_conflict:
         blocks.append("decompiler_forbidden_terms_present")
-    if not round_trip_ok:
+    if round_trip_conflict:
+        blocks.append("conflicting_decompiler_round_trip_observation")
+    elif not round_trip_ok:
         blocks.append("decompiler_round_trip_failed")
     return (
         score,

@@ -391,6 +391,48 @@ def test_required_round_trip_needs_observation() -> None:
     assert evaluate_external_legal_expert_benchmark([packet], [prediction]).accepted is True
 
 
+@pytest.mark.parametrize("alias", ["decompiler_output", "round_trip_text"])
+def test_external_benchmark_blocks_conflicting_decompiler_outputs(alias):
+    packet, other = _packets()
+    prediction = {**_prediction(packet), "packet_digest": packet.digest}
+    prediction[alias] = other.decompiler_expectations.expected_reading
+    assert prediction[alias] != prediction["decompiled_text"]
+
+    report = evaluate_external_legal_expert_benchmark([packet, other], [prediction, _prediction(other)])
+    result = report.packet_results[0]
+    assert len(report.packet_results) == 2 and report.packet_results[1].accepted
+    assert result.accepted is False
+    assert report.external_validity_score == 0.5
+    assert "conflicting_decompiler_output" in result.block_reasons
+    assert result.scores["decompiler_expectations"] == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_external_benchmark_preserves_disagreement_in_required_round_trip_observations(required):
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    packet = replace(packet, decompiler_expectations=replace(
+        packet.decompiler_expectations, round_trip_required=required,
+    ))
+    prediction = {**_prediction(packet), "decompiler_round_trip_preservation": False}
+    report = evaluate_external_legal_expert_benchmark([packet], [prediction])
+    result = report.packet_results[0]
+    assert result.accepted is (not required)
+    assert result.detail["decompiler_expectations"]["round_trip_ok"] is (not required)
+    assert ("conflicting_decompiler_round_trip_observation" in result.block_reasons) is required
+
+
+def test_external_benchmark_accepts_matching_normalized_decompiler_aliases():
+    packet = _packets()[0]
+    prediction = _prediction(packet)
+    prediction.update(decompiler_output=" " + prediction["decompiled_text"].upper() + "\n",
+                      decompiler_round_trip_preservation="yes")
+    report = evaluate_external_legal_expert_benchmark([packet], [prediction])
+    assert report.accepted is True
+    assert report.packet_results[0].scores["decompiler_expectations"] == 1.0
+
+
 def test_empty_external_population_has_no_acceptance() -> None:
     report = evaluate_external_legal_expert_benchmark([], [])
     assert report.external_validity_score == 0.0
