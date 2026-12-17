@@ -242,7 +242,8 @@ def test_automatic_feedback_training_selects_base_for_current_template(tmp_path,
             "admitted": False, "formalized": False, "production_promotion": False,
             "candidate_version_id": "private-current", "model_identity": "current-weights",
             "job_template_sha256": current_digest, "optimizer_accepted_epochs": 0,
-            "agreement": [{"rows": [{"agrees": True}]}],
+            "source_input_verification": {"training_record_ids": ["selected-train"]},
+            "agreement": [{"rows": [{"id": "selected-train", "agrees": True, "skipped": False}]}],
         }))
         return {"returncode": 0, "stop_reason": "", "launched": False, "unit_stub": True}
 
@@ -274,7 +275,10 @@ def test_cycle_receipt_requires_lineage_and_nonempty_fresh_observations(tmp_path
               "admitted": False, "formalized": False, "production_promotion": False,
               "candidate_version_id": "private-v1", "model_identity": "weights-v1",
               "job_template_sha256": template_sha256,
-              "optimizer_accepted_epochs": 0, "agreement": [{"rows": [{"agrees": True}, {"agrees": False}]}]}
+              "optimizer_accepted_epochs": 0,
+              "source_input_verification": {"training_record_ids": ["train-a", "train-b"]},
+              "agreement": [{"rows": [{"id": "train-a", "agrees": True, "skipped": False},
+                                     {"id": "train-b", "agrees": False, "skipped": False}]}]}
     receipt.write_text(json.dumps(report))
     result = runner.cycle_result(receipt, "cycle-1", "code-1", template_sha256)
     assert result["discrepancies"] == 1 and result["optimizer_accepted_epochs"] == 0
@@ -292,6 +296,58 @@ def test_cycle_receipt_requires_lineage_and_nonempty_fresh_observations(tmp_path
     receipt.write_text(json.dumps(report))
     with pytest.raises(ValueError, match="empty compiler replay"):
         runner.cycle_result(receipt, "cycle-1", "code-1", template_sha256)
+
+
+@pytest.mark.parametrize("case", [
+    "complete",
+    "omitted-disagreement",
+    "duplicate-clean",
+    "heldout-replacement",
+    "reordered",
+    "missing-roster",
+    "duplicate-roster",
+    "conflicting-span-id",
+])
+def test_fresh_cycle_receipt_covers_exact_ordered_verified_training_members(tmp_path, monkeypatch, case):
+    runner = loop_entry(monkeypatch)
+    receipt = tmp_path / "cycle.json"
+    template_sha256 = hashlib.sha256(b"fictional training job").hexdigest()
+    # The producer emits one record per input across successive replay batches.
+    first = {"id": "train-a", "source_span_id": "train-a", "agrees": True, "skipped": False}
+    second = {"id": "train-b", "source_span_id": "train-b", "agrees": False, "skipped": False}
+    report = {
+        "cycle_id": "cycle-1", "code_identity": "code-1", "stage": "native_training_and_repair_queue",
+        "admitted": False, "formalized": False, "production_promotion": False,
+        "candidate_version_id": "private-v1", "model_identity": "weights-v1",
+        "job_template_sha256": template_sha256, "optimizer_accepted_epochs": 0,
+        "source_input_verification": {"training_record_ids": ["train-a", "train-b"]},
+        "agreement": [{"rows": [first]}, {"rows": [second]}],
+    }
+    if case == "omitted-disagreement":
+        report["agreement"].pop()
+    elif case == "duplicate-clean":
+        report["agreement"][1]["rows"] = [first]
+    elif case == "heldout-replacement":
+        report["agreement"][1]["rows"] = [{**first, "id": "heldout-c", "source_span_id": "heldout-c"}]
+    elif case == "reordered":
+        report["agreement"].reverse()
+    elif case == "missing-roster":
+        del report["source_input_verification"]
+    elif case == "duplicate-roster":
+        report["source_input_verification"]["training_record_ids"] = ["train-a", "train-a"]
+        report["agreement"][1]["rows"] = [first]
+    elif case == "conflicting-span-id":
+        second["source_span_id"] = "heldout-c"
+    receipt.write_text(json.dumps(report))
+    if case == "complete":
+        result = runner.cycle_result(receipt, "cycle-1", "code-1", template_sha256)
+        assert result["compiler_records"] == 2 and result["discrepancies"] == 1
+        # The unresolved row must prevent the automated cycle from declaring idle.
+        with pytest.raises(FeedbackCycleError, match="fresh compiler discrepancies"):
+            next_phase(observation({}), "same", {**result, "input_identity": "same"})
+    else:
+        with pytest.raises(ValueError, match="verified training roster"):
+            runner.cycle_result(receipt, "cycle-1", "code-1", template_sha256)
 
 
 def test_preflight_checks_sealed_files_outside_the_manual_protected_list(tmp_path, monkeypatch):
