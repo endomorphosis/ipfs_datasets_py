@@ -2133,3 +2133,57 @@ def test_checked_feedback_content_is_current_after_sample_read(samples, when):
         assert observed
     assert (record.record_id == record.expected_record_id) == (when == "unchanged")
     assert matched is (when == "unchanged")
+
+
+@pytest.mark.parametrize(
+    ("variant", "applies"),
+    [
+        ("empty-feedback", True),
+        ("empty-guidance", True),
+        ("holdout-feedback", False),
+        ("rejected-feedback", False),
+    ],
+)
+def test_feedback_envelope_accepts_at_most_one_nested_payload(samples, variant, applies):
+    train, holdout = samples
+    versions = _versions()
+    guidance = _hammer(train.sample_id, "feedback-nested-envelope", versions)
+    alternatives = {
+        "empty-feedback": {"guidance": guidance, "feedback": {}},
+        "empty-guidance": {"guidance": {}, "feedback": guidance},
+        "holdout-feedback": {
+            "guidance": guidance,
+            "feedback": _hammer(
+                holdout.sample_id, "feedback-nested-holdout", versions, partition="holdout"
+            ),
+        },
+        "rejected-feedback": {
+            "guidance": guidance,
+            "feedback": _hammer(
+                train.sample_id, "feedback-nested-rejection", versions, trusted=False
+            ),
+        },
+    }
+    autoencoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = json.dumps(autoencoder.state.to_dict(), sort_keys=True, allow_nan=False)
+    report = TrustedFeedbackTrainer(
+        autoencoder,
+        expected_versions=versions,
+        config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+    ).train(
+        [alternatives[variant]],
+        {train.sample_id: train, holdout.sample_id: holdout},
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+
+    assert report.applied_count == int(applies)
+    assert report.candidate_count == report.accounted_count == 1
+    assert report.write_to_autoencoder_weights is applies
+    if applies:
+        assert report.applied_feedback_ids == (guidance["guidance_id"],)
+        assert report.block_reasons == {}
+    else:
+        assert report.invalid_count == 1
+        assert report.block_reasons == {"invalid_feedback": 1}
+        after = json.dumps(autoencoder.state.to_dict(), sort_keys=True, allow_nan=False)
+        assert after == before

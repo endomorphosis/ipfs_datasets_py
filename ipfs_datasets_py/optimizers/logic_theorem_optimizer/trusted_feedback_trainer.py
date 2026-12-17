@@ -686,7 +686,11 @@ def _normalize_feedback(
         else:
             item = {str(key): child for key, child in value.items()}
             raw_record = item.pop("proof_feedback_record", None)
-        nested = item.get("guidance") or item.get("feedback")
+        guidance, feedback = item.get("guidance"), item.get("feedback")
+        if isinstance(guidance, Mapping) and isinstance(feedback, Mapping) and guidance and feedback:
+            # One atomic update must have a single nested learning payload.
+            return {}, None, ()
+        nested = guidance or feedback
         if isinstance(nested, Mapping):
             envelope = item
             item = {str(key): child for key, child in nested.items()}
