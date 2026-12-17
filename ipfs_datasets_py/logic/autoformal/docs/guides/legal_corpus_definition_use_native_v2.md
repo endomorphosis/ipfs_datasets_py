@@ -72,6 +72,26 @@ and the original inputs to `validate_retained_source_bound_modal_kernel_claim_v2
 Validation regenerates the claim. The proof remains pending. Older physical
 claims keep their own profiles and single source-definition premise.
 
+## Save and replay a conditional modal claim
+
+Use `scripts/ops/legal_ir/validate_uscode_corpus_release.py` with
+`retained-type-eligibility --profile source-bound-physical-modal-v7`.
+Without an explicit profile the command still expects V4 evidence.
+
+Supply the observer report as `--checked-report`, the original request
+and project inventory as `--probe-input`, and both probe streams as
+`--stdout` and `--stderr`. Each file requires its own matching
+`-sha256` option. Independently select the probe preparation, graph
+and reviewed unit with `--preparation-sha256`, `--graph-sha256` and
+`--unit-id`.
+
+Write a new file with `--output`. Keep its returned SHA-256 with the
+selected inputs. Another process can repeat the same selection with
+`--saved` and `--saved-sha256` to regenerate the claim and compare all
+bytes. A valid file for another unit, another graph or a different profile
+cannot substitute. The returned claim retains both hypotheses. Proof is
+pending and both the training and evaluation masks remain zero.
+
 ## CLI4 physical-R controls preserve native and corpus gates — 2026-11-15
 
 The explicit CLI4 profile uses exactly 15 physical-R bodies, one real backends namespace metadata record, original Source42 mapping and the unchanged source-exact importer. Guarded real-parent imports, memory-only pregrant evidence, strict actual child frames and request/plan/profile/guard/PID-birth health joins retain legacy refusals and resource authority.

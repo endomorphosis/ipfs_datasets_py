@@ -3708,6 +3708,46 @@ def qualify_retained_physical_type_capture_v4(
             "declared_eligibility": eligibility}
 
 
+def prepare_retained_source_bound_modal_claim_handoff_v7(
+        observer_report_raw, planned_request, original_files, stdout_raw, stderr_raw, *,
+        expected_observer_report_sha256, expected_graph_sha256, expected_unit_id,
+        expected_request_sha256, expected_retained_receipt_sha256, expected_retained_packet_sha256,
+        expected_preparation_sha256, expected_stdout_sha256, expected_stderr_sha256):
+    """Replay one independently selected modal claim for durable agent handoff."""
+    from . import corpus_contracts as contracts
+    from . import legal_corpus_definition_use_preservation_kernel_claims_v2 as claims
+
+    _joined_release_guard()
+    contracts.require_sha256(expected_graph_sha256, "selected graph")
+    contracts.require_text(expected_unit_id, "selected unit ID")
+    report = contracts.load_record_bytes(observer_report_raw, expected_sha256=expected_observer_report_sha256)
+    compiled = report.get("checked_whole_project_observation")
+    _need(type(compiled) is dict and compiled.get("graph_sha256") == expected_graph_sha256,
+          "retained modal claim belongs to a different reviewed graph")
+    projection = claims.prepare_retained_source_bound_modal_kernel_claim_v2(
+        planned_request, original_files, stdout_raw, stderr_raw,
+        observer_report_raw=observer_report_raw, expected_observer_report_sha256=expected_observer_report_sha256,
+        expected_request_sha256=expected_request_sha256,
+        expected_retained_receipt_sha256=expected_retained_receipt_sha256,
+        expected_retained_packet_sha256=expected_retained_packet_sha256,
+        expected_preparation_sha256=expected_preparation_sha256,
+        expected_stdout_sha256=expected_stdout_sha256, expected_stderr_sha256=expected_stderr_sha256)
+    document = projection.to_dict()
+    _need(document["norm"]["unit_id"] == expected_unit_id,
+          "retained modal claim belongs to a different reviewed unit")
+    handoff = contracts.seal_record({
+        "schema": "legal-corpus-v7-retained-modal-kernel-claim-handoff/v1",
+        "graph_sha256": expected_graph_sha256, "unit_id": expected_unit_id,
+        "kernel_claim_projection": document,
+        "kernel_claim_projection_sha256": claims.projection_sha256(projection),
+        "declared_qualification": report["declared_qualification"],
+        "declared_eligibility": report["declared_eligibility"],
+        "proof_usable": False, "training_mask": 0, "evaluation_gold_mask": 0,
+    })
+    _joined_release_guard()
+    return handoff
+
+
 def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
         expected_request_sha256: str, bound_component_inputs=None,
         expected_bound_component_inputs_sha256=None) -> dict:

@@ -7230,3 +7230,102 @@ def test_prepare_physical_span_crosswalk_v4_refuses_inexact_selection(
     with pytest.raises(release.ReleaseCoordinatorError):
         release.prepare_physical_span_crosswalk_v4(raw,
             expected_unit_selection_sha256=pin, paired_payload_inputs=material["paired_location"])
+
+
+def _retained_modal_claim_cli_files(directory, *, mixed):
+    from tests.unit.logic.autoformal import test_legal_corpus_definition_use_preservation_kernel_claims_v2 as fixtures
+
+    case, _, options = fixtures._modal_projection_input(mixed=mixed)
+    context = case["request"].to_dict()["payload"]["context"]
+    selection = {**options, "expected_graph_sha256": context["graph_sha256"],
+                 "expected_unit_id": context["unit"]["unit_id"]}
+    case, raw, options, argv = _write_retained_type_eligibility_cli_files(
+        directory, case, options["observer_report_raw"], selection)
+    return case, raw, options, [*argv, "--profile", "source-bound-physical-modal-v7"]
+
+
+@pytest.mark.parametrize("mixed", [False, True], ids=["fol", "mixed"])
+def test_retained_modal_claim_cli_round_trips_through_real_processes(tmp_path, mixed):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_claims_v2 as claims
+
+    directory = tmp_path / "selection"
+    case, raw, options, argv = _retained_modal_claim_cli_files(directory, mixed=mixed)
+    destination = directory / "modal-claim.json"
+    save, saved = run_cli([*argv, "--output", str(destination)], cwd=directory, direct=mixed)
+    assert save.returncode == 0, saved
+    assert save.stderr == "" and saved["status"] == "success"
+    assert saved["mode"] == "save" and saved["validation_scope"] == "retained-v7-modal-claim-local-replay"
+    body = destination.read_bytes()
+    assert stat.S_IMODE(destination.stat().st_mode) == 0o600
+    assert saved["artifact"]["sha256"] == hashlib.sha256(body).hexdigest()
+    handoff = json.loads(body)
+    assert canonical_dag_json_bytes(handoff) == body
+    assert handoff["schema"] == "legal-corpus-v7-retained-modal-kernel-claim-handoff/v1"
+    assert handoff["graph_sha256"] == options["expected_graph_sha256"]
+    assert handoff["unit_id"] == options["expected_unit_id"]
+    assert handoff["declared_qualification"] == case["modal_report"]["declared_qualification"]
+    assert handoff["declared_eligibility"] == case["modal_report"]["declared_eligibility"]
+    assert handoff["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    assert handoff["declared_eligibility"]["views"]["checked_lean"]["declared_eligible"] is False
+    assert handoff["training_mask"] == handoff["evaluation_gold_mask"] == 0
+    evidence = {key: value for key, value in options.items()
+                if key not in ("expected_graph_sha256", "expected_unit_id")}
+    projection = claims.prepare_retained_source_bound_modal_kernel_claim_v2(
+        case["request"], case["files"], case["stdout"], case["stderr"], **evidence)
+    assert handoff["kernel_claim_projection"] == projection.to_dict()
+    assert handoff["kernel_claim_projection_sha256"] == claims.projection_sha256(projection)
+    assert handoff["record_cid"] == saved["handoff_cid"]
+    assert saved["kernel_claim_projection_sha256"] == handoff["kernel_claim_projection_sha256"]
+    assert hashlib.sha256(raw).hexdigest() == projection.to_dict()["checked_capture_provenance"]["observer_report_sha256"]
+    reload, replay = run_cli(
+        [*argv, "--saved", str(destination), "--saved-sha256", saved["artifact"]["sha256"]],
+        cwd=directory, direct=not mixed)
+    assert reload.returncode == 0 and reload.stderr == "", replay
+    assert replay == {**saved, "mode": "reload"}
+    assert destination.read_bytes() == body
+
+
+@pytest.mark.parametrize(("flag", "value", "message"), [
+    ("--graph-sha256", "a" * 64, "different reviewed graph"),
+    ("--unit-id", "another-unit", "different reviewed unit"),
+    ("--stdout-sha256", "b" * 64, "log bytes"),
+])
+def test_retained_modal_claim_cli_refuses_unbound_selection(tmp_path, capsys, flag, value, message):
+    directory = tmp_path / "selection"
+    _, _, _, argv = _retained_modal_claim_cli_files(directory, mixed=True)
+    argv[argv.index(flag) + 1] = value
+    destination = directory / "must-not-exist.json"
+    rc, refused = _retained_type_eligibility_cli_call([*argv, "--output", str(destination)], capsys)
+    assert rc == 1 and message in refused["error"]
+    assert not destination.exists()
+    assert not list(directory.glob("*.pending"))
+
+
+def test_retained_modal_claim_cli_refuses_valid_repinned_sibling(tmp_path, capsys):
+    directory = tmp_path / "selection"
+    _, _, _, argv = _retained_modal_claim_cli_files(directory, mixed=True)
+    sibling = tmp_path / "sibling"
+    _, _, _, sibling_args = _retained_modal_claim_cli_files(sibling, mixed=False)
+    saved = sibling / "saved.json"
+    rc, produced = _retained_type_eligibility_cli_call([*sibling_args, "--output", str(saved)], capsys)
+    assert rc == 0 and produced["status"] == "success"
+    raw = saved.read_bytes()
+    rc, refused = _retained_type_eligibility_cli_call(
+        [*argv, "--saved", str(saved), "--saved-sha256", produced["artifact"]["sha256"]], capsys)
+    assert rc == 1 and "differs from the exact retained" in refused["error"]
+    assert saved.read_bytes() == raw
+
+
+@pytest.mark.parametrize("modal_input", [False, True], ids=["v4-to-v7", "v7-to-v4"])
+def test_retained_type_cli_refuses_cross_profile_evidence(tmp_path, capsys, modal_input):
+    directory = tmp_path / "selection"
+    if modal_input:
+        _, _, _, argv = _retained_modal_claim_cli_files(directory, mixed=True)
+        argv = argv[:-2]
+    else:
+        _, _, _, argv = _retained_type_eligibility_cli_files(directory, "one")
+        argv += ["--profile", "source-bound-physical-modal-v7"]
+    destination = directory / "must-not-exist.json"
+    rc, refused = _retained_type_eligibility_cli_call([*argv, "--output", str(destination)], capsys)
+    assert rc == 1 and "different reviewed graph" in refused["error"]
+    assert not destination.exists()

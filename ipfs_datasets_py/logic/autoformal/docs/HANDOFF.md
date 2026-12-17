@@ -159,6 +159,16 @@ recovered the original component in a fresh process after fixture cleanup.
 The 20 obligations in that retained packet remain uncompiled. The fixture
 has no authority for training, corpus admission or publication.
 
+### Transfer a retained conditional claim between processes
+
+LIR-14 and LIR-21. The [retained type command](guides/legal_corpus_definition_use_native_v2.md#save-and-replay-a-conditional-modal-claim)
+can now save and independently replay the V7 claim for one selected graph
+and unit. Both first-order and mixed temporal cases previously stopped at
+argument parsing. They now pass in fresh processes. The local selection
+passed 24 cases and five additional closure and help checks, including
+refusal of changed graph, unit and output pins. V4 remains the default.
+These fictional fixtures confer no proof, statutory approval or model use.
+
 ### Check both premises before preparing a conditional proof
 
 LIR-14 and LIR-21. The [modal kernel projection](guides/legal_corpus_definition_use_native_v2.md#project-a-conditional-modal-kernel-statement)
