@@ -7752,3 +7752,17 @@ selected reviewed component. Historical rows without a disposition
 retain their existing compatibility. Six contradictory packages
 reproduced the prior acceptance. Twelve focused software cases passed,
 including both supported positive forms.
+
+### Preserve current trust through reviewed component corrections
+
+Reviewed cycle staging and decoder preparation now carry predecessor
+trust through the existing validated correction and replacement links.
+Changing a component's ID does not drop the linked predecessor's
+trust requirement. The comparator also continues to check surviving
+component identities. Unrelated new components receive their own
+current review through the existing admission path.
+
+Five local checks passed, including a full source-bound ancestry
+replay across an amendment, withdrawal and readmission. The fixture
+now orders those events within the original source review validity
+and uses a fresh fictional meaning review for readmission.

@@ -3150,6 +3150,26 @@ def test_reviewed_mixed_successor_preserves_current_trust_lineage(tmp_path, monk
     assert assessment["semantic_use_eligible"] is True and assessment["training_mask"] == 0
 
 
+def test_corrected_component_inherits_all_linked_trust_predecessors():
+    transition = {
+        "corrected": [{"parent_id": "old-a", "successor_id": "new-a"}],
+        "superseded": [
+            {"parent_id": "old-b", "successor_id": "new-b"},
+            {"parent_id": "retired", "successor_id": None},
+            {"parent_id": "same-old", "successor_id": "same-new"},
+        ],
+        "added": ["unrelated-new"],
+    }
+    previous = {"old-a": "prior-a", "old-b": "prior-b", "retired": "retired-component",
+                "same-old": "existing-component"}
+    current = {"new-a": "corrected-component", "new-b": "corrected-component",
+               "same-new": "existing-component", "unrelated-new": "new-component"}
+    replacements = inputs._reviewed_replacement_pairs(transition)
+    assert inputs._reviewed_replacement_trust_predecessors(replacements, previous, current) == {
+        "corrected-component": {"prior-a", "prior-b"},
+    }
+
+
 def _reviewed_mixed_source_bound_cycle_fixture(tmp_path, *, stage=True):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings, legal_norm_interpretation_review_v1
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
@@ -3615,15 +3635,17 @@ def test_reviewed_mixed_cycle_v4_legacy_worker_refuses_before_restore_or_numeric
     assert not Path(payload["output_directory"]).exists()
 
 
-def _mixed_reviewed_readmission_replay(data, case):
+def _mixed_reviewed_readmission_replay(data, case, *,
+        issued_at="2026-10-19T12:02:00Z", expires_at="2026-10-20T11:00:00Z",
+        evaluated_at="2026-10-19T12:03:00Z"):
     current = dict(case, policy=data.deepcopy(case["policy"]), reviews=data.deepcopy(case["reviews"]))
     for claim in current["reviews"]:
-        claim["issued_at_utc"] = "2026-10-19T12:02:00Z"
-        claim["expires_at_utc"] = "2026-10-20T11:00:00Z"
+        claim["issued_at_utc"] = issued_at
+        claim["expires_at_utc"] = expires_at
     data.helper.fixture.reviewed_resign_v2(current)
     data.helper.assert_signatures_valid(current)
     replay = data.fixtures.reviewed_public_admission_inputs(data.helper.fixture, data.admission, current)
-    replay["at_time_utc"] = "2026-10-19T12:03:00Z"
+    replay["at_time_utc"] = evaluated_at
     return replay
 
 
@@ -4130,12 +4152,19 @@ def _reviewed_source_bound_ancestry_fixture(tmp_path_factory):
     withdrawal = _reviewed_withdrawal_options(withdrawal_data,
         dict(data.options, transition=data.deepcopy(data.options["transition"])), data.registry,
         amended, path / "retired")
+    provenance = dict(withdrawal["withdrawal_provenance"], declared_at_utc="2026-10-15T12:04:00Z")
+    withdrawal.update(withdrawal_provenance=provenance,
+                      expected_withdrawal_provenance_sha256=data.fixtures.digest(provenance))
     withdrawal.update(successor_components=None, expected_successor_components_sha256=None,
         split_manifest=_reviewed_doc(data.registry, amended_stage["split_manifest_artifact"]))
     retired = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **withdrawal,
         bound_component_inputs=None, expected_bound_component_inputs_sha256=None)
     make_pin = data.fixtures.owner.reviewed_admission_inputs_sha256
-    replay = _mixed_reviewed_readmission_replay(data, data.case)
+    # Renew the meaning review after the first assessment and while the
+    # independently signed source-binding review is still in force.
+    replay = _mixed_reviewed_readmission_replay(data, data.case,
+        issued_at="2026-10-15T12:05:00Z", expires_at="2026-10-15T13:30:00Z",
+        evaluated_at="2026-10-15T12:06:00Z")
     admissions = {data.key: replay}
     components = [dict(item, admission_inputs_sha256=make_pin(replay)) for item in data.options["successor_components"]]
     data.options.update(admission_inputs=admissions, successor_components=components,

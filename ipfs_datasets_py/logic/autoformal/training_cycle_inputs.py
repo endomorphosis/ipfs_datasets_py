@@ -621,6 +621,22 @@ def _reviewed_check_trust_successor(previous, selected, require):
             "current trust registry is not a comparable generation of the previous stage")
 
 
+def _reviewed_replacement_pairs(transition):
+    return [(entry["parent_id"], entry["successor_id"])
+            for kind in ("corrected", "superseded") for entry in transition[kind]
+            if entry["successor_id"] is not None]
+
+
+def _reviewed_replacement_trust_predecessors(replacements, parent_memberships, memberships):
+    """Carry the trust floor through validated links even when a component ID changes."""
+    predecessors = {}
+    for parent_id, successor_id in replacements:
+        previous, current = parent_memberships[parent_id], memberships[successor_id]
+        if previous != current:
+            predecessors.setdefault(current, set()).add(previous)
+    return predecessors
+
+
 def _reviewed_withdrawal(value, expected_sha256, parent_ref, transition, history_sha, lineage, *, transition_sha=None, lineage_sha=None):
     import hashlib
     _reviewed_need(value is not None and expected_sha256 is not None,
@@ -1150,6 +1166,10 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
         history_copy, manifest, rows, config, previous_history, splits, withdrawal=withdrawal)
     _reviewed_transition(changes, parent_rows, rows, records, parent_records, registry,
                          read_reason=read_historical_artifact)
+    replacement_predecessors = (
+        _reviewed_replacement_trust_predecessors(
+            _reviewed_replacement_pairs(changes), parent_components, memberships)
+        if parent_trust and parent_components is not None else {})
     if parent_components is not None and changes["retained"]:
         _reviewed_need(all(parent_components[key] == memberships[key] for key in changes["retained"]),
                        "retained rows must keep their independently reviewed component identity")
@@ -1221,7 +1241,8 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                        and receipt["admission_assessment_sha256"] == admission.norm_content_adjudication_sha256(assessment)
                        and assessment["semantic_use_eligible"] is True and not assessment["blockers"],
                        "fresh complete current reviewed admission required")
-        _reviewed_check_trust_successor(parent_trust.get(component_id), admitted.get("current_trust"), _reviewed_need)
+        for predecessor in (component_id, *sorted(replacement_predecessors.get(component_id, ()))):
+            _reviewed_check_trust_successor(parent_trust.get(predecessor), admitted.get("current_trust"), _reviewed_need)
         return receipt, assessment
 
     def check_current_inputs():
@@ -2073,11 +2094,14 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
     _reviewed_decoder_need(guarded_history == history and guard == stage["history_guard"],
                    "staged history differs from complete current cumulative split replay")
     _reviewed_transition(stage["transition"], parent_rows, rows, records, parent_records, registry)
+    parent_memberships, replacements = None, ()
     if stage["transition_kind"] == "successor":
         retained = set(stage["transition"]["retained"])
+        if _admission_version == "v3":
+            replacements = _reviewed_replacement_pairs(stage["transition"])
         _reviewed_decoder_need(not any(row["id"] in parent_records and row["id"] not in retained for row in rows),
                        "unsupported_historical_id_reactivation")
-        if component_cycle and retained:
+        if component_cycle and (retained or replacements):
             if parent_source_bound:
                 parent_memberships = parent_bound_memberships
             elif parent["schema"] in {REVIEWED_COMPONENT_CYCLE_SCHEMA, REVIEWED_MIXED_CYCLE_SCHEMA}:
@@ -2131,9 +2155,12 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
         if previous_trust:
             selected_trust = _reviewed_archived_current_trust(
                 stage, staged_trust_pins, read_current_artifact, admission, _reviewed_decoder_need)
+            replacement_predecessors = _reviewed_replacement_trust_predecessors(
+                replacements, parent_memberships, memberships)
             for component_id in dict.fromkeys(memberships.values()):
-                _reviewed_check_trust_successor(previous_trust.get(component_id),
-                                                selected_trust.get(component_id), _reviewed_decoder_need)
+                for predecessor in (component_id, *sorted(replacement_predecessors.get(component_id, ()))):
+                    _reviewed_check_trust_successor(previous_trust.get(predecessor),
+                                                    selected_trust.get(component_id), _reviewed_decoder_need)
     oldest_staged_assessment = min(staged_assessment_times.values())
 
     def bind_training(selected, exposed, admitted, rows_sha, exposed_sha, admitted_sha, bound_kwargs, *, component_id=None):
