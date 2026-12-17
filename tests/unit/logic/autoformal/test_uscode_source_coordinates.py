@@ -1027,3 +1027,48 @@ def test_locate_quote_spans_refuses_partial_or_misaligned_evidence(quote_release
     monkeypatch.setattr(UscodeQueryClient, "published_quotes", corrupt)
     with pytest.raises(ingest.USCodeSourceCoordinatesError, match="quote"):
         ingest.retrieve_uscode_quotes(["A test."], locate_spans=True, insert_phrases=["shall not"], **quote_release)
+
+
+@pytest.mark.parametrize("change", [None, "manifest", "corpus", "symlink", "selector", "revision", "heldout"])
+def test_local_quote_spans_verify_manifest_unmodified_parent_and_partition(tmp_path, monkeypatch, change):
+    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import ArtifactDescriptor
+
+    (first, _), old = _selected_sections(tmp_path, split="validation" if change == "heldout" else "train")
+    release = old["release"]
+    root = tmp_path / "snapshot"
+    sha = release.manifest_reference["sha256"]
+    fake = ArtifactDescriptor("manifest.json", release.manifest_reference["bytes"], sha)
+    monkeypatch.setattr(ingest, "published_uscode_manifest",
+                        lambda repo, rev: fake if (repo, rev) == (release.repo_id, release.revision) else None)
+    for shard in release.corpus_shards:
+        path = root / shard.relative_path
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(old["resolver"](shard.reference).read_bytes())
+    target = root / release.corpus_shards[0].relative_path
+    report, selectors = ingest.uscode_occurrence_span_selectors(first)
+    unique = selectors[2]
+    options = dict(partitions=old["partitions"], release_root=root, repo_id=release.repo_id,
+                   revision=release.revision, output_directory=old["output_directory"])
+    if change == "manifest":
+        (root / "manifest.json").write_bytes(b"{}")
+    elif change == "corpus":
+        target.write_bytes(b"changed")
+    elif change == "symlink":
+        alternate = tmp_path / "outside"
+        (root / "data").rename(alternate)
+        (root / "data").symlink_to(alternate, target_is_directory=True)
+    elif change == "selector":
+        unique["source_text_sha256"] = "3" * 64
+    elif change == "revision":
+        options["revision"] = "other"
+    if change:
+        with pytest.raises(ValueError):
+            ingest.materialize_local_uscode_train_spans([unique], **options)
+        return
+    _, (item,), evidence = ingest.materialize_local_uscode_train_spans([unique], **options)
+    assert item.text == report["spans"][2]["source_text"]
+    row, = evidence["rows"]
+    assert row["char_start"] == report["spans"][2]["source_char_start"]
+    assert row["byte_start"] == report["spans"][2]["source_utf8_byte_start"]
+    assert row["selector"] == unique and row["split"] == "train"
+    assert not any(evidence["authority"].values())

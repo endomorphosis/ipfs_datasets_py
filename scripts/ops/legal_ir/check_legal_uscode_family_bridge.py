@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Bind frozen real-source decoder outputs to explicit native family profiles.
 
-No decoding, fitting, semantic repair, reference-label construction or qualifier
-meaning inference occurs here.  Every model/source/family slot remains visible.
+The frozen evaluation retains every model/source/family slot and executes
+Lake. The separate local index mode decodes verified train-split text and
+only prepares Lean for review. Neither path fits weights, repairs decoded
+rules, creates reference labels or infers qualifier semantics.
 Only exact predicted facet intervals and one saved, enabled trigger with a recognized cue
 can enter the qualifier-free profile.  A native build never establishes that a
 single decoded rule captures a whole statutory paragraph or section.
@@ -261,11 +263,220 @@ def run(summary_path, output, *, toolchain, lake_executable):
             "No independent statutory reference annotations, model promotion or latent 8D/384D/768D qualification occurs."]})
 
 
-if __name__ == "__main__":
+def indexed_request_for_prediction(source, prediction, checkpoint_sha256):
+    """Restrict the existing binding to a contiguous literal copy with a final period.
+
+    The object is an opaque remainder. It may contain qualifications or
+    additional norms. This test of surface coverage cannot rule them out.
+    """
+    request = request_for_prediction(source, prediction, checkpoint_sha256)
+    facets = request["occurrence_bindings"][0]["facets"]
+    start, parts = 0, []
+    for name in ("actor", "modality", "action", "object"):
+        facet = facets[name]
+        _require(facet and facet["start_char"] == start, "uncovered_or_out_of_order")
+        start = facet["end_char"] + 1
+        parts.append(facet["source_text"])
+    _require(not any(c.isspace() for c in parts[2]), "composite_action")
+    _require(" ".join(parts) + "." == source["source_text"], "incomplete_literal_copy")
+    return request
+
+
+def _indexed_generation(texts, checkpoint, checkpoint_sha256):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_grounding as ground
+
+    model = ground.GroundedSpanDecoder(ground.load_checkpoint(checkpoint, expected_sha256=checkpoint_sha256))
+    return model.decode_formal_logic(texts, trigger_ablation="none")
+
+
+def _indexed_decisions(sources, generation, checkpoint_sha256):
+    _require(generation["schema"] == "source-grounded-span-inference/v1"
+             and generation["checkpoint_sha256"] == checkpoint_sha256
+             and generation["trigger_ablation"] == "none"
+             and generation["model_state_unchanged"] is True
+             and all(generation[k] is False for k in ("target_access", "teacher_forcing", "training_executed"))
+             and len(generation["rows"]) == len(sources), "indexed_inference_contract_differs")
+    decisions, requests = [], []
+    for source, prediction in zip(sources, generation["rows"], strict=True):
+        _require(prediction["source_sha256"] == source["source_sha256"], "indexed_inference_order_differs")
+        row = {"source_id": source["id"], "query_indices": source["query_indices"],
+               "source_sha256": source["source_sha256"], "prediction_sha256": _digest(prediction)}
+        try:
+            request = indexed_request_for_prediction(source, prediction, checkpoint_sha256)
+        except Refusal as error:
+            decisions.append(dict(row, status="refused", reason=str(error)))
+            continue
+        requests.extend(dict(request, family=family) for family in FAMILIES)
+        decisions.append(dict(row, status="surface_only", candidate_id=request["candidate"]["candidate_id"]))
+    return decisions, requests
+
+
+def _indexed_comparisons(output, requests, toolchain):
+    """Regenerate and validate every ordered triple. Leave Lean execution to its owner."""
+    groups = []
+    # Keep the native comparison groups small while retaining complete triples.
+    width = 18 * len(FAMILIES)
+    for offset in range(0, len(requests), width):
+        batch = requests[offset:offset+width]
+        report = gate.prepare_ground_family_comparison(batch, toolchain=toolchain)
+        gate.validate_ground_family_comparison(report, batch, toolchain=toolchain)
+        name = f"comparison-{len(groups):03d}"
+        path = output / (name + ".lean")
+        with path.open("xb") as stream:
+            stream.write(report["lean_source"].encode())
+        lean = evaluation.reference(path)
+        _require(lean["sha256"] == report["lean_sha256"], "generated_lean_file_differs")
+        groups.append({"request_start": offset, "request_count": len(batch), "lean": lean,
+                       "report": evaluation.write(output / (name + ".json"), report)})
+    return groups
+
+
+def _indexed_pins():
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        autoencoder_source_partitions, autoencoder_uscode_import, autoencoder_uscode_inventory,
+    )
+    from ipfs_datasets_py.processors.legal_data import uscode_query
+
+    return {str(Path(m.__file__).resolve()): hashlib.sha256(Path(m.__file__).read_bytes()).hexdigest()
+            for m in (uscode_ingest, uscode_query, autoencoder_uscode_import,
+                      autoencoder_uscode_inventory, autoencoder_source_partitions)}
+
+
+def _indexed_selection(locations):
+    indices, selectors = {}, {}
+    for i, row in enumerate(locations):
+        count, state = row["alignments"], row["status"]
+        _require(type(row["query_index"]) is int and row["query_index"] == i
+                 and type(count) is int and count >= 0, "quote_selector_status_differs")
+        if state == "unique_span":
+            _require(count == 1 and type(row["source_span"]) is dict and type(row["selector"]) is dict,
+                     "quote_selector_status_differs")
+            selector = row["selector"]
+            key = selector["source_span_id"]
+            _require(selectors.setdefault(key, selector) == selector, "quote_span_alias_differs")
+            indices.setdefault(key, []).append(i)
+        else:
+            expected = "no_match" if not count else "not_whole_span" if count == 1 else "multiple_alignments"
+            _require(state == expected and row["selector"] is None and row["source_span"] is None,
+                     "quote_selector_status_differs")
+    return indices, selectors
+
+
+def prepare_indexed_review(quotes, output, *, revision, release_root, partitions, checkpoint,
+                           checkpoint_sha256, toolchain, insert_phrases=None):
+    """Search local train parents and prepare review material without executing Lean.
+
+    No submitted quote or supplied completion is used as inference text.
+    Repeated queries selecting the same physical span share one prediction.
+    A completed review directory has a summary.json written last.
+    """
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    _require(release_root is not None and partitions is not None, "local_root_and_train_split_required")
+    _require(type(toolchain) is str and gate.shared._TOOLCHAIN.fullmatch(toolchain), "pinned_toolchain_required")
+    _require(type(checkpoint_sha256) is str and re.fullmatch("[0-9a-f]{64}", checkpoint_sha256),
+             "checkpoint_sha256_required")
+    output = Path(output).absolute()
+    _require(output.resolve() == output, "canonical_output_path_required")
+    output.mkdir(mode=0o700, exist_ok=False)
+    pins = _pins() | _indexed_pins()
+    local = dict(repo_id="justicedao/ipfs_uscode", revision=revision, release_root=release_root)
+    page = ingest.retrieve_uscode_quotes(quotes, train_partitions=partitions, insert_phrases=insert_phrases,
+                                        locate_spans=True, **local)
+    manifest = ingest.published_uscode_manifest(local["repo_id"], revision)
+    _require(manifest is not None and page["manifest_sha256"] == manifest.sha256
+             and page["release_id"] == f"hf:justicedao/ipfs_uscode@{revision}#manifest-sha256:{manifest.sha256}"
+             and len(page["quote_locations"]) == len(quotes)
+             and all(page[k] is False for k in ("training_qualified", "legal_authority", "proof_authority")),
+             "quote_scope_differs")
+    population = page["population"]
+    _require(population["split"] == "train" and population["partitions_sha256"] == partitions.sha256
+             and population["inventory_sha256"] == partitions.inventory.sha256, "quote_population_differs")
+    lookup = evaluation.write(output / "lookup.json", page)
+    locations = page["quote_locations"]
+    indices, selectors = _indexed_selection(locations)
+
+    verified = frozen = generation_ref = None
+    sources, decisions, requests = [], [], []
+    if selectors:
+        _, inputs, evidence = ingest.materialize_local_uscode_train_spans(
+            list(selectors.values()), partitions=partitions, output_directory=output / "parents", **local)
+        _require(evidence["release_id"] == page["release_id"]
+                 and evidence["inventory_sha256"] == partitions.inventory.sha256
+                 and evidence["partitions_sha256"] == partitions.sha256
+                 and not any(evidence["authority"].values()), "quote_materialization_differs")
+        verified = evaluation.write(output / "spans.json", evidence)
+        for key, item, row in zip(selectors, inputs, evidence["rows"], strict=True):
+            _require(row["selector"] == selectors[key] and row["input_id"] == item.input_id
+                     and row["split"] == "train" and type(item.text) is str
+                     and hashlib.sha256(item.text.encode()).hexdigest() == selectors[key]["source_text_sha256"],
+                     "span_order_or_content_differs")
+            for index in indices[key]:
+                span = locations[index]["source_span"]
+                _require(span["source_span_id"] == key and span["source_text"] == item.text
+                         and span["source_text_sha256"] == selectors[key]["source_text_sha256"]
+                         and (span["source_char_start"], span["source_char_end"]) == (row["char_start"], row["char_end"])
+                         and (span["source_utf8_byte_start"], span["source_utf8_byte_end"])
+                         == (row["byte_start"], row["byte_end"]), "lookup_and_physical_span_differ")
+            sources.append({"id": key, "query_indices": indices[key], "source_text": item.text,
+                            "source_sha256": selectors[key]["source_text_sha256"]})
+        frozen = evaluation.write(output / "sources.json", sources)
+        generation = _indexed_generation([s["source_text"] for s in sources], checkpoint, checkpoint_sha256)
+        generation_ref = evaluation.write(output / "generation.json", generation)
+        decisions, requests = _indexed_decisions(sources, generation, checkpoint_sha256)
+    decisions_ref = evaluation.write(output / "decisions.json", decisions)
+    requests_ref = evaluation.write(output / "requests.json", requests)
+    groups = _indexed_comparisons(output, requests, toolchain)
+    _require((_pins() | _indexed_pins()) == pins, "pilot_or_gate_producer_changed")
+    return evaluation.write(output / "summary.json", {
+        "schema": "legal-uscode-local-indexed-review/v1", "release_id": page["release_id"],
+        "population": population, "toolchain": toolchain, "producer_pins": pins, "families": list(FAMILIES),
+        "lookup": lookup, "query_count": len(locations),
+        "location_counts": dict(Counter(r["status"] for r in locations)), "unique_spans": len(sources),
+        "verified": verified, "sources": frozen, "generation": generation_ref,
+        "requested_checkpoint_sha256": checkpoint_sha256, "inference_performed": bool(sources),
+        "decisions": decisions_ref, "decision_counts": dict(Counter(r["status"] for r in decisions)),
+        "requests": requests_ref, "candidate_count": len(requests) // len(FAMILIES), "groups": groups,
+        "fitting_performed": False, "training_qualified": False, "admitted": False, "formalized": False,
+        "backend_executed": False, "lean_checked": False, "source_semantics_verified": False,
+        "proof_authority": False, "legal_authority": False,
+        "scope": "Unreviewed literal copies. The object may hide conditions, exceptions, timing and other rules. "
+                 "The files compare ground encodings under an explicit conversion. No legal conclusions."})
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--evaluation-summary", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--evaluation-summary", help="Run the original 18-model frozen evaluation through Lake.")
+    mode.add_argument("--quote", action="append", help="Review exact local train-split quotes. No Lean execution.")
     parser.add_argument("--output", required=True)
     parser.add_argument("--toolchain", required=True)
-    parser.add_argument("--lake-executable", required=True)
-    args = parser.parse_args()
-    print(run(args.evaluation_summary, args.output, toolchain=args.toolchain, lake_executable=args.lake_executable))
+    parser.add_argument("--lake-executable")
+    parser.add_argument("--graphrag-root")
+    parser.add_argument("--graphrag-revision")
+    parser.add_argument("--train-split", nargs=4, metavar=("INVENTORY", "SHA256", "PARTITIONS", "SHA256"))
+    parser.add_argument("--grounded-checkpoint", nargs=2, metavar=("CHECKPOINT", "SHA256"))
+    parser.add_argument("--insert-phrase", action="append", help="Search all single insertions before review.")
+    args = parser.parse_args(argv)
+    local = (args.graphrag_root, args.graphrag_revision, args.train_split, args.grounded_checkpoint)
+    if args.evaluation_summary is not None:
+        if not args.lake_executable or any(v is not None for v in local) or args.insert_phrase:
+            parser.error("--evaluation-summary requires --lake-executable and no local index options")
+        print(run(args.evaluation_summary, args.output, toolchain=args.toolchain, lake_executable=args.lake_executable))
+    else:
+        if not all(local) or args.lake_executable is not None:
+            parser.error("--quote requires --graphrag-root, --graphrag-revision, --train-split, "
+                         "--grounded-checkpoint and no --lake-executable")
+        from scripts.ops.legal_ir.run_uscode_on_sparse_graphrag import _load_train_split
+
+        result = prepare_indexed_review(
+            args.quote, args.output, revision=args.graphrag_revision, release_root=args.graphrag_root,
+            partitions=_load_train_split(args.train_split), checkpoint=args.grounded_checkpoint[0],
+            checkpoint_sha256=args.grounded_checkpoint[1], toolchain=args.toolchain, insert_phrases=args.insert_phrase)
+        print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

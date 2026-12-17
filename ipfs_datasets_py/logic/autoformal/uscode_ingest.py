@@ -1135,6 +1135,41 @@ def materialize_uscode_train_spans(
     return parents, inputs, evidence
 
 
+def materialize_local_uscode_train_spans(
+    selectors: Sequence[dict[str, str]], *, partitions: Any, release_root: Any, repo_id: str, revision: str,
+    output_directory: Any,
+) -> tuple[Any, tuple, dict]:
+    """Re-read train selectors through the published manifest and local corpus shards.
+
+    Use the same physical inputs for quote and ranking lookups. Only the
+    pinned root manifest and its declared corpus are eligible for resolution.
+    No Hub transport, embedding step or partition reassignment is involved.
+    """
+    from pathlib import Path
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_uscode_import import load_uscode_release
+
+    pin = published_uscode_manifest(repo_id, revision)
+    if pin is None or release_root is None:
+        raise USCodeSourceCoordinatesError("local immutable ipfs_uscode release required")
+    root = Path(release_root).resolve(strict=True)
+    manifest = root / pin.relative_path
+    release = load_uscode_release(
+        {"path": str(manifest), "bytes": pin.size_bytes, "sha256": pin.sha256},
+        repo_id=repo_id, revision=revision)
+    paths = {(pin.sha256, pin.size_bytes): manifest}
+    for shard in release.corpus_shards:
+        paths.setdefault((shard.sha256, shard.bytes), root / shard.relative_path)
+
+    def local(reference):
+        path = paths[reference["sha256"], reference["bytes"]]
+        if path.resolve(strict=True) != path or root not in path.parents:
+            raise USCodeSourceCoordinatesError("non-canonical local corpus path")
+        return path
+
+    return materialize_uscode_train_spans(
+        selectors, partitions=partitions, release=release, resolver=local, output_directory=output_directory)
+
+
 from ipfs_datasets_py.logic.autoformal import corpus_contracts as _joined_owner_contracts_v1
 
 _JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_guard_v1(
