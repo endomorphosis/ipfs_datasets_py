@@ -1021,6 +1021,8 @@ def _proof_score(
 def _proof_declaration_conflicts(
     declared: Mapping[str, Any], expected: ProofObligationExpectation,
 ) -> bool:
+    if "required" in declared and declared["required"] is not expected.required:
+        return True
     statement = unicodedata.normalize("NFC", expected.statement.strip())
     for field in ("statement", "description"):
         if field in declared:

@@ -212,6 +212,44 @@ def test_reported_proof_declaration_cannot_contradict_expected_obligation(mutati
     assert ("conflicting_proof_obligation_declaration" in result.block_reasons) is (mutation is not None)
 
 
+@pytest.mark.parametrize("location", ("proof_obligations", "proof_obligation_ids"))
+@pytest.mark.parametrize(
+    ("label", "required", "matches"),
+    [
+        pytest.param("explicit", True, True, id="required"),
+        pytest.param("explicit", False, False, id="optional"),
+        pytest.param("explicit", 1, False, id="non-boolean"),
+        pytest.param("id-only", None, True, id="legacy-id-only"),
+    ],
+)
+def test_external_benchmark_counts_only_required_proof_declarations(location, label, required, matches):
+    packet, control = _packets()
+    prediction = _prediction(packet)
+    first, second = packet.proof_obligations
+    assert first.required is True and second.required is True
+
+    claim = {"obligation_id": first.obligation_id}
+    if label == "explicit":
+        claim["required"] = required
+    # The same obligation can also appear as an ID-only alias. A second
+    # listing cannot erase an explicit declaration that it is optional.
+    alias = "proof_obligation_ids" if location == "proof_obligations" else "proof_obligations"
+    prediction[location] = [claim, {"obligation_id": second.obligation_id}]
+    prediction[alias] = [first.obligation_id, second.obligation_id]
+
+    result, retained = evaluate_external_legal_expert_benchmark(
+        (packet, control), [prediction, _prediction(control)]
+    ).packet_results
+    assert retained.accepted
+    assert result.accepted is matches
+    assert result.scores["proof_obligations"] == (1.0 if matches else 0.5)
+    assert result.detail["proof_obligations"]["required"] == [first.obligation_id, second.obligation_id]
+    assert result.detail["proof_obligations"]["missing"] == ([] if matches else [first.obligation_id])
+    assert result.block_reasons == (() if matches else (
+        "missing_required_proof_obligation", "conflicting_proof_obligation_declaration",
+    ))
+
+
 @pytest.mark.parametrize("exchange", [False, True], ids=["renumbered", "obligations-exchanged"])
 def test_external_benchmark_keeps_proof_labels_on_their_reported_rules(exchange):
     from dataclasses import replace
