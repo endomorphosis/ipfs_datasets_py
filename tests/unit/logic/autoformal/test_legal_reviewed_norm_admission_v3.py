@@ -1854,3 +1854,38 @@ def test_parent_candidate_review_document_is_not_independent_process_evidence(
     assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
     assert report["semantic_use_eligible"] is (not expected_blockers), report["blockers"]
     assert report["blockers"] == expected_blockers
+
+
+@pytest.mark.parametrize("domain", ["v2", "v3"])
+@pytest.mark.parametrize("schema_name", [
+    "SIGNED_PARENT_RESPONSE_SCHEMA",
+    "SIGNED_MIXED_PARENT_RESPONSE_SCHEMA",
+    "SIGNED_PARENT_ASSESSMENT_SCHEMA",
+    "SIGNED_PARENT_RESULT_SCHEMA",
+    "SIGNED_PARENT_VARIANT_SCHEMA",
+    "SIGNED_PARENT_PENDING_SCHEMA",
+])
+def test_signed_parent_content_schema_cannot_supply_independent_process_evidence(
+    sibling, v2_saved, mixed_case, domain, schema_name,
+):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as content
+
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    # The top-level schema identifies machine content for the evidence classifier.
+    raw = norm._wire({"schema": getattr(content, schema_name)})
+    identity = "fixture:signed-parent-content:" + schema_name.lower()
+    case["evidence"][identity] = raw
+    reference = {"artifact_id": identity, "sha256": fixture.sha(raw)}
+    for claim in case["reviews"]:
+        for obligation in claim["context_closure"]["obligations"]:
+            obligation["evidence_refs"][1:] = [deepcopy(reference)]
+    fixture.reviewed_resign_v2(case)
+    assert_signatures_valid(case)
+
+    report = fixture.assess_reviewed_fixture_v2(legacy, case) if domain == "v2" else assess(sibling, case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"]
+    assert report["semantic_use_eligible"] is False
+    assert report["blockers"] == [
+        "whole_body_and_independent_process_evidence_required_for_each_review_obligation"
+    ]
+    assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0

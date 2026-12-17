@@ -1800,3 +1800,190 @@ def test_mixed_parent_empty_collection_retains_documentary_requirements(owner, m
     assert result["answer_variants"] == []
     assert all("no_supplied_declared_answer" in row["issues"] for row in result["pending_questions"])
     assert_parent_collection_unsigned(result)
+
+
+@pytest.fixture(scope="module")
+def signed_parent_content_originals(owner, fixtures, tmp_path_factory):
+    directory = tmp_path_factory.mktemp("signed-parent-content-originals")
+    source = fixtures.fixture.documentary_parent_source(directory)
+    object_case = fixtures.parent_review_materialize(norm, directory, source_value=deepcopy(source))
+    object_case["build_arguments"] = dict(
+        expected_preparation_sha256=norm.norm_review_sha256(object_case["preparation"]),
+        **object_case["arguments"])
+    retained = fixtures.mixed_retained_reports.__wrapped__(tmp_path_factory)
+    arguments = fixtures.mixed_parent_review_arguments(
+        directory, retained, source_value=deepcopy(source))
+    preparation = norm.prepare_mixed_parent_norm_review_evidence_v1(**arguments)
+    build = dict(expected_preparation_sha256=norm.norm_review_sha256(preparation), **arguments)
+    worksheet = owner.build_mixed_parent_norm_content_template_v1(preparation, **build)
+    mixed_case = {"arguments": arguments, "preparation": preparation}
+    return {
+        "parent": (object_case, parent_response_case(object_case)),
+        "mixed_parent": (mixed_case, mixed_response_case((preparation, build, worksheet))),
+    }
+
+
+def _signed_parent_content_inputs(owner, fixtures, originals, profile, *, empty=False):
+    case, typed = originals[profile]
+    candidate = fixtures._parent_candidate_claim_data(norm, case, profile)
+    domain = fixtures._parent_candidate_domain(norm, profile)
+    if empty:
+        data = fixtures.pending(domain, candidate)
+        data["response_bindings"] = []
+        return data
+    data = fixtures.synthetic(domain, candidate)
+    data["evidence_artifacts"] = deepcopy(typed["evidence_artifacts"])
+    schema = (owner.SIGNED_PARENT_RESPONSE_SCHEMA if profile == "parent"
+              else owner.SIGNED_MIXED_PARENT_RESPONSE_SCHEMA)
+    assert schema == ("legal-parent-candidate-signed-content-input/v1" if profile == "parent"
+                      else "legal-mixed-parent-candidate-signed-content-input/v1")
+    data["response_bindings"] = []
+    for index, claim in enumerate(data["reviews"]):
+        response = deepcopy(typed["response"])
+        response.update({key: claim[key] for key in
+                         ("review_id", "principal_id", "role", "issued_at_utc")})
+        if index == 1:
+            response["candidate_proposal"]["decision"] = "reject"
+            answer_for(response, "source_meaning")["rationale"] = "Fictional alternative reading."
+        envelope = {"schema": schema, "subject_sha256": signatures.digest(candidate["subject"]),
+                    "preparation_sha256": norm.norm_review_sha256(candidate["preparation"]),
+                    "response": response, "evidence_manifest": typed["evidence_manifest"]}
+        identity = "fixture:signed-parent-content:" + str(index)
+        raw = wire(envelope)
+        data["evidence_artifacts"][identity] = raw
+        body_ref = {"artifact_id": identity, "sha256": sha(raw)}
+        data["response_bindings"].append({"review_id": claim["review_id"],
+                                          "artifact_id": identity, "raw_sha256": sha(raw)})
+        claim["interpretation"]["decision"] = response["candidate_proposal"]["decision"]
+        unresolved = [row["slot_id"] for row in response["answers"] if row["disposition"] == "unresolved"]
+        claim["context_closure"] = {
+            "status": "open", "unresolved": unresolved,
+            "obligations": [{"slot_id": answer["slot_id"],
+                             "disposition": owner.DISPOSITIONS[answer["disposition"]],
+                             "evidence_refs": [deepcopy(body_ref)]} for answer in response["answers"]],
+        }
+    fixtures.refresh(data)
+    return data
+
+
+def _signed_parent_content_arguments(fixtures, data):
+    args, kwargs = fixtures.assessment_arguments(norm, data)
+    bindings = data["response_bindings"]
+    return args, dict(kwargs, response_bindings=bindings,
+                      expected_response_bindings_sha256=signatures.digest(bindings))
+
+
+def _assert_signed_parent_content_pending(report, preparation):
+    assert [row["slot_id"] for row in report["pending_questions"]] == preparation["obligation_ids"]
+    assert len(preparation["context_obligation_ids"]) == 6
+    context_ids = set(preparation["context_obligation_ids"])
+    original_context = [row for row in report["pending_questions"] if row["slot_id"] in context_ids]
+    assert len(original_context) == 6
+    assert all(row["decision"] is row["adjudicator_declaration"] is None
+               for row in report["pending_questions"])
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+    assert report["accepted_view_eligible"] is report["admitted"] is False
+
+
+def test_signed_parent_content_empty_population_is_pending(
+        owner, fixtures, signed_parent_content_originals):
+    profile = "parent"
+    data = _signed_parent_content_inputs(owner, fixtures, signed_parent_content_originals, profile, empty=True)
+    args, kwargs = _signed_parent_content_arguments(fixtures, data)
+    report = owner.assess_signed_parent_norm_content_responses_v1(*args, **kwargs)
+    assert report["response_results"] == report["candidate_proposals"] == []
+    assert report["counts"]["authenticated_typed_responses"] == 0
+    assert all(not row["authenticated_respondents"] for row in report["pending_questions"])
+    _assert_signed_parent_content_pending(report, data["preparation"])
+
+
+@pytest.mark.parametrize("profile", ["parent", "mixed_parent"])
+def test_signed_parent_content_authenticates_exact_typed_answers_without_admission(
+        owner, fixtures, signed_parent_content_originals, profile):
+    data = _signed_parent_content_inputs(owner, fixtures, signed_parent_content_originals, profile)
+    args, kwargs = _signed_parent_content_arguments(fixtures, data)
+    assess = getattr(owner, f"assess_signed_{profile}_norm_content_responses_v1")
+    report = assess(*args, **kwargs)
+    assert report["counts"]["authenticated_typed_responses"] == 2
+    assert all(row["authenticated_typed_content"] and not row["typed_answer_declarations_complete"]
+               for row in report["response_results"])
+    assert [row["proposal"]["decision"] for row in report["candidate_proposals"]] == ["support", "reject"]
+    slot_id = next(row["slot_id"] for row in data["preparation"]["obligations"]
+                   if row.get("question") == "source_meaning")
+    meaning = next(row for row in report["pending_questions"] if row["slot_id"] == slot_id)
+    assert "distinct_exact_answer_variants" in meaning["issues"]
+    assert len(meaning["answer_variant_refs"]) == 2
+    context_ids = set(data["preparation"]["context_obligation_ids"])
+    for claim in data["reviews"]:
+        assert context_ids <= set(claim["context_closure"]["unresolved"])
+    _assert_signed_parent_content_pending(report, data["preparation"])
+    if profile == "parent":
+        validate = owner.validate_signed_parent_norm_content_assessment_v1
+        assert validate(report, *args, expected_report_sha256=norm.norm_review_sha256(report), **kwargs) == report
+        offered = deepcopy(report)
+        offered["pending_questions"][0]["decision"] = "accepted"
+        offered.pop("assessment_sha256")
+        offered["assessment_sha256"] = norm.norm_review_sha256(offered)
+        with pytest.raises(ValueError):
+            validate(offered, *args, expected_report_sha256=norm.norm_review_sha256(offered), **kwargs)
+
+
+def test_signed_parent_content_refuses_resealed_body_and_wrong_signer_metadata(
+        owner, fixtures, signed_parent_content_originals):
+    profile = "mixed_parent"
+    data = _signed_parent_content_inputs(owner, fixtures, signed_parent_content_originals, profile)
+    for index, binding in enumerate(data["response_bindings"]):
+        identity = binding["artifact_id"]
+        envelope = json.loads(data["evidence_artifacts"][identity])
+        if index == 0:
+            envelope["response"]["answers"][0]["rationale"] = "Replaced after signing."
+        else:
+            envelope["response"]["issued_at_utc"] = "2026-10-14T00:00:00Z"
+        raw = wire(envelope)
+        data["evidence_artifacts"][identity] = raw
+        binding["raw_sha256"] = sha(raw)
+        if index == 1:
+            for signed_slot in data["reviews"][index]["context_closure"]["obligations"]:
+                signed_slot["evidence_refs"] = [{"artifact_id": identity, "sha256": sha(raw)}]
+    # The second signature genuinely covers the attached body, which offers
+    # a different issuance time. The first still covers its prior body.
+    fixtures.refresh(data)
+    args, kwargs = _signed_parent_content_arguments(fixtures, data)
+    report = owner.assess_signed_mixed_parent_norm_content_responses_v1(*args, **kwargs)
+    assert report["counts"]["authenticated_typed_responses"] == 0
+    assert report["candidate_proposals"] == []
+    assert len(report["response_results"]) == 2
+    assert all(not row["authenticated_typed_content"] and row["content_blockers"]
+               for row in report["response_results"])
+    _assert_signed_parent_content_pending(report, data["preparation"])
+
+
+def test_signed_parent_content_refuses_review_support_alias_and_wrong_signed_disposition(
+        owner, fixtures, signed_parent_content_originals):
+    data = _signed_parent_content_inputs(owner, fixtures, signed_parent_content_originals, "parent")
+    first, second = data["response_bindings"]
+    bodies = data["evidence_artifacts"]
+    alias = "fixture:reencoded-sibling-response"
+    bodies[alias] = json.dumps(json.loads(bodies[second["artifact_id"]]), indent=2).encode()
+    alias_ref = {"artifact_id": alias, "sha256": sha(bodies[alias])}
+    envelope = json.loads(bodies[first["artifact_id"]])
+    envelope["evidence_manifest"]["artifacts"].append({**alias_ref, "bytes": len(bodies[alias])})
+    envelope["response"]["process_declaration"]["identity_evidence_refs"] = [alias_ref]
+    raw = wire(envelope)
+    bodies[first["artifact_id"]] = raw
+    first["raw_sha256"] = sha(raw)
+    body_ref = {"artifact_id": first["artifact_id"], "sha256": first["raw_sha256"]}
+    for row in data["reviews"][0]["context_closure"]["obligations"]:
+        row["evidence_refs"] = [deepcopy(body_ref)]
+    second_obligation = data["reviews"][1]["context_closure"]["obligations"][0]
+    second_obligation["disposition"] = (
+        "not_applicable" if second_obligation["disposition"] == "open" else "open")
+    fixtures.refresh(data)
+    args, kwargs = _signed_parent_content_arguments(fixtures, data)
+    report = owner.assess_signed_parent_norm_content_responses_v1(*args, **kwargs)
+    assert report["raw_norm_assessment"]["authenticated_evidence_count"] == 2
+    assert report["counts"]["authenticated_typed_responses"] == 0
+    assert "cannot supply supporting evidence" in report["response_results"][0]["content_blockers"][0]
+    assert "signed parent answer order, disposition or exact body reference differs" in (
+        report["response_results"][1]["content_blockers"])
+    _assert_signed_parent_content_pending(report, data["preparation"])

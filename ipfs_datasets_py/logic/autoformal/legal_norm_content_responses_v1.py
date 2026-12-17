@@ -377,6 +377,41 @@ def _content(entry, signed, preparation, subject, evidence, response_body_ids, r
         return None, False, [str(error) or "typed norm response content invalid"]
 
 
+def _answer_inventory(obligations, valid, seal, variant_schema, pending_schema):
+    variants, pending = [], []
+    for index, obligation in enumerate(obligations):
+        buckets = {}
+        for record, result_index in valid:
+            answer = record["answers"][index]
+            key = norm_content_sha256(answer)
+            bucket = buckets.setdefault(key, {"answer": answer, "respondents": []})
+            bucket["respondents"].append({"response_result_index": result_index, "review_id": record["review_id"],
+                "principal_id": record["principal_id"], "role": record["role"]})
+        refs, respondents = [], []
+        for digest, bucket in buckets.items():
+            variant = seal(variant_schema, slot_id=obligation["slot_id"], answer_sha256=digest,
+                answer=bucket["answer"], respondents=bucket["respondents"])
+            variants.append(variant)
+            refs.append({"variant_index": len(variants) - 1, "sha256": norm_content_sha256(variant)})
+            respondents.extend(bucket["respondents"])
+        issues = ["separate_content_adjudication_and_admission_required"]
+        if not respondents:
+            issues.append("no_authenticated_typed_answer")
+        if any(bucket["answer"]["disposition"] == "unresolved" for bucket in buckets.values()):
+            issues.append("unresolved_typed_answer")
+        if len(buckets) > 1:
+            issues.append("distinct_exact_answer_variants")
+        legal = [row for row in respondents if row["role"] == "legal_review"]
+        formal = [row for row in respondents if row["role"] == "formal_review"]
+        if not any(a["principal_id"] != b["principal_id"] for a in legal for b in formal):
+            issues.append("distinct_legal_and_formal_declared_principals_missing")
+        pending.append(seal(pending_schema, slot_id=obligation["slot_id"], kind=obligation["kind"],
+            obligation_sha256=norm_content_sha256(obligation), answer_variant_refs=refs,
+            authenticated_respondents=respondents, issues=issues, decision=None,
+            adjudicator_declaration=None, status="pending_content_adjudication_not_a_decision"))
+    return variants, pending
+
+
 def assess_norm_content_responses_v1(subject, registry, policy, reviews, dependency_manifest, *,
         response_bindings, expected_response_bindings_sha256, **assessment_inputs):
     """Replay original authentication and retain typed proposals, never apply them."""
@@ -394,7 +429,7 @@ def assess_norm_content_responses_v1(subject, registry, policy, reviews, depende
     preparation, evidence = inputs["preparation"], inputs["evidence_artifacts"]
     response_body_ids = {entry["artifact_id"] for entry in bindings}
     response_body_sha256s = {entry["raw_sha256"] for entry in bindings}
-    results, valid, variants, pending = [], [], [], []
+    results, valid = [], []
     for entry, signed, raw_row in zip(bindings, reviews, raw_assessment["reviews"], strict=True):
         record, complete, blockers = _content(entry, signed, preparation, subject, evidence,
                                               response_body_ids, response_body_sha256s)
@@ -408,36 +443,8 @@ def assess_norm_content_responses_v1(subject, registry, policy, reviews, depende
         results.append(result)
         if authenticated:
             valid.append((record, len(results) - 1))
-    for index, obligation in enumerate(preparation["obligations"]):
-        buckets = {}
-        for record, result_index in valid:
-            answer = record["answers"][index]
-            key = norm_content_sha256(answer)
-            bucket = buckets.setdefault(key, {"answer": answer, "respondents": []})
-            bucket["respondents"].append({"response_result_index": result_index, "review_id": record["review_id"],
-                "principal_id": record["principal_id"], "role": record["role"]})
-        refs, respondents = [], []
-        for digest, bucket in buckets.items():
-            variant = _seal(VARIANT_SCHEMA, slot_id=obligation["slot_id"], answer_sha256=digest,
-                answer=bucket["answer"], respondents=bucket["respondents"])
-            variants.append(variant)
-            refs.append({"variant_index": len(variants) - 1, "sha256": norm_content_sha256(variant)})
-            respondents.extend(bucket["respondents"])
-        issues = ["separate_content_adjudication_and_admission_required"]
-        if not respondents:
-            issues.append("no_authenticated_typed_answer")
-        if any(bucket["answer"]["disposition"] == "unresolved" for bucket in buckets.values()):
-            issues.append("unresolved_typed_answer")
-        if len(buckets) > 1:
-            issues.append("distinct_exact_answer_variants")
-        legal = [row for row in respondents if row["role"] == "legal_review"]
-        formal = [row for row in respondents if row["role"] == "formal_review"]
-        if not any(a["principal_id"] != b["principal_id"] for a in legal for b in formal):
-            issues.append("distinct_legal_and_formal_declared_principals_missing")
-        pending.append(_seal(PENDING_SCHEMA, slot_id=obligation["slot_id"], kind=obligation["kind"],
-            obligation_sha256=norm_content_sha256(obligation), answer_variant_refs=refs,
-            authenticated_respondents=respondents, issues=issues, decision=None,
-            adjudicator_declaration=None, status="pending_content_adjudication_not_a_decision"))
+    variants, pending = _answer_inventory(preparation["obligations"], valid, _seal,
+                                          VARIANT_SCHEMA, PENDING_SCHEMA)
     report = _seal(ASSESSMENT_SCHEMA, subject=subject, subject_sha256=inputs["expected_subject_sha256"],
         preparation_sha256=inputs["expected_preparation_sha256"],
         context_evidence=preparation["context_evidence"], original_obligations=preparation["obligations"],
@@ -1563,3 +1570,267 @@ def validate_mixed_parent_norm_content_collection_v1(report, preparation, popula
 
 __all__ += ["collect_parent_norm_content_responses_v1", "validate_parent_norm_content_collection_v1",
             "collect_mixed_parent_norm_content_responses_v1", "validate_mixed_parent_norm_content_collection_v1"]
+
+
+SIGNED_PARENT_RESPONSE_SCHEMA = "legal-parent-candidate-signed-content-input/v1"
+SIGNED_MIXED_PARENT_RESPONSE_SCHEMA = "legal-mixed-parent-candidate-signed-content-input/v1"
+SIGNED_PARENT_ASSESSMENT_SCHEMA = "legal-parent-candidate-signed-content-assessment/v1"
+SIGNED_PARENT_RESULT_SCHEMA = "legal-parent-candidate-signed-content-result/v1"
+SIGNED_PARENT_VARIANT_SCHEMA = "legal-parent-candidate-signed-content-answer-variant/v1"
+SIGNED_PARENT_PENDING_SCHEMA = "legal-parent-candidate-signed-content-pending-question/v1"
+_SIGNED_PARENT_PROFILE = "typed-parent-candidate-content-under-existing-review-trust/v1"
+_SIGNED_PARENT_SCHEMAS = frozenset({
+    SIGNED_PARENT_RESPONSE_SCHEMA, SIGNED_MIXED_PARENT_RESPONSE_SCHEMA,
+    SIGNED_PARENT_ASSESSMENT_SCHEMA, SIGNED_PARENT_RESULT_SCHEMA, SIGNED_PARENT_VARIANT_SCHEMA,
+    SIGNED_PARENT_PENDING_SCHEMA,
+})
+_PARENT_SUPPORT_EXCLUSIONS = _SIGNED_PARENT_SCHEMAS | {
+    norm.PREPARATION_SCHEMA, norm.SUBJECT_SCHEMA, norm.SCHEMA, norm.COUNTED_PREPARATION_SCHEMA,
+    norm.PARENT_PREPARATION_SCHEMA, norm.MIXED_PARENT_PREPARATION_SCHEMA,
+    norm.PARENT_CANDIDATE_SUBJECT_SCHEMA, norm.PARENT_CANDIDATE_SCHEMA, norm.PARENT_CANDIDATE_CLAIM_SCHEMA,
+    norm.MIXED_PARENT_CANDIDATE_SUBJECT_SCHEMA, norm.MIXED_PARENT_CANDIDATE_SCHEMA,
+    norm.MIXED_PARENT_CANDIDATE_CLAIM_SCHEMA, TEMPLATE_SCHEMA, RESPONSE_SCHEMA,
+    ASSESSMENT_SCHEMA, RESULT_SCHEMA, VARIANT_SCHEMA, PENDING_SCHEMA,
+    PARENT_TEMPLATE_SCHEMA, PARENT_RESPONSE_SCHEMA, PARENT_EVIDENCE_SCHEMA,
+    PARENT_COLLECTION_SCHEMA, PARENT_POPULATION_SCHEMA, PARENT_COLLECTION_VARIANT_SCHEMA,
+    PARENT_COLLECTION_PENDING_SCHEMA, MIXED_PARENT_TEMPLATE_SCHEMA, MIXED_PARENT_RESPONSE_SCHEMA,
+    MIXED_PARENT_EVIDENCE_SCHEMA, MIXED_PARENT_COLLECTION_SCHEMA, MIXED_PARENT_POPULATION_SCHEMA,
+    MIXED_PARENT_COLLECTION_VARIANT_SCHEMA, MIXED_PARENT_COLLECTION_PENDING_SCHEMA,
+}
+
+
+def _seal_signed_parent(schema, **values):
+    return _seal(schema, profile=_SIGNED_PARENT_PROFILE, **values)
+
+
+def _signed_parent_support(raw, excluded_hashes):
+    """Keep declared support distinct from review inputs, including re-encoded copies."""
+    try:
+        document = json_reader._read_json(raw, norm.MAX_BYTES, "parent response support")
+    except (ValueError, TypeError, RecursionError):
+        return
+    if type(document) is dict:
+        schema = document.get("schema")
+        _need(type(schema) is not str or schema not in _PARENT_SUPPORT_EXCLUSIONS,
+              "a candidate review document cannot supply supporting evidence")
+    if type(document) in (dict, list):
+        # Supporting material need not follow the bounded norm JSON profile.
+        try:
+            digest = norm_content_sha256(document)
+        except (ValueError, TypeError, RecursionError):
+            return
+        _need(digest not in excluded_hashes, "a re-encoded review input cannot supply supporting evidence")
+
+
+def _signed_parent_body(entry, signed, inputs, response_body_ids, excluded_hashes, *, mixed):
+    evidence = inputs["evidence_artifacts"]
+    body = _load_body(evidence.get(entry["artifact_id"]), entry["raw_sha256"])
+    _keys(body, {"schema", "subject_sha256", "preparation_sha256", "response", "evidence_manifest"},
+          "exact signed parent response input")
+    schema = SIGNED_MIXED_PARENT_RESPONSE_SCHEMA if mixed else SIGNED_PARENT_RESPONSE_SCHEMA
+    _need(body["schema"] == schema and body["subject_sha256"] == inputs["expected_subject_sha256"]
+          and body["preparation_sha256"] == inputs["expected_preparation_sha256"],
+          "signed response names another candidate, preparation or response profile")
+    response, manifest = body["response"], body["evidence_manifest"]
+    _keys(manifest, {"schema", "artifacts"}, "signed parent response evidence manifest")
+    rows = manifest["artifacts"]
+    _need(type(rows) is list and len(rows) <= PARENT_MAX_EVIDENCE_ARTIFACTS,
+          "bounded complete parent response evidence population required")
+    supplied = {}
+    for row in rows:
+        _keys(row, {"artifact_id", "bytes", "sha256"}, "signed parent response evidence artifact")
+        identity = row["artifact_id"]
+        _parent_response_id(identity, "supporting evidence artifact ID")
+        _sha(row["sha256"], "exact supporting evidence body")
+        _need(identity not in response_body_ids and row["sha256"] not in excluded_hashes,
+              "a review response or related input cannot supply supporting evidence")
+        supplied[identity] = evidence.get(identity)
+    checked = _parent_response_preflight(inputs["preparation"], response, manifest, supplied,
+        norm_content_sha256(response), norm_content_sha256(manifest),
+        inputs["expected_preparation_sha256"], inputs["expected_correspondence_sha256"], mixed=mixed)
+    for raw in supplied.values():
+        _signed_parent_support(raw, excluded_hashes)
+    _need(all(response[key] == signed[key] for key in ("review_id", "principal_id", "role", "issued_at_utc")),
+          "typed parent response differs from signed reviewer ID, role or time")
+    _need(response["candidate_proposal"]["decision"] == signed["interpretation"]["decision"],
+          "typed parent candidate proposal differs from signed interpretation")
+    body_ref = {"artifact_id": entry["artifact_id"], "sha256": entry["raw_sha256"]}
+    signed_closure = signed["context_closure"]
+    answers = response["answers"]
+    _need(len(signed_closure["obligations"]) == len(answers), "signed parent obligation population differs")
+    for answer, obligation in zip(answers, signed_closure["obligations"], strict=True):
+        _need(obligation["slot_id"] == answer["slot_id"]
+              and obligation["disposition"] == DISPOSITIONS[answer["disposition"]]
+              and obligation["evidence_refs"] == [body_ref],
+              "signed parent answer order, disposition or exact body reference differs")
+    unresolved = checked["unresolved_obligation_ids"]
+    _need(signed_closure["unresolved"] == unresolved
+          and signed_closure["status"] == ("open" if unresolved else "declared_complete"),
+          "signed parent unresolved obligations or closure status differs")
+    return body, unresolved
+
+
+def _signed_parent_report(subject, preparation, bindings, binding_pin, inputs, reviews,
+                          raw_assessment, pins, *, mixed):
+    response_body_ids = {entry["artifact_id"] for entry in bindings}
+    excluded = {entry["raw_sha256"] for entry in bindings} | {
+        binding_pin, inputs["expected_subject_sha256"], inputs["expected_preparation_sha256"],
+        inputs["expected_correspondence_sha256"], inputs["expected_manifest_sha256"],
+        inputs["expected_reviews_sha256"], norm_content_sha256(raw_assessment),
+    }
+    results, valid = [], []
+    for entry, signed, raw_row in zip(bindings, reviews, raw_assessment["reviews"], strict=True):
+        body, unresolved, blockers = None, [], []
+        try:
+            body, unresolved = _signed_parent_body(entry, signed, inputs, response_body_ids, excluded, mixed=mixed)
+        except (ValueError, TypeError, KeyError, IndexError, RecursionError) as error:
+            blockers.append(str(error) or "typed parent response content invalid")
+        authenticated = body is not None and raw_row["status"] == "authenticated"
+        results.append(_seal_signed_parent(SIGNED_PARENT_RESULT_SCHEMA, review_id=raw_row["review_id"],
+            principal_id=raw_row["principal_id"], role=raw_row["role"], review_sha256=raw_row["review_sha256"],
+            response_artifact_ref={"artifact_id": entry["artifact_id"], "sha256": entry["raw_sha256"]},
+            response_record=body["response"] if body is not None else None,
+            supporting_evidence_manifest=body["evidence_manifest"] if body is not None else None,
+            signature_authentication_status=raw_row["status"],
+            content_status="valid_declared_content" if body is not None else "rejected",
+            content_blockers=blockers, authenticated_typed_content=authenticated,
+            typed_answer_declarations_complete=body is not None and not unresolved,
+            unresolved_obligation_ids=unresolved))
+        if authenticated:
+            valid.append((body["response"], len(results) - 1))
+    variants, pending = _answer_inventory(preparation["obligations"], valid, _seal_signed_parent,
+                                          SIGNED_PARENT_VARIANT_SCHEMA, SIGNED_PARENT_PENDING_SCHEMA)
+    report = _seal_signed_parent(SIGNED_PARENT_ASSESSMENT_SCHEMA, subject=subject,
+        subject_sha256=inputs["expected_subject_sha256"], preparation_sha256=inputs["expected_preparation_sha256"],
+        correspondence_sha256=inputs["expected_correspondence_sha256"],
+        original_parent_context=preparation["original_parent_context"],
+        original_obligations=preparation["obligations"], response_bindings=bindings,
+        response_bindings_sha256=binding_pin, raw_norm_assessment=raw_assessment, response_results=results,
+        answer_variants=variants, pending_questions=pending, candidate_proposals=[
+            {"review_id": record["review_id"], "response_result_index": index, "proposal": record["candidate_proposal"]}
+            for record, index in valid],
+        selected_interpretation=None, accepted_interpretation=None, semantic_mask=0, consumer_mask=0,
+        counts={"responses": len(results), "authenticated_typed_responses": len(valid),
+            "rejected_content_responses": sum(row["content_status"] == "rejected" for row in results),
+            "incomplete_typed_responses": sum(not row["typed_answer_declarations_complete"] for row in results),
+            "answer_variants": len(variants), "pending_adjudication_slots": len(pending),
+            "applied_meaning_decisions": 0}, producer_pins=pins)
+    report["assessment_sha256"] = norm_content_sha256(report)
+    return report
+
+
+def _signed_parent_operation(subject, registry, policy, reviews, dependency_manifest, *,
+        response_bindings, expected_response_bindings_sha256, mixed, assessment_inputs, offer=None):
+    from . import legal_graph_review as review
+
+    _keys(assessment_inputs, _ASSESS_FIELDS - {"context_inputs"}, "complete existing parent candidate assessment inputs")
+    original = dict(subject=subject, registry=registry, policy=policy, reviews=reviews,
+        dependency_manifest=dependency_manifest, response_bindings=response_bindings,
+        binding_pin=expected_response_bindings_sha256, inputs=assessment_inputs, offer=offer)
+    detached, commitment = norm._snapshot(original)
+    inputs, bindings = detached["inputs"], detached["response_bindings"]
+    subject, reviews, offer = detached["subject"], detached["reviews"], detached["offer"]
+    binding_pin = detached["binding_pin"]
+    _need(type(reviews) is list and all(type(row) is dict and "review_id" in row for row in reviews),
+          "complete ordered parent candidate reviews required")
+    _bindings(bindings, binding_pin, reviews)
+    offered_raw = None
+    if offer is not None:
+        _sha(offer["sha256"], "complete signed parent assessment")
+        offered_raw = norm._parent_review_pure_wire(offer["report"])
+        _need(hashlib.sha256(offered_raw).hexdigest() == offer["sha256"],
+              "independently pinned signed parent assessment differs")
+    source = norm._parent_review_owners()[2]
+    graph = source._parent_owners()[0]
+    scope_replay = inputs["correspondence_inputs"]["scope_replay_inputs"]
+
+    def read_pins():
+        pins = source._with_documentary_pins(_parent_content_pins(mixed=mixed), scope_replay)
+        signing = norm._parent_candidate_signing_pins(review)
+        _need(all(pins.get(path, digest) == digest for path, digest in signing.items()),
+              "parent content and signing producer identities differ")
+        return {**pins, **signing}
+
+    def selected_assessor():
+        return norm.assess_mixed_parent_norm_reviews_v1 if mixed else norm.assess_parent_norm_reviews_v1
+
+    pins, assessor = read_pins(), selected_assessor()
+    assessor_code = assessor.__code__
+    raw_assessment = raw_wire = report = report_wire = None
+
+    def fence():
+        _need(selected_assessor() is assessor and assessor.__code__ is assessor_code and read_pins() == pins,
+              "signed parent assessment producers changed during operation")
+        _need(norm._parent_review_fingerprint(original) == commitment
+              and norm._parent_review_fingerprint(detached) == commitment,
+              "signed parent assessment inputs changed during operation")
+
+    def close_source():
+        if raw_wire is not None:
+            binding = source._parent_binding(graph, scope_replay)
+            original_binding = inputs["preparation"]["correspondence"]["source_scope"]["parent_source_binding"]
+            _need(norm._parent_review_pure_wire(binding) == norm._parent_review_pure_wire(original_binding),
+                  "signed parent assessment closing physical source differs")
+
+    def close_output():
+        if raw_wire is not None:
+            _need(norm._parent_review_pure_wire(raw_assessment) == raw_wire,
+                  "candidate signature assessment changed after return")
+        if report_wire is not None:
+            _need(norm._parent_review_pure_wire(report) == report_wire,
+                  "signed parent assessment changed after encoding")
+
+    primary = None
+    try:
+        raw_assessment = assessor(subject, detached["registry"], detached["policy"], reviews,
+                                  detached["dependency_manifest"], **inputs)
+        raw_wire = norm._parent_review_pure_wire(raw_assessment)
+        report = _signed_parent_report(subject, inputs["preparation"], bindings, binding_pin,
+                                       inputs, reviews, json.loads(raw_wire), pins, mixed=mixed)
+        report_wire = norm._parent_review_pure_wire(report)
+        _need(offered_raw is None or report_wire == offered_raw,
+              "signed parent content assessment differs from exact full replay")
+        return json.loads(report_wire)
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        source._parent_finish((fence, close_source, fence, close_output), primary)
+
+
+def assess_signed_parent_norm_content_responses_v1(subject, registry, policy, reviews, dependency_manifest, *,
+        response_bindings, expected_response_bindings_sha256, **assessment_inputs):
+    """Authenticate exact typed answers for one replayed Object candidate."""
+    return _signed_parent_operation(subject, registry, policy, reviews, dependency_manifest,
+        response_bindings=response_bindings, expected_response_bindings_sha256=expected_response_bindings_sha256,
+        mixed=False, assessment_inputs=assessment_inputs)
+
+
+def assess_signed_mixed_parent_norm_content_responses_v1(subject, registry, policy, reviews, dependency_manifest, *,
+        response_bindings, expected_response_bindings_sha256, **assessment_inputs):
+    """Authenticate exact typed answers for one replayed mixed candidate."""
+    return _signed_parent_operation(subject, registry, policy, reviews, dependency_manifest,
+        response_bindings=response_bindings, expected_response_bindings_sha256=expected_response_bindings_sha256,
+        mixed=True, assessment_inputs=assessment_inputs)
+
+
+def validate_signed_parent_norm_content_assessment_v1(report, subject, registry, policy, reviews, dependency_manifest, *,
+        expected_report_sha256, response_bindings, expected_response_bindings_sha256, **assessment_inputs):
+    """Regenerate the independently pinned Object response assessment from original inputs."""
+    return _signed_parent_operation(subject, registry, policy, reviews, dependency_manifest,
+        response_bindings=response_bindings, expected_response_bindings_sha256=expected_response_bindings_sha256,
+        mixed=False, assessment_inputs=assessment_inputs, offer={"report": report, "sha256": expected_report_sha256})
+
+
+def validate_signed_mixed_parent_norm_content_assessment_v1(report, subject, registry, policy, reviews, dependency_manifest, *,
+        expected_report_sha256, response_bindings, expected_response_bindings_sha256, **assessment_inputs):
+    """Regenerate the independently pinned mixed response assessment from original inputs."""
+    return _signed_parent_operation(subject, registry, policy, reviews, dependency_manifest,
+        response_bindings=response_bindings, expected_response_bindings_sha256=expected_response_bindings_sha256,
+        mixed=True, assessment_inputs=assessment_inputs, offer={"report": report, "sha256": expected_report_sha256})
+
+
+__all__ += [
+    "assess_signed_parent_norm_content_responses_v1", "validate_signed_parent_norm_content_assessment_v1",
+    "assess_signed_mixed_parent_norm_content_responses_v1", "validate_signed_mixed_parent_norm_content_assessment_v1",
+]

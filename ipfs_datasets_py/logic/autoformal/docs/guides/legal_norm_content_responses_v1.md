@@ -253,3 +253,50 @@ Validation regenerates all members. An empty population still requires
 replaying the preparation. Answer variants retain their original respondent
 indices. No signature, reviewer identity, quorum, accepted interpretation,
 training eligibility or proof authority follows from an unsigned response.
+
+## Signed typed answers for a parent candidate
+
+Use an independently retained parent candidate subject and its complete
+underlying preparation, correspondence and dependency manifest. The Object
+and mixed candidate review domains have separate claim schemas. Use the
+matching response envelope for each subject.
+
+| Candidate | Envelope schema | Assessment |
+| --- | --- | --- |
+| Object | `legal-parent-candidate-signed-content-input/v1` | `assess_signed_parent_norm_content_responses_v1` |
+| Mixed | `legal-mixed-parent-candidate-signed-content-input/v1` | `assess_signed_mixed_parent_norm_content_responses_v1` |
+
+The envelope has exactly five fields. Put the selected wire schema in
+`schema`, the complete subject and preparation commitments in
+`subject_sha256` and `preparation_sha256`, and the filled worksheet and raw
+support manifest in `response` and `evidence_manifest`. Store the exact
+serialized envelope under its own evidence artifact ID. Each ordered
+`response_bindings` row contains `review_id`, `artifact_id` and
+`raw_sha256`. Retain a separate graph-review digest of the complete binding
+list as `expected_response_bindings_sha256`.
+
+Use the existing candidate review claim for the matching domain. Its signed
+interpretation must name the subject's graph and typed AST and the same
+proposal disposition as the response. Include every original question in
+the signed closure, in the same order as the worksheet. Each signed question
+carries the corresponding disposition and a single evidence reference to the
+envelope's artifact ID and exact raw SHA-256. Include that reference on open
+questions too. Retain the complete ordered unresolved list. The response
+and the signed claim must agree on review ID, principal ID, role and issuance
+time. Supply the envelope and the manifest's independently retained support
+bodies in the existing `evidence_artifacts` mapping.
+
+The assessor replays the candidate and the trust inputs before joining the
+answers. It preserves distinct authenticated answer variants and an open
+adjudication row for every original question. An empty review list paired
+with an empty binding list produces the same complete question roster with
+zero authenticated respondents. The six original unavailable parent-context
+requirements stay unresolved. Governing applicability, interpretation
+selection and adjudication remain open. A distinct independent process
+record is required by the downstream admission workflow.
+
+To regenerate a saved assessment, use the matching
+`validate_signed_parent_norm_content_assessment_v1` or
+`validate_signed_mixed_parent_norm_content_assessment_v1`. Pass the report
+first, its independently retained `expected_report_sha256`, and the
+original assessment inputs.
