@@ -126,6 +126,13 @@ seeds, including the multiword-actor examples. Two fresh regressions
 and three previously exposed regressions remain in the paired results.
 The larger weights remain experimental and the checked clauses fictional.
 
+The [wider-head feedback comparison](TRAINING_HISTORY.md#lean-feedback-on-the-wider-span-encoder)
+kept the encoder and pointer tensors bit-for-bit fixed. It improved
+modality assignment with a checked Lean reward and retained the
+short-proof preference. Fresh exact rules still reached only six
+and four per seed. The largest measured remaining gap is copying
+complete conditions and exceptions.
+
 The [combined role and Lean-reward comparison](TRAINING_HISTORY.md#combining-role-augmentation-with-lean-feedback)
 checked both augmented seeds on a new 48-clause fictional panel. Detached
 kernel-reward heads improved overall verified coverage while leaving

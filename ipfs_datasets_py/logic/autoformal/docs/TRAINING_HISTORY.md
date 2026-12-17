@@ -1,5 +1,48 @@
 # Training and experiment history
 
+## Lean feedback on the wider span encoder
+
+On both 31,559-parameter checkpoints, froze the encoder and span-copy
+weights and fit detached modality heads. The supervised and two
+proof-reward arms each used 120 updates on the same 108 fictional
+training clauses. The analytic rank-two head used the matched modality
+triplets without optimizer updates. The historical training outcomes
+remain bound to their original compiler. The new Lean evaluations used
+the current compiler and separately authored references.
+
+| Exact Lean-checked rules, seeds 1729 / 1733 | Frozen | Analytic rank two | Binary or length reward | Supervised |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh 36 clauses | 2 / 4 | 6 / 4 | 6 / 4 | 6 / 5 |
+| Earlier 36 width cases | 15 / 17 | 28 / 18 | 31 / 22 | 31 / 23 |
+| Earlier 54 action cases | 24 / 33 | 39 / 35 | 45 / 37 | 45 / 44 |
+
+On the fresh panel, the proof-reward heads raised modality accuracy
+from 18 to 32 and from 22 to 26 of 36. Each seed's length-shaped head
+checked the same number of rules in the quoted-distractor and neutral
+cohorts. All-attempt normalized prose edit loss fell from 0.962 to
+0.885 and stayed near 0.923 for the second seed. That seed gained one
+fresh exact rule and lost one. It lost five exact action-retention
+cases while gaining nine.
+
+Across the arms, two length variants of the fixed proof recipes
+were checked when selected. The length-shaped policy selected the
+3-byte body and the binary tie rule selected the 80-byte body.
+Installed Lean verified 96 distinct typed rules, including six on
+the fresh panel. Compiled-only readback recovered all 96. The same
+short proof was refused for a changed modality and a truncated action.
+
+The larger error source was qualifier copying. For the length-shaped
+head, 22 and 21 fresh failures already had the right actor, action,
+object and modality. Missing conditions or exceptions and wrong span
+boundaries remained common in these rows. These counts identify the
+next head to investigate. The control parser recovered all 36 authored
+rules. The isolated weights remain experimental.
+
+The first preparation attempt assumed a different order for the two
+retention panels. The retry authenticated the staged source records
+and used the recorded inference order. It reused the frozen predictions.
+[Exact fits, predictions, qualifier diagnostics and Lean receipts](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/wide-span-lean-feedback-Pa2QCBpO/HANDOFF-wide-span-lean-feedback.json)
+
 ## Scaling the recurrent span encoder
 
 Increased the existing span encoder's recurrent width from 32 to 48,
