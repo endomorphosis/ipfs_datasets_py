@@ -284,3 +284,201 @@ def test_changed_adapter_source_is_refused_before_cached_code_can_claim_new_pins
     monkeypatch.setattr(adapter.Path, "read_bytes", changed)
     with pytest.raises(CorpusContractError, match="changed since import"):
         adapter.adapt_definition_only_bytes_v2(report_raw, **args)
+
+
+def inclusion_inputs(family="fol"):
+    from tests.unit.logic.autoformal.test_legal_source_definition_bridge_v2 import (
+        authored_inclusion,
+    )
+
+    request, trusted = authored_inclusion(family)
+    report = compiler.prepare_inclusion_v2(request, **trusted)
+    request_raw, report_raw = compiler.wire(request), compiler.wire(report)
+    return report_raw, dict(
+        expected_report_sha256=sha(report_raw),
+        request_raw=request_raw,
+        expected_request_sha256=sha(request_raw),
+        **trusted,
+    )
+
+
+@pytest.mark.parametrize("family", ["fol", "tdfol"])
+def test_inclusion_graph_joins_the_declared_head_to_the_consequent(family):
+    report_raw, args = inclusion_inputs(family)
+    report = json.loads(report_raw)
+    candidate = adapter.adapt_inclusion_only_bytes_v2(report_raw, **args)
+    assert candidate["schema"] == adapter.INCLUSION_SCHEMA
+    assert candidate["profile"] == report["profile"]
+    assert candidate["family"] == family
+    assert (
+        adapter.validate_inclusion_only_candidate_v2(candidate, report_raw, **args)
+        == candidate
+    )
+
+    ast = candidate["ast_record"]["native_ast"]
+    assert ast == candidate["definition_record"]["native_ast"] == report["native_ast"]
+    assert ast["quantifier"]["value"] == "∀"
+    formula = ast["formula"]
+    assert formula["operator"]["value"] == "→"
+    assert formula["left"]["arguments"] == [ast["variable"]]
+    assert formula["right"]["arguments"] == [ast["variable"]]
+    assert formula["left"]["name"] != formula["right"]["name"]
+
+    for field in (
+        "source_version", "source_occurrences", "source_bindings", "context_declarations"
+    ):
+        assert candidate[field] == report[field]
+    bindings = {row["role"]: row for row in candidate["source_bindings"]}
+    head, member = bindings["definition_head"], bindings["definition_body/0000"]
+    occurrences = {
+        row["record_cid"]: row for row in candidate["source_occurrences"]
+    }
+    contexts = {
+        row["source_occurrence_cid"]: row for row in candidate["context_declarations"]
+    }
+    assert contexts.keys() == occurrences.keys()
+    assert all(len(row["missing_requirements"]) == 6 for row in contexts.values())
+    for binding, predicate, span in (
+        (head, formula["right"], report["declaration"]["head"]),
+        (member, formula["left"], report["declaration"]["body"]["span"]),
+    ):
+        occurrence = occurrences[binding["source_occurrence_cid"]]
+        assert binding["symbol"] == predicate["name"]
+        assert occurrence["span_text"] == span["text"]
+        assert occurrence["start_char"] == span["char_start"]
+        assert occurrence["end_char"] == span["char_end"]
+        assert contexts[occurrence["record_cid"]]["record_cid"] == binding["context_cid"]
+
+    term = candidate["term_record"]
+    assert term["symbol"] == formula["right"]["name"] == head["symbol"]
+    assert term["source_literal"] == report["declaration"]["head"]["text"]
+    assert term["source_occurrence_cids"] == [head["source_occurrence_cid"]]
+    assert candidate["scope_record"]["declared_applicability"] == report["applicability"]
+    assert all(candidate[flag] is False for flag in adapter.FALSE_FLAGS)
+    assert candidate["view"] == "candidate"
+
+    graph = validate_graph_snapshot(candidate["graph"])
+    nodes = {node["record_cid"]: node for node in graph["nodes"]}
+    defines = [edge for edge in graph["edges"] if edge["relation"] == "DEFINES"]
+    assert len(defines) == 1
+    definition_node = nodes[defines[0]["src_cid"]]
+    assert definition_node["content_cid"] == candidate["definition_record"]["record_cid"]
+    assert nodes[defines[0]["dst_cid"]]["content_cid"] == term["record_cid"]
+    assert nodes[defines[0]["dst_cid"]]["stable_id"] == head["symbol"]
+    assert not {"APPLIES_WITHIN", "USES_DEFINITION"} & {
+        edge["relation"] for edge in graph["edges"]
+    }
+    assert not {"entity", "norm_assertion"} & {node["node_type"] for node in nodes.values()}
+
+
+def test_inclusion_graph_export_round_trips_exact_candidate_envelopes(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_graph_exchange as exchange
+
+    report_raw, args = inclusion_inputs()
+    candidate = adapter.adapt_inclusion_only_bytes_v2(report_raw, **args)
+    output = tmp_path / "inclusion-graph"
+    manifest = adapter.export_inclusion_only_candidate_v2(
+        candidate, output, report_raw=report_raw, **args
+    )
+    manifest_raw = (output / exchange.MANIFEST_FILE).read_bytes()
+    loaded = exchange.load_graph_bundle(
+        output, expected_manifest_sha256=sha(manifest_raw)
+    )
+    assert loaded == {"manifest": manifest, "snapshot": candidate["graph"]}
+    assert loaded["manifest"]["snapshot_cid"] == candidate["graph"]["record_cid"]
+
+
+def _reseal_with(record, **updates):
+    payload = {
+        key: value for key, value in record.items() if key not in {"record_cid", "cid_scope"}
+    }
+    return seal_record(payload | updates)
+
+
+@pytest.mark.parametrize("mutation", ["member_as_head", "reversed", "biconditional"])
+def test_resealed_inclusion_candidate_cannot_retarget_the_head_or_strengthen_the_ast(
+    mutation,
+):
+    from ipfs_datasets_py.logic.autoformal.corpus_graph import build_graph_snapshot
+
+    report_raw, args = inclusion_inputs()
+    original = adapter.adapt_inclusion_only_bytes_v2(report_raw, **args)
+    ast = deepcopy(original["ast_record"]["native_ast"])
+    formula = ast["formula"]
+    if mutation == "member_as_head":
+        changes = {
+            "term_record": _reseal_with(
+                original["term_record"], symbol=formula["left"]["name"]
+            )
+        }
+    else:
+        if mutation == "reversed":
+            formula["left"], formula["right"] = formula["right"], formula["left"]
+        else:
+            formula["operator"]["value"] = "↔"
+        changes = {
+            key: _reseal_with(original[key], native_ast=ast)
+            for key in ("definition_record", "ast_record")
+        }
+    replacements = {original[key]["record_cid"]: row for key, row in changes.items()}
+    content_cids = {cid: row["record_cid"] for cid, row in replacements.items()}
+    graph = original["graph"]
+    nodes = []
+    endpoints = {}
+    for node in graph["nodes"]:
+        changed = replacements.get(node["content_cid"])
+        if changed is None:
+            nodes.append(node)
+            continue
+        updated = _reseal_with(
+            node,
+            content_cid=changed["record_cid"],
+            stable_id=changed.get("symbol", changed["record_cid"]),
+        )
+        nodes.append(updated)
+        endpoints[node["record_cid"]] = updated["record_cid"]
+    edges = [
+        _reseal_with(
+            edge,
+            src_cid=endpoints.get(edge["src_cid"], edge["src_cid"]),
+            dst_cid=endpoints.get(edge["dst_cid"], edge["dst_cid"]),
+            evidence_cids=[
+                content_cids.get(cid, cid) for cid in edge["evidence_cids"]
+            ],
+        )
+        for edge in graph["edges"]
+    ]
+    input_binding = _reseal_with(
+        original["input_binding"],
+        **{key + "_cid": row["record_cid"] for key, row in changes.items()},
+    )
+    candidate = _reseal_with(
+        original,
+        **changes,
+        input_binding=input_binding,
+        graph=build_graph_snapshot(nodes, edges),
+    )
+    assert candidate["record_cid"] != original["record_cid"]
+    validate_graph_snapshot(candidate["graph"])
+    with pytest.raises(CorpusContractError):
+        adapter.validate_inclusion_only_candidate_v2(candidate, report_raw, **args)
+
+
+def test_inclusion_and_legacy_definition_candidate_apis_refuse_cross_profile_input():
+    inclusion_report, inclusion_args = inclusion_inputs()
+    definition_report, definition_args = inputs()
+    with pytest.raises(CorpusContractError):
+        adapter.adapt_inclusion_only_bytes_v2(definition_report, **definition_args)
+    with pytest.raises(CorpusContractError):
+        adapter.adapt_definition_only_bytes_v2(inclusion_report, **inclusion_args)
+
+    inclusion = adapter.adapt_inclusion_only_bytes_v2(inclusion_report, **inclusion_args)
+    definition = adapter.adapt_definition_only_bytes_v2(definition_report, **definition_args)
+    with pytest.raises(CorpusContractError):
+        adapter.validate_inclusion_only_candidate_v2(
+            definition, inclusion_report, **inclusion_args
+        )
+    with pytest.raises(CorpusContractError):
+        adapter.validate_definition_only_candidate_v2(
+            inclusion, definition_report, **definition_args
+        )

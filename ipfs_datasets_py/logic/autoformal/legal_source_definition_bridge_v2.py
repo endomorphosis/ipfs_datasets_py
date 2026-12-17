@@ -25,6 +25,8 @@ _CATEGORY_WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 _COMPOUND_OR_QUALIFIED = {
     "and", "or", "either", "nor", "not", "but", "if", "unless", "except",
     "when", "whenever", "provided", "subject", "who", "which", "that",
+    "without", "only", "solely", "before", "after", "until", "during", "upon",
+    "where", "while", "pending", "excluding",
 }
 PARENT_REQUEST_SCHEMA = "legal-parent-definition-request/v1"
 PARENT_SCHEMA = "legal-parent-definition-bridge/v1"

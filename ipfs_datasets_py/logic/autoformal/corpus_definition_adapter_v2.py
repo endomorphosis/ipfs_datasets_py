@@ -23,6 +23,8 @@ from .corpus_contracts import (
 from .corpus_graph import build_edge, build_graph_snapshot, build_node
 
 SCHEMA = "legal-corpus-v2-definition-candidate/v1"
+INCLUSION_SCHEMA = "legal-corpus-v2-inclusion-candidate/v1"
+INCLUSION_ASSERTION_SCHEMA = "legal-corpus-v2-inclusion-assertion/v1"
 PARENT_SCHEMA = "legal-corpus-parent-definition-candidate/v1"
 PARENT_SCOPE_SCHEMA = "legal-corpus-parent-definition-scope/v1"
 REQUEST_SCHEMA = "legal-corpus-v2-definition-request-custody/v1"
@@ -191,6 +193,30 @@ def adapt_definition_only_bytes_v2(
     large inputs must remain independently available for later replay/export.
     Per-record one-MiB bounds apply to the complete returned companion as well.
     """
+    return _adapt_official_definition_bytes(
+        report_raw, expected_report_sha256=expected_report_sha256,
+        request_raw=request_raw, expected_request_sha256=expected_request_sha256,
+        sampling_report=sampling_report, expected_sampling_report_sha256=expected_sampling_report_sha256,
+        raw_html=raw_html, descriptor=descriptor, expected_descriptor_sha256=expected_descriptor_sha256,
+        expected_raw_sha256=expected_raw_sha256, expected_raw_bytes=expected_raw_bytes,
+        view_limits=view_limits, sampling_limits=sampling_limits, limits=limits,
+        candidate_schema=SCHEMA,
+    )
+
+
+def adapt_inclusion_only_bytes_v2(report_raw, **validation_inputs):
+    """Replay the exact source-bound inclusion into a pending corpus candidate."""
+    return _adapt_official_definition_bytes(
+        report_raw, candidate_schema=INCLUSION_SCHEMA, **validation_inputs,
+    )
+
+
+def _adapt_official_definition_bytes(
+    report_raw, *, expected_report_sha256, request_raw, expected_request_sha256,
+    sampling_report, expected_sampling_report_sha256, raw_html, descriptor,
+    expected_descriptor_sha256, expected_raw_sha256, expected_raw_bytes,
+    candidate_schema, view_limits=None, sampling_limits=None, limits=None,
+):
     request = load_record_bytes(request_raw, expected_sha256=expected_request_sha256)
     report = load_record_bytes(report_raw, expected_sha256=expected_report_sha256)
     adapter_pins = producer_pins()
@@ -198,8 +224,10 @@ def adapt_definition_only_bytes_v2(
         raise CorpusContractError("V2 definition adapter owners changed since import")
     from . import legal_source_definition_bridge_v2 as owner
 
+    validate = (owner.validate_inclusion_v2 if candidate_schema == INCLUSION_SCHEMA
+                else owner.validate_definition_v2)
     try:
-        owner.validate_definition_v2(
+        validate(
             report,
             request,
             sampling_report=sampling_report,
@@ -227,15 +255,18 @@ def adapt_definition_only_bytes_v2(
 
     return _definition_candidate(request, report, request_raw=request_raw,
         expected_request_sha256=expected_request_sha256, expected_report_sha256=expected_report_sha256,
-        adapter_pins=adapter_pins, source_transport_pins={
+        adapter_pins=adapter_pins, candidate_schema=candidate_schema, source_transport_pins={
             "sampling_report_full_canonical_sha256": expected_sampling_report_sha256,
             "raw_sha256": expected_raw_sha256, "raw_bytes": expected_raw_bytes,
             "descriptor_full_canonical_sha256": expected_descriptor_sha256})
 
 
 def _definition_candidate(request, report, *, request_raw, expected_request_sha256,
-        expected_report_sha256, adapter_pins, source_transport_pins, is_parent=False):
+        expected_report_sha256, adapter_pins, source_transport_pins, candidate_schema=SCHEMA):
     """Common candidate envelopes; source profiles retain separate domains."""
+    is_parent = candidate_schema == PARENT_SCHEMA
+    is_inclusion = candidate_schema == INCLUSION_SCHEMA
+
     def seal(schema, **values):
         return _seal(schema.replace("legal-corpus-v2-", "legal-corpus-parent-")
                      if is_parent else schema, **values)
@@ -263,6 +294,16 @@ def _definition_candidate(request, report, *, request_raw, expected_request_sha2
     version, occurrences = report["source_version"], report["source_occurrences"]
     bindings = report["source_bindings"]
     by_role = {row["role"]: row["source_occurrence_cid"] for row in bindings}
+    formula = report["native_ast"]["formula"]
+    head_symbol = formula["left"]["name"]
+    if is_inclusion:
+        # The native implication orders the included class before the head.
+        role_symbols = {row["role"]: row["symbol"] for row in bindings}
+        head_symbol = role_symbols["definition_head"]
+        if (formula["operator"]["value"] != "→"
+                or formula["right"]["name"] != head_symbol
+                or formula["left"]["name"] != role_symbols["definition_body/0000"]):
+            raise CorpusContractError("inclusion implication differs from the bound head and included class")
     all_origins = [row["record_cid"] for row in occurrences]
     scope_origins = list(dict.fromkeys([
         by_role["source_field" if is_parent else "scope_block"], by_role["scope_literal"]]))
@@ -297,7 +338,7 @@ def _definition_candidate(request, report, *, request_raw, expected_request_sha2
         interpretation_cid=interpretation_cid,
     )
     definition = seal(
-        DEFINITION_SCHEMA,
+        INCLUSION_ASSERTION_SCHEMA if is_inclusion else DEFINITION_SCHEMA,
         profile=report["profile"],
         declaration=report["declaration"],
         native_ast=report["native_ast"],
@@ -322,7 +363,7 @@ def _definition_candidate(request, report, *, request_raw, expected_request_sha2
     term = seal(
         TERM_SCHEMA,
         kind="declared_unary_category",
-        symbol=report["native_ast"]["formula"]["left"]["name"],
+        symbol=head_symbol,
         source_literal=report["declaration"]["head"]["text"],
         arity=1,
         carrier="Entity",
@@ -379,14 +420,14 @@ def _definition_candidate(request, report, *, request_raw, expected_request_sha2
     ]
     graph = _graph(
         version, occurrences, report_record, scope, definition, ast, term, issues,
-        declared_scope_only=is_parent
+        declared_scope_only=is_parent or is_inclusion,
     )
     if producer_pins() != adapter_pins:
         raise CorpusContractError(
             "V2 definition adapter owners changed during preparation"
         )
     return seal(
-        SCHEMA,
+        SCHEMA if is_parent else candidate_schema,
         **({"parent_source_binding": report["parent_source_binding"],
             "contributor_completeness_verified": False} if is_parent else {}),
         profile=report["profile"],
@@ -430,12 +471,35 @@ def export_definition_only_candidate_v2(record, output_directory, **validation_i
     return write_graph_bundle(checked["graph"], output_directory)
 
 
+def validate_inclusion_only_candidate_v2(record, report_raw, **validation_inputs):
+    """Replay the inclusion report and every candidate record in its own domain."""
+    checked = validate_record(record, schema=INCLUSION_SCHEMA, fields=FIELDS)
+    expected = adapt_inclusion_only_bytes_v2(report_raw, **validation_inputs)
+    if checked != expected:
+        raise CorpusContractError(
+            "V2 inclusion candidate differs from independent authoritative regeneration"
+        )
+    return checked
+
+
+def export_inclusion_only_candidate_v2(record, output_directory, **validation_inputs):
+    """Replay the pending candidate before exporting its existing graph format."""
+    checked = validate_inclusion_only_candidate_v2(record, **validation_inputs)
+    from .corpus_graph_exchange import write_graph_bundle
+
+    return write_graph_bundle(checked["graph"], output_directory)
+
+
 __all__ = [
     "SCHEMA",
+    "INCLUSION_SCHEMA",
     "FALSE_FLAGS",
     "adapt_definition_only_bytes_v2",
     "validate_definition_only_candidate_v2",
     "export_definition_only_candidate_v2",
+    "adapt_inclusion_only_bytes_v2",
+    "validate_inclusion_only_candidate_v2",
+    "export_inclusion_only_candidate_v2",
     "producer_pins",
 ]
 
@@ -468,7 +532,7 @@ def adapt_parent_definition_only_bytes_v1(report_raw, *, expected_report_sha256,
         adapter_pins=adapter_pins, source_transport_pins={
             "parent_manifest_cid": expected_manifest_cid,
             "source_binding_sha256": report["parent_source_binding"]["source_binding_sha256"]},
-        is_parent=True)
+        candidate_schema=PARENT_SCHEMA)
 
 
 def validate_parent_definition_only_candidate_v1(record, report_raw, **validation_inputs):

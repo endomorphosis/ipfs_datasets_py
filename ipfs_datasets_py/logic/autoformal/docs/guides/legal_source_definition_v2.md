@@ -115,11 +115,21 @@ different profile.
 
 The compiler emits `forall x, member(x) → category(x)` with the member as
 antecedent. Other category members remain possible. The report has its own
-schema and replays through the inclusion validator. The equivalence-based
-definition graph, alias and reviewed-use routes retain their existing
-requirements. Symbol alignment across declarations and statutory applicability
-remain subject to independent review. The inclusion report carries zero
-training and gold masks.
+schema and replays through the inclusion validator.
+
+Use `corpus.adapt_inclusion_only_bytes_v2` with the original inclusion request,
+report and source inputs to prepare a pending graph candidate.
+`validate_inclusion_only_candidate_v2` regenerates the complete candidate
+from those inputs, and `export_inclusion_only_candidate_v2` writes the
+existing candidate graph format. The `DEFINES` edge points to the quoted
+category at the consequent of the implication. The companion retains the
+included class, directional AST, source occurrences and open contexts.
+
+The graph records the declared scope as evidence. Statutory applicability,
+symbol alignment, independent review, and actual definition uses still
+require their own inputs. The equivalence-based graph and alias routes
+retain their `means` profile, and inclusion stays outside training and
+evaluation gold.
 
 ## Occurrences, contexts and graph
 
