@@ -159,6 +159,20 @@ recovered the original component in a fresh process after fixture cleanup.
 The 20 obligations in that retained packet remain uncompiled. The fixture
 has no authority for training, corpus admission or publication.
 
+### Replay a signed physical project with conditional modal assumptions
+
+LIR-09, LIR-14 and LIR-21. [The physical receipt reader](guides/legal_corpus_definition_use_native_v2.md#signed-physical-applications-inside-a-permission)
+now requires explicit history for the modal profile. Both the planner
+and the receipt keep the all-time definition and pointwise congruence
+premises for a use under permission. The ordinary profile rejects
+three previously accepted claims of modal support.
+
+66 local software cases passed. These include the signed fictional
+norms, profile and history substitutions, the original unmodified
+nonmodal profiles and a synthetic build packet. The software replay
+gave no proof receipt, no live authentication and zero masks. Installed
+execution and legal review remain unqualified for this new path.
+
 ### Preserve the assumptions of a definition inside a permission
 
 LIR-09, LIR-14 and LIR-21. The V4 command, validator and project builder
