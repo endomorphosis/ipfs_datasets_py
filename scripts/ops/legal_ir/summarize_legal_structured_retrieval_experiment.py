@@ -31,7 +31,7 @@ def select_stage(stages):
     return sorted(stages, key=lambda row: (-row["tuning_exact"], row["new_optimizer_steps"]))[0]
 
 
-def verify_generation(payload, checkpoint_sha256, *, base_sha256=None):
+def verify_generation(payload, checkpoint_sha256, *, base_sha256=None, context_contract_sha256=None):
     require(payload["generation_inputs_contained_references"] is False, "generation received query targets")
     rows = []
     for report in payload["reports"]:
@@ -40,6 +40,9 @@ def verify_generation(payload, checkpoint_sha256, *, base_sha256=None):
         require(report["checkpoint_sha256"] == checkpoint_sha256, "generation checkpoint differs")
         if base_sha256 is not None:
             require(report["base_checkpoint_sha256"] == base_sha256, "inner checkpoint differs")
+        if context_contract_sha256 is not None:
+            require(report.get("context_contract_sha256") == context_contract_sha256,
+                    "generation checkpoint context contract differs")
         rows.extend(report["rows"])
     require(rows == payload["rows"], "generation wrapper rows differ")
 
@@ -155,7 +158,8 @@ def verify_completion(directory):
                     and training["continuation_optimizer_steps_total"] == stage["new_optimizer_steps"],
                     "stage training receipt differs")
             evaluation = read(verify_ref(observations[evaluation_path]))
-            verify_generation(evaluation["generation"], stage["checkpoint"]["sha256"], base_sha256=digest(base))
+            verify_generation(evaluation["generation"], stage["checkpoint"]["sha256"], base_sha256=digest(base),
+                              context_contract_sha256=checkpoint["context_contract_sha256"])
             measured = shared.evaluate(evaluation["generation"]["rows"], tuning_sources, tuning_refs, known_atoms)
             require(measured["count"] == stage["tuning_count"] == len(tuning_sources)
                     and measured["exact"] == evaluation["metrics"]["exact"] == stage["tuning_exact"],
@@ -172,11 +176,14 @@ def verify_completion(directory):
                 and selected["tuning_exact"] == item["selection_tuning_exact"], "selected stage violates tuning-only earlier-tie rule")
         stage_audit[name] = {"stages": stages, "selected_new_steps": item["selected_new_steps"],
                             "total_new_steps_trained": item["total_new_training_steps"], "tuning_selection_verified": True}
+        selected_checkpoint = children[item["selected_new_steps"]]
         model_refs[name] = {"checkpoint": item["checkpoint"],
-                            "base_sha256": digest(children[item["selected_new_steps"]]["base_checkpoint"]),
+                            "base_sha256": digest(selected_checkpoint["base_checkpoint"]),
+                            "context_contract_sha256": selected_checkpoint["context_contract_sha256"],
                             "treatment": {field: item[field] for field in treatment_fields}}
     for seed in plan["seeds"]:
         model_refs[f"parent_source-{seed}"] = {"checkpoint": plan["parents"][str(seed)], "base_sha256": None,
+            "context_contract_sha256": None,
             "treatment": {"arm": "parent_source", "seed": seed, "context_mode": "dense_joint", "latent_enabled": False}}
     models = {item["name"]: item for item in summary["runs"]}
     generations = {}
@@ -196,7 +203,8 @@ def verify_completion(directory):
         for panel in sorted(panels):
             payload = read(directory / name / (panel + "-generation.json"))
             require(digest(payload) == generation_freeze[name][panel], "frozen generation digest differs")
-            verify_generation(payload, reference["checkpoint"]["sha256"], base_sha256=reference["base_sha256"])
+            verify_generation(payload, reference["checkpoint"]["sha256"], base_sha256=reference["base_sha256"],
+                              context_contract_sha256=reference["context_contract_sha256"])
             generations[name][panel] = payload
     return summary, plan, corpus, frozen, generations, stage_audit, observer
 

@@ -132,8 +132,10 @@ def _saved_treatment_comparison(tmp_path, damage):
         path.write_text(json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True), encoding="utf-8")
         return {"path": str(path), "sha256": analysis.sha(path)}
 
-    def generation(checkpoint, *, base_sha256=None):
+    def generation(checkpoint, *, base_sha256=None, context_contract_sha256=None):
         inner = {"base_checkpoint_sha256": base_sha256} if base_sha256 is not None else {}
+        if context_contract_sha256 is not None:
+            inner["context_contract_sha256"] = context_contract_sha256
         return {"generation_inputs_contained_references": False, "rows": [prediction], "reports": [{
             "target_access": False, "teacher_forcing": False, "checkpoint_sha256": checkpoint["sha256"],
             "rows": [prediction], **inner,
@@ -153,8 +155,14 @@ def _saved_treatment_comparison(tmp_path, damage):
 
     def save_generation(name, item, inner, panels):
         generated[name] = {}
+        context_sha = analysis.digest(item["context_contract"]) if inner is not None else None
         for panel in panels:
-            payload = generation(item["checkpoint"], base_sha256=inner)
+            payload = generation(item["checkpoint"], base_sha256=inner, context_contract_sha256=context_sha)
+            if name == "profile_joint-1729" and panel == "challenge":
+                if damage == "final-context-mismatch":
+                    payload["reports"][0]["context_contract_sha256"] = "0" * 64
+                elif damage == "final-context-missing":
+                    del payload["reports"][0]["context_contract_sha256"]
             write(directory / name / (panel + "-generation.json"), payload)
             generated[name][panel] = analysis.digest(payload)
 
@@ -195,11 +203,17 @@ def _saved_treatment_comparison(tmp_path, damage):
                 ref = write(directory / name / f"checkpoint-{steps}.json", checkpoint)
                 children[steps] = checkpoint
                 stages.append({"new_optimizer_steps": steps, "checkpoint": ref, "tuning_exact": 0, "tuning_count": 1})
+                tuning_generation = generation(ref, base_sha256=analysis.digest(base),
+                    context_contract_sha256=checkpoint["context_contract_sha256"])
+                if name == "profile_joint-1729" and steps == 1:
+                    if damage == "stage-context-mismatch":
+                        tuning_generation["reports"][0]["context_contract_sha256"] = "0" * 64
+                    elif damage == "stage-context-missing":
+                        del tuning_generation["reports"][0]["context_contract_sha256"]
                 for label, payload in (
                     ("training", {"checkpoint_sha256": ref["sha256"], "optimizer_steps": 1,
                                   "continuation_optimizer_steps_total": steps}),
-                    ("tuning", {"generation": generation(ref, base_sha256=analysis.digest(base)),
-                                "metrics": {"exact": 0}}),
+                    ("tuning", {"generation": tuning_generation, "metrics": {"exact": 0}}),
                 ):
                     path = directory / name / f"{label}-{steps}.json"
                     observations[str(path)] = {
@@ -263,4 +277,14 @@ def test_completion_accepts_fixed_treatments_and_all_interventions(tmp_path):
 def test_completion_refuses_cross_arm_treatment_substitution(tmp_path, damage, message):
     directory = _saved_treatment_comparison(tmp_path, damage)
     with pytest.raises(ValueError, match=message):
+        analysis.verify_completion(directory)
+
+
+@pytest.mark.parametrize("damage", [
+    "stage-context-mismatch", "stage-context-missing", "final-context-mismatch", "final-context-missing",
+])
+def test_completion_requires_generation_receipts_to_bind_the_selected_checkpoint_context(tmp_path, damage):
+    directory = _saved_treatment_comparison(tmp_path, damage)
+
+    with pytest.raises(ValueError, match="generation checkpoint context contract differs"):
         analysis.verify_completion(directory)
