@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+`modal-chains` checked 33,707 hypotheses and 448 model rows. The
+partial union reaches 538,042 blocks, leaving 153,748 nonempty and
+872 blank outside. Keep the 24,743 gaps, actor parameters and local
+windows. The equal-act profiles are sensitivity checks. Follow
+[Adjacent modal clauses](guides/uscode_source_coordinates.md#adjacent-modal-clauses)
+to inspect their alternative proofs.
+
 [List relations](guides/uscode_source_coordinates.md#list-relations-and-shared-witnesses)
 add 33,288 positions. The union reaches 506,208 partially mapped
 blocks, leaving 185,582 nonempty ones untouched. The two distinguishing

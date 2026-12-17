@@ -5973,3 +5973,247 @@ def attachment_proofs(*,toolchain,template_sources):
     lines.append(code)
     lines.extend("#print axioms "+k for k in paths if k.startswith("USCodeAttachments."))
     return "\n".join(lines)+"\n",paths,records,controls
+
+
+# A second modal can constrain the first without being a second, freestanding norm.
+# Retain two coordinate controls and two readings in which position matters.
+_CHAIN_OPS=("both","either","inside","guardedBy")
+_CHAIN_NAMES=("CategoryMarker","AppliesMarker","Item0","Item1")
+
+
+def _chain_request(link,left,right):
+    from ..syntax_core import ast, signatures
+
+    require(link in _CHAIN_OPS and left in _MODAL_FORMS and right in _MODAL_FORMS,
+            "unknown modal chain")
+    if link in ("both","either"):
+        return _paired_request(_modal_product("and" if link=="both" else "or",left,right))
+    sort=signatures.LogicSort("Object")
+    def make(s):
+        return ast.mk_predicate("chain:"+s,s,[ast.mk_variable("var:"+s,"x",sort)])
+    def wrap(r,a,i):
+        label,negated,denied=_MODAL_FORMS[r]
+        if negated:
+            a=ast.mk_not("omit:"+i,a)
+        return _deontic(a,label,denied,i)
+    category,applicable,a,b=map(make,_CHAIN_NAMES)
+    second=wrap(right,b,"right")
+    live=ast.mk_and("chain:live",category,applicable)
+    if link=="inside":
+        # Omission takes scope over the composite argument, including its qualifier.
+        conclusion=wrap(left,ast.mk_and("chain:restricted",a,second),"left")
+    else:
+        live=ast.mk_and("chain:eligible",live,second)
+        conclusion=wrap(left,a,"left")
+    return _bearer_request(_CHAIN_NAMES,sort,ast.mk_implies("chain:rule",live,conclusion))
+
+
+def _chain_expected(frame,left,right):
+    """Independent reference from the two action extensions and operator tables."""
+    a=_joint_action(frame,left,"Item0")
+    b=_joint_action(frame,right,"Item1")
+    on=all([0,0] in frame["atoms"][k] for k in _CHAIN_NAMES[:2])
+    atom=frame["atoms"]["Item0"]
+    label,negated,denied=_MODAL_FORMS[left]
+    op,inner,outer=_MODAL_FORMS[right]
+    rhs=sum(1<<j for j in range(frame["worlds"]) if ([j,0] in frame["atoms"]["Item1"])!=inner)
+    selected=[(mask>>rhs & 1)!=outer for mask in frame["modal"][op]]
+    extension=sum(1<<j for j,x in enumerate(selected) if (([j,0] in atom and x)!=negated))
+    nested=((frame["modal"][label][0]>>extension & 1)!=denied)
+    return [on,on,on,on and b],[not on or v for v in (a and b,a or b,nested,not b or a)],[a,b]
+
+
+def _chain_models(records):
+    """Compare both denotations, holding the action assignments fixed across all four parses."""
+    result={}
+    candidates=list(_MODAL_FORMS)
+    require(len(records)==len(candidates)**2*len(_CHAIN_OPS),"missing chain formula")
+    for profile in ("shared","independent"):
+        rows,frames=[],[]
+        symbols={k:["Object"] for k in _CHAIN_NAMES}
+        for base in _joint_frames(profile):
+            names=("CategoryMarker","AppliesMarker","ConductMarker","ClauseMarker")
+            frame={**base,"atoms":{k:base["atoms"][v] for k,v in zip(_CHAIN_NAMES,names,strict=True)}}
+            model=_interpretation(frame,symbols,{"Object"},set("OPF"))
+            atoms=frame["atoms"]
+            trial=dict(case=frame["case"],same=atoms["Item0"]==atoms["Item1"],values=[],active=[],claims=[])
+            for a in candidates:
+                for b in candidates:
+                    active,values,claims=_chain_expected(frame,a,b)
+                    trial["claims"].append(claims)
+                    for kind,on,yes in zip(_CHAIN_OPS,active,values,strict=True):
+                        key=len(trial["active"])
+                        item=records[key]
+                        p=item["request"]["expression"]["root"]
+                        t=item["tdfol"]["native_ast"]
+                        before=_evaluate(p,model,projected=False,steps=[0])
+                        after=_evaluate(t,model,projected=True,steps=[0])
+                        require(item["key"]==[kind,a,b] and before==after and after[:2]==(yes,on),
+                                "changed modal chain semantics")
+                        trial["active"].append(on)
+                        trial["values"].append(yes)
+            frames.append(frame)
+            rows.append(trial)
+        result[profile]=dict(models=frames,observations=rows)
+    return result
+
+
+def _chain_diagnostics(groups):
+    """Exhaust the tested profiles. Preserve all denominators, witnesses and premise changes."""
+    out={}
+    width=len(_CHAIN_OPS)
+    for j,(left,right) in enumerate((a,b) for a in _MODAL_FORMS for b in _MODAL_FORMS):
+        report={}
+        k=slice(j*width,(j+1)*width)
+        for profile,group in groups.items():
+            for tied in (False,True):
+                rows=[]
+                counts=Counter()
+                witness={}
+                for row in group["observations"]:
+                    if tied and not row["same"]:
+                        continue
+                    rows.append(dict(case=row["case"],active=row["active"][k],values=row["values"][k]))
+                    if rows[-1]["active"][0]:
+                        code="".join(str(int(v)) for v in row["claims"][j])
+                        witness.setdefault(code,row["case"])
+                        counts[code]+=1
+                assumptions=("Two points with a shared nonempty ideal set." if profile=="shared" else
+                             "One point and independent deontic tables.")+(
+                             " The acts have identical extensions." if tied else " Different extensions allowed.")
+                table=_reading_cross(rows,list(_CHAIN_OPS),assumptions)
+                require(sum(counts.values())>0 and max(counts.values())>0 and table["frames"]==len(rows),
+                        "missing active observations")
+                # Check for inconsistent conjuncts only after verifying both can hold separately.
+                separate=all(any(code[i]=="1" for code in counts) for i in (0,1))
+                table.update(operands=dict(eligible=sum(counts.values()),counts=dict(counts),
+                    first=witness,each_possible=separate,both_possible="11" in counts,
+                    incompatible=separate and "11" not in counts),assumptions=assumptions)
+                report[profile+("/same" if tied else "/free")]=table
+        out[left+"/"+right]=report
+    return out
+
+
+_CHAIN_LEAN=r'''
+namespace USCodeModalChains
+open USCodeBody USCodeModal USCodeConjunctions USCodeLists LegalRelationalAstPreservation
+set_option autoImplicit false
+variable {E A : Type}
+
+def data : String := include_str "chains.tsv"
+
+def wrapped (i : Interpretation E A) (p : Nat → Prop) (t : Nat) : Reading → Prop
+  | .required => i.modal "deontic:O" [] none p t
+  | .allowed => i.modal "deontic:P" [] none p t
+  | .forbidden => i.modal "deontic:F" [] none p t
+  | .requiredOmission => i.modal "deontic:O" [] none (fun u => ¬ p u) t
+  | .allowedOmission => i.modal "deontic:P" [] none (fun u => ¬ p u) t
+  | .noPermission => ¬ i.modal "deontic:P" [] none p t
+  | .noDuty => ¬ i.modal "deontic:O" [] none p t
+
+theorem single (i : Interpretation E A) (x : E) (s : String) (t : Nat) (r : Reading) :
+    wrapped i (fun u => i.atom s [x] u) t r ↔ actionClaim i x t s r := by
+  cases r <;> exact Iff.rfl
+
+theorem underCondition {P Q G : Prop} (h : G → P ∧ Q) : (G ∧ Q → P) := fun x => (h x.1).1
+
+theorem addCondition {P Q G : Prop} (use : G ∧ Q → P) (h : G → Q) :
+    G → P ∧ Q := fun g => ⟨use ⟨g,h g⟩, h g⟩
+
+theorem missingCondition :
+    (True ∧ False → False) ∧ ¬ (True → False ∧ False) :=
+  ⟨fun g => g.2,fun h => (h True.intro).1⟩
+
+theorem commonConflict {i : Interpretation E A} {x : E} {t : Nat}
+    (eq : (fun u => i.atom "Item0" [x] u) = (fun u => i.atom "Item1" [x] u))
+    (yes : actionClaim i x t "Item0" .allowed)
+    (no : actionClaim i x t "Item1" .noPermission) : False :=
+  no (show i.modal "deontic:P" [] none (fun u => i.atom "Item1" [x] u) t from
+    Eq.mp (congrArg (fun p => i.modal "deontic:P" [] none p t) eq) yes)
+
+theorem separateModel :
+    (∃ n : Nat, n = 0 ∧ True) ∧ ¬ (∃ n : Nat, n = 0 ∧ False) :=
+  ⟨⟨0,rfl,True.intro⟩,fun h => h.elim fun _ v => v.2⟩
+
+-- The inner permission at the base point need not hold at a successor.
+def successor (p : Nat → Prop) (t : Nat) : Prop := p (t+1)
+def hereOrNext (p : Nat → Prop) (t : Nat) : Prop := p t ∨ p (t+1)
+
+theorem changingPermission :
+    (successor (fun _ => True) 0 ∧ hereOrNext (fun n => n=0) 0) ∧
+    ¬ successor (fun u => True ∧ hereOrNext (fun n => n=0) u) 0 :=
+  ⟨⟨True.intro,.inl rfl⟩,fun h => h.2.elim (fun a => Nat.noConfusion a) (fun b => Nat.noConfusion b)⟩
+
+theorem stationaryDuty {p q : Nat → Prop} {step : Nat → Nat → Prop} {t : Nat}
+    (existsPoint : ∃ u, step t u) (stable : ∀ u, step t u → (q u ↔ q t)) :
+    (∀ u, step t u → p u ∧ q u) ↔ (∀ u, step t u → p u) ∧ q t := by
+  constructor
+  · intro h
+    obtain ⟨v,hv⟩ := existsPoint
+    exact ⟨fun u hu => (h u hu).1,(stable v hv).mp (h v hv).2⟩
+  · exact fun h u hu => ⟨h.1 u hu,(stable u hu).mpr h.2⟩
+'''
+
+
+def _chain_meaning(i,instance,link,left,right):
+    a='actionClaim i x t "Item0" .'+left
+    b='actionClaim i x t "Item1" .'+right
+    guard='i.atom "CategoryMarker" [x] t ∧ i.atom "AppliesMarker" [x] t'
+    if link=="guardedBy":
+        guard="("+guard+") ∧ "+b
+        target=a
+    elif link=="inside":
+        target=('wrapped i (fun u => i.atom "Item0" [x] u ∧ '
+                  'actionClaim i x u "Item1" .'+right+') t .'+left)
+    else:
+        target=a+(" ∧ " if link=="both" else " ∨ ")+b
+    return f'''
+theorem scope{i} (i : Interpretation E A) (t : Nat) :
+    {instance}.formula_0 i t ↔
+    ∀ x, {guard} → {target} := Iff.rfl
+'''
+
+
+def modal_chain_proofs(parents,*,toolchain,template_sources):
+    """Attach two modal readings in four different ways using the same role assignments."""
+    import re
+    module="USCodeModalChains.lean"
+    records=[]
+    files=["import USCode\nimport USCodeAttachments\n"]
+    formulas=[]
+    paths={}
+    assertions=[]
+    identifiers=set()
+    for left in _MODAL_FORMS:
+        for right in _MODAL_FORMS:
+            for link in _CHAIN_OPS:
+                raw=_chain_request(link,left,right)
+                n=len(records)
+                program=(_modal_product("and" if link=="both" else "or",left,right)
+                         if link in ("both","either") else ("chain",2,link,left,right,""))
+                if program in parents:
+                    item=parents[program]
+                    require(item["program"]==list(program) and item["request_sha256"]==sha(raw)
+                            and item["request"]==json.loads(raw),"changed chain cache")
+                    item={**item,"cache_index":item["index"],"index":n}
+                else:
+                    code,checks,item=_list_formula(n,raw,program,toolchain,template_sources)
+                    require(len(checks)==7 and not set(checks)&paths.keys(),"lost chain proof")
+                    paths.update(dict.fromkeys(checks,module))
+                    files.append(code)
+                name=item["instance"]
+                require(re.fullmatch(r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}",name)
+                        and name not in identifiers,"invalid chain reference")
+                identifiers.add(name)
+                assertions.append(_chain_meaning(n,name,link,left,right))
+                formulas.append(f'("{link}/{left}/{right}", {name}.typedNativeAst)')
+                records.append({**item,"key":[link,left,right]})
+    body=_CHAIN_LEAN+"\n".join(assertions)
+    files.extend([body,"\ndef forms : Array (String × RelationalFOL) := #[\n  ",
+                  ",\n  ".join(formulas),"]\nend USCodeModalChains\n"])
+    for k in re.findall(r"^theorem (\w+)",body,re.M):
+        name="USCodeModalChains."+k
+        require(name not in paths,"chain theorem collision")
+        paths[name]=module
+        files.append("#print axioms "+name+"\n")
+    return "".join(files),paths,records

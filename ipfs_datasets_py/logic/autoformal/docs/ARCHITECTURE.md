@@ -2,6 +2,13 @@
 
 ## Alternative readings and proofs without review
 
+`modal_chain` keeps cues, action spans, bearer sites and uncertain
+boundaries. `modal_chain_proofs` shares earlier checks on coordination
+and adds nesting and activation. `local_modal_chains` checks the source
+against this table and reopens the compiled objects. Agreement on
+finite frames and a theorem assuming stable permission have different
+scopes. Never infer identity of acts from adjacent verbs.
+
 `list_relation` and `build_list_relations` preserve matrix, cue and
 ordered child slots. `attachment_proofs` compares the same typed
 relations in Lean and finite models. The uniqueness premise for

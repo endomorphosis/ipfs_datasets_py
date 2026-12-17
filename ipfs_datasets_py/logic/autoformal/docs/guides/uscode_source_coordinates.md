@@ -1854,6 +1854,58 @@ pass retains those gaps and checks 50,712 rows, comprising 72 models,
 were empty. The 33,288 new positions bring the partial union to
 506,208 of 692,662 blocks, leaving 185,582 nonempty and 872 blank.
 
+## Adjacent modal clauses
+
+```bash
+relations=("${definitions[@]}" --list-relations "$OUT/list-relations"
+           --list-relations-sha256 "$(file_pin "$OUT/list-relations/receipt.json")")
+"${usc[@]}" modal-chains "${relations[@]}" --out "$OUT/modal-chains"
+```
+
+With two modal verbs, compare four hypotheses. Let G mean that the
+common category and condition apply, A mean L(first act), and B mean
+R(second act). Inspect the anchors and possible L and R in
+`inventory.jsonl`. For each ordered choice, retain
+
+* G → A ∧ B and G → A ∨ B,
+* G → L(first act ∧ B), with omission inside L when applicable,
+* (G ∧ B) → A.
+
+The last hypothesis can hold without requiring B. Look at activation
+separately from truth. `diagnostics.json` compares pairs only where
+both are active. `frames.json` supplies the assignments and witness IDs.
+For an incompatibility, each operand needs its own positive example
+and the pair must lack a common one in that profile. The table varies
+acts freely or adds equal extensions. It compares shared stationary
+ideals over two points with independent O/P/F interpretations at one
+point. These contrasts also change the frame, so they do not isolate
+a single cause. No external review label enters the comparison.
+
+For a duty and a permission, ordinary conjunction and the nested reading
+differ on 0 of 48 active shared frames and 64 of 256 active independent
+frames with free acts. Lean checks that a nonempty successor set and a
+stable second condition suffice to move the condition out of a universal
+duty. `changingPermission` gives a counterexample when it changes.
+The 196 formal expressions reuse 74 previous entries. The typed
+deontic FOL and TDFOL inputs, direct interpretation and Lean replay
+agree on 448 frames. All 1,058 axiom reports were empty. The dispatch
+matched 34,155 rows including the 448 model checks.
+
+Of 58,450 parts considered, 24,743 remain open and 33,707 have hypotheses.
+Of the latter, 12,101 are singletons, 19,015 lack some bearer, 9,089
+include an uncertain intervening boundary and 4,316 have more than
+two cues. Counts overlap. The 27,843 adjacent windows yield 34,053
+ordered reading pairs and 136,212 expression references. With free
+acts each window admits a common positive case. Under equal extensions,
+some reading pair is incompatible in 3,272 windows on the shared profile
+and 879 on the independent one. Every reading pair is incompatible
+in 2,574 and 2 windows respectively. No adjacent act strings match
+exactly. These are applications of shared tables under hypothetical
+co-reference. Establishing the actual bearer, identity of acts, joint
+scope and applicability remains open. The partial union gains 31,834
+blocks and reaches 538,042 of 692,662 with 153,748 nonempty and 872
+blank blocks outside it.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

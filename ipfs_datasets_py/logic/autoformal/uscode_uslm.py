@@ -2754,3 +2754,160 @@ def list_relation(text,*,continuation):
     return dict(s,status="hypothesis",relation=name,matrix=[0,end_left],intervening=text[end_left:start],
                 shielded=[[p["char_start"],p["char_end"]] for p in protect],signals=signals,
                 assumptions=sorted(warnings))
+
+
+_CHAIN_STOP=re.compile(r"(?: ?(?:[—:.;,?!-]|[;,] (?:and|or|but)))$")
+_CHAIN_PIVOT=re.compile(
+    r"(?:[,;]? (?P<join>and|or|but)|[,;]? (?P<relative>which|who|that|as|whom|whose|where|when|if|unless)) $",re.I)
+_CHAIN_SUBJECT=re.compile(
+    r"(?:[,;] (?:and |but |or )?| (?:and|but|or|that|if|when|unless|as) )"
+    r"(?P<actor>(?:(?:a|an|the|any|each|such|that|this|no) [a-z]+(?:[- ][a-z]+){0,6}|"
+    r"it|they|he|she|we|you|i|congress)) $",re.ASCII|re.I)
+_CHAIN_PRESERVE=re.compile(r"\b(?:be (?:construed|interpreted|deemed|treated|regarded|considered|known)|"
+    r"take effect|apply|mean|have the meaning|include|consist of)\b",re.I)
+
+
+def _chain_cut(text,mask,lo,stop):
+    """Nominate the link before another cue. Preserve all unassigned intervening text."""
+    left=mask[lo:stop]
+    hit=_CHAIN_PIVOT.search(left)
+    if hit and hit[0]==text[lo+hit.start():stop] and hit.start()>0:
+        return lo+hit.start(),("coordination" if hit["join"] else "relative"),None
+    hit=next((h for h in re.finditer(r"(?=(?:"+_CHAIN_SUBJECT.pattern+r"))",left,_CHAIN_SUBJECT.flags)
+              if not re.search(r"\b(?:as|and|or|nor|that|but|which|if|when|unless|who|whom)\b",h["actor"],re.I)),None)
+    if hit and left[hit.start():]==text[lo+hit.start():stop] and hit.start()>0:
+        return lo+hit.start(),"resumed",[lo+hit.start("actor"),stop-1]
+    # A boundary between two verb phrases need not be recoverable. Do not
+    # convert all the material before the next modal into a clean verb phrase.
+    return stop-1,"unsplit",None
+
+
+def modal_chain(text,*,kind,flags,container,grouped):
+    """Analyze modal occurrences and adjacent scope choices, without asserting attachment.
+
+    Independent, embedded and conditional readings have different side conditions.
+    Unassigned actors stay parameters. Quoted words, dates and rule-of-construction
+    language cannot silently become commands to the persons mentioned.
+    """
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_routing as routing
+    from . import legal_relational_contrast as contrast
+
+    require(isinstance(text,str) and text.strip() and not re.search(r"[\0\r\n\t]",text)
+            and kind in ("s","f") and type(flags) is int and 0<=flags<1<<len(_BODY_FLAGS)
+            and type(grouped) is bool,"invalid chain input")
+    if not flat.MODAL.search(text):
+        return None
+    def gap(k):
+        return dict(status="open",gap=k)
+    if len(text.encode())>flat.MAX_SOURCE_BYTES:
+        return gap("oversize")
+    if flags & (8|16|128|256):
+        return gap("owner_or_boundary")
+    spans,issues=flat._protect(text)
+    if issues:
+        return gap("uncertain_literal")
+    mask=flat._mask(text,spans)
+    idioms=list(re.finditer(r"\bas the case may be\b",mask,re.I))
+    mask=re.sub(r"\bas the case may be\b",lambda h:" "*len(h[0]),mask,flags=re.I)
+    cues=list(flat.MODAL.finditer(mask))
+    if not cues:
+        return gap("protected")
+    if len(cues)>flat.MAX_NORMS:
+        return gap("too_many")
+    if any(h[0] not in _MODES or h[0]!=text[slice(*h.span())] for h in cues):
+        return gap("unknown_cue")
+    if routing._DEFINITION.search(text):
+        return gap("definition")
+    if routing._INTERPRETIVE.search(mask) or _META_CLAUSE.search(mask) or _REPORTED.match(mask) or _POSITION.match(mask):
+        return gap("construction_or_report")
+    if routing._APPLICABILITY.search(mask):
+        return gap("applicability")
+    if re.search(r"\b(?:nothing|nobody|neither|none)\b",mask[:cues[0].start()],re.I):
+        return gap("negative_header")
+    end=_CHAIN_STOP.search(text)
+    end=end.start() if end else len(text)
+    if end<=cues[-1].end():
+        return gap("no_final_payload")
+    if any((a and text[a-1]!=" ") or (text[b:b+1]!=" " and text[b:b+2]!=", ") for a,b in (h.span() for h in cues)):
+        return gap("cue_spacing")
+    positions={}
+    notes={"outer_attachment","applicable_source","bearer_mapping","conduct_mapping"}
+    if idioms:
+        notes.add("idiomatic_may")
+    if flat.QUALIFIER.search(mask):
+        notes.add("open_qualifier")
+    if flat.REFERENCE.search(mask):
+        notes.add("reference_scope")
+    if container!="content" or grouped or kind=="f":
+        notes.add("structural_completion")
+    if _PREFIX_CONDITION.match(mask):
+        notes.add("prefix_scope")
+    for j,name in enumerate(_BODY_FLAGS):
+        if flags>>j&1:
+            notes.add(name)
+    first=cues[0].start()
+    if not first:
+        if container not in ("chapeau","continuation","proviso") and not grouped and not flags&1:
+            return gap("unbound_bearer")
+        actor=None
+        notes.add("inherited_bearer")
+    else:
+        header=_modal_header(text,cues[:1],mask)
+        if "gap" in header:
+            return gap(header["gap"])
+        actor=header["bearer"]
+        if header["prefix"]:
+            notes.add("prefix_scope")
+        if re.search(r"\b(?:who|that|whose|if|as|where|which|whom|when)\b",mask[:first],re.I):
+            notes.add("restrictor_or_context")
+    prior=None
+    units=[]
+    for j,h in enumerate(cues):
+        k=str(j)
+        start=h.end()+1
+        if text[h.end()]==",":
+            start=h.end()
+            notes.add("intervening_parenthetical")
+        if j+1<len(cues):
+            stop,link,subsequent=_chain_cut(text,mask,start,cues[j+1].start())
+        else:
+            stop,link,subsequent=end,"final",None
+        if start>=stop or not re.search(r"\w",text[start:stop]):
+            return gap("missing_conduct")
+        if re.match(r"(?:not|never|nor)\b",mask[start:stop],re.I):
+            return gap("additional_negation")
+        if _CHAIN_PRESERVE.match(mask[start:stop]):
+            return gap("interpretive_payload")
+        if actor:
+            subject=text[slice(*actor)]
+            if subject.startswith("no ") and actor[0]:
+                subject="No "+subject[3:]
+            mode=cue_mode(subject,h[0])
+            if mode=="open" or (not mode.startswith("N") and _INNER_NEGATION.search(subject)):
+                return gap("polarity_unresolved")
+            positions["actor"+k]=actor
+        else:
+            mode=_MODES[h[0]]
+        positions["cue"+k]=list(h.span())
+        positions["action"+k]=[start,stop]
+        if link!="final":
+            if link=="unsplit":
+                notes.add("unsplit_intervening_text")
+            if link=="relative":
+                notes.add("dependent_clause")
+            if link=="resumed":
+                notes.add("changed_bearer_possible")
+            notes.update(("same_actor_required_for_comparison","scope_of_join"))
+            positions["bridge"+k]=[stop,cues[j+1].start()]
+        units.append(dict(mode=mode,choices=list(contrast._CUE_READINGS[mode]),boundary=link,
+            actor_site=("stated" if actor and prior!="coordination" else
+                        "shared" if actor else "parameter")))
+        if link!="coordination":
+            actor=subsequent
+        prior=link
+    if any(v["actor_site"]=="parameter" for v in units):
+        notes.add("unresolved_actor")
+    if len(cues)>2:
+        notes.add("not_a_full_parse")
+    return dict(status="hypothesis",positions=positions,units=units,
+          idioms=[list(h.span()) for h in idioms],shielded=[[q["char_start"],q["char_end"],q["kind"]] for q in spans],assumptions=sorted(notes))

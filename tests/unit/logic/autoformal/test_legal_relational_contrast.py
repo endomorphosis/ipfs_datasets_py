@@ -991,3 +991,35 @@ def test_two_objects_can_supply_separate_witnesses_without_a_shared_one():
     assert not any(r["meaning_selected"] or r["errors"] for r in reports.values())
     with pytest.raises(ValueError):
         c._attachment_request("missing")
+
+
+def test_inside_deontic_scope_is_not_a_second_matrix_claim():
+    # The second claim holds here, fails at the successor. The first requires
+    # performance there. Do not accidentally evaluate the inner claim at zero.
+    frame=dict(case="changed",worlds=2,at=0,domains={"Object":1},
+        atoms={"CategoryMarker":[[0,0]],"AppliesMarker":[[0,0]],"Item0":[[1,0]],"Item1":[[0,0]]},
+        modal={"O":[12,12],"P":[10,12],"F":[3,3]})
+    model=c._interpretation(frame,{k:["Object"] for k in frame["atoms"]},{"Object"},set("OPF"))
+    active,values,actions=c._chain_expected(frame,"required","allowed")
+    assert active==[True]*4 and values==[True,True,False,True] and all(actions)
+    for k,v in zip(c._CHAIN_OPS,values,strict=True):
+        req=c._chain_request(k,"required","allowed")
+        ast=json.loads(req)["expression"]["root"]
+        native=c.bridge.prepare_relational_norm_v1(req,expected_request_sha256=c.sha(req))["native_ast"]
+        assert c._evaluate(ast,model,projected=False,steps=[0])[:2]==(v,True)
+        assert c._evaluate(native,model,projected=True,steps=[0])[:2]==(v,True)
+    with pytest.raises(ValueError):
+        c._chain_request("outside","allowed","required")
+
+
+def test_chain_inactive_guard_and_synthetic_action_ties():
+    base={"CategoryMarker":[[0,0]],"AppliesMarker":[[0,0]],"Item0":[[0,0]],"Item1":[[0,0]]}
+    frame=dict(atoms=base,modal={"O":[2],"P":[2],"F":[1]},worlds=1)
+    active,values,claims=c._chain_expected(frame,"allowed","noPermission")
+    assert active==[True,True,True,False] and claims==[True,False]
+    assert values==[False,True,False,True]
+    frame["atoms"]["Item1"]=[]
+    assert c._chain_expected(frame,"allowed","noPermission")==([True]*4,[True]*4,[True,True])
+    frame["atoms"]["CategoryMarker"]=[]
+    active,values,_=c._chain_expected(frame,"allowed","noPermission")
+    assert not any(active) and all(values)

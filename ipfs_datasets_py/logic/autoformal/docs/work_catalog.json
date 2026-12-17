@@ -396,7 +396,9 @@
         "build_split_definitions",
         "local_split_definitions",
         "build_list_relations",
-        "local_list_relations"
+        "local_list_relations",
+        "build_modal_chains",
+        "local_modal_chains"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"
@@ -493,7 +495,8 @@
         "power_segment",
         "list_scope",
         "distributed_definition",
-        "list_relation"
+        "list_relation",
+        "modal_chain"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_uslm.py"
@@ -694,7 +697,8 @@
         "power_proofs",
         "list_scope_proofs",
         "shared_definition_proofs",
-        "attachment_proofs"
+        "attachment_proofs",
+        "modal_chain_proofs"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_legal_relational_contrast.py"

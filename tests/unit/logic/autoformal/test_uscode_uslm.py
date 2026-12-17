@@ -595,3 +595,49 @@ def test_relation_retains_the_full_introductory_text(s,relation,word):
 def test_dependent_clauses_leave_the_matrix_unresolved(s):
     h=u.list_relation(s,continuation=False)
     assert not h or h["status"]=="open"
+
+
+@pytest.mark.parametrize("text, modes, boundary, subject",[
+    ("The board shall send a letter, and may file a form.",["O","P"],"coordination","The board"),
+    ("The board may issue a permit that the bureau shall renew.",["P","O"],"resumed","the bureau"),
+    ("A notice shall list terms which may not change.",["O","PN"],"relative",None),
+    ("The café may serve food, but no member shall share a key.",["P","NShall"],"resumed","no member"),
+    ("The board shall pay, as the case may be, the tax.",["O"],"final","The board"),
+    ("A bureau shall, if requested, release the notice.",["O"],"final","A bureau"),
+    ("Before May 2, 2024, the court may issue “shall” instructions.",["P"],"final","the court"),
+    ("Each form shall show the date the court may close.",["O","P"],"unsplit",None),
+    ("The manager shall pay or may file and must send a receipt.",["O","P","O"],"coordination","The manager"),
+])
+def test_modal_chain_separates_surface_from_identity(text,modes,boundary,subject):
+    item=u.modal_chain(text,kind="s",flags=0,container="content",grouped=False)
+    assert item["status"]=="hypothesis"
+    assert [q["mode"] for q in item["units"]]==modes
+    assert item["units"][0]["boundary"]==boundary
+    positions=item["positions"]
+    if subject:
+        assert text[slice(*positions["actor"+str(len(modes)-1)])]==subject
+    else:
+        assert "actor1" not in positions and "unresolved_actor" in item["assumptions"]
+    for j in range(len(modes)-1):
+        assert positions[f"bridge{j}"]==[positions[f"action{j}"][1],positions[f"cue{j+1}"][0]]
+    if "as the case" in text:
+        assert len(item["idioms"])==1 and "idiomatic_may" in item["assumptions"]
+    if len(modes)>2:
+        assert "not_a_full_parse" in item["assumptions"]
+
+
+@pytest.mark.parametrize("text",["A “party may file” notice.","A clerk may not not send a letter.",
+    "shall send a letter.", "Nothing in this section shall be construed to permit action.",
+    "This section shall apply.", "The term “clerk” shall mean the officer.", "If a member shall—",
+    "A passenger shall file; May 1, 2024 is the date of “approval.", "No more than two may attend."])
+def test_modal_chain_keeps_open_sources(text):
+    row=u.modal_chain(text,kind="s",flags=0,container="content",grouped=False)
+    assert row["status"]=="open" and "units" not in row
+
+
+def test_inherited_modal_argument_remains_free():
+    t="shall send a signed copy; and"
+    entry=u.modal_chain(t,kind="f",flags=1,container="content",grouped=True)
+    assert entry["units"][0]["actor_site"]=="parameter" and "actor0" not in entry["positions"]
+    assert t[slice(*entry["positions"]["action0"])]=="send a signed copy"
+    assert u.modal_chain(t,kind="f",flags=16,container="content",grouped=True)["status"]=="open"

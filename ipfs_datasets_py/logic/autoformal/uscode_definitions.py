@@ -9925,3 +9925,298 @@ def local_list_relations(*,list_relations,list_relations_sha256,**local):
             and counts["uses"]==counts["block_uses"] and counts["observed_rows"]==record["dispatch"]["rows"]==
                 counts["uses"]+2*counts["hypothesis"]+counts["comparisons"],"changed list relations")
     return record,objects,exe
+
+
+_CHAIN_SCHEMA="legal-uslm-modal-chains/v1"
+
+
+def _chain_library(local,source):
+    """Reopen committed TDFOL/deontic-FOL and two-operand structures before extending them."""
+    from . import legal_relational_contrast as contrast
+    parents,template_sources,_=_list_parents(local)
+    for item in source.json("extensions","formulas.json"):
+        k=tuple(item["program"])
+        require(k not in parents or parents[k]["instance"]==item["instance"],"ambiguous pair cache")
+        parents[k]=item
+    single=source.json("unified","formulas.json")
+    require(set(single)==set(contrast._MODAL_FORMS) and all(
+        v["request_sha256"]==sha(contrast._modal_request(k)) for k,v in single.items()),
+        "unverified standalone readings")
+    code,checks,records=contrast.modal_chain_proofs(parents,toolchain=local["toolchain"],
+                                                    template_sources=template_sources)
+    models=contrast._chain_models(records)
+    details=contrast._chain_diagnostics(models)
+    return code,checks,records,models,details
+
+
+def _chain_observations(frames):
+    """Replay hypotheses from each stored AST, including root activation and separate action truth."""
+    for profile,report in frames.items():
+        for m,r in zip(report["models"],report["observations"],strict=True):
+            require(m["case"]==r["case"],"changed chain order")
+            bits="".join(str(int(x))+str(int(y)) for x,y in zip(r["active"],r["values"],strict=True))
+            atoms="".join(str(int(b)) for pair in r["claims"] for b in pair)
+            yield (_tsv("C",profile,r["case"],*_model_fields(m,2)[2:]),
+                   _tsv("C",profile,r["case"],int(r["same"]),bits,atoms))
+
+
+def _chain_binding(item,registry,diagnostics,counts):
+    from . import legal_relational_contrast as contrast
+
+    readings=item["units"]
+    s=item["excerpt"]["text"]
+    hypothesis=[]
+    params=[]
+    enroll=[]
+    details=[]
+    for j,q in enumerate(readings):
+        k=str(j)
+        stem=item["positions"]
+        left,right=stem.get("actor"+k,[0,0])
+        a,b=stem["cue"+k]
+        c,e=stem["action"+k]
+        word=s[a:b]
+        label=s[left:right] if right else ""
+        mode=u.cue_mode("No "+label[3:] if left and label.startswith("no ") else label,word)
+        require(word in u._MODES and mode==q["mode"] and list(contrast._CUE_READINGS[mode])==q["choices"]
+                and q["choices"] and b<=c<=b+1 and c<e and (b==c and s[b:b+2]==", " or
+                    b!=c and s[b:c]==" ") and right<=a and ((right>left)==(q["actor_site"]!="parameter")),
+                "unbound role in chain")
+        counts["readings"]+=len(q["choices"])
+        counts["modal_slots"]+=1
+        counts["actor:"+q["actor_site"]]+=1
+        counts["mode:"+q["mode"]]+=1
+        counts["boundary:"+q["boundary"]]+=1
+        params.append(",".join(map(str,(left,right,a,b,c,e))))
+        details.extend([mode,",".join(q["choices"])])
+        for tag in ("actor","cue","action"):
+            x=item["slots"].get(tag+k)
+            if not x:
+                require(tag=="actor" and q["actor_site"]=="parameter","lost role")
+                details.extend(["","",""])
+                continue
+            require(x==_span(s,*stem[tag+k]),"role not in modal source")
+            details.extend([x["utf8_start"],x["utf8_end"],x["text"]])
+        if j:
+            prev=readings[j-1]
+            gap=stem["bridge"+str(j-1)]
+            require(gap==[stem["action"+str(j-1)][1],a] and gap[0]<a,"unbound adjacent bridge")
+            keys=[l+"/"+r for l in prev["choices"] for r in q["choices"]]
+            options=[registry[op+"/"+name] for name in keys for op in contrast._CHAIN_OPS]
+            require(len(options)==len(set(options))==4*len(keys),"missing scope choice")
+            side=[str(j-1),str(j)]
+            bind={"CategoryMarker":[item["id"]+"/actor"+z for z in side],
+                  "AppliesMarker":item["id"]+"/assumptions"+str(j-1),
+                  "Item0":item["id"]+"/action"+side[0],"Item1":item["id"]+"/action"+side[1]}
+            row=dict(slots=bind,left=j-1,right=j,keys=keys,indices=options,
+                     shared_bearer_assumed=True,same_conduct_verified=False)
+            counts["adjacent"]+=1
+            counts["ordered_readings"]+=len(keys)
+            counts["compared_terms"]+=len(options)
+            counts["alternative_modal_meanings"]+=len(keys)>1
+            counts["equal_text"]+=s[c:e]==item["slots"]["action"+side[0]]["text"]
+            for context in diagnostics[keys[0]]:
+                controls=[diagnostics[key][context] for key in keys]
+                opp=[x["operands"]["incompatible"] for x in controls]
+                counts[context+":some_opposition"]+=any(opp)
+                counts[context+":all_opposed"]+=all(opp)
+                counts[context+":common_positive"]+=any(x["all_active_true"] for x in controls)
+                counts[context+":active_divergence"]+=any(
+                    y["both_active_separation_witnessed"] for x in controls for y in x["pairs"])
+                counts[context+":activation_changes"]+=any(
+                    y["activation_differs"] for x in controls for y in x["pairs"])
+            hypothesis.append(row)
+            enroll.append(",".join(map(str,options)))
+    item["windows"]=hypothesis
+    counts["unresolved_bearer"]+=any(q["actor_site"]=="parameter" for q in readings)
+    counts["unsplit"]+="unsplit_intervening_text" in item["assumptions"]
+    counts["long_chain"]+=len(readings)>2
+    counts["singleton"]+=len(readings)==1
+    counts["idioms"]+=len(item["idioms"])
+    return (_tsv("S",item["id"],*params),_tsv("S",item["id"],item["node"],item["owner"],
+            *item["position"],item["flags"],item["kind"],*details,";".join(enroll),s))
+
+
+def _chain_sweep(local,out):
+    from . import legal_relational_contrast as contrast
+
+    source=_modal_sources(local)
+    code,checks,records,models,controls=_chain_library(local,source)
+    registry={"/".join(r["key"]):r["index"] for r in records}
+    require(list(registry.values())==list(range(len(records))),"modal chain order")
+    data,answers=bytearray(),bytearray()
+    counts,added=Counter(),Counter()
+    for x,y in _chain_observations(models):
+        data.extend(x)
+        answers.extend(y)
+        counts["frames"]+=1
+    with (out/"inventory.jsonl").open("xb") as ledger:
+        for ctx,link,part,tag in _remaining_parts(local,source,counts,after="list_relations"):
+            selected=u.modal_chain("".join(part[8:11]),kind=part[7],flags=part[6],
+                                   container=ctx.row["container"],grouped=bool(tag))
+            if not selected:
+                continue
+            item=_part_reading(ctx,link,part,tag,selected)
+            counts["enrolled"]+=1
+            counts[item["status"]]+=1
+            if "gap" in item:
+                counts["gap:"+item["gap"]]+=1
+            else:
+                (a,b)=_chain_binding(item,registry,controls,counts)
+                data.extend(a)
+                answers.extend(b)
+                added[item["member"],item["block"]]+=1
+                counts["kind:"+item["kind"]]+=1
+                counts["container:"+item["container"]]+=1
+            ledger.write(wire(item))
+    counts.update(formulas=len(records),reused=sum("cache_index" in r for r in records),
+                  observed_rows=answers.count(b"\n"),mapped_blocks=len(added))
+    require(counts["enrolled"]==counts["hypothesis"]+counts["open"] and
+            counts["adjacent"]+counts["hypothesis"]==counts["modal_slots"] and
+            counts["adjacent"]>0 and counts["hypothesis"]+counts["frames"]==counts["observed_rows"],
+            "incomplete modal chain sweep")
+    with (out/"blocks.tsv").open("xb") as f:
+        f.writelines(_construction_blocks(local["list_relations"],source.header("list_relations"),added,counts))
+    files={name:file_sha(out/name) for name in ("blocks.tsv","inventory.jsonl")}
+    for n,v in (("chains.tsv",data),("frames.json",wire(models)),("diagnostics.json",wire(controls)),
+                ("formulas.json",wire(records))):
+        (out/n).write_bytes(v)
+        files[n]=sha(v)
+    return code,checks,files,bytes(data),bytes(answers),counts
+
+
+def _chain_readback():
+    pre=_CONJUNCTION_READBACK.split("def numberOf")[0].replace("import USCodeConjunctions",
+                                                               "import USCodeModalChains")
+    pre+="def role "+_LIST_READBACK.split("def role ")[1].split("def connective")[0]
+    return pre+r'''
+def compareChains (row : List String) : Option String := do
+  let [profile,key,cat,live,act,o,p,f,items] := row | none
+  let [b,v] ← (cat++live).toList.mapM binary | none
+  let [x,y] ← (items.splitOn ",").mapM itemPair | none
+  let frame : Frame := ⟨b,v,(false,false), ← itemPair act, ← tableOf o, ← tableOf p, ← tableOf f⟩
+  let facts : Facts := ⟨frame,false,false,fun k => if k=="Item0" then x else y⟩
+  let mut values := ""
+  let mut claims := ""
+  for (label,t) in USCodeModalChains.forms do
+    values := values ++ encodeBit (active facts t) ++ encodeBit (evaluate facts t 0)
+    if label.startsWith "both/" then
+      let .universal _ (.implication _ (.conjunction l r)) := t | none
+      claims := claims ++ encodeBit (evaluate facts l 0) ++ encodeBit (evaluate facts r 0)
+  return String.intercalate "\t" ["C",profile,key,encodeBit (x==y),values,claims]
+
+def labels : Array String := USCodeModalChains.forms.map Prod.fst
+
+def parseSites (key : String) (p : Part) (fields : List String) : Option String := do
+  let kind ← match p.form with
+    | .sentence _ | .candidate _ _ _ _ => some "s"
+    | .fragment _ => some "f"
+    | _ => none
+  let s := p.form.source
+  let mut roles := ["S",key,toString p.node,toString p.owner,toString p.charPos,toString p.bytePos,
+                    toString p.flags,kind]
+  let mut last := []
+  let mut endPos := 0
+  let mut sels := []
+  guard (!fields.isEmpty && fields.length ≤ 8)
+  for item in fields do
+    let [a,b,j,k,c,d] ← (item.splitOn ",").mapM String.toNat? | none
+    guard (b ≤ j && j < k && k ≤ c && c < d && d ≤ s.length &&
+           ((k == c && sliceRole s c (c+2) == ", ") || (k+1==c && sliceRole s k c==" ")))
+    guard ((j == 0 || sliceRole s (j-1) j == " ") && (last.isEmpty || endPos < j))
+    let actor := sliceRole s a b
+    guard ((a==0 && b==0) || (a < b && !actor.isEmpty))
+    let cue := sliceRole s j k
+    let (m,code) ← decodeMode (if a==0 then actor else cleanSubject actor) cue
+    let opt := (alternatives m).map readingName
+    guard (!opt.isEmpty)
+    roles := roles ++ [code,String.intercalate "," opt] ++
+            (if b==0 then ["","",""] else role s a b) ++ role s j k ++ role s c d
+    if !last.isEmpty then
+      let mut ids := []
+      for left in last do
+        for right in opt do
+          for op in ["both","either","inside","guardedBy"] do
+            let i ← labels.idxOf? (op++"/"++left++"/"++right)
+            ids := toString i :: ids
+      sels := String.intercalate "," ids.reverse :: sels
+    last := opt
+    endPos := d
+  return String.intercalate "\t" (roles ++ [String.intercalate ";" sels.reverse,s])
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut targets : Std.HashMap String (List String) := {}
+    for line in USCodeModalChains.data.toSlice.split '\n' do
+      if line.isEmpty then continue
+      match line.toString.splitOn "\t" with
+      | "C" :: rest =>
+        let some ans := compareChains rest | throw (IO.userError "invalid modal assignments")
+        h.putStrLn ans
+      | "S" :: key :: rest =>
+        if targets.contains key then throw (IO.userError "duplicate modal chain")
+        targets := targets.insert key rest
+      | _ => throw (IO.userError "unexpected observation")
+    let required := targets
+    let mut total := 0
+    for book in books do
+      total ← book.foldM total fun n p _ => do
+        let key := s!"{book.member}:{p.block}:{p.offset}"
+        let some fields := required[key]? | return n
+        let some answer := parseSites key p fields | throw (IO.userError ("modal chain mismatch "++key))
+        h.putStrLn answer
+        return n+1
+      IO.println book.member
+    unless total == required.size do throw (IO.userError "missing modal chain")
+'''
+
+
+def build_modal_chains(*,out,**local):
+    """Check modal scope at adjacent cues and retain unresolved bearer and force choices."""
+    from . import legal_relational_contrast as contrast, legal_family_routes as routes
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_routing as routing
+
+    parent,objects,exe=local_list_relations(**local)
+    out.mkdir(parents=True,exist_ok=False)
+    code,checks,files,data,expected,counts=_chain_sweep(local,out)
+    imported=_import_local({**objects,"chains.tsv":data},code,checks,executable=exe,
+                           binaries=parent["binaries"],module="USCodeModalChains",out=out)
+    replay=(_compiled_replay(objects,receipt=imported,script_source=_chain_readback(),expected=expected,
+                    out=out,executable=exe) if imported["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    result={"schema":_CHAIN_SCHEMA,**_tree_pins(local),**_LIMITS,**imported,
+        "counts":counts,"objects":len(objects),"files":files,"imports_include_data":True,
+        "source_archive":parent["source_archive"],"producer":file_sha(Path(__file__)),
+        "producers":{m.__name__:file_sha(Path(m.__file__)) for m in (u,contrast,routes,flat,routing)},
+        "scope":"Adjacent modal alternatives with a hypothetical common bearer and applicability. "
+                "One point with independent O/P/F tables or two points with shared stationary ideals. "
+                "Testing the same act extension adds an assumption. Longer chains have local windows only. "
+                "Cues, boundary and actor suggestions remain conditional.",
+        "independent_review_required":False,"whole_parse_verified":False,"force_selected":False,
+        "import_passed":imported["passed"],"dispatch":replay,
+        "passed":imported["passed"] and replay["passed"] and replay["rows"]==counts["observed_rows"]}
+    (out/"receipt.json").write_bytes(wire(result))
+    return result
+
+
+def local_modal_chains(*,modal_chains,modal_chains_sha256,**local):
+    parent,objects,exe=local_list_relations(**local)
+    record=_checked_capture(modal_chains,modal_chains_sha256,
+        parent={**_tree_pins(local),"source_archive":parent["source_archive"]},
+        schema=_CHAIN_SCHEMA,module="USCodeModalChains",binaries=parent["binaries"],inputs=objects)
+    counts=record["counts"]
+    code,checks,records,models,controls=_chain_library(local,_modal_sources(local))
+    require(record["source_sha256"]==sha(code.encode()) and record["theorems_sha256"]==sha(wire(checks))
+            and record["dispatch"]["source_sha256"]==sha(_chain_readback().encode())
+            and all(record["files"][k+".json"]==sha(wire(v)) for k,v in
+                    (("frames",models),("formulas",records),("diagnostics",controls)))
+            and counts["enrolled"]==counts["hypothesis"]+counts["open"]
+            and counts["uses"]==counts["hypothesis"]==counts["modal_slots"]-counts["adjacent"]
+            and counts["mapped_blocks"]==counts["gained"] and counts["compared_terms"]==4*counts["ordered_readings"]
+            and counts["previous_blocks"]==parent["counts"]["attached_blocks"]
+            and counts["remaining_blocks"]==parent["counts"]["untouched_nonempty"]
+            and counts["untouched_nonempty"]==counts["remaining_blocks"]-counts["gained"]
+            and counts["observed_rows"]==record["dispatch"]["rows"]==counts["hypothesis"]+counts["frames"]
+            and not any(record[k] for k in ("independent_review_required","whole_parse_verified","force_selected")),
+            "changed modal chain inventory")
+    return record,objects,exe

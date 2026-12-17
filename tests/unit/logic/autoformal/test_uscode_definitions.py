@@ -1242,3 +1242,24 @@ def test_attachment_probe_keeps_the_two_denominators():
     assert len(list(d._attached_observations(controls)))==72
     with pytest.raises(ValueError):
         d._attachment_reader({})
+
+
+def test_chain_windows_are_alternatives_without_answers_in_the_replay_input():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    text="The café shall notify members, and may not close."
+    r=u.modal_chain(text,kind="s",flags=0,container="content",grouped=False)
+    r.update(id="usc01.xml:22:0",node=17,owner=12,position=[245,258],flags=0,kind="s",
+             excerpt=d._span(text,0,len(text)),slots={k:d._span(text,*pos) for k,pos in r["positions"].items()})
+    keys=["required/"+b for b in c._CUE_READINGS["PN"]]
+    ids={op+"/"+key:i*4+j for i,key in enumerate(keys) for j,op in enumerate(c._CHAIN_OPS)}
+    counts=Counter()
+    line,response=d._chain_binding(r,ids,dict.fromkeys(keys,{}),counts)
+    assert len(r["windows"])==1 and r["windows"][0]["indices"]==list(range(12))
+    assert counts["ordered_readings"]==3 and counts["compared_terms"]==12
+    assert b"shall" not in line and b"required" not in line and b"noPermission" in response
+    assert text.encode() in response and b"\tThe caf" not in line
+    assert "USCodeModalChains.forms" in d._chain_readback()
+    bad=deepcopy(r)
+    bad["slots"]["action1"]["text"]="changed"
+    with pytest.raises(ValueError):
+        d._chain_binding(bad,ids,dict.fromkeys(keys,{}),Counter())

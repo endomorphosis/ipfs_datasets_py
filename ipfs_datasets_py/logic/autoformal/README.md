@@ -6,6 +6,11 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+For [adjacent verbs](docs/guides/uscode_source_coordinates.md#adjacent-modal-clauses),
+compare joint duties, alternatives, nested readings and activation
+under explicit assumptions. Lean checked 34,155 rows. A change of
+assumptions can remove a conflict without changing the words.
+
 [List relations](docs/guides/uscode_source_coordinates.md#list-relations-and-shared-witnesses)
 compare one shared witness with separate witnesses. See the two
 counterexamples and the extra assumption that makes the proofs agree.
