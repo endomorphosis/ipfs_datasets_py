@@ -9238,3 +9238,8 @@ selected obligation and, when selected, its exact formula. Matching
 failures still supply negative evidence when the receipt records the
 attempt and its ID. Independent receipt authentication and statutory
 review remain separate.
+
+A nonempty Hammer reconstruction receipt ID identifies one canonical
+receipt. Validation accepts exact repeats and refuses differing records
+under the same ID in either order. Proof interchange preserves the
+original evidence alongside the validation error.

@@ -1106,7 +1106,7 @@ def _validate_cross_references(
     translations: dict[str, HammerTranslationRecord] = {}
     ambiguous_translation_ids: set[str] = set()
     guidance_ids = {artifact.guidance_id for artifact in value.hammer_guidance_artifacts}
-    receipt_ids = {receipt.receipt_id for receipt in value.reconstruction_receipts}
+    receipts_by_id: dict[str, HammerReconstructionReceipt] = {}
     binding_obligation_ids = {binding.obligation_id for binding in value.evidence_bindings}
     for obligation_id in obligation_ids - binding_obligation_ids:
         diagnostics.append(
@@ -1148,6 +1148,21 @@ def _validate_cross_references(
                 )
             )
     for index, receipt in enumerate(value.reconstruction_receipts):
+        first_receipt = receipts_by_id.setdefault(receipt.receipt_id, receipt)
+        if (
+            receipt.receipt_id
+            and first_receipt is not receipt
+            and _stable_json(first_receipt) != _stable_json(receipt)
+        ):
+            diagnostics.append(
+                _diagnostic(
+                    "conflicting_reconstruction_receipt_id",
+                    "One Hammer reconstruction receipt ID identifies different receipt records.",
+                    f"reconstruction_receipts.{index}.receipt_id",
+                    obligation_id=receipt.obligation_id,
+                    evidence_id=receipt.receipt_id,
+                )
+            )
         obligation = obligations.get(receipt.obligation_id)
         if receipt.obligation_id and obligation is None:
             diagnostics.append(
@@ -1268,7 +1283,7 @@ def _validate_cross_references(
                     )
                 )
         for receipt_id in binding.receipt_ids:
-            if receipt_id not in receipt_ids:
+            if receipt_id not in receipts_by_id:
                 diagnostics.append(
                     _diagnostic(
                         "stale_evidence_binding",

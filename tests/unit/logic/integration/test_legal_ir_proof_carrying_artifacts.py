@@ -563,6 +563,51 @@ def test_strict_native_policy_requires_one_complete_receipt(order: str) -> None:
     assert validate_legal_ir_proof_carrying_artifact(corroborated.to_dict()).valid
 
 
+@pytest.mark.parametrize("consumer", ["validate", "proof-export"])
+@pytest.mark.parametrize(
+    ("variant", "expected_diagnostic"),
+    [
+        ("identical-repeat", None),
+        ("conflict-first", "conflicting_reconstruction_receipt_id"),
+        ("conflict-last", "conflicting_reconstruction_receipt_id"),
+        ("split-distinct", "trusted_native_receipt_missing"),
+        ("corroborated-distinct", None),
+    ],
+)
+def test_reconstruction_receipt_id_identifies_one_record(
+    consumer: str, variant: str, expected_diagnostic: str | None
+) -> None:
+    trusted = _receipt()
+    untrusted = dict(
+        trusted,
+        trusted=False,
+        trust_status="untrusted",
+        trust_reason="upstream_trust_revoked",
+    )
+    split = _split_native_receipts()
+    receipts = {
+        "identical-repeat": (trusted, dict(reversed(tuple(trusted.items())))),
+        "conflict-first": (untrusted, trusted),
+        "conflict-last": (trusted, untrusted),
+        "split-distinct": split,
+        "corroborated-distinct": (*split, trusted),
+    }[variant]
+    artifact = _artifact_with_receipts(*receipts)
+
+    if consumer == "validate":
+        result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).to_dict()
+    else:
+        exported = export_legal_ir_interchange(artifact.canonical_json(), "proof")
+        result = exported.payload["evidence"]["validation"]
+
+    assert result["valid"] is (expected_diagnostic is None)
+    codes = {item["code"] for item in result["diagnostics"]}
+    if expected_diagnostic:
+        assert expected_diagnostic in codes
+    if not variant.startswith("conflict-"):
+        assert "conflicting_reconstruction_receipt_id" not in codes
+
+
 @pytest.mark.parametrize("input_kind", ["typed", "mapping", "serialized"])
 @pytest.mark.parametrize("complete", [False, True], ids=["split", "corroborated"])
 def test_proof_interchange_reports_the_carried_verification_policy(input_kind: str, complete: bool) -> None:
