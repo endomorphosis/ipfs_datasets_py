@@ -1109,10 +1109,18 @@ class ResourceLease:
 
     child = acquire_child
 
+    def stop_auto_renewal(self) -> None:
+        """Signal this lease's local heartbeat to stop after any current renewal.
+
+        This idempotent signal performs no scheduler I/O. It neither releases
+        capacity nor acknowledges that the work has stopped.
+        """
+        self._stop_heartbeat.set()
+
     def release(self) -> bool:
         if self._released:
             return False
-        self._stop_heartbeat.set()
+        self.stop_auto_renewal()
         released = self._scheduler.release(self.lease_id, self.lease_key)
         self._released = True
         return released
@@ -1153,11 +1161,19 @@ def _path_lock(path: Path) -> threading.RLock:
 
 
 class GlobalResourceScheduler:
-    """One process-safe scheduler shared by all host-local runtime lanes."""
+    """One process-safe scheduler shared by all host-local runtime lanes.
+
+    Host-derived defaults may initialize a pool or reopen a matching one.
+    Replacing an idle policy requires an explicit config. Pass
+    allow_idle_reconfigure=False to require a match even with a config.
+    """
 
     def __init__(
         self, config: Optional[ResourceSchedulerConfig] = None, *, cached_poll_state: bool = True,
+        allow_idle_reconfigure: bool = True,
     ) -> None:
+        if type(allow_idle_reconfigure) is not bool:
+            raise ResourceConfigurationError("allow_idle_reconfigure must be a bool")
         if type(cached_poll_state) is not bool:
             raise ResourceConfigurationError("cached_poll_state must be a bool")
         self._cached_poll_state = cached_poll_state
@@ -1171,7 +1187,9 @@ class GlobalResourceScheduler:
         self._thread_lock = _path_lock(self.state_path)
         # Validate or initialise eagerly so configuration mistakes fail before
         # a worker enters a long wait.
-        with self._locked_state(allow_reconfigure=True):
+        # A child can see a smaller CPU affinity than its parent. Do not
+        # replace shared policy and history based on that local observation.
+        with self._locked_state(allow_reconfigure=config is not None and allow_idle_reconfigure):
             pass
 
     def _new_state(self) -> Dict[str, Any]:
@@ -2207,12 +2225,6 @@ class GlobalResourceScheduler:
                 raise ResourceUnavailableError(
                     "unified memory request exceeds configured unified-memory capacity"
                 )
-            with self._locked_state(persist=False) as capacity_state:
-                child_capacity = self._effective_child_process_capacity(capacity_state)
-            if child_process_slots > child_capacity:
-                raise ResourceUnavailableError(
-                    "child-process request exceeds configured process capacity"
-                )
 
         pid = int(owner_pid if owner_pid is not None else os.getpid())
         birth_marker = _owner_birth_marker(pid)
@@ -2238,6 +2250,14 @@ class GlobalResourceScheduler:
                     if operation_deadline is not None:
                         _check_resource_operation_deadline()
                         now_wall, now_mono = time.time(), time.monotonic()
+                    # Check the effective root limit under the admission lock.
+                    # A separate initial read can time out before this attempt
+                    # has a waiter identity for stopped cleanup.
+                    if (not parent_id and waiter_id not in state["waiters"]
+                            and child_process_slots > self._effective_child_process_capacity(state)):
+                        raise ResourceUnavailableError(
+                            "child-process request exceeds configured process capacity"
+                        )
                     self._recover_stale_locked(state, now_wall)
                     if waiter_id not in state["waiters"]:
                         if (self.config.max_waiting_requests is not None
@@ -2448,7 +2468,7 @@ class GlobalResourceScheduler:
         error.resource_admission_granted_record = deepcopy(granted_record)
         error.resource_admission_owned_lease = owned_lease
         if owned_lease is not None:
-            owned_lease._stop_heartbeat.set()
+            owned_lease.stop_auto_renewal()
         try:
             with resource_cleanup_deadline(native_deadline_monotonic=deadline.native_deadline_monotonic):
                 with self._locked_state() as state:
@@ -2987,7 +3007,7 @@ def get_global_resource_scheduler(
     with _GLOBAL_SCHEDULERS_LOCK:
         scheduler = _GLOBAL_SCHEDULERS.get(key)
         if scheduler is None:
-            scheduler = GlobalResourceScheduler(effective)
+            scheduler = GlobalResourceScheduler(effective, allow_idle_reconfigure=config is not None)
             _GLOBAL_SCHEDULERS[key] = scheduler
         elif scheduler.config.persisted_dict() != effective.persisted_dict():
             raise ResourceConfigurationError(

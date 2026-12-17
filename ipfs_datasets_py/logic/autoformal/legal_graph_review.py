@@ -229,6 +229,63 @@ def _trust(registry, policy, expected_registry_sha256, expected_policy_sha256, *
     return keys, revoked
 
 
+def _current_trust_veto(original_registry, original_policy, original_registry_sha256, reviews, trust, *,
+                        evaluation_text, action, audience, allow_original_registry=True):
+    """Apply a separately pinned trust observation to previously verified claims."""
+    trust_fields = {"registry", "policy", "expected_registry_sha256", "expected_policy_sha256"}
+    _closed(trust, trust_fields, "current endpoint trust")
+    registry_pin, policy_pin = trust["expected_registry_sha256"], trust["expected_policy_sha256"]
+    current_registry, current_policy = trust["registry"], trust["policy"]
+    keys, revoked = _trust(current_registry, current_policy, registry_pin, policy_pin,
+                           action=action, audience=audience)
+    require(current_registry["process_id"] == original_registry["process_id"]
+          and current_registry["mode"] == original_registry["mode"]
+          and current_policy["policy_id"] == original_policy["policy_id"],
+          "current endpoint trust process, mode or policy identity differs")
+    generations = ("generation", "revocation_generation")
+    require(all(current_registry[k] >= original_registry[k] for k in generations)
+          and (any(current_registry[k] > original_registry[k] for k in generations)
+               or (allow_original_registry and registry_pin == original_registry_sha256)),
+          "current endpoint trust registry is not a comparable generation")
+
+    evaluation = _time(evaluation_text)
+    reasons = set()
+    for name, value in (("registry", current_registry), ("policy", current_policy)):
+        start, end = _interval(value)
+        if not start <= evaluation < end:
+            reasons.add("current_trust_" + name + "_not_current")
+
+    original_keys = {key["key_id"]: key for key in original_registry["keys"]}
+    for review in reviews:
+        key = keys.get(review["key_id"])
+        issued = _time(review["issued_at_utc"])
+        if (evaluation - issued).total_seconds() > current_policy["max_review_age_seconds"]:
+            reasons.add("current_trust_review_age_exceeded")
+        if key is None:
+            reasons.add("current_trust_key_missing")
+            continue
+        original_key = original_keys.get(review["key_id"])
+        if original_key is None or any(key[field] != original_key[field]
+                for field in ("principal_id", "signer_did", "public_key_hex")):
+            reasons.add("current_trust_key_identity_differs")
+        if review["role"] not in key["roles"]:
+            reasons.add("current_trust_review_role_withdrawn")
+        if review["subject"]["scope_id"] not in key["scope_ids"]:
+            reasons.add("current_trust_review_scope_withdrawn")
+        start, end = _interval(key)
+        if not start <= evaluation < end:
+            reasons.add("current_trust_key_not_current")
+        if key["revoked_at_utc"] is not None and _time(key["revoked_at_utc"]) <= evaluation:
+            reasons.add("current_trust_key_revoked")
+        principal_revocation = revoked.get(review["principal_id"])
+        if principal_revocation is not None and _time(principal_revocation) <= evaluation:
+            reasons.add("current_trust_principal_revoked")
+
+    return {"input_sha256": digest(trust), "registry_sha256": registry_pin,
+            "policy_sha256": policy_pin, "evaluation_time_utc": evaluation_text,
+            "blockers": sorted(reasons), "registry_freshness_authenticated": False}
+
+
 def _verify_signature(review, key):
     """Use the existing Profile G signing CID and detached EdDSA verifier."""
     try:

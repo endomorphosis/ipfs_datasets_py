@@ -11,7 +11,12 @@ import hashlib
 import json
 import re
 
-from .canonical_source_guards import _quoted_mask, analyze_canonical_source
+from .canonical_source_guards import (
+    APPROVAL_NECESSITY_UNRESOLVED,
+    _quoted_mask,
+    analyze_canonical_source,
+    approval_requirement_markers,
+)
 
 SCHEMA = "canonical-decoder-source-preflight/v1"
 SOURCE_PROFILE = "flat-single-rule-deontic-english/v1"
@@ -119,6 +124,13 @@ def analyze_decoder_source(source_text, *, context_text="", requires_context_res
             if universal is not None and universal.end() < modal.start():
                 add("source.quantified_binding", "This flat profile does not encode explicit universal or per-entity binding.",
                     base + universal.start("quantifier"), base + universal.end("quantifier"))
+            original_segment = source_text[base:base + len(segment)]
+            for begin, end in approval_requirement_markers(original_segment):
+                if begin < modal.end() and original_segment[:begin].strip():
+                    continue
+                add(f"source.{APPROVAL_NECESSITY_UNRESOLVED}",
+                    "The flat profile cannot determine the scope of this approval requirement.",
+                    base + begin, base + end)
             for match in _CARDINALITY.finditer(segment, modal.end()):
                 add("source.quantified_cardinality", "This flat profile does not encode explicit cardinality or unique witnesses.",
                     base + match.start(), base + match.end())

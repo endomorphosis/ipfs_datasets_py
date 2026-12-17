@@ -414,6 +414,7 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
             unit = candidates[0]
             ir = unit["canonical_ir"]
             scope = {key: ir[key] for key in ("governing_context", "interpretation_id", "assumptions")}
+            jurisdiction = scope["governing_context"]["jurisdiction"]
             scope_sha = admission.norm_content_adjudication_sha256(scope)
             scopes.add(scope_sha)
             _require(endpoint["source_sha256"] == hashlib.sha256(unit["source_text"].encode("utf-8")).hexdigest()
@@ -433,6 +434,9 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
             _require(sample is not None and sample.content_hash == content_hash
                 and sample.lineage_group_id and endpoint["exposure_group"] == sample.lineage_group_id,
                 "endpoint exposure group or exact source differs from split population")
+            split_jurisdiction = splits._safe_key(sample.jurisdiction)
+            _require(bool(split_jurisdiction) and split_jurisdiction == splits._safe_key(jurisdiction),
+                     "split jurisdiction missing or differs from reviewed endpoint")
             if replay_fingerprints:
                 _require(sample.token_fingerprint == fingerprint,
                          "reviewed endpoint source fingerprint differs from split population")
@@ -443,7 +447,7 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
             side_vectors.append(row["vector"])
             summaries.append({**endpoint, "admission_sha256": entry["expected_report_sha256"],
                 "producer_row_sha256": row["producer_row_sha256"], "scope": scope,
-                "jurisdiction": ir["governing_context"]["jurisdiction"], "split": "train"})
+                "jurisdiction": jurisdiction, "split": "train"})
         endpoint_results[side] = summaries
         vectors[side] = side_vectors
     context_set_sha256 = None

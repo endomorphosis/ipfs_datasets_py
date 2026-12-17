@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import stat
@@ -69,7 +68,7 @@ LEGAL_BOUND_PROOF_RECORD_SCHEMA_VERSION: Final = "legal-proof-record/v2"
 LEGAL_PROOF_BINDING_SCHEMA_VERSION: Final = "legal-proof-binding/v1"
 LEGAL_PROOF_CONTEXT_SCHEMA_VERSION: Final = "legal-proof-reuse-context/v1"
 LEGAL_PROOF_INDEX_SCHEMA_VERSION: Final = "legal-proof-index/v1"
-_CURRENT_LEAN_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v5"
+_CURRENT_LEAN_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v7"
 
 _PROFILE_RE: Final = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 _DIGEST_RE: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -109,33 +108,6 @@ def _canonical_bytes(value: Any) -> bytes:
         separators=(",", ":"),
         sort_keys=True,
     ).encode("utf-8")
-
-
-def _decode_disk_json(text: str) -> Any:
-    """Decode persisted JSON without duplicate fields or non-finite numbers."""
-    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate proof cache JSON key")
-            result[key] = value
-        return result
-
-    def finite_number(literal: str) -> float:
-        number = float(literal)
-        if not math.isfinite(number):
-            raise ValueError("non-finite number in proof cache JSON")
-        return number
-
-    try:
-        return json.loads(
-            text,
-            object_pairs_hook=unique_object,
-            parse_constant=finite_number,
-            parse_float=finite_number,
-        )
-    except RecursionError as exc:
-        raise ValueError("excessive proof cache JSON nesting") from exc
 
 
 def _sha256_digest(data: bytes) -> str:
@@ -226,6 +198,22 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
         except OSError:
             pass
         raise
+
+
+def _sync_directory(path: Path) -> None:
+    # Opening directories as descriptors is available on POSIX. Retain the
+    # existing atomic-replace behavior on platforms without directory fsync.
+    if os.name != "posix":
+        return
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _index_generation(info: os.stat_result) -> tuple[int, ...]:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def _normalize_artifact(
@@ -988,7 +976,7 @@ class LegalProofCache:
             info = path.lstat()
         except FileNotFoundError:
             return None
-        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        return _index_generation(info)
 
     def _legacy_index_allowed(self) -> bool:
         try:
@@ -1110,9 +1098,19 @@ class LegalProofCache:
                             os.lstat(record_path)
                         except FileNotFoundError:
                             missing = True
+                        if self._disk_index_stamp is None:
+                            # Preserve legacy selections in an explicit generation
+                            # before a new record can appear in the directory scan.
+                            # This also anchors an empty cache's first transaction.
+                            _sync_directory(record_path.parent)
+                            self._persist_index(None)
+                        _sync_directory(record_path.parent.parent)
                     self._persist_record(record)
                     if missing:
                         created_record = record_path
+                    if record_path is not None:
+                        # The record must survive before a durable index can refer to it.
+                        _sync_directory(record_path.parent)
                     # DQK-067 leaves mutable JSON untouched after cutover.
                     if legacy_index:
                         self._persist_index(record)
@@ -1128,14 +1126,18 @@ class LegalProofCache:
                         # selector. Remove only the payload of this failed put.
                         created_record.unlink(missing_ok=True)
                     raise
-                self._index_record(record)
                 if record_path is not None:
-                    # The replacement already committed. Losing its stamp
-                    # requires a reload; it cannot undo the durable selection.
+                    # The index already refers to the record. A sync failure
+                    # leaves durability uncertain and must preserve the payload.
+                    self._disk_selectors_need_reload = True
+                    _sync_directory(record_path.parent.parent)
                     try:
                         self._disk_index_stamp = self._current_disk_index_stamp()
                     except OSError:
-                        self._disk_selectors_need_reload = True
+                        pass
+                    else:
+                        self._disk_selectors_need_reload = False
+                self._index_record(record)
         self._shadow_write(record)
         return record
 
@@ -1298,14 +1300,26 @@ class LegalProofCache:
             index_stat = index_path.lstat()
         except FileNotFoundError:
             index_stat = None
+        index_stamp = None if index_stat is None else _index_generation(index_stat)
         inventory: set[str] = set(loaded)
         if index_stat is not None:
             if not stat.S_ISREG(index_stat.st_mode):
                 raise LegalProofIntegrityError("legal proof cache index must be a regular file")
             try:
-                index_payload = _decode_disk_json(
-                    index_path.read_text(encoding="utf-8")
-                )
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                descriptor = os.open(index_path, flags)
+                try:
+                    if _index_generation(os.fstat(descriptor)) != index_stamp:
+                        raise LegalProofIntegrityError("proof index generation changed during reload")
+                    with os.fdopen(descriptor, "r", encoding="utf-8", closefd=False) as stream:
+                        raw = stream.read()
+                    if _index_generation(os.fstat(descriptor)) != index_stamp:
+                        raise LegalProofIntegrityError("proof index generation changed during reload")
+                finally:
+                    os.close(descriptor)
+                index_payload = _decode_disk_json(raw)
+            except LegalProofIntegrityError:
+                raise
             except (OSError, ValueError) as exc:
                 raise LegalProofIntegrityError(
                     f"legal proof cache index is unreadable: {exc}"
@@ -1423,14 +1437,17 @@ class LegalProofCache:
             if profile not in ambiguous_profiles:
                 profile_index.setdefault(profile, cid)
 
-        stamp = self._current_disk_index_stamp()
+        # Record the generation of the parsed selectors, never the generation
+        # of a replacement that arrived between the read and publication.
+        if self._current_disk_index_stamp() != index_stamp:
+            raise LegalProofIntegrityError("proof index generation changed during reload")
         self._records = loaded
         self._profile_index = profile_index
         self._source_index = source_index
         self._unresolved_profiles = unresolved
         self._unlisted_cids = loaded.keys() - inventory
         self._disk_selectors_need_reload = False
-        self._disk_index_stamp = stamp
+        self._disk_index_stamp = index_stamp
         return len(loaded)
 
     def clear(self) -> None:
@@ -1452,7 +1469,7 @@ class LegalProofCache:
             return
         _atomic_write_json(path, record.to_dict())
 
-    def _persist_index(self, record: LegalProofRecord) -> None:
+    def _persist_index(self, record: LegalProofRecord | None) -> None:
         path = self._index_path()
         if path is None:
             return
@@ -1646,11 +1663,13 @@ def rebuild_offline_from_fixture_dir(
         raise LegalProofCacheError(
             "fixture manifest interface is not LegalProofCache@1"
         )
-    cache = LegalProofCache(root=Path(root) if root is not None else None)
     samples = manifest.get("samples", {})
     if not isinstance(samples, Mapping):
         raise LegalProofCacheError("fixture manifest samples must be a mapping")
-    for _name, sample in samples.items():
+    # Earlier manifests can have only a path. Every identity that is present
+    # must match the verified record before we publish any part of the batch.
+    records = []
+    for name, sample in samples.items():
         if not isinstance(sample, Mapping):
             raise LegalProofCacheError("fixture sample entry must be a mapping")
         record_path = fixture_dir / str(sample.get("record_path", ""))
@@ -1661,12 +1680,25 @@ def rebuild_offline_from_fixture_dir(
                 f"unable to read fixture record {record_path}: {exc}"
             ) from exc
         record = LegalProofRecord.from_dict(payload)
+        for field_name in (
+            "content_cid", "content_digest", "artifact_cid", "artifact_digest",
+            "source_id", "source_digest", "profile", "jurisdiction",
+        ):
+            if field_name in sample and sample[field_name] != getattr(record, field_name):
+                raise LegalProofIntegrityError(
+                    f"fixture sample {name!r} {field_name} differs from the verified record"
+                )
+        records.append(record)
+
+    cache = LegalProofCache(root=Path(root) if root is not None else None)
+    for record in records:
         cache.put(record)
     return cache
 
 
 from ..common.proof_cache import (  # noqa: E402
     LEGACY_PROOF_BACKENDS,
+    decode_proof_cache_json as _decode_disk_json,
     LegacyProofBackend,
     ProofAuthorityJSONRewriteError,
     ProofJSONCompatibilityError,

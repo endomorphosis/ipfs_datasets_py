@@ -23,13 +23,21 @@ field below is ever constructed except by parsing this real diagnostic text.
 
 from __future__ import annotations
 
-import json
+import hashlib
+import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
 
 from ipfs_datasets_py.logic.external_provers.lazy_installer import find_executable
 
+from ...backends.kernel.lean import (
+    LeanKernelError,
+    _lean_diagnostic_lines,
+    _load_lean_json_line,
+    _mask_lean_comments_and_strings,
+    extract_lean_imports,
+)
 from ..models import ITPKind
 from ..process_lifecycle import supervised_temporary_directory
 from .base import (
@@ -48,12 +56,41 @@ __all__ = ["LeanFrontend"]
 
 _VERSION_TIMEOUT = 5.0
 
-_SORRY_RE = re.compile(r"\bsorry\b")
-_IMPORT_RE = re.compile(r"^\s*import\s+(\S+)\s*$", re.MULTILINE)
+_SORRY_RE = re.compile(r"(?<![\w'.!?])sorry(?![\w'.!?])")
 _UNIVERSE_BINDER_RE = re.compile(r"(?:theorem|lemma|def|example)\s+\S*\.\{([^}]*)\}")
 _TYPE_SORT_RE = re.compile(r"\b(?:Type|Sort)\b(?:\s+[\w'.]+)?")
 _CONTEXT_SPLIT_RE = re.compile(r"context:\n", re.MULTILINE)
 _GOAL_LINE_RE = re.compile(r"^⊢\s?(.*)$")
+
+
+_ProcessResult = TypeVar("_ProcessResult")
+
+
+def _run_lean_json(
+    executable: str, source_path: Path, source: str, invoke: Callable[[List[str]], _ProcessResult],
+) -> _ProcessResult:
+    """Use the same checked command and ephemeral source for capture and replay."""
+    raw = source.encode("utf-8")
+    with source_path.open("xb") as out:
+        out.write(raw)
+    before = source_path.lstat()
+    command = [executable, "--json", str(source_path)]
+    result = invoke(command.copy())
+
+    def identity(s: os.stat_result) -> Tuple[int, ...]:
+        return s.st_dev, s.st_ino, s.st_size, s.st_ctime_ns, s.st_mtime_ns
+
+    if getattr(result, "command", None) != command:
+        raise GoalCaptureError("Lean reported a different command from the selected invocation")
+    try:
+        if identity(source_path.lstat()) != identity(before):
+            raise GoalCaptureError("Lean input changed during the selected invocation")
+        with source_path.open("rb") as captured:
+            if identity(os.fstat(captured.fileno())) != identity(before) or captured.read(len(raw) + 1) != raw:
+                raise GoalCaptureError("Lean input changed during the selected invocation")
+    except OSError as exc:
+        raise GoalCaptureError("Lean input disappeared during the selected invocation") from exc
+    return result
 
 
 class LeanFrontend:
@@ -74,11 +111,14 @@ class LeanFrontend:
         lean_version_error: Optional[str] = None
         if lean_path:
             probe = run_bounded_process([lean_path, "--version"], timeout=_VERSION_TIMEOUT)
-            if probe.error:
-                lean_version_error = probe.error
+            if (
+                probe.error or probe.timed_out or type(probe.returncode) is not int
+                or probe.returncode != 0 or probe.stderr or not isinstance(probe.stdout, str)
+                or len(probe.stdout.splitlines()) != 1 or not probe.stdout.strip()
+            ):
+                lean_version_error = probe.error or "incomplete or ambiguous Lean version probe"
             else:
-                lines = (probe.stdout or probe.stderr or "").strip().splitlines()
-                lean_version = lines[0].strip() if lines else None
+                lean_version = probe.stdout.strip()
 
         lake_version: Optional[str] = None
         lake_version_error: Optional[str] = None
@@ -140,30 +180,35 @@ class LeanFrontend:
                 capability=capability,
             )
 
-        if not _SORRY_RE.search(source):
-            raise GoalCaptureError(
-                "LeanFrontend.snapshot_goal requires a native `sorry` "
-                "placeholder in source; refusing to fabricate a goal from "
-                "plain text"
-            )
+        identity = capability.executables["lean"]
+        if not identity.get("version") or identity.get("version_probe_error"):
+            raise GoalCaptureError("a clean Lean version probe is required")
 
         instrumented, marker_line, marker_col = _instrument_lean_source(source)
 
         with supervised_temporary_directory(prefix="hammer-lean-") as tmpdir:
-            source_path = Path(tmpdir) / file_name
-            source_path.write_text(instrumented, encoding="utf-8")
-            lean_path = capability.executables["lean"]["path"]
-            result = run_bounded_process(
-                [lean_path, "--json", str(source_path)],
-                timeout=timeout if timeout is not None else self._timeout,
-                cwd=tmpdir,
+            source_path = Path(tmpdir) / Path(file_name).name
+            lean_path = identity["path"]
+            result = _run_lean_json(
+                lean_path, source_path, instrumented,
+                lambda command: run_bounded_process(
+                    command, timeout=timeout if timeout is not None else self._timeout, cwd=tmpdir
+                ),
             )
 
-        if result.error:
-            raise GoalCaptureError(f"lean invocation failed: {result.error}")
+        # An explicit hole is expected to fail elaboration with one located
+        # placeholder diagnostic. Do not accept a partial or aborted process.
+        if result.error or result.timed_out or type(result.returncode) is not int or result.returncode != 1:
+            raise GoalCaptureError(f"Lean did not finish the expected hole check: {result.error or result.returncode}")
 
         messages = _parse_json_lines(result.stdout)
-        goal_message = _select_goal_message(messages)
+        # A tactic hole becomes "exact _", a term hole just "_". Lean
+        # reports the placeholder's column, not the original token's column.
+        placeholder_col = instrumented.split("\n")[marker_line - 1].index("_", marker_col)
+        goal_message = _located_message(
+            messages, kind="Elab.synthPlaceholder", severity="error",
+            source_path=str(source_path), line=marker_line, column=placeholder_col,
+        )
         if goal_message is None:
             raise GoalCaptureError(
                 "lean produced no `Elab.synthPlaceholder` diagnostic; "
@@ -178,20 +223,26 @@ class LeanFrontend:
                 f"block with a `⊢` goal line: {goal_message['data']!r}"
             )
 
-        imports = _extract_lean_imports(source)
+        try:
+            imports = list(extract_lean_imports(source))
+        except LeanKernelError as exc:
+            raise GoalCaptureError(f"unsupported Lean import header: {exc}") from exc
         universe_context = _extract_lean_universe_context(source, hypotheses)
-        source_position = SourcePosition(file=file_name, line=marker_line, column=marker_col)
+        source_position = SourcePosition(
+            file=file_name, line=marker_line, column=marker_col,
+            source_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        )
 
         return GoalSnapshot(
             itp=ITPKind.LEAN,
-            itp_version=capability.executables["lean"].get("version") or "unknown",
+            itp_version=identity["version"],
             theorem_id=theorem_id,
             goal_text=goal_text,
             hypotheses=hypotheses,
             imports=imports,
             universe_context=universe_context,
             source_position=source_position,
-            native_command=[lean_path, file_name],
+            native_command=[lean_path, "--json", source_path.name],
             raw_native_output=goal_message["data"],
             extra={
                 "lean_message_kind": goal_message.get("kind"),
@@ -215,7 +266,11 @@ def _instrument_lean_source(source: str) -> Tuple[str, int, int]:
     goal's real position in the caller's source, independent of our
     instrumentation)."""
 
-    matches = list(_SORRY_RE.finditer(source))
+    try:
+        masked = _mask_lean_comments_and_strings(source)
+    except LeanKernelError as exc:
+        raise GoalCaptureError(f"cannot locate the Lean proof marker: {exc}") from exc
+    matches = list(_SORRY_RE.finditer(masked))
     if not matches:
         raise GoalCaptureError("no `sorry` token found to instrument")
     match = matches[-1]
@@ -225,19 +280,27 @@ def _instrument_lean_source(source: str) -> Tuple[str, int, int]:
     last_newline = source.rfind("\n", 0, start)
     column = start - (last_newline + 1)
 
-    # `sorry` is valid in both term position (`:= sorry`) and tactic
-    # position (`by ... sorry`); `exact _` is a valid tactic-position
-    # replacement and `_` alone is a valid term-position replacement. Detect
-    # mode by checking whether a `by` keyword appears between the nearest
-    # preceding `:=` and this occurrence.
-    preceding = source[:start]
-    last_assign = preceding.rfind(":=")
-    between = preceding[last_assign + 2 :] if last_assign != -1 else preceding
-    tactic_mode = re.search(r"\bby\b", between) is not None
-
-    replacement = "exact _" if tactic_mode else "_"
+    replacement = "exact _" if _in_tactic_mode(masked[:start]) else "_"
     instrumented = source[:start] + replacement + source[end:]
     return instrumented, line, column
+
+
+def _in_tactic_mode(preceding: str) -> bool:
+    """Distinguish term holes from the ordinary tactic layouts we support."""
+    # A new local value may be a term even within a proof. A completed
+    # "have"/"let" assignment followed by a new tactic stays in the block.
+    head, assign, suffix = preceding.rpartition(":=")
+    if not assign:
+        return bool(re.search(r"\bby\b", preceding))
+    if not suffix.strip() or re.search(r"\b(?:exact|refine)\s*$", suffix):
+        return False
+    if re.search(r"\bby\b", suffix):
+        return True
+    return bool(
+        re.search(r"\bby\b", head)
+        and re.search(r"\b(?:have|let|suffices)\b[^\n]*$", head)
+        and re.search(r"(?:\n|;)\s*$", suffix)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -247,26 +310,40 @@ def _instrument_lean_source(source: str) -> Tuple[str, int, int]:
 
 def _parse_json_lines(stdout: str) -> List[Dict[str, Any]]:
     messages: List[Dict[str, Any]] = []
-    for raw_line in stdout.splitlines():
-        raw_line = raw_line.strip()
-        if not raw_line:
+    for raw_line in _lean_diagnostic_lines(stdout):
+        if not raw_line.strip():
             continue
         try:
-            payload = json.loads(raw_line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(payload, dict):
-            messages.append(payload)
+            payload = _load_lean_json_line(raw_line)
+        except ValueError as exc:
+            raise GoalCaptureError("malformed Lean diagnostic stream") from exc
+        if not isinstance(payload, dict):
+            raise GoalCaptureError("expected Lean diagnostic objects")
+        messages.append(payload)
     return messages
 
 
-def _select_goal_message(messages: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _located_message(
+    messages: List[Dict[str, Any]], *, kind: str, severity: str, source_path: str, line: int, column: int,
+) -> Optional[Dict[str, Any]]:
+    matches = []
     for message in messages:
-        if message.get("kind") == "Elab.synthPlaceholder" and "context:" in str(
-            message.get("data", "")
+        pos = message.get("pos")
+        if (
+            message.get("kind") == kind
+            and message.get("fileName") == source_path
+            and type(pos) is dict
+            and type(pos.get("line")) is int and pos["line"] == line
+            and type(pos.get("column")) is int and pos["column"] == column
         ):
-            return message
-    return None
+            matches.append(message)
+    if len(matches) != 1:
+        return None
+    selected = matches[0]
+    data = selected.get("data")
+    if selected.get("severity") != severity or not isinstance(data, str):
+        return None
+    return selected
 
 
 def _parse_lean_context_block(
@@ -299,10 +376,6 @@ def _parse_lean_context_block(
         )
 
     return hypotheses, goal_text
-
-
-def _extract_lean_imports(source: str) -> List[str]:
-    return [m.group(1) for m in _IMPORT_RE.finditer(source)]
 
 
 def _extract_lean_universe_context(

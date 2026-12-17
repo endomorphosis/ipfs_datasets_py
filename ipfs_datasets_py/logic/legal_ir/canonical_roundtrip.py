@@ -37,6 +37,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     CANONICAL_STRUCTURED_TEXT_COMPILER_INTERFACE,
     IMPLEMENTATION_REPRESENTATIVE_ARM_ID,
     IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID,
+    SELECTED_CONSTRUCTOR_INTERFACE,
     SELECTED_REALIZER_INTERFACE,
     SOURCE_WITHHELD_DECOMPILER_CONFIG,
     SOURCE_WITHHELD_DECOMPILER_CONFIG_CID,
@@ -56,6 +57,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     load_parity_policy,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import (
+    CANONICAL_DECOMPILER_COMPONENT_ID,
     SourceWithheldCanonicalDecompiler,
 )
 from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json, validate_cid
@@ -170,10 +172,71 @@ def _t1_request(ir: CanonicalRoundTripIR, policy_cid: str) -> DecompilerRequest:
     )
 
 
+def _l2_request(request: CompilerRequest, text: str) -> CompilerRequest:
+    """Use the original compiler settings on exactly the realized text."""
+    return CompilerRequest(
+        source_text=text,
+        request_id=f"{request.request_id}:l2",
+        atom_vocabulary=request.atom_vocabulary,
+        policy_cid=request.policy_cid,
+        allow_explicit_partial=request.allow_explicit_partial,
+        config=dict(request.config),
+    )
+
+
+def _bound_compiler_result(result: CompilerResult, request: CompilerRequest) -> bool:
+    return result.request_cid == request.request_cid and _consistent_compiler_result(
+        result, request.source_cid, request.policy_cid, request.source_text,
+    )
+
+
+def _consistent_compiler_result(
+    result: CompilerResult, source_cid: str, policy_cid: str, source_text: Optional[str],
+) -> bool:
+    """Verify saved stage identities even when the independent request is unavailable."""
+    request_cid = result.request_cid
+    provenance = result.provenance
+    if (
+        provenance.get("request_cid") != request_cid
+        or provenance.get("source_cid") != source_cid
+        or provenance.get("policy_cid") != policy_cid
+        or provenance.get("compiler_config_cid") != TYPED_DEONTIC_COMPILER_CONFIG_CID
+    ):
+        return False
+    if any(
+        span.source_cid != source_cid or (source_text is not None and span.end > len(source_text))
+        for span in (*result.source_map, *result.unsupported_semantics)
+    ):
+        return False
+    if result.status is not OperationStatus.SUCCESS:
+        return True
+    if result.canonical_ir is None or not result.component_trace:
+        return False
+    ir_cid = result.canonical_ir.ir_cid
+    return all(
+        trace.component_id == IMPLEMENTATION_REPRESENTATIVE_ARM_ID
+        and trace.component_interface == SELECTED_CONSTRUCTOR_INTERFACE
+        and trace.config_cid == TYPED_DEONTIC_COMPILER_CONFIG_CID
+        and trace.deterministic
+        and trace.model_receipt_cid is None
+        and trace.input_cid == request_cid
+        and trace.output_cid == ir_cid
+        for trace in result.component_trace
+    )
+
+
 def _bound_t1_trace(result: DecompilerResult, ir_cid: str) -> bool:
-    return (
-        (result.status is not OperationStatus.SUCCESS or bool(result.component_trace))
-        and all(trace.input_cid == ir_cid for trace in result.component_trace)
+    if result.status is not OperationStatus.SUCCESS:
+        return all(trace.input_cid == ir_cid for trace in result.component_trace)
+    return bool(result.component_trace) and all(
+        trace.component_id == CANONICAL_DECOMPILER_COMPONENT_ID
+        and trace.component_interface == SELECTED_REALIZER_INTERFACE
+        and trace.config_cid == SOURCE_WITHHELD_DECOMPILER_CONFIG_CID
+        and trace.deterministic
+        and trace.model_receipt_cid is None
+        and trace.input_cid == ir_cid
+        and trace.output_cid == result.text_cid
+        for trace in result.component_trace
     )
 
 
@@ -285,7 +348,7 @@ class CanonicalSemanticRoundTripResult:
             if t1.request_cid != _t1_request(self.l1_result.canonical_ir, self.policy_cid).request_cid:
                 raise CanonicalContractError("T1 result is not bound to the source-withheld request")
             if not _bound_t1_trace(t1, ir_cid):
-                raise CanonicalContractError("T1 trace is not bound only to the L1 canonical IR")
+                raise CanonicalContractError("T1 trace does not bind the L1 canonical IR and returned text")
             if t1.status is not OperationStatus.SUCCESS and (
                 status is not t1.status
                 or self.terminal_stage != "t1_decompile"
@@ -398,8 +461,10 @@ class CanonicalSemanticRoundTripResult:
         }
 
     @classmethod
-    def from_dict(cls, value: object) -> "CanonicalSemanticRoundTripResult":
-        """Strictly decode and revalidate a source-free result receipt."""
+    def from_dict(
+        cls, value: object, *, expected_request: CompilerRequest | None = None,
+    ) -> "CanonicalSemanticRoundTripResult":
+        """Decode the receipt and match the compiler requests when independently supplied."""
 
         if not isinstance(value, Mapping):
             raise CanonicalContractError("roundtrip result must be an object")
@@ -478,6 +543,36 @@ class CanonicalSemanticRoundTripResult:
         supplied = _dag_json_cid(value["result_cid"], "result_cid")
         if supplied != result.result_cid:
             raise CanonicalContractError("result_cid does not match roundtrip result")
+        if expected_request is None:
+            if result.l1_result is not None and not _consistent_compiler_result(
+                result.l1_result, result.source_cid, result.policy_cid, None,
+            ):
+                raise CanonicalContractError("L1 result is not bound to the saved compiler request")
+            if result.l2_result is not None:
+                t1 = result.t1_result
+                if (
+                    t1 is None or t1.text is None or t1.text_cid is None
+                    or not _consistent_compiler_result(
+                        result.l2_result, t1.text_cid, result.policy_cid, t1.text,
+                    )
+                ):
+                    raise CanonicalContractError("L2 result is not bound to the saved compiler request")
+        else:
+            if (
+                not isinstance(expected_request, CompilerRequest)
+                or result.request_cid != expected_request.request_cid
+                or result.source_cid != expected_request.source_cid
+            ):
+                raise CanonicalContractError("roundtrip result is not bound to the selected compiler request")
+            if result.l1_result is not None and not _bound_compiler_result(result.l1_result, expected_request):
+                raise CanonicalContractError("L1 result is not bound to the selected compiler request")
+            if result.l2_result is not None:
+                t1 = result.t1_result
+                if (
+                    t1 is None or t1.text is None
+                    or not _bound_compiler_result(result.l2_result, _l2_request(expected_request, t1.text))
+                ):
+                    raise CanonicalContractError("L2 result is not bound to the selected compiler request")
         return result
 
 
@@ -612,6 +707,16 @@ class CanonicalSemanticRoundTrip:
             )
 
         l1_result = self._compiler.compile(request)
+        if not _bound_compiler_result(l1_result, request):
+            return self._failure(
+                request,
+                terminal_stage="l1_compile",
+                completed_stages=(),
+                error=CanonicalError(
+                    code=CanonicalErrorCode.COMPONENT_FAILED,
+                    message="L1 result did not bind the selected compiler request and source",
+                ),
+            )
         if l1_result.status is not OperationStatus.SUCCESS:
             return self._failure(
                 request,
@@ -649,7 +754,7 @@ class CanonicalSemanticRoundTrip:
                 completed_stages=("l1_compile",),
                 error=CanonicalError(
                     code=CanonicalErrorCode.COMPONENT_FAILED,
-                    message="decompiler result did not bind the selected request and canonical IR",
+                    message="decompiler result did not bind the selected request, canonical IR and returned text",
                     retryable=False,
                     details={},
                 ),
@@ -680,15 +785,20 @@ class CanonicalSemanticRoundTrip:
                 t1_result=t1_result,
             )
 
-        l2_request = CompilerRequest(
-            source_text=t1_result.text,
-            request_id=f"{request.request_id}:l2",
-            atom_vocabulary=request.atom_vocabulary,
-            policy_cid=policy.policy_cid,
-            allow_explicit_partial=request.allow_explicit_partial,
-            config=dict(request.config),
-        )
+        l2_request = _l2_request(request, t1_result.text)
         l2_result = self._compiler.compile(l2_request)
+        if not _bound_compiler_result(l2_result, l2_request):
+            return self._failure(
+                request,
+                terminal_stage="l2_compile",
+                completed_stages=("l1_compile", "t1_decompile"),
+                error=CanonicalError(
+                    code=CanonicalErrorCode.COMPONENT_FAILED,
+                    message="L2 result did not bind the selected compiler request and realized text",
+                ),
+                l1_result=l1_result,
+                t1_result=t1_result,
+            )
         if l2_result.status is not OperationStatus.SUCCESS:
             return self._failure(
                 request,
