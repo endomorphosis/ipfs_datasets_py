@@ -722,7 +722,7 @@ def test_projection_storage_is_frozen_and_decoding_detached(projections):
 
 
 
-def _physical_fol_capture_fixture(*, nested=None):
+def _physical_fol_capture_fixture(*, nested=None, modal=False):
     """Author a closed FOL observation for software checks without Lean."""
     relative = "LegalRelationalAstPreservation"
     definition = relative + ".Instance" + "6" * 64
@@ -747,19 +747,25 @@ def _physical_fol_capture_fixture(*, nested=None):
                                   quantify("time", "default", const("Nat"), prop)))
     base = app(const(relative + ".Interpretation"), *(bound(names[:2], name) for name in names[:2]))
 
-    def denote(context, ast):
+    def denote(context, ast, time="t"):
         return app(const(relative + ".roleDenote"),
                    *(bound(context, name) for name in names[:4]), const(ast),
                    app(const(relative + ".emptyEnvironment"), bound(context, "Object")),
-                   bound(context, "t"))
+                   bound(context, time))
 
     full = names + ("hSourceDefinition",)
+    source = denote(names + ("u",), definition + ".typedSourceAst", "u") if modal else denote(
+        names, definition + ".typedSourceAst")
+    domains = (type_zero, type_zero, base, atom_type, const("Nat"), source)
+    if modal:
+        domains = (*domains[:-1], quantify("u", "default", const("Nat"), source),
+                   _authored_modal_congruence(full, relative, "base", lambda scope: bound(scope, "Object"),
+                                               lambda scope: bound(scope, "Agent")))
+        full += ("hModalCongruence",)
     if nested:
         full += ("hGoverningDefinition",)
     conclusion = app(const("Iff"), denote(full, norm + ".typedSourceAst"),
                      denote(full, expanded))
-    domains = (type_zero, type_zero, base, atom_type, const("Nat"),
-               denote(names, definition + ".typedSourceAst"))
     if nested:
         domains += (denote(full[:-1], governing + ".typedSourceAst"),)
     expression = conclusion
@@ -1359,7 +1365,7 @@ def test_physical_fol_kernel_statement_rejects_wrong_whole_norm_conclusion(mutat
         owner._physical_fol_kernel_statement(capture, definition, norm, expanded)
 
 
-def _physical_fol_checked_release_fixture(mutation=None, *, mixed=False):
+def _physical_fol_checked_release_fixture(mutation=None, *, mixed=False, modal=False, damage_type=None):
     """Assemble fictional project/capture data for the real retained-reader path."""
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
 
@@ -1370,7 +1376,9 @@ def _physical_fol_checked_release_fixture(mutation=None, *, mixed=False):
     spec.loader.exec_module(fixtures)
 
     capture, definition_module, norm_module, expanded = (
-        _physical_mixed_capture_fixture() if mixed else _physical_fol_capture_fixture())
+        _physical_mixed_capture_fixture(modal=modal) if mixed else _physical_fol_capture_fixture(modal=modal))
+    if damage_type:
+        _damage_modal_type(capture, mixed, damage_type)
     namespace, expanded_name = expanded.rsplit(".", 1)
     ordinal = 2 if mixed else 1
     theorem_name = f"unit_{ordinal}_whole_norm_definition_expansion"
@@ -1379,19 +1387,19 @@ def _physical_fol_checked_release_fixture(mutation=None, *, mixed=False):
     source_path = namespace.replace(".", "/") + ".lean"
     support_module = "LegalRelationalAstPreservation"
 
-    def transform(request, _files, context):
+    def transform(request, _files, context, physical=None):
         norm = {**context["unit"], "kind": "norm", "ordinal": ordinal,
                 "instance_module": norm_module, "child_family": "tdfol" if mixed else "deontic_fol"}
         definition = {**context["source_definition"], "kind": "definition", "ordinal": 0,
                       "instance_module": definition_module, "child_family": "deontic_fol"}
-        abi = shared._reviewed_definition_application_abi_example(norm, definition_module)
+        abi = shared._reviewed_definition_application_abi_example(norm, definition_module, modal=modal)
         proposition = abi.removeprefix("example : ").removesuffix(" := @" + theorem_name + "\n")
         declaration = "theorem " + theorem_name + " : " + proposition
         theorem_binding = {
             **context["theorem_binding"], "unit_id": norm["unit_id"],
             "atom_binding": atom_profile,
         }
-        physical = {"physical_request_sha256": context["physical_request_sha256"]}
+        physical = physical or {"physical_request_sha256": context["physical_request_sha256"]}
         context.update(
             theorem=theorem, source_namespace=namespace, source_path=source_path,
             proposition_utf8_sha256=sha(proposition.encode()), theorem_binding=theorem_binding,
@@ -1400,9 +1408,12 @@ def _physical_fol_checked_release_fixture(mutation=None, *, mixed=False):
             declaration_sha256=sha(declaration.encode()),
         )
         bindings = {
-            "schema": "legal-reviewed-definition-realization-bindings/v1", "physical_bridge_version": 2,
+            "schema": (shared._REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_BINDINGS_SCHEMA
+                       if modal else "legal-reviewed-definition-realization-bindings/v1"),
+            "physical_bridge_version": 2,
             "instance_identity_profile": "reviewed-source-use/v1",
-            "definition_application_profile": "whole-norm-definition-expansion/v1",
+            "definition_application_profile": (shared.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE
+                                               if modal else "whole-norm-definition-expansion/v1"),
             "input_commitment_sha256": context["realization_input_commitment_sha256"],
             "physical_context_sha256": context["physical_context_sha256"],
             "physical_context": physical,
@@ -1434,6 +1445,8 @@ def _physical_fol_checked_release_fixture(mutation=None, *, mixed=False):
                                                 "canonical_Object_restriction_of_original_mixed_atoms")
         elif mutation == "missing_norm_import":
             imports[namespace] = [definition_module]
+        elif mutation == "wrong_application_profile":
+            bindings["definition_application_profile"] = "whole-norm-definition-expansion/v1"
         elif mutation is not None:
             raise AssertionError(mutation)
 
@@ -1505,8 +1518,8 @@ def _physical_fol_checked_release_fixture(mutation=None, *, mixed=False):
         payload.update(context=context, context_sha256=sha(canonical(context)), proposition_source=proposition)
         return replace(request, payload=payload, declaration_id=theorem), files
 
-    return fixtures._checked_release_type_capture_fixture(
-        "fol-kernel-claim", plan_transform=transform, capture_types=capture)
+    fixture = fixtures._retained_modal_type_case if modal else fixtures._checked_release_type_capture_fixture
+    return fixture("fol-kernel-claim", plan_transform=transform, capture_types=capture)
 
 
 def test_checked_release_physical_fol_kernel_claim_projects_exact_original():
@@ -1579,7 +1592,7 @@ def test_checked_release_physical_fol_refuses_a_mixed_atom_binding():
         owner.prepare_checked_release_physical_fol_kernel_claim_v2(*args, **case["options"])
 
 
-def _physical_mixed_capture_fixture():
+def _physical_mixed_capture_fixture(*, modal=False):
     """Authored structure from the Guide677 TDFOL source ABI, without Lean."""
     object_ns = "LegalRelationalAstPreservation"
     mixed_ns = "LegalMixedRelationalAstPreservation"
@@ -1609,13 +1622,19 @@ def _physical_mixed_capture_fixture():
                                               mixed_entity(names[:6] + ("predicate",))))
     atom_type = forall("predicate", const("String"),
                        forall("fields", atom_list, forall("time", const("Nat"), prop)))
+    scope = names + ("u",) if modal else names
     restriction = app(const(realization + ".restrictObjectAtoms"),
-                      *(bound(names, name) for name in (*carrier_names, "mixedAtoms")))
+                      *(bound(scope, name) for name in (*carrier_names, "mixedAtoms")))
     premise = app(const(object_ns + ".roleDenote"),
-                  *(bound(names, name) for name in ("Object", "Agent", "objectBase")),
+                  *(bound(scope, name) for name in ("Object", "Agent", "objectBase")),
                   restriction, const(definition + ".typedSourceAst"),
-                  empty_environment(object_ns, "emptyEnvironment", names, ("Object",)), bound(names, "t"))
+                  empty_environment(object_ns, "emptyEnvironment", scope, ("Object",)), bound(scope, scope[-1]))
     full = names + ("hSourceDefinition",)
+    domains = (type_zero, type_zero, type_zero, type_zero, object_base, mixed_base, atom_type, const("Nat"), premise)
+    if modal:
+        domains = (*domains[:-1], forall("u", const("Nat"), premise),
+                   _authored_modal_congruence(full, mixed_ns, "mixedBase", mixed_entity, lambda scope: const("Unit")))
+        full += ("hModalCongruence",)
 
     def denote(roles, ast):
         return app(const(mixed_ns + ".mixedRoleDenote"),
@@ -1625,7 +1644,6 @@ def _physical_mixed_capture_fixture():
 
     body = app(const("Iff"), denote(norm + ".mixedArgumentRoles", norm + ".typedMixedAst"),
                denote(realization + ".expandedNormRoles_2", expanded))
-    domains = (type_zero, type_zero, type_zero, type_zero, object_base, mixed_base, atom_type, const("Nat"), premise)
     for index in reversed(range(len(full))):
         body = forall(full[index], domains[index], body, "implicit" if index < 4 else "default")
     alias = deepcopy(body)
@@ -1849,3 +1867,158 @@ def test_checked_release_physical_mixed_refuses_a_fol_atom_binding():
     args = tuple(case[k] for k in ("request", "files", "stdout", "stderr"))
     with pytest.raises(ValueError, match="whole-norm atom binding"):
         owner.prepare_checked_release_physical_mixed_kernel_claim_v2(*args, **case["options"])
+
+
+def _authored_modal_congruence(outer, namespace, base, entity, agent):
+    """Represent the generated V7 source ABI as authored Lean Expr data."""
+    zero = {"kind": "zero"}
+    nat = const("Nat")
+
+    def forall(name, domain, body):
+        return {"kind": "forallE", "binder_name": lean_name(name), "binder_info": "default",
+                "binder_type": domain, "body": body}
+
+    pointwise_scope = outer + ("key", "left", "right", "u", "v")
+    pointwise = forall("v", nat, app(const("Iff"), *(
+        app(bound(pointwise_scope, side), bound(pointwise_scope, "v")) for side in ("left", "right"))))
+    modal_scope = outer + ("key", "left", "right", "u", "equiv")
+
+    def denote(side):
+        return app(const(namespace + ".Interpretation.modal"), entity(modal_scope), agent(modal_scope),
+                   bound(modal_scope, base), bound(modal_scope, "key"),
+                   app(const("List.nil", (zero,)), entity(modal_scope)),
+                   app(const("Option.none", (zero,)), const("String")),
+                   bound(modal_scope, side), bound(modal_scope, "u"))
+
+    predicate = forall("time", nat, {"kind": "sort", "level": zero})
+    return forall("key", const("String"), forall("left", predicate, forall("right", predicate,
+           forall("u", nat, forall("equiv", pointwise, app(const("Iff"), denote("left"), denote("right")))))))
+
+
+def _modal_projection_input(*, mixed, source_mutation=None, damage_type=None):
+    case = _physical_fol_checked_release_fixture(source_mutation, mixed=mixed, modal=True, damage_type=damage_type)
+    raw = canonical(case["modal_report"])
+    options = {key: value for key, value in case["options"].items()
+               if key not in ("checked_release_report_raw", "expected_checked_release_report_sha256")}
+    options.update(observer_report_raw=raw, expected_observer_report_sha256=sha(raw),
+                   expected_request_sha256=case["request"].digest)
+    return case, (case["request"], case["files"], case["stdout"], case["stderr"]), options
+
+
+@pytest.mark.parametrize("mixed", [False, True], ids=["fol", "mixed"])
+def test_retained_modal_kernel_projection_replays_all_times_and_pointwise_claim(mixed):
+    case, args, options = _modal_projection_input(mixed=mixed)
+    observed = native.read_retained_source_bound_modal_type_capture_v2(*args, **options)
+    result = owner.prepare_retained_source_bound_modal_kernel_claim_v2(*args, **options)
+    doc = result.to_dict()
+    claim, = result.claims
+    obligation, = claim.obligations
+    assert json.loads(claim.statement)["type"] == case["row"]["original_type"]
+    assert doc["checked_capture_provenance"] == observed["provenance"]
+    assert doc["norm_family"] == ("tdfol" if mixed else "deontic_fol")
+    assert not claim.assumptions and not obligation.assumption_ids
+    assert claim.metadata["quantified_hypothesis_count"] == 2
+    assert all(value is False for value in doc["authority"].values())
+    assert doc["proof_usable"] is doc["backend_request_prepared"] is doc["theorem_receipt_issued"] is False
+    assert doc["training_mask"] == doc["evaluation_gold_mask"] == 0
+    context = doc["kernel_context"]
+    source = context["quantified_source_definition_premise"]
+    modal = context["quantified_modal_congruence_premise"]
+    first_index = 8 if mixed else 5
+    for index, premise in enumerate((source, modal), first_index):
+        assert premise["binder_index"] == premise["context_depth"] == index
+        assert len(json.loads(premise["prefix_context_json"])["binders"]) == index
+        assert sha(premise["binder_type_json"].encode()) == premise["binder_type_sha256"]
+        assert premise["external_assumption_created"] is False
+    modal_prefix = json.loads(modal["prefix_context_json"])["binders"]
+    assert modal_prefix[-1]["binder_type"] == json.loads(source["binder_type_json"])
+    assert modal["source_qualified_target"].endswith(".Interpretation.modal")
+    assert owner.validate_retained_source_bound_modal_kernel_claim_v2(
+        result, *args, expected_projection_sha256=owner.projection_sha256(result), **options) == result
+    with pytest.raises(ValueError, match="projection profile or pin"):
+        owner.validate_retained_source_bound_modal_kernel_claim_v2(
+            result, *args, expected_projection_sha256=sha(b"foreign projection"), **options)
+    historical = (owner.validate_checked_release_physical_mixed_kernel_claim_v2 if mixed
+                  else owner.validate_checked_release_physical_fol_kernel_claim_v2)
+    with pytest.raises(ValueError, match="projection profile or pin"):
+        historical(result, *args, expected_projection_sha256=owner.projection_sha256(result))
+
+
+def _damage_modal_type(capture, mixed, damage):
+    before, *_ = _physical_mixed_capture_fixture() if mixed else _physical_fol_capture_fixture()
+
+    def descend(expr, depth):
+        for _ in range(depth):
+            expr = expr["body"]
+        return expr
+
+    index = 8 if mixed else 5
+    original_source = descend(before["original_type"], index)
+    for kind in ("original_type", "alias_type"):
+        source = descend(capture[kind], index)
+        congruence = source["body"]
+        pointwise_hypothesis = descend(congruence["binder_type"], 4)
+        if damage == "selected_time_only":
+            source["binder_type"] = original_source["binder_type"]
+        elif damage == "wrong_quantified_time":
+            source["binder_type"]["body"]["arg"]["index"] = 1
+        elif damage == "no_congruence":
+            source["body"] = original_source["body"]
+        elif damage == "key_not_quantified_as_string":
+            congruence["binder_type"]["binder_type"] = const("Nat")
+        elif damage == "pointwise_at_fixed_time":
+            pointwise = pointwise_hypothesis["binder_type"]["body"]
+            pointwise["arg"]["arg"]["index"] = 1
+            pointwise["fn"]["arg"]["arg"]["index"] = 1
+        elif damage == "wrong_modal_field":
+            equivalence = pointwise_hypothesis["body"]
+            head, args = _physical_mixed_app_parts(equivalence["arg"])
+            head["name"]["value"] = "cognitive"
+            equivalence["arg"] = app(head, *args)
+        elif damage == "wrong_modal_base":
+            equivalence = pointwise_hypothesis["body"]
+            head, args = _physical_mixed_app_parts(equivalence["arg"])
+            args[2] = {"kind": "bvar", "index": 5}
+            equivalence["arg"] = app(head, *args)
+        elif damage == "wrong_empty_tag":
+            equivalence = pointwise_hypothesis["body"]
+            head, args = _physical_mixed_app_parts(equivalence["arg"])
+            args[5]["arg"] = const("Nat")
+            equivalence["arg"] = app(head, *args)
+        elif damage == "wrong_conclusion_order":
+            conclusion = congruence["body"]
+            conclusion["arg"], conclusion["fn"]["arg"] = conclusion["fn"]["arg"], conclusion["arg"]
+        else:
+            raise AssertionError(damage)
+
+
+@pytest.mark.parametrize("mixed", [False, True], ids=["fol", "mixed"])
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("selected_time_only", "source-definition premise application"),
+    ("wrong_quantified_time", "source-definition premise application"),
+    ("no_congruence", "exact ordered original"),
+    ("key_not_quantified_as_string", "exact pointwise modal congruence premise"),
+    ("pointwise_at_fixed_time", "exact pointwise modal congruence premise"),
+    ("wrong_modal_field", "exact pointwise modal congruence premise"),
+    ("wrong_modal_base", "exact pointwise modal congruence premise"),
+    ("wrong_empty_tag", "exact pointwise modal congruence premise"),
+    ("wrong_conclusion_order", "exact ordered"),
+])
+def test_retained_modal_kernel_projection_rejects_resealed_type_changes(mixed, damage, reason):
+    _, args, options = _modal_projection_input(mixed=mixed, damage_type=damage)
+    # The authored probe stream remains parseable, closed and independently
+    # pinned. Refusal comes from the source-bound typed claim contract.
+    native.read_retained_source_bound_modal_type_capture_v2(*args, **options)
+    with pytest.raises(ValueError, match=reason):
+        owner.prepare_retained_source_bound_modal_kernel_claim_v2(*args, **options)
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("wrong_application_profile", "physical realization bindings differ"),
+    ("definition_source_use", "exact upstream norm or governing-definition source binding"),
+    ("missing_norm_import", "original imported project modules"),
+])
+def test_retained_modal_kernel_projection_rejects_resealed_project_joins(damage, reason):
+    _, args, options = _modal_projection_input(mixed=True, source_mutation=damage)
+    with pytest.raises(ValueError, match=reason):
+        owner.prepare_retained_source_bound_modal_kernel_claim_v2(*args, **options)

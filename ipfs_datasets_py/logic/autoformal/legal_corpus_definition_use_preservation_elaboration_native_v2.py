@@ -1407,6 +1407,7 @@ def read_retained_source_bound_modal_type_capture_v2(
         _pin(compiled.get(compiled_key), compiled_key)
     physical = opened.get("physical_context")
     _need(type(physical) is dict
+          and _sha(native._wire(physical, native.MAX_RECORD_BYTES)) == compiled["physical_context_sha256"]
           and compiled.get("physical_request_sha256") == review.get("physical_request_sha256") == physical.get("physical_request_sha256")
           and physical.get("bound_component_inputs_sha256") == compiled["bound_component_inputs_sha256"]
           and type(compiled.get("bound_component_identity")) is dict

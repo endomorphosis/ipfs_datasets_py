@@ -864,19 +864,30 @@ def _checked_release_type_capture_fixture(label, *, checked_changes=None, review
             }}
 
 
-def _retained_modal_type_case(label="one"):
+def _retained_modal_type_case(label="one", *, plan_transform=None, capture_types=None):
     from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
 
+    component = {"fixture_component": label}
+    component_input_pin = sha(("component inputs " + label).encode())
+
     def modal_plan(request, files, context):
-        context["physical_context_sha256"] = sha(("physical context " + label).encode())
+        physical = {
+            "physical_request_sha256": context["physical_request_sha256"],
+            "bound_component_inputs_sha256": component_input_pin,
+            "bound_component_identity": component,
+        }
+        context["physical_context_sha256"] = sha(canonical(physical))
         context["theorem_binding"].update(
             source_definition_premise_all_times=True,
             pointwise_modal_congruence_premise_required=True,
         )
+        if plan_transform is not None:
+            return plan_transform(request, files, context, physical)
         return request, files
 
-    case = _checked_release_type_capture_fixture(label, plan_transform=modal_plan)
+    case = _checked_release_type_capture_fixture(
+        label, plan_transform=modal_plan, capture_types=capture_types)
     request = case["request"]
     payload = request.to_dict()["payload"]
     context = payload["context"]
@@ -886,10 +897,9 @@ def _retained_modal_type_case(label="one"):
         "physical_request_sha256", "physical_context_sha256", "realization_sha256",
         "preservation_sha256", "graph_sha256", "admission_sha256",
     )}
-    pins.update(bound_component_inputs_sha256=sha(("component inputs " + label).encode()))
+    pins.update(bound_component_inputs_sha256=component_input_pin)
     premises = dict(source_definition_premise_all_times=True,
                     pointwise_modal_congruence_premise_required=True)
-    component = {"fixture_component": label}
     review = seal({
         "schema": "legal-corpus-source-bound-physical-current-review-observation/v1",
         **{k: old["current_review_observation"][k] for k in (
@@ -1100,6 +1110,7 @@ def test_retained_modal_type_capture_refuses_mismatched_selected_evidence(damage
     ("incomplete_packet", "exact retained modal packet population"),
     ("changed_original_source", "original project differs from the executed input"),
     ("changed_opening_authority", "preserve conditional compilation and zero authority"),
+    ("changed_physical_context", "differs from the original source binding"),
 ])
 def test_retained_modal_type_capture_requires_the_original_v7_envelope(damage, reason):
     def reseal(value, **changes):
@@ -1117,6 +1128,8 @@ def test_retained_modal_type_capture_requires_the_original_v7_envelope(damage, r
         changes = {}
         if damage == "changed_opening_authority":
             changes["olean_kernel_rechecked"] = True
+        elif damage == "changed_physical_context":
+            changes["physical_context"] = {**report[opening]["physical_context"], "generation": "foreign"}
         else:
             inventory = deepcopy(report[opening]["packet_inventory"])
             if damage == "incomplete_packet":
