@@ -3914,6 +3914,83 @@ def test_rich_policy_exit_preserves_original_denial_when_its_callback_also_mutat
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize("rewind", [False, True], ids=["unchanged", "rollback"])
+def test_rich_policy_entry_preserves_query_assessment_time(rewind):
+    from datetime import datetime, timedelta
+
+    _, options, _, _, _ = _rich_v3_heldout_case(version="v2")
+    replay = options["admission_inputs"]
+    prepared = replay["at_time_utc"]
+    later = datetime.fromisoformat(prepared.replace("Z", "+00:00")) + timedelta(seconds=1)
+    replay["at_time_utc"] = later.isoformat().replace("+00:00", "Z")
+    calls = []
+
+    def policy(_receipt):
+        calls.append("policy")
+        if calls == ["policy"] and rewind:
+            replay["at_time_utc"] = prepared
+
+    def producer(arguments):
+        calls.append("producer")
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    options["context_policy_guard"] = policy
+    if rewind:
+        with pytest.raises(ValueError, match="review evaluation time rollback"):
+            _producer_evaluate(options, producer)
+        assert calls == ["policy"]
+    else:
+        payload = _producer_payload(_producer_evaluate(options, producer))
+        assert payload["comparison"]["outcome_counts"]["abstained"] == len(options["rows"])
+        assert calls == ["policy", "producer", "policy"]
+
+
+@pytest.mark.parametrize(
+    "final_offset, denied",
+    [(0, False), (1, False), (2, False), (0, True)],
+    ids=["rollback", "equal", "advance", "denial-with-rollback"],
+)
+def test_rich_policy_exit_preserves_query_assessment_time(rich_policy_exit_case, final_offset, denied):
+    from datetime import datetime, timedelta
+
+    options = rich_policy_exit_case
+    replay = options["admission_inputs"]
+    prepared = datetime.fromisoformat(replay["at_time_utc"].replace("Z", "+00:00"))
+    denial = PermissionError("fictional final context policy denial")
+    calls = []
+
+    def instant(seconds):
+        return (prepared + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+    def policy(_receipt):
+        calls.append("policy")
+        if calls == ["policy", "producer", "policy"]:
+            assert replay["at_time_utc"] == instant(1)
+            replay["at_time_utc"] = instant(final_offset)
+            if denied:
+                raise denial
+
+    def producer(arguments):
+        calls.append("producer")
+        replay["at_time_utc"] = instant(1)
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    options["context_policy_guard"] = policy
+    if denied:
+        with pytest.raises(PermissionError) as caught:
+            _producer_evaluate(options, producer)
+        assert caught.value is denial
+        assert isinstance(denial.__cause__, ValueError)
+        assert "review evaluation time rollback" in str(denial.__cause__)
+    elif final_offset == 0:
+        with pytest.raises(ValueError, match="review evaluation time rollback"):
+            _producer_evaluate(options, producer)
+    else:
+        payload = _producer_payload(_producer_evaluate(options, producer))
+        assert payload["comparison"]["outcome_counts"]["abstained"] == len(options["rows"])
+    assert calls == ["policy", "producer", "policy"]
+
+
 def test_rich_policy_exit_freezes_raw_returned_outputs_before_later_policy_mutation(rich_policy_exit_case):
     options = rich_policy_exit_case
     policy_calls, returned = [], []

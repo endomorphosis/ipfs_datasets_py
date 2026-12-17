@@ -7193,3 +7193,97 @@ def test_prepare_physical_span_crosswalk_v4_refuses_inexact_selection(
     with pytest.raises(release.ReleaseCoordinatorError):
         release.prepare_physical_span_crosswalk_v4(raw,
             expected_unit_selection_sha256=pin, paired_payload_inputs=material["paired_location"])
+
+
+@pytest.mark.parametrize(("revoked_domain", "expected_error"), [
+    pytest.param(None, None, id="both-current"),
+    pytest.param("meaning", "current review has unresolved admission blockers", id="meaning-signer-revoked"),
+    pytest.param("source", "current source binding trust veto: current_trust_principal_revoked",
+                 id="source-binding-signer-revoked"),
+])
+def test_source_bound_physical_modal_release_requires_both_selected_current_trust_registries(
+        source_bound_physical_modal_packet, revoked_domain, expected_error):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_qualification, corpus_source_bindings, legal_graph_review, legal_release_coordinator_v1 as release,
+    )
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+    packet = source_bound_physical_modal_packet
+    control = packet["control"]
+    source_options = packet["source_options"]
+    current = _physical_v4_review_observation_inputs(control)
+    current["at_time_utc"] = _physical_v4_review_time_offset(current["at_time_utc"], 1)
+
+    registry = deepcopy(control["case"]["registry"])
+    policy = deepcopy(control["case"]["policy"])
+    registry["generation"] += 1
+    if revoked_domain == "meaning":
+        key_id = control["case"]["reviews"][0]["key_id"]
+        key = next(row for row in registry["keys"] if row["key_id"] == key_id)
+        registry["revocation_generation"] += 1
+        key["revoked_at_utc"] = current["at_time_utc"]
+    registry_pin = legal_graph_review.digest(registry)
+    policy["registry_sha256"] = registry_pin
+    policy_pin = legal_graph_review.digest(policy)
+    current["current_trust"] = dict(registry=registry, policy=policy,
+        expected_registry_sha256=registry_pin, expected_policy_sha256=policy_pin)
+    source_trust = _lir02_current_source_trust(
+        source_options["bound_component_inputs"], current["at_time_utc"], revoked=revoked_domain == "source")
+    current["current_source_binding_trust"] = source_trust
+    assert registry_pin != current["registry_sha256"]
+    assert registry_pin != source_trust["expected_registry_sha256"]
+    current_before = deepcopy(current)
+    options = dict(expected_request_sha256=packet["request_sha256"], include_declared_eligibility=True,
+                   current_review=current, **source_options)
+
+    if expected_error is not None:
+        with pytest.raises(ValueError, match=expected_error):
+            release.validate_uscode_release_closure_v4(packet["raw"], **options)
+    else:
+        result = release.validate_uscode_release_closure_v4(packet["raw"], **options)
+        observation = result["current_review_observation"]
+        assert {
+            key: observation[key] for key in ("registry_sha256", "policy_sha256", "at_time_utc")
+        } == dict(registry_sha256=registry_pin, policy_sha256=policy_pin, at_time_utc=current["at_time_utc"])
+        assert observation["current_source_binding_trust"] == {
+            "input_sha256": legal_graph_review.digest(source_trust),
+            "registry_sha256": source_trust["expected_registry_sha256"],
+            "policy_sha256": source_trust["expected_policy_sha256"],
+            "evaluation_time_utc": current["at_time_utc"],
+            "registry_freshness_authenticated": False,
+        }
+        assert observation["evaluation_clock_authenticated"] is observation["registry_freshness_authenticated"] is False
+        assert observation["request_sha256"] == packet["request_sha256"]
+        assert observation["graph_sha256"] == control["graph_sha"]
+        assert observation["admission_sha256"] == control["admission_sha"]
+        assert observation["bound_component_inputs_sha256"] == source_options["expected_bound_component_inputs_sha256"]
+        assert observation["bound_component_identity"] == control["graph"]["admission_record"]["bound_component_identity"]
+
+        evidence = result["declared_eligibility_evidence"]
+        qualification = result["declared_qualification"]
+        eligibility = result["declared_eligibility"]
+        assert evidence["current_review_observation"] == observation
+        assert evidence["definition_application_profile"] == "modal-whole-norm-definition-expansion/v1"
+        assert evidence["ordered_unit_ids"] == packet["request"]["expected_unit_ids"]
+        assert evidence["preservation_sha256"] == packet["request"]["pins"]["preservation"]
+        assert evidence["reviewed_crosswalk_sha256"] == packet["request"]["pins"]["reviewed_crosswalk"]
+        assert observation["record_cid"] in qualification["dimensions"]["interpretation"]["evidence_cids"]
+        assert corpus_qualification.validate_eligibility(eligibility, qualification,
+            artifact_cid=evidence["artifact_cid"], profile=result["profile"]) == eligibility
+        assert eligibility["views"]["reviewed_graph"] == {"declared_eligible": True, "blockers": []}
+        checked = eligibility["views"]["checked_lean"]
+        assert checked["declared_eligible"] is False
+        assert {row["dimension"]: row["observed_status"] for row in checked["blockers"]} == {
+            "native_translation": "not_run", "lean_compilation": "not_run", "proof": "pending",
+        }
+        assert all(qualification[name] is eligibility[name] is False for name in corpus_qualification.AUTHORITY_FIELDS)
+        assert result["fixture_only"] is True
+        assert result["native_receipt_replayed"] is result["admitted"] is result["release_ready"] is result["proof_verified"] is False
+        assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+
+    assert current == current_before
+    assert hashlib.sha256(packet["raw"]).hexdigest() == packet["request_sha256"]
+    assert corpus_source_bindings.bound_norm_component_inputs_sha256(
+        source_options["bound_component_inputs"]) == source_options["expected_bound_component_inputs_sha256"]

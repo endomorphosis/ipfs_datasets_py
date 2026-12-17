@@ -48,6 +48,8 @@ _ADJUDICATION_STATUSES: Final = frozenset(
     {"accepted", "adjudicated", "expert_authored", "reviewed"}
 )
 _TRAINING_BLOCKED_OPERATIONS: Final = frozenset({TRAINING_OPERATION, HPARAM_SELECTION_OPERATION})
+_DECOMPILER_MODAL_OR_NEGATION: Final = re.compile(r"\b(?:can|cannot|may|must|shall|should|not)\b")
+_DECOMPILER_WORD_JOINERS: Final = frozenset("'’‐‑-")
 _CITATION_PROVENANCE_FIELDS: Final = {
     "source_id": ("source_id", "source_document_id"),
     "jurisdiction": ("jurisdiction",),
@@ -266,8 +268,10 @@ class ProofObligationExpectation:
 class DecompilerExpectation:
     """Expected decompiler surface behavior for an external benchmark packet.
 
-    Term rules govern scoring when supplied. Otherwise the output must match
-    the complete expected reading after the same case and Unicode normalization.
+    Term rules govern scoring when supplied. Phrases containing English modal
+    verbs or negation match at word boundaries. Other terms may be fragments.
+    Otherwise the output must match the complete expected reading after the
+    same case and Unicode normalization.
     A required round trip needs a reported Boolean success, with agreement
     between all non-null completion fields.
     """
@@ -1076,6 +1080,43 @@ def _reported_proof_obligations(
     return ids, declarations
 
 
+def _decompiler_term_present(text: str, term: str) -> bool:
+    if not _DECOMPILER_MODAL_OR_NEGATION.search(term):
+        return term in text
+
+    def word_character(category: str) -> bool:
+        return category[0] in "LMN" or category == "Pc"
+
+    def requires_boundary(character: str) -> bool:
+        category = unicodedata.category(character)
+        return word_character(category) or category == "Cf" or character in _DECOMPILER_WORD_JOINERS
+
+    def continues_word(index: int, step: int) -> bool:
+        joined = False
+        while 0 <= index < len(text):
+            character = text[index]
+            category = unicodedata.category(character)
+            index += step
+            # Format characters such as a soft hyphen can sit inside a word.
+            if category == "Cf":
+                continue
+            if joined or character not in _DECOMPILER_WORD_JOINERS:
+                return word_character(category)
+            joined = True
+        return False
+
+    check_left = requires_boundary(term[0])
+    check_right = requires_boundary(term[-1])
+    start = text.find(term)
+    while start != -1:
+        if not (check_left and continues_word(start - 1, -1)) and not (
+            check_right and continues_word(start + len(term), 1)
+        ):
+            return True
+        start = text.find(term, start + 1)
+    return False
+
+
 def _decompiler_score(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any],
@@ -1093,8 +1134,12 @@ def _decompiler_score(
     }
     output_conflict = len(outputs) > 1
     text = (next(iter(outputs)) or "") if len(outputs) == 1 else ""
-    missing_terms = tuple(term for term in expected.required_terms if term_key(term) not in text)
-    forbidden_hits = tuple(term for term in expected.forbidden_terms if term_key(term) in text)
+    missing_terms = tuple(
+        term for term in expected.required_terms if not _decompiler_term_present(text, term_key(term))
+    )
+    forbidden_hits = tuple(
+        term for term in expected.forbidden_terms if _decompiler_term_present(text, term_key(term))
+    )
     reading_matches = None
     if not expected.required_terms and not expected.forbidden_terms:
         reading_matches = bool(text) and text == term_key(expected.expected_reading.strip())

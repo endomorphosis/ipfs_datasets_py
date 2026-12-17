@@ -2284,6 +2284,52 @@ def test_target_matches_checks_current_inputs_after_formalization(samples, monke
     assert matched is (mutation == "none")
 
 
+@pytest.mark.parametrize("removed", ["selected", "unused", "no-selection"])
+def test_target_matches_rechecks_selected_frame_membership_after_formalization(samples, monkeypatch, removed):
+    from copy import deepcopy
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.legal_ir.adapter import LegalIRFormalizationAdapter
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import LegalSampleValidationError
+
+    sample = deepcopy(samples[0])
+    assert sample.selected_frame
+    if removed == "no-selection":
+        sample = replace(sample, selected_frame=None)
+    unused = {"frame_id": "fictional-unused-feedback-frame"}
+    assert all(candidate["frame_id"] != unused["frame_id"] for candidate in sample.frame_candidates)
+    sample.frame_candidates.append(unused)
+    record, target = _current_feedback_fixture(sample, _versions())
+    assert record.positive and target.matches(record)
+    original = LegalIRFormalizationAdapter.adapt_artifact
+    calls = []
+
+    def replay(*args, **kwargs):
+        projected = original(*args, **kwargs)
+        calls.append(projected.digest)
+        if removed == "selected":
+            sample.frame_candidates[:] = [
+                candidate for candidate in sample.frame_candidates
+                if candidate["frame_id"] != sample.selected_frame
+            ]
+        elif removed == "unused":
+            sample.frame_candidates.remove(unused)
+        else:
+            sample.frame_candidates.clear()
+        return projected
+
+    monkeypatch.setattr(LegalIRFormalizationAdapter, "adapt_artifact", replay)
+    matched = target.matches(record)
+    assert len(calls) == 1 and target.selected_proof_is_current()
+    if removed == "selected":
+        with pytest.raises(LegalSampleValidationError, match="one of frame_candidates"):
+            sample.validate()
+        assert not matched
+    else:
+        assert proof_feedback_sample_digest(sample) == target.sample_sha256
+        assert matched
+
+
 @pytest.mark.parametrize(
     ("variant", "applies"),
     [

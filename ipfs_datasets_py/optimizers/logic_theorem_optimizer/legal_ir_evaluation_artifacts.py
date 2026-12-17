@@ -1518,7 +1518,7 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_consumer_binding import (
         REVIEWED_HELDOUT_CONTEXT_PURPOSE, REVIEWED_HELDOUT_PURPOSE, REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE,
-        _reviewed_binding_dispatch, _reviewed_binding_version,
+        _reviewed_binding_dispatch, _reviewed_binding_version, _validate_reviewed_source_span_consumer_binding,
     )
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
         COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA, evaluate_complete_norm_payloads,
@@ -1606,13 +1606,17 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
                 and re.fullmatch(r"[0-9a-f]{64}", declaration["sha256"]) is not None,
                 "explicit checkpoint identity and SHA256 declaration required")
     require(text(compiler_commit), "explicit compiler identity declaration required")
-    validate_binding, consume_binding = _reviewed_binding_dispatch(binding)
+    _, consume_binding = _reviewed_binding_dispatch(binding)
     admission_version = _reviewed_binding_version(binding)
     binding_inputs = dict(split_manifest=split_manifest, admission_inputs=admission_inputs,
                          exposure_records=exposure_records)
     if bound_component_inputs is not None:
         binding_inputs["bound_component_inputs"] = bound_component_inputs
-    before = validate_binding(binding, rows, **binding_inputs)
+    def replay_query_binding():
+        return _validate_reviewed_source_span_consumer_binding(
+            binding, rows, _admission_version=admission_version, **binding_inputs)
+
+    before, assessed_before_initial_policy = replay_query_binding()
     require(before["operation"] == operation and before["status"] == "ready",
             "ready reviewed binding for the explicit operation required; no relabelling")
     heldout = None
@@ -1735,6 +1739,9 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         require(context_policy_guard(snapshot(rich_context_receipt)) is None,
                 "trusted context policy must return None or raise its original denial")
         require(replay_rich_context() == rich_context_receipt, "reviewed TRAIN context changed during context policy")
+        _, assessed_after_initial_policy = replay_query_binding()
+        require(assessed_after_initial_policy >= assessed_before_initial_policy,
+                "review evaluation time rollback during initial context policy")
     arguments = [dict(id=row["id"], source_text=row["source_text"],
         context=dict(permitted=context, retrieved=retrieval[row["id"]])) for row in row_copy]
     arguments = snapshot(arguments)
@@ -1758,8 +1765,10 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         # exceptions from producer itself become complete error populations.
         output_holder["outputs"] = snapshot(output_holder["outputs"])
 
-    def recheck_exit_evidence():
-        after = validate_binding(binding, rows, **binding_inputs)
+    def recheck_exit_evidence(assessment_floor=None):
+        after, assessed_at = replay_query_binding()
+        require(assessment_floor is None or assessed_at >= assessment_floor,
+                "review evaluation time rollback during final context policy")
         if bound_component_inputs is not None:
             require(after["bound_component_inputs_sha256"] == before["bound_component_inputs_sha256"],
                     "bound component replay inputs changed during callback")
@@ -1774,7 +1783,7 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         if candidate_owner is not None:
             require(stable_digest(snapshot(known_candidate_inputs)) == stable_digest(known_frozen),
                     "independent candidate facts changed during callback")
-        return after
+        return after, assessed_at
 
     # The canonical consumer replays admission around dispatch. Recheck the
     # independent live context policy on exit as well, including error paths.
@@ -1782,7 +1791,7 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     try:
         consume_binding(binding, rows, consumer=dispatch, **binding_inputs)
     finally:
-        after = recheck_exit_evidence()
+        after, assessed_before_policy = recheck_exit_evidence()
         if rich_heldout:
             policy_failure = None
             try:
@@ -1791,7 +1800,7 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
             except BaseException as error:
                 policy_failure = error
             try:
-                after = recheck_exit_evidence()
+                after, _ = recheck_exit_evidence(assessed_before_policy)
             except BaseException as fence_failure:
                 if policy_failure is not None:
                     # Preserve the caller's original denial, while retaining

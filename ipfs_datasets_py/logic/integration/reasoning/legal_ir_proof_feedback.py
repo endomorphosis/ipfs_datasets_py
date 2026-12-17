@@ -1248,13 +1248,18 @@ class ProofFeedbackTrainingTarget:
 
     def selected_sample_is_current(self) -> bool:
         """Recheck the mutable source and parsed sample after a positive match."""
-        if self.current_sample is None:
+        sample = self.current_sample
+        if sample is None:
             return False
         try:
-            # Validation already read the embedding. Re-read only the bound
-            # fields so a later row cannot re-enter that unrelated iterator.
-            return _sample_fields_digest(_sample_identity_fields(self.current_sample)) == self.sample_sha256
-        except (TypeError, ValueError):
+            # Recheck the frame choice without iterating the embedding again.
+            selected_frame = sample.selected_frame
+            if selected_frame and not any(
+                str(candidate.get("frame_id")) == selected_frame for candidate in sample.frame_candidates
+            ):
+                return False
+            return _sample_fields_digest(_sample_identity_fields(sample)) == self.sample_sha256
+        except (AttributeError, TypeError, ValueError):
             return False
 
     def selected_proof_is_current(self) -> bool:
