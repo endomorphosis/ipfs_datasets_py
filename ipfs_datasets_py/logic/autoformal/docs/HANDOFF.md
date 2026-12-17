@@ -9244,3 +9244,23 @@ native evidence arrive in separate receipts. Failed artifacts can still be
 serialized for inspection. Existing untyped proof interchange carries its
 supplied data, and independent receipt authentication remains a separate
 step.
+
+### Check proof policy fingerprints and failed-reconstruction identity
+
+When a serialized verification policy supplies its SHA256, loading that
+policy checks the fingerprint against the decoded payload. Older policies
+that omit the fingerprint still use the existing format. Supplied policy
+flags must be Booleans, even for legacy artifacts. Missing flags retain
+their declared defaults. For example, the string `"false"` used to match
+the fingerprint for `true` in a serialized policy and now fails validation.
+
+A failed reconstruction receipt can supply negative feedback only for its
+selected obligation and, when selected, its exact formula. Matching
+failures still supply negative evidence when the receipt records the
+attempt and its ID. Independent receipt authentication and statutory
+review remain separate.
+
+A nonempty Hammer reconstruction receipt ID identifies one canonical
+receipt. Validation accepts exact repeats and refuses differing records
+under the same ID in either order. Proof interchange preserves the
+original evidence alongside the validation error.

@@ -1470,7 +1470,7 @@ def build_legal_ir_proof_feedback_record(
         )
     receipt_map = _mapping(receipt)
     kernel = KernelReconstructionFeedback.from_receipt(receipt_map)
-    if kernel.verified:
+    if kernel.verified or (kernel.attempted and kernel.receipt_id):
         if not obligation_id or receipt_map.get("obligation_id") != obligation_id:
             raise ProofFeedbackTrustError("receipt obligation does not match selected obligation")
         if formula_id and receipt_map.get("input_formula_id") != formula_id:

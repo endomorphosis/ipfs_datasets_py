@@ -14,7 +14,7 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Final
@@ -137,6 +137,10 @@ class LegalIRProofVerificationPolicy:
     schema_version: str = LEGAL_IR_PROOF_VERIFICATION_POLICY_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
+        # A truthy string such as "false" must never bind to a true policy flag.
+        for option in fields(self):
+            if type(option.default) is bool and type(getattr(self, option.name)) is not bool:
+                raise LegalIRProofArtifactError(f"{option.name} must be a Boolean")
         object.__setattr__(
             self,
             "accepted_build_ids",
@@ -205,30 +209,13 @@ class LegalIRProofVerificationPolicy:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "LegalIRProofVerificationPolicy":
-        return cls(
+        policy = cls(
             policy_id=str(data.get("policy_id") or ""),
-            require_build_manifest=bool(data.get("require_build_manifest", True)),
-            require_valid_build_manifest=bool(data.get("require_valid_build_manifest", True)),
-            require_build_output_binding=bool(data.get("require_build_output_binding", True)),
-            require_source_map=bool(data.get("require_source_map", True)),
-            require_source_traceability=bool(data.get("require_source_traceability", True)),
-            require_hammer_guidance=bool(data.get("require_hammer_guidance", True)),
-            require_hammer_receipts=bool(data.get("require_hammer_receipts", True)),
-            require_translation_records=bool(data.get("require_translation_records", True)),
-            require_reconstruction_status=bool(data.get("require_reconstruction_status", True)),
-            require_all_obligations_proved=bool(data.get("require_all_obligations_proved", True)),
-            require_trusted_proofs=bool(data.get("require_trusted_proofs", False)),
-            require_native_reconstruction=bool(data.get("require_native_reconstruction", False)),
-            require_native_reconstruction_verified=bool(
-                data.get("require_native_reconstruction_verified", False)
-            ),
-            require_route_results=bool(data.get("require_route_results", False)),
-            require_typed_unsupported_diagnostics=bool(
-                data.get("require_typed_unsupported_diagnostics", True)
-            ),
-            allow_typed_unsupported_obligations=bool(
-                data.get("allow_typed_unsupported_obligations", False)
-            ),
+            **{
+                option.name: data[option.name]
+                for option in fields(cls)
+                if type(option.default) is bool and option.name in data
+            },
             accepted_build_ids=tuple(
                 str(item) for item in _sequence(data.get("accepted_build_ids"))
             ),
@@ -243,6 +230,11 @@ class LegalIRProofVerificationPolicy:
                 data.get("schema_version") or LEGAL_IR_PROOF_VERIFICATION_POLICY_SCHEMA_VERSION
             ),
         )
+        if "policy_sha256" in data:
+            digest = data["policy_sha256"]
+            if type(digest) is not str or digest != policy.policy_sha256:
+                raise LegalIRProofArtifactError("Verification policy SHA256 differs from its payload")
+        return policy
 
 
 @dataclass(frozen=True)
@@ -1101,7 +1093,7 @@ def _validate_cross_references(
     translations: dict[str, HammerTranslationRecord] = {}
     ambiguous_translation_ids: set[str] = set()
     guidance_ids = {artifact.guidance_id for artifact in value.hammer_guidance_artifacts}
-    receipt_ids = {receipt.receipt_id for receipt in value.reconstruction_receipts}
+    receipts_by_id: dict[str, HammerReconstructionReceipt] = {}
     binding_obligation_ids = {binding.obligation_id for binding in value.evidence_bindings}
     for obligation_id in obligation_ids - binding_obligation_ids:
         diagnostics.append(
@@ -1143,6 +1135,21 @@ def _validate_cross_references(
                 )
             )
     for index, receipt in enumerate(value.reconstruction_receipts):
+        first_receipt = receipts_by_id.setdefault(receipt.receipt_id, receipt)
+        if (
+            receipt.receipt_id
+            and first_receipt is not receipt
+            and _stable_json(first_receipt) != _stable_json(receipt)
+        ):
+            diagnostics.append(
+                _diagnostic(
+                    "conflicting_reconstruction_receipt_id",
+                    "One Hammer reconstruction receipt ID identifies different receipt records.",
+                    f"reconstruction_receipts.{index}.receipt_id",
+                    obligation_id=receipt.obligation_id,
+                    evidence_id=receipt.receipt_id,
+                )
+            )
         obligation = obligations.get(receipt.obligation_id)
         if receipt.obligation_id and obligation is None:
             diagnostics.append(
@@ -1263,7 +1270,7 @@ def _validate_cross_references(
                     )
                 )
         for receipt_id in binding.receipt_ids:
-            if receipt_id not in receipt_ids:
+            if receipt_id not in receipts_by_id:
                 diagnostics.append(
                     _diagnostic(
                         "stale_evidence_binding",
