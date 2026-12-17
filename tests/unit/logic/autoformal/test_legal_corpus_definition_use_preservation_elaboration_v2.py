@@ -864,6 +864,288 @@ def _checked_release_type_capture_fixture(label, *, checked_changes=None, review
             }}
 
 
+def _retained_modal_type_case(label="one"):
+    from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    def modal_plan(request, files, context):
+        context["physical_context_sha256"] = sha(("physical context " + label).encode())
+        context["theorem_binding"].update(
+            source_definition_premise_all_times=True,
+            pointwise_modal_congruence_premise_required=True,
+        )
+        return request, files
+
+    case = _checked_release_type_capture_fixture(label, plan_transform=modal_plan)
+    request = case["request"]
+    payload = request.to_dict()["payload"]
+    context = payload["context"]
+    old = case["report"]
+    profile = "modal-whole-norm-definition-expansion/v1"
+    pins = {key: context[key] for key in (
+        "physical_request_sha256", "physical_context_sha256", "realization_sha256",
+        "preservation_sha256", "graph_sha256", "admission_sha256",
+    )}
+    pins.update(bound_component_inputs_sha256=sha(("component inputs " + label).encode()))
+    premises = dict(source_definition_premise_all_times=True,
+                    pointwise_modal_congruence_premise_required=True)
+    component = {"fixture_component": label}
+    review = seal({
+        "schema": "legal-corpus-source-bound-physical-current-review-observation/v1",
+        **{k: old["current_review_observation"][k] for k in (
+            "registry_sha256", "policy_sha256", "reviews_sha256", "at_time_utc",
+            "caller_observation_sha256", "current_assessment_sha256",
+            "dependency_invalidation_sha256", "evaluation_clock_authenticated",
+            "registry_freshness_authenticated",
+        )},
+        **pins, "bound_component_identity": component,
+    })
+    modules = payload["project"]["expected_modules"]
+    artifacts = [{"path": f"compiled/{name.replace('.', '/')}.olean", "bytes": 24,
+                  "sha256": sha(("authored artifact " + label + name).encode())} for name in modules]
+    units = old["unit_preservation_bindings"]
+    receipt_pin = case["options"]["expected_retained_receipt_sha256"]
+    inventory = sorted([
+        *artifacts, {"path": "build-receipt.json", "bytes": 42, "sha256": receipt_pin},
+        *({"path": path, "bytes": 18, "sha256": sha(("authored " + path).encode())}
+          for path in ("stdout.txt", "stderr.txt", "runner-error.txt", "project/corpus-manifest.json")),
+        *({**row, "path": "executed-inputs/" + row["path"]} for row in payload["project"]["files"]),
+        *({**row, "path": "project/" + row["path"]} for row in payload["project"]["files"]),
+    ], key=lambda row: row["path"])
+    packet_pin = sha(canonical(inventory))
+    case["options"]["expected_retained_packet_sha256"] = packet_pin
+    opening = seal({
+        "schema": "legal-reviewed-source-bound-physical-definition-realization-live-success/v3",
+        "units": units, "module_imports": payload["project"]["module_imports"],
+        "native_execution_authenticated": True, "live_native_success_authenticated": True,
+        "retained_observations_consistent": True, "current_complete_semantics_replayed": True,
+        "retained_receipt_sha256": receipt_pin, "retained_packet_sha256": packet_pin,
+        "preparation_sha256": pins["realization_sha256"],
+        "reviewed_preservation_sha256": pins["preservation_sha256"],
+        "graph_sha256": pins["graph_sha256"], "admission_sha256": pins["admission_sha256"],
+        "physical_context_sha256": pins["physical_context_sha256"],
+        "physical_context": {"physical_request_sha256": pins["physical_request_sha256"],
+                             "bound_component_inputs_sha256": pins["bound_component_inputs_sha256"],
+                             "bound_component_identity": component},
+        "bound_component_inputs_sha256": pins["bound_component_inputs_sha256"],
+        "bound_component_identity": component,
+        "definition_application_profile": profile,
+        "provenance_kind": "fictional_fixture",
+        "original_success_authenticated": False, "original_admitted_parent_custody_authenticated": False,
+        "native_execution_performed": False, "olean_kernel_rechecked": False,
+        "definition_application_obligations": [request.declaration_id],
+        "file_sha256": {row["path"]: row["sha256"] for row in payload["project"]["files"]},
+        "packet_inventory": inventory,
+        "support_profile": {**premises, "source_definition_premise_required": True},
+        "formal_assumptions": [], "training_mask": 0, "evaluation_gold_mask": 0,
+        "release_ready": False, "Lean_admitted": False, "authority": owner.AUTHORITY,
+    })
+    compiled = seal({
+        "schema": "legal-corpus-source-bound-physical-checked-whole-project-observation/v1",
+        **pins, **premises, "definition_application_profile": profile,
+        "toolchain": payload["project"]["toolchain"], "compiled_modules": modules,
+        "compiled_artifacts": artifacts, "executed_source_sha256": opening["file_sha256"],
+        "obligations": [{"declaration": request.declaration_id, "axiom_dependencies": []}],
+        "bound_component_identity": component, "ordered_unit_ids": [row["unit_id"] for row in units],
+        "definition_application_obligations": [request.declaration_id],
+        "current_review_observation_cid": review["record_cid"], "live_result_cid": opening["record_cid"],
+        "retained_receipt_sha256": receipt_pin, "retained_packet_sha256": packet_pin,
+        "compiler_binary_sha256": {"lean": sha(b"authored compiler")},
+        "native_execution_authenticated": True, "checked_under_explicit_hypotheses": True,
+        "formal_assumptions": [], "source_definition_premise_required": True,
+        "proof_receipt_issued": False, "proof_authority": False,
+        "original_admitted_parent_custody_authenticated": False,
+    })
+    modal = seal({
+        "schema": "legal-corpus-source-bound-physical-modal-request-observation/v1",
+        **release._source_bound_modal_request_fields(request.to_dict(), compiled, opening), **premises,
+        "planned_request_sha256": request.digest, "checked_whole_project_cid": compiled["record_cid"],
+        "current_review_observation_cid": review["record_cid"], "fixture_only": True,
+        "checked_under_explicit_hypotheses": True, "elaborated_type_verified": False,
+        "request_dispatched": False, "proof_receipt_issued": False, "proof_authority": False,
+        "training_mask": 0, "evaluation_gold_mask": 0,
+    })
+    scope = {"artifact_cid": old["declared_eligibility_evidence"]["artifact_cid"],
+             "profile": "reviewed-source-bound-physical-conditional-component/v1"}
+    dimensions = {name: {"status": status, "evidence_cids": [record["record_cid"]]}
+                  for name, status, record in (
+                      ("processing", "complete", review), ("source_integrity", "verified", review),
+                      ("interpretation", "reviewed", review), ("dependency", "resolved", review),
+                      ("representation", "supported_complete", compiled),
+                      ("native_translation", "passed", compiled), ("lean_compilation", "passed", compiled),
+                  )}
+    declared = qualification.prepare_qualification(**scope, theorem_requested=True, dimensions=dimensions)
+    report = {
+        "modal_whole_norm_request_observation": modal, "current_review_observation": review,
+        "checked_whole_project_observation": compiled, "native_opening": opening,
+        "declared_qualification": declared, "declared_eligibility": qualification.derive_eligibility(declared, **scope),
+        "fixture_only": True, "release_ready": False, "admitted": False, "Lean_admitted": False,
+        "training_mask": 0, "evaluation_gold_mask": 0,
+    }
+    case["modal_report"] = report
+    return case
+
+
+def _read_modal_case(case, report=None, **changes):
+    raw = canonical(case["modal_report"] if report is None else report)
+    options = {key: value for key, value in case["options"].items()
+               if key not in ("checked_release_report_raw", "expected_checked_release_report_sha256")}
+    options.update(observer_report_raw=raw, expected_observer_report_sha256=sha(raw),
+                   expected_request_sha256=case["request"].digest)
+    options.update(changes)
+    return elaboration_native.read_retained_source_bound_modal_type_capture_v2(
+        case["request"], case["files"], case["stdout"], case["stderr"], **options)
+
+
+def test_retained_modal_type_capture_reuses_exact_probe_without_receipt_authority():
+    case = _retained_modal_type_case()
+    capture = _read_modal_case(case)
+    record = capture["provenance"]
+    report = case["modal_report"]
+    assert json.loads(capture["type_capture"]) == {case["request"].declaration_id: case["row"]}
+    assert record["modal_request_observation_cid"] == report["modal_whole_norm_request_observation"]["record_cid"]
+    assert record["checked_whole_project_cid"] == report["checked_whole_project_observation"]["record_cid"]
+    assert record["current_review_observation_cid"] == report["current_review_observation"]["record_cid"]
+    assert record["type_capture_sha256"] == sha(capture["type_capture"])
+    assert record["source_definition_premise_all_times"] is record["pointwise_modal_congruence_premise_required"] is True
+    assert record["fresh_native_execution_performed"] is record["proof_receipt_issued"] is False
+    assert all(value is False for value in record["authority"].values())
+    assert record["training_mask"] == record["evaluation_gold_mask"] == 0
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("report_pin", "record bytes differ"),
+    ("sibling_plan", "differs from the selected retained observation"),
+    ("receipt_pin", "differs from the selected retained observation"),
+    ("packet_pin", "differs from the selected retained observation"),
+    ("probe_pin", "exact pinned physical elaboration preparation"),
+    ("stdout_pin", "exact pinned bounded physical elaboration log bytes"),
+    ("stderr_pin", "exact pinned bounded physical elaboration log bytes"),
+    ("source", "exact independently pinned original UTF-8 project"),
+    ("without_modal", "closed retained physical modal observation"),
+    ("parent_authority", "cannot widen authority or masks"),
+    ("sibling_review", "differs from the selected retained observation"),
+    ("sibling_compiled", "differs from the selected retained observation"),
+    ("fixture_flag", "projection differs from the checked declaration"),
+    ("missing_modal_premise", "projection differs from the checked declaration"),
+    ("overclaimed_type", "projection differs from the checked declaration"),
+    ("changed_packet_inventory", "packet inventory differs from the independent digest"),
+    ("changed_compiled_artifact", "coverage differs from the exact packet"),
+    ("unbound_qualification", "retain the exact evidence and pending proof"),
+])
+def test_retained_modal_type_capture_refuses_mismatched_selected_evidence(damage, reason):
+    from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
+
+    def reseal(value, **changes):
+        return seal({**{key: item for key, item in value.items() if key not in ("record_cid", "cid_scope")}, **changes})
+
+    case = _retained_modal_type_case()
+    report = case["modal_report"]
+    modal = "modal_whole_norm_request_observation"
+    review = "current_review_observation"
+    compiled = "checked_whole_project_observation"
+    opening = "native_opening"
+    options = {}
+    changed_pins = {
+        "report_pin": "expected_observer_report_sha256", "receipt_pin": "expected_retained_receipt_sha256",
+        "packet_pin": "expected_retained_packet_sha256", "probe_pin": "expected_preparation_sha256",
+        "stdout_pin": "expected_stdout_sha256", "stderr_pin": "expected_stderr_sha256",
+    }
+    if damage in changed_pins:
+        options[changed_pins[damage]] = "0" * 64
+    elif damage == "sibling_plan":
+        case = {**case, "request": _retained_modal_type_case("two")["request"]}
+    elif damage == "source":
+        case["files"] = tuple((path, body + "\n") if path.endswith(".lean") else (path, body)
+                              for path, body in case["files"])
+    elif damage == "without_modal":
+        del report[modal]
+    elif damage == "parent_authority":
+        report["admitted"] = True
+    elif damage in ("sibling_review", "sibling_compiled"):
+        role = review if damage == "sibling_review" else compiled
+        report[role] = _retained_modal_type_case("two")["modal_report"][role]
+    elif damage in ("fixture_flag", "missing_modal_premise", "overclaimed_type"):
+        fields = {"fixture_flag": "fixture_only", "missing_modal_premise": "pointwise_modal_congruence_premise_required",
+                  "overclaimed_type": "elaborated_type_verified"}
+        report[modal] = reseal(report[modal], **{fields[damage]: damage == "overclaimed_type"})
+    elif damage == "changed_packet_inventory":
+        inventory = deepcopy(report[opening]["packet_inventory"])
+        artifact = next(row for row in inventory if row["path"].startswith("compiled/"))
+        artifact["sha256"] = "0" * 64
+        report[opening] = reseal(report[opening], packet_inventory=inventory)
+        report[compiled] = reseal(report[compiled], live_result_cid=report[opening]["record_cid"])
+        report[modal] = reseal(report[modal], checked_whole_project_cid=report[compiled]["record_cid"])
+    elif damage == "changed_compiled_artifact":
+        artifacts = deepcopy(report[compiled]["compiled_artifacts"])
+        artifacts[0]["sha256"] = "0" * 64
+        report[compiled] = reseal(report[compiled], compiled_artifacts=artifacts)
+        report[modal] = reseal(report[modal], checked_whole_project_cid=report[compiled]["record_cid"])
+    elif damage == "unbound_qualification":
+        declared = report["declared_qualification"]
+        dimensions = deepcopy(declared["dimensions"])
+        dimensions["lean_compilation"]["evidence_cids"] = [report[review]["record_cid"]]
+        declared = reseal(declared, dimensions=dimensions)
+        report["declared_qualification"] = declared
+        report["declared_eligibility"] = qualification.derive_eligibility(declared,
+            artifact_cid=declared["artifact_cid"], profile=declared["profile"])
+    else:
+        raise AssertionError(damage)
+    with pytest.raises(ValueError, match=reason):
+        _read_modal_case(case, **options)
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("changed_fixture_provenance", "fixture label differs from original provenance"),
+    ("incomplete_packet", "exact retained modal packet population"),
+    ("changed_original_source", "original project differs from the executed input"),
+    ("changed_opening_authority", "preserve conditional compilation and zero authority"),
+])
+def test_retained_modal_type_capture_requires_the_original_v7_envelope(damage, reason):
+    def reseal(value, **changes):
+        return seal({**{key: item for key, item in value.items() if key not in ("record_cid", "cid_scope")}, **changes})
+
+    case = _retained_modal_type_case()
+    report = case["modal_report"]
+    modal = "modal_whole_norm_request_observation"
+    compiled = "checked_whole_project_observation"
+    opening = "native_opening"
+    if damage == "changed_fixture_provenance":
+        report["fixture_only"] = False
+        report[modal] = reseal(report[modal], fixture_only=False)
+    else:
+        changes = {}
+        if damage == "changed_opening_authority":
+            changes["olean_kernel_rechecked"] = True
+        else:
+            inventory = deepcopy(report[opening]["packet_inventory"])
+            if damage == "incomplete_packet":
+                inventory = [row for row in inventory if row["path"] != "runner-error.txt"]
+            else:
+                next(row for row in inventory if row["path"] == "project/PhysicalFixture.lean")["sha256"] = "0" * 64
+            pin = sha(canonical(inventory))
+            changes.update(packet_inventory=inventory, retained_packet_sha256=pin)
+            case["options"]["expected_retained_packet_sha256"] = pin
+        report[opening] = reseal(report[opening], **changes)
+        previous_compiled_cid = report[compiled]["record_cid"]
+        report[compiled] = reseal(report[compiled], live_result_cid=report[opening]["record_cid"],
+                                  retained_packet_sha256=case["options"]["expected_retained_packet_sha256"])
+        report[modal] = reseal(report[modal], checked_whole_project_cid=report[compiled]["record_cid"])
+        # Keep qualification joins consistent so the envelope is decisive.
+        from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
+        declared = report["declared_qualification"]
+        dimensions = deepcopy(declared["dimensions"])
+        for dimension in dimensions.values():
+            if dimension["evidence_cids"] == [previous_compiled_cid]:
+                dimension["evidence_cids"] = [report[compiled]["record_cid"]]
+        declared = reseal(declared, dimensions=dimensions)
+        report["declared_qualification"] = declared
+        report["declared_eligibility"] = qualification.derive_eligibility(declared,
+            artifact_cid=declared["artifact_cid"], profile=declared["profile"])
+    with pytest.raises(ValueError, match=reason):
+        _read_modal_case(case)
+
+
 @pytest.mark.parametrize("release_id", ["one", "two"])
 def test_checked_release_type_capture_preserves_exact_retained_provenance(release_id):
     case = _checked_release_type_capture_fixture(release_id)
