@@ -26,14 +26,66 @@ use reflexivity for literal commitments. Both paths test string
 nonemptiness by UTF-8 byte count, which avoids reducing a list of
 characters in the kernel.
 
+## Feedback comparisons on a fixed population
+
+[The ablation runner](../../../optimizers/logic_theorem_optimizer/proof_feedback_ablation.py)
+takes a single copy of committed, reusable state before cloning the
+four arms. It checks both the normalized source identity and the digest
+of each complete sample around every evaluation. The report ID includes
+the exact inputs and the baseline state. Running a comparison while
+another writer holds the state transaction raises a conflict.
+
+[The trainer](../../../optimizers/logic_theorem_optimizer/trusted_feedback_trainer.py)
+requires separate, nonempty TRAIN and holdout lists with unique IDs.
+It resolves the actual sample before writing. Two populated feedback
+aliases are ambiguous. For saved evidence, the common fields of a
+nested and outer report must match. The reported positive improvement
+can be smaller than the observed mean improvement when the least
+successful repeat determines the claim. The check allows for rounding
+to 12 decimal places. A benefit without a valid split remains diagnostic.
+
+### Replaying a four-arm comparison
+
+Pass the complete `legal-ir-proof-feedback-causal-ablation-v2` report
+to the same trainer with all its training samples in the lookup.
+Use the exact ordered feedback batch, selected versions, learning
+rate and starting state used for the comparison. The report retains
+input digests and normalized source hashes for both cohorts. Replay
+requires the current training material. It does not open holdout
+targets. The caller must select the original trusted report independently.
+A matching digest demonstrates consistency, without authenticating
+the evaluator.
+
+The runner and consumer share the calculation of per-repeat margins
+and guard checks. Each treatment must have applied all its feedback.
+Every repeat must beat all three controls, including at a zero minimum.
+Missing measurements cannot supply a favorable zero. The trainer
+checks the reusable state under transaction ownership before each
+write. If another writer advances it, later updates stop. Earlier
+committed receipts remain committed.
+
+Older causal reports and the nested summary remain readable for
+diagnosis. Repeat the comparison before applying its result. Standalone
+paired evidence retains the existing separate legacy contract. The
+current matched experiment refuses typed feedback until a matching
+typed control exists.
+
 ## Checked proof strategies
 
 [Checked feedback](../../integration/reasoning/legal_ir_proof_feedback.py)
-assigns a positive proof to the selected sample's partition key. A record
-can carry a valid digest and a consistent TRAIN label for some other key.
-The target checks the selected sample ID against that key and recomputes
-the feedback ID after reading the sample. The primary trainer and auxiliary
-heads both use this check.
+recomputes the selected sample's partition key for both successful proofs
+and negative observations. An otherwise valid counterexample cannot
+borrow a TRAIN key from another sample. The primary trainer and auxiliary
+heads check the current target before using an observation.
+
+For a checked positive, supply `ProofFeedbackVersions` with
+`checked_lean_toolchain_sha256` set to the stable digest of the complete,
+independently selected proof context's `toolchain` mapping. Use
+`stable_digest` on the plain JSON mapping, including native identity
+metadata. Both projection and consumption compare the digest. A version
+label alone cannot identify an executable. Legacy versions with the field
+absent retain their original fingerprints and remain readable. Recheck
+the proof against a selected toolchain before offering new feedback.
 
 [Leanstral](../../modal/leanstral.py) compares two to eight fixed strategy
 IDs. For fresh submissions, `train_leanstral_proof_policy` checks the
@@ -63,6 +115,30 @@ fixed comparison. It retains at most 64 unique source hashes and a single
 toolchain identity. Weights order future attempts. Every future proof
 still requires verification. A policy update supplies no statutory
 interpretation, generator training permission or corpus admission.
+
+## Preserve role order and clause boundaries
+
+For LIR-07 and LIR-23 the [typed compiler](../../legal_ir/canonical_compiler.py)
+uses projection revision v17. Ordered words distinguish an actor or
+object from a permutation with the same vocabulary. The flat profile
+declines coordinated participants and detected multiple predicates
+under one modal when it cannot preserve their roles. It can retain an
+exact institutional name or quoted document title. Approximate lexical
+matching elsewhere remains a heuristic.
+
+A condition or exception must match a complete surface. Keep raw
+clause text when supplied. To split overlapping or compound clauses,
+the controlled grammar must match the complete rule, and fresh clause
+extraction must reproduce the original records. This matters when an
+exception is also inside the parser span of a condition. If a unique
+reading cannot be recovered, strict compilation abstains. Explicit
+partial output must disclose the unsupported meaning.
+
+The [source-withheld renderer](../../legal_ir/canonical_decompiler.py)
+checks generated prose for hidden clauses, negated actors, reassigned
+modal heads and additional operative statements. Both rendering profiles
+keep their prior syntax. Reconstructing the same IR does not establish
+agreement with the original legal source.
 
 ## Temporal qualifiers and proof readiness
 
@@ -132,6 +208,33 @@ Preflight checks the source before requesting any decoder output.
 This English pattern covers approval, consent, authorization and permission
 with a limited set of modifiers. Quoted cues, “not only with” and a
 bare “with” do not trigger it. An unflagged source still needs review.
+
+## Reconcile external benchmark results before promotion
+
+For LIR-20 and LIR-23 the
+[benchmark evaluator](../../../optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py)
+and the [promotion gate](../../../../scripts/ops/legal_ir/hammer_leanstral_rollout_gate.py)
+distinguish three checks. They reconcile totals with dispositions, compare
+the ordered population against an independent selection and require the
+evidence to support each measured acceptance. An unmeasured reference
+still blocks promotion. A lower semantic score, missing proof label or
+conflicting citation anchor blocks even when the stated totals agree.
+The gate preserves the reported counts and lists the inconsistent IDs.
+
+For exact result replay, call `report.promotion_selection()` on the original
+trusted evaluation and keep its return value independently. Supply that
+value as `expected_external_benchmark` to the gate. Its optional
+`packet_results_digest` binds the ordered JSON rows, including the
+reported scores and observations. The gate snapshots selectors before
+reading the report and checks every selector against the same rows.
+A selection that only has `benchmark_digest` and `packet_ids` still checks
+the population. It cannot detect a consistent substitution of both the
+required and matched labels. A digest computed from the submitted file
+itself cannot provide an independent comparison.
+
+A matching result binds reported evidence. It confers no authority to
+train on the benchmark and supplies no independent proof of legal
+equivalence, executable provenance, or successful reconstruction.
 
 ## From proof eligibility to dispatch
 
@@ -288,6 +391,33 @@ claim again after serialization and serializes store deletion with claim
 retirement. Invalidation prevents a late producer from publishing over
 a replacement. These concurrency guarantees apply within the owning
 process.
+
+### Historical Hammer replay
+
+Use the [replay coordinator](../../../optimizers/logic_theorem_optimizer/legal_ir_proof_feedback_replay.py)
+with the current Hammer adapter to replay historical obligations. The
+adapter selects premises once per lookup, including a cache hit. It
+passes a separate copy of that selection to the router. The key binds
+the ordered statements, weights, names and metadata, the selected
+router policy when available and the trust root. Execution fingerprints
+and proof receipt IDs include the execution key. A custom detached
+executor must independently bind its inputs and echo the supplied
+execution fingerprint. The coordinator cannot inspect its private state.
+
+The [router](../../integration/reasoning/legal_ir_proof_router.py)
+compares returned goals with the selected statement, identifiers,
+proposition and reconstruction settings. A graph edge with a declared
+document digest needs the original document at dispatch and return,
+including on fallback routes and cached reuse. The edge position is
+one-based. Hashless legacy inputs retain their limited scope. A
+deterministic edge check alone cannot supply kernel feedback.
+
+Profile `strict-proof-boolean-authority-v9` requires a fresh execution
+after older profiles. Keep the original records. The cache preserves
+explicit refusals and checks the complete stored shape. Attached routes
+require matching receipt IDs and premise families before storage. An
+independent trusted executor still supplies the proof evidence. The
+local digest detects inconsistencies and does not authenticate a writer.
 
 ## Proof selection and source fingerprint replay
 
@@ -669,6 +799,43 @@ The closed actual-tokenizer capacity operation covers 18 complete rows: six sour
 
 
 
+
+## Replay source-only inputs before accepting saved outputs
+
+The V11 and V12 parent reconstructs each input from the original row ID,
+source text, empty example lists and the separately pinned selection
+context. The tokenizer runs on those inputs without access to the reference
+target. The complete input receipt, arguments and prepared-record digests
+must agree. The same tokenizer decodes nonempty EOS bodies for comparison
+with the saved text. In V12, each raw row must also identify the unit in
+both the request and the reconstructed receipt. A batch exception after
+preparation still requires the receipt and cannot supply generated rows.
+
+V11 retention can compare saved observations without opening the original
+request. It checks source and tokenizer contracts, digest formats, bounded
+counts and absence of target access or asserted authority even if the two
+observations agree. Only the original parent has the inputs for a full
+replay. Neither path authenticates the producer or confers a legal review.
+
+## Explicit V11 termination and retention
+
+The V11 source-only parent accepts the existing greedy generation policy
+and the worker's opt-in `reviewed-decoder-digest-omitted-terminal-generation-policy/v1`.
+The latter requires `terminal_profile` set to
+`digest-omitted-canonical-body-eos/v1`. After a full canonical body, the
+worker constrains the next step to EOS if the execution budget permits
+another forward pass. This changes token selection. A timeout or token
+limit remains observable, and the parent never completes a partial row.
+
+The parent matches the request, producer callback and saved profile,
+including the commitment digest, one observed call and the exact input
+count. The source list includes the shared token checker in
+`legal_ir_evaluation_artifacts.py`. Capture fresh lifecycle hashes when
+preparing a new request. Keep archived evidence with its original owners.
+Retention compares only identical generation policies. It checks the
+saved boundaries for the new profile from metadata alone. The original
+parent separately verifies the tokenizer and assembled body. Neither
+check demonstrates that generated text matches the law.
 
 ## Explicit matching Qwen2 training conditioning — 2026-11-14
 

@@ -33,11 +33,15 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.trusted_feedback_traine
 
 
 def _versions(compiler: str = "trusted-feedback-compiler-v1") -> ProofFeedbackVersions:
+    from ipfs_datasets_py.logic.ir_core.claims import stable_digest
+    from tests.unit.logic.legal_ir.test_proof_cache import _fictional_cache_toolchain
+
     return ProofFeedbackVersions(
         compiler_version=compiler,
         solver_toolchain_version="z3-trusted-feedback-v1",
         lean_toolchain_version="lean-trusted-feedback-v1",
         theorem_registry_version="trusted-feedback-theorems-v1",
+        checked_lean_toolchain_sha256=stable_digest(_fictional_cache_toolchain().to_dict()),
     )
 
 
@@ -2200,3 +2204,416 @@ def test_checked_feedback_content_is_current_after_sample_read(samples, when):
         assert observed
     assert (record.record_id == record.expected_record_id) == (when == "unchanged")
     assert matched is (when == "unchanged")
+
+
+@pytest.mark.parametrize("consumer", ["producer", "target", "primary", "auxiliary"])
+@pytest.mark.parametrize("binding", ["matching", "different-executable", "legacy-unbound"])
+def test_checked_feedback_toolchain_binding_survives_version_transition(samples, monkeypatch, consumer, binding):
+    """A compatible learner profile cannot relabel a proof checked by another toolchain."""
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackTrustError,
+        build_legal_ir_proof_feedback_record,
+    )
+    from ipfs_datasets_py.logic.ir_core.claims import stable_digest
+    from tests.unit.logic.legal_ir.test_proof_cache import _fictional_native_identity
+
+    train, holdout = samples
+    record, target = _current_feedback_fixture(train, _versions())
+    proof = target.legal_proof_record
+    obligation, = proof.formalization_artifact().proof_obligations
+    context = target.expected_proof_context.to_dict()
+    receipt, = proof.theorem_receipt_results(expected_context=context, obligation_id=obligation.obligation_id)
+    assert receipt.digest == target.expected_proof_receipt_digest
+    toolchain = context["toolchain"]
+    selected_toolchain = toolchain
+    if binding == "different-executable":
+        alternate = _fictional_native_identity(executable="/fictional/next/lean", version=toolchain["version"])
+        selected_toolchain = {
+            **toolchain,
+            "executable": alternate.resolved_executable,
+            "metadata": {**toolchain["metadata"], "native_identity_digest": alternate.identity_digest},
+        }
+        assert selected_toolchain["version"] == toolchain["version"]
+        assert stable_digest(selected_toolchain) != stable_digest(toolchain)
+    profile = record.versions.to_dict()
+    profile.pop("checked_lean_toolchain_sha256", None)
+    if binding != "legacy-unbound":
+        profile["checked_lean_toolchain_sha256"] = stable_digest(selected_toolchain)
+    versions = ProofFeedbackVersions.from_dict(profile)
+    expected = binding == "matching"
+
+    if consumer == "producer":
+        if expected:
+            projected = build_legal_ir_proof_feedback_record(obligation, training_target=target, versions=versions)
+            assert projected.positive
+        else:
+            with pytest.raises(ProofFeedbackTrustError, match="checked Lean toolchain"):
+                build_legal_ir_proof_feedback_record(obligation, training_target=target, versions=versions)
+        return
+
+    offered = replace(record, record_id="", versions=versions)
+    offered = replace(offered, record_id=offered.expected_record_id)
+    wire = json.loads(json.dumps(offered.to_dict()))
+    detached = LegalIRProofFeedbackRecord.from_dict(wire)
+    assert detached.to_dict() == wire
+    if binding == "legacy-unbound":
+        assert "checked_lean_toolchain_sha256" not in wire["versions"]
+        assert detached.version_fingerprint == proof_feedback_content_digest(profile)
+    target = replace(target, expected_feedback_record_id=detached.record_id)
+    if consumer == "target":
+        assert target.matches(detached) is expected
+        return
+
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = encoder.state.to_dict()
+    targets = {target.obligation_id: target}
+    if consumer == "auxiliary":
+        outcome = encoder.train_proof_auxiliary_heads(
+            [detached], expected_versions=versions, current_proof_targets=targets, learning_rate=0,
+        )
+        assert outcome["eligible_count"] == int(expected)
+        assert outcome["applied_count"] == 0
+    else:
+        trainer = TrustedFeedbackTrainer(
+            encoder, expected_versions=versions,
+            config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+        )
+        update_calls = []
+
+        def stop_before_update(model, guidance, sample, *, feedback_id, learning_rate):
+            update_calls.append(feedback_id)
+            return False
+
+        monkeypatch.setitem(trainer.train.__globals__, "_apply_bounded_sample_update", stop_before_update)
+        outcome = trainer.train(
+            [detached], {train.sample_id: train},
+            ablation_evidence=_ablation(train.sample_id, holdout.sample_id), current_proof_targets=targets,
+        )
+        assert outcome.applied_count == 0
+        assert update_calls == ([detached.record_id] if expected else [])
+    assert encoder.state.to_dict() == before
+
+
+@pytest.mark.parametrize("bad_digest", [None, True, 1, 10 ** 63, "F" * 64, "a" * 63, "a" * 64 + "\n"])
+def test_feedback_versions_refuse_noncanonical_checked_toolchain_digest(bad_digest):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import ProofFeedbackError
+
+    with pytest.raises(ProofFeedbackError, match="toolchain"):
+        ProofFeedbackVersions.from_dict({"checked_lean_toolchain_sha256": bad_digest})
+
+
+@pytest.mark.parametrize(
+    ("variant", "applies"),
+    [
+        ("empty-feedback", True),
+        ("empty-guidance", True),
+        ("holdout-feedback", False),
+        ("rejected-feedback", False),
+    ],
+)
+def test_feedback_envelope_accepts_at_most_one_nested_payload(samples, variant, applies):
+    train, holdout = samples
+    versions = _versions()
+    guidance = _hammer(train.sample_id, "feedback-nested-envelope", versions)
+    alternatives = {
+        "empty-feedback": {"guidance": guidance, "feedback": {}},
+        "empty-guidance": {"guidance": {}, "feedback": guidance},
+        "holdout-feedback": {
+            "guidance": guidance,
+            "feedback": _hammer(
+                holdout.sample_id, "feedback-nested-holdout", versions, partition="holdout"
+            ),
+        },
+        "rejected-feedback": {
+            "guidance": guidance,
+            "feedback": _hammer(
+                train.sample_id, "feedback-nested-rejection", versions, trusted=False
+            ),
+        },
+    }
+    autoencoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = json.dumps(autoencoder.state.to_dict(), sort_keys=True, allow_nan=False)
+    report = TrustedFeedbackTrainer(
+        autoencoder,
+        expected_versions=versions,
+        config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+    ).train(
+        [alternatives[variant]],
+        {train.sample_id: train, holdout.sample_id: holdout},
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+
+    assert report.applied_count == int(applies)
+    assert report.candidate_count == report.accounted_count == 1
+    assert report.write_to_autoencoder_weights is applies
+    if applies:
+        assert report.applied_feedback_ids == (guidance["guidance_id"],)
+        assert report.block_reasons == {}
+    else:
+        assert report.invalid_count == 1
+        assert report.block_reasons == {"invalid_feedback": 1}
+        after = json.dumps(autoencoder.state.to_dict(), sort_keys=True, allow_nan=False)
+        assert after == before
+
+
+def test_ablation_without_selected_training_samples_cannot_authorize_weight_writes(
+    samples,
+) -> None:
+    train, holdout = samples
+    versions = _versions()
+    baseline = {
+        "holdout_id": "scope-boundary",
+        "legal_ir_view_cross_entropy_loss": 0.8,
+        "source_copy_penalty": 0.0,
+        "symbolic_validity_success_rate": 1.0,
+    }
+    candidate = {**baseline, "legal_ir_view_cross_entropy_loss": 0.6}
+    evidence = evaluate_trusted_feedback_ablation(
+        baseline, candidate, heldout_sample_ids=(holdout.sample_id,)
+    )
+    encoder = AdaptiveModalAutoencoder()
+    before = json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False)
+
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        [_hammer(train.sample_id, "no-ablation-training-scope", versions)],
+        {train.sample_id: train},
+        ablation_evidence=evidence,
+        production_weight_writes_enabled=True,
+    )
+
+    assert result.applied_count == 0
+    assert result.block_reasons == {"heldout_ablation_not_passed": 1}
+    assert json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False) == before
+    assert evidence.heldout_benefit is True
+    assert evidence.training_sample_ids == ()
+    assert evidence.production_writes_allowed is False
+    assert evidence.block_reasons == ("training_samples_missing",)
+    assert evidence.to_dict()["production_writes_allowed"] is False
+
+
+@pytest.mark.parametrize(
+    ("form", "expected_reason"),
+    [
+        ("missing", "heldout_ablation_not_passed"),
+        ("empty", "heldout_ablation_not_passed"),
+        ("null", "heldout_ablation_not_passed"),
+        ("mapping", "heldout_ablation_not_passed"),
+        ("string", "heldout_ablation_not_passed"),
+        ("blank", "heldout_ablation_not_passed"),
+        ("other", "sample_not_covered_by_ablation"),
+        ("selected", None),
+    ],
+)
+def test_serialized_ablation_requires_an_explicit_training_sample_scope(
+    samples, form, expected_reason
+) -> None:
+    train, holdout = samples
+    versions = _versions()
+    evidence = _ablation(train.sample_id, holdout.sample_id).to_dict()
+    assert evidence["production_writes_allowed"] is True
+    if form == "missing":
+        del evidence["training_sample_ids"]
+    else:
+        evidence["training_sample_ids"] = {
+            "empty": [],
+            "null": None,
+            "mapping": {train.sample_id: True},
+            "string": train.sample_id,
+            "blank": [train.sample_id, " "],
+            "other": ["another-train-sample"],
+            "selected": [train.sample_id],
+        }[form]
+    encoder = AdaptiveModalAutoencoder()
+    before = json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False)
+
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        [_hammer(train.sample_id, "ablation-training-scope", versions)],
+        {train.sample_id: train},
+        ablation_evidence=evidence,
+        production_weight_writes_enabled=True,
+    )
+
+    if expected_reason is None:
+        assert result.applied_count == 1
+        assert encoder.state.applied_leanstral_guidance_ids == ["ablation-training-scope"]
+        assert json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False) != before
+    else:
+        assert result.applied_count == 0
+        assert result.block_reasons == {expected_reason: 1}
+        assert json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False) == before
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_reason"),
+    [
+        ("resolved-holdout", "ablation_sample_identity_mismatch"),
+        ("conflicting-selector", "ablation_sample_identity_mismatch"),
+        ("conflicting-nested-roster", "heldout_ablation_not_passed"),
+        ("heldout-string-alias", "heldout_ablation_not_passed"),
+        ("agreeing-nested-roster", None),
+    ],
+)
+def test_ablation_receipt_scope_binds_the_resolved_training_sample(
+    samples, case, expected_reason
+) -> None:
+    train, holdout = samples
+    versions = _versions()
+    encoder = AdaptiveModalAutoencoder()
+    before = json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False)
+    feedback = _hammer(train.sample_id, "ablation-resolved-sample", versions)
+    evidence = _ablation(train.sample_id, holdout.sample_id).to_dict()
+    resolved = train
+    if case == "resolved-holdout":
+        resolved = holdout
+    elif case == "conflicting-selector":
+        feedback["training_sample_id"] = holdout.sample_id
+    elif case == "heldout-string-alias":
+        evidence["heldout_sample_ids"] = train.sample_id
+    else:
+        other_id = "other-train-sample" if case == "conflicting-nested-roster" else train.sample_id
+        evidence["trusted_feedback_ablation_evidence"] = _ablation(
+            other_id, holdout.sample_id
+        ).to_dict()
+
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        [feedback],
+        {train.sample_id: resolved},
+        ablation_evidence=evidence,
+        production_weight_writes_enabled=True,
+    )
+
+    if expected_reason is None:
+        assert result.applied_count == 1
+        assert encoder.state.applied_leanstral_guidance_ids == ["ablation-resolved-sample"]
+    else:
+        assert result.applied_count == 0
+        assert result.block_reasons == {expected_reason: 1}
+        assert json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False) == before
+
+
+@pytest.mark.parametrize(
+    ("training_ids", "heldout_ids", "reason"),
+    [
+        ({"train": True}, ("holdout",), "training_sample_ids_invalid"),
+        (("train",), "holdout", "heldout_sample_ids_invalid"),
+        (("train",), (), "heldout_samples_missing"),
+        (("train",), ("train",), "train_holdout_overlap"),
+    ],
+)
+def test_ablation_does_not_report_isolation_without_two_valid_rosters(
+    training_ids, heldout_ids, reason
+) -> None:
+    baseline = {
+        "holdout_id": "diagnostic-holdout",
+        "legal_ir_view_cross_entropy_loss": 0.8,
+        "source_copy_penalty": 0.0,
+        "symbolic_validity_success_rate": 1.0,
+    }
+    evidence = evaluate_trusted_feedback_ablation(
+        baseline,
+        {**baseline, "legal_ir_view_cross_entropy_loss": 0.6},
+        training_sample_ids=training_ids,
+        heldout_sample_ids=heldout_ids,
+    )
+
+    assert evidence.heldout_benefit is True
+    assert evidence.holdout_isolated is False
+    assert evidence.production_writes_allowed is False
+    assert evidence.block_reasons == (reason,)
+
+
+@pytest.mark.parametrize("corruption", [
+    "repeat-train", "repeat-holdout", "wrong-mean", "inflated-improvement", "boolean-gain",
+    "negative-minimum", "empty-name", "nested-block", "nested-guard", "nested-score",
+])
+def test_replayed_ablation_cannot_authorize_inconsistent_training_evidence(samples, corruption):
+    train, holdout = samples
+    versions = _versions()
+    evidence = _ablation(train.sample_id, holdout.sample_id).to_dict()
+    if corruption.startswith("repeat-"):
+        key = "training_sample_ids" if corruption == "repeat-train" else "heldout_sample_ids"
+        evidence[key] *= 2
+    elif corruption == "wrong-mean":
+        evidence["candidate_primary_value"] = evidence["baseline_primary_value"] + 1.0
+    elif corruption == "inflated-improvement":
+        evidence["heldout_improvement"] = 0.5
+    elif corruption == "boolean-gain":
+        evidence["heldout_improvement"] = True
+    elif corruption == "negative-minimum":
+        evidence["minimum_improvement"] = -1
+    elif corruption == "empty-name":
+        evidence["holdout_id"] = "   "
+    else:
+        nested = json.loads(json.dumps(evidence))
+        if corruption == "nested-block":
+            nested["block_reasons"] = ["metric_regression"]
+        elif corruption == "nested-guard":
+            nested["source_copy_guard_passed"] = False
+        else:
+            nested["heldout_improvement"] = 0.1
+        evidence["trusted_feedback_ablation_evidence"] = nested
+
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = encoder.state.to_dict()
+    report = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        [_hammer(train.sample_id, "tampered-evidence", versions)],
+        {train.sample_id: train},
+        ablation_evidence=evidence, production_weight_writes_enabled=True,
+    )
+    assert report.applied_count == 0
+    assert report.block_reasons == {"heldout_ablation_not_passed": 1}
+    assert encoder.state.to_dict() == before
+
+
+@pytest.mark.parametrize("change", [
+    {"training_sample_ids": ("train", "train")},
+    {"heldout_sample_ids": ("held", "held")},
+    {"holdout_id": " "},
+    {"primary_metric": "  "},
+    {"heldout_improvement": True},
+    {"heldout_improvement": 0.25},
+    {"minimum_improvement": -0.1},
+    {"candidate_primary_value": False},
+    {"baseline_primary_value": float("inf")},
+    {"candidate_primary_value": 0.9},
+    {"metric_guardrails_passed": "yes"},
+    {"source_copy_guard_passed": 1},
+    {"holdout_isolated": "false"},
+    {"fixed_sample_set": "yes"},
+    {"symbolic_validity_guard_passed": "passed"},
+    {"block_reasons": None},
+])
+def test_typed_ablation_rejects_ambiguous_claims(change):
+    from dataclasses import replace
+
+    original = _ablation("train", "held")
+    assert original.production_writes_allowed is True
+    assert replace(original, **change).production_writes_allowed is False
+
+
+@pytest.mark.parametrize("after", [0.91, 0.31000000000051])
+def test_typed_ablation_accepts_higher_is_better_and_rounded_gains(after, samples):
+    train, held = samples
+    before = {
+        "holdout_id": "metrics-holdout",
+        "score": 0.30000000000049,
+        "source_copy_penalty": 0.0,
+        "symbolic_validity_success_rate": 1.0,
+    }
+    evidence = evaluate_trusted_feedback_ablation(
+        before, {**before, "score": after},
+        training_sample_ids=(train.sample_id,), heldout_sample_ids=(held.sample_id,),
+        primary_metric="score", minimum_improvement=0.001,
+    )
+    assert evidence.production_writes_allowed
+    versions = _versions()
+    report = TrustedFeedbackTrainer(
+        AdaptiveModalAutoencoder(compute_device="python"), expected_versions=versions,
+    ).train(
+        [_hammer(train.sample_id, "higher-is-better", versions)],
+        {train.sample_id: train}, ablation_evidence=evidence.to_dict(),
+        production_weight_writes_enabled=True,
+    )
+    assert report.applied_count == 1

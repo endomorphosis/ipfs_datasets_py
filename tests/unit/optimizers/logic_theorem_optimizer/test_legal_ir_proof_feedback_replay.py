@@ -603,9 +603,13 @@ def test_mutated_executor_authority_is_rechecked_before_cache_or_feedback(tmp_pa
 @pytest.mark.parametrize("legacy_profile", [None, "strict-proof-boolean-authority-v2",
                                             "strict-proof-boolean-authority-v3",
                                             "strict-proof-boolean-authority-v4",
-                                            "strict-proof-boolean-authority-v5"],
+                                            "strict-proof-boolean-authority-v5",
+                                            "strict-proof-boolean-authority-v6",
+                                            "strict-proof-boolean-authority-v7",
+                                            "strict-proof-boolean-authority-v8"],
                          ids=["pre-strict", "v2-flattened-aliases", "v3-unbound-route",
-                              "v4-unchecked-wrapper", "v5-unbound-receipts"])
+                              "v4-unchecked-wrapper", "v5-unbound-receipts",
+                              "v6-unbound-premises", "v7-unbound-premises", "v8-legacy-wrapper"])
 def test_legacy_cache_cannot_supply_current_training_feedback(tmp_path, legacy_profile):
     # The historical positive envelope cannot recover omitted authority evidence.
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_proof_feedback_replay as owner
@@ -837,3 +841,726 @@ def test_wrapped_replay_refuses_sibling_receipt(tmp_path, receipt_field):
     assert calls == [selected.content_address, selected.content_address]
     assert not list(replay.state_dir.glob("cache/results/*.json"))
     assert not list(replay.feedback_store)
+
+
+@pytest.mark.parametrize("change", ["statement", "order", "metadata", "weight"])
+def test_current_replay_cache_binds_the_ordered_premises(tmp_path, change):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerPremise
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        CurrentLegalIRHammerExecutor,
+    )
+
+    cycles, inventory = _inventory(tmp_path)
+    [candidate] = inventory.obligations
+    premises = [
+        HammerPremise("recognize_filing", "valid_filing(a)", metadata={"smt_lib": "(valid_filing a)"}),
+        HammerPremise("recognize_applicant", "eligible(a)"),
+    ]
+    observed = []
+    provider_calls = []
+
+    def premise_identity(items):
+        return tuple((item.name, item.statement, item.metadata.get("smt_lib"), item.weight)
+                     for item in items)
+
+    accepted = premise_identity(premises)
+
+    def choose_premises(item):
+        provider_calls.append(item.content_address)
+        return premises
+
+    def route(obligation, goal, submitted, *, sample_or_document):
+        observed.append(premise_identity(submitted))
+        result = _fixture_verified_route(candidate)
+        if observed[-1] == accepted:
+            return result
+        return replace(result, status=ProofRouteStatus.THEOREM_FAILED, trust_level=ProofTrustLevel.NONE)
+
+    executor = CurrentLegalIRHammerExecutor(
+        SimpleNamespace(route=route),
+        premises=choose_premises,
+        trust_root_id="production-root-v3",
+    )
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    first = replay.run([cycles]).outcomes[0]
+    cache_path = replay.cache.path_for(first.execution_key)
+    saved = cache_path.read_bytes()
+    unchanged = replay.run([cycles]).outcomes[0]
+    assert first.trusted_feedback_emitted and unchanged.trusted_feedback_emitted
+    assert unchanged.cache_hit and unchanged.execution_key == first.execution_key
+    assert observed == [accepted]
+
+    if change == "statement":
+        premises[0].statement = "invalid_filing(a)"
+    elif change == "order":
+        premises.reverse()
+    elif change == "metadata":
+        premises[0].metadata["smt_lib"] = "(invalid_filing a)"
+    else:
+        premises[0].weight = 2.0
+
+    changed = replay.run([cycles]).outcomes[0]
+    repeated = replay.run([cycles]).outcomes[0]
+    assert changed.failure_class is ReplayFailureClass.PROOF_NOT_PROVED
+    assert not changed.cache_hit and repeated.cache_hit
+    assert not repeated.trusted_feedback_emitted
+    assert changed.execution_key == repeated.execution_key != first.execution_key
+    assert observed == [accepted, premise_identity(premises)]
+    assert provider_calls == [candidate.content_address] * 4
+    assert cache_path.read_bytes() == saved
+
+
+def test_current_replay_discards_a_route_that_changes_its_premise_snapshot(tmp_path):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerPremise
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        CurrentLegalIRHammerExecutor,
+    )
+
+    cycles, inventory = _inventory(tmp_path)
+    [candidate] = inventory.obligations
+    premise = HammerPremise("filing", "valid_filing(a)", metadata={"scope": {"document": "original"}})
+
+    def route(obligation, goal, submitted, *, sample_or_document):
+        assert submitted[0].metadata["scope"]["document"] == "original"
+        submitted[0].metadata["scope"]["document"] = "different"
+        return _fixture_verified_route(candidate)
+
+    executor = CurrentLegalIRHammerExecutor(
+        SimpleNamespace(route=route), premises=[premise], trust_root_id="production-root-v3",
+    )
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+
+    outcome = replay.run([cycles]).outcomes[0]
+
+    assert outcome.failure_class is ReplayFailureClass.RECEIPT_MISMATCH
+    assert not outcome.trusted_feedback_emitted
+    assert premise.metadata["scope"]["document"] == "original"
+    assert not replay.cache.path_for(outcome.execution_key).exists()
+
+
+@pytest.mark.parametrize("field, malformed", [
+    ("backend_proved", "false"), ("proof_checked", "false"), ("trusted", "false"),
+    ("reconstruction_attempted", "false"), ("reconstruction_verified", "false"), ("draft", 0),
+])
+def test_mutated_attached_authority_is_refused_before_route_projection(tmp_path, field, malformed):
+    cycles, _ = _inventory(tmp_path)
+
+    def executor(candidate, context):
+        wrapped = ReplayExecutorResult.from_route_result(
+            _fixture_verified_route(candidate), candidate=candidate, context=context,
+            trust_root_id="production-root-v3",
+        )
+        object.__setattr__(wrapped, field, malformed)
+        return wrapped
+
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state", policy=_policy(),
+    )
+    for _ in range(2):
+        report = coordinator.run([cycles])
+        assert not report.outcomes[0].cache_hit
+        assert not report.feedback_replay.records
+    assert not list((tmp_path / "state").rglob("results/*.json"))
+
+
+@pytest.mark.parametrize("transport", ["typed", "mapping", "failed-route"])
+@pytest.mark.parametrize("field, expected", [
+    ("translation_status", ReplayFailureClass.UNSUPPORTED_TRANSLATION),
+    ("trust_root_id", ReplayFailureClass.TRUST_ROOT_REJECTED),
+])
+def test_replay_cache_preserves_negative_evidence(tmp_path, transport, field, expected):
+    cycles, _ = _inventory(tmp_path)
+    calls = []
+
+    def executor(candidate, context):
+        calls.append(candidate.content_address)
+        route = None
+        if transport == "failed-route":
+            route = replace(_fixture_verified_route(candidate), status=ProofRouteStatus.THEOREM_FAILED)
+        raw = _fresh(candidate, context, route_result=route, trust_root_id="lean-kernel-current")
+        raw = replace(raw, **{field: ""})
+        return raw.to_cache_dict() if transport == "mapping" else raw
+
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state",
+        policy=_policy(trusted_root_ids=("lean-kernel-current",)),
+    )
+    fresh, repeated = coordinator.run([cycles]), coordinator.run([cycles])
+    for report, cache_hit in ((fresh, False), (repeated, True)):
+        [outcome] = report.outcomes
+        assert outcome.cache_hit is cache_hit
+        assert outcome.failure_class is expected
+        assert not report.feedback_replay.records
+        assert getattr(outcome.executor_result, field) == ""
+    assert len(calls) == 1
+    assert fresh.outcomes[0].outcome_id == repeated.outcomes[0].outcome_id
+
+
+@pytest.mark.parametrize("route_status", [ProofRouteStatus.THEOREM_FAILED, ProofRouteStatus.PROVED])
+def test_direct_cache_write_cannot_discard_an_attached_route(tmp_path, route_status):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_proof_feedback_replay as owner
+
+    cycles, inventory = _inventory(tmp_path)
+    [candidate] = inventory.obligations
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        lambda item, context: _fresh(item, context, trusted=False),
+        state_dir=tmp_path / "state", policy=_policy(),
+    )
+    key = coordinator._execution_key(candidate)
+    attached = _fresh(
+        candidate, coordinator._context(candidate, key),
+        route_result=replace(_fixture_verified_route(candidate), status=route_status),
+    )
+    with pytest.raises(owner.HistoricalHammerCacheIntegrityError, match="attached"):
+        coordinator.cache.put(key, attached)
+    assert not coordinator.cache.path_for(key).exists()
+    report = coordinator.run([cycles])
+    assert not report.outcomes[0].cache_hit and not report.feedback_replay.records
+
+
+@pytest.mark.parametrize("damage", [
+    "missing-translation", "missing-root", "extra-alias", "wrong-schema",
+    "missing-draft", "not-a-list", "nontext-backend", "wrong-flag",
+])
+def test_cache_requires_the_exact_stored_result_schema(tmp_path, damage):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_proof_feedback_replay as owner
+
+    cycles, _ = _inventory(tmp_path)
+    calls = []
+
+    def executor(candidate, context):
+        calls.append(candidate.content_address)
+        return _fresh(candidate, context, trust_root_id="lean-kernel-current")
+
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state",
+        policy=_policy(trusted_root_ids=("lean-kernel-current",)),
+    )
+    first = coordinator.run([cycles])
+    assert len(first.feedback_replay.records) == 1
+    path = coordinator.cache.path_for(first.outcomes[0].execution_key)
+    envelope = json.loads(path.read_bytes())
+    payload = envelope["result"]
+    if damage == "missing-translation":
+        del payload["translation_status"]
+    elif damage == "missing-root":
+        del payload["trust_root_id"]
+    elif damage == "extra-alias":
+        payload["proof"] = {"receipt_id": "unbound-extra"}
+    elif damage == "wrong-schema":
+        payload["schema_version"] = "unrelated-wire"
+    elif damage == "missing-draft":
+        del payload["draft"]
+    elif damage == "not-a-list":
+        payload["selected_premise_families"] = "unbound-family"
+    elif damage == "nontext-backend":
+        payload["backend"] = 1
+    else:
+        payload["trusted"] = 1
+    # Verify the stored contract independently of the outer digest.
+    del envelope["content_sha256"]
+    envelope["content_sha256"] = owner.replay_content_digest(envelope)
+    path.write_text(owner.canonical_replay_json(envelope) + chr(10), encoding="utf-8")
+    report = coordinator.run([cycles])
+    assert len(calls) == 1
+    assert report.outcomes[0].failure_class is ReplayFailureClass.CACHE_INTEGRITY
+    assert not report.feedback_replay.records
+
+
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize("changed", ["statement", "kind", "view", "family", "premises", "semantic_slots"])
+def test_inventory_rechecks_content_address_before_cache_and_execution(tmp_path, warm, changed):
+    _, inventory = _inventory(tmp_path)
+    [candidate] = inventory.obligations
+    calls = []
+
+    def executor(item, context):
+        calls.append(item.content_address)
+        return _fresh(item, context)
+
+    replay = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state", policy=_policy(),
+    )
+    if warm:
+        assert len(replay.run(inventory).feedback_replay.records) == 1
+    old_cache = {path: path.read_bytes() for path in replay.cache.entries.glob("*.json")}
+    edits = {
+        "statement": {"statement": "Agency may withhold notice"},
+        "kind": {"kind": "unrelated_kind"},
+        "view": {"legal_ir_view": "other.view"},
+        "family": {"logic_family": "temporal"},
+        "premises": {"premise_hints": ("different",)},
+        "semantic_slots": {"execution_metadata": {
+            **candidate.execution_metadata, "semantic_slots": {"actor": "Clerk"},
+        }},
+    }
+    stale = replace(candidate, **edits[changed])
+    with pytest.raises(HistoricalHammerInventoryError, match="content address"):
+        replay.run(replace(inventory, obligations=(stale,)))
+    assert len(calls) == int(warm)
+    assert {path: path.read_bytes() for path in replay.cache.entries.glob("*.json")} == old_cache
+
+
+def test_executor_cannot_change_historical_obligation_metadata(tmp_path):
+    _, inventory = _inventory(tmp_path)
+    [source] = inventory.obligations
+
+    def executor(item, context):
+        item.execution_metadata["semantic_slots"]["actor"] = "Swapped"
+        return _fresh(item, context)
+
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    report = replay.run(inventory)
+    assert report.outcomes[0].failure_class is ReplayFailureClass.RECEIPT_MISMATCH
+    assert not report.feedback_replay.records
+    assert not list(replay.cache.entries.glob("*.json"))
+    assert source.execution_metadata["semantic_slots"]["actor"] == "Secretary"
+
+
+def _historical_graph_edges():
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import (
+        generate_legal_ir_proof_obligations,
+    )
+
+    edge = {"subject": "f1", "predicate": "actor", "object": "agency"}
+    original = {
+        "document_id": "shared",
+        "formulas": [{"formula_id": "f1", "operator": {"family": "deontic", "symbol": "shall"},
+                      "predicate": {"name": "notify", "arguments": ["agency"]}}],
+        "frame_logic": {"triples": [edge]},
+    }
+    other = {**original, "frame_logic": {"triples": [edge, dict(edge)]}}
+    edges = [
+        item.to_dict() for document in (original, other)
+        for item in generate_legal_ir_proof_obligations(document)
+        if item.kind == "knowledge_graph_edge_typing"
+    ]
+    assert len(edges) == 3 and len({item["statement"] for item in edges}) == 1
+    return original, other, edges
+
+
+def test_replay_inventory_separates_matching_edges_by_document_and_position(tmp_path):
+    _, _, edges = _historical_graph_edges()
+    cycle = tmp_path / "edges.json"
+    _write_cycle(cycle, [*edges, edges[0]])
+    inventory = load_historical_hammer_obligations([cycle])
+    assert inventory.unique_obligation_count == 3
+    assert inventory.duplicate_occurrence_count == 1
+    assert {
+        (item.execution_metadata["document_hash"], item.execution_metadata["triple_index"])
+        for item in inventory.obligations
+    } == {(e["metadata"]["document_hash"], e["metadata"]["triple_index"]) for e in edges}
+    assert edges[0]["statement"] not in json.dumps(inventory.to_dict())
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_replay_uses_current_router_on_the_original_graph_only(tmp_path, same):
+    from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerPipeline
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import (
+        LegalIRProofRouter, ProofRoutingPolicy,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        CurrentLegalIRHammerExecutor,
+    )
+
+    original, other, edges = _historical_graph_edges()
+    path = tmp_path / "edges.json"
+    _write_cycle(path, edges[:1])
+    policy = _policy()
+    router = LegalIRProofRouter(HammerPipeline(backends=[]), policy=ProofRoutingPolicy(
+        enabled_routes=("deterministic_graph",), required_trust="deterministic",
+        total_timeout_seconds=policy.timeout_seconds,
+    ))
+    executor = CurrentLegalIRHammerExecutor(router, sample_or_document=original if same else other)
+    coordinator = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=policy)
+    report = coordinator.run([path])
+    [outcome] = report.outcomes
+    if same:
+        assert outcome.executor_result.route_result.trust_satisfied
+        assert outcome.executor_result.route_result.proved
+    else:
+        assert outcome.executor_result is None
+        assert not list(coordinator.cache.entries.glob("*.json"))
+    # A structural edge check alone cannot train the kernel feedback policy.
+    assert not report.feedback_replay.records
+
+
+@pytest.mark.parametrize("transport", ["direct", "wrapped"])
+@pytest.mark.parametrize("change", ["none", "missing", "document_hash", "triple_index", "bool-index"])
+def test_replay_refuses_graph_evidence_for_another_edge(tmp_path, transport, change):
+    _, _, edges = _historical_graph_edges()
+    path = tmp_path / "edges.json"
+    _write_cycle(path, edges[:1])
+
+    def executor(candidate, context):
+        route = _fixture_verified_route(candidate)
+        goal = route.hammer_result.goal
+        if change != "missing":
+            goal.metadata.update(edges[0]["metadata"])
+        if change == "document_hash":
+            goal.metadata["document_hash"] = edges[1]["metadata"]["document_hash"]
+        elif change == "triple_index":
+            goal.metadata["triple_index"] = 2
+        elif change == "bool-index":
+            goal.metadata["triple_index"] = True
+        if transport == "direct":
+            return route
+        return ReplayExecutorResult.from_route_result(
+            route, candidate=candidate, context=context, trust_root_id="lean-kernel-current",
+        )
+
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state", policy=_policy(trusted_root_ids=("lean-kernel-current",)),
+    )
+    for repeat in (False, True):
+        report = coordinator.run([path])
+        [outcome] = report.outcomes
+        assert outcome.cache_hit is (repeat and change == "none")
+        if change == "none":
+            assert outcome.failure_class is ReplayFailureClass.NONE
+            assert len(report.feedback_replay.records) == 1
+        else:
+            assert outcome.failure_class is ReplayFailureClass.RECEIPT_MISMATCH
+            assert not report.feedback_replay.records
+
+
+def test_cached_typed_receipt_preserves_exact_premise_family_order(tmp_path):
+    cycles, _ = _inventory(tmp_path)
+    families = ("temporal", "deontic", "temporal")
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        lambda item, context: _fresh(item, context, selected_premise_families=families),
+        state_dir=tmp_path / "state", policy=_policy(),
+    )
+    first, second = coordinator.run([cycles]), coordinator.run([cycles])
+    assert second.outcomes[0].cache_hit
+    for item in (first, second):
+        assert item.outcomes[0].executor_result.selected_premise_families == families
+    assert first.outcomes[0].executor_result == second.outcomes[0].executor_result
+
+
+@pytest.mark.parametrize("field, value", [
+    ("document_hash", ""), ("document_hash", None), ("document_hash", 42),
+    ("triple_index", 0), ("triple_index", True), ("triple_index", "1"),
+])
+def test_malformed_graph_pin_cannot_be_discarded_on_import(tmp_path, field, value):
+    _, _, edges = _historical_graph_edges()
+    edges[0]["metadata"][field] = value
+    path = tmp_path / "edges.json"
+    _write_cycle(path, edges[:1])
+    with pytest.raises(HistoricalHammerInventoryError, match="graph"):
+        load_historical_hammer_obligations([path])
+
+
+@pytest.mark.parametrize("change", ["stable", "different-at-entry", "during-route", "before-hit"])
+def test_graph_cache_hit_requires_the_executors_current_document(tmp_path, change):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        CurrentLegalIRHammerExecutor,
+    )
+
+    original, other, edges = _historical_graph_edges()
+    path = tmp_path / "edges.json"
+    _write_cycle(path, edges[:1])
+    inventory = load_historical_hammer_obligations([path])
+    [candidate] = inventory.obligations
+    calls = []
+
+    def route(obligation, goal, premises, *, sample_or_document):
+        calls.append(obligation.obligation_id)
+        result = _fixture_verified_route(candidate)
+        result.hammer_result.goal.metadata.update(edges[0]["metadata"])
+        if change == "during-route":
+            executor.sample_or_document = other
+        return result
+
+    executor = CurrentLegalIRHammerExecutor(
+        SimpleNamespace(route=route),
+        sample_or_document=other if change == "different-at-entry" else original,
+    )
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state", policy=_policy(trusted_root_ids=("lean-kernel-current",)),
+    )
+    fresh = coordinator.run(inventory)
+    if change in {"different-at-entry", "during-route"}:
+        assert not fresh.feedback_replay.records
+        assert fresh.outcomes[0].failure_class is ReplayFailureClass.RECEIPT_MISMATCH
+        assert not list(coordinator.cache.entries.glob("*.json"))
+        assert len(calls) == int(change == "during-route")
+        return
+
+    assert len(fresh.feedback_replay.records) == 1
+    cached_path = coordinator.cache.path_for(fresh.outcomes[0].execution_key)
+    initial_bytes = cached_path.read_bytes()
+    if change == "before-hit":
+        executor.sample_or_document = other
+    second = coordinator.run(inventory)
+    assert len(calls) == 1
+    if change == "stable":
+        assert second.outcomes[0].cache_hit
+        assert second.feedback_replay.records == fresh.feedback_replay.records
+    else:
+        assert second.outcomes[0].failure_class is ReplayFailureClass.RECEIPT_MISMATCH
+        assert not second.feedback_replay.records
+        executor.sample_or_document = original
+        assert coordinator.run(inventory).outcomes[0].cache_hit
+        assert len(calls) == 1
+    assert cached_path.read_bytes() == initial_bytes
+
+
+@pytest.mark.parametrize("direct", [True, False], ids=["adapter", "coordinator"])
+@pytest.mark.parametrize("change", ["stable", "wrong-initial", "premises-swap", "premises-edit", "route-edit",
+                                    "premises-edit-repoint", "route-edit-repoint"])
+def test_current_replay_executor_checks_the_document_at_dispatch(tmp_path, direct, change):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        CurrentLegalIRHammerExecutor, HistoricalHammerExecutionError,
+    )
+
+    original, other, edges = _historical_graph_edges()
+    path = tmp_path / "edges.json"
+    _write_cycle(path, edges[:1])
+    inventory = load_historical_hammer_obligations([path])
+    [candidate] = inventory.obligations
+    clean = dict(original)
+    calls = []
+
+    def premises(item):
+        if change == "premises-swap":
+            executor.sample_or_document = other
+        if change in {"premises-edit", "premises-edit-repoint"}:
+            original["frame_logic"] = other["frame_logic"]
+            if change == "premises-edit-repoint":
+                executor.sample_or_document = clean
+        return ()
+
+    def route(obligation, goal, selected, *, sample_or_document):
+        calls.append(len(sample_or_document["frame_logic"]["triples"]))
+        if change == "premises-swap":
+            executor.sample_or_document = original
+        if change in {"route-edit", "route-edit-repoint"}:
+            sample_or_document["frame_logic"] = other["frame_logic"]
+            if change == "route-edit-repoint":
+                executor.sample_or_document = clean
+        result = _fixture_verified_route(candidate)
+        result.hammer_result.goal.metadata.update(edges[0]["metadata"])
+        return result
+
+    executor = CurrentLegalIRHammerExecutor(
+        SimpleNamespace(route=route), premises=premises,
+        sample_or_document=other if change == "wrong-initial" else original,
+    )
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state", policy=_policy(trusted_root_ids=("lean-kernel-current",)),
+    )
+    if direct:
+        context = coordinator._context(candidate, coordinator._execution_key(candidate))
+        if change == "stable":
+            assert executor(candidate, context).proof_checked
+        else:
+            with pytest.raises(HistoricalHammerExecutionError, match="document"):
+                executor(candidate, context)
+    else:
+        report = coordinator.run(inventory)
+        assert bool(report.feedback_replay.records) is (change == "stable")
+        if change != "stable":
+            assert report.outcomes[0].failure_class is ReplayFailureClass.RECEIPT_MISMATCH
+            assert not list(coordinator.cache.entries.glob("*.json"))
+    assert calls == ([1] if change in {"stable", "route-edit", "route-edit-repoint"} else [])
+
+
+
+def test_wrapper_cannot_relabel_attached_premises(tmp_path):
+    cycles, _ = _inventory(tmp_path)
+
+    def executor(candidate, context):
+        result = ReplayExecutorResult.from_route_result(
+            _fixture_verified_route(candidate), candidate=candidate, context=context,
+            trust_root_id="production-root-v3",
+        )
+        return replace(result, selected_premise_families=("foreign",))
+
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    for _ in range(2):
+        report = replay.run([cycles])
+        assert report.outcomes[0].failure_class is ReplayFailureClass.RECEIPT_MISMATCH
+        assert not report.outcomes[0].cache_hit
+        assert not report.feedback_replay.records
+    assert not list(replay.cache.entries.glob("*.json"))
+
+
+def test_current_replay_cache_binds_the_selected_trust_root(tmp_path):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        CurrentLegalIRHammerExecutor,
+    )
+
+    cycles, inventory = _inventory(tmp_path)
+    [candidate] = inventory.obligations
+    calls = []
+
+    def route(obligation, goal, premises, *, sample_or_document):
+        calls.append(obligation.obligation_id)
+        return _fixture_verified_route(candidate)
+
+    executor = CurrentLegalIRHammerExecutor(SimpleNamespace(route=route), trust_root_id="production-root-v3")
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    first = replay.run([cycles]).outcomes[0]
+    assert first.trusted_feedback_emitted
+    executor.trust_root_id = "unselected-root"
+    other = replay.run([cycles]).outcomes[0]
+    assert not other.cache_hit
+    assert other.failure_class is ReplayFailureClass.TRUST_ROOT_REJECTED
+    assert not other.trusted_feedback_emitted
+    assert other.execution_key != first.execution_key
+    executor.trust_root_id = "production-root-v3"
+    repeated = replay.run([cycles]).outcomes[0]
+    assert repeated.cache_hit and repeated.trusted_feedback_emitted
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("style", ["string", "mapping"])
+def test_current_replay_cache_keeps_supported_premise_inputs(tmp_path, style):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        CurrentLegalIRHammerExecutor,
+    )
+
+    cycles, inventory = _inventory(tmp_path)
+    [candidate] = inventory.obligations
+    assumptions = ["filing_ok"] if style == "string" else [{"name": "a", "formula": "filing_ok"}]
+    calls = []
+
+    def route(obligation, goal, premises, *, sample_or_document):
+        calls.append(premises)
+        return _fixture_verified_route(candidate)
+
+    executor = CurrentLegalIRHammerExecutor(
+        SimpleNamespace(route=route), premises=assumptions, trust_root_id="production-root-v3",
+    )
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    original = replay.run([cycles]).outcomes[0]
+    assert original.trusted_feedback_emitted
+    assert replay.run([cycles]).outcomes[0].cache_hit
+    if style == "string":
+        assumptions[0] = "fee_ok"
+    else:
+        assumptions[0]["formula"] = "fee_ok"
+    changed = replay.run([cycles]).outcomes[0]
+    assert changed.trusted_feedback_emitted and not changed.cache_hit
+    assert changed.execution_key != original.execution_key
+    assert len(calls) == 2 and calls[0] != calls[1]
+
+
+@pytest.mark.parametrize("section, alias, key", [
+    ("proof", "status", "status"),
+    ("proof_receipt", "receipt_id", "proof_receipt_id"),
+    ("reconstruction_receipt", "receipt_id", "reconstruction_receipt_id"),
+    ("receipt", "translation_status", "translation_status"),
+    ("fresh_receipt", "checker", "checker"),
+    ("proof", "checker", "checker"),
+    ("receipt", "trust_root_id", "trust_root_id"),
+    ("receipt", "backend", "backend"),
+    ("fresh_receipt", "obligation_content_address", "obligation_content_address"),
+    ("receipt", "compiler_schema_version", "compiler_schema_version"),
+    ("fresh_receipt", "execution_fingerprint", "execution_fingerprint"),
+    ("receipt", "versions_fingerprint", "versions_fingerprint"),
+    ("reconstruction", "status", "reconstruction_status"),
+    ("fresh_receipt", "outcome", "reconstruction_status"),
+])
+@pytest.mark.parametrize("placement", ["conflict", "sole", "agrees"])
+def test_executor_mapping_binds_each_named_receipt_claim(tmp_path, section, alias, key, placement):
+    cycles, _ = _inventory(tmp_path)
+
+    def executor(candidate, context):
+        values = _fresh(candidate, context).to_cache_dict()
+        claim = values[key]
+        if placement == "sole":
+            values.pop(key)
+        values[section] = {alias: "rejected" if placement == "conflict" else claim}
+        return values
+
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    for repeated in (False, True):
+        report = replay.run([cycles])
+        [outcome] = report.outcomes
+        eligible = placement != "conflict"
+        assert outcome.trusted_feedback_emitted is eligible
+        assert outcome.cache_hit is (eligible and repeated)
+        assert len(report.feedback_replay.records) == int(eligible)
+    if placement == "conflict":
+        assert not list(replay.cache.entries.glob("*.json"))
+
+
+@pytest.mark.parametrize("key", ["proof_receipt_id", "reconstruction_receipt_id"])
+@pytest.mark.parametrize("invalid", [True, 4242, ["receipt"], {"opaque": "id"}, " receipt "])
+def test_executor_mapping_requires_literal_receipt_identifiers(tmp_path, key, invalid):
+    cycles, _ = _inventory(tmp_path)
+
+    def executor(candidate, context):
+        values = _fresh(candidate, context).to_cache_dict()
+        values[key] = invalid
+        return values
+
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    report = replay.run([cycles])
+    assert not report.feedback_replay.records
+    assert not list(replay.cache.entries.glob("*.json"))
+
+
+@pytest.mark.parametrize("mutation", ["extra", "duplicate"])
+def test_cached_replay_rejects_ambiguous_envelope(tmp_path, mutation):
+    cycles, _ = _inventory(tmp_path)
+    replay = HistoricalHammerProofFeedbackReplay(_fresh, state_dir=tmp_path / "state", policy=_policy())
+    [original] = replay.run([cycles]).outcomes
+    path = replay.cache.path_for(original.execution_key)
+    text = path.read_text()
+    if mutation == "duplicate":
+        text = text.replace('"trusted":true', '"trusted":false,"trusted":true')
+    else:
+        text = '{"draft":true,' + text[1:]
+    assert text != path.read_text()
+    path.write_text(text)
+    report = replay.run([cycles])
+    assert report.outcomes[0].failure_class is ReplayFailureClass.CACHE_INTEGRITY
+    assert not report.feedback_replay.records
+
+
+def test_cache_resealing_cannot_move_a_result_to_other_assumptions(tmp_path):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        CurrentLegalIRHammerExecutor, canonical_replay_json, replay_content_digest,
+    )
+
+    cycles, inventory = _inventory(tmp_path)
+    [candidate] = inventory.obligations
+    premises = ["eligible(x)"]
+
+    def route(obligation, goal, submitted, *, sample_or_document):
+        return _fixture_verified_route(candidate)
+
+    executor = CurrentLegalIRHammerExecutor(
+        SimpleNamespace(route=route), premises=premises, trust_root_id="production-root-v3",
+    )
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    [before] = replay.run([cycles]).outcomes
+    premises[0] = "eligible(y)"
+    [after] = replay.run([cycles]).outcomes
+    assert before.trusted_feedback_emitted and after.trusted_feedback_emitted
+    assert before.execution_key != after.execution_key
+    assert before.executor_result.proof_receipt_id != after.executor_result.proof_receipt_id
+    path = replay.cache.path_for(after.execution_key)
+    obj = json.loads(path.read_bytes())
+    obj["result"] = before.executor_result.to_cache_dict()
+    del obj["content_sha256"]
+    obj["content_sha256"] = replay_content_digest(obj)
+    path.write_text(canonical_replay_json(obj) + "\n")
+    report = replay.run([cycles])
+    assert report.outcomes[0].failure_class is ReplayFailureClass.STALE_RECEIPT
+    assert not report.feedback_replay.records

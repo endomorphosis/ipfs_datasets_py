@@ -287,6 +287,74 @@ occurrence. The governing edition, definition choices and independent
 legal reviews remain pending. Keep the original worksheet and producer
 identities when those inputs arrive.
 
+## Check the selected proof before replay or guidance
+
+For LIR-14, LIR-15 and LIR-22, use the
+[historical replay checks](ARCHITECTURE.md#historical-hammer-replay)
+on the original selected inputs. Changing an assumption previously
+reused a cached proof. Omitting the trust root or translation status
+from a stored refusal could also admit a training record. The new
+profile checks the assumptions before lookup, keeps negative results
+negative and rejects conflicting receipt aliases. Leave older records
+under their original profiles.
+
+A graph fallback could accept another document with an identical
+triple. The runner now checks the document across callbacks and the
+returned goal before generating guidance. Graph checks that need no
+native reconstruction can still use a synthetic goal name.
+
+The local replay selection passed 246 cases, including ordered premises,
+two trust roots, foreign edges, stale receipts and malformed cache
+records. These are fictional software checks. No historical corpus was
+executed and no new native proof or reviewed label was obtained.
+
+## Replay measured feedback before writing
+
+LIR-22. The [four-arm comparison](ARCHITECTURE.md#replaying-a-four-arm-comparison)
+now binds feedback, exact training samples, state, control observations
+and versions. The trainer recalculates the result. A summary alone
+cannot authorize the measured batch. With the old check, each of 15
+altered comparisons still authorized both fixture updates. Even an
+evaluation with no treatment applied could claim a gain.
+
+All 35 new controls passed, including intervening writes, missing
+measurements, incomplete controls and tied scores at a zero threshold.
+The wider software selection passed 1,985 cases. One optional Z3 test
+skipped. Nine installed Lean tests and one managed SQL test were
+excluded. These are fictional checks on a small in-memory state.
+They establish no benefit on reviewed law.
+
+## Check feedback against one committed baseline
+
+LIR-22. Use [fixed populations](ARCHITECTURE.md#feedback-comparisons-on-a-fixed-population)
+when comparing Hammer and Leanstral feedback. Eleven fixture writes
+went through with ambiguous feedback or an invalid sample selection.
+Ten more went through with inconsistent serialized comparisons.
+The trainer now checks the same roster, guard flags and gain bounds
+for typed and replayed evidence. The runner also detects changed
+inputs and isolates repeated arms from concurrent state changes.
+
+All 61 focused checks passed in the broader local selection of 1,950
+passes and one optional Z3 skip. The selection excluded nine installed
+Lean cases and one managed SQL case. These tests used fictional inputs
+and an in-memory learner. No production weights changed.
+
+## Bind proof feedback to the current toolchain and split
+
+LIR-22 now requires the complete [checked toolchain identity](ARCHITECTURE.md#checked-proof-strategies)
+when selecting positive feedback. Changing the executable without
+changing the displayed version and omitting the digest both failed
+the new gates. Negative observations must use the selected sample’s
+own partition. Before the change, six fictional records with foreign
+keys reached an auxiliary update.
+
+All 32 focused checks passed, including the cold-cache case that
+rejects a fictional compiler. The combined local software selection
+passed 1,889 cases. One optional Z3 case skipped. Nine installed Lean
+tests and one managed SQL test were outside the selection. The native
+fixture uses the digest of the independently frozen toolchain mapping.
+Its installed-checker variant still needs a separate authorized run.
+
 ## Checked proof feedback and strategy selection
 
 LIR-14, LIR-15 and LIR-22 now connect verified Lean proposals and checked
@@ -395,6 +463,23 @@ All four passed with seven existing trust-lineage and source-bound
 successor cases. The result preserves the effect of an existing review
 decision. It supplies no new statutory review.
 
+## Keep conditions, exceptions and operative roles intact
+
+LIR-07 and LIR-23 now preserve word order and require complete
+condition and exception surfaces. A fictional rule with two conditions
+and two exceptions previously produced a condition of “legal hold”.
+The source-withheld cycle now reproduces all four atoms. A conflicting
+typed clause blocks reinterpretation. The renderer also refuses prose
+that turns permission into prohibition or adds a second operative clause.
+
+All 710 local compiler, renderer, scope and bridge checks passed,
+including the five frozen pilot cases. The bridge inventory test now
+includes the previously registered UIR-070 adapter. Two missing historical
+snapshots were restored by Git identity for a separate five-case pilot
+replay. Compact producer validation separately found a worker digest
+mismatch already present on the published base. These checks cover
+software behavior. They supply no legal decision or new native evidence.
+
 ## Keep subject-to conditions explicit in reconstruction
 
 Controlled reconstruction checks the complete rendered sentence for
@@ -405,6 +490,59 @@ parser-excluded phrases such as `subject to the jurisdiction` still
 recompile to the original fields. Eight baseline controls changed the
 condition on round trip. All 484 selected local reconstruction and
 compiler cases passed with the three tracked benchmark fixtures present.
+
+## Check the evidence behind each external benchmark acceptance
+
+LIR-20 and LIR-23 now check proof labels, citation anchors, required or
+alternative families, decompiler checks, raw coverage and all seven
+semantic scores. Selection also applies under a reduced gate policy.
+[Keep the original ordered result digest separately](ARCHITECTURE.md#reconcile-external-benchmark-results-before-promotion)
+to detect coherent rewrites. Preserve legacy population-only selections
+and summary-only diagnostics under their original scope.
+
+Local checks reproduced 51 contradictory acceptances. Three changing
+reports exposed a second read and six controls showed an explicit
+selection could be bypassed. All 720 cases in the final six modules
+passed. The command-line gate accepted the original fictional producer
+output and refused both a rewritten proof label and an absent semantic
+measurement. These tests establish report consistency. The scorer still
+operates on reported IR and cannot authenticate a statutory reading.
+
+## Verify what the decoder received before scoring saved generations
+
+LIR-19 and LIR-20 now rebuild V11 and V12 source-only input receipts
+using the original request and tokenizer. Replacing the claimed arguments,
+token commitments, input records or access flags in every saved copy no
+longer suffices. The V12 check covers exceptions after input preparation.
+Identical malformed V11 receipts also fail before retention scoring.
+
+Local checks passed 322 inference cases, 76 retention cases on saved
+fictional observations, and one separate signed fictional V12 replay using
+a real tokenizer and an in-process test backend. Two existing assertions
+initially expected a later diagnostic. They now distinguish tampering with
+the call itself from changing only the evaluation. No model, training,
+statutory review or native proof ran. Historical observations retain their
+original producer identities. A fresh matched comparison still requires
+the original requests, both checkpoints and eligible reviewed examples.
+
+## Compare V11 outputs within one termination policy
+
+LIR-19 and LIR-20 now carry the worker's explicit canonical-body EOS
+policy through V11 request validation, load and producer callbacks, saved
+outputs and retention. Greedy decoding keeps its original identifiers.
+The parent rejects a missing or inconsistent generation commitment,
+multiple reported calls, and a cycle count that differs from its rows.
+Both counts require exact integers. Older incomplete observations cannot
+supply these facts by inference.
+
+Local software checks passed 271 inference and 60 retention cases.
+The latter consumed saved fictional observations. Six also passed with
+controlled policy substitutions. Two earlier three-row runs had only
+abstentions. Their ten retained files passed a separate check of profile,
+count, token boundaries and score joins. The original request bytes were
+unavailable. This work ran no model, optimizer or native verifier. An
+independent comparison still needs matched reviewed data, context and
+budgets, with incomplete and abstained outputs in the denominator.
 
 ## Bind saved structured generation to its checkpoint context
 
@@ -639,7 +777,7 @@ statement and formula identity with the goal returned by Hammer. A syntax
 or contract flag cannot prove a generated graph edge. The graph route
 needs the source triple at the exact integer position. Historical replay
 compares positive summaries with their attached typed routes before
-caching. Its current profile is `strict-proof-boolean-authority-v5`.
+caching. That run used `strict-proof-boolean-authority-v5`.
 Keep older receipts with the sources and profiles that produced them.
 
 For LIR-20 and LIR-21, admission checks the same split snapshot used
@@ -6049,6 +6187,26 @@ The test-only resource control injects an accounting lock refusal after child id
 
 
 ### Compact producer custody in the contracts lane
+
+The reviewed decoder now supports optional Llama prefix reuse. Its
+worker has a [new digest](guides/legal_compact_content_source_binding_v1.md#installed-producer-checks).
+The two direct consumers and their dependent inventory, crosswalk and
+receipt checks use the current worker. Keep original checkpoints on their
+recorded producers. The trace comparison and V11/V12 retention paths use
+the same token boundary check in the evaluation owner. A partial prefix
+match cannot establish equivalence of complete outputs.
+
+LIR-02 and LIR-20. The worker and split evaluator advanced after the
+original checks below. Their current source digests now propagate
+through the inventory, cache, crosswalk and receipt catalog. The
+[installed checks](guides/legal_compact_content_source_binding_v1.md#installed-producer-checks)
+cover ten cases, including refusal of same-length substitutions.
+The existing source-withheld step plus five related test selections
+passed 2,519 cases. The separate context selection passed 178 with two
+optional retained-input tests skipped. Ten cases overlap. No encoder
+ran, and historical receipts and model identities remain unchanged.
+
+### Earlier five-case qualification
 
 The existing source-withheld and canonical regression step now collects the
 five installed compact producer binding checks. Local replay of that step on

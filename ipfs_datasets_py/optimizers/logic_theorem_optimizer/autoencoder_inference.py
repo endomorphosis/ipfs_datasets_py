@@ -251,6 +251,7 @@ def _check_profiled_qwen_evaluation_outputs(cycle, request, evaluation, generati
     """Join Qwen v9/v10 saved dispositions to their original request and scorer."""
     from ...logic.autoformal import training_cycle_inputs as inputs
     from . import autoencoder_training_worker as worker
+    from .legal_ir_evaluation_artifacts import _check_reviewed_generation_terminal
 
     metadata = evaluation.get("metadata") if type(evaluation) is dict else None
     if (type(metadata) is not dict or evaluation.get("schema_version") != "legal-ir-evaluation-artifact-v1"
@@ -302,9 +303,7 @@ def _check_profiled_qwen_evaluation_outputs(cycle, request, evaluation, generati
         for item in raw:
             _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
                 max_output_tokens=request["max_output_tokens"], scope=scope, time_limit_supported=True)
-            _replay_reviewed_generation_text(
-                item, decoder, assets=request["assets"], expected_tokens=expected_tokens, scope=scope,
-            )
+            _replay_reviewed_generation_text(item, decoder, scope=scope)
             _check_reviewed_full_generation_body(item, scope=scope)
     elif last.get("producer_outputs") is not None:
         raise ValueError("Qwen2 failed generation cannot contain successful producer outputs")
@@ -440,16 +439,17 @@ def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_b
         "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_daemon_invocation_worker.py",
         "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_daemon_resources.py",
         "ipfs_datasets_py/optimizers/logic_theorem_optimizer/resource_scheduler.py",
-        "ipfs_datasets_py/optimizers/logic_theorem_optimizer/existing_resource_scheduler.py")
+        "ipfs_datasets_py/optimizers/logic_theorem_optimizer/existing_resource_scheduler.py",
+        "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_evaluation_artifacts.py")
     if rich_context:
         optimizer = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/"
         relative += tuple(optimizer + name for name in (
             "legal_structured_retrieval.py", "legal_joint_retrieval.py", "legal_formula_codec.py",
-            "legal_ir_grammar_decoder.py", "legal_ir_evaluation_artifacts.py"))
+            "legal_ir_grammar_decoder.py"))
         relative += ("ipfs_datasets_py/logic/legal_ir/canonical_contracts.py",)
     elif source_bound:
         optimizer = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/"
-        relative += (optimizer + "legal_structured_retrieval.py", optimizer + "legal_ir_evaluation_artifacts.py")
+        relative += (optimizer + "legal_structured_retrieval.py",)
     from .autoencoder_daemon_invocation_contracts import describe
     return {str(root / path): describe(root / path, 1024 * 1024)["sha256"] for path in relative}
 
@@ -675,25 +675,44 @@ def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope):
         vocab_size=native.get_vocab_size(with_added_tokens=True))
     if any(getattr(tokenizer, field) != value for field, value in expected_tokens.items()):
         raise ValueError(f"{scope} saved tokenizer IDs differ from the request-pinned tokenizer")
-    return frontend.backend_tokenizer
+    return tokenizer
 
 
-def _replay_reviewed_generation_text(item, decoder, *, assets, expected_tokens, scope):
+def _replay_saved_source_inputs(call, request, rows, contexts, contexts_sha256, expected_tokens, *, scope):
+    """Rebuild source-only inputs from the pinned request and return its tokenizer."""
+    from ...logic.autoformal import training_cycle_inputs as inputs
+
+    receipt = call["input_receipt"]
+    if (type(rows) is not list or len(rows) != receipt["record_count"]
+            or any(type(row) is not dict or not {"id", "source_text"} <= row.keys() for row in rows)):
+        raise ValueError(f"{scope} saved source input replay requires every original source")
+    # Do not pass the evaluation rows or their reference targets to the tokenizer.
+    arguments = [{"id": row["id"], "source_text": row["source_text"],
+                  "context": {"permitted": [], "retrieved": []}} for row in rows]
+    tokenizer = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope)
+    replayed = inputs.prepare_reviewed_decoder_generation_inputs(
+        arguments, source_contexts=contexts, expected_source_contexts_sha256=contexts_sha256,
+        tokenizer=tokenizer, max_source_tokens=request["max_source_tokens"])["receipt"]
+    if (inputs._reviewed_wire(receipt) != inputs._reviewed_wire(replayed)
+            or call.get("source_arguments_sha256") != replayed["source_arguments_sha256"]
+            or call.get("source_records_sha256") != replayed["prepared_records_sha256"]):
+        raise ValueError(f"{scope} saved source input replay differs from the original request")
+    return tokenizer
+
+
+def _replay_reviewed_generation_text(item, decoder, *, scope):
     tokens = item["generated_token_ids"]
-    if len(tokens) <= 2 or tokens[-1] != expected_tokens["eos_token_id"]:
-        return decoder
-    if decoder is None:
-        decoder = _reviewed_generation_tokenizer(assets, expected_tokens, scope=scope)
+    if len(tokens) <= 2 or tokens[-1] != decoder.eos_token_id:
+        return
     transport_error = item["reason"] == "invalid_output_transport"
     try:
-        decoded = decoder.decode(tokens[1:-1], skip_special_tokens=False)
+        decoded = decoder.decode(tokens[1:-1])
     except (UnicodeError, KeyError):
         if not transport_error:
             raise ValueError(f"{scope} saved text has an invalid tokenizer transport") from None
     else:
         if transport_error or decoded != item["generated_text"]:
             raise ValueError(f"{scope} saved text differs from the request-pinned tokenizer output")
-    return decoder
 
 
 def _check_reviewed_full_generation_body(item, *, scope):
@@ -717,16 +736,23 @@ def _check_reviewed_full_generation_body(item, *, scope):
 def _check_source_bound_generation_rows(generation, request, rows, contexts_sha256):
     """Join recorded V12 token evidence to the complete saved output population."""
     from . import autoencoder_training_worker as worker
+    from .legal_ir_evaluation_artifacts import _check_reviewed_generation_terminal
 
-    call = generation["last_call"]
+    call = generation.get("last_call")
+    if type(call) is not dict or type(rows) is not list:
+        raise ValueError("v12 saved generation input must include a call and its source rows")
     raw = call.get("raw_generation_outputs")
-    if raw is None:
-        # The measurement join has already validated the recorded batch failure.
-        return
     outputs = call.get("producer_outputs")
     receipt = call.get("input_receipt")
-    if (call.get("exception_type", False) is not None or "closeout_exception_type" in call
-            or type(outputs) is not list or len(outputs) != len(raw)
+    if raw is None:
+        # Even an exception after preparation has an exact input receipt.
+        # Never infer a generated token sequence for the failed invocation.
+        valid_call = (call.get("completed") is False and outputs is None
+                      and type(call.get("exception_type")) is str and bool(call["exception_type"]))
+    else:
+        valid_call = (type(raw) is list and len(raw) == len(rows) and call.get("exception_type", False) is None
+                      and type(outputs) is list and len(outputs) == len(raw))
+    if (not valid_call or "closeout_exception_type" in call
             or type(receipt) is not dict
             or receipt.get("schema") != "reviewed-decoder-generation-input-receipt/v1"
             or receipt.get("profile") != "source-only-reviewed-decoder-generation-inputs/v1"
@@ -752,10 +778,17 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
             or type(model_config.get("vocab_size")) is not int or model_config["vocab_size"] != vocab):
         raise ValueError("v12 saved tokenizer differs from the request-pinned model configuration")
 
-    decoder = None
+    contexts = worker._parse_json(worker._reviewed_decoder_artifact(
+        worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
+    decoder = _replay_saved_source_inputs(
+        call, request, rows, contexts, contexts_sha256, expected_tokens, scope="v12")
+    if raw is None:
+        return
     fields = {"id", "unit_id", "outcome", "candidate", "generated_token_ids", "generated_text", "reason"}
-    for row, item, output in zip(rows, raw, outputs, strict=True):
-        if (set(item) != fields or type(row.get("unit_id")) is not str or not row["unit_id"]
+    for row, item, output, source in zip(rows, raw, outputs, receipt["row_commitments"], strict=True):
+        if (type(item) is not dict or set(item) != fields
+                or type(row.get("unit_id")) is not str or not row["unit_id"]
+                or item["id"] != source["id"] or item["unit_id"] != source["unit_id"]
                 or item["unit_id"] != row["unit_id"]
                 or worker._json_bytes(output) != worker._json_bytes(
                     {key: item[key] for key in ("id", "outcome", "candidate")})):
@@ -763,14 +796,8 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
         _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
             max_output_tokens=request["max_output_tokens"], scope="v12", time_limit_supported=False)
 
-        # V12 runs explicit decoder prefixes with the recipe tokenizer's
-        # special IDs. Model generation defaults need not supply those IDs.
-        # Authenticate even empty EOS outputs before interpreting their boundary.
-        if decoder is None:
-            decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope="v12")
-        _replay_reviewed_generation_text(
-            item, decoder, assets=request["assets"], expected_tokens=expected_tokens, scope="v12",
-        )
+        # Explicit T5 prefixes use the pinned tokenizer, including empty EOS.
+        _replay_reviewed_generation_text(item, decoder, scope="v12")
         _check_reviewed_full_generation_body(item, scope="v12")
 
 
@@ -886,9 +913,9 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs):
     rows = worker._parse_json(read(request["rows_artifact"]))
     _check_source_bound_checkpoint_history(request, spec, rows,
         worker._parse_json(read(request["split_manifest_artifact"])))
+    _check_source_bound_generation_rows(generation, request, rows, commitment["source_contexts_sha256"])
     _reviewed_evaluation_measurement_cases(
         rows, evaluation, generation, request["checkpoint_declarations"], source_only=True)
-    _check_source_bound_generation_rows(generation, request, rows, commitment["source_contexts_sha256"])
     payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
     configuration = payload["configuration"]
     last = generation["last_call"]
@@ -926,6 +953,19 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs):
         raise ValueError("saved source-bound heldout evaluation scope differs from the original request")
 
 
+def _digest_omitted_generation_contract(schema):
+    """Select the worker's exact producer policy and observation identity."""
+    from . import autoencoder_training_worker as worker
+
+    if schema == worker.REVIEWED_DIGEST_OMITTED_GENERATION_POLICY_SCHEMA:
+        return ("reviewed-decoder-digest-omitted-source-producer-policy/v1",
+                "reviewed-decoder-digest-omitted-producer/v1:")
+    if schema == worker.REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA:
+        return ("reviewed-decoder-digest-omitted-terminal-source-producer-policy/v1",
+                "reviewed-decoder-digest-omitted-terminal-producer/v1:")
+    return None
+
+
 def _check_reviewed_generation_policy(request, policy):
     """Match new-profile load/producer callbacks to the original request DATA."""
     if "generation_policy" not in request:
@@ -934,13 +974,14 @@ def _check_reviewed_generation_policy(request, policy):
     generation = worker._reviewed_decoder_generation_policy(request["generation_policy"])
     digest_omitted = request["schema"] == REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA
     qwen2 = digest_omitted or request["schema"] in ("reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10")
-    producer_schema = ("reviewed-decoder-digest-omitted-source-producer-policy/v1" if digest_omitted else
+    digest_contract = _digest_omitted_generation_contract(generation["schema"])
+    if digest_omitted and digest_contract is None:
+        raise ValueError("v11 callback requires the digest-omitted generation policy")
+    if not digest_omitted and digest_contract is not None:
+        raise ValueError("digest-omitted callback policy requires explicit v11 request")
+    producer_schema = (digest_contract[0] if digest_omitted else
         "reviewed-decoder-source-producer-policy/v4" if qwen2 else "reviewed-decoder-source-producer-policy/v3")
     load_schema = "reviewed-local-digest-omitted-decoder-load-policy/v1" if digest_omitted else "reviewed-local-decoder-load-policy/v2"
-    if digest_omitted and generation["schema"] != worker.REVIEWED_DIGEST_OMITTED_GENERATION_POLICY_SCHEMA:
-        raise ValueError("v11 callback requires the digest-omitted generation policy")
-    if not digest_omitted and generation["schema"] == worker.REVIEWED_DIGEST_OMITTED_GENERATION_POLICY_SCHEMA:
-        raise ValueError("digest-omitted callback policy requires explicit v11 request")
     if type(policy) is not dict:
         raise ValueError("generation policy callback must be an ordinary mapping")
     asset_names = ("recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact")
@@ -1045,8 +1086,9 @@ def _check_reviewed_evaluation_outputs(cycle, request):
                 raise ValueError("v11 exposure commitment differs from original request")
         _check_reviewed_generation_policy(request, {key: commitment[key] for key in policy_keys})
         if digest_omitted:
-            from ...logic.autoformal import training_cycle_inputs as inputs
-            expected = "reviewed-decoder-digest-omitted-producer/v1:" + worker._digest(inputs._reviewed_wire(commitment))
+            _, prefix = _digest_omitted_generation_contract(request["generation_policy"]["schema"])
+            commitment_sha256 = worker._digest(inputs._reviewed_wire(commitment))
+            expected = prefix + commitment_sha256
         else:
             commitment_sha256 = worker._digest(worker._json_bytes(commitment))
             expected = ("reviewed-decoder-qwen2-profiled-producer/v1:" if qwen2 else "reviewed-decoder-profiled-producer/v1:") + commitment_sha256
@@ -1059,15 +1101,19 @@ def _check_reviewed_evaluation_outputs(cycle, request):
             loader = worker._parse_json(worker._reviewed_decoder_artifact(
                 worker.CheckpointArtifact.from_dict(descriptors["loader"]), limit=REVIEWED_EVALUATION_OUTPUT_LIMIT))
             _check_digest_omitted_loader_output(loader, request)
-            _check_digest_omitted_generation_outputs(generation, request)
+            rows = worker._parse_json(worker._reviewed_decoder_artifact(
+                worker.CheckpointArtifact.from_dict(request["rows_artifact"]), limit=REVIEWED_EVALUATION_OUTPUT_LIMIT))
+            _check_digest_omitted_generation_outputs(generation, request, rows)
             evaluation = worker._parse_json(evaluation_bytes)
             metadata = evaluation.get("metadata") if type(evaluation) is dict else None
             if (type(metadata) is not dict or evaluation.get("schema_version") != "legal-ir-evaluation-artifact-v1"
                     or worker._json_bytes(metadata.get("source_generation_observation")) != worker._json_bytes(generation)
-                    or metadata.get("source_generation_input_commitment_sha256") != worker._digest(inputs._reviewed_wire(commitment))):
+                    or type(generation.get("calls")) is not int or generation["calls"] != 1
+                    or generation.get("input_commitment_sha256") != commitment_sha256
+                    or metadata.get("source_generation_input_commitment_sha256") != commitment_sha256):
                 raise ValueError("v11 evaluation generation observation differs from the verified output")
-            rows = worker._parse_json(worker._reviewed_decoder_artifact(
-                worker.CheckpointArtifact.from_dict(request["rows_artifact"]), limit=REVIEWED_EVALUATION_OUTPUT_LIMIT))
+            if type(rows) is not list or type(cycle.get("input_count")) is not int or cycle["input_count"] != len(rows):
+                raise ValueError("v11 evaluation population differs from the original request")
             _reviewed_evaluation_measurement_cases(
                 rows, evaluation, generation, request["checkpoint_declarations"], source_only=True)
             payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
@@ -1196,7 +1242,9 @@ def _read_reviewed_evaluation_request(request_artifact):
     qwen2 = digest_omitted or value["schema"] in ("reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10")
     if explicit_generation:
         policy = worker._reviewed_decoder_generation_policy(value["generation_policy"])
-        if policy["schema"] != (worker.REVIEWED_DIGEST_OMITTED_GENERATION_POLICY_SCHEMA if digest_omitted else "reviewed-decoder-generation-policy/v2" if qwen2 else "reviewed-decoder-generation-policy/v1"):
+        expected_policy = "reviewed-decoder-generation-policy/v2" if qwen2 else "reviewed-decoder-generation-policy/v1"
+        if (not digest_omitted and policy["schema"] != expected_policy
+                or digest_omitted and _digest_omitted_generation_contract(policy["schema"]) is None):
             raise ValueError("generation policy version differs from request profile")
     if explicit_runtime and (type(value["runtime_profile"]) is not str or
             value["runtime_profile"] != ("builtin-qwen2-bfloat16/v1" if qwen2 else "builtin-llama-bfloat16/v1")):
@@ -2094,45 +2142,7 @@ def _check_digest_omitted_loader_output(loader, request):
         raise ValueError("v11 saved loader identity, pair or scope differs")
 
 
-def _check_reviewed_generation_terminal(item, *, vocab, bos, eos, max_output_tokens,
-                                        scope, time_limit_supported):
-    """Check the recorded token boundary without decoding or changing the tokens."""
-    def need(ok, message):
-        if not ok:
-            raise ValueError(f"{scope} {message}")
-
-    tokens, text = item["generated_token_ids"], item["generated_text"]
-    need(type(tokens) is list and 1 <= len(tokens) <= max_output_tokens
-         and all(type(token) is int and 0 <= token < vocab for token in tokens)
-         and tokens[0] == bos and all(token not in (bos, eos) for token in tokens[1:-1])
-         and (text is None or type(text) is str),
-         "raw generation tokens or text differ from the saved tokenizer contract")
-    terminal = tokens[-1] if len(tokens) > 1 else None
-    outcome, reason = item["outcome"], item["reason"]
-    need(outcome in ("complete", "abstained", "incomplete", "invalid"),
-         "saved generation disposition differs")
-    if outcome == "complete":
-        need(terminal == eos and len(tokens) >= 3 and type(text) is str and reason is None,
-             "complete output requires observed EOS after a generated body")
-    elif outcome == "abstained":
-        need(terminal == eos and len(tokens) == 2 and text is None and reason == "empty_output",
-             "abstention requires empty EOS output")
-    elif outcome == "incomplete":
-        at_limit = len(tokens) == max_output_tokens
-        expected_reason = "output_limit_without_eos" if at_limit else "generation_time_limit_without_eos"
-        need((at_limit or time_limit_supported) and terminal not in (bos, eos)
-             and text is None and reason == expected_reason,
-             "incomplete output contradicts the token limit or terminal evidence")
-    elif reason == "unexpected_bos_in_output":
-        need(terminal == bos and text is None, "unexpected BOS must terminate the output")
-    else:
-        need(terminal == eos and len(tokens) >= 3
-             and (reason == "invalid_output_transport" and text is None
-                  or reason == "invalid_complete_norm_json" and type(text) is str),
-             "invalid output contradicts its terminal or transport evidence")
-
-
-def _check_digest_omitted_generation_outputs(generation, request):
+def _check_digest_omitted_generation_outputs(generation, request, rows):
     """Verify saved raw/derived pairs without changing either observed value.
 
     This is a post-generation consistency check of this execution's bytes, not
@@ -2141,6 +2151,7 @@ def _check_digest_omitted_generation_outputs(generation, request):
     It supplies no reference facts and resolves no dependencies.
     """
     from . import autoencoder_training_worker as worker
+    from .legal_ir_evaluation_artifacts import _check_reviewed_generation_terminal
     from ...logic.autoformal import training_cycle_inputs as inputs
 
     def need(ok, message):
@@ -2191,7 +2202,8 @@ def _check_digest_omitted_generation_outputs(generation, request):
              "v11 tokenizer vocabulary differs from the request-pinned model configuration")
     max_output_tokens = request["max_output_tokens"]
     expected_tokens = {"vocab_size": vocab, "bos_token_id": bos, "eos_token_id": eos}
-    decoder = None
+    decoder = _replay_saved_source_inputs(
+        call, request, rows, contexts, receipt["source_contexts_sha256"], expected_tokens, scope="v11")
     seen = set()
     for pair, item, output, proof in zip(expected, raw, outputs, derived, strict=True):
         need(type(item) is dict and set(item) == {"id", "unit_id", "outcome", "candidate", "generated_token_ids", "generated_text", "reason"}
@@ -2208,9 +2220,7 @@ def _check_digest_omitted_generation_outputs(generation, request):
              "v11 saved disposition or identity differs")
         _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
             max_output_tokens=max_output_tokens, scope="v11", time_limit_supported=True)
-        decoder = _replay_reviewed_generation_text(
-            item, decoder, assets=request["assets"], expected_tokens=expected_tokens, scope="v11",
-        )
+        _replay_reviewed_generation_text(item, decoder, scope="v11")
         text = item["generated_text"]
         need(proof["computed_field"] == "typed_expression.content_digest" and proof["other_fields_repaired"] is False
              and proof["raw_model_text_sha256"] == (None if text is None else worker._digest(text.encode("utf-8"))),
